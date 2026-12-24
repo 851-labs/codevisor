@@ -1,44 +1,60 @@
-use crate::{media::File, model::History, pictures::Source};
+use crate::{
+    media::File,
+    rows::{Line, Row},
+    tool::Part,
+};
 use std::collections::HashSet;
 
 pub(crate) struct Group {
     files: Vec<File>,
     index: usize,
+    pub from_composer: bool,
 }
 
 impl Group {
-    pub fn new(current: File, history: &History) -> Self {
-        if let Source::File(id) = &current.source {
-            for turn in &history.turns {
-                let attachments = &turn.item.attachments;
-                if !attachments.iter().any(|a| a.file_id == *id) {
-                    continue;
-                }
-                let mut seen = HashSet::new();
-                let mut files = Vec::new();
-                let append = |index: usize| {
-                    let attachment = &attachments[index];
-                    if !seen.insert(&attachment.file_id) {
-                        return;
-                    }
-                    let file = File::attachment(attachment);
-                    if file.previewable() {
-                        files.push(file);
-                    }
+    pub fn composer(files: impl Iterator<Item = Option<File>>, selected: usize) -> Option<Self> {
+        let mut group = Vec::new();
+        let mut current = None;
+        for (index, file) in files.enumerate() {
+            let Some(file) = file else {
+                continue;
+            };
+            if index == selected {
+                current = Some(group.len());
+            } else if !file.previewable() {
+                continue;
+            }
+            group.push(file);
+        }
+        Some(Self {
+            files: group,
+            index: current?,
+            from_composer: true,
+        })
+    }
+
+    pub fn new(current: File, row_id: &str, rows: &[Line]) -> Self {
+        let owner = rows
+            .iter()
+            .find(|line| line.id() == row_id)
+            .and_then(Line::message);
+        if let Some(row) = owner {
+            let mut seen = HashSet::new();
+            let mut files = siblings(row);
+            files.retain(|file| file.previewable() && seen.insert(file.source.clone()));
+            if let Some(index) = files.iter().position(|file| file.source == current.source) {
+                files[index] = current;
+                return Self {
+                    files,
+                    index,
+                    from_composer: false,
                 };
-                if turn.item.role == "user" {
-                    (0..attachments.len()).for_each(append);
-                } else {
-                    turn.projection().gallery.iter().copied().for_each(append);
-                }
-                if let Some(index) = files.iter().position(|file| file.source == current.source) {
-                    return Self { files, index };
-                }
             }
         }
         Self {
             files: vec![current],
             index: 0,
+            from_composer: false,
         }
     }
 
@@ -50,12 +66,17 @@ impl Group {
         &self.files[self.index]
     }
 
+    pub fn can_page(&self) -> bool {
+        self.files.len() > 1
+    }
+
     pub fn position(&self) -> Option<String> {
-        (self.files.len() > 1).then(|| format!("{} of {}", self.index + 1, self.files.len()))
+        self.can_page()
+            .then(|| format!("{} of {}", self.index + 1, self.files.len()))
     }
 
     pub fn step(&mut self, delta: isize) -> bool {
-        if self.files.len() < 2 {
+        if !self.can_page() {
             return false;
         }
         self.index = (self.index as isize + delta).rem_euclid(self.files.len() as isize) as usize;
@@ -63,11 +84,65 @@ impl Group {
     }
 }
 
+fn siblings(row: &Row) -> Vec<File> {
+    if let Some(tool) = row.tool() {
+        return tool
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Image(uri) => Some(File::inline(uri.clone())),
+                Part::Attachment(file) => Some(File::attachment(file)),
+                _ => None,
+            })
+            .collect();
+    }
+    let attachments = &row.turn.item.attachments;
+    if row.turn.item.role == "user" {
+        return attachments.iter().map(File::attachment).collect();
+    }
+    let projection = row.turn.projection();
+    projection
+        .gallery
+        .iter()
+        .map(|index| projection.files[*index].clone())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{assistant, page};
+    use crate::{
+        model::History,
+        rows::{Disclosure, timeline},
+        tests::{assistant, page},
+    };
     use serde_json::json;
+
+    #[test]
+    fn paging_back_to_a_link_keeps_the_clicked_line_of_a_repeated_attachment() {
+        let mut item = assistant("reply", 1);
+        item["text"] = "[first](https://attachments.codevisor.invalid/s#L4) [second](https://attachments.codevisor.invalid/s#L9-L12)".into();
+        item["attachments"] = json!([
+            {"fileId":"s","name":"src.rs","mimeType":"text/plain"},
+            {"fileId":"plot","name":"plot.png","mimeType":"image/png"}
+        ]);
+        let mut history = History::default();
+        history.snapshot(page(vec![item], 0, None));
+        let rows = timeline(&history, &Disclosure::default());
+        let projection = history.turns[0].projection();
+        let second = projection.files[projection.gallery[1]].clone();
+        assert_eq!(second.line, Some(9));
+        let mut group = Group::new(second, rows[0].id(), &rows);
+        assert_eq!(group.position().as_deref(), Some("1 of 2"));
+        group.step(1);
+        assert_eq!(group.current().line, None);
+        group.step(-1);
+        assert_eq!(group.current().line, Some(9));
+        assert_eq!(
+            group.current().target().unwrap(),
+            "https://attachments.codevisor.invalid/s?name=src.rs"
+        );
+    }
 
     #[test]
     fn paging_includes_images_embedded_in_a_markdown_table() {
@@ -81,7 +156,8 @@ mod tests {
         let mut history = History::default();
         history.snapshot(page(vec![item], 0, None));
         let file = File::attachment(&history.turns[0].item.attachments[2]);
-        let mut group = Group::new(file, &history);
+        let rows = timeline(&history, &Disclosure::default());
+        let mut group = Group::new(file, rows[0].id(), &rows);
         assert_eq!(group.position().as_deref(), Some("2 of 3"));
         group.step(1);
         assert_eq!(group.current().name, "after.png");
@@ -103,14 +179,40 @@ mod tests {
             json!([{"fileId":"c","name":"other.png","mimeType":"image/png","kind":"image"}]);
         let mut history = History::default();
         history.snapshot(page(vec![item, next], 0, None));
+        let rows = timeline(&history, &Disclosure::default());
         let mut group = Group::new(
             File::attachment(&history.turns[0].item.attachments[0]),
-            &history,
+            rows[0].id(),
+            &rows,
         );
         assert_eq!(group.position().as_deref(), Some("2 of 2"));
         group.step(1);
         assert_eq!(group.current().name, "art.png");
         group.step(-1);
         assert_eq!(group.current().name, "notes.txt");
+    }
+
+    #[test]
+    fn shared_attachment_ids_use_the_clicked_message_and_skip_archives() {
+        let mut earlier = assistant("first", 1);
+        earlier["attachments"] = json!([
+            {"fileId":"shared","name":"old.png","mimeType":"image/png"},
+            {"fileId":"elsewhere","name":"other.png","mimeType":"image/png"}
+        ]);
+        let user = json!({"role":"user","id":"last","text":"","sequence":2,"revision":1,
+        "isGenerating":false,"hasDetails":false,"attachments":[
+            {"fileId":"movie","name":"movie","mimeType":"video/mp4"},
+            {"fileId":"shared","name":"new.png","mimeType":"image/png"},
+            {"fileId":"archive","name":"a.zip","mimeType":"application/zip"}
+        ]});
+        let mut history = History::default();
+        history.snapshot(page(vec![earlier, user], 0, None));
+        let rows = timeline(&history, &Disclosure::default());
+        let file = File::attachment(&history.turns[1].item.attachments[1]);
+        let mut group = Group::new(file, "last:user", &rows);
+        assert_eq!(group.current().name, "new.png");
+        assert_eq!(group.position().as_deref(), Some("2 of 2"));
+        assert!(group.step(1));
+        assert_eq!(group.current().name, "movie.mp4");
     }
 }

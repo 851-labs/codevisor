@@ -15,7 +15,8 @@ fn event(kind: ChatAttentionKind) -> ChatAttentionEvent {
 
 fn manager() -> (ChatNotificationManager, mpsc::UnboundedReceiver<Command>) {
     let (commands, queue) = mpsc::unbounded_channel();
-    (ChatNotificationManager { commands }, queue)
+    let profile = Profile::new(Path::new("profiles/one")).id;
+    (ChatNotificationManager { profile, commands }, queue)
 }
 
 #[test]
@@ -55,20 +56,20 @@ fn enabled_events_always_clear_and_independently_select_sound_and_banner() {
         };
         manager.deliver(event(ActionRequired), &settings, active);
         let Command::Deliver {
-            session,
+            target,
             banner,
             sound,
         } = queue.try_recv().unwrap()
         else {
             panic!()
         };
-        assert_eq!(session, SESSION);
+        assert_eq!(target.activation.session_id, SESSION);
+        assert_eq!(target.activation.server_id, "machine-a");
         assert_eq!(sound.as_deref(), sound_expected);
         assert_eq!(banner.is_some(), banner_expected);
         if let Some(banner) = banner {
             assert_eq!(banner.title, "Action required");
             assert_eq!(banner.body, "Fix search");
-            assert_eq!(banner.target.unwrap().server_id, "machine-a");
         }
     }
 }
@@ -86,7 +87,7 @@ fn bot_previews_use_the_chat_as_title_and_avoid_empty_attachment_lines() {
             text: text.into(),
             attachment_names: names.into_iter().map(String::from).collect(),
         });
-        let banner = Banner::chat(chat);
+        let banner = Banner::chat(chat.kind, chat.session_title, chat.bot_message);
         assert_eq!(banner.title, "Chat");
         assert_eq!(banner.body, body);
     }
@@ -103,37 +104,214 @@ async fn explicit_test_ignores_delivery_switches_and_reports_backend_result() {
             chat_finished_sound_path: "done.wav".into(),
             ..Default::default()
         };
+        let mut backend = Probe {
+            reject_banners: !accepted,
+            ..Default::default()
+        };
         let (sent, ()) = tokio::join!(manager.send_test_notification(Finished, &settings), async {
-            let Command::Test {
-                banner,
-                sound,
-                reply,
-            } = queue.recv().await.unwrap()
-            else {
-                panic!()
-            };
-            assert_eq!(banner.title, "Chat finished");
-            assert_eq!(banner.body, "Notification Test");
-            assert!(banner.target.is_none());
-            assert_eq!(sound.as_deref(), sounds.then_some("done.wav"));
-            reply.send(accepted).unwrap();
+            backend.handle(queue.recv().await.unwrap());
         });
         assert_eq!(sent, accepted);
+        let (banner, sound) = backend.test.unwrap();
+        assert_eq!(banner.title, "Chat finished");
+        assert_eq!(banner.body, "Notification Test");
+        assert_eq!(sound.as_deref(), sounds.then_some("done.wav"));
+        assert!(backend.cleared.is_empty());
+        assert!(backend.posted.is_empty());
+        assert!(backend.played.is_empty());
     }
 }
 
 #[test]
-fn activation_rejects_invalid_session_ids_and_preserves_the_server() {
-    let (sender, mut receiver) = mpsc::unbounded_channel();
-    for id in ["invalid", SESSION] {
-        Activation {
-            session_id: id.into(),
-            server_id: "machine-b".into(),
-        }
-        .dispatch(&sender);
+fn invalid_targets_cannot_post_clear_or_open_a_chat() {
+    let (manager, queue) = manager();
+    for (server, session) in [
+        ("machine-b", "invalid"),
+        ("", SESSION),
+        ("  ", SESSION),
+        ("machine\0b", SESSION),
+    ] {
+        let mut chat = event(Finished);
+        chat.server_id = server.into();
+        chat.session_id = session.into();
+        manager.clear_notifications(server, session);
+        manager.deliver(chat, &SettingsPreferences::default(), false);
     }
-    let target = receiver.try_recv().unwrap();
-    assert_eq!(target.session_id, SESSION);
-    assert_eq!(target.server_id, "machine-b");
-    assert!(receiver.is_empty());
+    assert!(queue.is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn settings_can_enable_only_the_managers_own_sound_cache() {
+    let (manager, mut queue) = manager();
+    manager.set_sound_profile(Path::new("profiles/two"));
+    assert!(queue.is_empty());
+    manager.set_sound_profile(Path::new("profiles/one"));
+    assert!(matches!(queue.try_recv(), Ok(Command::ConfigureSounds)));
+    for source in [Some("/sounds/alert.wav"), None] {
+        let mut response = manager.forget_prepared_sound(source);
+        let Command::ForgetSound(actual, reply) = queue.try_recv().unwrap() else {
+            panic!()
+        };
+        assert_eq!(actual.as_deref(), source);
+        reply.send(false).unwrap();
+        assert!(!response.try_recv().unwrap());
+    }
+}
+
+#[derive(Default)]
+struct Probe {
+    requested: bool,
+    cleared: Vec<ChatKey>,
+    posted: Vec<ChatTarget>,
+    test: Option<(Banner, Option<String>)>,
+    played: Vec<String>,
+    reject_banners: bool,
+    reset_result: bool,
+}
+
+impl Backend for Probe {
+    fn authorization_status(&mut self) -> NotificationAuthorization {
+        if self.requested {
+            NotificationAuthorization::Denied
+        } else {
+            NotificationAuthorization::NotDetermined
+        }
+    }
+
+    fn request_authorization(&mut self) -> NotificationAuthorization {
+        self.requested = true;
+        self.authorization_status()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn configure_sounds(&mut self) {
+        unreachable!()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn forget_prepared_sound(&mut self, _: Option<&str>) -> bool {
+        unreachable!()
+    }
+
+    fn clear(&mut self, key: ChatKey) {
+        self.cleared.push(key);
+    }
+
+    fn reset(&mut self) -> bool {
+        self.reset_result
+    }
+
+    fn play(&mut self, path: &str, result: Option<oneshot::Sender<bool>>) {
+        self.played.push(path.to_owned());
+        if let Some(result) = result {
+            let _ = result.send(false);
+        }
+    }
+
+    fn show(&mut self, banner: Banner, target: Option<ChatTarget>, sound: Option<&str>) -> bool {
+        match target {
+            Some(target) => self.posted.push(target),
+            None => self.test = Some((banner, sound.map(str::to_owned))),
+        }
+        !self.reject_banners
+    }
+}
+
+#[test]
+fn automatic_and_explicit_clears_use_the_owning_machine_even_without_a_banner() {
+    let (manager, mut queue) = manager();
+    let mut backend = Probe::default();
+    let settings = SettingsPreferences {
+        notification_sounds_enabled: false,
+        ..Default::default()
+    };
+    let mut peer = event(Finished);
+    peer.server_id = "machine-b".into();
+    manager.deliver(event(Finished), &settings, false);
+    manager.deliver(peer, &settings, false);
+    manager.deliver(event(ActionRequired), &settings, true);
+    manager.clear_notifications("machine-b", &SESSION.to_uppercase());
+    while let Ok(command) = queue.try_recv() {
+        backend.handle(command);
+    }
+
+    assert_eq!(backend.posted.len(), 2);
+    let first = &backend.posted[0];
+    let second = &backend.posted[1];
+    assert_eq!(first.activation.server_id, "machine-a");
+    assert_eq!(second.activation.server_id, "machine-b");
+    assert_ne!(first.key, second.key);
+    assert_eq!(
+        backend.cleared,
+        [first.key, second.key, first.key, second.key]
+    );
+}
+
+#[test]
+fn reset_reports_the_worker_result_without_requesting_authorization() {
+    let (manager, mut queue) = manager();
+    let mut backend = Probe::default();
+    for result in [false, true] {
+        backend.reset_result = result;
+        let mut response = manager.reset_profile();
+        backend.handle(queue.try_recv().unwrap());
+        assert_eq!(response.try_recv().unwrap(), result);
+    }
+    assert!(!backend.requested);
+    assert!(queue.is_empty());
+}
+
+#[test]
+fn rejected_banners_play_the_selected_sound_once_and_previews_report_errors() {
+    let (manager, mut queue) = manager();
+    let mut backend = Probe {
+        reject_banners: true,
+        ..Default::default()
+    };
+    let settings = SettingsPreferences {
+        chat_finished_sound_path: "finished.wav".into(),
+        action_required_sound_path: "action.wav".into(),
+        ..Default::default()
+    };
+    manager.deliver(event(Finished), &settings, false);
+    backend.handle(queue.try_recv().unwrap());
+    manager.deliver(event(ActionRequired), &settings, true);
+    backend.handle(queue.try_recv().unwrap());
+    let mut preview = manager.preview_sound("missing.wav");
+    backend.handle(queue.try_recv().unwrap());
+    assert!(!preview.try_recv().unwrap());
+    assert_eq!(
+        backend.played,
+        ["finished.wav", "action.wav", "missing.wav"]
+    );
+    assert_eq!(backend.posted.len(), 1);
+    assert!(!backend.requested);
+}
+
+#[test]
+fn status_queries_are_passive_and_only_the_request_returns_a_new_decision() {
+    let (manager, mut queue) = manager();
+    let mut backend = Probe::default();
+    let mut initial = manager.authorization_status();
+    backend.handle(queue.try_recv().unwrap());
+    assert_eq!(
+        initial.try_recv().unwrap(),
+        NotificationAuthorization::NotDetermined
+    );
+    assert!(!backend.requested);
+
+    let mut decision = manager.request_authorization();
+    backend.handle(queue.try_recv().unwrap());
+    assert_eq!(
+        decision.try_recv().unwrap(),
+        NotificationAuthorization::Denied
+    );
+    let mut refreshed = manager.authorization_status();
+    backend.handle(queue.try_recv().unwrap());
+    assert_eq!(
+        refreshed.try_recv().unwrap(),
+        NotificationAuthorization::Denied
+    );
+    assert!(queue.is_empty());
 }

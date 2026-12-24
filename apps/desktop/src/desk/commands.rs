@@ -1,21 +1,20 @@
+mod catalog;
+mod destinations;
+mod palette;
+mod panes;
+mod projects;
+
 use super::{Desk, DeskEvent, Destination, Direction, panes::Content, workspace::Tab};
-use crate::{
-    overlay::Overlay,
-    picker::{Item, Pick, Picker},
-};
-use gpui::{Context, KeyDownEvent, Window, prelude::*};
+use crate::overlay::Overlay;
+use gpui::{Context, KeyDownEvent, Window};
 use gpui_kit_assets::IconName;
 
 #[derive(gpui::Action, Debug, Clone, Copy, PartialEq, Eq)]
 #[action(namespace = desktop, no_json)]
-pub(super) enum Command {
+pub(crate) enum Command {
     NewChat,
     NewBot,
-    EditBot,
-    ForkBot,
-    FindBot,
     NewProject,
-    NewSection,
     NewTab,
     SideChat,
     Terminal,
@@ -28,9 +27,16 @@ pub(super) enum Command {
     NextItem,
     PreviousItem,
     DetachSplit,
+    Float,
+    Dock,
     Close,
+    CloseTab,
     Reopen,
     Find,
+    FindNext,
+    FindPrevious,
+    ReloadTerminalConfig,
+    Updates,
     Back,
     Forward,
     NextTab,
@@ -40,6 +46,7 @@ pub(super) enum Command {
     NextWorkspace,
     PreviousWorkspace,
     ToggleSidebar,
+    ToggleDebug,
     ToggleInspector,
     Settings,
     Account,
@@ -48,7 +55,6 @@ pub(super) enum Command {
     #[cfg(feature = "screen")]
     Simulator,
     Connect,
-    Refresh,
     Palette,
     Archive,
     Pin,
@@ -58,9 +64,13 @@ pub(super) enum Command {
 
 use Command::*;
 
-enum PaletteTarget {
-    Workspace(String),
-    Bot(String),
+impl Command {
+    pub(super) fn tab_only(self) -> bool {
+        matches!(
+            self,
+            NewTab | CloseTab | Reopen | SelectTab(_) | NextTab | PreviousTab | DetachSplit
+        )
+    }
 }
 
 type TabAction = (Command, &'static str, IconName);
@@ -95,61 +105,6 @@ const TAB_ACTIONS: &[TabAction] = &[
     (Simulator, "Simulator", IconName::Smartphone),
 ];
 
-const COMMANDS: &[(Command, &str, IconName)] = &[
-    (NewChat, "New Chat", IconName::SquarePen),
-    (NewBot, "New Bot…", IconName::Bot),
-    (EditBot, "Edit Bot…", IconName::Bot),
-    (ForkBot, "Fork Bot…", IconName::GitFork),
-    (FindBot, "Go to Bot…", IconName::Search),
-    (NewProject, "New Project…", IconName::Folder),
-    (NewSection, "New Section…", IconName::FolderPlus),
-    (NewTab, "New Tab", IconName::Plus),
-    (
-        PreviousTab,
-        "Previous Tab in Workspace",
-        IconName::ArrowLeft,
-    ),
-    (NextTab, "Next Tab in Workspace", IconName::ArrowRight),
-    (Split(Direction::Left), "Split Left", IconName::Columns2),
-    (Split(Direction::Right), "Split Right", IconName::Columns2),
-    (Split(Direction::Up), "Split Up", IconName::Rows2),
-    (Split(Direction::Down), "Split Down", IconName::Rows2),
-    (
-        FocusSplit(Direction::Left),
-        "Focus Split Left",
-        IconName::ArrowLeft,
-    ),
-    (
-        FocusSplit(Direction::Right),
-        "Focus Split Right",
-        IconName::ArrowRight,
-    ),
-    (
-        FocusSplit(Direction::Up),
-        "Focus Split Above",
-        IconName::ArrowUp,
-    ),
-    (
-        FocusSplit(Direction::Down),
-        "Focus Split Below",
-        IconName::ArrowDown,
-    ),
-    (DetachSplit, "Move Split to Tab", IconName::PanelTop),
-    (Close, "Close Split", IconName::X),
-    (Reopen, "Reopen Closed Pane", IconName::RotateCcw),
-    (Find, "Find in Chat…", IconName::Search),
-    (Pin, "Pin or Unpin Workspace", IconName::Pin),
-    (Archive, "Archive Workspace…", IconName::Archive),
-    (ToggleSidebar, "Show/Hide Sidebar", IconName::PanelLeft),
-    (ToggleInspector, "Show/Hide Inspector", IconName::PanelRight),
-    (Bots, "Switch to Bots", IconName::Bot),
-    (Code, "Switch to Code", IconName::Code),
-    (Account, "Codevisor Account…", IconName::User),
-    (Connect, "Connect to Server…", IconName::Monitor),
-    (Refresh, "Refresh Workspaces", IconName::RefreshCw),
-    (Settings, "Settings…", IconName::Settings),
-];
-
 impl Desk {
     pub(super) fn key(
         &mut self,
@@ -157,8 +112,35 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.overlay.is_some() && event.keystroke.key == "escape" {
-            self.dismiss(window, cx);
+        if self
+            .inspector
+            .as_ref()
+            .is_some_and(|details| details.lightbox)
+        {
+            return;
+        }
+        if self
+            .overlay
+            .as_ref()
+            .and_then(Overlay::palette_picker)
+            .is_some()
+        {
+            return;
+        }
+        if self.overlay.as_ref().is_some_and(|overlay| {
+            overlay.is::<desktop_projects::ProjectPicker>()
+                || overlay.is::<desktop_settings::SettingsPane>()
+        }) {
+            return;
+        }
+        if event.keystroke.key == "escape"
+            && (self.overlay.is_some() || self.panels.drawer.is_some())
+        {
+            if self.overlay.is_some() {
+                self.dismiss_overlay(window, cx);
+            } else {
+                self.close_drawer(window, cx);
+            }
             cx.stop_propagation();
             window.prevent_default();
         }
@@ -170,11 +152,24 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.overlay = None;
+        if self.bots.is_some() && command.tab_only() {
+            return;
+        }
+        if command != Palette {
+            self.overlay = None;
+        }
+        if matches!(
+            command,
+            Close | CloseTab | Float | DetachSplit | Dock | Split(_) | Find
+        ) && !self.menu_state(cx).allows(command)
+        {
+            return;
+        }
         if self.archived()
             && matches!(
                 command,
                 NewTab
+                    | CloseTab
                     | SideChat
                     | Terminal
                     | Browser
@@ -182,6 +177,8 @@ impl Desk {
                     | Changes
                     | Split(_)
                     | DetachSplit
+                    | Float
+                    | Dock
                     | Reopen
                     | ToggleInspector
                     | Pin
@@ -193,57 +190,80 @@ impl Desk {
             return;
         }
         match command {
-            NewSection => self.section_prompt(None, None, window, cx),
-            NewChat | NewProject => {
+            NewProject => self.new_project(window, cx),
+            NewChat => {
                 if self.bots.is_some() {
                     self.switch_mode(false, window, cx);
                 }
-                self.go(None, window, cx);
-                if command == NewProject {
-                    self.home.update(cx, |home, cx| home.projects(window, cx));
-                }
+                self.navigate(None, window, cx);
             }
-            NewBot | EditBot | ForkBot | FindBot => {
+            NewBot => {
                 self.switch_mode(true, window, cx);
                 if let Some(bots) = &self.bots {
-                    bots.sidebar.update(cx, |sidebar, cx| match command {
-                        NewBot => sidebar.new_bot(window, cx),
-                        ForkBot => sidebar.fork_selected(window, cx),
-                        FindBot => sidebar.focus_search(window, cx),
-                        _ => sidebar.edit_selected(window, cx),
-                    });
+                    bots.sidebar
+                        .update(cx, |sidebar, cx| sidebar.new_bot(window, cx));
                 }
             }
-            Palette => self.palette(window, cx),
+            Palette => self.toggle_command_palette(window, cx),
             NewTab => self.new_tab(None, window, cx),
-            Split(direction) => self.new_tab(Some(direction), window, cx),
+            Split(direction) => {
+                if !self.layout().is_some_and(|l| l.is_floating(&l.focus)) {
+                    self.new_tab(Some(direction), window, cx);
+                }
+            }
             SideChat | Terminal | Browser | File | Changes => self.tab(command, window, cx),
-            ToggleSidebar => {
-                self.state.sidebar = !self.state.sidebar;
-                self.save(cx);
-            }
-            ToggleInspector => {
-                self.state.inspector = !self.state.inspector;
-                self.show(false, window, cx);
-                self.save(cx);
-            }
+            ToggleDebug => cx.emit(DeskEvent::ToggleDebug),
+            ToggleSidebar => self.toggle_panel(super::panels::Side::Sidebar, window, cx),
+            ToggleInspector => self.toggle_panel(super::panels::Side::Inspector, window, cx),
             Account => cx.emit(DeskEvent::Account),
             #[cfg(feature = "screen")]
             Screen | Simulator => self.tab(command, window, cx),
             Connect => cx.emit(DeskEvent::OtherServer),
-            Refresh => self.refresh(),
-            Close if self.archived() => self.go(None, window, cx),
+            Close
+                if self
+                    .current()
+                    .is_some_and(|pane| self.bot_pages.pane(&pane.id).is_some()) =>
+            {
+                self.close_agent_page(window, cx);
+            }
+            Close if self.archived() || self.current().is_none() => {
+                cx.emit(DeskEvent::CloseWindow);
+                return;
+            }
             Close => self.close(window, cx),
+            CloseTab => {
+                if let Some(layout) = self.layout()
+                    && !layout.is_floating(&layout.focus)
+                {
+                    self.close_tab(&layout.focus.clone(), window, cx);
+                }
+            }
             Reopen => self.reopen(window, cx),
-            Back | Forward => self.history(command == Back, window, cx),
+            Back | Forward => {
+                if command == Back
+                    && let Some(chat) = self.thread(cx)
+                {
+                    chat.update(cx, |chat, cx| chat.close_bot_thread(window, cx));
+                } else if command != Back || !self.close_agent_page(window, cx) {
+                    self.history(command == Back, window, cx);
+                }
+            }
             NextWorkspace | PreviousWorkspace => {
                 self.cycle_workspace(command == NextWorkspace, window, cx)
             }
-            NextItem | PreviousItem if self.state.sidebar || self.workspace().is_none() => {
+            NextItem | PreviousItem
+                if self.bots.is_some()
+                    || self
+                        .panels
+                        .visible(super::panels::Side::Sidebar, &self.state)
+                    || self.workspace().is_none() =>
+            {
                 self.cycle_workspace(command == NextItem, window, cx)
             }
             NextItem | PreviousItem | NextTab | PreviousTab | NextSplit | PreviousSplit
-            | DetachSplit | SelectTab(_) | FocusSplit(_) => self.cycle(command, window, cx),
+            | DetachSplit | Float | Dock | SelectTab(_) | FocusSplit(_) => {
+                self.cycle(command, window, cx)
+            }
             Archive => {
                 if let Some(bots) = &self.bots {
                     bots.sidebar
@@ -258,82 +278,36 @@ impl Desk {
                 }
             }
             Settings => self.settings(window, cx),
+            Updates => self.show_updates(window, cx),
+            ReloadTerminalConfig => desktop_terminal::reload_ghostty_config(cx),
             Bots | Code => self.switch_mode(command == Bots, window, cx),
+            FindNext | FindPrevious => {
+                let forward = command == FindNext;
+                if let Some(chat) = &self.archived_chat {
+                    chat.transcript
+                        .update(cx, |view, cx| view.find_next(forward, window, cx));
+                } else if let Some(Content::Subagent(_, _, transcript)) =
+                    self.current().and_then(|p| self.views.get(&p.id))
+                {
+                    transcript.update(cx, |view, cx| view.find_next(forward, window, cx));
+                } else if let Some(Content::Chat(_, chat)) =
+                    self.current().and_then(|p| self.views.get(&p.id))
+                {
+                    chat.update(cx, |view, cx| view.find_next(forward, window, cx));
+                }
+            }
             Find if let Some(chat) = &self.archived_chat => {
                 chat.transcript.update(cx, |view, cx| view.find(window, cx))
             }
             Find => match self.current().and_then(|p| self.views.get(&p.id)) {
                 Some(Content::Chat(_, v)) => v.update(cx, |view, cx| view.find(window, cx)),
+                Some(Content::Subagent(_, _, v)) => v.update(cx, |view, cx| view.find(window, cx)),
                 Some(Content::File(_, v)) => v.update(cx, |view, cx| view.find(window, cx)),
                 Some(Content::Browser(_, v)) => v.update(cx, |view, cx| view.find(window, cx)),
                 _ => {}
             },
         }
         cx.notify();
-    }
-
-    fn palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut commands = Vec::new();
-        let mut choices = Vec::new();
-        let mut destinations = Vec::new();
-        let actions = COMMANDS.iter().chain(
-            tab_actions(&self.machine, self.client.is_remote())
-                .filter(|_| self.workspace().is_some()),
-        );
-        for (command, label, glyph) in actions {
-            if matches!(command, EditBot | ForkBot)
-                && (self.bots.is_none() || self.workspace().is_none())
-                || *command == FindBot && self.bots.is_none()
-                || *command == NewSection && self.bots.is_some()
-                || *command == Pin && self.bots.is_some()
-            {
-                continue;
-            }
-            commands.push(*command);
-            choices.push(Item::new(*label, "").icon(*glyph));
-        }
-        if let Some(bots) = &self.bots {
-            for bot in bots.sidebar.read(cx).destinations() {
-                choices.push(
-                    Item::new(bot.name, "Go to Bot")
-                        .icon(IconName::Bot)
-                        .terms(bot.id),
-                );
-                destinations.push(PaletteTarget::Bot(bot.session_id.to_owned()));
-            }
-        }
-        for workspace in self.nav.workspaces.iter().filter(|w| !w.is_archived) {
-            let bot = self
-                .nav
-                .project(&workspace.project_id)
-                .is_some_and(|p| p.is_bot);
-            if bot && self.bots.is_some() {
-                continue;
-            }
-            choices.push(
-                Item::new(&workspace.name, &workspace.handle)
-                    .icon(if bot { IconName::Bot } else { IconName::Folder })
-                    .terms(&workspace.project_id),
-            );
-            destinations.push(PaletteTarget::Workspace(workspace.id.clone()));
-        }
-        let title = "Search commands and workspaces";
-        let picker = cx.new(|cx| Picker::new(title, choices, window, cx));
-        cx.subscribe_in(&picker, window, move |this, _, event: &Pick, window, cx| {
-            this.dismiss(window, cx);
-            if let Pick::Selected(index) = event {
-                if let Some(&command) = commands.get(*index) {
-                    this.perform(command, window, cx);
-                } else if let Some(target) = destinations.get(*index - commands.len()) {
-                    match target {
-                        PaletteTarget::Workspace(id) => this.pick_workspace(id, window, cx),
-                        PaletteTarget::Bot(id) => this.pick_session(id, window, cx),
-                    }
-                }
-            }
-        })
-        .detach();
-        self.overlay = Some(Overlay::new(picker, 510., 430.));
     }
 
     pub(super) fn tab(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
@@ -344,7 +318,7 @@ impl Desk {
             cx.notify();
             return;
         }
-        let mut tab = match command {
+        let tab = match command {
             Terminal => Tab::terminal(),
             Browser => Tab::browser(None),
             #[cfg(feature = "screen")]
@@ -353,77 +327,61 @@ impl Desk {
             Simulator => Tab::display(true),
             SideChat => Tab::new("chat", "Side Chat"),
             Changes => Tab::new("review", "Changes"),
-            File => Tab::new("file", "Files"),
+            File => {
+                let Some(root) = self.file_root().filter(|root| !root.is_empty()) else {
+                    self.notice = Some("This workspace has no file directory.".into());
+                    cx.notify();
+                    return;
+                };
+                Tab::file_picker(root)
+            }
             _ => return,
         };
-        if matches!(command, File) {
-            let Some(ws) = self.workspace() else {
-                return;
-            };
-            let Some(path) = self.nav.directory(ws, self.current()) else {
-                return;
-            };
-            tab = tab.file(path);
-        }
         self.create(tab, None, window, cx);
-    }
-
-    fn history(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let previous = self.destination();
-        let (from, to) = if back {
-            (&mut self.back, &mut self.forward)
-        } else {
-            (&mut self.forward, &mut self.back)
-        };
-        while let Some(next) = from.pop() {
-            if self.nav.pane(&next.pane).is_none() || self.nav.workspace(&next.workspace).is_none()
-            {
-                continue;
-            }
-            if let Some(previous) = previous {
-                to.push(previous);
-            }
-            self.navigate(Some(next), window, cx);
-            return;
-        }
     }
 
     fn cycle(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = &self.state.selected else {
             return;
         };
+        let main = self.main_pane().map(|pane| pane.id.clone());
         let Some(layout) = self.state.layouts.get_mut(id) else {
             return;
         };
         match command {
+            Float => {
+                if !layout.float(&layout.focus.clone()) {
+                    return;
+                }
+            }
+            Dock => {
+                if !layout.dock(&layout.focus.clone()) {
+                    return;
+                }
+            }
             DetachSplit => {
                 if matches!(layout.active(), Some(crate::layout::Tree::Split { .. })) {
                     layout.detach(&layout.focus.clone());
                 }
             }
             SelectTab(index) => {
-                if let Some(tree) = layout.tabs.get(index) {
-                    let id = layout.tab_focus(tree).to_owned();
-                    layout.select(&id);
-                }
+                layout.choose_tab(main.as_deref(), index);
+            }
+            NextItem | PreviousItem | NextTab | PreviousTab => {
+                layout.step_tab(main.as_deref(), matches!(command, NextItem | NextTab));
             }
             FocusSplit(direction) => {
-                if let Some(next) = layout
-                    .active()
-                    .and_then(|tree| tree.adjacent(&layout.focus, direction))
-                {
-                    let id = next.to_owned();
+                let destination = layout
+                    .docked()
+                    .and_then(|tree| tree.adjacent(&layout.focus, direction).map(str::to_owned));
+                if let Some(id) = destination {
                     layout.select(&id);
                 }
             }
-            _ => {
-                let step = if matches!(command, PreviousItem | PreviousTab | PreviousSplit) {
-                    -1
-                } else {
-                    1
-                };
-                layout.cycle(step, matches!(command, PreviousSplit | NextSplit));
+            PreviousSplit | NextSplit => {
+                layout.cycle(if command == PreviousSplit { -1 } else { 1 }, true)
             }
+            _ => return,
         }
         self.show(true, window, cx);
         self.save(cx);
@@ -437,13 +395,13 @@ impl Desk {
             return;
         }
         if let Some(target) = self.sidebar_step(next) {
-            self.go(target, window, cx);
+            self.navigate(target, window, cx);
         }
     }
 
     pub(super) fn select_pane(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pane) = self.nav.pane(id) {
-            self.go(
+            self.navigate(
                 Some(Destination {
                     workspace: pane.workspace_id.clone(),
                     pane: id.into(),
@@ -455,12 +413,38 @@ impl Desk {
     }
 }
 
-#[cfg(all(test, feature = "screen"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn new_tab_and_command_palette_respect_the_servers_supported_displays() {
+    fn tabless_windows_still_support_split_navigation_and_bot_stepping() {
+        for action in [
+            NewTab,
+            CloseTab,
+            Reopen,
+            SelectTab(0),
+            PreviousTab,
+            NextTab,
+            DetachSplit,
+        ] {
+            assert!(action.tab_only());
+        }
+        for action in [
+            NewProject,
+            PreviousItem,
+            NextItem,
+            Split(Direction::Right),
+            NextSplit,
+            Close,
+        ] {
+            assert!(!action.tab_only());
+        }
+    }
+
+    #[cfg(feature = "screen")]
+    #[test]
+    fn new_tab_respects_the_servers_supported_displays() {
         let visible = |platform: &str, features: &[&str], remote| {
             let machine: desktop_core::navigation::Machine = serde_json::from_value(serde_json::json!({
                 "id":"test", "name":"Development", "version":"1", "platform":platform, "features":features

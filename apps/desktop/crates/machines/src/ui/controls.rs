@@ -56,7 +56,10 @@ impl View<'_, '_> {
             dangerous: false,
             action: Rc::new(move |cx| {
                 let _ = entity.update(cx, |pane, cx| {
-                    if pane.write.is_none() && pane.confirmation.is_none() {
+                    if matches!(pane.page, Page::Main)
+                        && pane.write.is_none()
+                        && pane.confirmation.is_none()
+                    {
                         action(pane, cx);
                     }
                 });
@@ -101,7 +104,13 @@ impl View<'_, '_> {
     pub(super) fn section(&self, title: impl Into<SharedString>, rows: Vec<Div>) -> Div {
         let title = title.into();
         self.group()
-            .when(!title.is_empty(), |col| col.child(self.heading(title)))
+            .when(!title.is_empty(), |col| {
+                col.child(
+                    self.heading(title.clone())
+                        .id(title)
+                        .role(gpui::Role::Heading),
+                )
+            })
             .child(self.card(rows))
     }
 
@@ -115,7 +124,7 @@ impl View<'_, '_> {
         column()
             .w_full()
             .flex_none()
-            .bg(theme.colors.list)
+            .bg(theme.group_box)
             .overflow_hidden()
             .rounded(px(10.))
             .border_1()
@@ -162,6 +171,7 @@ impl View<'_, '_> {
     pub(super) fn link(
         &self,
         id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
         content: Div,
         action: impl Fn(&mut MachinesPane, &mut Context<MachinesPane>) + 'static,
     ) -> Div {
@@ -169,12 +179,17 @@ impl View<'_, '_> {
         div().child(
             row()
                 .id(id.into())
+                .role(gpui::Role::Button)
+                .aria_label(label)
                 .w_full()
                 .gap(px(8.))
                 .rounded(px(5.))
                 .min_h(px(23.))
                 .when(self.pane.write.is_none(), |link| {
-                    link.cursor_pointer()
+                    link.focusable()
+                        .tab_index(0)
+                        .focus_visible(|s| s.bg(theme.list_hover))
+                        .cursor_pointer()
                         .hover(|s| s.bg(theme.list_hover))
                         .on_click(self.cx.listener(move |pane, _, _, cx| action(pane, cx)))
                 })
@@ -212,6 +227,9 @@ impl View<'_, '_> {
             .pb(px(20.))
             .child(
                 column()
+                    .id("machine-dialog")
+                    .role(gpui::Role::Dialog)
+                    .aria_label(title.to_owned())
                     .w_full()
                     .max_w(px(460.))
                     .max_h_full()
@@ -226,6 +244,8 @@ impl View<'_, '_> {
                     .overflow_hidden()
                     .child(
                         self.heading(title.to_owned())
+                            .id("machine-dialog-title")
+                            .role(gpui::Role::Heading)
                             .flex_none()
                             .text_size(px(17.))
                             .line_height(px(22.)),
@@ -233,15 +253,27 @@ impl View<'_, '_> {
                     .child(
                         column()
                             .id("machine-sheet-body")
+                            .track_scroll(&self.pane.scroll)
                             .overflow_y_scroll()
                             .min_h_0()
                             .gap(px(12.))
                             .child(body.flex_none())
-                            .when_some(self.pane.error.as_ref(), |col, error| {
-                                col.child(self.warning(error.clone()))
-                            })
+                            .when_some(
+                                self.pane.error.as_ref().or(self.pane.read_error.as_ref()),
+                                |col, error| {
+                                    col.child(
+                                        self.warning(error.clone())
+                                            .id("sheet-error")
+                                            .role(gpui::Role::Alert),
+                                    )
+                                },
+                            )
                             .when_some(self.pane.message.as_ref(), |col, message| {
-                                col.child(self.note(message.clone()))
+                                col.child(
+                                    self.note(message.clone())
+                                        .id("sheet-message")
+                                        .role(gpui::Role::Status),
+                                )
                             }),
                     )
                     .child(footer),

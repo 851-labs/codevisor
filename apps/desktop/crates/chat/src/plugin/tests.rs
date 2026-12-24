@@ -91,10 +91,9 @@ fn invalid_or_hidden_account_values_do_not_get_submitted() {
 }
 
 #[test]
-fn guided_account_keeps_the_generated_id_and_optional_name_separate_from_fields() {
+fn manual_account_keeps_the_optional_name_separate_from_fields() {
     let operation = Operation::Account {
         id: "s /1".into(),
-        guide_id: Some("guided".into()),
         oauth: false,
     };
     let call = operation
@@ -103,7 +102,7 @@ fn guided_account_keeps_the_generated_id_and_optional_name_separate_from_fields(
     assert_eq!(call.route, "/v1/plugins/s%20%2F1/accounts");
     assert_eq!(
         call.body,
-        json!({"values":{"label":"value"},"id":"guided","label":"Work"})
+        json!({"values":{"label":"value"},"label":"Work"})
     );
 }
 
@@ -111,7 +110,6 @@ fn guided_account_keeps_the_generated_id_and_optional_name_separate_from_fields(
 fn account_and_server_authorization_take_distinct_routes_and_mark_remote_sign_in() {
     let account = Operation::Account {
         id: "s".into(),
-        guide_id: None,
         oauth: true,
     };
     let call = account

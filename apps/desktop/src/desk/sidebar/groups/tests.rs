@@ -62,6 +62,31 @@ fn pinning_takes_priority_over_sections_bots_are_excluded_and_empty_sections_kee
 }
 
 #[test]
+fn palette_searches_every_active_group_once_in_expanded_sidebar_order() {
+    let (mut nav, mut state, sections, machine) = fixture(9);
+    state.grouping = Grouping::Project;
+    state.group_order = vec!["project:q".into()];
+    state.collapsed.extend([
+        "Workspaces".into(),
+        "project:q".into(),
+        format!("section:{SECTION}"),
+    ]);
+    state.pinned.insert("4".into());
+    nav.workspaces[5].is_archived = true;
+    nav.workspaces[6].project_id = "bot".into();
+    nav.workspaces[7].id = "Ada".into();
+    nav.workspaces[8].id = "ADA".into();
+    let list = Listing::build(&nav, &state, &sections, &machine, None);
+    assert_eq!(
+        list.destinations()
+            .iter()
+            .map(|w| w.id.as_str())
+            .collect::<Vec<_>>(),
+        ["4", "1", "2", "3", "Ada", "0"]
+    );
+}
+
+#[test]
 fn grouping_preserves_order_and_independent_collapsed_keys() {
     let (nav, mut state, sections, machine) = fixture(6);
     state.grouping = Grouping::Project;
@@ -101,6 +126,50 @@ fn archived_page_includes_the_selected_workspace_even_if_it_is_older() {
     let archive = list.groups.last().unwrap();
     assert!(!archive.more);
     assert_eq!(archive.roots.last().unwrap().id, "14");
+    let shown = list.visible_rows(archive, state.selected.as_deref());
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].0.id, "14");
+}
+
+#[test]
+fn archive_neighbors_follow_visible_sections_and_include_nested_forks_but_skip_quiet_children() {
+    let (mut nav, mut state, sections, machine) = fixture(10);
+    state.pinned.insert("1".into());
+    state.grouping = Grouping::Project;
+    state.group_order = vec!["project:q".into()];
+    state.collapsed.remove("Archived");
+    nav.sessions[3].created_by_agent_id = Some("s0".into());
+    nav.sessions[3].created_by_agent_machine_id = Some("host".into());
+    nav.sessions[5].forked_from_agent_id = Some("s1".into());
+    nav.sessions[5].forked_from_agent_machine_id = Some("host".into());
+    nav.workspaces[7].is_archived = true;
+    nav.workspaces[8].project_id = "bot".into();
+
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    assert_eq!(
+        list.active_sections(None),
+        [vec!["1", "5"], vec!["2"], vec!["9"], vec!["0", "4", "6"]]
+    );
+}
+
+#[test]
+fn a_collapsed_list_keeps_the_selected_child_in_its_place_without_exposing_other_rows() {
+    let (mut nav, mut state, sections, machine) = fixture(6);
+    state.grouping = Grouping::Machine;
+    state.pinned.insert("4".into());
+    state.selected = Some("3".into());
+    state.collapsed.insert(Id::List.key());
+    nav.sessions[3].created_by_agent_id = Some("s0".into());
+    nav.sessions[3].created_by_agent_machine_id = Some("host".into());
+
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    let selected = state.selected.as_deref();
+    assert_eq!(
+        list.active_sections(selected),
+        [vec!["4"], vec!["1", "2"], vec!["3"]]
+    );
+    let rows = list.visible_rows(list.groups.last().unwrap(), selected);
+    assert_eq!(rows[0].1, 0);
 }
 
 #[test]
@@ -182,4 +251,22 @@ fn subtitle_omits_project_heading_duplicate_branch_and_handle_matching_title() {
     state.row_details.remove(&RowDetail::Branch);
     w.name = w.handle.clone();
     assert!(subtitle(&state, w, None, "Project", true).is_empty());
+}
+
+#[test]
+fn project_copies_share_the_same_repository_heading_and_order_key() {
+    let (mut nav, mut state, sections, machine) = fixture(6);
+    for project in &mut nav.projects[..2] {
+        project.repo_key = Some("github.com/owner/repo".into());
+    }
+    state.grouping = Grouping::Project;
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    let nested: Vec<_> = list
+        .groups
+        .iter()
+        .filter(|group| group.id.nested())
+        .collect();
+    assert_eq!(nested.len(), 1);
+    assert_eq!(nested[0].id.key(), "project:repo|github.com/owner/repo");
+    assert_eq!(ids(nested[0]), ["0", "3", "4", "5"]);
 }

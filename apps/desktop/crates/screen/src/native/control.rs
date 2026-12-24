@@ -1,6 +1,9 @@
-use super::{CLIPBOARD, CONTROL, Channels, DISPLAY, SIMULATOR, send};
+use super::{
+    CLIPBOARD, CLIPBOARD_SHARING, CONTROL, CURSOR, Channels, DISPLAY, SIMULATOR, clipboard_mode,
+    send,
+};
 use crate::{
-    clipboard::Transfer,
+    clipboard::{MESSAGE_LIMIT, Sharing, Transfer},
     input::Input,
     session::{Access, Command, InputQueue, Updates},
 };
@@ -18,9 +21,9 @@ pub(super) async fn run(
     channels: Channels,
     commands: &mut InputQueue,
     updates: &Updates,
-    switch: watch::Sender<Option<String>>,
+    switch: watch::Sender<Option<Instant>>,
     simulator: bool,
-    media: &codevisor_media::MediaSession,
+    rotate: watch::Sender<u8>,
 ) -> Result<()> {
     let (sender, mut incoming) = mpsc::channel(32);
     let mut readers = JoinSet::new();
@@ -29,7 +32,9 @@ pub(super) async fn run(
         let stream = channel.clone();
         readers.spawn(async move {
             while let Ok(Some(packet)) = stream.recv().await {
-                if packet.payload.len() > 81920 {
+                if packet.payload.len() > MESSAGE_LIMIT
+                    || (kind == CURSOR && packet.payload.len() > crate::cursor::MAX_BYTES)
+                {
                     continue;
                 }
                 if let Ok(mut value) = serde_json::from_slice::<Value>(&packet.payload)
@@ -53,12 +58,20 @@ pub(super) async fn run(
     let mut sequence = 0u64;
     let mut heartbeat = time::interval(Duration::from_secs(1));
     let mut transfer = None;
+    if !simulator {
+        updates.send_modify(|view| view.sharing = Sharing::Off);
+    }
+    let mut display = super::display::Display::default();
 
     loop {
         let event = tokio::select! {
             Some(done) = readers.join_next() => {
-                if matches!(done?, CONTROL | SIMULATOR) {
+                let kind = done?;
+                if matches!(kind, CONTROL | SIMULATOR) {
                     bail!("Host closed the control channel.")
+                }
+                if matches!(kind, CLIPBOARD | CLIPBOARD_SHARING) {
+                    clipboard_closed(kind, &channels, &mut transfer, updates).await?;
                 }
                 continue
             }
@@ -111,7 +124,7 @@ pub(super) async fn run(
                         if matches {
                             lease = None;
                             request = None;
-                            Transfer::cancel(&mut transfer, updates, None);
+                            stop_clipboard(&channels, &mut transfer, updates).await?;
                             updates.send_modify(|s| {
                                 s.access = Access::Denied(
                                     msg[key]["reason"]
@@ -128,52 +141,47 @@ pub(super) async fn run(
                     if let Ok(state) = serde_json::from_value::<crate::simulator::DeviceState>(
                         msg["state"]["_0"].clone(),
                     ) {
-                        if state.turns() != updates.borrow().device.turns() {
-                            let count = updates
-                                .borrow()
-                                .picture
-                                .as_ref()
-                                .map_or(0, |p| p.stripes.len());
-                            for stream in 0..count {
-                                media.request_refresh(stream as u8, true);
-                            }
+                        if state.turns() != *rotate.borrow() {
+                            rotate.send_replace(state.turns());
                         }
                         updates.send_modify(|s| s.device = state);
                     }
                     continue;
                 }
-                DISPLAY => {
-                    if msg.get("ready").is_some() {
-                        updates.send_modify(|s| s.resizable = true);
-                    }
-                    if let Some(reason) = msg["unavailable"]["_0"].as_str() {
-                        updates.send_modify(|s| {
-                            s.resizable = false;
-                            s.notice = Some(reason.into());
-                        });
-                    }
+                CURSOR => {
+                    crate::cursor::RemoteCursor::receive(updates, &msg);
                     continue;
                 }
-                CLIPBOARD => match Transfer::receive(&mut transfer, &msg, updates) {
-                    Some(reply) => (kind, reply),
+                DISPLAY => match display.receive(&msg, updates) {
+                    Some(response) => (DISPLAY, response),
                     None => continue,
                 },
+                CLIPBOARD if lease.is_some() => {
+                    match Transfer::receive(&mut transfer, &msg, updates) {
+                        Some(reply) => (kind, reply),
+                        None => continue,
+                    }
+                }
                 _ => continue,
             },
             Event::Command(cmd) => match cmd {
-                Command::Control(true) if !simulator && lease.is_none() && request.is_none() => {
+                Command::Control(Some(serial))
+                    if !simulator && lease.is_none() && request.is_none() =>
+                {
                     let id = Uuid::new_v4();
                     request = Some((id, Instant::now()));
-                    updates.send_modify(|s| s.access = Access::Requesting);
+                    updates.send_modify(|s| {
+                        s.request = Some(serial);
+                        s.access = Access::Requesting;
+                    });
                     (CONTROL, json!({"request":{"id":id}}))
                 }
-                Command::Control(false) => {
+                Command::Control(None) => {
                     request = None;
-                    if let Some(cancel) = Transfer::cancel(&mut transfer, updates, None) {
-                        send(&channels[&CLIPBOARD], cancel).await?;
-                    }
+                    stop_clipboard(&channels, &mut transfer, updates).await?;
                     updates.send_modify(|s| {
                         s.access = Access::Viewing;
+                        s.request = None;
                         s.clipboard_busy = false;
                     });
                     let Some(id) = lease.take() else { continue };
@@ -183,13 +191,7 @@ pub(super) async fn run(
                     (SIMULATOR, json!({"key":{"usage":key.hid,"down":down}}))
                 }
                 Command::Input(event) if lease.is_some() => {
-                    let event = match event {
-                        Input::Key(k, true, ..) if k.mac == 255 => {
-                            json!({"text":{"_0":char::from_u32(k.sym&0xffffff).unwrap_or_default()}})
-                        }
-                        Input::Key(k, false, ..) if k.mac == 255 => continue,
-                        _ => event.native(),
-                    };
+                    let event = event.native();
                     sequence += 1;
                     (
                         CONTROL,
@@ -197,18 +199,30 @@ pub(super) async fn run(
                     )
                 }
                 Command::Switch(id) if !simulator => {
-                    switch.send_replace(Some(id));
+                    updates.send_modify(|s| s.switch_to(id));
+                    switch.send_replace(Some(Instant::now() + super::SWITCH_TIMEOUT));
                     continue;
                 }
-                Command::Resize(size) if !simulator => (
-                    DISPLAY,
-                    match size {
-                        Some((w, h)) => json!({"resize":{"width":w,"height":h}}),
-                        None => json!({"restore":{}}),
-                    },
-                ),
+                Command::Resize(size, _) if !simulator => match display.request(size) {
+                    Some(message) => (DISPLAY, message),
+                    None => continue,
+                },
                 Command::Simulator(msg) if simulator => (SIMULATOR, msg),
-                Command::Clipboard(action) if lease.is_some() && transfer.is_none() => {
+                Command::ShareClipboard(true) if lease.is_some() && transfer.is_none() => {
+                    if !Sharing::start(updates) {
+                        continue;
+                    }
+                    (CLIPBOARD_SHARING, clipboard_mode(true))
+                }
+                Command::ShareClipboard(false) if lease.is_some() => {
+                    stop_clipboard(&channels, &mut transfer, updates).await?;
+                    continue;
+                }
+                Command::Clipboard(action)
+                    if lease.is_some()
+                        && transfer.is_none()
+                        && updates.borrow().sharing.manual() =>
+                {
                     let (t, msg) = Transfer::begin(action);
                     transfer = Some(t);
 
@@ -218,8 +232,47 @@ pub(super) async fn run(
                 _ => continue,
             },
         };
-        time::timeout(Duration::from_secs(5), send(&channels[&kind], msg))
-            .await
-            .context("The control channel stopped responding.")??;
+        send(&channels[&kind], msg).await?;
     }
+}
+
+async fn clipboard_closed(
+    kind: u8,
+    channels: &Channels,
+    transfer: &mut Option<Transfer>,
+    updates: &Updates,
+) -> Result<()> {
+    if kind == CLIPBOARD {
+        let stopped = Sharing::stop(transfer, updates);
+        updates.send_modify(|s| s.sharing = Sharing::Unavailable);
+        if stopped.sharing {
+            send(&channels[&CLIPBOARD_SHARING], clipboard_mode(false)).await?;
+        }
+        return Ok(());
+    }
+    let sharing = updates.borrow().sharing.clone();
+    if sharing.available() {
+        if sharing.active()
+            && let Some(cancel) = Sharing::stop(transfer, updates).cancel
+        {
+            send(&channels[&CLIPBOARD], cancel).await?;
+        }
+        updates.send_modify(|s| s.sharing = Sharing::Manual);
+    }
+    Ok(())
+}
+
+async fn stop_clipboard(
+    channels: &Channels,
+    transfer: &mut Option<Transfer>,
+    updates: &Updates,
+) -> Result<()> {
+    let stopped = Sharing::stop(transfer, updates);
+    if stopped.sharing {
+        send(&channels[&CLIPBOARD_SHARING], clipboard_mode(false)).await?;
+    }
+    if let Some(cancel) = stopped.cancel {
+        send(&channels[&CLIPBOARD], cancel).await?;
+    }
+    Ok(())
 }

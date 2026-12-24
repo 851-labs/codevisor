@@ -24,6 +24,23 @@ impl Profile {
         Self(profile)
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn legacy_alias(dir: &Path) -> Option<Self> {
+        for alias in ["/tmp", "/var"] {
+            let Ok(link) = std::fs::read_link(alias) else {
+                continue;
+            };
+            let target = Path::new("/").join(link);
+            if target != Path::new("/private").join(&alias[1..]) {
+                continue;
+            }
+            if let Ok(rest) = dir.strip_prefix(target) {
+                return Some(Self::new(&Path::new(alias).join(rest)));
+            }
+        }
+        None
+    }
+
     pub fn key(&self, kind: Kind, origin: &str) -> Result<Key> {
         let profile = self.0.context("Invalid credential profile directory")?;
         let origin = server_origin(kind, origin)?;

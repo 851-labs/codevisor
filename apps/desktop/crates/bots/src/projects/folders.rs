@@ -1,5 +1,6 @@
+use crate::editor::Route;
 use crate::sheet::{self, Sheet};
-use desktop_core::{Client, segment};
+use desktop_core::segment;
 use desktop_ui::{column, icon, muted, row, run};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, IntoElement, Render, Role, Task, Window, div,
@@ -14,8 +15,7 @@ use gpui_kit_assets::IconName;
 use serde::Deserialize;
 
 pub(super) struct Folders {
-    client: Client,
-    machine: String,
+    target: Route,
     listing: Option<Listing>,
     loading: Option<Task<()>>,
     error: Option<String>,
@@ -43,6 +43,11 @@ impl EventEmitter<DismissEvent> for Folders {}
 
 impl Sheet for Folders {
     fn submit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.target.check() {
+            self.error = Some(error.to_string());
+            cx.notify();
+            return;
+        }
         if let Some(listing) = &self.listing
             && self.loading.is_none()
         {
@@ -53,16 +58,10 @@ impl Sheet for Folders {
 }
 
 impl Folders {
-    pub fn open(
-        client: Client,
-        machine: String,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Self> {
+    pub fn open(target: Route, window: &mut Window, cx: &mut App) -> Entity<Self> {
         let view = cx.new(|cx| {
             let mut folders = Self {
-                client,
-                machine,
+                target,
                 listing: None,
                 loading: None,
                 error: None,
@@ -78,11 +77,15 @@ impl Folders {
         let url = path
             .map(|path| format!("/v1/fs/list?path={}", segment(path)))
             .unwrap_or_else(|| "/v1/fs/list".to_owned());
-        let client = self.client.clone();
+        let target = self.target.clone();
         self.error = None;
         self.loading = Some(run(
             cx,
-            async move { client.get(&url).await },
+            async move {
+                let listing = target.verified().await?.get(&url).await?;
+                target.check()?;
+                Ok(listing)
+            },
             |view, result, _| {
                 view.loading = None;
                 match result {
@@ -97,8 +100,10 @@ impl Folders {
 
 impl Render for Folders {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut content =
-            sheet::body().child(sheet::title(format!("Choose Folder on {}", self.machine)));
+        let mut content = sheet::body().child(sheet::title(format!(
+            "Choose Folder on {}",
+            self.target.name()
+        )));
         if let Some(listing) = &self.listing {
             let hover = cx.theme().list_hover;
             let location = row()

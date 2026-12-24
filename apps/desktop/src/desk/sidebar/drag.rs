@@ -175,7 +175,7 @@ impl Desk {
                             key.clone_from(moved);
                         }
                     }
-                    self.save(cx);
+                    self.save_sidebar(cx);
                     cx.notify();
                 }
             }

@@ -1,24 +1,27 @@
-use crate::{
-    Client, Socket,
-    navigation::{Machine, Navigation},
-};
-use anyhow::{Context, Result, bail, ensure};
-use futures_util::StreamExt;
+mod events;
+mod feed;
+
+use crate::navigation::{Machine, Navigation};
 use serde::Deserialize;
-use std::{collections::HashSet, time::Duration};
-use tokio::{
-    sync::mpsc,
-    time::{sleep, timeout},
-};
+use std::{collections::HashSet, fmt};
+
+pub use feed::{Feed, subscribe, verified_navigation, verify_machine};
 
 #[derive(Debug)]
 pub enum Update {
     Snapshot(Machine, Box<Navigation>),
     Delta(Box<Delta>),
     Catalog,
+    UpdateRun,
+    FirstRun,
+    FeatureFlags,
+    Availability { channel: String, available: bool },
+    Mcp { id: Option<String> },
+    PluginSubscriptions { session_id: Option<String> },
     Bots,
     Settings,
     Offline(String),
+    IdentityMismatch,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,152 +112,30 @@ fn merge<T>(
     }
 }
 
-pub struct Feed {
-    pub updates: mpsc::Receiver<Update>,
-    pub reload: mpsc::Sender<()>,
-}
-
-pub fn subscribe(client: Client) -> Feed {
-    let (tx, updates) = mpsc::channel(32);
-    let (reload, mut reloads) = mpsc::channel(1);
-    crate::spawn(async move {
-        loop {
-            tokio::select! {
-                _ = tx.closed() => break,
-                command = reloads.recv() => if command.is_none() { break; },
-                result = follow(&client, &tx) => {
-                    if let Err(error) = result {
-                        if tx.send(Update::Offline(format!("{error:#}"))).await.is_err() { break; }
-                        tokio::select! {
-                            _ = tx.closed() => break,
-                            _ = sleep(Duration::from_secs(3)) => (),
-                            _ = reloads.recv() => (),
-                        }
-                    }
-                }
-            }
-        }
-    });
-    Feed { updates, reload }
-}
-
-async fn follow(client: &Client, tx: &mpsc::Sender<Update>) -> Result<()> {
-    let (machine, mut snapshot): (Machine, Navigation) =
-        tokio::try_join!(client.get("/v1/info"), client.get("/v1/navigation"))?;
-    snapshot.normalize();
-    let mut cursor = snapshot.event_cursor;
-    tx.send(Update::Snapshot(machine, Box::new(snapshot)))
-        .await?;
-    let mut socket = client
-        .socket(&format!("/v1/events/socket?since={cursor}&sync=1"))
-        .await?;
-    loop {
-        let bytes = timeout(Duration::from_secs(60), next_frame(&mut socket)).await??;
-        if let Some(update) = decode(&mut cursor, &bytes)? {
-            tx.send(update).await?;
-        }
-    }
-}
-
-async fn next_frame(socket: &mut Socket) -> Result<Vec<u8>> {
-    use tokio_tungstenite::tungstenite::Message;
-    while let Some(message) = socket.next().await {
-        match message? {
-            Message::Text(text) => return Ok(text.as_bytes().to_vec()),
-            Message::Binary(data) => return Ok(data.into()),
-            Message::Close(_) => break,
-            _ => {}
-        }
-    }
-    bail!("The server closed the connection")
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Envelope<'a> {
-    id: u64,
-    kind: &'a str,
-    previous_event_id: Option<u64>,
-}
-
-fn decode(cursor: &mut u64, bytes: &[u8]) -> Result<Option<Update>> {
-    let event: Envelope = serde_json::from_slice(bytes)?;
-    if event.kind == "snapshot_required" {
-        bail!("The server requested a fresh snapshot");
-    }
-    if event.kind == "keepalive" {
-        ensure!(event.id == *cursor, "Missed updates");
-        return Ok(None);
-    }
-    if event.id <= *cursor {
-        return Ok(None);
-    }
-    ensure!(
-        event.previous_event_id.is_none_or(|prior| prior == *cursor),
-        "Missed updates"
-    );
-    let update = match event.kind {
-        "navigation.changed" => {
-            #[derive(Deserialize)]
-            struct Payload {
-                payload: Delta,
-            }
-            let frame: Payload =
-                serde_json::from_slice(bytes).context("Refreshing workspace list")?;
-            ensure!(
-                event.id == frame.payload.changes.event_cursor,
-                "Invalid navigation cursor"
-            );
-            Some(Update::Delta(Box::new(frame.payload)))
-        }
-        "bot.updated" | "bot.message" => Some(Update::Bots),
-        "harness.auth.updated" | "harness.lifecycle.updated" => Some(Update::Catalog),
-        "sync.changed" => Some(Update::Settings),
-        _ => None,
-    };
-    *cursor = event.id;
-    Ok(update)
-}
-
 impl Delta {
+    pub fn archives_workspace(&self, id: &str) -> bool {
+        self.changes
+            .workspaces
+            .iter()
+            .any(|ws| ws.id.eq_ignore_ascii_case(id) && ws.is_archived)
+    }
+
     pub fn sessions(&self) -> &[crate::navigation::Session] {
         &self.changes.sessions
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.trim() == id && !id.contains(char::is_control)
+}
 
-    #[test]
-    fn apply_navigation_stream_in_order_and_reject_gaps_before_mutating() {
-        let mut cursor = 6;
-        let mut snapshot: Navigation = serde_json::from_str(
-            r#"{
-            "eventCursor":6,"projects":[],"workspaces":[],"sessions":[],"panes":[],
-            "checkouts":[{"id":"a","path":"/a"},{"id":"b","path":"/b"}]
-        }"#,
-        )
-        .unwrap();
-        let update = br#"{"kind":"navigation.changed","id":10,"previousEventId":7,"payload":{
-            "eventCursor":10,"projects":[],"workspaces":[],"sessions":[],"panes":[],
-            "deleted":[{"table":"checkouts","id":"a"}],"checkouts":[{"id":"b","path":"/new"}]
-        }}"#;
-        assert!(decode(&mut cursor, update).is_err());
-        assert_eq!(cursor, 6);
-        assert!(
-            decode(&mut cursor, br#"{"kind":"update.changed","id":7}"#)
-                .unwrap()
-                .is_none()
-        );
-        let Some(Update::Delta(delta)) = decode(&mut cursor, update).unwrap() else {
-            panic!()
-        };
-        snapshot.apply(*delta);
-        assert_eq!(snapshot.checkouts.len(), 1);
-        assert_eq!(snapshot.checkouts[0].path, "/new");
-        assert_eq!(cursor, 10);
-        assert!(decode(&mut cursor, update).unwrap().is_none());
-        assert!(decode(&mut cursor, br#"{"kind":"keepalive","id":12}"#).is_err());
+#[derive(Debug)]
+pub(crate) struct IdentityMismatch;
+
+impl fmt::Display for IdentityMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("The server at this address changed. Connect again to review it.")
     }
 }
+
+impl std::error::Error for IdentityMismatch {}

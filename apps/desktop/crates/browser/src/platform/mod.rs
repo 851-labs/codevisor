@@ -3,23 +3,32 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::WebView;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::finished;
+pub(crate) use macos::{clear_store, finished};
 
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
 pub use windows::WebView;
+#[cfg(target_os = "windows")]
+pub(crate) use windows::clear_store;
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::WebView;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::reset;
 
 #[cfg(any(test, not(target_os = "macos")))]
 pub(crate) mod keys;
+mod links;
+#[cfg(any(test, target_os = "windows"))]
+mod loading;
+mod popup;
+pub(crate) use popup::{PendingPopup, PopupRequest};
 
 use crate::{
-    BrowserEvent, location,
+    BrowserEvent, BrowserLinkDestination, BrowserRoute, location,
     navigation::{Proxy, Snapshot},
     plugin::{Launch, Message},
 };
@@ -41,23 +50,42 @@ pub enum Config {
 pub enum Action {
     Back,
     Forward,
-    Reload { bypass_cache: bool },
+    Reload {
+        bypass_cache: bool,
+    },
     Stop,
     Zoom(f64),
+    #[cfg(not(target_os = "macos"))]
+    DeveloperTools,
+}
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub enum Query {
+    Find,
+    Document,
+    Activity,
 }
 
 pub enum Event {
     Download(String, Box<dyn crate::downloads::Transfer>),
     DownloadFailed,
     Ready,
+    #[cfg(target_os = "windows")]
+    Cancelled,
     #[cfg(target_os = "linux")]
     PageFocused,
     State(Snapshot),
     Failed(Failure),
     Navigate(Url),
     Emit(BrowserEvent),
+    Route(BrowserRoute),
+    Popup(PendingPopup, BrowserLinkDestination),
+    CopyLink(String),
     Plugin(Message),
     Found(u64, [usize; 2]),
+    Document(u64, crate::document::Snapshot),
+    Activity(u64, bool),
     #[cfg(not(target_os = "macos"))]
     Key(keys::Shortcut),
 }
@@ -82,6 +110,7 @@ pub struct Events {
     sender: Sender<Event>,
     plugin: Option<Launch>,
     password: Option<Rc<str>>,
+    popup: Option<Rc<popup::PopupScope>>,
 }
 
 impl Events {
@@ -94,11 +123,28 @@ impl Events {
             sender,
             plugin,
             password,
+            popup: None,
         }
     }
 
     pub fn send(&self, event: Event) {
+        if self
+            .popup
+            .as_ref()
+            .is_some_and(|scope| !scope.can_queue(self.sender.len()))
+        {
+            return;
+        }
         let _ = self.sender.try_send(event);
+    }
+
+    fn closed_by_page(&self) {
+        if self.plugin.is_none() {
+            self.send(Event::Route(BrowserRoute::Close));
+            if let Some(scope) = &self.popup {
+                scope.close();
+            }
+        }
     }
 
     fn reflects_password(&self, value: &str) -> bool {
@@ -124,10 +170,10 @@ impl Events {
     }
 
     fn download_name(&self, source: &str, name: String) -> Option<String> {
-        if self.reflects_password(source) || location::contains_plugin_path(source) {
+        let url = Url::parse(source).ok()?;
+        if self.reflects_password(source) || location::plugin_path(source, &url) {
             return None;
         }
-        let url = Url::parse(source).ok()?;
         if !location::is_web(&url) && !matches!(url.scheme(), "blob" | "data") {
             return None;
         }
@@ -167,46 +213,94 @@ impl Events {
         self.send(Event::State(snapshot));
     }
 
-    pub fn find_result(&self, revision: u64, data: &str) {
-        if let Ok(counts) = serde_json::from_str(data) {
-            self.send(Event::Found(revision, counts));
+    pub fn evaluated(&self, query: Query, revision: u64, data: &str) {
+        if self.plugin.is_some() || data.len() > 160 * 1024 {
+            return;
+        }
+        match query {
+            Query::Activity => {
+                if let Ok([idle]) = serde_json::from_str::<[bool; 1]>(data) {
+                    self.send(Event::Activity(revision, idle));
+                }
+            }
+            Query::Find => {
+                if let Ok(counts) = serde_json::from_str(data) {
+                    self.send(Event::Found(revision, counts));
+                }
+            }
+            Query::Document => {
+                if let Ok(mut state) = serde_json::from_str::<crate::document::Snapshot>(data)
+                    && !self.reflects_password(&state.page)
+                {
+                    if let Some(icons) = &mut state.icons {
+                        icons.truncate(16);
+                        icons.retain(|url| !self.reflects_password(url));
+                    }
+                    self.send(Event::Document(revision, state));
+                }
+            }
         }
     }
 
+    fn accepts_navigation(&self, text: &str) -> bool {
+        !self.reflects_password(text)
+            && self
+                .popup
+                .as_ref()
+                .is_none_or(|scope| !self.sender.is_closed() && scope.active())
+    }
+
     pub fn allow(&self, text: &str, frame: Frame) -> bool {
-        if self.reflects_password(text) {
+        if !self.accepts_navigation(text) {
             return false;
         }
         let Ok(url) = Url::parse(text) else {
             return false;
         };
+        if location::plugin_path(text, &url) {
+            let Some(launch) = &self.plugin else {
+                return false;
+            };
+            if frame == Frame::Child {
+                return launch.is_frame(&url);
+            }
+        }
         if frame == Frame::Child {
             return matches!(url.scheme(), "about" | "data" | "blob") || location::is_web(&url);
         }
-        if let Some(id) = location::session(&url) {
+        let navigation = matches!(frame, Frame::Main | Frame::Popup(_));
+        if navigation
+            && let Some(id) = location::session(text)
+            && !self
+                .plugin
+                .as_ref()
+                .is_some_and(|launch| launch.contains_secret(text))
+        {
             self.send(Event::Emit(BrowserEvent::OpenSession(id)));
             return false;
         }
         if let Some(launch) = &self.plugin {
-            if frame != Frame::Popup && launch.is_shell(&url) {
+            if !matches!(frame, Frame::Popup(_)) && launch.is_shell(&url) {
                 return true;
             }
-            if matches!(frame, Frame::Main | Frame::Popup)
-                && let Some(external) = launch.external(text)
-            {
+            if navigation && let Some(external) = launch.external(text) {
                 self.send(Event::Plugin(Message::Open(external)));
             }
             return false;
         }
-        if text == "about:blank" {
-            return frame != Frame::Popup;
-        }
-        if !location::is_web(&url) || location::contains_plugin_path(text) {
+        if navigation && location::sign_in_return(text) {
+            self.send(Event::Route(BrowserRoute::SignInReturn));
             return false;
         }
-        if frame == Frame::Popup {
-            if let Some(target) = location::navigation(text).filter(location::shareable) {
-                self.send(Event::Emit(BrowserEvent::NewTab(target.into())));
+        if text == "about:blank" {
+            return !matches!(frame, Frame::Popup(_));
+        }
+        if !location::is_web(&url) {
+            return false;
+        }
+        if let Frame::Popup(destination) = frame {
+            if let Some(link) = self.link(text) {
+                self.open_link(&link, destination);
             }
             return false;
         }
@@ -225,8 +319,20 @@ impl Events {
 pub enum Frame {
     Main,
     Child,
-    Popup,
+    Popup(BrowserLinkDestination),
     Response,
+}
+
+impl Frame {
+    fn popup(tab: bool, shift: bool, alt: bool) -> Self {
+        use BrowserLinkDestination::*;
+        Self::Popup(match (tab, shift, alt) {
+            (true, _, true) => SplitRight,
+            (true, false, _) => BackgroundTab,
+            (false, true, _) => Window,
+            _ => ForegroundTab,
+        })
+    }
 }
 
 pub fn target(url: &Url) -> Url {
@@ -238,84 +344,4 @@ pub fn target(url: &Url) -> Url {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn native_downloads_cannot_import_plugin_content_or_display_credentials() {
-        let (sender, _) = async_channel::unbounded();
-        let events = Events {
-            sender,
-            plugin: None,
-            password: Some(Rc::from("synthetic-password")),
-        };
-        for source in [
-            "file:///tmp/test",
-            "https://local.test/v1/plugins/apps/one?token=test",
-            "https://example.org/%73ynthetic-password",
-        ] {
-            assert_eq!(events.download_name(source, "file".into()), None);
-        }
-        let source = "https://example.org/report?token=private-value";
-        for name in [
-            "%70rivate-value.csv",
-            "synthetic-password",
-            "http://proxy.localhost:123/",
-        ] {
-            assert_eq!(
-                events.download_name(source, name.into()).as_deref(),
-                Some("download")
-            );
-        }
-        assert_eq!(
-            events.download_name(source, "report.csv".into()).as_deref(),
-            Some("report.csv")
-        );
-        assert_eq!(
-            events
-                .download_name("blob:https://example.org/test", "export.txt".into())
-                .as_deref(),
-            Some("export.txt")
-        );
-    }
-
-    #[test]
-    fn popup_destinations_are_filtered_before_a_workspace_event_is_created() {
-        let (sender, receiver) = async_channel::unbounded();
-        let events = Events {
-            sender,
-            plugin: None,
-            password: Some(Rc::from("synthetic-credential")),
-        };
-        for address in [
-            "https://host/path/%73ynthetic-credential",
-            "file:///tmp",
-            "javascript:alert(1)",
-            "http://host/?code=one",
-            "https://host/v1/plugins/panes/token/",
-            "codevisor://session/not-an-id",
-        ] {
-            assert!(!events.allow(address, Frame::Popup));
-        }
-        assert!(receiver.is_empty());
-        events.state(Snapshot {
-            url: "https://site.test/".into(),
-            title: "test synthetic-credential".into(),
-            ..Default::default()
-        });
-        assert!(
-            matches!(receiver.try_recv(), Ok(Event::State(snapshot)) if snapshot.title.is_empty())
-        );
-        assert!(!events.allow("https://example.net/", Frame::Popup));
-        assert!(
-            matches!(receiver.try_recv(), Ok(Event::Emit(BrowserEvent::NewTab(url))) if url == "https://example.net/")
-        );
-        assert!(!events.allow(
-            "codevisor://session/e90e88f6-a448-4b20-a9f3-205089c3eec5",
-            Frame::Main
-        ));
-        assert!(
-            matches!(receiver.try_recv(), Ok(Event::Emit(BrowserEvent::OpenSession(id))) if id == "e90e88f6-a448-4b20-a9f3-205089c3eec5")
-        );
-    }
-}
+mod tests;

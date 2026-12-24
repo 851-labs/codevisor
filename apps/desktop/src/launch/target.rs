@@ -5,6 +5,7 @@ use desktop_projects::{PickerTarget, ProjectDirectory, ProjectEvent, Selection};
 pub(super) enum Target {
     Pane(Existing),
     Scratch,
+    Missing(desktop_projects::MissingCheckout),
     Pending(Selection),
     Project(Selection, ProjectDirectory),
 }
@@ -65,12 +66,20 @@ impl Target {
 
     pub fn resolved(mut selection: Selection, directory: Option<ProjectDirectory>) -> Self {
         let Some(directory) = directory else {
-            return Self::Scratch;
+            return Self::Pending(selection);
         };
         if !directory.is_git {
             selection.new_worktree = false;
         }
         Self::Project(selection, directory)
+    }
+
+    pub fn missing(&self) -> Option<&desktop_projects::MissingCheckout> {
+        if let Self::Missing(missing) = self {
+            Some(missing)
+        } else {
+            None
+        }
     }
 
     pub fn pending(&self) -> bool {
@@ -120,7 +129,7 @@ impl Target {
             (Some(old), Some(new)) => {
                 old.id.eq_ignore_ascii_case(&new.id) && old.new_worktree == new.new_worktree
             }
-            (None, None) => self.pane() == next.pane(),
+            (None, None) => self.pane() == next.pane() && self.missing() == next.missing(),
             _ => false,
         }
     }

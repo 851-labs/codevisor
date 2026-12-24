@@ -1,16 +1,27 @@
 use crate::{
-    FileRoute, InspectorEvent, InspectorProfile, editor::Source, location::Location, paths,
-    review::Review, routes::Routes, tree::Tree, widgets::*,
+    Document, FileRoute, InspectorEvent, InspectorProfile,
+    editor::{Documents, Sessions, Source},
+    location::Location,
+    paths,
+    review::Review,
+    routes::Routes,
+    tree::Tree,
+    widgets::*,
 };
 use desktop_core::{Client, navigation::Pane};
 use desktop_ui::{column, row};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Sizable,
+    ActiveTheme,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
 };
 use gpui_kit_assets::IconName as I;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FileDeleted {
+    pub path: String,
+}
 
 pub struct FilePane {
     client: Client,
@@ -18,9 +29,13 @@ pub struct FilePane {
     location: Location,
     profile: Option<InspectorProfile>,
     content: Content,
+    sessions: Sessions,
+    _bindings: Vec<Subscription>,
     routes: Routes,
     explorer: Option<Entity<Tree>>,
     show_explorer: bool,
+    menu_open: bool,
+    obscured: bool,
 }
 
 enum Content {
@@ -30,6 +45,28 @@ enum Content {
 }
 
 impl Content {
+    fn bind(&self, window: &mut Window, cx: &mut Context<FilePane>) -> Vec<Subscription> {
+        match self {
+            Self::File(source) => {
+                let document = source.read(cx).document.clone();
+                let deleted = cx.subscribe(&document, |pane, doc, event: &FileDeleted, cx| {
+                    if let Self::File(source) = &pane.content
+                        && source.read(cx).document == doc
+                        && source.read(cx).deleted(cx)
+                        && FilePane::same_path(&pane.location.path, &event.path)
+                    {
+                        cx.emit(FileDeleted {
+                            path: pane.location.path.clone(),
+                        });
+                    }
+                });
+                vec![routes(source, window, cx), forward(source, cx), deleted]
+            }
+            Self::Review(review) => vec![forward(review, cx)],
+            Self::Directory(tree) => vec![routes(tree, window, cx), forward(tree, cx)],
+        }
+    }
+
     fn view(&self) -> AnyView {
         match self {
             Self::File(source) => source.clone().into(),
@@ -39,6 +76,7 @@ impl Content {
     }
 }
 
+impl EventEmitter<FileDeleted> for FilePane {}
 impl EventEmitter<InspectorEvent> for FilePane {}
 
 impl FilePane {
@@ -65,6 +103,7 @@ impl FilePane {
         crate::keyboard::install(cx);
         let location = Location::new(&cwd, &path);
         let directory = path.is_empty() || path == cwd || path.ends_with(['/', '\\']);
+        let mut sessions = Sessions::default();
         let content = if diff && !location.saved() {
             let review = cx.new(|cx| {
                 Review::new(
@@ -76,50 +115,18 @@ impl FilePane {
                     cx,
                 )
             });
-            forward(&review, cx);
             Content::Review(review)
         } else if directory && !location.saved() {
             let tree =
                 cx.new(|cx| Tree::open_page(client.clone(), location.path.clone(), window, cx));
-            routes(&tree, window, cx);
-            forward(&tree, cx);
             Content::Directory(tree)
         } else {
-            let profile = profile.filter(|_| !location.saved());
-            let mut create = || {
-                cx.new(|cx| {
-                    Source::new(
-                        client.clone(),
-                        location.clone(),
-                        profile.map(|p| p.draft(&location.path)),
-                        window,
-                        cx,
-                    )
-                })
-            };
-            let source = match profile {
-                Some(profile) => profile.document(&location.path, create),
-                None => create(),
-            };
-            let mut toggle = source.read(cx).preview_action();
-            cx.observe(&source, move |_, source, cx| {
-                let next = source.read(cx).preview_action();
-                if next != toggle {
-                    toggle = next;
-                    cx.notify();
-                }
-            })
-            .detach();
-            let closing = source.downgrade();
-            cx.on_release(move |_, cx| {
-                let _ = closing.update(cx, Source::flush_autosave);
-            })
-            .detach();
-            routes(&source, window, cx);
-            forward(&source, cx);
-            Content::File(source)
+            Content::File(sessions.open(profile, &client, &location, window, cx))
         };
+        let bindings = content.bind(window, cx);
         Self {
+            sessions,
+            _bindings: bindings,
             client,
             cwd,
             location,
@@ -128,14 +135,58 @@ impl FilePane {
             routes: Routes::default(),
             explorer: None,
             show_explorer: false,
+            menu_open: false,
+            obscured: false,
         }
     }
 
-    pub fn file_name(path: &str) -> String {
-        let file = Location::new("", path);
-        match file.name() {
-            "" => "Open File".to_owned(),
-            name => name.to_owned(),
+    pub fn in_directory(&self, root: &str) -> bool {
+        Self::same_path(&self.cwd, root)
+    }
+
+    pub fn deleted(&self, path: &str, cx: &App) -> bool {
+        matches!(&self.content, Content::File(source) if source.read(cx).deleted(cx))
+            && Self::same_path(&self.location.path, &Self::resolve_path(&self.cwd, path))
+    }
+
+    pub fn navigate(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Content::File(source) = &self.content else {
+            return false;
+        };
+        let location = Location::new(&self.cwd, path);
+        if !location.saved() && (path.is_empty() || path == self.cwd || path.ends_with(['/', '\\']))
+        {
+            return false;
+        }
+        if !Self::same_path(&location.path, &self.location.path) {
+            self.sessions.remember(source.read(cx), cx);
+            source.update(cx, |source, cx| source.flush(cx));
+            self.content = Content::File(self.sessions.open(
+                self.profile.as_ref(),
+                &self.client,
+                &location,
+                window,
+                cx,
+            ));
+            self.location = location;
+            self._bindings = self.content.bind(window, cx);
+            self.cover(self.obscured, cx);
+        }
+        self.show_explorer = false;
+        cx.notify();
+        true
+    }
+
+    pub fn sync_recents(&self, recents: &mut crate::FileRecents, root: &str, cx: &mut App) -> bool {
+        match &self.content {
+            Content::File(source) if source.read(cx).loaded(cx) => {
+                recents.record(root, &self.location.path)
+            }
+            Content::Directory(tree) => {
+                tree.update(cx, |tree, cx| tree.set_recents(recents, cx));
+                false
+            }
+            _ => false,
         }
     }
 
@@ -143,7 +194,7 @@ impl FilePane {
         &mut self,
         from: &str,
         to: &str,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<String> {
         let Content::File(source) = &self.content else {
@@ -153,16 +204,18 @@ impl FilePane {
             return None;
         }
         let path = paths::renamed(&self.location.path, from, to)?;
-        if let Some(profile) = &self.profile
-            && !profile.rename_document(&self.location.path, &path, source)
-        {
+        let location = Location::new("", &path);
+        let document = source.read(cx).document.clone();
+        if !Documents::rename(
+            self.profile.as_ref(),
+            &document,
+            &self.location.path,
+            &location,
+            cx,
+        ) {
             return None;
         }
-        self.location = Location::new("", &path);
-        let draft = self.profile.as_ref().map(|profile| profile.draft(&path));
-        source.update(cx, |source, cx| {
-            source.follow_rename(self.location.clone(), draft, window, cx)
-        });
+        self.location = location;
         cx.notify();
         Some(path)
     }
@@ -191,6 +244,11 @@ impl FilePane {
         }
     }
 
+    pub fn can_find(&self, cx: &App) -> bool {
+        self.visible_tree().is_some()
+            || matches!(&self.content, Content::File(source) if source.read(cx).can_find(cx))
+    }
+
     pub fn find(&self, window: &mut Window, cx: &mut App) {
         if let Content::File(source) = &self.content
             && self.visible_tree().is_none()
@@ -199,6 +257,17 @@ impl FilePane {
         } else {
             self.focus(window, cx);
         }
+    }
+
+    pub fn can_dispatch_document(&self, command: Document, cx: &App) -> bool {
+        matches!(&self.content, Content::File(source) if source.read(cx).can_dispatch(command, cx))
+    }
+
+    pub fn dispatch_document(&self, command: Document, window: &mut Window, cx: &mut App) -> bool {
+        let Content::File(source) = &self.content else {
+            return false;
+        };
+        source.update(cx, |source, cx| source.dispatch(command, window, cx))
     }
 
     pub fn reveal(&self, line: Option<u32>, rendered: bool, window: &mut Window, cx: &mut App) {
@@ -240,6 +309,9 @@ impl FilePane {
                 }));
             }
         }
+        menu = menu.item(
+            item("Open File…", I::FolderOpen, Self::toggle_explorer).checked(pane.show_explorer),
+        );
         if !pane.location.saved() {
             menu = menu
                 .item(item("Copy Path", I::Copy, |this, _, cx| {
@@ -270,8 +342,8 @@ impl FilePane {
             } else {
                 let tree =
                     cx.new(|cx| Tree::new(self.client.clone(), self.cwd.clone(), window, cx));
-                routes(&tree, window, cx);
-                forward(&tree, cx);
+                routes(&tree, window, cx).detach();
+                forward(&tree, cx).detach();
                 self.explorer = Some(tree);
             }
             if let Some(tree) = &self.explorer
@@ -289,17 +361,16 @@ fn routes<T: EventEmitter<FileRoute> + 'static>(
     child: &Entity<T>,
     window: &mut Window,
     cx: &mut Context<FilePane>,
-) {
+) -> Subscription {
     cx.subscribe_in(child, window, |this, _, route: &FileRoute, window, cx| {
         this.routes.dispatch(route, window, cx)
     })
-    .detach();
 }
 
 fn forward<T: EventEmitter<InspectorEvent> + 'static>(
     child: &Entity<T>,
     cx: &mut Context<FilePane>,
-) {
+) -> Subscription {
     cx.subscribe(child, |this, _, event: &InspectorEvent, cx| {
         if matches!(event, InspectorEvent::OpenFile(_)) {
             this.show_explorer = false;
@@ -307,72 +378,76 @@ fn forward<T: EventEmitter<InspectorEvent> + 'static>(
         }
         cx.emit(event.clone());
     })
-    .detach();
 }
 
-impl Render for FilePane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let browsing = matches!(self.content, Content::Directory(_));
-        let title = match &self.content {
+impl FilePane {
+    pub fn title(&self) -> String {
+        match &self.content {
             Content::File(_) => self.location.name().to_owned(),
             Content::Directory(_) => "Open File".into(),
             Content::Review(_) if self.location.path == self.cwd => "Changes".into(),
             Content::Review(_) => paths::relative(&self.cwd, &self.location.path),
-        };
+        }
+    }
+
+    pub fn cover(&mut self, covered: bool, cx: &mut Context<Self>) {
+        self.obscured = covered;
+        if let Content::File(source) = &self.content {
+            source.update(cx, |source, cx| {
+                source.cover_media(self.obscured || self.menu_open, cx)
+            });
+        }
+    }
+
+    pub fn controls(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if matches!(self.content, Content::Directory(_)) {
+            return None;
+        }
         let weak = cx.weak_entity();
         let mut bar = row()
-            .w_full()
-            .h(px(35.))
-            .flex_shrink_0()
-            .gap(px(5.))
-            .px(px(8.))
-            .text_size(px(13.))
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .when(!browsing, |s| {
-                s.child(
-                    tool("explorer", I::PanelLeft, "Open File", cx)
-                        .when(self.show_explorer, |s| s.bg(cx.theme().accent))
-                        .on_click(cx.listener(|this, _, win, cx| this.toggle_explorer(win, cx))),
-                )
-            })
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(title)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .max_w(px(260.)),
-            )
-            .child(div().flex_1());
+            .id("file-controls")
+            .h(px(38.))
+            .flex_none()
+            .rounded_full()
+            .px(px(3.))
+            .border_1()
+            .border_color(cx.theme().border.opacity(0.72))
+            .bg(cx.theme().background)
+            .shadow_sm();
         if let Content::File(source) = &self.content
-            && let Some(toggle) = source.read(cx).preview_action()
+            && let Some(toggle) = source.read(cx).preview_action(cx)
         {
             bar = bar.child(toggle.button(source, cx));
         }
-        if !browsing {
-            bar = bar.child(
+        Some(
+            bar.child(
                 Button::new("file-actions")
                     .ghost()
-                    .small()
+                    .rounded_full()
+                    .w(px(36.))
                     .icon(I::CircleEllipsis)
                     .tooltip("File Actions")
                     .accessibility_label("File Actions")
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
                         let Some(owner) = weak.upgrade() else {
                             return menu;
                         };
                         Self::file_menu(&owner, menu, cx)
+                            .scrollable(true)
+                            .max_h(window.viewport_size().height * 0.85)
                     })
                     .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                        if cfg!(any(target_os = "linux", target_os = "windows"))
-                            && let Content::File(source) = &this.content
-                        {
-                            source.update(cx, |source, cx| source.cover_media(*open, cx));
-                        }
+                        this.menu_open = *open;
+                        this.cover(this.obscured, cx);
                     })),
-            );
-        }
+            )
+            .into_any_element(),
+        )
+    }
+}
+
+impl Render for FilePane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         column()
             .id("file-pane")
             .size_full()
@@ -390,7 +465,6 @@ impl Render for FilePane {
                     cx.stop_propagation();
                 }
             }))
-            .child(bar)
             .child(
                 row()
                     .w_full()

@@ -1,16 +1,22 @@
-use super::{Disclosure, Kind, Line, project};
+use super::{Disclosure, Kind, Line, Row, project};
 use crate::model::History;
 use std::{collections::HashSet, sync::Arc};
 
 pub(crate) fn timeline(history: &History, disclosure: &Disclosure) -> Vec<Line> {
-    build(history, disclosure, false)
+    build(history, disclosure, Mode::Chat)
 }
 
 pub(crate) fn archive(history: &History, disclosure: &Disclosure) -> Vec<Line> {
-    build(history, disclosure, true)
+    build(history, disclosure, Mode::Archive)
 }
 
-fn build(history: &History, disclosure: &Disclosure, read_only: bool) -> Vec<Line> {
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Mode {
+    Chat,
+    Archive,
+}
+
+fn build(history: &History, disclosure: &Disclosure, mode: Mode) -> Vec<Line> {
     let mut lines = Vec::new();
     if history.before.is_none() {
         append_setups(&mut lines, history, None);
@@ -29,6 +35,14 @@ fn build(history: &History, disclosure: &Disclosure, read_only: bool) -> Vec<Lin
             }
         }
         let item = &turn.item;
+        if turn.is_marker() {
+            append_setups(
+                &mut lines,
+                history,
+                Some(item.message_id.as_ref().unwrap_or(&item.id)),
+            );
+            continue;
+        }
         if item.origin.as_deref() == Some("event") {
             continue;
         }
@@ -36,7 +50,7 @@ fn build(history: &History, disclosure: &Disclosure, read_only: bool) -> Vec<Lin
         for card in item.cards().chain(extra) {
             let card = match pending {
                 Some(current) if current.key == card.key => current,
-                _ if card.is_pending() && !read_only => continue,
+                _ if card.is_pending() && mode != Mode::Archive => continue,
                 _ => card,
             };
             if seen.insert(&card.key) {
@@ -57,6 +71,27 @@ fn build(history: &History, disclosure: &Disclosure, read_only: bool) -> Vec<Lin
         lines.push(Line::Interaction(card.clone()));
     }
     lines
+}
+
+pub(super) fn append_bot_message(lines: &mut Vec<Line>, mut row: Row) {
+    if let Kind::Event(event) = &row.kind {
+        let Some(event) = event.for_bot() else {
+            return;
+        };
+        if event.thread_id.is_some()
+            && let Some(Line::Message(previous)) = lines.last_mut()
+            && let Kind::Event(open) = &mut previous.kind
+            && open.thread_id == event.thread_id
+        {
+            Arc::make_mut(open)
+                .events
+                .extend(event.events.iter().cloned());
+            return;
+        }
+        row.kind = Kind::Event(event);
+        row.gap = 12.;
+    }
+    lines.push(Line::Message(row));
 }
 
 fn append_setups(lines: &mut Vec<Line>, history: &History, id: Option<&String>) {

@@ -1,0 +1,213 @@
+use super::{Command, Desk};
+use crate::{
+    desk::panels::Side,
+    overlay::Overlay,
+    picker::{Choice, Palette, Pick, Section},
+};
+use desktop_inspector::InspectorTab;
+use gpui::{Action, App, Context, FocusHandle, Window, prelude::*};
+use gpui_kit_assets::IconName;
+
+pub(super) enum Target {
+    Command(Command),
+    Rename(String),
+    RenameChat(String),
+    Inspector(InspectorTab),
+    Document(desktop_inspector::Document),
+    Pane(FocusHandle, Box<dyn Action>),
+    Workspace(String),
+    Bot {
+        machine: String,
+        connection: desktop_core::ConnectionId,
+        session: String,
+    },
+    Peer(crate::desk::fleet::PeerTarget),
+}
+
+impl Target {
+    fn selected<'a>(targets: &'a [Self], event: &Pick, same_pane: bool) -> Option<&'a Self> {
+        let Pick::Selected(index) = event else {
+            return None;
+        };
+        targets
+            .get(*index)
+            .filter(|target| same_pane || target.independent_of_pane())
+    }
+
+    fn independent_of_pane(&self) -> bool {
+        use Command::*;
+        matches!(
+            self,
+            Self::Command(NewChat | NewBot | NewProject | Settings | ToggleSidebar | Updates)
+                | Self::Workspace(_)
+                | Self::Bot { .. }
+                | Self::Peer(_)
+        )
+    }
+}
+
+pub(super) type Entry = (Choice, Target);
+
+#[derive(Default)]
+pub(super) struct Catalog {
+    sections: Vec<Section>,
+    targets: Vec<Target>,
+}
+
+impl Catalog {
+    pub(super) fn section(
+        &mut self,
+        title: impl Into<String>,
+        entries: impl IntoIterator<Item = Entry>,
+    ) {
+        let choices: Vec<_> = entries
+            .into_iter()
+            .map(|(choice, target)| {
+                self.targets.push(target);
+                choice
+            })
+            .collect();
+        if !choices.is_empty() {
+            self.sections.push(Section {
+                title: title.into(),
+                choices,
+            });
+        }
+    }
+}
+
+pub(super) fn choice(action: &dyn Action, title: &str, icon: IconName, cx: &App) -> Choice {
+    let shortcut = cx
+        .key_bindings()
+        .borrow()
+        .bindings_for_action(action)
+        .rev()
+        .find_map(|binding| match binding.keystrokes() {
+            [key] => Some(key.clone()),
+            _ => None,
+        });
+    Choice::new(title, icon).shortcut(shortcut)
+}
+
+pub(super) fn command(command: Command, title: &str, icon: IconName, cx: &App) -> Entry {
+    (choice(&command, title, icon, cx), Target::Command(command))
+}
+
+impl Desk {
+    pub fn toggle_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(overlay) = &self.overlay {
+            if let Some(picker) = overlay.palette_picker() {
+                picker.update(cx, |_, cx| cx.emit(Pick::Cancel));
+            }
+            return;
+        }
+        if self.account_visible {
+            return;
+        }
+        let focus = window.focused(cx);
+        let workspace = self.state.selected.clone();
+        let pane = self.layout().map(|layout| layout.focus.clone());
+        let Catalog { sections, targets } = self.palette_catalog(window, cx);
+        let picker = cx.new(|cx| Palette::new(sections, window, cx));
+        cx.subscribe_in(
+            &picker,
+            window,
+            move |this, picker, event: &Pick, window, cx| {
+                if this.overlay.as_ref().and_then(Overlay::palette_picker) != Some(picker) {
+                    return;
+                }
+                this.overlay = None;
+                let same_pane = this.state.selected == workspace
+                    && this.layout().map(|layout| layout.focus.as_str()) == pane.as_deref();
+                if let Some(previous) = focus
+                    .as_ref()
+                    .filter(|handle| same_pane && handle.is_rendered(window))
+                {
+                    previous.focus(window, cx);
+                } else {
+                    this.focus_current(window, cx);
+                }
+                cx.notify();
+                if let Some(target) = Target::selected(&targets, event, same_pane) {
+                    this.run_palette_target(target, window, cx);
+                }
+            },
+        )
+        .detach();
+        self.overlay = Some(Overlay::palette(picker, cx));
+        cx.notify();
+    }
+
+    fn run_palette_target(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
+        match target {
+            Target::Command(command) => self.perform(*command, window, cx),
+            Target::RenameChat(id) => self.rename_chat(id, window, cx),
+            Target::Rename(id) => {
+                if self.nav.workspace(id).is_some_and(|ws| !ws.is_archived) {
+                    self.rename_workspace(id, window, cx);
+                }
+            }
+            Target::Inspector(tab) => {
+                self.panel_visibility(Side::Inspector, true, window, cx);
+                if let Some(details) = &self.inspector {
+                    details
+                        .view
+                        .update(cx, |view, cx| view.select(*tab, window, cx));
+                }
+            }
+            Target::Document(action) => {
+                self.dispatch_document(*action, window, cx);
+            }
+            Target::Pane(focus, action) => {
+                let focus = focus.clone();
+                let action = action.boxed_clone();
+                window.defer(cx, move |window, cx| {
+                    focus.dispatch_action(action.as_ref(), window, cx)
+                });
+            }
+            Target::Workspace(id) => {
+                if self.nav.workspace(id).is_some_and(|ws| !ws.is_archived) {
+                    self.pick_workspace(id, window, cx);
+                }
+            }
+            Target::Bot {
+                machine,
+                connection,
+                session,
+            } => {
+                if self
+                    .machine_for(*connection)
+                    .is_some_and(|m| m.id == *machine)
+                {
+                    self.bot_sidebar.update(cx, |sidebar, cx| {
+                        sidebar.open_destination(*connection, session, cx)
+                    });
+                }
+            }
+            Target::Peer(target) => self.send_to_peer(target.clone(), cx),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_pane_actions_cannot_close_or_archive_a_different_workspace() {
+        let targets = [
+            Target::Command(Command::Close),
+            Target::Command(Command::Archive),
+            Target::Workspace("docs".into()),
+            Target::Command(Command::CloseTab),
+        ];
+        for index in [0, 1, 3] {
+            assert!(Target::selected(&targets, &Pick::Selected(index), true).is_some());
+            assert!(Target::selected(&targets, &Pick::Selected(index), false).is_none());
+        }
+        assert!(
+            matches!(Target::selected(&targets, &Pick::Selected(2), false), Some(Target::Workspace(id)) if id == "docs")
+        );
+        assert!(Target::selected(&targets, &Pick::Cancel, true).is_none());
+    }
+}

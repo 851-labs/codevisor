@@ -23,6 +23,7 @@ pub struct Display {
 
 #[derive(Clone, Deserialize)]
 pub struct Unavailable {
+    pub id: String,
     pub name: String,
     pub problem: String,
 }
@@ -40,8 +41,7 @@ pub struct Reply {
     pub control_lease: bool,
     pub displays: Vec<Display>,
     pub display: Option<Display>,
-    #[serde(default)]
-    pub unavailable: Vec<Unavailable>,
+    pub unavailable: Option<Vec<Unavailable>>,
     #[serde(default)]
     pub engines: Vec<String>,
     #[serde(default)]
@@ -69,9 +69,13 @@ pub struct Challenge {
 
 #[derive(Deserialize)]
 pub struct Info {
+    pub id: Option<String>,
+    #[serde(rename = "machineId")]
+    pub machine_id: Option<String>,
     pub name: String,
     pub platform: String,
     pub kind: String,
+    #[serde(default)]
     pub features: Vec<String>,
 }
 
@@ -88,10 +92,37 @@ impl Info {
     }
 }
 
+#[derive(Clone)]
 pub struct Host {
+    pub preferences: Option<crate::preferences::Store>,
     pub client: Client,
-    pub target: Option<String>,
+    pub target: Target,
     pub identity: Identity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    Desktop,
+    Simulator(String),
+    ComputerUse(Uuid),
+}
+
+impl Target {
+    pub fn display_id(&self) -> Option<String> {
+        match self {
+            Self::Desktop => None,
+            Self::Simulator(id) => Some(format!("simulator:{id}")),
+            Self::ComputerUse(session) => Some(format!("computer-use:{session}")),
+        }
+    }
+
+    pub fn is_desktop(&self) -> bool {
+        matches!(self, Self::Desktop)
+    }
+
+    pub fn is_preview(&self) -> bool {
+        matches!(self, Self::ComputerUse(_))
+    }
 }
 
 #[derive(Clone)]
@@ -153,7 +184,7 @@ impl Host {
             "version": 1, "operation": operation, "viewerId": viewer,
             "workspaceId": self.identity.install, "paneId": self.identity.pane
         });
-        if let Some(target) = &self.target {
+        if let Some(target) = self.target.display_id() {
             body["displayId"] = json!(target);
         }
         if let Some(session) = session {
@@ -183,13 +214,18 @@ impl Host {
             valid_key(host_key) && valid_key(nonce),
             "Invalid challenge from the host."
         );
-        let display = self.target.as_deref().or(display);
+        let target = self.target.display_id();
+        let display = target.as_deref().or(display);
         let target = display.unwrap_or_default();
         ensure!(
             !target.contains(['\r', '\n', '\x0b', '\x0c', '\u{85}', '\u{2028}', '\u{2029}']),
             "Invalid display identifier."
         );
-        let intent = if open { "open" } else { "attach" };
+        let intent = if open && !self.target.is_preview() {
+            "open"
+        } else {
+            "attach"
+        };
         let key = self.identity.public_key();
         let message = format!(
             "codevisor.screen-sharing.start.v1\nstart\n{host_key}\n{nonce}\n{key}\n{viewer}\n{intent}\n{target}"
@@ -197,7 +233,7 @@ impl Host {
         let signature = self.identity.key.sign(message.as_bytes());
         let mut request = self.request("start", viewer, None);
         request["engine"] = json!("v2");
-        request["chroma"] = json!("420");
+        request["chroma"] = json!("444");
         request["app"] = self.app();
         request["intent"] = json!(intent);
         request["proof"] = json!({"nonce": nonce, "signature": hex::encode(signature.to_bytes())});
@@ -225,13 +261,14 @@ mod tests {
     fn signed_simulator_start_binds_app_endpoint_host_viewer_intent_and_udid() {
         let secret = [9; 32];
         let host = Host {
+            preferences: None,
             client: Client::new("http://localhost", None).unwrap(),
             identity: Identity {
                 key: SigningKey::from_bytes(&secret),
                 install: Uuid::nil(),
                 pane: Uuid::from_u128(15),
             },
-            target: Some("simulator:4EA00110-E9FF-465A-93DF-AFCDB4BD1200".into()),
+            target: Target::Simulator("4EA00110-E9FF-465A-93DF-AFCDB4BD1200".into()),
         };
         let challenge = Challenge {
             host_key: "a1".repeat(32),
@@ -241,6 +278,7 @@ mod tests {
             .start(Uuid::from_u128(20), &challenge, None, false)
             .unwrap();
         let endpoint = codevisor_net::endpoint_id_for(&secret);
+        assert_eq!(request["chroma"], "444");
         assert_eq!(request["media"]["endpointId"], endpoint);
         assert_eq!(request["app"]["key"], endpoint);
         assert_eq!(
@@ -268,8 +306,45 @@ mod tests {
     }
 
     #[test]
+    fn preview_keeps_the_chat_target_even_if_a_desktop_was_previously_selected() {
+        let chat = Uuid::parse_str("FCD47D0B-93CE-4517-84CF-F0EA82370C34").unwrap();
+        let host = Host {
+            preferences: None,
+            client: Client::new("https://remote.invalid", None).unwrap(),
+            identity: Identity {
+                key: SigningKey::from_bytes(&[7; 32]),
+                install: Uuid::nil(),
+                pane: chat,
+            },
+            target: Target::ComputerUse(chat),
+        };
+        let viewer = Uuid::from_u128(3);
+        let challenge = Challenge {
+            host_key: "a1".repeat(32),
+            nonce: "02".repeat(32),
+        };
+        let start = host
+            .start(viewer, &challenge, Some("vnc:screen"), true)
+            .unwrap();
+        assert_eq!(start["intent"], "attach");
+        for request in [
+            host.request("capabilities", viewer, None),
+            start,
+            host.request("heartbeat", viewer, Some(&"11".repeat(32))),
+            host.request("stop", viewer, Some(&"11".repeat(32))),
+        ] {
+            assert_eq!(
+                request["displayId"],
+                "computer-use:fcd47d0b-93ce-4517-84cf-f0ea82370c34"
+            );
+        }
+    }
+
+    #[test]
     fn loopback_mac_is_not_a_remote_desktop() {
         let info = Info {
+            id: None,
+            machine_id: None,
             name: "Mac".into(),
             platform: "darwin".into(),
             kind: "local".into(),

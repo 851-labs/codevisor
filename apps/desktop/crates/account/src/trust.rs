@@ -20,39 +20,135 @@ impl AccountPane {
         cx.notify();
     }
 
-    pub(super) fn select_machine(&mut self, target: &Target, cx: &mut Context<Self>) {
-        if self.busy() || self.approval.is_some() || !matches!(self.page, Page::Home) {
-            return;
+    pub fn machine_access(&self) -> Option<MachineAccess> {
+        let session = self.session.as_ref()?;
+        session
+            .remotes
+            .access(&session.roster, session.protected_local_id())
+    }
+
+    pub fn owns_connection(&self, device: &str, connection: desktop_core::ConnectionId) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            session
+                .remotes
+                .owns_connection(&session.roster, device, connection)
+        })
+    }
+
+    pub fn reconnect_candidates(&self) -> Vec<String> {
+        let Some(session) = self.reconnect_session() else {
+            return Vec::new();
+        };
+        session
+            .remotes
+            .reconnect_candidates(&session.roster, session.protected_local_id())
+    }
+
+    pub fn reconnect_machine(&mut self, device_id: &str, cx: &mut Context<Self>) -> bool {
+        if self.reconnect_session().is_none() {
+            return false;
         }
         let Some(session) = &mut self.session else {
-            return;
+            return false;
         };
-        let Some(machine) = session.roster.get(&target.device_id) else {
-            return;
+        let local = session
+            .local_machine
+            .as_ref()
+            .map(|machine| machine.id.as_str());
+        let started = session
+            .remotes
+            .reconnect(&session.roster, local, device_id, |attempt| {
+                Self::start_connection(attempt, cx)
+            });
+        if started {
+            cx.notify();
+        }
+        started
+    }
+
+    fn reconnect_session(&self) -> Option<&Session> {
+        let session = self.session.as_ref()?;
+        let resolving_local = self.local.is_some() && session.local_machine.is_none();
+        let refreshing = session.refresh.is_some() || session.refresh_error.is_some();
+        if self.busy() || resolving_local || refreshing || session.hub_error.is_some() {
+            return None;
+        }
+        Some(session)
+    }
+
+    pub fn review_machine_key(&mut self, device_id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(session) = self.machine_session(device_id) else {
+            return false;
         };
-        if &machine.target != target || session.is_local(machine.id()) {
-            return;
+        let Some(review) = session.key_review(device_id) else {
+            return false;
+        };
+        self.error = None;
+        self.page = Page::Trust(review);
+        cx.notify();
+        true
+    }
+
+    pub fn connect_machine(
+        &mut self,
+        device_id: &str,
+        sandbox_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(session) = self.machine_session(device_id) else {
+            return false;
+        };
+        let Some(machine) = session.roster.registration(device_id) else {
+            return false;
+        };
+        let selection = session.remotes.select(machine, sandbox_id, |attempt| {
+            Self::start_connection(attempt, cx)
+        });
+        match selection {
+            None => return false,
+            Some(remote::Selection::Open(event)) => cx.emit(event),
+            Some(remote::Selection::Started) => {}
         }
         self.error = None;
-        if let Some(review) = session.remotes.review(machine) {
-            self.page = Page::Trust(review);
-        } else if let Some(event) = session.remotes.select(machine, |attempt| {
-            let work = attempt.clone();
-            desktop_ui::run(
-                cx,
-                async move { work.connect().await },
-                move |pane, result, cx| {
-                    if let Some(session) = &mut pane.session
-                        && let Some(event) = session.remotes.finish(&attempt, result)
-                    {
-                        cx.emit(event);
-                    }
-                },
-            )
-        }) {
-            cx.emit(event);
-        }
         cx.notify();
+        true
+    }
+
+    fn start_connection(attempt: Arc<remote::Attempt>, cx: &mut Context<Self>) -> Task<()> {
+        let work = attempt.clone();
+        desktop_ui::run(
+            cx,
+            async move { work.connect().await },
+            move |pane, result, cx| {
+                if let Some(session) = &mut pane.session
+                    && let Some(event) = session.remotes.finish(&attempt, result)
+                {
+                    cx.emit(event);
+                }
+            },
+        )
+    }
+
+    fn machine_session(&mut self, device_id: &str) -> Option<&mut Session> {
+        if self.busy() || self.approval.is_some() || !matches!(self.page, Page::Home) {
+            return None;
+        }
+        self.session
+            .as_mut()
+            .filter(|session| session.protected_local_id() != Some(device_id))
+    }
+
+    pub(super) fn select_machine(&mut self, target: &Target, cx: &mut Context<Self>) {
+        let id = &target.device_id;
+        let current = self
+            .session
+            .as_ref()
+            .and_then(|session| session.roster.get(id));
+        if current.is_some_and(|machine| &machine.target == target)
+            && !self.review_machine_key(id, cx)
+        {
+            self.connect_machine(id, None, cx);
+        }
     }
 
     pub(super) fn trust_key(&mut self, review: &Review, cx: &mut Context<Self>) {
@@ -84,7 +180,9 @@ impl AccountPane {
                 session.refresh = None;
                 match result {
                     Ok(pins) => {
-                        session.remotes.pins = Ok(pins);
+                        if let Page::Trust(review) = &pane.page {
+                            session.remotes.reviewed(&session.roster, review, pins);
+                        }
                         pane.page = Page::Home;
                         pane.reconcile_remotes(cx);
                     }
@@ -123,11 +221,11 @@ impl AccountPane {
 }
 
 impl Session {
+    fn key_review(&self, device_id: &str) -> Option<Review> {
+        self.remotes.review(self.roster.registration(device_id)?)
+    }
+
     fn review_current(&self, review: &Review) -> bool {
-        self.roster
-            .get(&review.id)
-            .and_then(|machine| self.remotes.review(machine))
-            .as_ref()
-            == Some(review)
+        self.key_review(&review.id).as_ref() == Some(review)
     }
 }

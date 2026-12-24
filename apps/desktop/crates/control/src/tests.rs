@@ -10,6 +10,19 @@ fn command(packet: Value) -> Result<Command, &'static str> {
 }
 
 #[test]
+fn a_window_without_a_host_sends_only_its_name_and_actual_platform() {
+    let bytes = wire::hello("Codevisor Desktop (ABCDEF01)", None).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&bytes).unwrap(),
+        json!({
+            "type": "hello",
+            "name": "Codevisor Desktop (ABCDEF01)",
+            "platform": std::env::consts::OS
+        })
+    );
+}
+
+#[test]
 fn navigation_requires_native_ids_and_preserves_the_destination_kind() {
     let id = "3E6C0A52-5B1F-4D4E-9A0C-2F7D8E1B4C11";
     for (kind, expected) in [
@@ -197,7 +210,7 @@ fn broker_receives_structured_context_and_no_null_optionals() {
     );
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
 #[test]
 fn unsupported_platform_never_starts_a_connection() {
     let client = desktop_core::Client::new("http://127.0.0.1", None).unwrap();

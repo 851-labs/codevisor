@@ -6,10 +6,10 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::{Panel, RunLocation, branches::Branches};
+use super::{Panel, RunLocation, Subject, branches::Branches};
 use crate::{
     menu::{self, Target},
-    setup::Location,
+    setup::{Draft, Location},
     widgets::*,
 };
 
@@ -19,8 +19,10 @@ impl Render for RunLocation {
             Panel::Branches { choices, loading } => self
                 .branches(choices, loading.is_some(), cx)
                 .into_any_element(),
-            _ if self.options.direct => self.direct_menu(cx).into_any_element(),
-            _ => self.combined(cx).into_any_element(),
+            _ => match self.options.draft() {
+                Some(draft) if !self.options.direct => self.combined(draft, cx).into_any_element(),
+                _ => self.direct_menu(cx).into_any_element(),
+            },
         }
     }
 }
@@ -48,7 +50,11 @@ impl RunLocation {
                     .child(
                         menu_action(
                             "manage-project",
-                            "Manage Project…",
+                            if self.options.draft().is_some() {
+                                "Manage Project…"
+                            } else {
+                                "Manage projects…"
+                            },
                             IconName::Settings,
                             active,
                             cx,
@@ -80,7 +86,7 @@ impl RunLocation {
                     title,
                     title.into(),
                     image,
-                    self.options.draft.location == location,
+                    self.options.location() == location,
                     matches.active() == Some(index),
                     cx,
                 )
@@ -96,8 +102,7 @@ impl RunLocation {
             })
     }
 
-    fn combined(&self, cx: &Context<Self>) -> impl IntoElement {
-        let draft = &self.options.draft;
+    fn combined(&self, draft: &Draft, cx: &Context<Self>) -> impl IntoElement {
         let busy = self.saving();
         let title = if draft.changes().is_some() {
             "Save & Select"
@@ -123,7 +128,7 @@ impl RunLocation {
                     .child(self.locations(cx)),
             )
             .when(draft.new_worktree(), |view| {
-                view.child(self.base_controls(cx))
+                view.child(self.base_controls(draft, cx))
             })
             .when(draft.location_changed(), |view| {
                 view.child(
@@ -133,7 +138,9 @@ impl RunLocation {
                         .checked(draft.remember)
                         .disabled(busy)
                         .on_change(cx.listener(|this, checked, _, cx| {
-                            this.options.draft.remember = *checked;
+                            if let Subject::Project(draft) = &mut this.options.subject {
+                                draft.remember = *checked;
+                            }
                             cx.notify();
                         })),
                 )
@@ -161,8 +168,7 @@ impl RunLocation {
             )
     }
 
-    fn base_controls(&self, cx: &Context<Self>) -> impl IntoElement {
-        let draft = &self.options.draft;
+    fn base_controls(&self, draft: &Draft, cx: &Context<Self>) -> impl IntoElement {
         let active = self.options.matches.target() == Some(Target::Footer);
         let help = if draft
             .changes()

@@ -22,8 +22,10 @@ pub(crate) struct Machine {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct SandboxOrigin {
     pub provider: String,
+    pub owner_device_id: Option<String>,
 }
 
 impl Machine {
@@ -38,16 +40,18 @@ impl Machine {
         match (self.is_current, local, self.os.as_deref()) {
             (true, true, Some("darwin" | "macOS")) => "This Mac",
             (true, true, _) => "This computer",
-            _ => "Connected",
+            (true, false, _) => "Connected",
+            (false, _, _) => "Online",
         }
         .into()
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ServerInfo {
     pub id: String,
+    pub machine_id: Option<String>,
     pub name: String,
     pub version: String,
     pub platform: String,
@@ -58,10 +62,39 @@ pub(crate) struct ServerInfo {
     pub features: Vec<String>,
 }
 
+impl ServerInfo {
+    pub fn current(&self) -> Machine {
+        Machine {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            os: Some(self.platform.clone()),
+            online: true,
+            is_current: true,
+            last_seen: None,
+            added_by: None,
+            ephemeral: None,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct Link {
     pub connected: bool,
     pub state: Option<String>,
+}
+
+impl Link {
+    pub fn status(&self) -> &'static str {
+        match self.state.as_deref() {
+            Some("connecting") => "Connecting…",
+            Some("reconnecting") => "Reconnecting…",
+            Some("revoked") => "Access revoked",
+            Some("stopped") => "Disconnected",
+            Some("unsupported-protocol") => "Update needed",
+            _ if self.connected => "Connected",
+            _ => "Disconnected",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -164,6 +197,7 @@ pub(crate) struct Candidate {
     pub name: Option<String>,
     pub availability: String,
     pub online: bool,
+    pub online_since: Option<String>,
     pub rank: Option<u32>,
     pub recent_drops: u32,
 }
@@ -186,13 +220,6 @@ impl Roles {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Invite {
-    pub code: String,
-    pub expires_at: DateTime<Utc>,
-}
-
-#[derive(Deserialize)]
 pub(crate) struct Added {
     pub machine: Machine,
     pub desktop: Option<String>,
@@ -202,7 +229,9 @@ impl Added {
     pub fn message(&self) -> String {
         let desktop = match self.desktop.as_deref() {
             Some("ready") => " Its desktop is running.",
-            Some("not-set-up") => " Its desktop wasn’t set up. Open Desktop to try again.",
+            Some("not-set-up") => {
+                " Its desktop wasn’t set up. Connect to the machine to finish setup."
+            }
             _ => "",
         };
         format!("Added {} to your account.{desktop}", self.machine.name)
@@ -258,8 +287,38 @@ impl Enrollment {
     }
 
     pub fn timeout(&self) -> Duration {
-        Duration::from_secs(if self.desktop { 28 * 60 } else { 11 * 60 })
+        let install = if self.desktop { 25 } else { 10 };
+        let registration = 1;
+        let overhead = 2;
+        Duration::from_secs((install + registration + overhead) * 60)
     }
+
+    pub fn destination(&self) -> String {
+        match self.ssh_port {
+            Some(port) => format!("{} on port {port}", self.ssh),
+            None => self.ssh.clone(),
+        }
+    }
+}
+
+pub(crate) fn origin_url(raw: &str) -> Option<Url> {
+    let raw = raw.trim();
+    let (_, address) = raw.split_once("://")?;
+    let authority = address.strip_suffix('/').unwrap_or(address);
+    if authority.is_empty()
+        || authority.contains(['/', '\\', '?', '#', '@'])
+        || raw.contains(char::is_whitespace)
+        || raw.contains(char::is_control)
+    {
+        return None;
+    }
+    let url = Url::parse(raw).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.path() == "/"
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
 }
 
 pub(crate) fn is_local(origin: &str) -> bool {

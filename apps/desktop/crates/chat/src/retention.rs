@@ -9,8 +9,12 @@ use gpui::{App, Context, Entity, Global};
 
 use crate::{ChatEvent, ChatPane, ComposerDraft, action::SessionApi, attachments::Chip};
 
-pub fn clear_retained_drafts(cx: &mut App) {
+pub fn clear_retained_drafts(
+    profile: &std::path::Path,
+    cx: &mut App,
+) -> impl Future<Output = bool> + use<> {
     cx.default_global::<Drafts>().clear();
+    crate::model_picker::ModelPreferences::reset(profile, cx)
 }
 
 #[derive(Clone, Eq, PartialEq, Hash)]

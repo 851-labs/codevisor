@@ -17,7 +17,7 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let progress = c.downloads.read(cx).active_progress();
-        Self::button("Downloads", Command::Downloads(!c.show_downloads), true, cx)
+        self.button("Downloads", Command::Downloads(!c.show_downloads), cx)
             .w(px(34.))
             .h(px(32.))
             .child(

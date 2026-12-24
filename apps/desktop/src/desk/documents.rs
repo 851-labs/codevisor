@@ -1,0 +1,349 @@
+mod model;
+mod peer;
+pub(super) use peer::PreviewTarget;
+mod rename;
+
+use super::{Desk, Destination, panes::Content, workspace::Tab};
+use crate::profile::Preview;
+use desktop_core::{navigation::Pane, segment};
+use desktop_inspector::{FilePane, FileRoute};
+use desktop_ui::run_in;
+use gpui::{App, Context, Window};
+pub(super) use model::Queue;
+use model::{Mode, Plan, Request, document};
+use uuid::Uuid;
+
+pub(super) fn retarget<'a>(previous: &Pane, current: &'a Pane) -> Option<&'a str> {
+    let path = document(current)?;
+    (current.id == previous.id
+        && current.workspace_id == previous.workspace_id
+        && current.resource_server_id == previous.resource_server_id
+        && current.checkout_id == previous.checkout_id
+        && current.revision >= previous.revision
+        && document(previous)? != path)
+        .then_some(path)
+}
+
+impl Desk {
+    pub(super) fn document_handler(
+        workspace: &str,
+        origin: Option<String>,
+        cx: &Context<Desk>,
+    ) -> impl Fn(&FileRoute, &mut Window, &mut App) + use<> {
+        let owner = cx.weak_entity();
+        let ws = workspace.to_owned();
+        move |route, window, cx| {
+            let _ = owner.update(cx, |desk, cx| match route {
+                FileRoute::Pin(path) => {
+                    if let Some(id) = &origin
+                        && desk
+                            .state
+                            .previews
+                            .get(&ws)
+                            .is_some_and(|p| FilePane::same_path(&p.path, path))
+                    {
+                        desk.keep_document(&ws, id, cx);
+                    }
+                }
+                FileRoute::Renamed { from, to } => {
+                    desk.request_file(
+                        &ws,
+                        Request::Rename {
+                            from: from.clone(),
+                            to: to.clone(),
+                        },
+                        window,
+                        cx,
+                    );
+                }
+                _ if desk.state.selected.as_ref() != Some(&ws) => {}
+                FileRoute::Preview(path) => desk.open_path(path, Mode::Preview, window, cx),
+                FileRoute::Navigate(path) => {
+                    if let Some(id) = &origin {
+                        desk.open_path(path, Mode::Navigate(id.clone()), window, cx);
+                    }
+                }
+                FileRoute::Reveal {
+                    path,
+                    line,
+                    rendered,
+                } => {
+                    desk.open_path(
+                        path,
+                        Mode::Reveal {
+                            line: *line,
+                            rendered: *rendered,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+            });
+        }
+    }
+
+    pub(super) fn sync_file_recents(&mut self, cx: &mut Context<Self>) {
+        let Some(Content::File(_, view)) = self.current().and_then(|p| self.views.get(&p.id))
+        else {
+            return;
+        };
+        let view = view.clone();
+        let Some(root) = self.file_root().map(str::to_owned) else {
+            return;
+        };
+        if view.update(cx, |file, cx| {
+            file.sync_recents(&mut self.state.recent_files, &root, cx)
+        }) {
+            self.save(cx);
+        }
+    }
+
+    pub(super) fn prune_previews(&mut self) {
+        let layouts = &self.state.layouts;
+        self.state.previews.retain(|ws, preview| {
+            layouts
+                .get(ws)
+                .is_some_and(|layout| preview.standalone(layout))
+        });
+    }
+
+    pub(super) fn keep_document(&mut self, ws: &str, pane: &str, cx: &mut Context<Self>) {
+        if self.state.pin(ws, pane) {
+            self.save(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn open_chat_document(
+        &mut self,
+        session: &str,
+        target: &desktop_chat::OpenDocument,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ws) = self.workspace() else { return };
+        let Some(chat) = self.nav.panes_for(&ws.id).find(|p| {
+            p.session_id() == Some(session)
+                && p.resource_server_id
+                    .as_ref()
+                    .is_none_or(|id| *id == self.machine.id)
+        }) else {
+            return;
+        };
+        let root = self.nav.directory(ws, Some(chat)).unwrap_or_default();
+        if let Some(FileRoute::Reveal {
+            path,
+            line,
+            rendered,
+        }) = FileRoute::from_document(root, &target.path, target.line)
+        {
+            self.open_path(&path, Mode::Reveal { line, rendered }, window, cx);
+        }
+    }
+
+    pub(super) fn open_document(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_path(&path, Mode::Keep, window, cx);
+    }
+
+    fn open_path(&mut self, path: &str, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ws) = self.workspace().filter(|ws| !ws.is_archived) else {
+            return;
+        };
+        let root = self.file_root().unwrap_or_default();
+        let path = FilePane::resolve_path(root, path);
+        if path.is_empty() {
+            return;
+        }
+        if self.bots.is_some() {
+            let (line, rendered) = match mode {
+                Mode::Reveal { line, rendered } => (line, rendered),
+                _ => (None, false),
+            };
+            self.preview_document(
+                root.to_owned(),
+                PreviewTarget::Document {
+                    path,
+                    line,
+                    rendered,
+                },
+                window,
+                cx,
+            );
+            return;
+        }
+        let ws = ws.id.clone();
+        self.request_file(&ws, Request::Open { path, mode }, window, cx);
+    }
+
+    fn request_file(
+        &mut self,
+        ws: &str,
+        request: Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.documents.enqueue(ws, request) {
+            self.next_file(ws, window, cx);
+        }
+    }
+
+    fn next_file(&mut self, ws: &str, window: &mut Window, cx: &mut Context<Self>) {
+        while let Some(request) = self.documents.first(ws).cloned() {
+            match request {
+                Request::Rename { from, to } => {
+                    if self.rename_documents(ws, &from, &to, window, cx) {
+                        return;
+                    }
+                }
+                Request::Open { path, mode } if self.state.selected.as_deref() == Some(ws) => {
+                    let plan = model::plan(&self.nav, &self.state, ws, &path, &mode);
+                    let target = match plan {
+                        Plan::Select(id) => {
+                            let id = id.to_owned();
+                            self.activate_document(ws, &id, mode.clone(), window, cx);
+                            None
+                        }
+                        Plan::Ignore => None,
+                        Plan::Retarget(pane) => Some((pane.id.clone(), Some(pane.clone()))),
+                        Plan::Create(id) => Some((
+                            id.map(str::to_owned)
+                                .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                            None,
+                        )),
+                    };
+                    if let Some((id, original)) = target {
+                        let write = Write {
+                            ws: ws.into(),
+                            id,
+                            original,
+                            path,
+                            mode,
+                            previous: self.destination(),
+                        };
+                        self.write_document(write, window, cx);
+                        return;
+                    }
+                }
+                _ => {}
+            }
+            self.documents.finish(ws);
+        }
+    }
+
+    fn activate_document(
+        &mut self,
+        ws: &str,
+        id: &str,
+        mode: Mode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if mode != Mode::Preview {
+            self.keep_document(ws, id, cx);
+        }
+        if self.documents.newer_open(ws) || self.state.selected.as_deref() != Some(ws) {
+            return;
+        }
+        self.pending = None;
+        self.pending_session = None;
+        self.state
+            .layouts
+            .entry(ws.to_owned())
+            .or_default()
+            .select(id);
+        if mode != Mode::Preview {
+            self.panels.drawer = None;
+        }
+        self.show(mode != Mode::Preview, window, cx);
+        if let Mode::Reveal { line, rendered } = mode
+            && let Some(Content::File(_, view)) = self.views.get(id)
+        {
+            view.update(cx, |file, cx| file.reveal(line, rendered, window, cx));
+        }
+        self.save(cx);
+    }
+
+    fn write_document(&self, write: Write, window: &mut Window, cx: &mut Context<Self>) {
+        let client = self.client.clone();
+        let endpoint = pane_endpoint(&write.ws, &write.id);
+        let body = Tab::new("file", &FilePane::file_name(&write.path))
+            .file(&write.path)
+            .body();
+        let replace = write.original.is_some();
+        run_in(
+            window,
+            cx,
+            async move {
+                if replace {
+                    client.patch::<Pane>(&endpoint, &body).await
+                } else {
+                    client.put::<Pane>(&endpoint, &body).await
+                }
+            },
+            move |desk, result, w, cx| {
+                match result {
+                    Ok(pane) => desk.accept_document(&write, pane, w, cx),
+                    Err(e) => {
+                        desk.notice = Some(format!("Could not open file. {e}"));
+                        desk.refresh();
+                    }
+                }
+                desk.documents.finish(&write.ws);
+                desk.next_file(&write.ws, w, cx);
+            },
+        )
+        .detach();
+    }
+
+    fn accept_document(
+        &mut self,
+        write: &Write,
+        pane: Pane,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if pane.id != write.id
+            || pane.workspace_id != write.ws
+            || document(&pane) != Some(write.path.as_str())
+            || !model::apply_write(&mut self.nav, write.original.as_ref(), pane)
+        {
+            self.refresh();
+            return;
+        }
+        self.reconcile(w, cx);
+        if write.mode == Mode::Preview {
+            self.state.previews.insert(
+                write.ws.clone(),
+                Preview {
+                    pane: write.id.clone(),
+                    path: write.path.clone(),
+                },
+            );
+            self.prune_previews();
+        }
+        if self.destination() == write.previous && !self.modal_open() {
+            self.activate_document(&write.ws, &write.id, write.mode.clone(), w, cx);
+        } else {
+            self.show(false, w, cx);
+        }
+        self.save(cx);
+    }
+}
+
+pub(super) fn pane_endpoint(ws: &str, id: &str) -> String {
+    format!("/v1/workspaces/{}/panes/{}", segment(ws), segment(id))
+}
+
+struct Write {
+    ws: String,
+    id: String,
+    original: Option<Pane>,
+    previous: Option<Destination>,
+    path: String,
+    mode: Mode,
+}

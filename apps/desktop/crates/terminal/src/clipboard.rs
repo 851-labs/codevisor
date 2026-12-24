@@ -1,4 +1,7 @@
+use std::path::Path;
+
 use alacritty_terminal::term::{ClipboardType, TermMode};
+use async_channel::Sender;
 use gpui::{
     App, ClipboardEntry, ClipboardItem, ClipboardReadError, Context, ExternalPaths, PromptLevel,
     Task, Window,
@@ -8,6 +11,7 @@ use crate::{
     TerminalPane,
     engine::{ClipboardRequest, Command},
     screen::Local,
+    settings::ClipboardWrite,
 };
 
 #[cfg(not(target_os = "linux"))]
@@ -45,16 +49,124 @@ fn read(
     }
 }
 
-impl TerminalPane {
-    pub(super) fn select(&self, action: Local) {
-        self.command(Command::Local(action));
-        self.update_primary();
+#[derive(Clone, Copy)]
+pub(super) enum Shell {
+    Unix,
+    PowerShell,
+}
+
+impl Shell {
+    pub(super) fn from_directory(cwd: &str) -> Self {
+        let drive = matches!(
+            cwd.as_bytes(),
+            [b'a'..=b'z' | b'A'..=b'Z', b':', b'/' | b'\\', ..]
+        );
+        if drive || cwd.starts_with(r"\\") {
+            Self::PowerShell
+        } else if cwd.starts_with('/') || !cfg!(target_os = "windows") {
+            Self::Unix
+        } else {
+            Self::PowerShell
+        }
     }
 
-    pub(super) fn update_primary(&self) {
-        if cfg!(target_os = "linux") {
-            self.command(Command::Copy(ClipboardType::Selection));
+    pub(super) fn for_platform(self, platform: &str) -> Self {
+        match platform {
+            "win32" | "windows" => Self::PowerShell,
+            "darwin" | "macos" | "linux" => Self::Unix,
+            _ => self,
         }
+    }
+
+    fn clipboard_text(self, item: ClipboardItem) -> Option<String> {
+        let groups = item.entries().iter().filter_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().iter()),
+            _ => None,
+        });
+        self.paths(groups.flatten()).or_else(|| item.text())
+    }
+
+    fn paths(self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Option<String> {
+        let escape = match self {
+            Self::Unix => escape_unix_path,
+            Self::PowerShell => quote_powershell_path,
+        };
+        let files: Vec<_> = paths
+            .into_iter()
+            .map(|path| escape(&path.as_ref().to_string_lossy()))
+            .collect();
+        (!files.is_empty()).then(|| files.join(" "))
+    }
+}
+
+impl TerminalPane {
+    fn accepts_clipboard(&self, commands: &Sender<Command>, window: &Window) -> bool {
+        self.writable()
+            && self.focused(window)
+            && self
+                .worker
+                .as_ref()
+                .is_some_and(|w| commands.same_channel(&w.commands))
+    }
+
+    pub(super) fn defer_clipboard(
+        &self,
+        cx: &mut Context<Self>,
+        action: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let Some(commands) = self.worker.as_ref().map(|worker| worker.commands.clone()) else {
+            return;
+        };
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = weak.update_in(cx, |pane, window, cx| {
+                if pane.accepts_clipboard(&commands, window) {
+                    action(pane, window, cx);
+                }
+            });
+        });
+    }
+
+    pub(super) fn select(&self, action: Local) {
+        self.command(Command::Local(action));
+        self.copy_on_select();
+    }
+
+    pub(super) fn copy_on_select(&self) {
+        for &target in self.settings.copy_on_select {
+            self.command(Command::CopyOnSelect(target));
+        }
+    }
+
+    pub(super) fn write_from_terminal(
+        &mut self,
+        target: ClipboardType,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.settings.clipboard_write {
+            ClipboardWrite::Deny => return,
+            ClipboardWrite::Allow => return write(target, text, cx),
+            ClipboardWrite::Ask if self.clipboard_prompt.is_some() => return,
+            ClipboardWrite::Ask => {}
+        }
+        let response = window.prompt(
+            PromptLevel::Warning,
+            "Authorize Clipboard Access",
+            Some("An application in this terminal is attempting to write to your clipboard."),
+            &["Cancel", "Allow"],
+            cx,
+        );
+        self.clipboard_prompt = Some(cx.spawn_in(window, async move |this, cx| {
+            let confirmed = response.await == Ok(1);
+            let _ = this.update_in(cx, |pane, window, cx| {
+                pane.clipboard_prompt = None;
+                if confirmed && pane.writable() && pane.focused(window) {
+                    write(target, text, cx);
+                }
+            });
+        }));
     }
 
     pub(super) fn paste_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -71,12 +183,7 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(paths) = item.entries().iter().find_map(|item| match item {
-            ClipboardEntry::ExternalPaths(paths) => Some(paths),
-            _ => None,
-        }) {
-            self.paste_paths(paths, window, cx);
-        } else if let Some(text) = item.text() {
+        if let Some(text) = self.shell.clipboard_text(item) {
             self.paste_text(text, window, cx);
         }
     }
@@ -87,10 +194,10 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.writable() || self.clipboard_prompt.is_some() || !self.focused(window) {
+        if !self.settings.clipboard_read || self.clipboard_prompt.is_some() {
             return;
         }
-        let Some(commands) = self.worker.as_ref().map(|w| w.commands.clone()) else {
+        let Some(commands) = self.worker.as_ref().map(|worker| worker.commands.clone()) else {
             return;
         };
         let approval = window.prompt(PromptLevel::Warning, "Authorize Clipboard Access",
@@ -99,12 +206,19 @@ impl TerminalPane {
         self.clipboard_prompt = Some(cx.spawn(async move |this, cx| {
             if approval.await == Ok(1)
                 && let Ok(Some(read)) = this.update_in(cx, |pane, window, cx| {
-                    (pane.writable() && pane.focused(window)).then(|| read(request.target, cx))
+                    pane.accepts_clipboard(&commands, window)
+                        .then(|| read(request.target, cx))
                 })
                 && let Ok(Some(item)) = read.await
-                && let Some(text) = item.text()
             {
-                let _ = commands.try_send(Command::ClipboardReply(request, text));
+                let _ = this.update_in(cx, |pane, window, _| {
+                    if pane.accepts_clipboard(&commands, window)
+                        && pane.settings.clipboard_read
+                        && let Some(text) = pane.shell.clipboard_text(item)
+                    {
+                        let _ = commands.try_send(Command::ClipboardReply(request, text));
+                    }
+                });
             }
             let _ = this.update(cx, |pane, _| pane.clipboard_prompt = None);
         }));
@@ -120,13 +234,9 @@ impl TerminalPane {
             return;
         }
         self.focus(window, cx);
-        let data = paths
-            .paths()
-            .iter()
-            .map(|path| quote_path(&path.to_string_lossy(), cfg!(target_os = "windows")))
-            .collect::<Vec<_>>()
-            .join(" ");
-        self.paste_text(data, window, cx);
+        if let Some(text) = self.shell.paths(paths.paths().iter()) {
+            self.paste_text(text, window, cx);
+        }
         cx.stop_propagation();
     }
 
@@ -142,13 +252,7 @@ impl TerminalPane {
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Some(item)) = read.await {
                 let _ = this.update_in(cx, |pane, window, cx| {
-                    if pane.writable()
-                        && pane.focused(window)
-                        && pane
-                            .worker
-                            .as_ref()
-                            .is_some_and(|w| commands.same_channel(&w.commands))
-                    {
+                    if pane.accepts_clipboard(&commands, window) {
                         pane.paste_item(item, window, cx);
                     }
                 });
@@ -192,10 +296,7 @@ pub(super) fn needs_confirmation(text: &str, bracketed: bool) -> bool {
     !bracketed && text.contains(['\r', '\n'])
 }
 
-fn quote_path(path: &str, windows: bool) -> String {
-    if windows {
-        return format!("'{}'", path.replace('\'', "''"));
-    }
+fn escape_unix_path(path: &str) -> String {
     if path.contains(['\r', '\n']) {
         return format!("'{}'", path.replace('\'', "'\\''"));
     }
@@ -207,6 +308,18 @@ fn quote_path(path: &str, windows: bool) -> String {
         escaped.push(c);
     }
     escaped
+}
+
+fn quote_powershell_path(path: &str) -> String {
+    let mut quoted = String::from("'");
+    for c in path.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            quoted.push('\'');
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 pub(super) fn paste_data(text: &str, bracketed: bool) -> String {
@@ -223,13 +336,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dropped_paths_escape_shell_characters_without_quoting_plain_unix_paths() {
-        assert_eq!(quote_path("/tmp/project", false), "/tmp/project");
+    fn dropped_paths_use_the_server_shell_even_when_client_paths_disagree() {
+        let unix = Shell::from_directory("/workspace");
+        let windows = Shell::from_directory(r"C:\workspace");
+        let files = ["/tmp/project", r"/tmp/a b/文's $x![1]\x"];
         assert_eq!(
-            quote_path("/tmp/a b/文's $x![1]\\x", false),
-            r"/tmp/a\ b/文\'s\ \$x\!\[1\]\\x"
+            unix.paths(files).unwrap(),
+            r"/tmp/project /tmp/a\ b/文\'s\ \$x\!\[1\]\\x"
         );
-        assert_eq!(quote_path("C:\\A B\\me's", true), "'C:\\A B\\me''s'");
+        assert_eq!(
+            unix.for_platform("win32").paths(files).unwrap(),
+            r"'/tmp/project' '/tmp/a b/文''s $x![1]\x'"
+        );
+        let files = [r"C:\A B\me's"];
+        assert_eq!(windows.paths(files).unwrap(), r"'C:\A B\me''s'");
+        for platform in ["linux", "darwin"] {
+            assert_eq!(
+                windows.for_platform(platform).paths(files).unwrap(),
+                r"C:\\A\ B\\me\'s"
+            );
+        }
+    }
+
+    #[test]
+    fn powershell_quotes_typographic_apostrophes_only_in_file_paths() {
+        let shell = Shell::from_directory(r"\\host\share");
+        let text = "it’s $x; test";
+        assert_eq!(shell.paths([text]).unwrap(), "'it'’s $x; test'");
+        let item = ClipboardItem::new_string(text.to_owned());
+        assert_eq!(shell.clipboard_text(item).as_deref(), Some(text));
     }
 
     #[test]

@@ -1,12 +1,16 @@
+use crate::session::{Picture, render_image};
 use anyhow::{Context, Result, ensure};
 use image::{ImageDecoder, RgbaImage, codecs::jpeg::JpegDecoder};
 use rfb::{Rect, VncEvent};
-use std::io::Cursor;
+use std::{io::Cursor, sync::Arc};
+
+const ROWS: usize = 256;
 
 #[derive(Default)]
 pub struct Frame {
     pub pixels: RgbaImage,
-    pub dirty: bool,
+    dirty: bool,
+    stripes: Vec<Option<Arc<gpui::RenderImage>>>,
 }
 
 impl Frame {
@@ -20,6 +24,7 @@ impl Frame {
             }
             VncEvent::RawImage(rect, data) => self.write(rect, data)?,
             VncEvent::JpegImage(rect, data) => {
+                self.validate(rect)?;
                 let decoder = JpegDecoder::new(Cursor::new(data))?;
                 ensure!(
                     decoder.dimensions() == (rect.width.into(), rect.height.into()),
@@ -50,7 +55,7 @@ impl Frame {
                         offset(dst),
                     );
                 }
-                self.dirty = true;
+                self.invalidate(dst);
             }
             VncEvent::Error(e) => anyhow::bail!(e),
             _ => {}
@@ -59,13 +64,16 @@ impl Frame {
     }
     fn resize(&mut self, w: u16, h: u16) -> Result<()> {
         ensure!(
-            w > 0 && h > 0 && u32::from(w) * u32::from(h) <= 8192 * 4320,
+            (1..=8192).contains(&w)
+                && (1..=8192).contains(&h)
+                && u32::from(w) * u32::from(h) <= 8_294_400,
             "Unsupported desktop resolution"
         );
         let size = (w.into(), h.into());
         if self.pixels.dimensions() != size {
             self.pixels = RgbaImage::new(size.0, size.1);
             self.dirty = false;
+            self.stripes = vec![None; usize::from(h).div_ceil(ROWS)];
         }
         Ok(())
     }
@@ -99,14 +107,87 @@ impl Frame {
                 .context("Invalid framebuffer")?
                 .copy_from_slice(src);
         }
-        self.dirty = true;
+        self.invalidate(r);
         Ok(())
+    }
+
+    fn invalidate(&mut self, rect: Rect) {
+        let start = usize::from(rect.y);
+        let end = start + usize::from(rect.height);
+        self.stripes[start / ROWS..end.div_ceil(ROWS)].fill(None);
+        self.dirty = true;
+    }
+
+    pub fn snapshot(&mut self) -> Option<Picture> {
+        if !std::mem::take(&mut self.dirty) {
+            return None;
+        }
+        let (width, height) = self.pixels.dimensions();
+        let stride = width as usize * 4;
+        let stripes = self
+            .pixels
+            .as_raw()
+            .chunks(stride * ROWS)
+            .zip(&mut self.stripes)
+            .map(|(bytes, cached)| {
+                cached
+                    .get_or_insert_with(|| {
+                        let rows = (bytes.len() / stride) as u32;
+                        let image = RgbaImage::from_raw(width, rows, bytes.to_vec())
+                            .expect("whole framebuffer rows");
+                        render_image(image)
+                    })
+                    .clone()
+            })
+            .collect();
+        Some(Picture {
+            width,
+            height,
+            stripes,
+            timing: None,
+            turns: 0,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn partial_updates_keep_unchanged_stripes_and_rebuild_only_the_destination_of_a_copy() {
+        let mut frame = Frame::default();
+        frame.resize(2, 514).unwrap();
+        let r = Rect {
+            x: 0,
+            y: 255,
+            width: 2,
+            height: 2,
+        };
+        frame.update(VncEvent::RawImage(r, vec![5; 16])).unwrap();
+        let initial = frame.snapshot().unwrap();
+        assert!(frame.snapshot().is_none());
+        assert_eq!(initial.stripes.len(), 3);
+        assert_eq!(initial.stripes[2].size(0).height.0, 2);
+        frame
+            .update(VncEvent::Copy(Rect { y: 512, ..r }, r))
+            .unwrap();
+        let copied = frame.snapshot().unwrap();
+        assert!(Arc::ptr_eq(&initial.stripes[0], &copied.stripes[0]));
+        assert!(Arc::ptr_eq(&initial.stripes[1], &copied.stripes[1]));
+        assert!(!Arc::ptr_eq(&initial.stripes[2], &copied.stripes[2]));
+        assert_eq!(
+            copied.stripes[2].as_bytes(0).unwrap(),
+            [5, 5, 5, 255].repeat(4)
+        );
+        frame.update(VncEvent::RawImage(r, vec![9; 16])).unwrap();
+        let edited = frame.snapshot().unwrap();
+        assert!(!Arc::ptr_eq(&edited.stripes[0], &copied.stripes[0]));
+        assert!(!Arc::ptr_eq(&edited.stripes[1], &copied.stripes[1]));
+        assert!(Arc::ptr_eq(&edited.stripes[2], &copied.stripes[2]));
+        frame.resize(2, 2).unwrap();
+        assert!(frame.snapshot().is_none());
+    }
+
     #[test]
     fn overlapping_scroll_preserves_original_rows_and_opaque_bgra() {
         let mut frame = Frame::default();

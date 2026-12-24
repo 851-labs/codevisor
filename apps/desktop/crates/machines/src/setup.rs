@@ -10,6 +10,7 @@ pub(crate) struct Desktop {
     pub state: State,
     pub account: String,
     pub system: String,
+    pub display: Option<u32>,
     pub busy: Option<String>,
     pub failure: Option<String>,
     pub problem: Option<String>,
@@ -19,11 +20,15 @@ pub(crate) struct Desktop {
     pub old_desktop: Option<OldDesktop>,
     pub setup_command: Option<String>,
     pub start_at_boot_hint: Option<String>,
+    pub starts_at_boot: Option<bool>,
+    pub log_hint: Option<String>,
     pub screen: Option<Screen>,
     #[serde(default)]
     pub unmanaged: bool,
     #[serde(default)]
     pub keeps_running: bool,
+    #[serde(default)]
+    pub unit_owned_by_another: bool,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -49,6 +54,9 @@ pub(crate) struct Screen {
     pub missing: Vec<String>,
     pub sudo: Option<String>,
     pub session: Option<String>,
+    pub display: Option<String>,
+    #[serde(default)]
+    pub others: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -151,128 +159,203 @@ impl Desktop {
         (!self.missing.is_empty() || self.old_desktop.is_some())
             && self.sudo.as_deref() != Some("passwordless")
     }
+
+    fn permits(&self, action: Action) -> bool {
+        if self.busy() {
+            return false;
+        }
+        match action {
+            Action::SetUp => true,
+            Action::Remove | Action::Unshare => self.removal() == Some(action),
+            Action::ReplaceOld | Action::ReplaceUnmanaged => {
+                Attempt::default().next(self) == Next::Ask(action)
+            }
+            _ => self.screen.as_ref().and_then(Screen::action) == Some(action),
+        }
+    }
 }
 
-#[derive(Default)]
-struct Attempt {
+impl Screen {
+    pub fn unavailable(&self) -> Option<&'static str> {
+        if self.state != "none" {
+            return None;
+        }
+        match self.session.as_deref() {
+            None if !self.others.is_empty() => {
+                Some("Another account is using this screen. Set up a separate desktop instead.")
+            }
+            Some("wayland") => Some(
+                "This Wayland session can’t be shared. Use X11 or a supported wlroots session.",
+            ),
+            _ if !self.missing.is_empty() && self.sudo.as_deref() != Some("passwordless") => {
+                Some("An administrator needs to install the missing packages.")
+            }
+            _ => None,
+        }
+    }
+
+    pub fn action(&self) -> Option<Action> {
+        if self.busy.is_some() || self.unavailable().is_some() {
+            return None;
+        }
+        match self.state.as_str() {
+            "running" | "waiting" | "stopped" => Some(Action::StopScreen),
+            "none" if self.missing.is_empty() => Some(Action::ShareScreen),
+            "none" => Some(Action::InstallScreenPackages),
+            _ => None,
+        }
+    }
+
+    pub fn description(&self) -> &str {
+        self.busy.as_deref().unwrap_or(match self.state.as_str() {
+            "running" => "Sharing the screen",
+            "waiting" => "Waiting for a screen session",
+            "stopped" => "Screen sharing stopped",
+            "none" => "Off",
+            _ => "Unavailable",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Attempt {
     requested_packages: bool,
     replaced_old: bool,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Step {
-    Wait,
-    Ask(Action),
-    Fail(&'static str),
-    Install,
-    Start,
-    Done,
-}
-
 impl Attempt {
-    fn next(&self, status: &Desktop) -> Step {
+    fn next(self, status: &Desktop) -> Next {
         if status.busy.is_some() {
-            return Step::Wait;
+            return Next::Continue(Progress::Wait(self));
         }
         if self.requested_packages && status.failure.is_some() {
-            return Step::Fail("Installing Xfce and TigerVNC failed.");
+            return Next::Fail("Installing Xfce and TigerVNC failed.");
+        }
+        if status.unit_owned_by_another && status.state != State::Running {
+            return Next::Fail(
+                "Another Codevisor server manages this desktop. Check its setup there.",
+            );
         }
         if self.replaced_old && status.old_desktop.is_some() {
-            return Step::Fail("The older desktop is still running. Stop it, then try again.");
+            return Next::Fail("The older desktop is still running. Stop it, then try again.");
         }
         if status.needs_admin() {
-            return Step::Fail("An administrator needs to run desktop setup on this machine.");
+            return Next::Fail("An administrator needs to run desktop setup on this machine.");
         }
         if status.old_desktop.is_some() {
-            return Step::Ask(Action::ReplaceOld);
+            return Next::Ask(Action::ReplaceOld);
         }
         if !status.missing.is_empty() {
             if status.package_manager.is_none() {
-                return Step::Fail("Install the missing packages on the machine, then try again.");
+                return Next::Fail("Install the missing packages on the machine, then try again.");
             }
             if self.requested_packages {
-                return Step::Fail("Xfce and TigerVNC are still missing after the install.");
+                return Next::Fail("Xfce and TigerVNC are still missing after the install.");
             }
-            return Step::Install;
+            return Next::Continue(Progress::Install(self));
         }
         if status.state == State::Running && status.keeps_running {
-            return Step::Done;
+            return Next::Ready;
         }
         if status.unmanaged {
-            return Step::Ask(Action::ReplaceUnmanaged);
+            return Next::Ask(Action::ReplaceUnmanaged);
         }
-        Step::Start
+        Next::Continue(Progress::Start)
     }
 }
 
 pub(crate) struct Outcome {
     pub status: Desktop,
-    pub ask: Option<Action>,
-    pub failure: Option<&'static str>,
+    pub next: Next,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Next {
+    Ready,
+    Ask(Action),
+    Fail(&'static str),
+    Continue(Progress),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Progress {
+    Wait(Attempt),
+    Install(Attempt),
+    Start,
 }
 
 impl Outcome {
+    fn observed(status: Desktop, attempt: Attempt) -> Self {
+        let next = attempt.next(&status);
+        Self { status, next }
+    }
+
     fn finished(status: Desktop) -> Self {
         Self {
             status,
-            ask: None,
-            failure: None,
+            next: Next::Ready,
+        }
+    }
+}
+
+const STATUS: &str = "/v1/desktop?screen=1";
+
+impl Progress {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Wait(_) => "Waiting for packages…",
+            Self::Install(_) => "Installing desktop packages…",
+            Self::Start => "Starting desktop…",
+        }
+    }
+
+    pub async fn advance(self, client: &Client) -> Result<Outcome> {
+        match self {
+            Self::Wait(attempt) => {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                Ok(Outcome::observed(client.get(STATUS).await?, attempt))
+            }
+            Self::Install(mut attempt) => {
+                attempt.requested_packages = true;
+                let status = request(client, Method::POST, "/packages").await?;
+                Ok(Outcome::observed(status, attempt))
+            }
+            Self::Start => request(client, Method::POST, "/start")
+                .await
+                .map(Outcome::finished),
         }
     }
 }
 
 pub(crate) async fn change(client: &Client, action: Action) -> Result<Outcome> {
     use Action::*;
-    let mut attempt = Attempt::default();
-    let mut status = match action {
-        SetUp => client.get("/v1/desktop").await?,
-        ReplaceOld => {
-            attempt.replaced_old = true;
-            request(client, Method::POST, "/replace-old").await?
-        }
-        other => {
-            let (method, suffix) = match other {
-                ReplaceUnmanaged => (Method::POST, "/start?replace=1"),
-                Remove => (Method::DELETE, ""),
-                Unshare => (Method::DELETE, "?unshare=1"),
-                ShareScreen => (Method::POST, "/screen"),
-                InstallScreenPackages => (Method::POST, "/screen/packages"),
-                StopScreen => (Method::DELETE, "/screen"),
-                SetUp | ReplaceOld => unreachable!(),
-            };
-            return request(client, method, suffix).await.map(Outcome::finished);
-        }
-    };
-    loop {
-        status = match attempt.next(&status) {
-            Step::Done => return Ok(Outcome::finished(status)),
-            Step::Ask(next) => {
-                return Ok(Outcome {
-                    ask: Some(next),
-                    ..Outcome::finished(status)
-                });
-            }
-            Step::Fail(message) => {
-                return Ok(Outcome {
-                    failure: Some(message),
-                    ..Outcome::finished(status)
-                });
-            }
-            Step::Wait => {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                client.get("/v1/desktop").await?
-            }
-            Step::Install => {
-                attempt.requested_packages = true;
-                request(client, Method::POST, "/packages").await?
-            }
-            Step::Start => {
-                return request(client, Method::POST, "/start")
-                    .await
-                    .map(Outcome::finished);
-            }
-        };
+    let status: Desktop = client.get(STATUS).await?;
+    if !status.permits(action) {
+        return Ok(Outcome {
+            status,
+            next: Next::Fail("The desktop changed. Review its current state before trying again."),
+        });
     }
+    let (method, suffix) = match action {
+        SetUp => return Ok(Outcome::observed(status, Attempt::default())),
+        ReplaceOld => {
+            let status = request(client, Method::POST, "/replace-old").await?;
+            return Ok(Outcome::observed(
+                status,
+                Attempt {
+                    replaced_old: true,
+                    ..Attempt::default()
+                },
+            ));
+        }
+        ReplaceUnmanaged => (Method::POST, "/start?replace=1"),
+        Remove => (Method::DELETE, ""),
+        Unshare => (Method::DELETE, "?unshare=1"),
+        ShareScreen => (Method::POST, "/screen"),
+        InstallScreenPackages => (Method::POST, "/screen/packages"),
+        StopScreen => (Method::DELETE, "/screen"),
+    };
+    request(client, method, suffix).await.map(Outcome::finished)
 }
 
 async fn request(client: &Client, method: Method, suffix: &str) -> Result<Desktop> {
@@ -301,14 +384,17 @@ mod tests {
         let mut desktop = status();
         let attempt = Attempt::default();
         assert_eq!(desktop.removal(), Some(Action::Unshare));
-        assert_eq!(attempt.next(&desktop), Step::Ask(Action::ReplaceUnmanaged));
+        assert_eq!(attempt.next(&desktop), Next::Ask(Action::ReplaceUnmanaged));
         desktop.old_desktop = Some(OldDesktop {
             units: vec!["legacy".into()],
         });
-        assert_eq!(attempt.next(&desktop), Step::Ask(Action::ReplaceOld));
+        assert_eq!(attempt.next(&desktop), Next::Ask(Action::ReplaceOld));
         desktop.busy = Some("Installing".into());
         assert_eq!(desktop.removal(), None);
-        assert_eq!(attempt.next(&desktop), Step::Wait);
+        assert_eq!(
+            attempt.next(&desktop),
+            Next::Continue(Progress::Wait(attempt))
+        );
     }
 
     #[test]
@@ -318,17 +404,80 @@ mod tests {
         desktop.missing.push("xfce".into());
         desktop.sudo = Some("password".into());
         let mut attempt = Attempt::default();
-        assert!(matches!(attempt.next(&desktop), Step::Fail(_)));
+        assert!(matches!(attempt.next(&desktop), Next::Fail(_)));
         desktop.sudo = Some("passwordless".into());
-        assert_eq!(attempt.next(&desktop), Step::Install);
+        assert_eq!(
+            attempt.next(&desktop),
+            Next::Continue(Progress::Install(attempt))
+        );
         attempt.requested_packages = true;
         desktop.busy = Some("Installing".into());
-        assert_eq!(attempt.next(&desktop), Step::Wait);
+        assert_eq!(
+            attempt.next(&desktop),
+            Next::Continue(Progress::Wait(attempt))
+        );
         desktop.busy = None;
-        assert!(matches!(attempt.next(&desktop), Step::Fail(_)));
+        assert!(matches!(attempt.next(&desktop), Next::Fail(_)));
         desktop.missing.clear();
-        assert_eq!(attempt.next(&desktop), Step::Start);
+        assert_eq!(attempt.next(&desktop), Next::Continue(Progress::Start));
         desktop.keeps_running = true;
-        assert_eq!(attempt.next(&desktop), Step::Done);
+        assert_eq!(attempt.next(&desktop), Next::Ready);
+    }
+
+    #[test]
+    fn setup_does_not_try_to_start_a_unit_owned_by_another_server() {
+        let desktop: Desktop = serde_json::from_value(serde_json::json!({
+            "state":"stopped","system":"Linux","account":"dev","missing":[],
+            "unitOwnedByAnother":true
+        }))
+        .unwrap();
+        assert!(matches!(Attempt::default().next(&desktop), Next::Fail(_)));
+    }
+
+    #[test]
+    fn consent_to_unshare_never_authorizes_removing_a_new_managed_desktop() {
+        let mut desktop = status();
+        assert!(desktop.permits(Action::Unshare));
+        assert!(!desktop.permits(Action::Remove));
+        desktop.unmanaged = false;
+        assert!(!desktop.permits(Action::Unshare));
+        assert!(desktop.permits(Action::Remove));
+        assert!(!desktop.permits(Action::ReplaceUnmanaged));
+    }
+
+    #[test]
+    fn sharing_follows_the_active_session_and_preserves_a_way_to_stop() {
+        for (patch, expected) in [
+            (
+                serde_json::json!({"session":"x11"}),
+                Some(Action::ShareScreen),
+            ),
+            (
+                serde_json::json!({"session":"wlroots","missing":["wayvnc"],"sudo":"passwordless"}),
+                Some(Action::InstallScreenPackages),
+            ),
+            (serde_json::json!({"session":"wayland"}), None),
+            (serde_json::json!({"others":["other"]}), None),
+            (
+                serde_json::json!({"missing":["x11vnc"],"sudo":"password"}),
+                None,
+            ),
+            (
+                serde_json::json!({"state":"waiting","others":["other"]}),
+                Some(Action::StopScreen),
+            ),
+            (
+                serde_json::json!({"state":"running","busy":"Installing"}),
+                None,
+            ),
+        ] {
+            let mut screen = serde_json::json!({"state":"none","missing":[],"others":[]});
+            screen
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            let screen: Screen = serde_json::from_value(screen).unwrap();
+            assert_eq!(screen.action(), expected, "{patch}");
+        }
     }
 }

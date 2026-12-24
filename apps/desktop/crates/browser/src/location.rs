@@ -1,12 +1,15 @@
 use crate::privacy;
-pub use crate::privacy::contains_plugin_path;
 use url::{Host, Url, form_urlencoded};
 
 pub const HOME: &str = "https://www.google.com/";
 
 pub fn navigation(input: &str) -> Option<Url> {
     let text = input.trim();
-    if text.is_empty() || text.contains(['\\', '\0']) || text.chars().any(char::is_whitespace) {
+    if text.is_empty()
+        || text.contains('\\')
+        || text.contains(char::is_control)
+        || text.contains(char::is_whitespace)
+    {
         return None;
     }
     let mut url = if text.contains("://") {
@@ -20,11 +23,24 @@ pub fn navigation(input: &str) -> Option<Url> {
         let scheme = if local { "http" } else { "https" };
         Url::parse(&format!("{scheme}://{text}")).ok()?
     };
-    if !is_web(&url) {
+    if !is_web(&url) || plugin_path(text, &url) {
         return None;
     }
     canonicalize(&mut url)?;
     Some(url)
+}
+
+pub fn plugin_path(input: &str, url: &Url) -> bool {
+    privacy::contains_plugin_path(input)
+        || input != url.as_str() && privacy::contains_plugin_path(url.as_str())
+}
+
+pub fn document(input: &str) -> Option<Url> {
+    let (scheme, _) = input.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
+    navigation(input)
 }
 
 pub fn is_web(url: &Url) -> bool {
@@ -121,6 +137,9 @@ pub fn shareable(url: &Url) -> bool {
 }
 
 pub fn editable(url: &Url) -> String {
+    if url.as_str() == "about:blank" {
+        return String::new();
+    }
     if shareable(url) {
         url.to_string()
     } else {
@@ -128,20 +147,31 @@ pub fn editable(url: &Url) -> String {
     }
 }
 
-pub fn session(url: &Url) -> Option<String> {
-    if url.scheme() != "codevisor"
-        || url.host_str() != Some("session")
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || url.port().is_some()
-        || !url.username().is_empty()
-        || url.password().is_some()
-    {
+pub fn session(text: &str) -> Option<String> {
+    let (scheme, target) = text.split_once("://")?;
+    let (host, id) = target.split_once('/')?;
+    if !codevisor_scheme(scheme) || !host.eq_ignore_ascii_case("session") {
         return None;
     }
-    uuid::Uuid::parse_str(url.path().strip_prefix('/')?)
-        .ok()
-        .map(|id| id.to_string())
+    uuid::Uuid::parse_str(id).ok().map(|id| id.to_string())
+}
+
+pub fn sign_in_return(text: &str) -> bool {
+    text.split_once("://").is_some_and(|(scheme, target)| {
+        codevisor_scheme(scheme)
+            && target
+                .strip_suffix('/')
+                .unwrap_or(target)
+                .eq_ignore_ascii_case("signed-in")
+    })
+}
+
+fn codevisor_scheme(scheme: &str) -> bool {
+    let scheme = scheme.to_ascii_lowercase();
+    matches!(scheme.as_str(), "codevisor" | "codevisor-dev")
+        || scheme
+            .strip_prefix("codevisor-dev-")
+            .is_some_and(|hash| hash.len() == 10 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[cfg(test)]

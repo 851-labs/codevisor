@@ -187,6 +187,10 @@ fn legacy_server_uses_form_feed_and_does_not_resend_unacknowledged_data() {
     );
     assert_eq!(out.attached().len(), 1);
     out.ready();
+    assert!(out.prepare(Outbound::Clear, false).is_none());
+    let reattached = out.attached();
+    assert_eq!(reattached.len(), 1);
+    assert_eq!(json_frame(&reattached[0])["type"], "resize");
     assert_eq!(
         json_frame(&out.prepare(Outbound::Clear, true).unwrap())["type"],
         "clear"

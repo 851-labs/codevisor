@@ -1,22 +1,30 @@
 mod account;
 mod action;
 mod controls;
+mod features;
+mod fleet;
 mod form;
 mod general;
 mod harnesses;
+mod loading;
 mod login;
+mod machine_page;
 mod navigation;
 mod notifications;
 mod plugins;
 mod preferences;
 mod projects;
+mod routes;
 mod shortcuts;
 mod skills;
 mod updates;
 
 pub use account::CloudSession;
+pub use features::FeatureFlags;
 pub use navigation::SettingsTab;
+pub use notifications::{NotificationAuthorization, NotificationService};
 pub use preferences::SettingsPreferences;
+pub use updates::UpdateSummary;
 
 use action::{Action, Call, Confirmation};
 use anyhow::Result;
@@ -33,7 +41,9 @@ use gpui_component::{
     button::ButtonVariants,
     input::{InputEvent, InputState},
 };
+use machine_page::MachinePage;
 use navigation::{History, Page};
+use notifications::preview::State as VoiceState;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -42,18 +52,36 @@ pub enum SettingsEvent {
     Account,
     Close,
     Changed,
+    Connect,
+    DismissMachine,
     Machines,
     Sandboxes,
     Theme(String),
     TestNotification,
+    MenuBarMode(bool),
+    AddProject,
+    Setup,
     DeleteAppData,
     Terminal(String),
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPane {}
 
-pub struct SettingsPane {
+struct MachineContext {
     client: Client,
+    features: Entity<FeatureFlags>,
+}
+
+pub struct SettingsPane {
+    machine: Option<MachineContext>,
+    machine_page: MachinePage,
+    plugin_callback_scheme: Option<String>,
+    harness_routes: harnesses::HarnessRoutes,
+    project_routes: projects::ProjectRoutes,
+    update_routes: updates::UpdateRoutes,
+    notification_state: notifications::NotificationState,
+    voice: VoiceState,
+    offered_setups: std::collections::HashSet<String>,
     cloud: Option<CloudSession>,
     preferences: SettingsPreferences,
     history: History,
@@ -67,8 +95,7 @@ pub struct SettingsPane {
     message: Option<String>,
     loading: Option<Task<()>>,
     saving: bool,
-    flags: Option<general::Flags>,
-    flag_task: Option<Task<()>>,
+    loaded_agents: bool,
     poll: Option<Task<()>>,
     updates: usize,
     focus_pending: bool,
@@ -76,7 +103,35 @@ pub struct SettingsPane {
 }
 
 impl SettingsPane {
-    pub fn new(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        features: Entity<FeatureFlags>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let client = features.read(cx).client().clone();
+        cx.observe(&features, Self::flags_changed).detach();
+        Self::create(Some(MachineContext { client, features }), window, cx)
+    }
+
+    pub fn attach_machine(&mut self, features: Entity<FeatureFlags>, cx: &mut Context<Self>) {
+        if self.machine.is_some() {
+            return;
+        }
+        let client = features.read(cx).client().clone();
+        cx.observe(&features, Self::flags_changed).detach();
+        self.machine = Some(MachineContext { client, features });
+        self.refresh(cx);
+    }
+
+    pub fn disconnected(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::create(None, window, cx)
+    }
+
+    fn create(
+        machine: Option<MachineContext>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -86,7 +141,15 @@ impl SettingsPane {
         })
         .detach();
         let mut pane = Self {
-            client,
+            voice: VoiceState::new(machine.as_ref().map(|m| m.client.clone())),
+            machine,
+            machine_page: MachinePage::Inactive,
+            plugin_callback_scheme: None,
+            harness_routes: Default::default(),
+            project_routes: Default::default(),
+            update_routes: Default::default(),
+            notification_state: Default::default(),
+            offered_setups: Default::default(),
             cloud: None,
             preferences: SettingsPreferences::default(),
             history: History::default(),
@@ -100,8 +163,7 @@ impl SettingsPane {
             message: None,
             loading: None,
             saving: false,
-            flags: None,
-            flag_task: None,
+            loaded_agents: false,
             poll: None,
             updates: 0,
             focus_pending: true,
@@ -113,14 +175,15 @@ impl SettingsPane {
             }
         })
         .detach();
+        cx.on_app_quit(|pane, _| {
+            pane.leave_voice();
+            std::future::ready(())
+        })
+        .detach();
         cx.on_release(|pane, _| {
-            if !pane.saving
-                && let Some(cancel) = pane.form.take().and_then(|form| form.cancel)
-            {
-                let client = pane.client.clone();
-                desktop_core::spawn(async move {
-                    let _ = cancel.send::<Value>(&client).await;
-                });
+            pane.leave_voice();
+            if !pane.saving {
+                pane.leave_form();
             }
         })
         .detach();
@@ -131,6 +194,28 @@ impl SettingsPane {
 
     pub fn preferences(&self) -> &SettingsPreferences {
         &self.preferences
+    }
+
+    fn client(&self) -> Option<&Client> {
+        Some(&self.machine.as_ref()?.client)
+    }
+
+    pub fn saving(&self) -> bool {
+        self.saving || self.voice.saving()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.saving() || self.has_dialog() || self.machine_page.busy()
+    }
+
+    fn has_dialog(&self) -> bool {
+        self.form.is_some() || self.confirmation.is_some()
+    }
+
+    pub fn set_machine_routes(&mut self, peers: Vec<(String, Client)>, cx: &mut Context<Self>) {
+        self.set_harness_routes(peers.clone(), cx);
+        self.set_project_routes(peers.clone(), cx);
+        self.set_update_routes(peers, cx);
     }
 
     pub fn set_preferences(
@@ -144,11 +229,11 @@ impl SettingsPane {
     }
 
     pub fn show(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
-        match tab {
-            SettingsTab::Machines => cx.emit(SettingsEvent::Machines),
-            SettingsTab::Sandboxes => cx.emit(SettingsEvent::Sandboxes),
-            _ => self.navigate(Page::Tab(tab), cx),
+        if tab == SettingsTab::Voice && self.current_tab() == SettingsTab::Voice {
+            self.refresh(cx);
+            return;
         }
+        self.navigate(Page::Tab(tab), cx);
     }
 
     pub fn show_project(&mut self, id: impl Into<String>, cx: &mut Context<Self>) {
@@ -160,39 +245,18 @@ impl SettingsPane {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if !self.saving && self.form.is_none() && self.confirmation.is_none() {
-            self.refresh_flags(cx);
-            self.reload(cx);
+        if self.machine_page.active() || self.saving || self.has_dialog() {
+            return;
         }
-    }
-
-    fn refresh_flags(&mut self, cx: &mut Context<Self>) {
-        let client = self.client.clone();
-        self.flag_task = Some(desktop_ui::run(
-            cx,
-            async move { client.get("/v1/feature-flags").await },
-            |pane, result, cx| {
-                if let Ok(flags) = result {
-                    pane.flags = Some(flags);
-                    if !pane.voice_enabled() {
-                        pane.history.hide_voice();
-                    }
-                    if matches!(pane.history.current, Page::Tab(SettingsTab::Voice))
-                        && !pane.voice_enabled()
-                    {
-                        pane.navigate(Page::Tab(SettingsTab::Developer), cx);
-                    }
-                }
-            },
-        ));
-    }
-
-    fn voice_enabled(&self) -> bool {
-        self.flags.as_ref().is_some_and(|f| f.enabled("voice"))
+        self.refresh_flags(cx);
+        self.reload(cx);
     }
 
     fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.saving() || self.machine_page.busy() {
+            return;
+        }
+        if self.machine_page.active() && self.history.current == page {
             return;
         }
         self.history.visit(page);
@@ -200,38 +264,22 @@ impl SettingsPane {
     }
 
     fn open_current(&mut self, cx: &mut Context<Self>) {
-        self.form = None;
+        self.reset_page();
+        self.reload(cx);
+    }
+
+    fn reset_page(&mut self) {
+        self.leave_voice();
+        self.leave_form();
+        self.loading = None;
+        self.poll = None;
+        self.machine_page = MachinePage::Inactive;
         self.confirmation = None;
         self.screen = None;
         self.focus_pending = true;
         self.clear_search = true;
         self.message = None;
         self.scroll = gpui::ScrollHandle::new();
-        self.reload(cx);
-    }
-
-    fn reload(&mut self, cx: &mut Context<Self>) {
-        self.error = None;
-        let client = self.client.clone();
-        self.poll = None;
-        let page = self.history.current.clone();
-        if page == Page::Tab(SettingsTab::General) && self.screen.is_none() {
-            self.screen = Some(general::local());
-        }
-        let alpha = self.preferences.alpha_updates_enabled;
-        let cloud = self.cloud.clone();
-        self.loading = Some(desktop_ui::run(
-            cx,
-            async move { page.load(&client, alpha, cloud.as_ref()).await },
-            |pane, result, cx| {
-                pane.loading = None;
-                match result {
-                    Ok(screen) => pane.display(screen, cx),
-                    Err(e) => pane.error = Some(action::failure(&e, "load these settings")),
-                }
-            },
-        ));
-        cx.notify();
     }
 
     fn display(&mut self, screen: Box<dyn Screen>, cx: &mut Context<Self>) {
@@ -244,17 +292,23 @@ impl SettingsPane {
                     .timer(std::time::Duration::from_secs(2))
                     .await;
                 let _ = weak.update(cx, |pane, cx| {
-                    if pane.form.is_none()
-                        && pane.confirmation.is_none()
-                        && !pane.saving
-                        && pane.loading.is_none()
-                    {
+                    if !pane.busy() && pane.loading.is_none() {
                         pane.reload(cx);
                     }
                 });
             })
         });
+        let setup = if self.screen.is_none() && !self.busy() {
+            screen.first_setup().and_then(|(id, action)| {
+                self.offered_setups.insert(id.to_owned()).then_some(action)
+            })
+        } else {
+            None
+        };
         self.screen = Some(screen);
+        if let Some(action) = setup {
+            action.invoke(self, cx);
+        }
     }
 
     fn edit(&mut self, form: Form, cx: &mut Context<Self>) {
@@ -266,23 +320,43 @@ impl SettingsPane {
         cx.notify();
     }
 
+    fn leave_form(&mut self) {
+        if let Some(cancel) = self.form.take().and_then(|form| form.cancel) {
+            desktop_core::spawn(cancel);
+        }
+    }
+
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        if self.saving {
-            return;
+        if self.prepare_close(cx) {
+            cx.emit(SettingsEvent::Close);
+        }
+    }
+
+    pub fn prepare_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.saving() {
+            return false;
+        }
+        if self.machine_page.busy() {
+            cx.emit(SettingsEvent::DismissMachine);
+            return false;
+        }
+        if !self.has_dialog() {
+            self.leave_voice();
+            return true;
         }
         self.error = None;
         self.focus_pending = true;
-        if self.confirmation.take().is_none() {
-            if let Some(form) = self.form.take() {
-                self.scroll = gpui::ScrollHandle::new();
-                if let Some(cancel) = form.cancel {
-                    cancel.save().invoke(self, cx);
-                }
-            } else {
-                cx.emit(SettingsEvent::Close);
+        if self.confirmation.take().is_none()
+            && let Some(form) = self.form.take()
+        {
+            self.scroll = gpui::ScrollHandle::new();
+            self.message = None;
+            if let Some(cancel) = form.cancel {
+                self.run(cx, cancel, |pane, (), cx| pane.saved(cx));
             }
         }
         cx.notify();
+        false
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -301,6 +375,9 @@ impl Render for SettingsPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if std::mem::take(&mut self.clear_search) {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        if self.machine.is_some() && self.current_tab() == SettingsTab::Voice {
+            self.mount_voice(window, cx);
         }
         if let Some(form) = &mut self.form {
             form.mount(window, cx);

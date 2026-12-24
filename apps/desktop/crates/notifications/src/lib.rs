@@ -1,7 +1,9 @@
-use desktop_settings::SettingsPreferences;
+use desktop_settings::{NotificationAuthorization, NotificationService, SettingsPreferences};
+use identity::{ChatKey, Profile, ProfileId};
+use std::path::Path;
 use tokio::sync::{mpsc, oneshot};
-use uuid::Uuid;
 
+mod identity;
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod platform;
@@ -11,6 +13,13 @@ mod platform;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
+#[cfg(target_os = "macos")]
+mod prepared;
+#[cfg(windows)]
+mod registration;
+#[cfg(target_os = "macos")]
+mod requests;
+mod sound;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChatAttentionKind {
@@ -41,15 +50,21 @@ pub struct Activation {
 
 #[derive(Clone)]
 pub struct ChatNotificationManager {
+    profile: ProfileId,
     commands: mpsc::UnboundedSender<Command>,
 }
 
 impl ChatNotificationManager {
-    pub fn new() -> (Self, mpsc::UnboundedReceiver<Activation>) {
+    pub fn for_profile(directory: &Path) -> (Self, mpsc::UnboundedReceiver<Activation>) {
+        let profile = Profile::new(directory);
         let (commands, queue) = mpsc::unbounded_channel();
         let (activate, activations) = mpsc::unbounded_channel();
-        platform::start(queue, activate);
-        (Self { commands }, activations)
+        let manager = Self {
+            profile: profile.id,
+            commands,
+        };
+        platform::start(profile, queue, activate);
+        (manager, activations)
     }
 
     pub fn prepare_authorization_if_needed(&self, settings: &SettingsPreferences) {
@@ -67,19 +82,30 @@ impl ChatNotificationManager {
         if !settings.notifications_enabled {
             return;
         }
-        let sound = event.kind.sound(settings);
-        let session = event.session_id.clone();
-        let banner =
-            (!app_active && settings.system_notifications_enabled).then(|| Banner::chat(event));
+        let target = Activation {
+            server_id: event.server_id,
+            session_id: event.session_id,
+        };
+        let Some(target) = target.scoped(self.profile) else {
+            return;
+        };
+        let banner = (!app_active && settings.system_notifications_enabled)
+            .then(|| Banner::chat(event.kind, event.session_title, event.bot_message));
         let _ = self.commands.send(Command::Deliver {
-            session,
+            target,
             banner,
-            sound,
+            sound: event.kind.sound(settings),
         });
     }
 
-    pub fn clear_notifications(&self, session_id: &str) {
-        let _ = self.commands.send(Command::Clear(session_id.into()));
+    pub fn clear_notifications(&self, server_id: &str, session_id: &str) {
+        if let Some(key) = self.profile.chat(server_id, session_id) {
+            let _ = self.commands.send(Command::Clear(key));
+        }
+    }
+
+    pub fn reset_profile(&self) -> oneshot::Receiver<bool> {
+        self.response(Command::Reset)
     }
 
     pub async fn send_test_notification(
@@ -91,7 +117,6 @@ impl ChatNotificationManager {
         let banner = Banner {
             title: kind.title().into(),
             body: "Notification Test".into(),
-            target: None,
             #[cfg(target_os = "macos")]
             kind,
         };
@@ -108,7 +133,42 @@ impl ChatNotificationManager {
     }
 
     pub fn play_sample(&self, path: &str) {
-        let _ = self.commands.send(Command::Play(path.into()));
+        let _ = self.commands.send(Command::Play(path.into(), None));
+    }
+
+    fn response<T>(
+        &self,
+        command: impl FnOnce(oneshot::Sender<T>) -> Command,
+    ) -> oneshot::Receiver<T> {
+        let (reply, response) = oneshot::channel();
+        let _ = self.commands.send(command(reply));
+        response
+    }
+}
+
+impl NotificationService for ChatNotificationManager {
+    fn authorization_status(&self) -> oneshot::Receiver<NotificationAuthorization> {
+        self.response(Command::AuthorizationStatus)
+    }
+
+    fn request_authorization(&self) -> oneshot::Receiver<NotificationAuthorization> {
+        self.response(Command::RequestAuthorization)
+    }
+
+    fn preview_sound(&self, path: &str) -> oneshot::Receiver<bool> {
+        self.response(|reply| Command::Play(path.into(), Some(reply)))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn set_sound_profile(&self, profile: &Path) {
+        if Profile::new(profile).id == self.profile {
+            let _ = self.commands.send(Command::ConfigureSounds);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn forget_prepared_sound(&self, path: Option<&str>) -> oneshot::Receiver<bool> {
+        self.response(|reply| Command::ForgetSound(path.map(str::to_owned), reply))
     }
 }
 
@@ -136,10 +196,17 @@ impl ChatAttentionKind {
 
 enum Command {
     Prepare,
-    Clear(String),
-    Play(String),
+    AuthorizationStatus(oneshot::Sender<NotificationAuthorization>),
+    RequestAuthorization(oneshot::Sender<NotificationAuthorization>),
+    #[cfg(target_os = "macos")]
+    ConfigureSounds,
+    #[cfg(target_os = "macos")]
+    ForgetSound(Option<String>, oneshot::Sender<bool>),
+    Clear(ChatKey),
+    Reset(oneshot::Sender<bool>),
+    Play(String, Option<oneshot::Sender<bool>>),
     Deliver {
-        session: String,
+        target: ChatTarget,
         banner: Option<Banner>,
         sound: Option<String>,
     },
@@ -153,20 +220,19 @@ enum Command {
 struct Banner {
     title: String,
     body: String,
-    target: Option<Activation>,
     #[cfg(target_os = "macos")]
     kind: ChatAttentionKind,
 }
 
 impl Banner {
-    fn chat(event: ChatAttentionEvent) -> Self {
-        let name = if event.session_title.is_empty() {
+    fn chat(kind: ChatAttentionKind, title: String, message: Option<BotMessagePreview>) -> Self {
+        let name = if title.is_empty() {
             "Chat".into()
         } else {
-            event.session_title
+            title
         };
-        let (title, body) = match event.bot_message {
-            None => (event.kind.title().into(), name),
+        let (title, body) = match message {
+            None => (kind.title().into(), name),
             Some(mut message) => {
                 if !message.attachment_names.is_empty() {
                     if !message.text.is_empty() {
@@ -182,43 +248,73 @@ impl Banner {
             title,
             body,
             #[cfg(target_os = "macos")]
-            kind: event.kind,
-            target: Some(Activation {
-                session_id: event.session_id,
-                server_id: event.server_id,
-            }),
+            kind,
         }
     }
 }
 
+struct ChatTarget {
+    key: ChatKey,
+    activation: Activation,
+}
+
 impl Activation {
-    fn dispatch(self, sender: &mpsc::UnboundedSender<Self>) {
-        if Uuid::try_parse(&self.session_id).is_ok() {
-            let _ = sender.send(self);
-        }
+    fn scoped(self, profile: ProfileId) -> Option<ChatTarget> {
+        Some(ChatTarget {
+            key: profile.chat(&self.server_id, &self.session_id)?,
+            activation: self,
+        })
     }
 }
 
 trait Backend {
-    fn prepare(&mut self) {}
-    fn clear(&mut self, session: &str);
-    fn play(&mut self, path: &str);
-    fn show(&mut self, banner: Banner, sound: Option<&str>) -> bool;
+    fn authorization_status(&mut self) -> NotificationAuthorization {
+        NotificationAuthorization::Managed
+    }
+    fn request_authorization(&mut self) -> NotificationAuthorization {
+        self.authorization_status()
+    }
+    #[cfg(target_os = "macos")]
+    fn configure_sounds(&mut self);
+    #[cfg(target_os = "macos")]
+    fn forget_prepared_sound(&mut self, path: Option<&str>) -> bool;
+    fn clear(&mut self, key: ChatKey);
+    fn reset(&mut self) -> bool;
+    fn play(&mut self, path: &str, result: Option<oneshot::Sender<bool>>);
+    fn show(&mut self, banner: Banner, target: Option<ChatTarget>, sound: Option<&str>) -> bool;
 
     fn handle(&mut self, command: Command) {
         match command {
-            Command::Prepare => self.prepare(),
-            Command::Clear(session) => self.clear(&session),
-            Command::Play(path) => self.play(&path),
+            Command::Prepare => {
+                self.request_authorization();
+            }
+            Command::AuthorizationStatus(reply) => {
+                let _ = reply.send(self.authorization_status());
+            }
+            Command::RequestAuthorization(reply) => {
+                let _ = reply.send(self.request_authorization());
+            }
+            #[cfg(target_os = "macos")]
+            Command::ConfigureSounds => self.configure_sounds(),
+            #[cfg(target_os = "macos")]
+            Command::ForgetSound(path, reply) => {
+                let _ = reply.send(self.forget_prepared_sound(path.as_deref()));
+            }
+            Command::Clear(key) => self.clear(key),
+            Command::Reset(reply) => {
+                let _ = reply.send(self.reset());
+            }
+            Command::Play(path, result) => self.play(&path, result),
             Command::Deliver {
-                session,
+                target,
                 banner,
                 sound,
             } => {
-                self.clear(&session);
-                let posted = banner.is_some_and(|banner| self.show(banner, sound.as_deref()));
+                self.clear(target.key);
+                let posted =
+                    banner.is_some_and(|banner| self.show(banner, Some(target), sound.as_deref()));
                 if !posted && let Some(path) = sound {
-                    self.play(&path);
+                    self.play(&path, None);
                 }
             }
             Command::Test {
@@ -226,7 +322,7 @@ trait Backend {
                 sound,
                 reply,
             } => {
-                let _ = reply.send(self.show(banner, sound.as_deref()));
+                let _ = reply.send(self.show(banner, None, sound.as_deref()));
             }
         }
     }

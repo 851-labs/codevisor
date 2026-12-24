@@ -19,16 +19,18 @@ impl Snapshot {
         }
         if let Some(link) = cell.hyperlink() {
             let target = link.uri();
-            if !web_url(target) {
+            if !self.settings.osc8_links || !supported_url(target) {
                 return None;
             }
-            let cells = self.span(at, |c| c.hyperlink().as_ref() == Some(&link));
+            let cells = self.span(at, |c| {
+                !c.flags.contains(Flags::HIDDEN) && c.hyperlink().as_ref() == Some(&link)
+            });
             return Some(Link {
                 cells,
                 target: target.to_owned(),
             });
         }
-        if !url_cell(cell) {
+        if !self.settings.detect_urls || !url_cell(cell) {
             return None;
         }
         let token = self.span(at, url_cell);
@@ -37,20 +39,38 @@ impl Snapshot {
         {
             return None;
         }
-        let start = (token.start..=at).find(|&i| {
-            (i == token.start || matches!(self.cells[i - 1].c, '(' | '[' | '=' | ':'))
-                && starts_web_url(&self.cells[i..token.end])
-        })?;
+        let mut search = token.start;
+        while search <= at {
+            let start = (search..=at).find(|&i| {
+                (i == token.start
+                    || matches!(self.cells[i - 1].c, '(' | '[' | '=' | ':' | ',' | ';'))
+                    && starts_supported_url(&self.cells[i..token.end])
+            })?;
+            let link = self.parse_link(start, token.end);
+            if link.cells.contains(&at) {
+                return supported_url(&link.target).then_some(link);
+            }
+            search = link.cells.end.max(start + 1);
+        }
+        None
+    }
+
+    fn parse_link(&self, start: usize, limit: usize) -> Link {
         let mut target = String::new();
         let mut depth = 0;
         let mut end = start;
-        for (index, cell) in self.cells[start..token.end].iter().enumerate() {
+        for (index, cell) in self.cells[start..limit].iter().enumerate() {
             if cell
                 .flags
                 .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
             {
                 end += 1;
                 continue;
+            }
+            if matches!(cell.c, ',' | ';')
+                && starts_supported_url(&self.cells[start + index + 1..limit])
+            {
+                break;
             }
             match cell.c {
                 '(' | '[' => depth += 1,
@@ -62,15 +82,15 @@ impl Snapshot {
             if let Some(combining) = cell.zerowidth() {
                 target.extend(combining);
             }
-            if !matches!(cell.c, '.' | ',' | ':') {
+            if !matches!(cell.c, '.' | ',' | ':' | ';') {
                 end = start + index + 1;
             }
         }
-        target.truncate(target.trim_end_matches(['.', ',', ':']).len());
-        (at < end && web_url(&target)).then_some(Link {
+        target.truncate(target.trim_end_matches(['.', ',', ':', ';']).len());
+        Link {
             cells: start..end,
             target,
-        })
+        }
     }
 
     fn span(&self, at: usize, accepts: impl Fn(&Cell) -> bool) -> Range<usize> {
@@ -99,26 +119,56 @@ fn url_cell(cell: &Cell) -> bool {
         || "-._~:/?#@!$&*+,;=%()[]\\".contains(cell.c)
 }
 
-fn starts_web_url(cells: &[Cell]) -> bool {
-    ["http://", "https://"].iter().any(|scheme| {
-        cells.len() >= scheme.len()
-            && scheme
-                .chars()
-                .zip(cells)
-                .all(|(c, cell)| c.eq_ignore_ascii_case(&cell.c))
-    })
+fn starts_supported_url(cells: &[Cell]) -> bool {
+    ["http://", "https://", "ftp://", "ftps://", "mailto:"]
+        .iter()
+        .any(|scheme| {
+            cells.len() >= scheme.len()
+                && scheme
+                    .chars()
+                    .zip(cells)
+                    .all(|(c, cell)| c.eq_ignore_ascii_case(&cell.c))
+        })
 }
 
-fn web_url(target: &str) -> bool {
-    let Some((scheme, rest)) = target.split_once("://") else {
+fn unsafe_url_character(c: char) -> bool {
+    c.is_control()
+        || c.is_whitespace()
+        || matches!(c, '\\' | '"' | '<' | '>' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+fn supported_url(target: &str) -> bool {
+    if target.chars().any(unsafe_url_character) {
+        return false;
+    }
+    let Ok(url) = Url::parse(target) else {
         return false;
     };
-    (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
-        && !rest.starts_with('/')
-        && !rest
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
-        && Url::parse(target).is_ok_and(|url| url.has_host())
+    match url.scheme() {
+        "http" | "https" | "ftp" | "ftps" => {
+            url.has_host()
+                && target.split_once("://").is_some_and(|(scheme, rest)| {
+                    scheme.eq_ignore_ascii_case(url.scheme()) && !rest.starts_with('/')
+                })
+        }
+        "mailto" => {
+            let Some((local, domain)) = url.path().split_once('@') else {
+                return false;
+            };
+            !url.has_host()
+                && !local.is_empty()
+                && !local.starts_with('-')
+                && !domain.is_empty()
+                && !url.path().contains(['/', ',', ';'])
+                && !domain.contains('@')
+                && !target.as_bytes().windows(3).any(|bytes| {
+                    bytes.eq_ignore_ascii_case(b"%0a")
+                        || bytes.eq_ignore_ascii_case(b"%0d")
+                        || bytes == b"%00"
+                })
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -204,5 +254,47 @@ mod tests {
             assert_eq!(screen.link_at(1), None, "{destination}");
         }
         assert_eq!(output("\x1b[8mhttp://a.io").link_at(1), None);
+    }
+
+    #[test]
+    fn adjacent_plain_links_and_explicit_labels_support_mail_and_file_transfer_urls() {
+        let screen = output("ftp://a.io,mailto:a@b.io;");
+        assert_eq!(screen.link_at(1).unwrap().target, "ftp://a.io");
+        assert_eq!(screen.link_at(10), None);
+        let mail = screen.link_at(23).unwrap();
+        assert_eq!(mail.cells, 11..24);
+        assert_eq!(mail.target, "mailto:a@b.io");
+        assert_eq!(screen.link_at(24), None);
+        let screen = output("\x1b]8;;ftps://example.test/pub\x07files\x1b]8;;\x07");
+        assert_eq!(screen.link_at(4).unwrap().target, "ftps://example.test/pub");
+    }
+
+    #[test]
+    fn disabled_detection_preserves_explicit_links_and_blocks_unsafe_or_malformed_schemes() {
+        let mut screen = Screen::new(viewport());
+        screen.configure(crate::settings::Settings::parse("link-url = false").into());
+        screen.write(
+            b"http://a.io \x1b]8;;mailto:a@b.io\x07mail\x1b]8;;\x07",
+            false,
+            true,
+        );
+        let snapshot = screen.snapshot();
+        assert_eq!(snapshot.link_at(1), None);
+        assert_eq!(snapshot.link_at(12).unwrap().target, "mailto:a@b.io");
+        screen.configure(crate::settings::Settings::parse("link-osc8 = false").into());
+        let snapshot = screen.snapshot();
+        assert_eq!(snapshot.link_at(1).unwrap().target, "http://a.io");
+        assert_eq!(snapshot.link_at(12), None);
+        for target in [
+            "data:text/plain,hi",
+            "mailto:",
+            "mailto://a@b.io",
+            "mailto:a@b.io?x=%0D%0a",
+            "ftp:///tmp",
+            "https://a.io/\u{202e}x",
+        ] {
+            let screen = output(&format!("\x1b]8;;{target}\x07https://a.io\x1b]8;;\x07"));
+            assert_eq!(screen.link_at(0), None, "{target}");
+        }
     }
 }

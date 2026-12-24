@@ -1,3 +1,7 @@
+mod device;
+
+pub(crate) use device::DeviceGrant;
+
 use crate::{
     error::{Problem, Result},
     links::{Origin, valid_token},
@@ -52,6 +56,9 @@ impl Token {
     }
     pub fn value(&self) -> &str {
         &self.0
+    }
+    pub fn same_instance(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
     pub fn auth(&self, r: RequestBuilder) -> RequestBuilder {
         r.bearer_auth(self.value())
@@ -141,13 +148,13 @@ impl Cloud {
         token.auth(self.http.get(self.api.url(path)))
     }
 
-    pub async fn verify(&self, ott: String) -> Result<Token> {
-        send(
+    pub async fn verify_link(&self, ott: String, owner: &Token) -> Result<()> {
+        let reply = send(
             self.post("/api/auth/one-time-token/verify")
                 .json(&json!({"token":ott})),
         )
-        .await?
-        .session()
+        .await?;
+        reply.confirm_session(owner)
     }
 
     pub async fn link_token(&self, token: &Token) -> Result<Token> {
@@ -188,11 +195,11 @@ impl Cloud {
             .await?
             .decode()
     }
-    pub async fn remove(&self, collection: &str, id: &str, token: &Token) -> Result<()> {
+    pub async fn disconnect_agent(&self, id: &str, token: &Token) -> Result<()> {
         if matches!(id, "" | "." | "..") {
             return Err(Problem::Response);
         }
-        let path = format!("/api/{collection}/{}", desktop_core::segment(id));
+        let path = format!("/api/connected-agents/{}", desktop_core::segment(id));
         send(token.auth(self.http.delete(self.api.url(&path)))).await?;
         Ok(())
     }
@@ -248,16 +255,41 @@ impl Reply {
         }
         self.body_token()
     }
+
+    fn confirm_session(&self, owner: &Token) -> Result<()> {
+        #[derive(Deserialize)]
+        struct Verified<'a> {
+            #[serde(borrow)]
+            session: Session<'a>,
+        }
+        #[derive(Deserialize)]
+        struct Session<'a> {
+            token: &'a str,
+        }
+        if self
+            .session()
+            .is_ok_and(|token| token.value() == owner.value())
+            || serde_json::from_slice::<Verified>(&self.body)
+                .is_ok_and(|verified| verified.session.token == owner.value())
+        {
+            return Ok(());
+        }
+        Err(Problem::Link)
+    }
 }
 
 pub(crate) async fn send(request: RequestBuilder) -> Result<Reply> {
-    let response = request
+    read(execute(request).await?).await
+}
+
+async fn execute(request: RequestBuilder) -> Result<reqwest::Response> {
+    request
         .header("accept", "application/json")
         .send()
         .await
-        .map_err(|_| Problem::Network)?;
-    read(response).await
+        .map_err(|_| Problem::Network)
 }
+
 async fn read(mut response: reqwest::Response) -> Result<Reply> {
     if response.status() == reqwest::StatusCode::UNAUTHORIZED
         && matches!(
@@ -267,13 +299,7 @@ async fn read(mut response: reqwest::Response) -> Result<Reply> {
     {
         return Err(Problem::Expired);
     }
-    let mut body = Zeroizing::new(Vec::new());
-    while let Some(chunk) = response.chunk().await.map_err(|_| Problem::Network)? {
-        if body.len() + chunk.len() > 16 * 1024 * 1024 {
-            return Err(Problem::Response);
-        }
-        body.extend_from_slice(&chunk);
-    }
+    let body = read_body(&mut response).await?;
     if !response.status().is_success() {
         return Err(Problem::from_response(
             response.status().as_u16(),
@@ -285,6 +311,17 @@ async fn read(mut response: reqwest::Response) -> Result<Reply> {
         header: response.headers_mut().remove("set-auth-token"),
         body,
     })
+}
+
+async fn read_body(response: &mut reqwest::Response) -> Result<Zeroizing<Vec<u8>>> {
+    let mut body = Zeroizing::new(Vec::new());
+    while let Some(chunk) = response.chunk().await.map_err(|_| Problem::Network)? {
+        if body.len() + chunk.len() > 16 * 1024 * 1024 {
+            return Err(Problem::Response);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 #[cfg(test)]
@@ -353,6 +390,24 @@ mod tests {
             assert_eq!(reply.session().ok().as_ref().map(Token::value), expected);
         }
     }
+    #[tokio::test]
+    async fn linking_confirms_only_the_same_signed_or_raw_session() {
+        let response = http::Response::builder()
+            .header("set-auth-token", "raw.signature")
+            .body(r#"{"session":{"token":"raw"}}"#)
+            .unwrap();
+        let reply = read(response.into()).await.unwrap();
+        for (value, expected) in [
+            ("raw.signature", Ok(())),
+            ("raw", Ok(())),
+            ("raw.other", Err(Problem::Link)),
+            ("unrelated", Err(Problem::Link)),
+        ] {
+            let owner = Token::new(value.to_owned()).unwrap();
+            assert_eq!(reply.confirm_session(&owner), expected);
+        }
+    }
+
     #[tokio::test]
     async fn error_copy_never_includes_server_detail() {
         for (status, body, expected) in [

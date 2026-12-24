@@ -22,9 +22,14 @@ pub(super) struct Prompts {
 }
 
 impl Prompts {
-    pub fn new(config: &mut Config) -> Self {
+    pub fn reserve_history(config: &mut Config) -> usize {
         let history = config.scrolling_history;
         config.scrolling_history += 2 * BATCH;
+        history
+    }
+
+    pub fn new(config: &mut Config) -> Self {
+        let history = Self::reserve_history(config);
         Self {
             rows: BTreeSet::new(),
             origin: 0,

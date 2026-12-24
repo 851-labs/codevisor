@@ -245,17 +245,8 @@ impl Inspector {
 
     pub(super) fn stats(&self, cx: &Context<Self>) -> Vec<Div> {
         let mut cards = Vec::new();
-        if let Some(machine) = &self.data.machine {
-            let detail = [machine.platform.as_deref(), machine.arch.as_deref()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" · ");
-            cards.push(self.card(
-                "Machine",
-                vec![pair(machine.name.clone(), detail, cx).into_any_element()],
-                cx,
-            ));
+        if let Some(desktop) = self.desktop_card(cx) {
+            cards.push(desktop);
         }
         let Some(stats) = &self.data.stats else {
             return cards;
@@ -269,7 +260,8 @@ impl Inspector {
             rows.push(storage("Disk", disk, cx));
         }
         if let Some(ms) = self.data.latency {
-            rows.push(pair("Latency", format!("{ms} ms"), cx).into_any_element());
+            let digits = usize::from(ms < 10.);
+            rows.push(pair("Latency", format!("{ms:.digits$} ms"), cx).into_any_element());
         }
         rows.push(pair("Uptime", uptime(stats.uptime_seconds as u64), cx).into_any_element());
         cards.push(self.card("Stats", rows, cx));
@@ -290,7 +282,7 @@ fn processor(title: &'static str, cpu: &Processor, cx: &App) -> AnyElement {
     let pct = cpu
         .used_percent
         .map(|n| format!("{n:.0}%"))
-        .unwrap_or_default();
+        .unwrap_or_else(|| "Measuring…".into());
     let mut detail = cpu.model.clone().unwrap_or_default();
     if let Some(cores) = cpu.cores {
         if !detail.is_empty() {

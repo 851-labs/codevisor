@@ -5,15 +5,16 @@ use gpui_kit_assets::IconName;
 
 use crate::{
     ChatPane,
-    action::Action,
+    action::{Action, Delivery},
     controls::{self, tool},
-    outbox::{Outgoing, Status},
+    outbox::{Message, Notice},
+    retention::SessionKey,
     session::Queued,
 };
 
 #[derive(Clone)]
 struct Drag {
-    session: String,
+    session: SessionKey,
     id: String,
     title: String,
 }
@@ -29,9 +30,23 @@ impl Render for Drag {
 
 impl ChatPane {
     pub(crate) fn queue_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let detail = self.detail.as_ref()?;
-        let remote = detail.queue().filter(|_| !self.is_bot);
-        if remote.clone().next().is_none() && self.outbox.read(cx).entries.is_empty() {
+        if self.bot != crate::BotState::Ordinary {
+            return None;
+        }
+        let detail = self.detail.as_ref();
+        let entries = &self.outbox.read(cx).entries;
+        let remote = detail
+            .into_iter()
+            .flat_map(|detail| detail.queue())
+            .filter(|item| !entries.shows_in_transcript(item));
+        let mut local = entries
+            .messages()
+            .filter(|entry| {
+                entry.delivery == Delivery::Queue
+                    && detail.is_none_or(|detail| !detail.received(entry.id))
+            })
+            .peekable();
+        if remote.clone().next().is_none() && local.peek().is_none() {
             return None;
         }
         let rows = desktop_ui::column()
@@ -40,15 +55,7 @@ impl ChatPane {
             .max_h(px(220.))
             .overflow_y_scroll()
             .children(remote.enumerate().map(|(i, q)| self.queued(i, q, cx)))
-            .children(
-                self.outbox
-                    .read(cx)
-                    .entries
-                    .iter()
-                    .filter(|entry| !detail.received(&entry.prompt.message_id))
-                    .enumerate()
-                    .map(|(i, q)| self.outgoing(i, q, cx)),
-            );
+            .children(local.enumerate().map(|(i, q)| self.outgoing(i, q, cx)));
         Some(
             controls::surface(cx)
                 .p(px(6.))
@@ -66,14 +73,17 @@ impl ChatPane {
         let edit = id.clone();
         let title = preview(&item.text);
         let drag = Drag {
-            session: self.session_id.clone(),
+            session: SessionKey::new(&self.api),
             id: id.clone(),
-            title: title.clone(),
+            title: match item.sender() {
+                Some(name) => format!("via {name} · {title}"),
+                None => title.clone(),
+            },
         };
         let content = row()
             .id(("edit", index))
             .role(gpui::Role::Button)
-            .aria_label(format!("Edit queued message: {title}"))
+            .aria_label(format!("Edit queued message: {}", drag.title))
             .aria_selected(editing)
             .tooltip(|w, cx| Tooltip::new("Edit").build(w, cx))
             .gap(px(8.))
@@ -113,7 +123,7 @@ impl ChatPane {
             .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
             .drag_over::<Drag>(|s, _, _, cx| s.bg(cx.theme().primary.opacity(0.14)))
             .on_drop(cx.listener(move |this, drag: &Drag, w, cx| {
-                if drag.session == this.session_id
+                if drag.session == SessionKey::new(&this.api)
                     && let Some(ids) = this.detail.as_ref().and_then(|d| d.reorder(&drag.id, &id))
                 {
                     this.execute(Action::Reorder(ids), w, cx);
@@ -147,7 +157,7 @@ impl ChatPane {
     fn outgoing(
         &self,
         index: usize,
-        entry: &Outgoing,
+        entry: Message<'_>,
         cx: &Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let mut line = row()
@@ -157,16 +167,17 @@ impl ChatPane {
             .px(px(4.))
             .gap(px(6.))
             .text_color(cx.theme().muted_foreground)
-            .child(div().flex_1().truncate().child(preview(&entry.prompt.text)))
-            .when(!entry.files.is_empty(), |s| {
-                s.child(count(entry.files.len()))
-            });
-        match &entry.state {
-            Status::Waiting => line = line.child(icon(IconName::Clock, 14.)),
-            Status::Sending => line = line.child(controls::spinner()),
-            Status::Failed(error) => {
-                let error = error.clone();
-                let id = entry.prompt.message_id.clone();
+            .child(div().flex_1().truncate().child(preview(entry.text)))
+            .when(entry.file_count > 0, |s| s.child(count(entry.file_count)));
+        match entry.notice {
+            Notice::Waiting | Notice::Accepted | Notice::WaitingOnTool => {
+                line = line.child(icon(IconName::Clock, 14.))
+            }
+            Notice::Sending(_) => line = line.child(controls::spinner()),
+            Notice::Failed(error) => {
+                let error = error.to_owned();
+                let id = entry.id.to_owned();
+                let retry = id.clone();
                 line = line
                     .tooltip(move |w, cx| Tooltip::new(error.clone()).build(w, cx))
                     .child(
@@ -177,9 +188,7 @@ impl ChatPane {
                     )
                     .child(
                         tool(("retry", index), IconName::RefreshCw, "Try Again", cx).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.outbox.update(cx, |outbox, cx| outbox.retry(cx))
-                            }),
+                            cx.listener(move |this, _, _, cx| this.retry_message(&retry, cx)),
                         ),
                     )
                     .child(
@@ -193,6 +202,13 @@ impl ChatPane {
             }
         }
         line
+    }
+
+    pub(crate) fn retry_message(&self, id: &str, cx: &mut Context<Self>) {
+        if !self.can_compose(cx) {
+            return;
+        }
+        self.outbox.update(cx, |outbox, cx| outbox.retry(id, cx));
     }
 }
 

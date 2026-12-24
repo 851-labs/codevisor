@@ -1,4 +1,5 @@
 mod encode;
+mod platform;
 
 use alacritty_terminal::{grid::Scroll, term::TermMode};
 use gpui::{
@@ -12,8 +13,10 @@ use crate::{
     engine::Command,
     screen::{Local, Prompt},
     selection::Adjustment,
+    settings::OptionSide,
 };
 use encode::{encode, modifier_bits};
+use platform::{Platform, option_side};
 
 actions!(terminal, [Clear, PasteSelection]);
 
@@ -109,20 +112,41 @@ pub(super) struct Keyboard {
     pressed: Vec<Keystroke>,
     modifiers: u8,
     reported: u8,
+    reported_option: Option<OptionSide>,
 }
 
 impl Keyboard {
-    fn modifiers(&mut self, mods: Modifiers, caps: bool, mode: TermMode) -> Option<String> {
+    fn modifiers(
+        &mut self,
+        mods: Modifiers,
+        caps: bool,
+        mode: TermMode,
+        option: Option<OptionSide>,
+    ) -> Option<String> {
         use std::fmt::Write;
+        const ALT: u8 = 2;
+
         let bits = modifier_bits(mods, caps);
         let changed = self.modifiers ^ bits;
         self.modifiers = bits;
         if !mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC) {
             self.reported = 0;
+            self.reported_option = None;
             return None;
         }
+        if changed & ALT != 0 && mods.alt {
+            self.reported_option = option;
+        }
+        let alt = if self.reported_option == Some(OptionSide::Right) {
+            57449
+        } else {
+            57443
+        };
+        if !mods.alt {
+            self.reported_option = None;
+        }
         let mut data = String::new();
-        for (mask, key) in [(1, 57441), (4, 57442), (2, 57443), (8, 57444), (64, 57358)] {
+        for (mask, key) in [(1, 57441), (4, 57442), (ALT, alt), (8, 57444), (64, 57358)] {
             if changed & mask == 0 {
                 continue;
             }
@@ -147,10 +171,38 @@ impl Keyboard {
                 data.push_str(&release);
             }
         }
-        if let Some(modifiers) = self.modifiers(Modifiers::none(), caps, mode) {
+        if let Some(modifiers) = self.modifiers(Modifiers::none(), caps, mode, None) {
             data.push_str(&modifiers);
         }
         (!data.is_empty()).then_some(data)
+    }
+
+    fn route(
+        &mut self,
+        event: &KeyDownEvent,
+        mode: TermMode,
+        platform: Platform,
+        selected: bool,
+    ) -> Option<Command> {
+        let key = &event.keystroke;
+        if event.prefer_character_input
+            || (key.is_ime_in_progress() && key.key.chars().count() == 1)
+        {
+            return None;
+        }
+        if let Some(action) = shortcut(key, matches!(platform, Platform::Mac { .. }), selected) {
+            return Some(action);
+        }
+        if key.modifiers.platform {
+            return None;
+        }
+        let phase = if event.is_held {
+            Phase::Repeat
+        } else {
+            Phase::Press
+        };
+        let translated = platform.translate(key, mode)?;
+        self.press(&translated, mode, phase).map(Command::Input)
     }
 
     fn press(&mut self, key: &Keystroke, mode: TermMode, phase: Phase) -> Option<String> {
@@ -169,8 +221,9 @@ impl Keyboard {
             .pressed
             .iter()
             .position(|pressed| pressed.key == key.key)?;
-        self.pressed.swap_remove(index);
-        encode(key, mode, Phase::Release, self.modifiers & 64 != 0)
+        let mut pressed = self.pressed.swap_remove(index);
+        pressed.modifiers = key.modifiers;
+        encode(&pressed, mode, Phase::Release, self.modifiers & 64 != 0)
     }
 }
 
@@ -185,9 +238,15 @@ impl TerminalPane {
         if !self.focused(window) || !self.ime.text.is_empty() {
             return;
         }
+        let mode = self.mode();
+        let side = if mode.contains(TermMode::REPORT_ALL_KEYS_AS_ESC) && event.modifiers.alt {
+            option_side(cx)
+        } else {
+            None
+        };
         if let Some(data) = self
             .keyboard
-            .modifiers(event.modifiers, event.capslock.on, self.mode())
+            .modifiers(event.modifiers, event.capslock.on, mode, side)
         {
             self.command(Command::KeyReport(data));
         }
@@ -209,32 +268,19 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.focused(window) || !self.ime.text.is_empty() || event.prefer_character_input {
+        if !self.focused(window) || !self.ime.text.is_empty() {
             return;
         }
-        let key = &event.keystroke;
+        self.bell = false;
         let selected = self.screen.as_ref().is_some_and(|s| s.selection.is_some());
-        if let Some(command) = shortcut(key, cfg!(target_os = "macos"), selected) {
-            match command {
-                Command::Input(data) => self.input(data),
-                Command::Local(Local::Adjust(adjustment)) => {
-                    self.select(Local::Adjust(adjustment));
-                }
-                _ => self.command(command),
-            }
-        } else {
-            if key.modifiers.platform {
-                return;
-            }
-            let phase = if event.is_held {
-                Phase::Repeat
-            } else {
-                Phase::Press
-            };
-            let Some(text) = self.keyboard.press(key, self.mode(), phase) else {
-                return;
-            };
-            self.input(text);
+        let platform = Platform::current(&self.settings, event.keystroke.modifiers, cx);
+        let Some(command) = self.keyboard.route(event, self.mode(), platform, selected) else {
+            return;
+        };
+        match command {
+            Command::Input(data) => self.input(data),
+            Command::Local(Local::Adjust(adjustment)) => self.select(Local::Adjust(adjustment)),
+            _ => self.command(command),
         }
         cx.stop_propagation();
     }
@@ -247,9 +293,8 @@ impl TerminalPane {
     ) {
         if let Some(text) = self.keyboard.release(&event.keystroke, self.mode())
             && self.focused(window)
-            && self.ime.text.is_empty()
         {
-            self.input(text);
+            self.command(Command::KeyReport(text));
             cx.stop_propagation();
         }
     }

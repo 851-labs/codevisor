@@ -10,14 +10,10 @@ struct Download {
     )>,
 }
 
-pub(super) fn install(
-    web: &ICoreWebView2,
-    sender: &Events,
-    loading: Rc<Cell<bool>>,
-) -> WinResult<()> {
+pub(super) fn install(web: &ICoreWebView2, sender: &Events, loading: Rc<Loading>) -> WinResult<()> {
     let events = sender.clone();
     let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
-        loading.set(false);
+        loading.cancel();
         if let Some(args) = args
             && begin(&args, &events).is_err()
         {

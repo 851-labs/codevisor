@@ -3,11 +3,17 @@
 
 typedef void (*CVBReply)(void *context, const char *json);
 
-extern bool cvb_allow(const void *context, const char *url, unsigned frame);
+extern void CVBAfterCookieWrites(NSUUID *identifier, dispatch_block_t completion);
+extern bool cvb_allow(const void *context, const char *url, unsigned frame, bool tab, bool shift, bool alt);
+extern bool cvb_allow_popup(const void *context, const char *url, bool mounted, bool tab, bool shift, bool alt);
+extern bool cvb_adopt_popup(const void *context, const char *url, void *child, bool tab, bool shift, bool alt);
+extern bool cvb_redirect_form(const void *context, const char *url, void *request, CVBReply redirect);
+extern void cvb_page_closed(const void *context);
+extern bool cvb_link(const void *context, const char *url, int index, bool shift);
 extern void cvb_state(const void *context, const char *url, const char *title, bool loading, bool back, bool forward);
 extern void cvb_error(const void *context, int code);
 extern void cvb_message(const void *context, const char *source, const char *json);
-extern void cvb_found(const void *context, uint64_t revision, const char *json);
+extern void cvb_evaluated(const void *context, uint8_t query, uint64_t revision, const char *json);
 
 @interface CVBWebView : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property(nonatomic, readonly) WKWebView *web;
@@ -16,6 +22,7 @@ extern void cvb_found(const void *context, uint64_t revision, const char *json);
 @property(nonatomic) BOOL loading;
 @property(nonatomic) BOOL failed;
 @property(nonatomic) BOOL observing;
+@property(nonatomic, copy) NSArray<NSString *> *linkCommands;
 - (instancetype)initWithConfiguration:(WKWebViewConfiguration *)configuration;
 - (void)detach;
 @end

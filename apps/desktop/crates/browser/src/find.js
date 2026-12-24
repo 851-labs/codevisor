@@ -2,11 +2,15 @@ Object.freeze((query, step) => {
   const key = Symbol.for("codevisor.browser.find")
   const previous = window[key]
   const highlights = window.CSS?.highlights
+  const remove = (name) => {
+    highlights?.get(name)?.clear()
+    highlights?.delete(name)
+  }
   const clear = () => {
     previous?.observer?.disconnect()
+    remove("cv-find")
+    remove("cv-current")
     previous?.style?.remove()
-    highlights?.delete("cv-find")
-    highlights?.delete("cv-current")
     if (previous?.selection) getSelection()?.removeAllRanges()
     delete window[key]
   }
@@ -56,6 +60,7 @@ Object.freeze((query, step) => {
   if (!state.ranges.length) return [0, 0]
   const match = state.ranges[state.index]
   if (highlights && window.Highlight) {
+    remove("cv-current")
     highlights.set("cv-current", new Highlight(match))
   } else {
     const selection = getSelection()

@@ -5,18 +5,21 @@ use gpui_component::{ActiveTheme, label::Label};
 
 pub(super) struct ConflictReview {
     pub version: String,
+    pub revision: u64,
     local: SharedString,
     remote: SharedString,
 }
 
 impl Source {
     pub(super) fn review_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Issue::Conflict(latest)) = &self.buffer.issue else {
+        let content = &self.document.read(cx).content;
+        let Some(Issue::Conflict(latest)) = &content.buffer.issue else {
             return;
         };
         self.reviewing = Some(ConflictReview {
             version: latest.version.clone(),
-            local: self.editor.read(cx).text().to_string().into(),
+            revision: content.revision,
+            local: content.text.to_string().into(),
             remote: latest
                 .content
                 .as_deref()
@@ -56,10 +59,15 @@ impl Source {
             )
             .child(muted(description, cx))
             .child(versions)
-            .child(self.conflict_actions(latest, cx))
+            .child(self.conflict_actions(latest, review.revision, cx))
     }
 
-    fn conflict_actions(&self, latest: &document::Snapshot, cx: &Context<Self>) -> Div {
+    fn conflict_actions(
+        &self,
+        latest: &document::Snapshot,
+        revision: u64,
+        cx: &Context<Self>,
+    ) -> Div {
         let version = latest.version.clone();
         let keep_version = version.clone();
         row()
@@ -74,14 +82,21 @@ impl Source {
             .child(
                 button("disk", "Use Machine Version", false, cx)
                     .text_color(cx.theme().danger)
-                    .on_click(
-                        cx.listener(move |this, _, win, cx| this.resolve(&version, false, win, cx)),
-                    ),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.document
+                            .update(cx, |doc, cx| doc.resolve(&version, revision, false, cx))
+                    })),
             )
             .when(latest.writable && latest.content.is_some(), |bar| {
-                bar.child(button("keep", "Keep My Edits", true, cx).on_click(
-                    cx.listener(move |this, _, win, cx| this.resolve(&keep_version, true, win, cx)),
-                ))
+                bar.child(
+                    button("keep", "Keep My Edits", true, cx).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.document.update(cx, |doc, cx| {
+                                doc.resolve(&keep_version, revision, true, cx)
+                            })
+                        },
+                    )),
+                )
             })
     }
 }

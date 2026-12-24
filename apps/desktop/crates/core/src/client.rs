@@ -1,3 +1,5 @@
+mod development;
+
 use crate::endpoint::Endpoint;
 use anyhow::{Context, Result};
 use reqwest::{
@@ -66,6 +68,12 @@ impl Client {
             .filter(|s| !s.is_empty())
             .map(bearer)
             .transpose()?;
+        anyhow::ensure!(
+            authorization.is_none()
+                || endpoint.loopback
+                || endpoint.origin().starts_with("https://"),
+            "Use HTTPS to connect to a remote server with a token."
+        );
         let http = reqwest::Client::builder()
             .user_agent(concat!("CodevisorDesktop/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
@@ -274,6 +282,32 @@ mod tests {
             json!({"text":"draft","clientId":"window"})
         );
         assert_eq!(to_value(other.prompt(&prompt)).unwrap(), prompt);
+    }
+
+    #[test]
+    fn rejects_remote_http_credentials_before_building_a_request() {
+        for host in [
+            "192.0.2.1",
+            "example.test",
+            "localhost.example",
+            "[2001:db8::8]",
+        ] {
+            let address = format!("http://{host}:4500");
+            let err = Client::new(&address, Some("private-value".into()))
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains("HTTPS"));
+            assert!(!err.to_string().contains("private-value"));
+            assert!(Client::new(&address, None).is_ok());
+            assert!(Client::new(&format!("https://{host}"), Some("token".into())).is_ok());
+        }
+        for address in [
+            "http://127.0.0.1:4500",
+            "http://[::1]:4500",
+            "http://localhost:4500",
+        ] {
+            assert!(Client::new(address, Some("token".into())).is_ok());
+        }
     }
 
     #[test]

@@ -2,13 +2,42 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <Network/Network.h>
 
-static WKWebsiteDataStore *CVBBrowserStore(NSDictionary *proxy) API_AVAILABLE(macos(14.0)) {
-    NSString *key = proxy[@"profile"];
+static NSUUID *CVBStoreIdentifier(NSString *key) {
     NSString *name = [@"codevisor-desktop:browser:" stringByAppendingString:key];
     NSData *bytes = [name dataUsingEncoding:NSUTF8StringEncoding];
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, digest);
-    NSUUID *profile = [[NSUUID alloc] initWithUUIDBytes:digest];
+    return [[NSUUID alloc] initWithUUIDBytes:digest];
+}
+
+static void CVBRemoveStore(NSUUID *identifier, void *context, CVBReply reply, NSUInteger attempt) API_AVAILABLE(macos(14.0)) {
+    dispatch_time_t when = dispatch_time(DISPATCH_TIME_NOW, attempt * 100 * NSEC_PER_MSEC);
+    dispatch_after(when, dispatch_get_main_queue(), ^{
+        [WKWebsiteDataStore removeDataStoreForIdentifier:identifier completionHandler:^(NSError *error) {
+            if (error && attempt < 4) CVBRemoveStore(identifier, context, reply, attempt + 1);
+            else reply(context, error ? NULL : "true");
+        }];
+    });
+}
+
+void cvb_clear_store(const char *key, void *context, CVBReply reply) {
+    if (@available(macOS 14.0, *)) {
+        NSUUID *identifier = CVBStoreIdentifier(@(key));
+        CVBAfterCookieWrites(identifier, ^{
+            WKWebsiteDataStore *store = [WKWebsiteDataStore dataStoreForIdentifier:identifier];
+            [store removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes
+                       modifiedSince:NSDate.distantPast
+                   completionHandler:^{
+                CVBRemoveStore(identifier, context, reply, 0);
+            }];
+        });
+    } else {
+        reply(context, NULL);
+    }
+}
+
+static WKWebsiteDataStore *CVBBrowserStore(NSDictionary *proxy) API_AVAILABLE(macos(14.0)) {
+    NSUUID *profile = CVBStoreIdentifier(proxy[@"profile"]);
 
     nw_endpoint_t endpoint = nw_endpoint_create_host([proxy[@"host"] UTF8String], [proxy[@"port"] UTF8String]);
     if (!endpoint) return nil;
@@ -27,15 +56,56 @@ static NSArray<NSString *> *CVBObserved(void) {
     return @[@"URL", @"title", @"canGoBack", @"canGoForward"];
 }
 
+typedef struct {
+    bool tab;
+    bool shift;
+    bool alt;
+} CVBModifiers;
+
+static CVBModifiers CVBLinkModifiers(WKNavigationAction *action) {
+    if (action.navigationType != WKNavigationTypeLinkActivated) return (CVBModifiers){0};
+    NSEventModifierFlags flags = action.modifierFlags;
+    return (CVBModifiers){
+        .tab = (flags & NSEventModifierFlagCommand) || action.buttonNumber == 2,
+        .shift = (flags & NSEventModifierFlagShift) != 0,
+        .alt = (flags & NSEventModifierFlagOption) != 0,
+    };
+}
+
+static void CVBSetFormURL(void *context, const char *url) {
+    NSMutableURLRequest *request = (__bridge NSMutableURLRequest *)context;
+    request.URL = [NSURL URLWithString:@(url)];
+}
+
+@interface CVBWebView ()
+@property(nonatomic, copy) NSURL *openingLink;
+@end
+
 @implementation CVBWebView
 
 - (instancetype)initWithConfiguration:(WKWebViewConfiguration *)configuration {
     if ((self = [super init])) {
         _web = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:configuration];
-        _web.navigationDelegate = self;
-        _web.UIDelegate = self;
+        if (!_web) return nil;
     }
     return self;
+}
+
+- (void)connect:(const void *)context plugin:(BOOL)plugin {
+    _context = context;
+    _plugin = plugin;
+    _web.navigationDelegate = self;
+    _web.UIDelegate = self;
+    WKUserContentController *controller = _web.configuration.userContentController;
+    if (plugin) {
+        [controller addScriptMessageHandler:self name:@"codevisorApp"];
+        return;
+    }
+    [controller addScriptMessageHandler:self contentWorld:WKContentWorld.defaultClientWorld name:@"codevisorLink"];
+    _web.allowsBackForwardNavigationGestures = YES;
+    if (@available(macOS 13.3, *)) _web.inspectable = YES;
+    for (NSString *key in CVBObserved()) [_web addObserver:self forKeyPath:key options:0 context:NULL];
+    _observing = YES;
 }
 
 - (void)detach {
@@ -49,6 +119,9 @@ static NSArray<NSString *> *CVBObserved(void) {
     if (_plugin) {
         [_web.configuration.userContentController removeScriptMessageHandlerForName:@"codevisorApp"];
         [_web evaluateJavaScript:@"window.codevisorHost?.teardown('The tab was closed.')" completionHandler:nil];
+    } else {
+        [_web.configuration.userContentController removeScriptMessageHandlerForName:@"codevisorLink"
+            contentWorld:WKContentWorld.defaultClientWorld];
     }
     [_web stopLoading];
 }
@@ -64,8 +137,33 @@ static NSArray<NSString *> *CVBObserved(void) {
     if (!_web.loading || _loading) [self publish];
 }
 
+- (void)performLinkCommand:(NSMenuItem *)item {
+    if (!_context || _plugin) return;
+    BOOL shift = (NSEvent.modifierFlags & NSEventModifierFlagShift) != 0;
+    cvb_link(_context, [item.representedObject UTF8String], (int)item.tag, shift);
+}
+
+- (void)showLinkMenu:(NSString *)link {
+    if (!_web.window.isKeyWindow || !cvb_link(_context, link.UTF8String, -1, false)) return;
+    NSMenu *menu = [NSMenu new];
+    NSArray *labels = [_linkCommands arrayByAddingObject:@"Inspect"];
+    for (NSUInteger index = 0; index < labels.count; index++) {
+        if (index == _linkCommands.count) [menu addItem:NSMenuItem.separatorItem];
+        NSMenuItem *item = [menu addItemWithTitle:labels[index] action:@selector(performLinkCommand:) keyEquivalent:@""];
+        item.target = self;
+        item.tag = (NSInteger)index;
+        item.representedObject = link;
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
+}
+
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
-    if (!_plugin || !_context || !message.frameInfo.mainFrame || message.webView != _web) return;
+    if (!_context || !message.frameInfo.mainFrame || message.webView != _web) return;
+    if (!_plugin) {
+        if ([message.name isEqualToString:@"codevisorLink"] && message.world == WKContentWorld.defaultClientWorld
+            && [message.body isKindOfClass:NSString.class]) [self showLinkMenu:message.body];
+        return;
+    }
     NSString *payload;
     if ([message.body isKindOfClass:NSString.class]) {
         payload = message.body;
@@ -76,37 +174,78 @@ static NSArray<NSString *> *CVBObserved(void) {
     if (payload) cvb_message(_context, message.frameInfo.request.URL.absoluteString.UTF8String, payload.UTF8String);
 }
 
+- (BOOL)allowPopup:(WKNavigationAction *)action modifiers:(CVBModifiers)keys {
+    bool mounted = !_plugin && _web.window != nil;
+    return cvb_allow_popup(_context, action.request.URL.absoluteString.UTF8String, mounted,
+                           keys.tab, keys.shift, keys.alt);
+}
+
+- (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
+    forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
+    if (!_context || web != _web || action.targetFrame) return nil;
+    if (@available(macOS 11.3, *)) {
+        if (!_plugin && action.shouldPerformDownload) return nil;
+    }
+    CVBModifiers keys = CVBLinkModifiers(action);
+    if (![self allowPopup:action modifiers:keys] || _plugin) return nil;
+    if (configuration.websiteDataStore != web.configuration.websiteDataStore) return nil;
+
+    WKUserContentController *content = [WKUserContentController new];
+    for (WKUserScript *script in web.configuration.userContentController.userScripts) [content addUserScript:script];
+    configuration.userContentController = content;
+    CVBWebView *child = [[CVBWebView alloc] initWithConfiguration:configuration];
+    if (!child || !_context) return nil;
+    if (keys.tab || keys.shift) child.openingLink = action.request.URL;
+    child.linkCommands = _linkCommands;
+    if (!cvb_adopt_popup(_context, action.request.URL.absoluteString.UTF8String, (__bridge void *)child,
+                         keys.tab, keys.shift, keys.alt)) return nil;
+    return child.web;
+}
+
+- (BOOL)redirectForm:(NSURLRequest *)request {
+    if (_plugin || ![request.HTTPMethod isEqualToString:@"POST"]) return NO;
+    NSMutableURLRequest *redirect = [request mutableCopy];
+    if (!cvb_redirect_form(_context, request.URL.absoluteString.UTF8String, (__bridge void *)redirect, CVBSetFormURL)) {
+        return NO;
+    }
+    if (redirect.URL) [_web loadRequest:redirect];
+    return YES;
+}
+
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
         decisionHandler:(void (^)(WKNavigationActionPolicy))reply {
-    BOOL newTab = !action.targetFrame || (action.navigationType == WKNavigationTypeLinkActivated &&
-        ((action.modifierFlags & NSEventModifierFlagCommand) || action.buttonNumber == 2));
-    unsigned frame = newTab ? 2 : (action.targetFrame.mainFrame ? 0 : 1);
-    if (@available(macOS 11.3, *)) {
-        if (_context && !_plugin && action.shouldPerformDownload) {
-            if ([action.request.URL.scheme.lowercaseString isEqualToString:@"blob"]) {
-                reply(WKNavigationActionPolicyDownload);
-                return;
-            }
-            frame = 0;
-        }
-    }
-    if (!_context || !cvb_allow(_context, action.request.URL.absoluteString.UTF8String, frame)) {
-        reply(WKNavigationActionPolicyCancel);
-        return;
-    }
+    if (!_context || web != _web) { reply(WKNavigationActionPolicyCancel); return; }
+    NSURLRequest *request = action.request;
     if (@available(macOS 11.3, *)) {
         if (!_plugin && action.shouldPerformDownload) {
-            reply(WKNavigationActionPolicyDownload);
+            BOOL blob = [request.URL.scheme.lowercaseString isEqualToString:@"blob"];
+            BOOL allowed = blob || cvb_allow(_context, request.URL.absoluteString.UTF8String, 0, false, false, false);
+            reply(allowed ? WKNavigationActionPolicyDownload : WKNavigationActionPolicyCancel);
             return;
         }
     }
-    reply(WKNavigationActionPolicyAllow);
+    CVBModifiers keys = CVBLinkModifiers(action);
+    if (!action.targetFrame) {
+        BOOL allowed = [self allowPopup:action modifiers:keys];
+        reply(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+        return;
+    }
+    unsigned frame = action.targetFrame.mainFrame ? 0 : 1;
+    BOOL openingLink = action.targetFrame.mainFrame && [_openingLink isEqual:request.URL];
+    if (action.targetFrame.mainFrame) _openingLink = nil;
+    if (!openingLink && (keys.tab || keys.shift)) frame = 2;
+    if (frame == 0 && [self redirectForm:request]) {
+        reply(WKNavigationActionPolicyCancel);
+        return;
+    }
+    BOOL allowed = cvb_allow(_context, request.URL.absoluteString.UTF8String, frame, keys.tab, keys.shift, keys.alt);
+    reply(allowed ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 
 - (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
         decisionHandler:(void (^)(WKNavigationResponsePolicy))reply {
     if (response.forMainFrame) {
-        if (!_context || !cvb_allow(_context, response.response.URL.absoluteString.UTF8String, 3)) {
+        if (!_context || !cvb_allow(_context, response.response.URL.absoluteString.UTF8String, 3, false, false, false)) {
             reply(WKNavigationResponsePolicyCancel);
             return;
         }
@@ -141,6 +280,7 @@ static NSArray<NSString *> *CVBObserved(void) {
 }
 
 - (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
+    _openingLink = nil;
     _failed = NO;
     _loading = YES;
     [self publish];
@@ -156,8 +296,10 @@ static NSArray<NSString *> *CVBObserved(void) {
 }
 
 - (void)fail:(NSError *)error {
-    if (!_context || error.code == NSURLErrorCancelled ||
-        ([error.domain isEqualToString:WKErrorDomain] && error.code == 102)) return;
+    if (!_context) return;
+    if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) return;
+    if (error.code == 102 && ([error.domain isEqualToString:@"WebKitErrorDomain"] ||
+                              [error.domain isEqualToString:WKErrorDomain])) return;
     _loading = NO;
     _failed = YES;
     cvb_error(_context, [error.domain isEqualToString:NSURLErrorDomain] ? (int)error.code : -1);
@@ -174,6 +316,10 @@ static NSArray<NSString *> *CVBObserved(void) {
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
     _failed = YES;
     if (_context) cvb_error(_context, -2);
+}
+
+- (void)webViewDidClose:(WKWebView *)web {
+    if (_context && web == _web) cvb_page_closed(_context);
 }
 
 - (void)webView:(WKWebView *)web requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
@@ -255,6 +401,7 @@ void *cvb_create(const void *context, const char *proxyJSON, const char *script)
             if (!store) return NULL;
             config.websiteDataStore = store;
             config.upgradeKnownHostsToHTTPS = NO;
+            config.preferences.javaScriptCanOpenWindowsAutomatically = NO;
         } else return NULL;
     } else {
         config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
@@ -265,22 +412,35 @@ void *cvb_create(const void *context, const char *proxyJSON, const char *script)
         [config.userContentController addUserScript:userScript];
     }
     CVBWebView *owner = [[CVBWebView alloc] initWithConfiguration:config];
-    owner.context = context;
-    owner.plugin = proxyJSON == NULL;
     owner.loading = YES;
-    if (owner.plugin) {
-        [owner.web.configuration.userContentController addScriptMessageHandler:owner name:@"codevisorApp"];
-    } else {
-        owner.web.allowsBackForwardNavigationGestures = YES;
-        if (@available(macOS 13.3, *)) owner.web.inspectable = YES;
-        for (NSString *key in CVBObserved()) [owner.web addObserver:owner forKeyPath:key options:0 context:NULL];
-        owner.observing = YES;
-    }
+    [owner connect:context plugin:proxyJSON == NULL];
     return (__bridge_retained void *)owner;
 }
 
+void *cvb_retain_popup(void *handle, const void *context, const char *profile) {
+    CVBWebView *owner = CVBGet(handle);
+    if (@available(macOS 14.0, *)) {
+        WKWebsiteDataStore *store = owner.web.configuration.websiteDataStore;
+        if (!store.proxyConfigurations.count || ![store.identifier isEqual:CVBStoreIdentifier(@(profile))]) return NULL;
+    } else return NULL;
+    [owner connect:context plugin:NO];
+    return (__bridge_retained void *)owner;
+}
+
+void cvb_links(void *handle, const char *script, const char *labels) {
+    CVBWebView *owner = CVBGet(handle);
+    if (owner.plugin) return;
+    owner.linkCommands = [NSJSONSerialization JSONObjectWithData:
+        [NSData dataWithBytes:labels length:strlen(labels)] options:0 error:nil];
+    WKUserContentController *controller = owner.web.configuration.userContentController;
+    WKContentWorld *world = WKContentWorld.defaultClientWorld;
+    [controller addUserScript:[[WKUserScript alloc] initWithSource:@(script)
+        injectionTime:WKUserScriptInjectionTimeAtDocumentEnd forMainFrameOnly:YES inContentWorld:world]];
+}
+
 void *cvb_view(void *handle) {
-    return (__bridge void *)CVBGet(handle).web;
+    WKWebView *web = CVBGet(handle).web;
+    return web.superview ? NULL : (__bridge void *)web;
 }
 
 void cvb_destroy(void *handle) {
@@ -311,14 +471,14 @@ void cvb_script(void *handle, const char *script) {
     [CVBGet(handle).web evaluateJavaScript:@(script) completionHandler:nil];
 }
 
-void cvb_find(void *handle, uint64_t revision, const char *script) {
+void cvb_evaluate(void *handle, uint8_t query, uint64_t revision, const char *script) {
     __weak CVBWebView *weak = CVBGet(handle);
     [weak.web evaluateJavaScript:@(script) inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld
         completionHandler:^(id result, NSError *__unused error) {
             CVBWebView *owner = weak;
-            if (!owner.context || ![result isKindOfClass:NSArray.class]) return;
+            if (!owner.context || !result || ![NSJSONSerialization isValidJSONObject:result]) return;
             NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
             NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-            if (json) cvb_found(owner.context, revision, json.UTF8String);
+            if (json) cvb_evaluated(owner.context, query, revision, json.UTF8String);
         }];
 }

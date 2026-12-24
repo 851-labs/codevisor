@@ -1,5 +1,7 @@
 mod download;
-use super::{Action, Config, Event, Events, Failure, Frame, Snapshot};
+mod navigation;
+use super::links::LINK_MENU;
+use super::{Action, Config, Event, Events, Failure, Snapshot};
 use crate::{
     commands,
     cookies::{Change, Cookie},
@@ -7,27 +9,52 @@ use crate::{
 use anyhow::{Context as _, Result};
 pub(crate) use download::finished;
 use futures::channel::oneshot;
-use gpui::{AnyElement, App, Focusable, IntoElement, NativeView, Window};
+use gpui::{AnyElement, App, NativeView, Window};
 use gpui_component::ActiveTheme;
 use serde_json::json;
 use std::{
     ffi::{CStr, CString, c_char, c_void},
     ptr::{self, NonNull},
+    rc::Rc,
 };
 use url::Url;
 
 pub struct WebView {
-    native: NativeView,
+    native: desktop_ui::EmbeddedView,
     owner: Owner,
 }
 
 struct Owner {
     handle: NonNull<c_void>,
-    _events: Box<Events>,
+    events: Rc<Events>,
+}
+
+impl Owner {
+    fn new(events: Events, create: impl FnOnce(*const c_void) -> *mut c_void) -> Option<Self> {
+        let events = Rc::new(events);
+        let handle = NonNull::new(create(Rc::as_ptr(&events).cast()))?;
+        Some(Self { handle, events })
+    }
+
+    fn attach(&self, window: &mut Window, cx: &mut App) -> Result<NativeView> {
+        let native = unsafe {
+            let view = NonNull::new(cvb_view(self.handle.as_ptr()))
+                .context("Missing detached WebKit view")?;
+            NativeView::new(view, window, cx)?
+        };
+        native.set_background(cx.theme().background, cx);
+        if self.events.plugin.is_none() {
+            commands::reserve(&native);
+        }
+        Ok(native)
+    }
 }
 
 impl Drop for Owner {
     fn drop(&mut self) {
+        if let Some(scope) = &self.events.popup {
+            scope.close();
+        }
         unsafe { cvb_destroy(self.handle.as_ptr()) };
     }
 }
@@ -54,45 +81,54 @@ impl WebView {
                 launch,
                 pane_id,
                 dark,
-            } => (None, launch.install_script(pane_id, *dark, "codevisorApp")),
+            } => (
+                None,
+                launch.install_script(pane_id, *dark, "codevisorApp", ""),
+            ),
         };
         let script = CString::new(script)?;
-        let events = Box::new(events);
-        let handle = unsafe {
+        let owner = Owner::new(events, |context| unsafe {
             cvb_create(
-                ptr::from_ref(&*events).cast(),
+                context,
                 proxy.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
                 script.as_ptr(),
             )
-        };
-        let owner = Owner {
-            handle: NonNull::new(handle)
-                .context("WebKit requires macOS 14 for per-profile proxy routing")?,
-            _events: events,
-        };
-        let native = unsafe {
-            let view =
-                NonNull::new(cvb_view(handle)).context("WebKit could not create a browser")?;
-            NativeView::new(view, window, cx)?
-        };
-        native.set_background(cx.theme().background, cx);
+        })
+        .context("WebKit requires macOS 14 for per-profile proxy routing")?;
         if matches!(config, Config::Browser(_)) {
-            commands::reserve(&native);
+            let links = CString::new(include_str!("links.js"))?;
+            let labels = CString::new(serde_json::to_string(&LINK_MENU.map(|(label, _)| label))?)?;
+            unsafe { cvb_links(owner.handle.as_ptr(), links.as_ptr(), labels.as_ptr()) };
         }
-        owner._events.send(Event::Ready);
-        Ok(Self { native, owner })
+        let view = Self::mount(owner, window, cx)?;
+        view.owner.events.send(Event::Ready);
+        Ok(view)
+    }
+
+    fn mount(owner: Owner, window: &mut Window, cx: &mut App) -> Result<Self> {
+        let native = owner.attach(window, cx)?;
+        Ok(Self {
+            native: desktop_ui::EmbeddedView::new(native, window, cx),
+            owner,
+        })
     }
 
     fn handle(&self) -> *mut c_void {
         self.owner.handle.as_ptr()
     }
 
-    pub fn element(&self, _: &App) -> AnyElement {
-        self.native.clone().into_any_element()
+    pub fn reparent(&self, window: &mut Window, cx: &mut App) -> Result<()> {
+        self.native.detach();
+        self.native.attach(self.owner.attach(window, cx)?, window);
+        Ok(())
+    }
+
+    pub fn element(&self, _: &App, _: std::rc::Weak<gpui::AnyWindowHandle>) -> AnyElement {
+        self.native.element()
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.native.focus_handle(cx), cx);
+        self.native.focus(window, cx);
     }
 
     pub fn navigate(&self, url: &Url) {
@@ -121,9 +157,9 @@ impl WebView {
         }
     }
 
-    pub fn find(&self, revision: u64, script: &str) {
+    pub fn evaluate(&self, query: super::Query, revision: u64, script: &str) {
         if let Ok(script) = CString::new(script) {
-            unsafe { cvb_find(self.handle(), revision, script.as_ptr()) };
+            unsafe { cvb_evaluate(self.handle(), query as u8, revision, script.as_ptr()) };
         }
     }
 
@@ -154,6 +190,18 @@ impl WebView {
     }
 }
 
+pub(crate) async fn clear_store(key: &str) -> std::io::Result<()> {
+    let key = CString::new(key)?;
+    let (tx, rx) = oneshot::channel::<String>();
+    unsafe { cvb_clear_store(key.as_ptr(), Box::into_raw(Box::new(tx)).cast(), reply) };
+    match rx.await {
+        Ok(status) if status == "true" => Ok(()),
+        _ => Err(std::io::Error::other(
+            "Could not remove WebKit browser data",
+        )),
+    }
+}
+
 unsafe extern "C" fn reply(context: *mut c_void, json: *const c_char) {
     let sender = unsafe { Box::from_raw(context.cast::<oneshot::Sender<String>>()) };
     let _ = sender.send(unsafe { string(json) });
@@ -169,15 +217,26 @@ unsafe fn string(value: *const c_char) -> String {
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn cvb_allow(events: &Events, url: *const c_char, frame: u32) -> bool {
-    let frame = match frame {
-        0 => Frame::Main,
-        1 => Frame::Child,
-        2 => Frame::Popup,
-        3 => Frame::Response,
-        _ => return false,
+unsafe extern "C" fn cvb_link(
+    events: &Events,
+    url: *const c_char,
+    index: i32,
+    shift: bool,
+) -> bool {
+    let Some(link) = events.link(&unsafe { string(url) }) else {
+        return false;
     };
-    events.allow(&unsafe { string(url) }, frame)
+    if let Some((_, action)) = LINK_MENU.get(index as usize) {
+        events.link_action(&link, *action, shift);
+    } else if index == LINK_MENU.len() as i32 {
+        events.send(Event::Route(crate::BrowserRoute::DeveloperTools));
+    }
+    true
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn cvb_page_closed(events: &Events) {
+    events.closed_by_page();
 }
 
 #[unsafe(no_mangle)]
@@ -225,8 +284,14 @@ unsafe extern "C" fn cvb_message(events: &Events, url: *const c_char, json: *con
 }
 
 #[unsafe(no_mangle)]
-unsafe extern "C" fn cvb_found(events: &Events, revision: u64, json: *const c_char) {
-    events.find_result(revision, &unsafe { string(json) });
+unsafe extern "C" fn cvb_evaluated(events: &Events, query: u8, revision: u64, json: *const c_char) {
+    let query = match query {
+        0 => super::Query::Find,
+        1 => super::Query::Document,
+        2 => super::Query::Activity,
+        _ => return,
+    };
+    events.evaluated(query, revision, &unsafe { string(json) });
 }
 
 type Reply = unsafe extern "C" fn(*mut c_void, *const c_char);
@@ -239,10 +304,12 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn cvb_view(handle: *mut c_void) -> *mut c_void;
     fn cvb_destroy(handle: *mut c_void);
+    fn cvb_links(handle: *mut c_void, script: *const c_char, labels: *const c_char);
     fn cvb_load(handle: *mut c_void, url: *const c_char);
     fn cvb_action(handle: *mut c_void, command: i32, factor: f64);
     fn cvb_script(handle: *mut c_void, script: *const c_char);
-    fn cvb_find(handle: *mut c_void, revision: u64, script: *const c_char);
+    fn cvb_evaluate(handle: *mut c_void, query: u8, revision: u64, script: *const c_char);
+    fn cvb_clear_store(key: *const c_char, context: *mut c_void, callback: Reply);
     fn cvb_read_cookies(handle: *mut c_void, context: *mut c_void, callback: Reply);
     fn cvb_apply_cookies(
         handle: *mut c_void,

@@ -2,13 +2,41 @@ use crate::{
     MachinesPane, Page,
     controller::FollowUp,
     editor::{Editor, Target},
-    fields::Value,
+    fields::{Section, Value},
 };
-use gpui::{Context, Window, prelude::*};
+use gpui::{App, Context, FocusHandle, Focusable, ScrollHandle, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 
 impl Editor {
+    pub(super) fn initial_focus(&self, cx: &App) -> Option<FocusHandle> {
+        let mut visible = self.fields.iter().filter(|f| {
+            f.visible(&self.draft) && (f.section != Section::Advanced || self.advanced)
+        });
+        let field = visible
+            .clone()
+            .find(|f| self.invalid.as_ref().is_some_and(|e| e.key == f.key))
+            .or_else(|| {
+                visible
+                    .clone()
+                    .find(|f| f.required && self.text(&f.key).is_empty())
+            })
+            .or_else(|| visible.find(|f| f.text_input() || f.choices.is_some()))?;
+        self.inputs
+            .get(&field.key)
+            .map(|(input, _)| input.focus_handle(cx))
+            .or_else(|| self.pickers.get(&field.key).cloned())
+    }
+
     pub(super) fn mount(&mut self, window: &mut Window, cx: &mut Context<MachinesPane>) {
+        for field in self
+            .fields
+            .iter()
+            .filter(|f| f.choices.as_ref().is_some_and(|c| !c.is_empty()))
+        {
+            self.pickers
+                .entry(field.key.clone())
+                .or_insert_with(|| cx.focus_handle());
+        }
         for field in self.fields.iter().filter(|f| f.text_input()) {
             if self.inputs.contains_key(&field.key) {
                 continue;
@@ -96,10 +124,13 @@ impl MachinesPane {
         cx: &mut Context<Self>,
     ) {
         let api = self.api.clone();
+        let Some(source) = self.data.catalog.account(&account_id).map(|a| a.source) else {
+            return;
+        };
         let id = account_id.clone();
         self.read = Some(desktop_ui::run(
             cx,
-            async move { api.options(&id).await },
+            async move { source.options(&api, &id).await },
             move |pane, options, cx| {
                 pane.read = None;
                 let catalog = &pane.data.catalog;
@@ -118,7 +149,7 @@ impl MachinesPane {
                     pane.error = Some("This profile isn’t available anymore.".into());
                     return;
                 }
-                let mut limits = catalog.host_options(account, pane.data.info.as_ref());
+                let mut limits = pane.data.host_options(account);
                 let missing = options.is_err();
                 if let Ok(options) = options {
                     limits.maximums.extend(options.maximums);
@@ -220,6 +251,7 @@ impl MachinesPane {
             Ok(operation) => self.request(operation, cx),
             Err(invalid) => {
                 editor.refuse(invalid);
+                self.focus_pending = true;
                 cx.notify();
             }
         }
@@ -237,6 +269,8 @@ impl MachinesPane {
             && matches!(editor.target, Target::Profile { .. })
         {
             editor.guide = true;
+            self.focus_pending = true;
+            self.scroll = ScrollHandle::new();
             self.message = None;
             cx.notify();
         }

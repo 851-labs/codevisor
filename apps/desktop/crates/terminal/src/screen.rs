@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, mpsc},
+    sync::{Arc, OnceLock, mpsc},
     time::Instant,
 };
 
@@ -7,23 +7,21 @@ use alacritty_terminal::{
     Term,
     event::{Event, EventListener, WindowSize},
     grid::{Dimensions, Scroll},
-    index::{Column, Line, Point, Side},
+    index::{Line, Point, Side},
     selection::{Selection, SelectionRange, SelectionType},
-    term::{ClipboardType, Config, Osc52, RenderableCursor, TermMode, cell::Cell, color::Colors},
-    vte::{
-        Parser,
-        ansi::{CursorStyle, Processor},
-    },
+    term::{ClipboardType, RenderableCursor, TermMode, cell::Cell, color::Colors},
+    vte::{Parser, ansi::Processor},
 };
 
 use crate::{
-    accessibility::{Cache, Document},
+    accessibility::{Cache, Document, NativeSelection},
     colors::Theme,
     control::Control,
     echo::{Echo, Overlay},
     prompts::{self, ClickMode, Marker, Prompts},
     protocol::Size,
     selection::{Adjustment, Direction},
+    settings::Settings,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,12 +44,16 @@ impl Viewport {
 }
 
 pub(super) struct Snapshot {
+    pub settings: Arc<Settings>,
     pub document: Option<Arc<Document>>,
     pub cells: Vec<Cell>,
     pub prediction: Option<Overlay>,
     pub size: Size,
     pub selection: Option<SelectionRange>,
     pub selection_reversed: bool,
+    pub line_selection: bool,
+    pub native_selection: OnceLock<Option<NativeSelection>>,
+    pub caret_column: usize,
     pub prompt_click: Option<(ClickMode, usize)>,
     pub cursor: RenderableCursor,
     pub pointer: gpui::CursorStyle,
@@ -102,6 +104,7 @@ impl EventListener for Events {
 }
 
 pub(super) struct Screen {
+    settings: Arc<Settings>,
     pub viewport: Viewport,
     pub echo: Echo,
     term: Term<Events>,
@@ -118,17 +121,14 @@ pub(super) struct Screen {
 
 impl Screen {
     pub fn new(viewport: Viewport) -> Self {
+        Self::configured(viewport, Arc::default())
+    }
+
+    fn configured(viewport: Viewport, settings: Arc<Settings>) -> Self {
         let (tx, events) = mpsc::channel();
-        let mut config = Config {
-            kitty_keyboard: true,
-            osc52: Osc52::CopyPaste,
-            default_cursor_style: CursorStyle {
-                blinking: true,
-                ..Default::default()
-            },
-            ..Config::default()
-        };
+        let mut config = settings.term_config();
         Self {
+            settings,
             prompts: Prompts::new(&mut config),
             direction: Direction::default(),
             term: Term::new(config, &viewport.size, Events(tx)),
@@ -142,6 +142,14 @@ impl Screen {
             sync_replayed: false,
             accessibility: None,
         }
+    }
+
+    pub fn configure(&mut self, settings: Arc<Settings>) {
+        let mut config = settings.term_config();
+        Prompts::reserve_history(&mut config);
+        self.term.set_options(config);
+        self.settings = settings;
+        let _refreshed_title = self.events.try_recv();
     }
 
     pub fn mode(&self) -> TermMode {
@@ -164,7 +172,7 @@ impl Screen {
 
     pub fn reset(&mut self) {
         let active = self.accessibility.is_some();
-        *self = Self::new(self.viewport);
+        *self = Self::configured(self.viewport, self.settings.clone());
         self.set_accessible(active);
     }
 
@@ -279,7 +287,10 @@ impl Screen {
                         Effect::Reply(format(self.viewport.window_size()))
                     }
                     Event::ColorRequest(index, format) => {
-                        let value = self.viewport.theme.indexed(index, self.term.colors());
+                        let value = self
+                            .viewport
+                            .theme
+                            .indexed(index, &self.settings.colors(*self.term.colors()));
                         Effect::Reply(format(value))
                     }
                     Event::ClipboardLoad(target, format) => Effect::ClipboardRead(target, format),
@@ -301,7 +312,22 @@ impl Screen {
         self.term.selection_to_string().filter(|s| !s.is_empty())
     }
 
+    pub fn copy(&mut self, explicit: bool) -> Option<String> {
+        let text = self.selected_text()?;
+        if explicit && self.settings.clear_on_copy {
+            self.term.selection = None;
+        }
+        Some(text)
+    }
+
     pub fn local(&mut self, action: Local) {
+        if matches!(
+            action,
+            Local::Select(..) | Local::Extend(..) | Local::SelectAll | Local::Adjust(_)
+        ) && self.accessibility_deadline().is_some()
+        {
+            self.invalidate_document();
+        }
         match action {
             Local::Scroll(scroll) => self.term.scroll_display(scroll),
             Local::Prompt(direction) => self.prompts.jump(&mut self.term, direction),
@@ -327,19 +353,12 @@ impl Screen {
             }
             Local::SelectAll => {
                 self.direction = Direction::default();
-                let mut selection = Selection::new(
-                    SelectionType::Simple,
-                    Point::new(self.term.topmost_line(), Column(0)),
-                    Side::Left,
-                );
-                selection.update(
-                    Point::new(self.term.bottommost_line(), self.term.last_column()),
-                    Side::Right,
-                );
-                self.term.selection = Some(selection);
+                self.term.selection = crate::selection::select_all(&self.term);
             }
             Local::Follow => {
-                self.term.selection = None;
+                if self.settings.clear_on_typing {
+                    self.term.selection = None;
+                }
                 self.term.scroll_display(Scroll::Bottom);
             }
         }
@@ -351,25 +370,37 @@ impl Screen {
 
     pub fn snapshot_at(&mut self, now: Instant) -> Snapshot {
         let content = self.term.renderable_content();
+        let mut caret = content.cursor.point;
+        if self.term.grid().cursor.input_needs_wrap {
+            caret.column.0 = self.viewport.size.cols;
+        }
         let mut cells = Vec::with_capacity(self.term.screen_lines() * self.term.columns());
         cells.extend(content.display_iter.map(|cell| cell.cell.clone()));
         Snapshot {
+            settings: self.settings.clone(),
             document: self
                 .accessibility
                 .as_mut()
-                .and_then(|cache| cache.read(&self.term, now)),
+                .and_then(|cache| cache.read(&self.term, now, caret)),
             cells,
             prediction: self.echo.overlay(tokio::time::Instant::now()),
             size: self.viewport.size,
             selection: content.selection,
             selection_reversed: self.direction.reversed,
+            line_selection: self
+                .term
+                .selection
+                .as_ref()
+                .is_some_and(|s| s.ty == SelectionType::Lines),
+            native_selection: OnceLock::new(),
+            caret_column: caret.column.0,
             prompt_click: self.prompts.click_target(&self.term),
             cursor: content.cursor,
             pointer: self.pointer,
             blink: self.term.cursor_style().blinking,
             offset: content.display_offset,
             mode: content.mode,
-            colors: *content.colors,
+            colors: self.settings.colors(*content.colors),
         }
     }
 }

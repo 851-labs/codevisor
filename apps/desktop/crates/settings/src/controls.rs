@@ -19,6 +19,9 @@ pub(super) trait Screen: Send {
     fn title(&self) -> Option<&str> {
         None
     }
+    fn first_setup(&self) -> Option<(&str, Action)> {
+        None
+    }
 }
 
 #[derive(Clone)]
@@ -111,11 +114,23 @@ impl<'a, 'b> Ui<'a, 'b> {
         title: impl Into<SharedString>,
         items: Vec<(String, bool, Action)>,
     ) -> AnyElement {
+        let title = title.into();
+        self.named_menu(id, title.clone(), title, items)
+    }
+
+    pub fn named_menu(
+        &self,
+        id: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        items: Vec<(String, bool, Action)>,
+    ) -> AnyElement {
         let entity = self.cx.weak_entity();
         Button::new(id.into())
             .small()
             .compact()
             .label(title)
+            .accessibility_label(label)
             .dropdown_caret(true)
             .disabled(self.busy() || items.is_empty())
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |mut menu, _, _| {
@@ -139,6 +154,24 @@ impl<'a, 'b> Ui<'a, 'b> {
                 menu
             })
             .into_any_element()
+    }
+
+    pub fn context_item(
+        &self,
+        label: &'static str,
+        action: Action,
+    ) -> impl Fn() -> PopupMenuItem + use<> {
+        let entity = self.cx.weak_entity();
+        let disabled = self.busy();
+        move || {
+            let entity = entity.clone();
+            let action = action.clone();
+            PopupMenuItem::new(label)
+                .disabled(disabled)
+                .on_click(move |_, _, cx| {
+                    let _ = entity.update(cx, |pane, cx| action.invoke(pane, cx));
+                })
+        }
     }
 
     pub fn note(&self, text: impl Into<SharedString>) -> Div {
@@ -181,6 +214,15 @@ impl<'a, 'b> Ui<'a, 'b> {
         line(title, detail, self.cx)
     }
 
+    pub fn connect(&self, detail: &'static str) -> Div {
+        self.link(
+            "connect-server",
+            "Connect to a server",
+            detail,
+            Action::event(SettingsEvent::Connect),
+        )
+    }
+
     pub fn link(
         &self,
         id: impl Into<SharedString>,
@@ -196,6 +238,9 @@ impl<'a, 'b> Ui<'a, 'b> {
                 .id(id.into())
                 .role(gpui::Role::Button)
                 .aria_label(title.clone())
+                .when(!detail.is_empty(), |row| {
+                    row.aria_description(detail.clone())
+                })
                 .focusable()
                 .tab_index(0)
                 .focus_visible(|s| s.bg(theme.list_hover))
@@ -268,7 +313,13 @@ impl<'a, 'b> Ui<'a, 'b> {
                                 action.invoke(pane, cx);
                             }),
                         )
-                        .danger(),
+                        .map(|button| {
+                            if confirm.destructive {
+                                button.danger()
+                            } else {
+                                button.primary()
+                            }
+                        }),
                     ),
             )
     }

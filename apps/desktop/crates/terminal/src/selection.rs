@@ -60,8 +60,15 @@ impl Direction {
         let Some(range) = term.selection.as_ref().and_then(|s| s.to_range(term)) else {
             return;
         };
-        let (anchor, head) = self.endpoints(range);
-        let head = adjustment.move_head(term, head);
+        let (mut anchor, mut head) = self.endpoints(range);
+        if !range.is_block {
+            anchor = glyph_start(term, anchor);
+            head = glyph_start(term, head);
+        }
+        let mut head = adjustment.move_head(term, head);
+        if !range.is_block {
+            head = glyph_start(term, head);
+        }
         let ty = if range.is_block {
             SelectionType::Block
         } else {
@@ -74,6 +81,29 @@ impl Direction {
         term.selection = Some(selection);
         term.scroll_to_point(head);
     }
+}
+
+fn glyph_start<T>(term: &Term<T>, mut point: Point) -> Point {
+    if point.column.0 > 0 && term.grid()[point].flags.contains(Flags::WIDE_CHAR_SPACER) {
+        point.column -= 1;
+    }
+    point
+}
+
+pub(super) fn select_all<T>(term: &Term<T>) -> Option<Selection> {
+    let start = Point::new(term.topmost_line(), Column(0));
+    let end = (start.line.0..=term.bottommost_line().0)
+        .rev()
+        .find_map(|row| {
+            let line = Line(row);
+            let length = term.grid()[line].line_length().0;
+            length
+                .checked_sub(1)
+                .map(|index| Point::new(line, Column(index)))
+        })?;
+    let mut selection = Selection::new(SelectionType::Simple, start, Side::Left);
+    selection.update(end, Side::Right);
+    Some(selection)
 }
 
 impl Adjustment {
@@ -184,5 +214,35 @@ mod tests {
         screen.local(Local::Adjust(End));
         assert_eq!(screen.selected_text().as_deref(), Some("abc\n\nxyz"));
         assert_eq!(screen.snapshot().offset, 0);
+    }
+
+    #[test]
+    fn shrinking_a_selection_ending_on_a_wide_spacer_moves_one_glyph() {
+        let mut screen = Screen::new(viewport());
+        screen.write("a文b".as_bytes(), false, false);
+        screen.local(Local::Select(
+            SelectionType::Simple,
+            Point::new(0, Column(0)),
+            Side::Left,
+        ));
+        screen.local(Local::Extend(Point::new(0, Column(2)), Side::Right));
+        assert_eq!(screen.selected_text().as_deref(), Some("a文"));
+        screen.local(Local::Adjust(Left));
+        assert_eq!(screen.selected_text().as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn select_all_preserves_internal_line_breaks_without_copying_unused_rows() {
+        let mut area = viewport();
+        area.size.rows = 7;
+        let mut screen = Screen::new(area);
+        screen.local(Local::SelectAll);
+        assert_eq!(screen.selected_text(), None);
+        screen.write("line\r\n\r\n1234567890文".as_bytes(), false, false);
+        screen.local(Local::SelectAll);
+        assert_eq!(
+            screen.selected_text().as_deref(),
+            Some("line\n\n1234567890文")
+        );
     }
 }

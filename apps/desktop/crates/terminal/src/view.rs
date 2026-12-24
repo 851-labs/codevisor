@@ -1,7 +1,4 @@
-use alacritty_terminal::{
-    term::{ClipboardType, TermMode},
-    vte::ansi::CursorShape,
-};
+use alacritty_terminal::{term::ClipboardType, vte::ansi::CursorShape};
 use gpui::{
     Context, ElementInputHandler, IntoElement, MouseButton, MouseMoveEvent, Render, WeakEntity,
     Window, canvas, div, prelude::*, px,
@@ -90,9 +87,11 @@ impl TerminalPane {
         let screen = self.screen.clone();
         let ime = self.ime.clone();
         let font_size = self.font_size;
+        let metrics = self.font.metrics;
+        let face = self.font.face.clone();
         canvas(
             move |bounds, window, cx| {
-                let geometry = Geometry::measure(bounds, font_size, window, cx);
+                let geometry = Geometry::fit(bounds, metrics, font_size, window.scale_factor());
                 if let Some(viewport) = geometry.viewport(Theme::current(cx)) {
                     view.update(cx, |pane, _| pane.layout(geometry, viewport));
                 }
@@ -120,7 +119,7 @@ impl TerminalPane {
                         ime: &ime,
                         hover,
                     }
-                    .paint(bounds, window, cx);
+                    .paint(bounds, &face, window, cx);
                 }
             },
         )
@@ -197,7 +196,7 @@ impl Render for TerminalPane {
             .on_drop(cx.listener(Self::paste_paths))
             .child(self.surface(active, hover, cx));
 
-        for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+        for button in MouseButton::all() {
             pane = pane
                 .on_mouse_up(button, cx.listener(Self::mouse_up))
                 .on_mouse_up_out(button, cx.listener(Self::mouse_up));
@@ -216,13 +215,13 @@ impl Render for TerminalPane {
                     .px(px(6.))
                     .py(px(2.))
                     .bg(cx.theme().background)
-                    .font_family(cx.theme().mono_font_family.clone())
+                    .font_family(self.font.face.family.clone())
                     .text_size(px(self.font_size))
                     .text_color(cx.theme().muted_foreground)
                     .child(format!("[codevisor] {status}")),
             );
         }
-        if self.mode().intersects(TermMode::MOUSE_MODE) && !window.modifiers().shift {
+        if self.mouse_captured(window.modifiers()) {
             return pane.into_any_element();
         }
         let entity = cx.entity();

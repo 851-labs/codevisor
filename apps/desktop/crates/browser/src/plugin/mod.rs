@@ -1,5 +1,9 @@
 mod bridge;
+mod card;
+mod display;
+mod host;
 mod relay;
+mod resource;
 
 use crate::location;
 use desktop_core::{Client, ServerError, segment};
@@ -8,11 +12,28 @@ use serde_json::json;
 use url::Url;
 
 pub use bridge::{Message, theme_script};
+pub use display::{PluginDisplay, PluginDisplayMode};
+pub use resource::PluginAppResource;
 
 #[derive(Clone)]
 pub enum Plugin {
-    Pane { server: String, kind: String },
-    App { view: String },
+    Pane {
+        server: String,
+        kind: String,
+        workspace: Option<Workspace>,
+    },
+    App {
+        view: String,
+        server: Option<String>,
+        mode: PluginDisplayMode,
+        switchable: bool,
+    },
+}
+
+#[derive(Clone)]
+pub struct Workspace {
+    id: String,
+    cwd: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,6 +74,7 @@ impl From<anyhow::Error> for Failure {
 #[derive(Clone)]
 pub struct Launch {
     pub url: Url,
+    plugin: Plugin,
     secret: String,
     mount: Option<std::sync::Arc<relay::Mount>>,
 }
@@ -75,7 +97,12 @@ impl Plugin {
     ) -> Result<Self, Failure> {
         if provider == "plugin-app" && kind == "app" {
             let view = resource.filter(|id| valid_id(id)).ok_or(Failure::Missing)?;
-            return Ok(Self::App { view });
+            return Ok(Self::App {
+                view,
+                server: None,
+                mode: PluginDisplayMode::Fullscreen,
+                switchable: false,
+            });
         }
         let server = provider
             .strip_prefix("plugin:")
@@ -87,30 +114,56 @@ impl Plugin {
         Ok(Self::Pane {
             server: server.to_owned(),
             kind,
+            workspace: None,
         })
+    }
+
+    pub fn from_tab(
+        pane: &desktop_core::navigation::Pane,
+        cwd: Option<String>,
+    ) -> Result<Self, Failure> {
+        if pane.provider_id == "plugin-app" {
+            return PluginAppResource::from_tab(pane)
+                .ok_or(Failure::Missing)?
+                .plugin(PluginDisplayMode::Fullscreen);
+        }
+        let mut plugin = Self::from_pane(
+            pane.provider_id.clone(),
+            pane.pane_type.clone(),
+            pane.resource_id.clone(),
+        )?;
+        if let Self::Pane { workspace, .. } = &mut plugin {
+            *workspace = Some(Workspace {
+                id: pane.workspace_id.clone(),
+                cwd,
+            });
+        }
+        Ok(plugin)
     }
 
     fn token_path(&self) -> String {
         match self {
-            Self::Pane { server, kind } => format!(
+            Self::Pane { server, kind, .. } => format!(
                 "/v1/plugins/{}/panes/{}/token",
                 segment(server),
                 segment(kind)
             ),
-            Self::App { view } => format!("/v1/plugins/apps/{}/token", segment(view)),
+            Self::App { view, .. } => format!("/v1/plugins/apps/{}/token", segment(view)),
         }
     }
 
     pub async fn launch(&self, client: &Client, dark: bool) -> Result<Launch, Failure> {
-        let body = if let Self::Pane { server, .. } = self {
+        let server = match self {
+            Self::Pane { server, .. } => Some(server),
+            Self::App { server, .. } => server.as_ref(),
+        };
+        if let Some(server) = server {
             let installed: Vec<Installed> = client.get("/v1/mcps").await?;
             if !installed.iter().any(|item| &item.id == server) {
                 return Err(Failure::Uninstalled);
             }
-            json!({"themeMode": bridge::mode(dark)})
-        } else {
-            json!({})
-        };
+        }
+        let body = self.token_body(dark);
         let issued: Issued = client.post(&self.token_path(), &body).await?;
         let locale = sys_locale::get_locale();
         let mut launch = self
@@ -124,10 +177,28 @@ impl Plugin {
         Ok(launch)
     }
 
+    fn token_body(&self, dark: bool) -> serde_json::Value {
+        let Self::Pane { workspace, .. } = self else {
+            return json!({});
+        };
+        let mut body = json!({"themeMode": bridge::mode(dark)});
+        if let Some(workspace) = workspace {
+            body["workspaceId"] = json!(workspace.id);
+        }
+        body
+    }
+
     fn resolve(&self, base: &str, path: &str, dark: bool, locale: Option<&str>) -> Option<Launch> {
+        if !path.starts_with("/v1/plugins/") {
+            return None;
+        }
         let base = Url::parse(base).ok()?;
         let mut url = base.join(path).ok()?;
-        if !location::is_web(&url) || base.origin() != url.origin() || url.fragment().is_some() {
+        if !location::is_web(&url)
+            || base.origin() != url.origin()
+            || url.fragment().is_some()
+            || &url[url::Position::BeforePath..] != path
+        {
             return None;
         }
         let secret = match self {
@@ -140,53 +211,96 @@ impl Plugin {
                     .strip_suffix('/')?
                     .to_owned()
             }
-            Self::App { view } => {
+            Self::App { view, .. } => {
                 let encoded = url.path().strip_prefix("/v1/plugins/apps/")?;
-                if encoded.contains('/') || decode(encoded)? != *view {
+                if encoded.contains('/')
+                    || percent_encoding::percent_decode_str(encoded)
+                        .decode_utf8()
+                        .ok()?
+                        != *view
+                {
                     return None;
                 }
                 url.query()?.strip_prefix("token=")?.to_owned()
             }
         };
-        if secret.is_empty()
-            || !secret
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-        {
+        if !valid_token(&secret) {
             return None;
         }
 
         {
+            let (mode, modes) = match self {
+                Self::App {
+                    mode, switchable, ..
+                } => (
+                    mode.name(),
+                    if *switchable {
+                        "inline,fullscreen,pip"
+                    } else {
+                        mode.name()
+                    },
+                ),
+                _ => ("fullscreen", "fullscreen"),
+            };
             let mut display = url.query_pairs_mut();
             display
                 .append_pair("theme", bridge::mode(dark))
-                .append_pair("displayMode", "fullscreen")
-                .append_pair("modes", "fullscreen")
+                .append_pair("displayMode", mode)
+                .append_pair("modes", modes)
                 .append_pair("platform", "desktop")
-                .append_pair("maxHeight", "720");
+                .append_pair("maxHeight", &display::MAX_HEIGHT.to_string());
             if let Some(locale) = locale {
                 display.append_pair("locale", &locale.replace('_', "-"));
             }
         }
         Some(Launch {
             url,
+            plugin: self.clone(),
             secret,
             mount: None,
         })
     }
 }
 
-fn decode(id: &str) -> Option<String> {
-    url::form_urlencoded::parse(format!("id={id}").as_bytes())
-        .next()
-        .map(|(_, value)| value.into_owned())
-}
-
 fn valid_id(id: &str) -> bool {
     !id.trim().is_empty() && !matches!(id, "." | "..") && !id.contains(char::is_control)
 }
 
+fn valid_token(value: &str) -> bool {
+    !matches!(value, "" | "." | "..")
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+}
+
 impl Launch {
+    pub fn is_frame(&self, target: &Url) -> bool {
+        if self.mount.is_some()
+            || !location::is_web(target)
+            || target.scheme() != self.url.scheme()
+            || target.port() != self.url.port()
+        {
+            return false;
+        }
+        let host = match self.url.host_str() {
+            Some("127.0.0.1") => Some("localhost"),
+            Some("localhost") => Some("127.0.0.1"),
+            other => other,
+        };
+        if target.host_str() != host {
+            return false;
+        }
+        let Some(path) = target.path().strip_suffix("/frame") else {
+            return false;
+        };
+        match self.plugin {
+            Plugin::Pane { .. } => path
+                .strip_prefix("/v1/plugins/panes/")
+                .is_some_and(valid_token),
+            Plugin::App { .. } => path == self.url.path(),
+        }
+    }
+
     pub fn is_shell(&self, target: &Url) -> bool {
         location::is_web(target)
             && target.origin() == self.url.origin()
@@ -194,27 +308,14 @@ impl Launch {
             && target.query() == self.url.query()
     }
 
-    fn contains_secret(&self, text: &str) -> bool {
-        let sensitive = |value: &str| {
-            location::contains_plugin_path(value)
-                || value.contains(&self.secret)
-                || self
-                    .mount
-                    .as_ref()
-                    .is_some_and(|mount| mount.contains_capability(value))
-                || value.to_ascii_lowercase().contains("token=")
-        };
-        if sensitive(text) {
-            return true;
-        }
-        text.split('&').filter(|s| s.contains('%')).any(|part| {
-            let Some(decoded) = decode(part) else {
-                return true;
-            };
-            sensitive(&decoded)
-                || (decoded.contains('%')
-                    && decode(&decoded).is_some_and(|inner| sensitive(&inner)))
-        })
+    pub(crate) fn contains_secret(&self, text: &str) -> bool {
+        crate::privacy::sensitive(text)
+            || crate::privacy::reflects(text, &self.secret)
+            || crate::privacy::reflects(&text.to_ascii_lowercase(), "token=")
+            || self
+                .mount
+                .as_ref()
+                .is_some_and(|mount| mount.contains_capability(text))
     }
 
     pub fn external(&self, value: &str) -> Option<Url> {

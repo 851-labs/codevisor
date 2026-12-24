@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
+use desktop_core::ConnectionId;
 use gpui::Global;
 
 use crate::{
     catalog::{Catalog, Recent},
     paths,
+    routes::Route,
 };
 
 pub(super) const COLUMNS: usize = 4;
@@ -16,7 +18,7 @@ pub(super) enum Retry {
 }
 
 #[derive(Default)]
-pub(super) struct Cache(HashMap<String, Vec<Recent>>);
+pub(super) struct Cache(HashMap<String, (ConnectionId, Vec<Recent>)>);
 
 impl Global for Cache {}
 
@@ -27,12 +29,21 @@ pub(super) struct Folders {
 }
 
 impl Cache {
-    pub fn record(&mut self, machine: &str, folders: &[Recent]) {
-        self.0.insert(machine.to_owned(), folders.to_vec());
+    pub fn record(&mut self, target: &Route, folders: &[Recent]) {
+        if target.live()
+            && let Some(id) = &target.id
+        {
+            self.0.insert(
+                id.clone(),
+                (target.client.connection_id(), folders.to_vec()),
+            );
+        }
     }
 
-    pub fn folders(&self, machine: &str) -> Option<Vec<Recent>> {
-        self.0.get(machine).cloned()
+    pub fn folders(&self, target: &Route) -> Option<Vec<Recent>> {
+        target.checked().ok()?;
+        let (connection, folders) = self.0.get(target.id.as_ref()?)?;
+        (*connection == target.client.connection_id()).then(|| folders.clone())
     }
 }
 
@@ -214,10 +225,21 @@ mod tests {
     #[test]
     fn recommendations_are_cached_per_machine_and_refiltered_on_reopen() {
         let mut cache = Cache::default();
-        cache.record("work", &folders(&["/one", "/one/", "/two"]));
-        cache.record("home", &folders(&[r"D:\a"]));
+        let routes = |id: &str| {
+            crate::routes::Routes::new(
+                desktop_core::Client::new("https://cache.invalid", None).unwrap(),
+                Some(id.into()),
+            )
+        };
+        let mut work = routes("work");
+        let home = routes("home");
+        cache.record(&work.current, &folders(&["/one", "/one/", "/two"]));
+        cache.record(&home.current, &folders(&[r"D:\a"]));
         let mut grid = Folders::default();
-        grid.replace(cache.folders("work").unwrap(), Some(&Catalog::default()));
+        grid.replace(
+            cache.folders(&work.current).unwrap(),
+            Some(&Catalog::default()),
+        );
         assert_eq!(
             grid.items
                 .iter()
@@ -225,6 +247,9 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["/one", "/two"]
         );
-        assert!(cache.folders("unknown").is_none());
+        assert!(cache.folders(&routes("unknown").current).is_none());
+        assert!(cache.folders(&routes("work").current).is_none());
+        work.revoke();
+        assert!(cache.folders(&work.current).is_none());
     }
 }

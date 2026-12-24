@@ -6,7 +6,7 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
     let web = &b.web;
     let plugin = sender.plugin.is_some();
     let mut token = 0;
-    let loading = Rc::new(Cell::new(true));
+    let loading = Rc::new(Loading::default());
     unsafe {
         let events = sender.clone();
         b.controller.add_AcceleratorKeyPressed(
@@ -38,6 +38,9 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
         settings.SetAreDefaultScriptDialogsEnabled(!plugin)?;
         settings.SetIsStatusBarEnabled(!plugin)?;
         settings.SetIsZoomControlEnabled(false)?;
+        if !plugin {
+            links::install(web, sender.clone())?;
+        }
         let events = sender.clone();
         let pending = loading.clone();
         web.add_NavigationStarting(
@@ -47,7 +50,9 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
                     if !events.allow(&url, Frame::Main) {
                         return args.SetCancel(true);
                     }
-                    pending.set(true);
+                    let mut id = 0;
+                    args.NavigationId(&mut id)?;
+                    pending.start(id);
                     if let Some(view) = view {
                         snapshot(&view, &events, true, Some(url))?;
                     }
@@ -66,17 +71,7 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
             })),
             &mut token,
         )?;
-        let events = sender.clone();
-        web.add_NewWindowRequested(
-            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
-                if let Some(args) = args {
-                    args.SetHandled(true)?;
-                    events.allow(&string(|p| args.Uri(p))?, Frame::Popup);
-                }
-                Ok(())
-            })),
-            &mut token,
-        )?;
+        popup::install(b, sender)?;
         let events = sender.clone();
         let pending = loading.clone();
         web.add_NavigationCompleted(
@@ -84,13 +79,21 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
                 let (Some(view), Some(args)) = (view, args) else {
                     return Ok(());
                 };
+                let mut id = 0;
+                args.NavigationId(&mut id)?;
+                if !pending.finish(id) {
+                    return Ok(());
+                }
                 let mut success = Default::default();
                 args.IsSuccess(&mut success)?;
                 if !success.as_bool() {
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
                     args.WebErrorStatus(&mut status)?;
                     let failure = match status {
-                        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED => return Ok(()),
+                        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED if !plugin => {
+                            events.send(Event::Cancelled);
+                            return Ok(());
+                        }
                         COREWEBVIEW2_WEB_ERROR_STATUS_VALID_PROXY_AUTHENTICATION_REQUIRED => {
                             Failure::Unauthorized
                         }
@@ -126,7 +129,6 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
                         return Ok(());
                     }
                 }
-                pending.set(false);
                 snapshot(&view, &events, false, None)
             })),
             &mut token,
@@ -136,7 +138,7 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
         web.add_DocumentTitleChanged(
             &DocumentTitleChangedEventHandler::create(Box::new(move |view, _| {
                 if let Some(view) = view {
-                    snapshot(&view, &events, pending.get(), None)?;
+                    snapshot(&view, &events, pending.active(), None)?;
                 }
                 Ok(())
             })),
@@ -147,7 +149,7 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
         web.add_HistoryChanged(
             &HistoryChangedEventHandler::create(Box::new(move |view, _| {
                 if let Some(view) = view {
-                    snapshot(&view, &events, history_loading.get(), None)?;
+                    snapshot(&view, &events, history_loading.active(), None)?;
                 }
                 Ok(())
             })),
@@ -210,7 +212,7 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
                 )?;
                 let events = sender.clone();
                 web.AddScriptToExecuteOnDocumentCreated(
-                    &HSTRING::from(launch.install_script(pane_id, *dark, "codevisorApp")),
+                    &HSTRING::from(launch.install_script(pane_id, *dark, "codevisorApp", "")),
                     &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(
                         move |status, _| {
                             events.send(if status.is_ok() {
@@ -248,7 +250,6 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
                         )),
                         &mut token,
                     )?;
-                sender.send(Event::Ready);
             }
         }
     }
@@ -277,8 +278,11 @@ fn snapshot(
     Ok(())
 }
 
+pub(super) fn pressed(vk: i32) -> bool {
+    unsafe { GetKeyState(vk) < 0 }
+}
+
 fn shortcut(key: u32, plugin: bool) -> Option<keys::Shortcut> {
-    let pressed = |vk| unsafe { GetKeyState(vk) < 0 };
     if pressed(91) || pressed(92) {
         return None;
     }
@@ -287,6 +291,11 @@ fn shortcut(key: u32, plugin: bool) -> Option<keys::Shortcut> {
         38 => "up",
         39 => "right",
         40 => "down",
+        96 => "0",
+        114 => "f3",
+        116 => "f5",
+        122 => "f11",
+        123 => "f12",
         187 | 107 => "=",
         189 | 109 => "-",
         188 => ",",

@@ -1,6 +1,6 @@
 use super::{Existing, Identity, Target, files::StagedFile};
 use crate::{drafts::Drafts, profile::ServerState};
-use desktop_projects::{ProjectPreferences, Selection};
+use desktop_projects::{MissingCheckout, ProjectPreferences, Selection};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -10,19 +10,44 @@ pub struct LaunchDraft {
     pub text: String,
     pub files: Vec<StagedFile>,
     project: Option<Selection>,
+    missing: Option<MissingCheckout>,
+    destination: Option<Destination>,
+    sandbox: Option<super::sandbox::Plan>,
     model: Option<(String, String)>,
     parameters: BTreeMap<String, String>,
     identity: Identity,
+    goal: bool,
+    mode: Option<String>,
+    efforts: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl LaunchDraft {
+    pub fn pending_session(&self) -> Option<&str> {
+        self.identity.pending_session()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Destination {
+    pub server: String,
+    pub instance: String,
+    pub name: String,
 }
 
 pub(super) struct ActiveDraft {
+    pub owner: String,
     pub machine: String,
+    pub destination: Option<Destination>,
+    pub sandbox: Option<super::sandbox::Plan>,
     pub store: Drafts,
     pub target: Target,
     pub preferred: Option<(String, String)>,
     pub parameters: BTreeMap<String, String>,
     pub files: Vec<StagedFile>,
     pub identity: Identity,
+    pub goal: bool,
+    pub mode: Option<String>,
+    efforts: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl ActiveDraft {
@@ -37,7 +62,10 @@ impl ActiveDraft {
         let mut saved = store.launcher(&machine, pane);
         let target = match (existing, saved.as_mut()) {
             (Some(tab), _) => Target::Pane(tab),
-            (None, Some(draft)) => Target::selected(draft.project.take()),
+            (None, Some(draft)) => draft
+                .missing
+                .take()
+                .map_or_else(|| Target::selected(draft.project.take()), Target::Missing),
             (None, None) => Target::selected(
                 preferences
                     .and_then(|prefs| prefs.last_selection(&machine))
@@ -45,20 +73,46 @@ impl ActiveDraft {
             ),
         };
         let saved = saved.unwrap_or_default();
+        let home = target.pane().is_none();
+        let destination = saved.destination.filter(|_| home);
         let draft = Self {
-            machine,
+            machine: destination
+                .as_ref()
+                .map_or_else(|| machine.clone(), |dest| dest.server.clone()),
+            owner: machine,
+            destination,
+            sandbox: saved.sandbox.filter(|_| home),
             store,
             target,
             preferred: saved.model.or_else(|| state.preferred_model.clone()),
             parameters: saved.parameters,
             files: saved.files,
             identity: saved.identity,
+            goal: saved.goal,
+            mode: saved.mode,
+            efforts: saved.efforts,
         };
         (draft, saved.text)
     }
 
+    pub fn previous_effort(&self) -> Option<&str> {
+        let (harness, model) = self.preferred.as_ref()?;
+        self.efforts.get(harness)?.get(model).map(String::as_str)
+    }
+
+    pub fn remember_effort(&mut self, value: &str) {
+        let Some((harness, model)) = &self.preferred else {
+            return;
+        };
+        self.efforts
+            .entry(harness.clone())
+            .or_default()
+            .insert(model.clone(), value.to_owned());
+    }
+
     pub fn retarget(&mut self, next: Target, text: &str) {
-        let changed = self.target.selection() != next.selection();
+        let changed =
+            self.target.selection() != next.selection() || self.target.missing() != next.missing();
         if !self.target.same_destination(&next) {
             self.identity = Identity::default();
         }
@@ -68,20 +122,40 @@ impl ActiveDraft {
         }
     }
 
-    pub fn save(&self, text: &str) {
+    pub fn save(&mut self, text: &str) {
+        if self.identity.created()
+            && let Some(saved) = self.store.launcher(&self.owner, self.target.pane())
+            && (saved.goal != self.goal
+                || saved.text.trim() != text.trim()
+                || (!self.goal && saved.files != self.files))
+        {
+            self.identity.edited();
+        }
         let draft = (!text.is_empty()
             || !self.files.is_empty()
             || self.target.selection().is_some()
+            || self.target.missing().is_some()
+            || self.destination.is_some()
+            || self.sandbox.is_some()
+            || self.goal
+            || self.mode.is_some()
+            || self.identity.pending_session().is_some()
             || !self.parameters.is_empty())
         .then(|| LaunchDraft {
             text: text.to_owned(),
             files: self.files.clone(),
             project: self.target.selection().cloned(),
+            destination: self.destination.clone(),
+            missing: self.target.missing().cloned(),
+            sandbox: self.sandbox.clone(),
             model: self.preferred.clone(),
             parameters: self.parameters.clone(),
             identity: self.identity.clone(),
+            goal: self.goal,
+            mode: self.mode.clone(),
+            efforts: self.efforts.clone(),
         });
         self.store
-            .save_launcher(&self.machine, self.target.pane(), draft);
+            .save_launcher(&self.owner, self.target.pane(), draft);
     }
 }

@@ -1,18 +1,30 @@
 mod api;
 mod catalog;
+mod chat;
 mod cloud;
 mod controller;
 mod editor;
+mod enrollment;
 mod fields;
 mod forms;
+mod hosts;
+mod invite;
 mod machine;
 mod operation;
 mod poll;
+mod remote;
+mod removal;
+mod reservation;
 mod sandbox;
+mod sandbox_api;
 mod setup;
 mod ui;
 
+pub use chat::{ChatAvailability, ChatMachine, ChatMachines, SandboxProfile};
 pub use cloud::CloudSession;
+pub use hosts::SandboxHost;
+pub use remote::{MachineRequest, RemoteAccess, RemoteDestination};
+pub use reservation::{ReadySandbox, SandboxRequest, SandboxReservation};
 
 use api::{Api, Data, LocalDetail};
 use controller::{Confirmation, Write};
@@ -22,12 +34,14 @@ use gpui::{
     App, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, Render, ScrollHandle, Task,
     Window, prelude::*,
 };
-use machine::Invite;
+use invite::Invite;
 use sandbox::Log;
 use std::fmt;
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum MachineEvent {
+    Back,
+    Forward,
     Close,
     Changed,
     Connect(String, Option<String>),
@@ -38,6 +52,8 @@ pub enum MachineEvent {
 impl fmt::Debug for MachineEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Back => f.write_str("Back"),
+            Self::Forward => f.write_str("Forward"),
             Self::Close => f.write_str("Close"),
             Self::Changed => f.write_str("Changed"),
             Self::Connect(origin, _) => f
@@ -55,30 +71,38 @@ impl EventEmitter<MachineEvent> for MachinesPane {}
 
 pub struct MachinesPane {
     api: Api,
+    history: Option<(bool, bool)>,
     sandboxes: bool,
     focus: FocusHandle,
+    cancel_focus: FocusHandle,
+    focus_pending: bool,
     scroll: ScrollHandle,
     page: Page,
     data: Data,
     loaded: bool,
+    open_current: bool,
     detail: LocalDetail,
     lan: Option<Lan>,
+    remote: Option<RemoteAccess>,
     confirmation: Option<Confirmation>,
     write: Option<Write>,
     read: Option<Task<()>>,
     polling: Option<Task<()>>,
-    expiry: Option<Task<()>>,
+    ticker: Option<Task<()>>,
+    read_error: Option<String>,
     error: Option<String>,
     message: Option<String>,
 }
 
 enum Page {
     Main,
+    KeyReview(String),
     Machine(String),
     Roles,
     Vendors,
     Editor(Box<Editor>),
     Invite(Invite),
+    Added(machine::Added),
     Sandbox {
         id: String,
         expanded: bool,
@@ -99,23 +123,26 @@ impl MachinesPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut pane = Self {
-            api: Api {
-                server: client,
-                cloud: None,
-            },
+            api: Api::new(client),
+            history: None,
             sandboxes,
             focus: cx.focus_handle(),
+            cancel_focus: cx.focus_handle(),
+            focus_pending: false,
             scroll: ScrollHandle::new(),
             page: Page::Main,
             data: Data::default(),
             loaded: false,
+            open_current: false,
             detail: LocalDetail::default(),
             lan: None,
+            remote: None,
             confirmation: None,
             write: None,
             read: None,
             polling: None,
-            expiry: None,
+            ticker: None,
+            read_error: None,
             error: None,
             message: None,
         };
@@ -131,33 +158,58 @@ impl MachinesPane {
         pane
     }
 
+    pub fn with_history(mut self, back: bool, forward: bool) -> Self {
+        self.history = Some((back, forward));
+        self
+    }
+
     pub fn set_cloud_session(&mut self, session: Option<CloudSession>, cx: &mut Context<Self>) {
         self.api.cloud = session;
+        self.remote = None;
         self.write = None;
         self.data = Data::default();
         self.loaded = false;
+        if matches!(self.page, Page::KeyReview(_)) {
+            cx.notify();
+            return;
+        }
         self.show(Page::Main, cx);
         self.refresh(cx);
     }
 
     fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         self.read = None;
-        self.expiry = None;
+        self.ticker = None;
         self.confirmation = None;
         self.detail = LocalDetail::default();
         self.message = None;
         self.error = None;
+        self.read_error = None;
         self.scroll = ScrollHandle::new();
+        self.focus_pending = true;
+        self.open_current = false;
         self.page = page;
         cx.notify();
     }
 
-    fn back(&mut self, cx: &mut Context<Self>) {
-        if self.write.is_some() {
-            self.finish_editing(cx);
+    pub fn editing(&self) -> bool {
+        self.write.is_some() || self.confirmation.is_some() || matches!(self.page, Page::Editor(_))
+    }
+
+    pub fn back(&mut self, cx: &mut Context<Self>) {
+        if let Some(work) = &self.write {
+            if let Some(message) = work.stop_message() {
+                self.write = None;
+                self.home(cx);
+                self.message = Some(message.into());
+            } else {
+                self.finish_editing(cx);
+            }
             return;
         }
         if self.confirmation.take().is_some() {
+            self.focus_pending = true;
+            self.scroll = ScrollHandle::new();
             self.error = None;
             cx.notify();
             return;
@@ -165,6 +217,8 @@ impl MachinesPane {
         if let Page::Editor(editor) = &mut self.page {
             if editor.guide {
                 editor.guide = false;
+                self.focus_pending = true;
+                self.scroll = ScrollHandle::new();
                 self.message = None;
                 cx.notify();
                 return;
@@ -174,10 +228,14 @@ impl MachinesPane {
                 return;
             }
         }
-        if matches!(self.page, Page::Main) {
+        if matches!(self.page, Page::Main | Page::KeyReview(_)) {
             self.polling = None;
             self.read = None;
-            cx.emit(MachineEvent::Close);
+            cx.emit(if self.history.is_some() {
+                MachineEvent::Back
+            } else {
+                MachineEvent::Close
+            });
             return;
         }
         self.home(cx);
@@ -188,16 +246,27 @@ impl MachinesPane {
         self.refresh(cx);
     }
 
-    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        if key.key == "escape" || (key.key == "[" && key.modifiers.secondary(cx)) {
-            self.back(cx);
-        } else if key.modifiers.secondary(cx) && key.key == "r" {
-            self.refresh(cx);
-        } else if key.modifiers.secondary(cx) && key.key == "enter" && self.confirmation.is_none() {
-            self.submit(cx);
-        } else {
-            return;
+        let command = key.modifiers.secondary(cx);
+        let submit = !key.modifiers.modified() && self.focus.is_focused(window);
+        match key.key.as_str() {
+            "escape" => self.back(cx),
+            "[" if command => self.back(cx),
+            "r" if command && self.read.is_none() => self.refresh(cx),
+            "c" if command && matches!(self.page, Page::Invite(_)) => self.copy_invite(cx),
+            "s" if command && matches!(self.page, Page::Editor(_)) && !event.is_held => {
+                self.submit(cx)
+            }
+            "enter"
+                if (command || submit)
+                    && matches!(self.page, Page::Editor(_))
+                    && self.confirmation.is_none()
+                    && !event.is_held =>
+            {
+                self.submit(cx)
+            }
+            _ => return,
         }
         cx.stop_propagation();
     }
@@ -213,6 +282,16 @@ impl Render for MachinesPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Page::Editor(editor) = &mut self.page {
             editor.mount(window, cx);
+        }
+        if std::mem::take(&mut self.focus_pending) {
+            let handle = match &self.page {
+                _ if self.confirmation.is_some() => Some(self.cancel_focus.clone()),
+                Page::Editor(editor) if !editor.guide && self.write.is_none() => {
+                    editor.initial_focus(cx)
+                }
+                _ => None,
+            };
+            window.focus(handle.as_ref().unwrap_or(&self.focus), cx);
         }
         ui::View { pane: self, cx }.render()
     }

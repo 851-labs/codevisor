@@ -1,9 +1,8 @@
 use std::time::Duration;
 
-use desktop_core::{background, segment};
+use desktop_core::segment;
 use desktop_ui::{run, run_in};
 use gpui::{Context, Window};
-use serde::Deserialize;
 
 use crate::{
     ChatPane,
@@ -26,16 +25,17 @@ impl ChatPane {
             |this, result, window, cx| {
                 this.refresh_task = None;
                 match result {
-                    Ok(detail) => {
+                    Ok(detail) if detail.session.id.eq_ignore_ascii_case(&this.session_id) => {
                         this.load_error = None;
                         if this
                             .detail
                             .as_ref()
                             .is_none_or(|prior| prior.event_cursor <= detail.event_cursor)
                         {
-                            this.apply_detail(detail, window, cx);
+                            this.apply_detail(detail, cx);
                         }
                     }
+                    Ok(_) => this.load_error = Some("Session does not belong to this chat.".into()),
                     Err(err) => this.load_error = Some(err.to_string()),
                 }
                 if std::mem::take(&mut this.reload) {
@@ -45,7 +45,7 @@ impl ChatPane {
         ));
     }
 
-    fn apply_detail(&mut self, detail: Detail, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_detail(&mut self, detail: Detail, cx: &mut Context<Self>) {
         let scope = Scope::new(&detail);
         let first = self.detail.is_none();
         if self
@@ -61,51 +61,29 @@ impl ChatPane {
             self.recall_task = None;
         }
         self.transcript.update(cx, |pane, cx| {
+            pane.set_plugin_machine(&detail.session.server_id, cx);
+            pane.set_harness_id(Some(detail.session.harness_id.clone()), cx);
             pane.sync_question(detail.event_cursor, detail.approvals(), cx);
         });
         self.outbox
             .update(cx, |outbox, cx| outbox.reconcile(&detail, cx));
         self.detail = Some(detail);
-        if first {
-            self.check_bot(window, cx);
-            if self.menu.kind == Some(crate::menu::Kind::Slash) {
-                self.refresh_skills(cx);
-            }
+        if first && self.menu.kind == Some(crate::menu::Kind::Slash) {
+            self.refresh_skills(cx);
         }
-        if self.scope.as_ref() != Some(&scope) {
+        let changed = self.scope.as_ref() != Some(&scope);
+        if changed {
+            if self
+                .scope
+                .as_ref()
+                .is_some_and(|previous| !previous.same_context(&scope))
+            {
+                self.catalog = Catalog::default();
+            }
             self.scope = Some(scope);
             self.inspect(cx);
         }
-        self.rebuild_configuration(cx);
-    }
-
-    fn check_bot(&self, window: &Window, cx: &mut Context<Self>) {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Bot {
-            session_id: String,
-        }
-        let client = self.api.client.clone();
-        let id = self.session_id.clone();
-        cx.spawn_in(window, async move |weak, cx| {
-            let result = background(async move {
-                let bots = client.get::<Vec<Bot>>("/v1/bots").await?;
-                Ok(bots.iter().any(|b| b.session_id.eq_ignore_ascii_case(&id)))
-            })
-            .await;
-            if matches!(result, Ok(true)) {
-                let _ = weak.update_in(cx, |this, window, cx| {
-                    this.is_bot = true;
-                    this.transcript
-                        .update(cx, |pane, cx| pane.set_bot_conversation(true, cx));
-                    this.editor
-                        .update(cx, |input, cx| input.set_placeholder("Message", window, cx));
-                    this.sync_slash(cx);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
+        self.rebuild_configuration(changed, cx);
     }
 
     pub(crate) fn inspect(&mut self, cx: &mut Context<Self>) {
@@ -145,11 +123,11 @@ impl ChatPane {
                             this.capability_error =
                                 Some(format!("Couldn’t load models for {}.", cap.harness.name));
                         }
-                        this.catalog = catalog;
+                        this.catalog.refresh(catalog);
                     }
                     Err(error) => this.capability_error = Some(error.to_string()),
                 }
-                this.rebuild_configuration(cx);
+                this.rebuild_configuration(true, cx);
             },
         ));
     }
@@ -158,21 +136,25 @@ impl ChatPane {
         self.scope.as_ref().map_or("", |scope| &scope.harness)
     }
 
-    fn rebuild_configuration(&mut self, cx: &mut Context<Self>) {
+    fn rebuild_configuration(&mut self, catalog_changed: bool, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail else {
             return;
         };
-        let cap = self
-            .catalog
-            .harnesses
-            .iter()
-            .find(|c| c.harness.id == self.harness());
-        self.configuration = Configuration::resolve(detail, cap);
+        let config = Configuration::resolve(detail, self.catalog.capability(self.harness()));
+        let refresh_picker = self.menu.picker.is_some()
+            && (catalog_changed
+                || config.options != self.configuration.options
+                || config.modes != self.configuration.modes);
+        self.configuration = config;
+        self.configuration.is_side_chat = self.is_side_chat;
+        if refresh_picker {
+            self.refresh_model_picker(cx);
+        }
         self.rebuild_commands(cx);
     }
 
     pub(crate) fn refresh_skills(&mut self, cx: &mut Context<Self>) {
-        if self.skills_task.is_some() || self.is_bot {
+        if self.skills_task.is_some() || self.bot != crate::BotState::Ordinary {
             return;
         }
         let Some(detail) = &self.detail else {
@@ -214,7 +196,9 @@ impl ChatPane {
     }
 
     pub(crate) fn running(&self) -> bool {
-        !self.is_bot && self.question.is_none() && self.detail.as_ref().is_some_and(Detail::running)
+        self.bot == crate::BotState::Ordinary
+            && self.question.is_none()
+            && self.detail.as_ref().is_some_and(Detail::running)
     }
 
     pub(crate) fn defer_refresh(&self, window: &Window, cx: &mut Context<Self>) {

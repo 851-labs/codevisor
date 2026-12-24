@@ -1,3 +1,4 @@
+use super::scope::{self, Subtrees};
 use crate::paths;
 use serde::Deserialize;
 use std::{
@@ -8,6 +9,7 @@ use std::{
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
+    pub path: Option<String>,
     pub entries: Vec<Entry>,
     #[serde(default)]
     pub truncated: bool,
@@ -32,6 +34,13 @@ impl Entry {
         } else {
             paths::parent(&self.path)
         }
+    }
+
+    fn belongs_to(&self, root: &str, nested: bool) -> bool {
+        let Some(relative) = scope::relative(root, &self.path) else {
+            return false;
+        };
+        (nested || relative == self.name) && paths::name(&self.path) == self.name
     }
 }
 
@@ -61,14 +70,67 @@ impl Model {
         }
     }
 
-    pub fn list(&mut self, folder: String, listing: Listing) {
-        let children = listing
+    pub fn requested(&self, folder: &str) -> bool {
+        folder == self.root || self.open.contains(folder)
+    }
+
+    pub fn expand_folder(&mut self, folder: &str) {
+        if scope::relative(&self.root, folder).is_some() {
+            self.open.insert(folder.to_owned());
+        }
+    }
+
+    pub fn prepare_refresh(&mut self) {
+        self.folders
+            .retain(|folder, _| *folder == self.root || self.open.contains(folder));
+    }
+
+    pub(super) fn list(&mut self, mut folder: String, listing: Listing) -> Subtrees {
+        if !self.requested(&folder) {
+            return Subtrees::default();
+        }
+        if folder == self.root
+            && (folder == "~" || folder.starts_with("~/") || folder.starts_with(r"~\"))
+            && let Some(resolved) = listing.path
+            && (resolved.starts_with('/') || paths::windows(&resolved))
+        {
+            self.root = resolved.clone();
+            folder = resolved;
+        }
+        let children: Vec<_> = listing
             .entries
             .into_iter()
-            .filter(|entry| entry.name != ".git")
+            .filter(|entry| entry.belongs_to(&folder, false))
             .map(Arc::new)
             .collect();
+        let removed = if let Some(previous) = self.folders.get(&folder) {
+            let current: HashMap<_, _> = children.iter().map(|e| (&e.path, e)).collect();
+            let lost = previous.iter().filter(|old| {
+                !current.get(&old.path).is_some_and(|new| {
+                    old.is_directory == new.is_directory
+                        && old.is_symbolic_link == new.is_symbolic_link
+                })
+            });
+            Subtrees::new(lost.map(|entry| entry.path.as_str()))
+        } else {
+            Subtrees::default()
+        };
+        self.forget(&removed);
         self.folders.insert(folder, children);
+        self.rebuild();
+        removed
+    }
+
+    pub fn failed(&mut self, folder: &str) {
+        if folder == self.root {
+            self.folders.clear();
+            self.open.clear();
+            self.rebuild();
+            return;
+        }
+        let failed = Subtrees::new([folder]);
+        self.open.retain(|path| !failed.contains(path));
+        self.folders.retain(|path, _| !failed.contains(path));
         self.rebuild();
     }
 
@@ -103,11 +165,7 @@ impl Model {
         if let Some(results) = results {
             self.rows = results
                 .into_iter()
-                .filter(|e| {
-                    !paths::relative(&self.root, &e.path)
-                        .split('/')
-                        .any(|p| p == ".git")
-                })
+                .filter(|entry| entry.belongs_to(&self.root, true))
                 .map(|e| Row {
                     entry: Arc::new(e),
                     depth: 0,
@@ -119,15 +177,55 @@ impl Model {
         }
     }
 
-    pub fn invalidate(&mut self, removed: &str) {
-        let inside = |path: &str| {
-            path == removed
-                || path
-                    .strip_prefix(removed)
-                    .is_some_and(|rest| rest.starts_with(['/', '\\']))
-        };
-        self.open.retain(|path| !inside(path));
-        self.folders.retain(|path, _| !inside(path));
+    pub(super) fn invalidate<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>) -> Subtrees {
+        let removed = Subtrees::new(paths);
+        self.forget(&removed);
+        self.rebuild();
+        removed
+    }
+
+    pub(super) fn renamed(&mut self, old: &str, new: &str) -> Subtrees {
+        if scope::relative(&self.root, new).is_none() {
+            return self.invalidate([old]);
+        }
+        let selected = self
+            .single()
+            .or(self.pending.as_deref())
+            .and_then(|path| paths::renamed(path, old, new));
+        let expanded: Vec<_> = self
+            .open
+            .iter()
+            .filter_map(|path| paths::renamed(path, old, new))
+            .collect();
+        let removed = self.invalidate([old]);
+        self.open.extend(expanded);
+        if let Some(path) = selected {
+            self.select_path(&path);
+        }
+        removed
+    }
+
+    fn forget(&mut self, removed: &Subtrees) {
+        if removed.is_empty() {
+            return;
+        }
+        self.open.retain(|path| !removed.contains(path));
+        self.folders.retain(|path, entries| {
+            entries.retain(|entry| !removed.contains(&entry.path));
+            !removed.contains(path)
+        });
+        self.selection.retain(|path| !removed.contains(path));
+        for current in [&mut self.pending, &mut self.cursor, &mut self.anchor] {
+            if current
+                .as_deref()
+                .is_some_and(|path| removed.contains(path))
+            {
+                *current = None;
+            }
+        }
+        if self.searching {
+            self.rows.retain(|row| !removed.contains(&row.entry.path));
+        }
     }
 
     pub fn clear_selection(&mut self) {
@@ -170,6 +268,41 @@ impl Model {
 
     pub fn index(&self, path: &str) -> Option<usize> {
         self.rows.iter().position(|row| row.entry.path == path)
+    }
+
+    pub fn row_index(&self, entry: &Arc<Entry>) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| Arc::ptr_eq(&row.entry, entry))
+    }
+
+    pub fn available(&self, path: &str, directory: bool) -> bool {
+        if directory && scope::same_folder(&self.root, path) {
+            return true;
+        }
+        let Some(relative) = scope::relative(&self.root, path) else {
+            return false;
+        };
+        let windows = paths::windows(&self.root);
+        let mut folder = &self.root;
+        let mut components = relative
+            .split(|c| c == '/' || windows && c == '\\')
+            .peekable();
+        while let Some(name) = components.next() {
+            let Some(entries) = self.folders.get(folder) else {
+                return true;
+            };
+            let Some(entry) = entries.iter().find(|entry| {
+                entry.name == name || windows && entry.name.eq_ignore_ascii_case(name)
+            }) else {
+                return false;
+            };
+            if entry.is_directory != (directory || components.peek().is_some()) {
+                return false;
+            }
+            folder = &entry.path;
+        }
+        true
     }
 
     pub fn position(&self) -> Option<usize> {
@@ -247,17 +380,24 @@ impl Model {
             .collect()
     }
 
-    pub fn targets(&self, path: &str) -> Vec<String> {
-        if !self.selection.contains(path) {
-            return vec![path.into()];
+    pub fn select_context(&mut self, index: usize) {
+        if let Some(row) = self.rows.get(index)
+            && !self.selection.contains(&row.entry.path)
+        {
+            self.select(index, false, false);
         }
-        self.selected_roots()
-            .into_iter()
-            .map(|entry| entry.path.clone())
-            .collect()
     }
 
-    pub fn selected_roots(&self) -> Vec<&Entry> {
+    pub fn matches_selection(&self, entries: &[Arc<Entry>]) -> bool {
+        let selected = self.selected_roots();
+        selected.len() == entries.len()
+            && selected
+                .iter()
+                .zip(entries)
+                .all(|(row, entry)| Arc::ptr_eq(row, entry))
+    }
+
+    pub fn selected_roots(&self) -> Vec<Arc<Entry>> {
         let mut result = Vec::new();
         let mut skip_children = None;
         for row in &self.rows {
@@ -267,7 +407,7 @@ impl Model {
             skip_children = None;
             if self.selection.contains(&row.entry.path) {
                 skip_children = Some(row.depth);
-                result.push(row.entry.as_ref());
+                result.push(row.entry.clone());
             }
         }
         result
@@ -281,138 +421,4 @@ impl Model {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn listing(json: &str) -> Listing {
-        serde_json::from_str(json).unwrap()
-    }
-    fn tree() -> Model {
-        let mut tree = Model::new("/repo".into());
-        tree.list(
-            "/repo".into(),
-            listing(
-                r#"{"entries":[
-            {"name":".git","path":"/repo/.git","isDirectory":true},
-            {"name":"src","path":"/repo/src","isDirectory":true},
-            {"name":".env","path":"/repo/.env","isDirectory":false}
-        ]}"#,
-            ),
-        );
-        tree.open.insert("/repo/src".into());
-        tree.list(
-            "/repo/src".into(),
-            listing(
-                r#"{"entries":[{"name":"lib.rs","path":"/repo/src/lib.rs","isDirectory":false}]}"#,
-            ),
-        );
-        tree
-    }
-    #[test]
-    fn expansion_and_search_preserve_order_and_hide_git() {
-        let mut tree = tree();
-        assert_eq!(
-            tree.rows
-                .iter()
-                .map(|r| (r.entry.name.as_str(), r.depth))
-                .collect::<Vec<_>>(),
-            [("src", 0), ("lib.rs", 1), (".env", 0)]
-        );
-        tree.search(Some(vec![]));
-        assert!(tree.rows.is_empty());
-        tree.search(None);
-        assert_eq!(tree.find("lib"), Some(1));
-        tree.select(1, false, false);
-        tree.open.clear();
-        tree.rebuild();
-        assert!(tree.selection.is_empty());
-        assert_eq!(tree.rows.len(), 2);
-    }
-    #[test]
-    fn range_selection_and_delete_do_not_duplicate_descendants() {
-        let mut tree = tree();
-        tree.select(2, false, false);
-        tree.select(0, true, false);
-        assert_eq!(tree.selection.len(), 3);
-        assert_eq!(tree.targets("/repo/src"), ["/repo/src", "/repo/.env"]);
-        tree.select(0, false, true);
-        assert_eq!(
-            tree.targets("/repo/.env"),
-            ["/repo/src/lib.rs", "/repo/.env"]
-        );
-        tree.invalidate("/repo/src");
-        assert!(!tree.open.contains("/repo/src"));
-    }
-
-    #[test]
-    fn active_file_selection_waits_for_its_listing_but_yields_to_an_explicit_click() {
-        let mut model = Model::new("/repo".into());
-        model.select_path("/repo/a");
-        model.list(
-            "/repo".into(),
-            listing(r#"{"entries":[{"name":"a","path":"/repo/a","isDirectory":false}]}"#),
-        );
-        assert_eq!(model.single(), Some("/repo/a"));
-        model.select_path("/repo/b");
-        model.select(0, false, false);
-        model.list("/repo".into(), listing(r#"{"entries":[{"name":"a","path":"/repo/a","isDirectory":false},{"name":"b","path":"/repo/b","isDirectory":false}]}"#));
-        assert_eq!(model.single(), Some("/repo/a"));
-    }
-
-    #[test]
-    fn active_file_follows_a_pending_search_and_uses_the_server_spelling() {
-        let mut model = Model::new(r"C:\work".into());
-        model.search(Some(Vec::new()));
-        model.select_path("c:/work/docs/INDEX.md");
-        model.search(Some(
-            listing(r#"{"entries":[{"name":"index.md","path":"C:\\work\\docs\\index.md","isDirectory":false}]}"#).entries
-        ));
-        assert_eq!(model.single(), Some(r"C:\work\docs\index.md"));
-        assert_eq!(model.position(), Some(0));
-
-        let mut model = tree();
-        model.select_path("/repo/SRC/lib.rs");
-        model.rebuild();
-        assert_eq!(model.single(), None);
-    }
-
-    #[test]
-    fn rename_and_copy_follow_the_selection_even_when_the_cursor_was_toggled_off() {
-        let mut tree = tree();
-        tree.select(2, false, false);
-        tree.select(1, false, true);
-        assert_eq!(tree.single(), None);
-        assert_eq!(tree.selected_paths(), ["/repo/src/lib.rs", "/repo/.env"]);
-        tree.select(1, true, true);
-        assert_eq!(tree.position(), Some(1));
-        assert_eq!(tree.single(), Some("/repo/.env"));
-    }
-
-    #[test]
-    fn refining_a_prefix_keeps_the_first_matching_row() {
-        let mut tree = tree();
-        tree.search(Some(
-            listing(
-                r#"{"entries":[
-                {"name":"index.html","path":"/repo/index.html","isDirectory":false},
-                {"name":"Info.plist","path":"/repo/Info.plist","isDirectory":false}
-            ]}"#,
-            )
-            .entries,
-        ));
-        tree.select(tree.find("i").unwrap(), false, false);
-        assert_eq!(tree.find("in"), Some(0));
-        assert_eq!(tree.find("inf"), Some(1));
-    }
-
-    #[test]
-    fn a_collapsed_cursor_does_not_reappear_after_the_last_row_was_deselected() {
-        let mut tree = tree();
-        tree.select(1, false, false);
-        tree.select(1, false, true);
-        tree.open.clear();
-        tree.rebuild();
-        tree.open.insert("/repo/src".into());
-        tree.rebuild();
-        assert_eq!(tree.position(), None);
-    }
-}
+mod tests;

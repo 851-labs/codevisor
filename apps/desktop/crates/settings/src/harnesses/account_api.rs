@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) struct AccountApi {
+    harness: String,
     path: String,
     shared: bool,
     id: Option<String>,
@@ -19,6 +20,7 @@ impl AccountApi {
             "accounts"
         };
         Self {
+            harness: harness.to_owned(),
             path: format!("/v1/harnesses/{}/{resource}", segment(harness)),
             shared,
             id: None,
@@ -53,6 +55,27 @@ impl AccountApi {
         } else {
             Call::Get(self.path.clone())
         }
+    }
+
+    pub fn shared_accounts(&self) -> bool {
+        self.shared
+    }
+
+    pub fn accepts(&self, account: &accounts::Account) -> bool {
+        self.harness == account.harness_id
+            && valid_id(&account.id)
+            && account.supported_profile()
+            && self.id.as_ref().is_none_or(|id| id == &account.id)
+    }
+
+    pub fn matches_flow(&self, account_id: &str, api_key: bool) -> bool {
+        let temporary_profile = self.id.is_some()
+            && self.shared
+            && self.harness != "grok-build"
+            && !api_key
+            && uuid::Uuid::try_parse(account_id)
+                .is_ok_and(|id| id.get_version_num() == 4 && id.to_string() == account_id);
+        self.id.as_deref() == Some(account_id) || temporary_profile
     }
 
     pub fn create(&self, label: Option<&str>) -> Call {
@@ -139,6 +162,31 @@ impl AccountApi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_shared_oauth_can_return_a_temporary_login_profile() {
+        let temporary = "00000000-0000-4000-8000-000000000001";
+        for harness in ["claude-code", "codex", "antigravity", "muse-code"] {
+            let api = AccountApi::member(harness, "shared-work");
+            assert!(api.matches_flow(temporary, false));
+            assert!(api.matches_flow("shared-work", true));
+            assert!(!api.matches_flow("shared-other", false));
+            assert!(!api.matches_flow(temporary, true));
+            assert!(!api.matches_flow("00000000-0000-0000-0000-000000000000", false));
+            let Call::PostField(path, body, "flow") = api.answer("attempt", "fixture") else {
+                panic!()
+            };
+            assert_eq!(path, format!("/v1/harnesses/{harness}/shared-accounts"));
+            assert_eq!(
+                body,
+                json!({"action":"answer","accountId":"shared-work","flowId":"attempt","code":"fixture"})
+            );
+        }
+        assert!(!AccountApi::member("grok-build", "native").matches_flow(temporary, false));
+        assert!(!AccountApi::member("cursor", "native").matches_flow(temporary, false));
+        assert!(!AccountApi::new("codex").matches_flow(temporary, false));
+    }
+
     #[test]
     fn fleet_accounts_share_the_same_endpoint_for_every_flow_step() {
         for id in [

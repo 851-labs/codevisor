@@ -1,14 +1,15 @@
 mod document;
+mod selection;
+
+pub(super) use selection::NativeSelection;
 
 use alacritty_terminal::{
     grid::Scroll,
-    index::Point,
     term::cell::{Cell, Flags},
-    vte::ansi::CursorShape,
 };
 use gpui::{
     AccessibleAction, Context, Div, Role, Stateful, Window,
-    accesskit::{Node, NodeId, Rect, TextDirection, TextPosition, TextSelection},
+    accesskit::{Node, Rect, TextDirection},
     prelude::*,
 };
 use std::borrow::Cow;
@@ -18,7 +19,7 @@ pub(crate) use document::{Cache, Document};
 use crate::{
     TerminalPane,
     engine::Command,
-    paint::{self, Geometry},
+    paint::Geometry,
     screen::{Local, Snapshot},
 };
 
@@ -41,7 +42,7 @@ impl TerminalPane {
         let screen = self.screen.clone();
         let geometry = self.geometry;
         let scale = window.scale_factor();
-        let family = paint::font_family(cx);
+        let family = self.font.face.family.clone();
         let read_only = !self.writable();
         let mut pane = pane
             .role(Role::MultilineTextInput)
@@ -245,73 +246,8 @@ impl Snapshot {
         Cow::Owned(text_runs(
             self.cells.chunks_exact(self.size.cols),
             (self.cursor.point.line.0 + self.offset as i32) as usize,
-            self.cursor.point.column.0,
+            self.caret_column,
         ))
-    }
-
-    fn text_selection(&self, runs: &[Run], ids: &[NodeId]) -> Option<TextSelection> {
-        let offset = self
-            .document
-            .as_ref()
-            .map_or(self.offset, |doc| doc.history);
-        let height = self.document.as_ref().map_or(0, |doc| doc.history) + self.size.rows;
-        let row = |p: Point| p.line.0 + offset as i32;
-        let position = |p: Point, inclusive_end: bool| {
-            let (row, col) = if row(p) < 0 {
-                (0, 0)
-            } else {
-                (row(p) as usize, p.column.0)
-            };
-            let i = runs
-                .partition_point(|r| (r.row, r.column) <= (row, col))
-                .saturating_sub(1);
-            let run = &runs[i];
-            let mut x = run.column;
-            let mut character_index = 0;
-            for &width in &run.widths {
-                let end = x + usize::from(width);
-                if row == run.row
-                    && (width == 0 || (if inclusive_end { x > col } else { end > col }))
-                {
-                    break;
-                }
-                x = end;
-                character_index += 1;
-            }
-            TextPosition {
-                node: ids[i],
-                character_index,
-            }
-        };
-        if let Some(range) = self.selection {
-            if row(range.end) < 0
-                || row(range.start) >= height as i32
-                || (range.is_block && range.start.line != range.end.line)
-            {
-                return None;
-            }
-            let start = position(range.start, false);
-            let end = position(range.end, true);
-            return Some(if self.selection_reversed {
-                TextSelection {
-                    anchor: end,
-                    focus: start,
-                }
-            } else {
-                TextSelection {
-                    anchor: start,
-                    focus: end,
-                }
-            });
-        }
-        if self.cursor.shape == CursorShape::Hidden || row(self.cursor.point) >= height as i32 {
-            return None;
-        }
-        let caret = position(self.cursor.point, false);
-        Some(TextSelection {
-            anchor: caret,
-            focus: caret,
-        })
     }
 }
 

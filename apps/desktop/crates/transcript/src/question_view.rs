@@ -15,7 +15,7 @@ type Picker = dyn Fn(&Request, &mut Window, &mut App) -> Option<AnyElement>;
 type Connect = dyn Fn(&PluginRequest, &mut Window, &mut App);
 
 pub(crate) struct Host {
-    bot: bool,
+    pub(crate) bot: bool,
     focus: FocusHandle,
     picker: Box<Picker>,
     connect: Rc<Connect>,
@@ -28,27 +28,16 @@ impl TranscriptPane {
         picker: impl Fn(&Request, &mut Window, &mut App) -> Option<AnyElement> + 'static,
         connect: impl Fn(&PluginRequest, &mut Window, &mut App) + 'static,
     ) -> Self {
+        if self.subagent.is_some() {
+            return self;
+        }
         self.host = Some(Host {
-            bot: false,
+            bot: self.conversation.is_some(),
             focus,
             picker: Box::new(picker),
             connect: Rc::new(connect),
         });
         self
-    }
-
-    pub fn set_bot_conversation(&mut self, bot: bool, cx: &mut Context<Self>) {
-        if let Some(host) = &mut self.host
-            && host.bot != bot
-        {
-            host.bot = bot;
-            for (index, row) in self.rows.iter().enumerate() {
-                if matches!(row, Line::Interaction(_)) {
-                    self.list.remeasure_items(index..index + 1);
-                }
-            }
-            cx.notify();
-        }
     }
 
     pub fn plugin_connected(&self, request: &PluginRequest) -> bool {
@@ -73,7 +62,7 @@ impl TranscriptPane {
     }
 
     pub fn sync_question(&mut self, cursor: u64, request: Option<Request>, cx: &mut Context<Self>) {
-        if self.history.questions.update(cursor, request.map(Arc::new)) {
+        if self.subagent.is_none() && self.history.questions.update(cursor, request.map(Arc::new)) {
             self.history.settle_pending();
             self.project(cx);
         }
@@ -100,7 +89,7 @@ impl TranscriptPane {
     }
 
     pub(crate) fn question_focus(&self, row: &Line) -> Option<FocusHandle> {
-        if row.focuses_picker() {
+        if self.interactive() && row.focuses_picker() {
             return self.host.as_ref().map(|host| host.focus.clone());
         }
         None
@@ -118,7 +107,8 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if card.is_pending()
+        if self.interactive()
+            && card.is_pending()
             && self
                 .history
                 .questions
@@ -237,7 +227,7 @@ impl TranscriptPane {
             );
         } else if request.server_id.is_none() && request.catalog_id.is_none() {
             body = body.child(muted("Unavailable", cx));
-        } else if let Some(host) = &self.host {
+        } else if let Some(host) = self.host.as_ref().filter(|_| !self.bot_archived()) {
             let connect = host.connect.clone();
             let request = request.clone();
             body = body.child(
@@ -258,8 +248,8 @@ impl TranscriptPane {
         self.surface(520., 12., cx).child(body).into_any_element()
     }
 
-    fn surface(&self, width: f32, vertical: f32, cx: &App) -> Div {
-        let bot = self.host.as_ref().is_some_and(|host| host.bot);
+    pub(crate) fn surface(&self, width: f32, vertical: f32, cx: &App) -> Div {
+        let bot = self.conversation.is_some();
         let tint = if bot {
             0.08
         } else if cx.theme().is_dark() {

@@ -2,7 +2,6 @@ mod branches;
 mod options;
 mod view;
 
-use desktop_core::Client;
 use desktop_ui::{run, run_in};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Point, Task, Window,
@@ -11,18 +10,20 @@ use gpui_component::input::{InputEvent, InputState};
 
 use self::{
     branches::Branches,
-    options::{Action, Options},
+    options::{Action, Subject},
 };
 use crate::{
-    ManageProjects, ProjectEvent,
+    ManageProjects, MissingCheckout, ProjectEvent,
     catalog::Project,
     menu::{Command, MenuHost, Target},
-    setup::{Draft, Location},
+    routes::Route,
+    setup::Location,
     widgets::{field, focus},
 };
+pub(super) use options::Options;
 
 pub(super) struct RunLocation {
-    client: Client,
+    route: Route,
     options: Options,
     search: Entity<InputState>,
     branch_search: Entity<InputState>,
@@ -45,12 +46,12 @@ enum Panel {
 impl EventEmitter<ProjectEvent> for RunLocation {}
 impl EventEmitter<Project> for RunLocation {}
 impl EventEmitter<ManageProjects> for RunLocation {}
+impl EventEmitter<MissingCheckout> for RunLocation {}
 
 impl RunLocation {
     pub fn new(
-        client: Client,
-        draft: Draft,
-        direct: bool,
+        route: Route,
+        options: Options,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -61,8 +62,8 @@ impl RunLocation {
             .detach();
         focus(&search, window, cx);
         Self {
-            client,
-            options: Options::new(draft, direct),
+            route,
+            options,
             search,
             branch_search,
             panel: Panel::Options,
@@ -76,7 +77,9 @@ impl RunLocation {
     }
 
     pub(super) fn remembers_location(&self) -> bool {
-        self.options.draft.remember && self.options.draft.project.is_git()
+        self.options
+            .draft()
+            .is_some_and(|draft| draft.remember && draft.project.is_git())
     }
 
     fn select(&mut self, location: Location, window: &mut Window, cx: &mut Context<Self>) {
@@ -95,19 +98,25 @@ impl RunLocation {
         if !matches!(self.panel, Panel::Options) {
             return;
         }
-        let draft = &self.options.draft;
+        let draft = match &self.options.subject {
+            Subject::Pending(missing) => {
+                cx.emit(missing.clone());
+                return;
+            }
+            Subject::Project(draft) => draft,
+        };
         let Some((target, changes)) = draft.next_update() else {
             cx.emit(ProjectEvent::Selected(Some(draft.selection())));
             return;
         };
 
-        let client = self.client.clone();
+        let route = self.route.clone();
         let project = target.clone();
         self.error = None;
         let task = run_in(
             window,
             cx,
-            async move { changes.save(&client, &project).await },
+            async move { changes.save(route.verified().await?, &project).await },
             move |this, result, window, cx| {
                 this.panel = Panel::Options;
                 match result {
@@ -134,13 +143,16 @@ impl RunLocation {
     fn manage(&self, cx: &mut Context<Self>) {
         if matches!(self.panel, Panel::Options) {
             cx.emit(ManageProjects {
-                project_id: Some(self.options.draft.project.id.clone()),
+                project_id: self.options.draft().map(|draft| draft.project.id.clone()),
             });
         }
     }
 
     fn show_branches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.options.draft.new_worktree() || self.saving() {
+        let Some(draft) = self.options.draft() else {
+            return;
+        };
+        if !draft.new_worktree() || self.saving() {
             return;
         }
         if matches!(self.panel, Panel::Options) {
@@ -148,13 +160,14 @@ impl RunLocation {
                 .update(cx, |input, cx| input.set_value("", window, cx));
         }
         focus(&self.branch_search, window, cx);
-        let client = self.client.clone();
-        let ids = self.options.draft.branch_checkouts();
+        let route = self.route.clone();
+        let ids = draft.branch_checkouts();
+        let base = draft.base().clone();
         self.error = None;
         let task = run(
             cx,
-            async move { branches::Listing::load(&client, ids).await },
-            |this, result, cx| {
+            async move { branches::Listing::load(route.checked()?, ids).await },
+            move |this, result, cx| {
                 let Panel::Branches { choices, loading } = &mut this.panel else {
                     return;
                 };
@@ -163,7 +176,7 @@ impl RunLocation {
                 *choices = match result {
                     Ok(listing) => {
                         this.error = listing.error;
-                        Branches::new(listing.branches, this.options.draft.base(), &query)
+                        Branches::new(listing.branches, &base, &query)
                     }
                     Err(err) => {
                         this.error = Some(err.to_string());
@@ -196,8 +209,10 @@ impl RunLocation {
         let Panel::Branches { choices, .. } = &self.panel else {
             return;
         };
-        if let Some(branch) = choices.rows.get(index) {
-            self.options.draft.pick_base(branch.base.clone());
+        if let Some(branch) = choices.rows.get(index)
+            && let Subject::Project(draft) = &mut self.options.subject
+        {
+            draft.pick_base(branch.base.clone());
             self.back(window, cx);
         }
     }

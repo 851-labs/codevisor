@@ -1,6 +1,6 @@
 use super::*;
 use crate::widgets::*;
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{column, muted, row};
 use gpui_component::{
     ActiveTheme, Sizable,
     input::{Copy, Escape, Input, MoveDown, Search, SelectAll},
@@ -26,7 +26,7 @@ enum Action {
 }
 
 impl Action {
-    fn menu(directory: bool) -> Vec<(Self, &'static str)> {
+    fn menu(directory: bool, delete_title: &'static str) -> Vec<(Self, &'static str)> {
         let mut items = vec![(Self::Open, "Open")];
         if directory {
             items.extend([
@@ -44,18 +44,31 @@ impl Action {
             (Self::Relative, "Copy Relative Path"),
             (Self::Download, "Download…"),
             (Self::Rename, "Rename…"),
-            (Self::Delete, "Delete…"),
+            (Self::Delete, delete_title),
         ]);
         items
     }
 }
 
 impl Tree {
-    fn perform(&mut self, action: Action, entry: &Entry, win: &mut Window, cx: &mut Context<Self>) {
+    fn perform(
+        &mut self,
+        action: Action,
+        entry: &Arc<Entry>,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let path = entry.path.clone();
-        let Some(ix) = self.model.index(&path) else {
+        let Some(ix) = self.model.row_index(entry) else {
             return;
         };
+        if matches!(
+            action,
+            Action::CopyFiles | Action::Copy | Action::Relative | Action::Download | Action::Delete
+        ) {
+            self.model.select_context(ix);
+            cx.notify();
+        }
         match action {
             Action::Open => self.activate(ix, Open::Keep, cx),
             Action::Diff => cx.emit(InspectorEvent::OpenDiff(path)),
@@ -63,18 +76,9 @@ impl Tree {
                 &self.model.root,
                 &path,
             ))),
-            Action::CopyFiles => {
-                if !self.model.selection.contains(&path) {
-                    self.model.select(ix, false, false);
-                }
-                self.copy_selection(cx);
-            }
+            Action::CopyFiles => self.copy_selection(cx),
             Action::Copy | Action::Relative => {
-                let paths = if self.model.selection.contains(&path) {
-                    self.model.selected_paths()
-                } else {
-                    vec![path.as_str()]
-                };
+                let paths = self.model.selected_paths();
                 if matches!(action, Action::Relative) {
                     copy(
                         paths
@@ -89,8 +93,8 @@ impl Tree {
                 }
             }
             Action::Rename => self.begin(Edit::Rename(path), win, cx),
-            Action::Download => self.download(entry, cx),
-            Action::Delete => self.delete(self.model.targets(&path), win, cx),
+            Action::Download => self.download(cx),
+            Action::Delete => self.delete(win, cx),
             Action::NewFile => self.begin(Edit::File(path), win, cx),
             Action::NewFolder => self.begin(Edit::Folder(path), win, cx),
             Action::Upload => self.pick(path, cx),
@@ -98,108 +102,17 @@ impl Tree {
     }
 
     fn row(&self, index: usize, focused: bool, cx: &Context<Self>) -> AnyElement {
-        let item = &self.model.rows[index];
+        let Some(item) = self.model.rows.get(index) else {
+            return div().into_any_element();
+        };
         let entry = item.entry.clone();
-        let open = self.model.open.contains(&entry.path);
-        let active = self.model.selection.contains(&entry.path);
-        let renaming = matches!(&self.form, Some(Edit::Rename(path)) if path == &entry.path);
-        let multiple = active && self.model.selection.len() > 1;
-        let selected = |ix: usize| {
-            self.model
-                .rows
-                .get(ix)
-                .is_some_and(|r| self.model.selection.contains(&r.entry.path))
-        };
-        let joins_above = active && index > 0 && selected(index - 1);
-        let joins_below = active && selected(index + 1);
+        let multiple = self.model.selection.len() > 1 && self.model.selection.contains(&entry.path);
         let weak = cx.weak_entity();
-        let path = entry.path.clone();
-        let target = entry.directory().to_owned();
+        let clicked = entry.clone();
+        let dropped = entry.clone();
         let tooltip = entry.path.clone();
-        let title = if self.model.searching {
-            paths::relative(&self.model.root, &entry.path)
-        } else {
-            entry.name.clone()
-        };
-        let arrow = if open {
-            I::ChevronDown
-        } else {
-            I::ChevronRight
-        };
-        let glyph = if self.loading.contains_key(&path) {
-            I::LoaderCircle
-        } else {
-            file_icon(&entry, open)
-        };
-        let color = if active && focused {
-            cx.theme().primary_foreground
-        } else if entry.is_directory {
-            cx.theme().link
-        } else {
-            cx.theme().muted_foreground
-        };
-        row()
-            .id(("entry", index))
-            .w_full()
-            .h(px(23.))
-            .min_w_0()
-            .gap(px(5.))
-            .when(!joins_above, |s| s.rounded_t(px(6.)))
-            .when(!joins_below, |s| s.rounded_b(px(6.)))
-            .pl(px(4. + 14. * item.depth as f32))
-            .pr(px(6.))
-            .text_size(px(12.))
-            .cursor_pointer()
-            .when(active && focused, |s| {
-                s.bg(cx.theme().primary)
-                    .text_color(cx.theme().primary_foreground)
-            })
-            .when(active && !focused, |s| {
-                s.bg(cx.theme().foreground.opacity(0.12))
-            })
-            .when(joins_below, |s| {
-                s.child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .left(px(8.))
-                        .right(px(8.))
-                        .h(px(1.))
-                        .bg(color.opacity(0.18)),
-                )
-            })
-            .when(!active, |s| {
-                s.hover(|s| s.bg(cx.theme().foreground.opacity(0.05)))
-            })
-            .child(
-                div()
-                    .w(px(10.))
-                    .flex_shrink_0()
-                    .text_color(color)
-                    .when(entry.is_directory, |s| s.child(icon(arrow, 10.))),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(color)
-                    .child(icon(glyph, 15.)),
-            )
-            .when_else(
-                renaming,
-                |s| {
-                    s.child(
-                        div()
-                            .id("rename")
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(cx.theme().foreground)
-                            .on_click(|_, _, cx| cx.stop_propagation())
-                            .child(Input::new(&self.field).xsmall().text_size(px(12.))),
-                    )
-                },
-                |s| s.child(label(title)),
-            )
-            .when(entry.is_symbolic_link, |s| s.child(icon(I::Link, 10.)))
+        let delete_title = self.delete_title();
+        self.entry_row(index, focused, cx)
             .tooltip(move |win, cx| Tooltip::new(tooltip.clone()).build(win, cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if !event.standard_click() {
@@ -209,7 +122,7 @@ impl Tree {
                 this.focus.focus(window, cx);
                 let modifiers = event.modifiers();
                 let toggle = modifiers.secondary(cx);
-                let Some(ix) = this.model.index(&path) else {
+                let Some(ix) = this.model.row_index(&clicked) else {
                     return;
                 };
                 this.model.select(ix, modifiers.shift, toggle);
@@ -221,10 +134,12 @@ impl Tree {
             .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().accent))
             .on_drop(cx.listener(move |this, files: &ExternalPaths, _, cx| {
                 cx.stop_propagation();
-                this.upload(target.clone(), files.paths().to_vec(), cx);
+                if this.model.row_index(&dropped).is_some() {
+                    this.upload(dropped.directory().to_owned(), files.paths().to_vec(), cx);
+                }
             }))
             .context_menu(move |mut menu, _, _| {
-                for (action, title) in Action::menu(entry.is_directory) {
+                for (action, title) in Action::menu(entry.is_directory, delete_title) {
                     let weak = weak.clone();
                     let entry = entry.clone();
                     if matches!(action, Action::Insert | Action::Download | Action::Delete) {
@@ -368,7 +283,11 @@ impl Render for Tree {
             .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
                 this.upload(this.model.root.clone(), files.paths().to_vec(), cx)
             }))
-            .when(!self.model.root.is_empty(), |s| s.child(self.bar(cx)))
+            .when(self.compact, |s| s.pt(px(6.)))
+            .when(
+                !self.model.root.is_empty() && (!self.compact || self.show_search),
+                |s| s.child(self.bar(cx)),
+            )
             .when_some(
                 self.form
                     .as_ref()
@@ -418,21 +337,5 @@ impl Render for Tree {
                 )
             })
             .into_any_element()
-    }
-}
-
-pub(super) fn file_icon(entry: &Entry, open: bool) -> I {
-    if entry.is_directory {
-        return if open { I::FolderOpen } else { I::Folder };
-    }
-    match paths::extension(&entry.name).as_str() {
-        "md" | "txt" | "pdf" | "markdown" => I::FileText,
-        "jpg" | "jpeg" | "png" | "svg" | "gif" | "webp" => I::FileImage,
-        "json" | "yaml" | "toml" | "yml" => I::Braces,
-        "mp4" | "mov" | "m4v" => I::Video,
-        "rs" | "swift" | "cpp" | "c" | "py" | "js" | "ts" | "jsx" | "tsx" | "css" | "html" => {
-            I::FileCode
-        }
-        _ => I::File,
     }
 }

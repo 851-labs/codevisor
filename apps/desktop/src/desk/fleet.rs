@@ -1,0 +1,277 @@
+use super::{Desk, DeskEvent};
+use desktop_chat::OpenDocument;
+use desktop_core::{
+    Client, ConnectionId,
+    navigation::{Machine, Pane, Session},
+};
+use gpui::{App, Context, Entity, WeakEntity, Window};
+
+#[derive(Clone)]
+pub(crate) enum PeerAction {
+    Workspace(String),
+    History(usize, super::history::Selection),
+    Session(String),
+    BotPage {
+        source: ConnectionId,
+        session: String,
+    },
+    Reveal(Box<desktop_core::navigation::Pane>),
+    Sent(Box<Pane>),
+    Projects(Option<String>),
+    Inspector(desktop_inspector::InspectorEvent),
+    Document {
+        session: String,
+        target: OpenDocument,
+    },
+    #[cfg(feature = "screen")]
+    Desktop,
+}
+
+#[derive(Clone)]
+pub(crate) struct PeerTarget {
+    pub connection: ConnectionId,
+    pub action: PeerAction,
+}
+
+pub(super) struct Peer {
+    pub connection: ConnectionId,
+    pub machine: Machine,
+    pub desk: WeakEntity<Desk>,
+    _updates: gpui::Subscription,
+}
+
+pub(super) enum PeerUpdate {
+    Navigation,
+    Bots,
+    LocalSettings,
+    Subscriptions(Option<String>),
+}
+
+impl gpui::EventEmitter<PeerUpdate> for Desk {}
+
+impl Peer {
+    pub(super) fn subscribe(
+        connection: ConnectionId,
+        machine: &Machine,
+        desk: &WeakEntity<Desk>,
+        w: &mut Window,
+        cx: &mut Context<Desk>,
+    ) -> Option<Self> {
+        let active = desk.upgrade()?;
+        let updates = cx.subscribe_in(
+            &active,
+            w,
+            move |this, origin, update: &PeerUpdate, w, cx| {
+                if !this.recognizes_peer(connection, origin, cx) {
+                    return;
+                }
+                match update {
+                    PeerUpdate::Navigation => {
+                        let machine = origin.read(cx).machine.clone();
+                        if let Some(peer) = this
+                            .peers
+                            .iter_mut()
+                            .find(|peer| peer.connection == connection)
+                        {
+                            let changed = peer.machine.features != machine.features;
+                            peer.machine = machine;
+                            if changed {
+                                for view in this.views.values() {
+                                    if let super::Content::Chat(_, chat) = view
+                                        && chat.read(cx).connection_id() == connection
+                                    {
+                                        this.configure_chat(chat, w, cx);
+                                    }
+                                }
+                            }
+                        }
+                        if this.sync_agent_pages(cx) && this.visible {
+                            this.show(false, w, cx);
+                        }
+                        if !this.visible {
+                            return;
+                        }
+                        this.bot_sidebar
+                            .update(cx, |sidebar, cx| sidebar.refresh_navigation(connection, cx));
+                        this.sync_child_agents(w, cx);
+                        this.update_inspector(w, cx);
+                        if w.is_window_active()
+                            && !this.modal_open()
+                            && this.current().is_some_and(|pane| {
+                                pane.resource_server_id.as_deref()
+                                    == Some(&origin.read(cx).machine.id)
+                            })
+                        {
+                            this.read_current(cx);
+                        }
+                        cx.notify();
+                    }
+                    PeerUpdate::Bots => {
+                        this.close_unavailable_preview(w, cx);
+                        if this.sync_agent_pages(cx) && this.visible {
+                            this.show(false, w, cx);
+                        }
+                        if this.visible {
+                            this.configure_bots(cx);
+                            this.bot_sidebar
+                                .update(cx, |sidebar, cx| sidebar.refresh_machine(connection, cx));
+                        }
+                    }
+                    PeerUpdate::LocalSettings => {
+                        if this
+                            .routes
+                            .local
+                            .as_ref()
+                            .is_some_and(|local| local.connection_id() == connection)
+                            && let Some(view) = this.settings_pane()
+                            && view.read(cx).current_tab() == desktop_settings::SettingsTab::Voice
+                        {
+                            view.update(cx, |pane, cx| pane.refresh(cx));
+                        }
+                    }
+                    PeerUpdate::Subscriptions(id) => {
+                        this.refresh_session_subscriptions(connection, id.as_deref(), cx)
+                    }
+                }
+            },
+        );
+        Some(Self {
+            connection,
+            machine: machine.clone(),
+            desk: desk.clone(),
+            _updates: updates,
+        })
+    }
+}
+
+impl Desk {
+    pub(super) fn peer(&self, connection: ConnectionId) -> Option<Entity<Desk>> {
+        self.peers
+            .iter()
+            .find(|p| p.connection == connection)?
+            .desk
+            .upgrade()
+    }
+
+    pub(super) fn machine_for(&self, connection: ConnectionId) -> Option<&Machine> {
+        if self.client.connection_id() == connection {
+            return Some(&self.machine);
+        }
+        self.peers
+            .iter()
+            .find(|p| p.connection == connection)
+            .map(|p| &p.machine)
+    }
+
+    pub(super) fn session_client(&self, server: Option<&str>) -> Option<Client> {
+        let Some(server) = server.filter(|id| *id != self.machine.id) else {
+            return Some(self.client.clone());
+        };
+        let client = self.routes.lookup(server)?;
+        self.peer(client.connection_id()).map(|_| client)
+    }
+
+    pub(super) fn session_on(
+        &self,
+        connection: ConnectionId,
+        id: &str,
+        cx: &App,
+    ) -> Option<(Client, Session)> {
+        if connection == self.client.connection_id() {
+            return Some((self.client.clone(), self.nav.session(id)?.clone()));
+        }
+        let peer = self.peer(connection)?;
+        let owner = peer.read(cx);
+        if owner.offline.is_some() || owner.client.connection_id() != connection {
+            return None;
+        }
+        Some((owner.client.clone(), owner.nav.session(id)?.clone()))
+    }
+
+    pub(super) fn chat_owner(&self, pane: &Pane, cx: &App) -> Option<(Client, Session)> {
+        let id = pane.session_id()?;
+        let client = self.session_client(pane.resource_server_id.as_deref())?;
+        self.session_on(client.connection_id(), id, cx)
+    }
+
+    pub(super) fn send_to_peer(&self, target: PeerTarget, cx: &mut Context<Self>) {
+        if self.peer(target.connection).is_some() {
+            cx.emit(DeskEvent::Peer(target));
+        }
+    }
+
+    pub(crate) fn recognizes_peer(
+        &self,
+        connection: ConnectionId,
+        desk: &Entity<Desk>,
+        cx: &App,
+    ) -> bool {
+        self.peer(connection).as_ref() == Some(desk)
+            && desk.read(cx).client.connection_id() == connection
+    }
+
+    pub(crate) fn open_from_peer(
+        &mut self,
+        action: &PeerAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            PeerAction::Workspace(id)
+                if self.nav.workspace(id).is_some_and(|ws| !ws.is_archived) =>
+            {
+                self.pick_workspace(id, window, cx);
+            }
+            PeerAction::Workspace(_) => {
+                self.notice = Some("This workspace is no longer available.".into());
+                cx.notify();
+            }
+            PeerAction::BotPage { source, session } => {
+                if !self.route_bot_page(*source, session, window, cx) {
+                    self.notice = Some("The bot or its agent is no longer available.".into());
+                    cx.notify();
+                }
+            }
+            PeerAction::History(index, entry) => self.reopen_history(*index, entry, window, cx),
+            PeerAction::Session(id) => self.pick_session(id, window, cx),
+            PeerAction::Sent(pane) => self.reveal_sent(pane, window, cx),
+            PeerAction::Projects(project) => self.manage_projects(project.as_deref(), window, cx),
+            PeerAction::Inspector(event) => self.inspect_event(event, window, cx),
+            PeerAction::Reveal(pane) => {
+                if pane.session_id().is_some()
+                    && self
+                        .session_client(pane.resource_server_id.as_deref())
+                        .is_some()
+                {
+                    self.reveal_pane(pane, None, window, cx);
+                }
+            }
+            PeerAction::Document { session, target } => {
+                if let Some(pane) = self
+                    .nav
+                    .panes
+                    .iter()
+                    .find(|pane| {
+                        pane.session_id() == Some(session)
+                            && pane
+                                .resource_server_id
+                                .as_ref()
+                                .is_none_or(|id| *id == self.machine.id)
+                            && self
+                                .nav
+                                .workspace(&pane.workspace_id)
+                                .is_some_and(|ws| !ws.is_archived)
+                    })
+                    .cloned()
+                {
+                    self.reveal_pane(&pane, None, window, cx);
+                    self.open_chat_document(session, target, window, cx);
+                } else {
+                    self.preview_owned_document(session, target, window, cx);
+                }
+            }
+            #[cfg(feature = "screen")]
+            PeerAction::Desktop => self.open_desktop(window, cx),
+        }
+    }
+}

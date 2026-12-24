@@ -9,6 +9,20 @@ use crate::{
 use gpui_component::input::Rope;
 use serde_json::{Value, json};
 
+#[test]
+fn adding_an_existing_transcript_image_keeps_its_uploaded_identity_in_the_draft() {
+    let json = json!({
+        "fileId":"server-image-id",
+        "mimeType":"image/png",
+        "kind":"image",
+        "sizeBytes":485,
+        "name":"Notes #2.png"
+    });
+    let original: desktop_transcript::Attachment = serde_json::from_value(json.clone()).unwrap();
+    let file = crate::session::Attachment::from(original);
+    assert_eq!(serde_json::to_value(file).unwrap(), json);
+}
+
 fn detail(body: Value) -> Detail {
     serde_json::from_value(body).unwrap()
 }
@@ -65,6 +79,63 @@ fn fresh_chat_resolves_grouped_choices_and_escapes_inspection_queries() {
 }
 
 #[test]
+fn a_saved_model_missing_from_the_machine_requires_reselection_unless_the_session_reports_it() {
+    let cap: Capability = serde_json::from_value(json!({"configOptions":[
+        {"id":"model","name":"Model","currentValue":"new",
+         "options":[{"name":"Available","value":"new"}]}
+    ]}))
+    .unwrap();
+    let mut session = json!({"eventCursor":1,"promptQueue":[],"session":{
+        "harnessId":"agent", "agentSessionId":"active", "configSelections":{"model":"old"}
+    }});
+    let chat = detail(session.clone());
+    let config = Configuration::resolve(&chat, Some(&cap));
+    assert!(config.requires_selection(&chat));
+    session["stateUpdates"] = json!([{"sessionUpdate":"config_option_update","configOptions":[
+        {"id":"model","name":"Model","currentValue":"old",
+         "options":[{"name":"Original","value":"old"}]}
+    ]}]);
+    let chat = detail(session);
+    let config = Configuration::resolve(&chat, Some(&cap));
+    assert!(!config.requires_selection(&chat));
+    assert_eq!(config.selected_model_name(&chat), Some("Original"));
+    assert!(config.model().unwrap().offers("new"));
+    assert!(!config.model().unwrap().offers("old"));
+}
+
+#[test]
+fn a_fresh_chat_does_not_treat_reported_defaults_or_retired_parameters_as_picks() {
+    let chat = detail(
+        json!({"eventCursor":1,"session":{"harnessId":"agent","configSelections":{"effort":"retired"}},
+        "promptQueue":[],"stateUpdates":[{"sessionUpdate":"config_option_update","configOptions":[
+            {"id":"model","name":"Model","currentValue":"auto","options":[{"name":"Automatic","value":"auto"}]},
+            {"id":"effort","name":"Reasoning","currentValue":"medium","options":[{"name":"Medium","value":"medium"}]}
+        ]}]}),
+    );
+    let config = Configuration::resolve(&chat, None);
+    assert!(config.requires_selection(&chat));
+    assert_eq!(config.summary(), "Medium");
+}
+
+#[test]
+fn a_catalog_default_is_not_an_explicit_model_pick() {
+    let cap: Capability = serde_json::from_value(json!({"configOptions":[
+        {"id":"provider.model","name":"Model","category":"model","currentValue":"auto",
+            "options":[{"name":"Automatic","value":"auto"}]}
+    ]}))
+    .unwrap();
+    let mut chat = detail(json!({"eventCursor":1,"session":{"harnessId":"a"},"promptQueue":[]}));
+    let draft = Configuration::resolve(&chat, Some(&cap));
+    assert!(draft.requires_selection(&chat));
+    assert!(draft.model().unwrap().current_value.is_empty());
+
+    chat.session.agent_session_id = "started".into();
+    let existing = Configuration::resolve(&chat, Some(&cap));
+    assert!(!existing.requires_selection(&chat));
+    assert!(existing.model().unwrap().current_value.is_empty());
+}
+
+#[test]
 fn queue_order_does_not_submit_system_or_already_steered_items() {
     let chat = detail(json!({"eventCursor":1,"session":{},"promptQueue":[
         {"id":"system","origin":"system","text":"startup"},
@@ -84,7 +155,11 @@ fn prompt_recall_skips_unloaded_text_and_stops_after_editing() {
         json!({"eventCursor":29,"session":{},"promptQueue":[],"items":[
             {"role":"user","text":"  first  "},{"role":"assistant","text":"reply"},
             {"role":"user","text":"first"},{"role":"user","text":"partial","textResource":{"fields":[{"sizeBytes":200}]}},
-            {"role":"user","text":"last"},{"role":"assistant","text":"","isGenerating":true}
+            {"role":"user","text":"last"},
+            {"role":"user","text":"event","origin":"event"},
+            {"role":"user","text":"forked","origin":"fork"},
+            {"role":"user","text":"app action","attribution":{"kind":"app","viewId":"view","plugin":"Tools"}},
+            {"role":"assistant","text":"","isGenerating":true}
         ]}),
     );
     assert!(chat.running());
@@ -115,6 +190,7 @@ fn prompt_delivery_respects_running_turn_and_explicit_queue() {
         );
         let body = serde_json::to_value(&prompt).unwrap();
         assert_eq!(body["delivery"], expected);
+        assert!(body.get("attribution").is_none());
         assert!(body.get("attachments").is_none());
         assert_ne!(body["clientActionId"], body["messageId"]);
         assert!(body["messageId"].is_string());
@@ -280,6 +356,37 @@ fn slash_and_dollar_rank_skills_without_overriding_native_invocations() {
 }
 
 #[test]
+fn a_side_chat_keeps_matching_skills_but_never_offers_the_fork_command() {
+    let native = serde_json::from_value(json!({
+        "commands":["fork"], "invocationPrefix":"$",
+        "skills":[{"name":"fork","invocation":"$fork"}]
+    }))
+    .unwrap();
+    let commands = Commands::merge(Some(&native), &[]);
+    let token = Token::parse(&Rope::from("/fork"), 5..5, &[]).unwrap();
+    let matches = |is_side_chat| {
+        commands
+            .matches(
+                &token,
+                &Configuration {
+                    is_side_chat,
+                    ..Default::default()
+                },
+                None,
+                Availability {
+                    has_agent: true,
+                    ..Default::default()
+                },
+            )
+            .into_iter()
+            .map(|i| i.command)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(matches(false), [Command::Fork, Command::Insert]);
+    assert_eq!(matches(true), [Command::Insert]);
+}
+
+#[test]
 fn config_plan_fallback_and_persistent_restore_do_not_use_display_names_as_ids() {
     let config=Configuration{options:serde_json::from_value(json!([
         {"id":"model","name":"Model","currentValue":"a","options":[{"value":"a","name":"A"}]},
@@ -336,8 +443,8 @@ fn goal_usage_omits_zero_values_and_floors_partial_minutes() {
 #[test]
 fn recall_keeps_position_across_page_boundaries_and_refreshes() {
     let chat = detail(
-        json!({"eventCursor":7,"session":{},"promptQueue":[],"nextBefore":"4",
-        "items":[{"role":"user","text":"second"}]}),
+        json!({"eventCursor":7,"session":{"id":"chat"},"promptQueue":[],"nextBefore":"4",
+        "items":[{"role":"user","text":"second"},{"sessionId":"other","role":"user","text":"elsewhere"}]}),
     );
     let mut history = History::default();
     assert!(history.update(&chat));
@@ -346,7 +453,9 @@ fn recall_keeps_position_across_page_boundaries_and_refreshes() {
     assert_eq!(history.before("second"), Some("4"));
     history.prepend(
         serde_json::from_value(json!({"items":[
-            {"role":"user","text":"first"}, {"role":"user","text":"second"}
+            {"role":"user","text":"first"}, {"role":"user","text":"event","origin":"event"},
+            {"role":"user","text":"marker","origin":"fork"}, {"sessionId":"other","role":"user","text":"elsewhere"},
+            {"role":"user","text":"second"}
         ]}))
         .unwrap(),
     );
@@ -410,6 +519,20 @@ fn optional_queue_metadata_does_not_hide_editable_messages() {
     ]}));
     assert_eq!(chat.queue().next().unwrap().sender(), Some("Tools"));
     assert_eq!(chat.reorder("a", "b").unwrap(), ["b", "a"]);
+}
+
+#[test]
+fn app_echoes_cannot_acknowledge_a_typed_prompt_with_the_same_text_or_id() {
+    let via = json!({"kind":"app","viewId":"view","plugin":"Tools"});
+    let chat = detail(json!({"eventCursor":2,"session":{},"promptQueue":[
+        {"id":"queued","text":"Run it","attribution":via}
+    ],"items":[
+        {"messageId":"stored","role":"user","text":"Run it","attribution":via},
+        {"messageId":"typed","role":"user","text":"Run it"}
+    ]}));
+    assert!(!chat.received("queued"));
+    assert!(!chat.received("stored"));
+    assert!(chat.received("typed"));
 }
 
 #[test]

@@ -46,12 +46,34 @@ impl CloneSheet {
             )
     }
 
+    fn read_only(title: &'static str, value: &str) -> Div {
+        let value = value.to_owned();
+        row()
+            .gap(px(6.))
+            .child(div().w(px(110.)).child(title))
+            .child(
+                div()
+                    .id(title)
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .child(value.clone())
+                    .tooltip(move |window, cx| Tooltip::new(value.clone()).build(window, cx)),
+            )
+    }
+
     fn fields(&self, cx: &Context<Self>) -> Div {
         card(cx)
             .p(px(12.))
             .gap(px(10.))
-            .child(self.input("Repository URL", &self.url))
-            .child(self.input("Project Name", &self.name))
+            .map(|view| match &self.target.plan {
+                Some(plan) => view
+                    .child(Self::read_only("Repository URL", &plan.url))
+                    .child(Self::read_only("Project Name", &plan.name)),
+                None => view
+                    .child(self.input("Repository URL", &self.url))
+                    .child(self.input("Project Name", &self.name)),
+            })
             .when_some(self.base_folder.as_ref(), |view, path| {
                 let path = path.clone();
                 view.child(
@@ -73,10 +95,19 @@ impl CloneSheet {
     }
 
     fn form(&self, cx: &Context<Self>) -> Div {
-        let can_start = self.can_start(cx);
         let checking = matches!(self.phase, Phase::Checking { .. });
+        let retry = self.error.is_some()
+            || matches!(&self.phase, Phase::Checked(check) if !check.access.ok);
+        let setup = self.target.plan.is_some();
         sheet()
-            .child(self.title("Clone Repository", cx))
+            .child(self.title(if setup { "Set Up Project" } else { "Clone Repository" }, cx))
+            .when_some(self.target.plan.as_ref(), |view, plan| {
+                let source = plan.source.name.as_deref().unwrap_or("the source machine");
+                view.child(caption(format!(
+                    "Clone {} on {} from its Git remote? Local changes and environment files stay on {source}.",
+                    plan.name, self.machine
+                ), cx))
+            })
             .child(self.fields(cx))
             .map(|view| match &self.phase {
                 Phase::Checked(check) => view.child(self.access(check, cx)),
@@ -105,15 +136,15 @@ impl CloneSheet {
                     .child(self.cancel_button(cx))
                     .child(div().flex_1())
                     .child(
-                        button("check-access", "Check Git Access")
-                            .disabled(!can_start)
+                        button("check-access", if setup && retry { "Try Again" } else { "Check Git Access" })
+                            .disabled(!self.can_check(cx))
                             .loading(checking)
                             .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
                     )
                     .child(
                         button("clone", "Clone")
                             .primary()
-                            .disabled(!can_start)
+                            .disabled(!self.can_start(cx))
                             .on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.clone_repository(window, cx)

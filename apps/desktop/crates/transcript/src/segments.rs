@@ -1,19 +1,22 @@
 use crate::{
     api::Attachment,
-    media::{ATTACHMENTS, attachment_id},
+    media::{ATTACHMENTS, File, Link, attachment_id, attachment_name, fragment_line, link},
+    pictures::Source,
 };
 use markdown::{ParseOptions, mdast::Node, to_mdast};
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
+    sync::Arc,
 };
 
+const EMBEDDED: &str = "codevisor-embedded:";
 const CHUNK_BYTES: usize = 8192;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Segment {
     Markdown(Range<usize>),
-    File(usize),
+    File(usize, Option<Arc<str>>),
     Pending(String),
 }
 
@@ -21,26 +24,64 @@ pub(crate) enum Segment {
 pub(crate) struct Projection {
     pub parts: Vec<Segment>,
     pub gallery: Vec<usize>,
-    links: Vec<(Range<usize>, String)>,
+    pub files: Vec<File>,
+    links: Vec<(Range<usize>, ImageLink)>,
+}
+
+#[derive(Clone)]
+enum ImageLink {
+    Preview(usize),
+    Explicit,
 }
 
 impl Projection {
+    pub fn embedded(&self, target: &str) -> Option<&File> {
+        let index = target.strip_prefix(EMBEDDED)?.parse::<usize>().ok()?;
+        self.files
+            .get(index)
+            .filter(|file| matches!(file.source, Source::Inline(_)))
+    }
+
     pub fn display(&self, range: &Range<usize>, text: &str) -> String {
         let mut result = String::with_capacity(text.len());
         let mut start = 0;
-        for (image, id) in &self.links {
+        for (image, link) in &self.links {
             if image.start < range.start || image.end > range.end {
                 continue;
             }
             let from = image.start - range.start;
             let to = image.end - range.start;
             result.push_str(&text[start..from]);
-            result.push('[');
-            result.push_str(&text[from..to]);
-            result.push_str("](");
-            result.push_str(ATTACHMENTS);
-            result.push_str(&desktop_core::segment(id));
-            result.push(')');
+            let source = &text[from..to];
+            match link {
+                ImageLink::Preview(index) => {
+                    result.push('[');
+                    result.push_str(source);
+                    result.push_str("](");
+                    match &self.files[*index].source {
+                        Source::File(id) => {
+                            result.push_str(ATTACHMENTS);
+                            result.push_str(&desktop_core::segment(id));
+                            if let Some(line) = self.files[*index].line {
+                                result.push_str(&format!("#L{line}"));
+                            }
+                        }
+                        _ => {
+                            result.push_str(EMBEDDED);
+                            result.push_str(&index.to_string());
+                        }
+                    }
+                    result.push(')');
+                }
+                ImageLink::Explicit => {
+                    if let Some(target) = source.strip_prefix("![]") {
+                        result.push_str("[Image]");
+                        result.push_str(target);
+                    } else {
+                        result.push_str(source.strip_prefix('!').unwrap_or(source));
+                    }
+                }
+            }
             start = to;
         }
         result.push_str(&text[start..]);
@@ -54,12 +95,12 @@ pub(crate) fn project(text: &str, files: &[Attachment], streaming: bool) -> Proj
         ..Layout::default()
     };
     for (index, file) in files.iter().enumerate() {
-        layout.files.entry(&file.file_id).or_insert(index);
+        layout.projection.files.push(File::attachment(file));
+        layout.saved.entry(&file.file_id).or_insert(index);
     }
 
     let chunk = !streaming && text.len() > CHUNK_BYTES;
-    let links =
-        (!files.is_empty() && text.contains(ATTACHMENTS)) || (streaming && text.contains("!["));
+    let links = (!files.is_empty() && text.contains(ATTACHMENTS)) || text.contains("![");
     if (links || chunk)
         && let Ok(root) = to_mdast(text, &ParseOptions::gfm())
     {
@@ -81,8 +122,8 @@ pub(crate) fn project(text: &str, files: &[Attachment], streaming: bool) -> Proj
     }
     layout.markdown(text, text.len());
     for (index, file) in files.iter().enumerate() {
-        if layout.files[&file.file_id.as_str()] == index && !layout.referenced.contains(&index) {
-            layout.card(index);
+        if layout.saved[&file.file_id.as_str()] == index && !layout.referenced.contains(&index) {
+            layout.card(index, None);
         }
     }
     layout.projection
@@ -91,9 +132,10 @@ pub(crate) fn project(text: &str, files: &[Attachment], streaming: bool) -> Proj
 #[derive(Default)]
 struct Layout<'a> {
     streaming: bool,
-    definitions: HashMap<String, String>,
+    definitions: HashMap<String, Arc<str>>,
+    images: HashMap<String, usize>,
     has_footnotes: bool,
-    files: HashMap<&'a str, usize>,
+    saved: HashMap<&'a str, usize>,
     referenced: HashSet<usize>,
     projection: Projection,
     start: usize,
@@ -105,7 +147,7 @@ impl Layout<'_> {
             Node::Definition(definition) => {
                 self.definitions
                     .entry(definition.identifier.clone())
-                    .or_insert_with(|| definition.url.clone());
+                    .or_insert_with(|| definition.url.as_str().into());
             }
             Node::FootnoteDefinition(_) => self.has_footnotes = true,
             _ => {}
@@ -146,18 +188,20 @@ impl Layout<'_> {
                 return;
             }
         };
-        let Some(index) = attachment_id(target).and_then(|id| self.files.get(id.as_str()).copied())
-        else {
-            if can_split
-                && self.streaming
-                && matches!(node, Node::Image(_))
-                && let Some(crate::media::Link::File(path)) = crate::media::link(target)
-                && let Some(position) = node.position()
-            {
-                let name = path.rsplit(['/', '\\']).next().unwrap_or("Image");
-                self.markdown(text, position.start.offset);
-                self.projection.parts.push(Segment::Pending(name.into()));
-                self.start = position.end.offset;
+        let Some(index) = self.resolve(target, matches!(node, Node::Image(_))) else {
+            if !linked && matches!(node, Node::Image(_)) {
+                if can_split
+                    && self.streaming
+                    && let Some(Link::File { path, .. }) = link(target)
+                    && let Some(position) = node.position()
+                {
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or("Image");
+                    self.markdown(text, position.start.offset);
+                    self.projection.parts.push(Segment::Pending(name.into()));
+                    self.start = position.end.offset;
+                } else {
+                    self.explicit_link(node, target);
+                }
                 return;
             }
             for child in node.children().into_iter().flatten() {
@@ -165,50 +209,99 @@ impl Layout<'_> {
             }
             return;
         };
-        self.referenced.insert(index);
-        if !can_split {
-            if !linked
-                && let Node::Image(_) = node
-                && let Some(id) = attachment_id(target)
-            {
-                self.image_link(node, index, id);
+        if !can_split || matches!(node, Node::Link(_)) && attachment_name(target).is_some() {
+            self.projection.gallery.push(index);
+            if !linked && matches!(node, Node::Image(_)) {
+                self.image_link(node, ImageLink::Preview(index));
             }
-            return;
-        }
-        if matches!(node, Node::Link(_)) && crate::media::attachment_name(target).is_some() {
             return;
         }
         let Some(position) = node.position() else {
             return;
         };
         self.markdown(text, position.start.offset);
-        self.card(index);
+        let label = match node {
+            Node::Image(image) => image.alt.clone(),
+            _ => node.to_string(),
+        };
+        self.card(index, (!label.is_empty()).then(|| label.into()));
         self.start = position.end.offset;
     }
 
-    fn reference(&mut self, id: &str, node: &Node, link: bool) {
-        if let Some(target) = self.definitions.get(id)
-            && let Some(file) = attachment_id(target)
-            && let Some(index) = self.files.get(file.as_str())
+    fn resolve(&mut self, target: &str, image: bool) -> Option<usize> {
+        if let Some(id) = attachment_id(target)
+            && let Some(index) = self.saved.get(id.as_str())
         {
             self.referenced.insert(*index);
-            if link {
-                self.image_link(node, *index, file);
+            let Some(line) = fragment_line(target) else {
+                return Some(*index);
+            };
+            let mut file = self.projection.files[*index].clone();
+            file.line = Some(line);
+            return Some(self.insert(file));
+        }
+        if !image {
+            return None;
+        }
+        let source = Source::markdown(target)?;
+        let mut file = match source {
+            Source::Inline(uri) => File::inline(uri),
+            Source::File(_) => File::named(
+                source,
+                attachment_name(target).unwrap_or_else(|| "Image.png".into()),
+            ),
+            Source::Path { .. } | Source::Device(_) => return None,
+        };
+        file.visual()?;
+        file.line = fragment_line(target);
+        Some(self.insert(file))
+    }
+
+    fn insert(&mut self, file: File) -> usize {
+        let index = self.projection.files.len();
+        self.projection.files.push(file);
+        index
+    }
+
+    fn reference(&mut self, id: &str, node: &Node, wrap: bool) {
+        let Some(target) = self.definitions.get(id).cloned() else {
+            return;
+        };
+        let index = if matches!(node, Node::ImageReference(_)) {
+            self.images.get(id).copied().or_else(|| {
+                let index = self.resolve(&target, true)?;
+                self.images.insert(id.to_owned(), index);
+                Some(index)
+            })
+        } else {
+            self.resolve(&target, false)
+        };
+        if let Some(index) = index {
+            self.projection.gallery.push(index);
+            if wrap {
+                self.image_link(node, ImageLink::Preview(index));
             }
+        } else if wrap {
+            self.explicit_link(node, &target);
         }
     }
 
-    fn card(&mut self, index: usize) {
+    fn card(&mut self, index: usize, label: Option<Arc<str>>) {
         self.projection.gallery.push(index);
-        self.projection.parts.push(Segment::File(index));
+        self.projection.parts.push(Segment::File(index, label));
     }
 
-    fn image_link(&mut self, node: &Node, index: usize, id: String) {
+    fn explicit_link(&mut self, node: &Node, target: &str) {
+        if link(target).is_some() {
+            self.image_link(node, ImageLink::Explicit);
+        }
+    }
+
+    fn image_link(&mut self, node: &Node, link: ImageLink) {
         if let Some(pos) = node.position() {
-            self.projection.gallery.push(index);
             self.projection
                 .links
-                .push((pos.start.offset..pos.end.offset, id));
+                .push((pos.start.offset..pos.end.offset, link));
         }
     }
 
@@ -245,7 +338,7 @@ mod tests {
         let code = format!("\x60{link}\x60\n\n> ~~~\n> {link}\n> ~~~\n\n    {link}");
         assert_eq!(
             project(&code, &[image()], false).parts,
-            [Segment::Markdown(0..code.len()), Segment::File(0)]
+            [Segment::Markdown(0..code.len()), Segment::File(0, None)]
         );
         let table = format!("| Screenshot |\n| -- |\n| {link} |");
         assert_eq!(
@@ -262,15 +355,15 @@ mod tests {
         assert_eq!(
             project(&text, &[image()], true).parts,
             [
-                Segment::File(0),
+                Segment::File(0, Some("shot".into())),
                 Segment::Markdown(start..start + 4),
-                Segment::File(0)
+                Segment::File(0, Some("shot".into()))
             ]
         );
         let partial = link.trim_end_matches(')');
         assert_eq!(
             project(partial, &[image()], true).parts,
-            [Segment::Markdown(0..partial.len()), Segment::File(0)]
+            [Segment::Markdown(0..partial.len()), Segment::File(0, None)]
         );
     }
 
@@ -287,8 +380,33 @@ mod tests {
         let escaped = r"Show \[Literal](https://attachments.codevisor.invalid/id) and \![Image](https://attachments.codevisor.invalid/id).";
         assert_eq!(
             project(escaped, &[image()], false).parts,
-            [Segment::Markdown(0..escaped.len()), Segment::File(0)]
+            [Segment::Markdown(0..escaped.len()), Segment::File(0, None)]
         );
+    }
+
+    #[test]
+    fn captions_belong_to_each_occurrence_and_named_links_stay_in_the_paragraph() {
+        let text = "[**Watch** the clip](https://attachments.codevisor.invalid/id)
+
+![](https://attachments.codevisor.invalid/id)";
+        let file = Attachment {
+            name: "clip.mp4".into(),
+            mime_type: "video/mp4".into(),
+            kind: "file".into(),
+            ..image()
+        };
+        let files = [file];
+        assert_eq!(
+            project(text, &files, false).parts,
+            [
+                Segment::File(0, Some("Watch the clip".into())),
+                Segment::File(0, None),
+            ]
+        );
+        let link = "See [recording](https://attachments.codevisor.invalid/id?name=clip.mp4) here.";
+        let projection = project(link, &files, false);
+        assert_eq!(projection.parts, [Segment::Markdown(0..link.len())]);
+        assert_eq!(projection.gallery, [0]);
     }
 
     #[test]
@@ -306,6 +424,57 @@ mod tests {
         assert_eq!(
             project(table, &[], true).parts,
             [Segment::Markdown(0..table.len())]
+        );
+    }
+
+    #[test]
+    fn repeated_reference_images_share_one_embedded_source() {
+        let text = "![first][icon] ![second][icon]\n\n[icon]: data:image/svg+xml;base64,PHN2Zy8+";
+        let layout = project(text, &[image()], false);
+        assert_eq!(layout.files.len(), 2);
+        assert_eq!(layout.gallery, [1, 1, 0]);
+        assert!(layout.embedded("codevisor-embedded:0").is_none());
+        assert_eq!(
+            layout.embedded("codevisor-embedded:1").unwrap().name,
+            "Image.svg"
+        );
+        assert_eq!(
+            layout
+                .display(&(0..text.len()), text)
+                .matches("codevisor-embedded:1")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn named_image_links_keep_anchors_even_without_manifest_metadata() {
+        let text = "![View](https://attachments.codevisor.invalid/scan?name=source.svg#L31)";
+        let layout = project(text, &[], false);
+        assert_eq!(layout.files[layout.gallery[0]].line, Some(31));
+    }
+
+    #[test]
+    fn embedded_images_and_named_attachments_without_manifest_data_join_the_gallery() {
+        let text = "![Drawing](data:image/svg+xml;base64,PHN2Zy8+)\n\n![Plot](https://attachments.codevisor.invalid/x?name=chart.png)";
+        let layout = project(text, &[], false);
+        assert_eq!(layout.gallery, [0, 1]);
+        assert_eq!(
+            layout.parts,
+            [
+                Segment::File(0, Some("Drawing".into())),
+                Segment::File(1, Some("Plot".into())),
+            ]
+        );
+    }
+
+    #[test]
+    fn external_images_become_explicit_links_without_changing_code_or_tables() {
+        let text = "![Plot](https://example.org/plot.png)\n\n`![Plot](https://example.org/plot.png)`\n\n| A |\n|---|\n| ![Cat][cat] |\n\n[cat]: http://example.org/cat.jpg";
+        let layout = project(text, &[], false);
+        assert_eq!(
+            layout.display(&(0..text.len()), text),
+            "[Plot](https://example.org/plot.png)\n\n`![Plot](https://example.org/plot.png)`\n\n| A |\n|---|\n| [Cat][cat] |\n\n[cat]: http://example.org/cat.jpg"
         );
     }
 

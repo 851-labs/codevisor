@@ -3,6 +3,114 @@ use desktop_projects::{PickerTarget, ProjectDirectory, ProjectEvent, Selection};
 use serde_json::json;
 use tokio::fs;
 
+#[tokio::test]
+async fn model_changes_keep_only_the_same_harness_mode_and_supported_target_parameters()
+-> anyhow::Result<()> {
+    use desktop_chat::model_picker::{Model, apply_selections, parameter_summary};
+    use std::collections::BTreeMap;
+
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let (mut draft, _) = restore(&store, "build", None);
+    let model = |harness: &str, value: &str| Model {
+        harness: harness.into(),
+        field: Some("agent-model".into()),
+        value: value.into(),
+        name: format!("Model {value}"),
+    };
+    let original = model("studio", "a");
+    draft.preferred = Some(original.key());
+    draft.parameters = BTreeMap::from([
+        ("effort".into(), "low".into()),
+        ("speed".into(), "fast".into()),
+        ("mode".into(), "plan".into()),
+    ]);
+    let catalog = serde_json::from_value(json!({"harnesses":[{
+        "harness":{"id":"studio","enabled":true},
+        "configOptions":[
+            {"id":"agent-model","category":"model","name":"Model","currentValue":"a","options":[{"value":"a","name":"Model a"}]},
+            {"id":"mode","name":"Mode","currentValue":"plan","options":[{"value":"plan","name":"Plan"}]}
+        ]
+    }]}))?;
+    let selection = ModelSelection::Ready {
+        model: original.clone(),
+        config: desktop_chat::composer::ComposerConfig::resolve(
+            &catalog,
+            &original,
+            &mut BTreeMap::new(),
+        )
+        .unwrap(),
+        scoped: None,
+    };
+    let remembered = BTreeMap::from([
+        ("effort".into(), "high".into()),
+        ("length".into(), "long".into()),
+    ]);
+    let restored = selection.requested_settings(&draft, &original, remembered.clone());
+    assert_eq!(restored["effort"], "low");
+    assert_eq!(restored["speed"], "fast");
+    let next = model("studio", "b");
+    let mut requested = selection.requested_settings(&draft, &next, remembered.clone());
+    let mut options: Vec<desktop_chat::Setting> = serde_json::from_value(json!([
+        {"id":"effort","name":"Reasoning","category":"thought_level","currentValue":"low",
+         "options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]},
+        {"id":"mode","name":"Mode","currentValue":"build","options":[{"value":"plan","name":"Plan"}]},
+        {"id":"length","name":"Length","currentValue":"short","options":[{"value":"short","name":"Short"}]}
+    ]))?;
+    apply_selections(&mut options, &mut requested);
+    assert_eq!(parameter_summary(&options).as_deref(), Some("High · Short"));
+    assert_eq!(
+        next.selections(&requested),
+        BTreeMap::from([
+            ("agent-model".into(), "b".into()),
+            ("effort".into(), "high".into()),
+            ("mode".into(), "plan".into())
+        ])
+    );
+    let other = model("different", "a");
+    assert_eq!(
+        selection.requested_settings(&draft, &other, remembered.clone()),
+        remembered
+    );
+    let retry = ModelSelection::Retry {
+        key: next.key(),
+        parameters: requested.clone(),
+    };
+    assert!(retry.model().is_none());
+    assert_eq!(retry.preferred(&draft), Some(&next.key()));
+    assert_eq!(
+        retry.requested_settings(&draft, &next, BTreeMap::new()),
+        requested
+    );
+    assert_eq!(draft.preferred, Some(original.key()));
+    drop((store, draft));
+    writer.await?;
+    Ok(())
+}
+
+#[test]
+fn model_choice_preserves_harness_specific_keys_and_filters_disabled_harnesses() {
+    let catalog: Catalog = serde_json::from_value(json!({"harnesses":[
+        {"harness":{"id":"agent","name":"Work","enabled":true},"configOptions":[
+            {"id":"provider-model","name":"Model","category":"model","currentValue":"ids/selected",
+             "options":[{"group":"local","name":"Local","options":[
+                {"value":"ids/selected","name":"Model Name"}]}]}]},
+        {"harness":{"id":"disabled","name":"Unavailable","enabled":false}}
+    ]}))
+    .unwrap();
+    assert!(catalog.find(&("disabled".into(), String::new())).is_none());
+    assert!(catalog.find(&("agent".into(), "removed".into())).is_none());
+    let key = ("agent".into(), "ids/selected".into());
+    let model = catalog.find(&key).unwrap();
+    assert_eq!(model.key(), key);
+    assert_eq!(model.name, "Model Name");
+    let parameters = std::collections::BTreeMap::from([("effort".into(), "high".into())]);
+    let sent = model.selections(&parameters);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent["effort"], "high");
+    assert_eq!(sent["provider-model"], "ids/selected");
+}
+
 fn selection(id: &str, new_worktree: bool) -> Selection {
     Selection {
         id: id.into(),
@@ -64,10 +172,11 @@ fn project_and_run_location_open_separate_menus_with_the_current_choice() {
     assert_eq!(plain.selection(), Some(&selection("repo", false)));
     assert_eq!(plain.cwd(), Some(r"D:\Source\App"));
 
-    let deleted = Target::resolved(project, None);
+    let deleted = Target::resolved(project.clone(), None);
+    assert!(deleted.pending());
     assert_eq!(
         deleted.picker(Control::Project),
-        Some(PickerTarget::Projects(None))
+        Some(PickerTarget::Projects(Some(project)))
     );
     assert_eq!(deleted.picker(Control::Location), None);
     assert_eq!(deleted.cwd(), None);
@@ -160,7 +269,7 @@ async fn only_a_fresh_home_draft_uses_the_machines_remembered_choice() -> anyhow
 }
 
 #[tokio::test]
-async fn removing_git_then_the_project_keeps_the_prompt_and_updates_the_saved_location()
+async fn removing_the_checkout_keeps_the_draft_blocked_until_a_destination_is_chosen()
 -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let (store, writer) = Drafts::load(temp.path())?;
@@ -180,7 +289,11 @@ async fn removing_git_then_the_project_keeps_the_prompt_and_updates_the_saved_lo
     home.retarget(Target::resolved(project, None), &text);
     let (unassigned, text) = restore(&store, "build", None);
     assert_eq!(text, "in progress");
-    assert_eq!(unassigned.target.selection(), None);
+    assert!(unassigned.target.pending());
+    assert_eq!(
+        unassigned.target.selection(),
+        Some(&selection("repo", true))
+    );
     drop((unassigned, restored, home, store));
     writer.await?;
     Ok(())
@@ -237,6 +350,89 @@ async fn retargeting_preserves_the_machine_draft_and_staged_files_across_restart
     assert_eq!(local.target.selection().unwrap().id, "notes");
     assert!(local.files.is_empty());
     drop((local, draft, store));
+    writer.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn side_chat_reservation_and_armed_goal_restore_independently_of_home() -> anyhow::Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let existing = Existing {
+        workspace: "workspace".into(),
+        project: "project".into(),
+        pane: "side".into(),
+        worktree: None,
+    };
+    let (mut draft, _) = restore(&store, "build", Some(existing.clone()));
+    draft.identity.adopt("side-session");
+    draft.goal = true;
+    draft.mode = Some("build".into());
+    draft.preferred = Some(("studio".into(), "small".into()));
+    draft.remember_effort("high");
+    draft.preferred = Some(("studio".into(), "large".into()));
+    assert_eq!(draft.previous_effort(), None);
+    draft.remember_effort("low");
+    draft.preferred = Some(("studio".into(), "small".into()));
+    draft.save("finish\nthis change");
+    assert_eq!(
+        store
+            .launcher("build", Some("side"))
+            .unwrap()
+            .pending_session(),
+        Some("side-session")
+    );
+    assert!(store.launcher("build", None).is_none());
+    drop((draft, store));
+    writer.await?;
+
+    let (store, writer) = Drafts::load(temp.path())?;
+    let (draft, text) = restore(&store, "build", Some(existing));
+    assert!(draft.goal);
+    assert_eq!(draft.mode.as_deref(), Some("build"));
+    assert_eq!(draft.previous_effort(), Some("high"));
+    assert_eq!(text, "finish\nthis change");
+    assert_eq!(draft.identity.pending_session(), Some("side-session"));
+    drop((draft, store));
+    writer.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn changing_the_run_machine_does_not_replace_its_existing_draft_even_after_restart()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let (mut remote, _) = restore(&store, "other", None);
+    remote.save("a separate draft");
+    let (mut home, _) = restore(&store, "home", None);
+    home.destination = Some(draft::Destination {
+        server: "other".into(),
+        instance: "key".into(),
+        name: "Linux".into(),
+    });
+    home.machine = "other".into();
+    let missing = desktop_projects::MissingCheckout {
+        machine_id: "other".into(),
+        repo_key: "org/repo".into(),
+        name: "Repo".into(),
+        new_worktree: true,
+    };
+    home.retarget(Target::Missing(missing.clone()), "clone me");
+    drop((remote, home, store));
+    writer.await?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let (home, text) = restore(&store, "home", None);
+    assert_eq!(text, "clone me");
+    assert_eq!(home.owner, "home");
+    assert_eq!(home.machine, "other");
+    assert_eq!(home.destination.as_ref().unwrap().instance, "key");
+    assert_eq!(home.target.missing(), Some(&missing));
+    let (other, text) = restore(&store, "other", None);
+    assert_eq!(text, "a separate draft");
+    assert!(other.destination.is_none());
+    drop((home, other, store));
     writer.await?;
     Ok(())
 }

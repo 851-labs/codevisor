@@ -1,6 +1,6 @@
-use super::{Inspector, data::*};
+use super::{Inspector, activities::ActivityKey, clients::Scope, data::*};
 use crate::paths::{session, workspace};
-use desktop_core::{Client, ServerError, segment};
+use desktop_core::{Client, ServerError};
 use desktop_ui::run;
 use gpui::Context;
 use serde::de::DeserializeOwned;
@@ -10,6 +10,7 @@ use std::time::Instant;
 impl Inspector {
     fn fetch<T: DeserializeOwned + Send + 'static>(
         &mut self,
+        scope: Scope,
         key: &'static str,
         url: impl Into<String>,
         cx: &mut Context<Self>,
@@ -17,15 +18,23 @@ impl Inspector {
     ) {
         let url = url.into();
         self.request(
+            scope,
             key,
             cx,
             move |client| async move { client.get::<T>(&url).await },
-            move |this, result| apply(&mut this.data, result),
+            move |this, result| {
+                apply(&mut this.data, result);
+                this.reconcile_activity();
+            },
         );
     }
 
-    fn request<T: Send + 'static, F: Future<Output = anyhow::Result<T>> + Send + 'static>(
+    pub(super) fn request<
+        T: Send + 'static,
+        F: Future<Output = anyhow::Result<T>> + Send + 'static,
+    >(
         &mut self,
+        scope: Scope,
         key: &'static str,
         cx: &mut Context<Self>,
         work: impl FnOnce(Client) -> F,
@@ -34,7 +43,14 @@ impl Inspector {
         if self.loading.contains_key(key) {
             return;
         }
-        let task = run(cx, work(self.client.clone()), move |this, result, _| {
+        let Some(client) = self.clients.client(&scope) else {
+            return;
+        };
+        let tab = self.tab;
+        let task = run(cx, work(client), move |this, result, _| {
+            if this.tab != tab || this.clients.client(&scope).is_none() {
+                return;
+            }
             this.loading.remove(key);
             this.errors.remove(key);
             match result {
@@ -52,23 +68,38 @@ impl Inspector {
     }
 
     pub(super) fn load_info(&mut self, cx: &mut Context<Self>) {
-        self.fetch("Machine", "/v1/info", cx, |data, value| {
-            data.machine = Some(value)
-        });
-        self.fetch("Workspaces", "/v1/workspace-snapshot", cx, |data, value| {
-            data.catalog = value
-        });
-        self.fetch("Projects", "/v1/projects", cx, |data, value| {
-            data.projects = value
-        });
+        self.load_debug(cx);
+        self.fetch(
+            Scope::Workspace,
+            "Machine",
+            "/v1/info",
+            cx,
+            |data, value| data.machine = Some(value),
+        );
+        self.fetch(
+            Scope::Workspace,
+            "Workspaces",
+            "/v1/workspace-snapshot",
+            cx,
+            |data, value| data.catalog = value,
+        );
+        self.fetch(
+            Scope::Workspace,
+            "Projects",
+            "/v1/projects",
+            cx,
+            |data, value| data.projects = value,
+        );
         if !self.workspace_id.is_empty() {
             self.fetch(
+                Scope::Workspace,
                 "Size",
                 workspace(&self.workspace_id, "size"),
                 cx,
                 |data, value: Size| data.size = value.bytes,
             );
             self.fetch(
+                Scope::Workspace,
                 "Git",
                 workspace(&self.workspace_id, "git?pullRequest=true"),
                 cx,
@@ -76,14 +107,15 @@ impl Inspector {
             );
             self.load_changes(cx);
         }
-        if let Some(id) = self.session_id.as_deref() {
-            let query = format!("/v1/plugins/events/subscriptions?sessionId={}", segment(id));
-            self.fetch("Subscriptions", query, cx, |data, value: Subscriptions| {
-                data.subscriptions = value.subscriptions
-            });
-            self.fetch("Sessions", "/v1/sessions", cx, |data, value| {
-                data.sessions = value
-            });
+        if self.session_id.is_some() {
+            self.load_subscriptions(cx);
+            self.fetch(
+                Scope::Chat,
+                "Sessions",
+                "/v1/sessions",
+                cx,
+                |data, value| data.sessions = value,
+            );
         }
         self.load_tasks(cx);
     }
@@ -93,12 +125,14 @@ impl Inspector {
             return;
         }
         self.fetch(
+            Scope::Workspace,
             "Changes",
             workspace(&self.workspace_id, "files"),
             cx,
             |data, value| data.changes = value,
         );
         self.fetch(
+            Scope::Workspace,
             "Mirrors",
             workspace(&self.workspace_id, "mirrors"),
             cx,
@@ -107,31 +141,46 @@ impl Inspector {
     }
 
     pub(super) fn load_tasks(&mut self, cx: &mut Context<Self>) {
+        self.load_commands(cx);
+        self.load_session_activity(cx);
+    }
+
+    pub(super) fn load_commands(&mut self, cx: &mut Context<Self>) {
         if !self.workspace_id.is_empty() {
             self.fetch(
+                Scope::Workspace,
                 "Commands",
                 workspace(&self.workspace_id, "exec-tasks"),
                 cx,
                 |data, value: Items<Command>| data.commands = value.items,
             );
         }
-        if let Some(id) = self.session_id.clone() {
-            self.fetch("Jobs", session(&id, "jobs"), cx, |data, value: Jobs| {
-                data.jobs = value.jobs
-            });
-            self.transcript(&id, cx);
-        }
     }
 
-    fn transcript(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn load_session_activity(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.session_id.clone() {
+            self.fetch(
+                Scope::Chat,
+                "Jobs",
+                session(&id, "jobs"),
+                cx,
+                |data, value: Jobs| data.jobs = value.jobs,
+            );
+        }
+        self.load_background_tasks(cx);
+    }
+
+    pub(super) fn load_background_tasks(&mut self, cx: &mut Context<Self>) {
+        let Some(route) = self.clients.task_route().cloned() else {
+            return;
+        };
+        let url = session(&route.session, "transcript?limit=1");
         self.fetch(
+            Scope::Tasks(route),
             "Tasks",
-            session(id, "transcript?limit=1"),
+            url,
             cx,
-            |data, value: Transcript| {
-                data.tasks = value.background_tasks;
-                data.usage = value.usage;
-            },
+            |data, transcript: Transcript| data.tasks = transcript.background_tasks,
         );
     }
 
@@ -139,25 +188,32 @@ impl Inspector {
         let Some(id) = self.session_id.clone() else {
             return;
         };
-        self.fetch("Usage", session(&id, "usage-limits"), cx, |data, value| {
-            data.limits = value
-        });
         self.fetch(
+            Scope::Chat,
+            "Usage",
+            session(&id, "usage-limits"),
+            cx,
+            |data, value| data.limits = value,
+        );
+        self.fetch(
+            Scope::Chat,
             "Context",
             session(&id, "context"),
             cx,
             |data, value: Option<SessionContext>| data.context = value,
         );
-        self.transcript(&id, cx);
+        self.fetch(
+            Scope::Chat,
+            "Transcript",
+            session(&id, "transcript?limit=1"),
+            cx,
+            |data, value: HarnessTranscript| data.usage = value.usage,
+        );
     }
 
     pub(super) fn load_stats(&mut self, cx: &mut Context<Self>) {
-        if self.data.machine.is_none() {
-            self.fetch("Machine", "/v1/info", cx, |data, value| {
-                data.machine = Some(value)
-            });
-        }
         self.request(
+            Scope::Workspace,
             "Stats",
             cx,
             |client| async move {
@@ -166,7 +222,7 @@ impl Inspector {
                     .get::<Value>("/v1/health")
                     .await
                     .ok()
-                    .map(|_| start.elapsed().as_millis());
+                    .map(|_| start.elapsed().as_secs_f64() * 1000.);
                 let stats = client.get::<Stats>("/v1/machine/stats").await?;
                 Ok((latency, stats))
             },
@@ -177,9 +233,10 @@ impl Inspector {
         );
     }
 
-    pub(super) fn load_output(&mut self, key: String, cx: &mut Context<Self>) {
-        let url = format!("{key}/output");
+    pub(super) fn load_output(&mut self, key: ActivityKey, cx: &mut Context<Self>) {
+        let url = format!("{}/output", key.path);
         self.request(
+            key.scope.clone(),
             "Output",
             cx,
             move |client| async move { client.get::<Lines>(&url).await },

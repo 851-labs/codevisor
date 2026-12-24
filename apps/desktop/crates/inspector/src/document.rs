@@ -129,12 +129,19 @@ impl Buffer {
         self.version()
     }
 
+    pub fn can_save(&self, recreate: bool) -> bool {
+        if self.saving || !self.editable() {
+            return false;
+        }
+        match self.issue {
+            Some(Issue::Conflict(_)) => false,
+            Some(Issue::Missing) => recreate,
+            _ => !recreate && self.dirty && !self.checking_draft,
+        }
+    }
+
     pub fn can_autosave(&self) -> bool {
-        self.dirty
-            && self.editable()
-            && !self.checking_draft
-            && !self.saving
-            && self.issue.is_none()
+        self.issue.is_none() && self.can_save(false)
     }
 
     pub fn editable(&self) -> bool {
@@ -215,15 +222,7 @@ impl Buffer {
     }
 
     pub fn begin(&mut self, text: &Rope, recreate: bool) -> Option<Save> {
-        if (!recreate && self.checking_draft)
-            || self.saving
-            || !self.editable()
-            || matches!(self.issue, Some(Issue::Conflict(_)))
-        {
-            return None;
-        }
-        let missing = matches!(self.issue, Some(Issue::Missing));
-        if missing != recreate || (!self.dirty && !recreate) {
+        if !self.can_save(recreate) {
             return None;
         }
         self.saving = true;
@@ -312,8 +311,25 @@ mod tests {
         let text = Rope::from("draft");
         assert!(buffer.recover(Arc::new(doc("disk")), &text));
         assert!(!buffer.changed(&text));
+        assert!(!buffer.can_save(false));
         assert!(!buffer.can_autosave());
         assert!(!Buffer::default().recover(Arc::new(doc("disk")), &Rope::from("disk")));
+    }
+
+    #[test]
+    fn save_can_retry_an_unsaved_edit_without_restarting_autosave() {
+        let mut buffer = edited();
+        let text = Rope::from("v2");
+        assert!(buffer.can_save(false));
+        buffer.begin(&text, false).unwrap();
+        assert!(!buffer.can_save(false));
+        buffer.finish(Err(Issue::Failure("offline".into())), &text);
+        assert!(!buffer.can_autosave());
+        assert!(buffer.can_save(false));
+        let retry = buffer.begin(&text, false).unwrap();
+        assert_eq!(retry.version.as_deref(), Some("v1"));
+        buffer.finish(Ok(doc("v2")), &text);
+        assert!(!buffer.can_save(false));
     }
 
     #[test]

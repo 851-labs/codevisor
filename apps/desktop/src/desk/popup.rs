@@ -1,0 +1,229 @@
+use super::{Desk, Pane, commands::Command};
+use crate::layout::Direction;
+use desktop_core::{ConnectionId, navigation::Attention};
+use gpui::{Anchor, Context, IntoElement, WeakEntity, Window};
+use gpui_component::{
+    Sizable,
+    button::{Button, ButtonVariants},
+    menu::{DropdownMenu, PopupMenu, PopupMenuItem},
+};
+use gpui_kit_assets::IconName;
+
+#[derive(Clone)]
+pub(super) struct Menu(pub(super) WeakEntity<Desk>);
+
+impl Menu {
+    pub fn new(cx: &Context<Desk>) -> Self {
+        Self(cx.weak_entity())
+    }
+
+    pub(super) fn cover_browser(&self, cx: &mut Context<PopupMenu>) {
+        let menu = cx.entity();
+        let id = menu.entity_id();
+        let _ = self.0.update(cx, |desk, cx| {
+            desk.context_menu = Some(id);
+            cx.notify();
+        });
+        let owner = self.0.clone();
+        let clear = move |cx: &mut gpui::App| {
+            let _ = owner.update(cx, |desk, cx| {
+                if desk.context_menu == Some(id) {
+                    desk.context_menu = None;
+                    cx.notify();
+                }
+            });
+        };
+        let dismiss = clear.clone();
+        cx.subscribe(&menu, move |_, _, _: &gpui::DismissEvent, cx| dismiss(cx))
+            .detach();
+        cx.on_release(move |_, cx| clear(cx)).detach();
+    }
+
+    pub(super) fn item(
+        &self,
+        label: impl Into<gpui::SharedString>,
+        action: impl Fn(&mut Desk, &mut Window, &mut Context<Desk>) + 'static,
+    ) -> PopupMenuItem {
+        let owner = self.0.clone();
+        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            let _ = owner.update(cx, |desk, cx| action(desk, window, cx));
+        })
+    }
+
+    pub fn mark(
+        &self,
+        connection: ConnectionId,
+        session: String,
+        attention: Attention,
+    ) -> PopupMenuItem {
+        let (label, icon) = if attention.unread {
+            ("Mark as Read", IconName::MailOpen)
+        } else {
+            ("Mark as Unread", IconName::Mail)
+        };
+        self.item(label, move |desk, _, cx| {
+            desk.mark(connection, &session, attention, cx)
+        })
+        .icon(icon)
+    }
+
+    pub(super) fn chat_rename(
+        &self,
+        desk: &Desk,
+        pane: &Pane,
+        cx: &gpui::App,
+    ) -> Option<PopupMenuItem> {
+        if !desk.can_rename_chat(pane, cx) {
+            return None;
+        }
+        let id = pane.id.clone();
+        Some(
+            self.item("Rename Chat…", move |desk, w, cx| {
+                desk.rename_chat(&id, w, cx)
+            })
+            .icon(IconName::Pencil),
+        )
+    }
+
+    pub(super) fn pane_mark(
+        &self,
+        desk: &Desk,
+        pane: &Pane,
+        cx: &gpui::App,
+    ) -> Option<PopupMenuItem> {
+        let (client, session) = desk.chat_owner(pane, cx)?;
+        Some(self.mark(
+            client.connection_id(),
+            session.id.clone(),
+            session.attention()?,
+        ))
+    }
+
+    fn pane(&self, id: &str, mut menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
+        let Some(owner) = self.0.upgrade() else {
+            return menu;
+        };
+        self.cover_browser(cx);
+        let desk = owner.read(cx);
+        let Some(pane) = desk.nav.pane(id) else {
+            return menu;
+        };
+        let Some(layout) = desk.layout() else {
+            return menu;
+        };
+        let floating = layout.is_floating(id);
+        let primary = desk.main_pane().is_some_and(|chat| chat.id == id);
+        let action = |label: &'static str, command| {
+            let id = id.to_owned();
+            self.item(label, move |desk, window, cx| {
+                let Some(layout) = desk.layout() else {
+                    return;
+                };
+                if !layout.active().is_some_and(|tree| tree.contains(&id))
+                    || layout.is_floating(&id) != floating
+                    || desk.modal_open()
+                    || desk.archived()
+                {
+                    return;
+                }
+                desk.select_pane(&id, window, cx);
+                if desk.current().is_some_and(|p| p.id == id) && desk.menu_state(cx).allows(command)
+                {
+                    desk.perform(command, window, cx);
+                }
+            })
+        };
+        if floating {
+            menu = menu
+                .item(action("Return to Workspace", Command::Dock).icon(IconName::PanelsTopLeft));
+        } else {
+            for (label, direction) in [
+                ("Split Right", Direction::Right),
+                ("Split Left", Direction::Left),
+                ("Split Down", Direction::Down),
+                ("Split Up", Direction::Up),
+            ] {
+                let fits = desk
+                    .pane_size(id)
+                    .is_some_and(|size| direction.can_split(size));
+                menu = menu.item(action(label, Command::Split(direction)).disabled(!fits));
+            }
+            if !primary && layout.can_float(id) {
+                menu = menu.separator().item(action("Float", Command::Float));
+                if desk.bots.is_none() {
+                    menu = menu.item(action("Move Split to Tab", Command::DetachSplit));
+                }
+            }
+        }
+        if let Some(item) = self.chat_rename(desk, pane, cx) {
+            menu = menu.item(item);
+        }
+        if let Some(item) = self.pane_mark(desk, pane, cx) {
+            menu = menu.item(item);
+        }
+        if primary {
+            return menu;
+        }
+        menu.separator()
+            .item(action("Close", Command::Close).icon(IconName::X).danger())
+    }
+}
+
+impl Desk {
+    pub(super) fn pane_actions(&self, id: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let owner = Menu::new(cx);
+        let target = id.to_owned();
+        let floating = self.layout().is_some_and(|layout| layout.is_floating(id));
+        Button::new(format!("pane-actions-{id}"))
+            .ghost()
+            .xsmall()
+            .label("•••")
+            .tooltip(if floating {
+                "Floating pane actions"
+            } else {
+                "Pane actions"
+            })
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                owner.pane(&target, menu, cx)
+            })
+    }
+
+    fn mark(
+        &mut self,
+        connection: ConnectionId,
+        id: &str,
+        attention: Attention,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((client, session)) = self.session_on(connection, id, cx) else {
+            return;
+        };
+        if session.attention() != Some(attention) {
+            return;
+        }
+        let id = id.to_owned();
+        self.manual_unread = (!attention.unread
+            && self.current().is_some_and(|pane| {
+                pane.session_id() == Some(id.as_str())
+                    && self
+                        .session_client(pane.resource_server_id.as_deref())
+                        .is_some_and(|c| c.connection_id() == connection)
+            }))
+        .then(|| (connection, id.clone(), attention.sequence));
+        desktop_ui::run(
+            cx,
+            async move { attention.toggle(&id, &client).await },
+            move |desk, result, cx| {
+                if let Err(e) = result {
+                    desk.manual_unread = None;
+                    desk.notice = Some(e.to_string());
+                }
+                if let Some(peer) = desk.peer(connection) {
+                    peer.read(cx).refresh();
+                }
+                desk.refresh();
+            },
+        )
+        .detach();
+    }
+}

@@ -4,7 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { developmentCloud, macInfoPlist } from "../dev-config.mjs"
+import {
+  buildEnvironment,
+  developmentCloud,
+  macInfoPlist,
+  softwareRendering
+} from "../dev-config.mjs"
 
 test("the worktree launcher discovers only the local development Cloud origin", (t) => {
   const repo = mkdtempSync(join(tmpdir(), "rust-dev-cloud-"))
@@ -12,6 +17,11 @@ test("the worktree launcher discovers only the local development Cloud origin", 
   const data = join(repo, "tmp/.codevisor/data")
   mkdirSync(data, { recursive: true })
   const path = join(data, "cloud-endpoints.json")
+  assert.equal(developmentCloud(repo), undefined)
+  const localApi = "http://127.0.0.1:18701"
+  writeFileSync(path, JSON.stringify({ serverUrl: "http://localhost:47701/", api: localApi }))
+  assert.equal(developmentCloud(repo), "http://localhost:47701")
+  writeFileSync(path, JSON.stringify({ serverUrl: "https://cloud.example.test", api: localApi }))
   assert.equal(developmentCloud(repo), undefined)
   writeFileSync(path, "{")
   assert.equal(developmentCloud(repo), undefined)
@@ -31,6 +41,12 @@ test("the worktree launcher discovers only the local development Cloud origin", 
   }
 })
 
+test("builds do not receive a token intended for the launched app", () => {
+  const launch = { CODEVISOR_DESKTOP_TOKEN: "test", CARGO_TARGET_DIR: "/target" }
+  assert.deepEqual(buildEnvironment(launch), { CARGO_TARGET_DIR: "/target" })
+  assert.equal(launch.CODEVISOR_DESKTOP_TOKEN, "test")
+})
+
 test("the Rust app can browse HTTP development pages without a global transport exception", () => {
   const xml = macInfoPlist(
     "Codevisor Rust Alpha",
@@ -44,4 +60,37 @@ test("the Rust app can browse HTTP development pages without a global transport 
   assert.doesNotMatch(xml, /<key>NSAllowsArbitraryLoads<\/key>/)
   assert.match(xml, /<string>codevisor-dev-1234567890<\/string>/)
   assert.doesNotMatch(xml, /<string>codevisor<\/string>/)
+})
+
+test("software rendering on X11 and XWayland uses Mesa OpenGL", () => {
+  for (const GDK_BACKEND of [undefined, "*", "x11,wayland"]) {
+    const env = { DISPLAY: ":99", WAYLAND_DISPLAY: "w", GDK_BACKEND }
+    assert.deepEqual(
+      softwareRendering(env, "x64", () => false),
+      {
+        LIBGL_ALWAYS_SOFTWARE: "1",
+        VK_DRIVER_FILES: "/dev/null",
+        VK_ICD_FILENAMES: "/dev/null"
+      }
+    )
+  }
+})
+
+test("native Wayland selects Lavapipe for the host architecture", () => {
+  const path = "/usr/share/vulkan/icd.d/lvp_icd.aarch64.json"
+  for (const env of [
+    { WAYLAND_DISPLAY: "w" },
+    { WAYLAND_SOCKET: "7" },
+    { DISPLAY: ":99", WAYLAND_DISPLAY: "w", GDK_BACKEND: "wayland,x11" }
+  ]) {
+    const available = (name) => name === path
+    const flags = softwareRendering(env, "arm64", available)
+    assert.equal(flags.VK_DRIVER_FILES, path)
+    assert.equal(flags.VK_ICD_FILENAMES, path)
+    assert.throws(() => softwareRendering(env, "x64", available), /Lavapipe/)
+    assert.equal(
+      softwareRendering(env, "x64", (name) => name.endsWith("/lvp_icd.json")).VK_DRIVER_FILES,
+      "/usr/share/vulkan/icd.d/lvp_icd.json"
+    )
+  }
 })

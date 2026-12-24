@@ -13,12 +13,23 @@ pub(super) struct Confirmation {
     pub title: String,
     pub detail: String,
     pub submit: &'static str,
+    pub destructive: bool,
     pub action: Action,
 }
 
 impl Action {
     pub fn new(f: impl Fn(&mut SettingsPane, &mut Context<SettingsPane>) + 'static) -> Self {
         Self(Rc::new(f))
+    }
+
+    pub fn with_client(
+        f: impl Fn(&mut SettingsPane, Client, &mut Context<SettingsPane>) + 'static,
+    ) -> Self {
+        Self::new(move |pane, cx| {
+            if let Some(client) = pane.client().cloned() {
+                f(pane, client, cx);
+            }
+        })
     }
 
     pub fn invoke(&self, pane: &mut SettingsPane, cx: &mut Context<SettingsPane>) {
@@ -47,15 +58,37 @@ impl Action {
         detail: impl Into<String>,
         submit: &'static str,
     ) -> Self {
+        self.prompt(title.into(), detail.into(), submit, true)
+    }
+
+    pub fn review(
+        self,
+        title: impl Into<String>,
+        detail: impl Into<String>,
+        submit: &'static str,
+    ) -> Self {
+        self.prompt(title.into(), detail.into(), submit, false)
+    }
+
+    fn prompt(
+        self,
+        title: String,
+        detail: String,
+        submit: &'static str,
+        destructive: bool,
+    ) -> Self {
         let confirmation = Confirmation {
-            title: title.into(),
-            detail: detail.into(),
+            title,
+            detail,
             submit,
+            destructive,
             action: self,
         };
         Self::new(move |pane, _| {
             pane.error = None;
+            pane.message = None;
             pane.focus_pending = true;
+            pane.scroll = gpui::ScrollHandle::new();
             pane.confirmation = Some(confirmation.clone());
         })
     }
@@ -70,9 +103,19 @@ impl Action {
             }
         })
     }
+
+    pub fn copy(value: String, message: &'static str) -> Self {
+        Self::new(move |pane, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(value.clone()));
+            pane.message = Some(message.into());
+        })
+    }
 }
 
 pub(super) fn safe_link(target: &str) -> bool {
+    if target.chars().any(char::is_control) {
+        return false;
+    }
     Url::parse(target).is_ok_and(|url| {
         let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
         url.has_host()
@@ -112,9 +155,8 @@ impl Call {
         finish: impl Fn(&mut SettingsPane, T, &mut Context<SettingsPane>) + 'static,
     ) -> Action {
         let finish = Rc::new(finish);
-        Action::new(move |pane, cx| {
+        Action::with_client(move |pane, client, cx| {
             let request = self.clone();
-            let client = pane.client.clone();
             let done = finish.clone();
             pane.run(
                 cx,
@@ -126,6 +168,55 @@ impl Call {
 
     pub fn save(self) -> Action {
         self.then(|pane, _: Value, cx| pane.saved(cx))
+    }
+
+    pub fn watch<T: DeserializeOwned + Send + 'static>(
+        self,
+        client: Client,
+        cx: &mut Context<SettingsPane>,
+        ready: impl Fn(&T) -> bool + 'static,
+        finish: impl FnOnce(&mut SettingsPane, T, &mut Context<SettingsPane>) + 'static,
+    ) -> Task<()> {
+        use std::time::{Duration, Instant};
+        const INTERVAL: Duration = Duration::from_secs(2);
+        const TIMEOUT: Duration = Duration::from_secs(600);
+        cx.spawn(async move |weak, cx| {
+            let deadline = Instant::now() + TIMEOUT;
+            loop {
+                cx.background_executor().timer(INTERVAL).await;
+                let Ok(busy) = weak.read_with(cx, |pane, _| pane.saving) else {
+                    return;
+                };
+                if busy {
+                    continue;
+                }
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    let _ = weak.update(cx, |pane, cx| {
+                        pane.error = Some(
+                            "Couldn’t verify sign-in. Check again or cancel and retry.".into(),
+                        );
+                        cx.notify();
+                    });
+                    return;
+                };
+                let call = self.clone();
+                let client = client.clone();
+                let result = desktop_core::background(async move {
+                    tokio::time::timeout(remaining, call.send::<T>(&client)).await?
+                })
+                .await;
+                if let Ok(value) = result
+                    && ready(&value)
+                    && matches!(weak.read_with(cx, |pane, _| pane.saving), Ok(false))
+                {
+                    let _ = weak.update(cx, |pane, cx| {
+                        finish(pane, value, cx);
+                        cx.notify();
+                    });
+                    return;
+                }
+            }
+        })
     }
 
     pub fn returning(self, tab: SettingsTab) -> Action {
@@ -144,7 +235,7 @@ impl SettingsPane {
         work: impl Future<Output = Result<T>> + Send + 'static,
         finish: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
-        if self.saving {
+        if self.machine.is_none() || self.saving {
             return;
         }
         self.poll = None;
@@ -201,6 +292,7 @@ mod tests {
             "http://example.com",
             "https://user:pass@example.com",
             "http://localhost.invalid",
+            "https://example.com/\nunsafe",
         ] {
             assert!(!safe_link(link));
         }

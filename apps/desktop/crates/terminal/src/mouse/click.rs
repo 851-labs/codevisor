@@ -35,7 +35,8 @@ impl TerminalPane {
 impl Snapshot {
     fn prompt_motion(&self, at: usize) -> Option<String> {
         let (mode, start) = self.prompt_click?;
-        if self.offset != 0
+        if !self.settings.click_to_move
+            || self.offset != 0
             || self.selection.is_some()
             || self.cursor.shape == CursorShape::Hidden
             || self
@@ -45,12 +46,12 @@ impl Snapshot {
             return None;
         }
         let cols = self.size.cols;
-        let cursor = self.cursor.point.line.0 as usize * cols + self.cursor.point.column.0;
+        let cursor = self.cursor.point.line.0 as usize * cols + self.caret_column;
         if cursor < start || at / cols < start / cols {
             return None;
         }
         if mode != ClickMode::Line {
-            if at < start || at >= self.cells.len() {
+            if !self.settings.mouse_reporting || at < start || at >= self.cells.len() {
                 return None;
             }
             let origin = if mode == ClickMode::Relative {
@@ -68,7 +69,7 @@ impl Snapshot {
         while end < self.cells.len() && self.cells[end - 1].flags.contains(Flags::WRAPLINE) {
             end += cols;
         }
-        if cursor >= end || at >= end || end > self.cells.len() {
+        if self.cursor.point.line.0 as usize * cols >= end || at >= end || end > self.cells.len() {
             return None;
         }
         let length = self.cells[start..end]
@@ -213,5 +214,33 @@ mod tests {
         assert_eq!(snapshot.prompt_motion(0), Some("\x1b[D".repeat(5)));
         screen.write(b"!", false, false);
         assert_eq!(screen.snapshot().cells[5].c, '!');
+    }
+
+    #[test]
+    fn a_prompt_filling_the_right_margin_counts_the_pending_wrap_as_the_end() {
+        let mut screen = Screen::new(viewport());
+        screen.write(
+            b"\x1b]133;A;cl=line\x07$ \x1b]133;B\x0712345678",
+            false,
+            false,
+        );
+        let snapshot = screen.snapshot();
+        assert_eq!(snapshot.prompt_motion(2), Some("\x1b[D".repeat(8)));
+        assert_eq!(snapshot.prompt_motion(9).as_deref(), Some("\x1b[D"));
+        assert_eq!(snapshot.prompt_motion(10), None);
+    }
+
+    #[test]
+    fn disabling_click_to_move_suppresses_both_prompt_protocols_without_resetting_output() {
+        let mut screen = Screen::new(viewport());
+        for marker in ["cl=line", "click_events=1"] {
+            screen.configure(Default::default());
+            let data = format!("\x1b]133;A;{marker}\x07$ \x1b]133;B\x07abc");
+            screen.write(data.as_bytes(), false, true);
+            assert!(screen.snapshot().prompt_motion(2).is_some());
+            screen
+                .configure(crate::settings::Settings::parse("cursor-click-to-move = false").into());
+            assert_eq!(screen.snapshot().prompt_motion(2), None);
+        }
     }
 }

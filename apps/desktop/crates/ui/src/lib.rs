@@ -1,5 +1,26 @@
+pub mod browser_sign_in;
+#[cfg(target_os = "macos")]
+mod native;
+#[cfg(all(target_os = "linux", feature = "x11"))]
+pub mod x11;
+#[cfg(target_os = "macos")]
+pub use native::EmbeddedView;
+
 use gpui::{App, Context, Div, SharedString, Styled, Task, div, prelude::*, px};
 use gpui_component::{ActiveTheme, Icon, IconNamed};
+
+pub fn prepare_close(_window: &gpui::Window, _cx: &App) -> bool {
+    #[cfg(target_os = "macos")]
+    native::release(_window, _cx);
+    #[cfg(all(target_os = "linux", feature = "x11"))]
+    x11::release(_window, _cx);
+    true
+}
+
+pub fn close_window(window: &mut gpui::Window, cx: &mut App) {
+    prepare_close(window, cx);
+    window.remove_window();
+}
 
 pub fn row() -> Div {
     div().flex().flex_row().items_center()

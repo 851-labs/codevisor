@@ -1,8 +1,10 @@
 mod command;
 mod context;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "windows", test))]
+mod support;
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 mod transport;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows", test))]
 mod wire;
 
 pub use command::{
@@ -33,24 +35,28 @@ pub fn start(client: Client) -> Option<Connection> {
 }
 
 pub struct WindowIdentity {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     id: uuid::Uuid,
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    support: support::Cache,
 }
 
 impl WindowIdentity {
     pub fn new() -> Self {
         Self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
             id: uuid::Uuid::new_v4(),
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            support: support::Cache::default(),
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
     pub fn start(&self, client: Client, runs_on: Option<HostMachine>) -> Option<Connection> {
-        transport::start(client, self.id, runs_on)
+        transport::start(self, client, runs_on)
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
     pub fn start(&self, _client: Client, _runs_on: Option<HostMachine>) -> Option<Connection> {
         None
     }

@@ -1,0 +1,238 @@
+use super::{Phase, Viewer};
+use crate::{
+    TranscriptPane,
+    attachment::{File, Preview, language},
+    markdown, pictures,
+};
+use desktop_media::preview::Kind;
+use desktop_ui::{column, muted};
+use gpui::{
+    AnyElement, App, Context, Entity, ScrollHandle, SharedString, Window, div, prelude::*, px,
+};
+use gpui_base::{ElementExt, TextSelection};
+use gpui_component::{
+    ActiveTheme,
+    input::{Editor, EditorState},
+    text::TextView,
+};
+use gpui_kit_assets::IconName as I;
+use std::{collections::VecDeque, time::Duration};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Markdown,
+    Html,
+    Svg,
+}
+
+fn format(file: &File) -> Option<Format> {
+    if file.preview == Preview::Media(Kind::Svg) {
+        return Some(Format::Svg);
+    }
+    if file.preview != Preview::Text {
+        return None;
+    }
+    match file.name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "md" | "markdown" | "mdx" => Some(Format::Markdown),
+        "html" | "htm" => Some(Format::Html),
+        _ => None,
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Document {
+    text: SharedString,
+    editor: Entity<EditorState>,
+    scroll: ScrollHandle,
+}
+
+impl Document {
+    pub(super) fn load(
+        client: desktop_core::Client,
+        file: File,
+        window: &mut Window,
+        cx: &mut Context<TranscriptPane>,
+    ) -> Phase {
+        let work = async move {
+            tokio::time::timeout(Duration::from_secs(30), file.document(&client)).await?
+        };
+        let task = desktop_ui::run_in(window, cx, work, |pane, result, window, cx| {
+            if let Some(viewer) = pane.media.viewer.as_mut() {
+                viewer.phase = match result {
+                    Ok(text) => Phase::Text(Self::new(text, viewer.group.current(), window, cx)),
+                    Err(error) => Phase::Failed(error.to_string()),
+                };
+            }
+        });
+        Phase::Loading { _task: task }
+    }
+
+    fn new(
+        text: SharedString,
+        file: &File,
+        window: &mut Window,
+        cx: &mut Context<TranscriptPane>,
+    ) -> Self {
+        let editor = cx.new(|cx| {
+            let mut state = EditorState::new(window, cx)
+                .language(language(&file.name).to_owned())
+                .line_number(true)
+                .soft_wrap(false)
+                .searchable(true)
+                .default_value(text.clone());
+            if let Some(line) = file.line {
+                let offset = line_offset(&text, line);
+                state.set_selected_range(offset..offset, cx);
+            }
+            state
+        });
+        Self {
+            text,
+            editor,
+            scroll: ScrollHandle::new(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Pages(VecDeque<(usize, bool, Document)>);
+
+impl Pages {
+    pub(super) fn save(&mut self, index: usize, source: bool, phase: &Phase) {
+        if let Phase::Text(document) = phase {
+            self.0.push_front((index, source, document.clone()));
+            self.0.truncate(4);
+        }
+    }
+
+    pub(super) fn take(&mut self, index: usize) -> Option<(bool, Document)> {
+        let position = self.0.iter().position(|page| page.0 == index)?;
+        self.0
+            .remove(position)
+            .map(|(_, source, document)| (source, document))
+    }
+}
+
+fn line_offset(text: &str, line: u32) -> usize {
+    if line <= 1 {
+        return 0;
+    }
+    text.match_indices('\n')
+        .nth((line - 2) as usize)
+        .map_or(text.len(), |(i, _)| i + 1)
+}
+
+impl Viewer {
+    pub(super) fn source_toggle(&self) -> Option<(&'static str, I)> {
+        format(self.group.current())?;
+        Some(if self.show_source {
+            ("Show Preview", I::Eye)
+        } else {
+            ("Show Source", I::Code)
+        })
+    }
+
+    pub(crate) fn selected_text(&self, window: &mut Window, cx: &mut App) -> Option<String> {
+        let Phase::Text(document) = &self.phase else {
+            return None;
+        };
+        if self.show_source || format(self.group.current()).is_none() {
+            let editor = document.editor.read(cx);
+            return (!editor.selected_range().is_empty())
+                .then(|| editor.selected_text().to_string());
+        }
+        TextSelection::has_selection(window, cx).then(|| TextSelection::selected_text(window, cx))
+    }
+}
+
+impl TranscriptPane {
+    pub(super) fn toggle_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(viewer) = self.media.viewer.as_mut() else {
+            return;
+        };
+        let Some(kind) = format(viewer.group.current()) else {
+            return;
+        };
+        viewer.show_source = !viewer.show_source;
+        if kind == Format::Svg {
+            self.step_viewer(0, window, cx);
+        } else {
+            TextSelection::clear(window, cx);
+            window.focus(&self.focus, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn document_preview(
+        &self,
+        viewer: &Viewer,
+        document: &Document,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let file = viewer.group.current();
+        if document.text.is_empty() {
+            return muted("Empty file", cx).into_any_element();
+        }
+        let rendered = if viewer.show_source {
+            None
+        } else {
+            format(file)
+        };
+        let id = ("rendered-document", viewer.group.index());
+        let view = match rendered {
+            Some(Format::Html) => TextView::html(id, document.text.clone()),
+            Some(Format::Markdown) => TextView::markdown(id, document.text.clone()),
+            _ => {
+                return Editor::new(&document.editor)
+                    .appearance(false)
+                    .bordered(false)
+                    .readonly(true)
+                    .aria_label(file.name.clone())
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_size(px(13.))
+                    .size_full()
+                    .into_any_element();
+            }
+        };
+        let thumbnails = self.media.thumbnails.clone();
+        let source = file.source.clone();
+        let row = viewer.row.clone();
+        let owner = cx.weak_entity();
+        let view = view
+            .selectable(true)
+            .scrollable(false)
+            .code_block_actions(|block, _, cx| markdown::copy_button(block.code(), cx))
+            .image_source(move |uri| pictures::document_image(&thumbnails, &source, uri.as_ref()))
+            .on_link_click(move |url, _, window, cx| {
+                let _ = owner.update(cx, |pane, cx| pane.open_link(&row, url, window, cx));
+            });
+        div()
+            .id(("document-viewport", viewer.group.index()))
+            .size_full()
+            .track_scroll(&document.scroll)
+            .overflow_y_scroll()
+            .child(
+                column()
+                    .w_full()
+                    .items_center()
+                    .p(px(28.))
+                    .child(div().w_full().max_w(px(860.)).child(view)),
+            )
+            .contain_text_selection("lightbox-document")
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_jump_to_a_utf8_boundary_and_clamp_beyond_the_document() {
+        let text = "🦐\r\nhello\nworld";
+        assert_eq!(&text[line_offset(text, 2)..], "hello\nworld");
+        assert_eq!(&text[line_offset(text, 3)..], "world");
+        assert_eq!(line_offset(text, 0), 0);
+        assert_eq!(line_offset(text, u32::MAX), text.len());
+    }
+}

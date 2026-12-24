@@ -50,7 +50,6 @@ impl Render for Editor {
             );
         }
 
-        let saving = matches!(self.operation, Some(Operation::Saving));
         let room = (f32::from(window.viewport_size().height) - 320.).max(160.);
         sheet::body()
             .child(self.header(window, cx))
@@ -63,9 +62,13 @@ impl Render for Editor {
                     .child(content),
             )
             .child(sheet::buttons(
-                self.target.confirm_title(),
+                if self.sandbox_pending() {
+                    "Retry"
+                } else {
+                    self.target.confirm_title()
+                },
                 self.can_save(cx),
-                saving,
+                self.operation.is_some() && !self.sandbox_pending() && !self.sandbox_starting(),
                 cx,
             ))
     }
@@ -164,7 +167,11 @@ impl Editor {
         } else {
             name.trim()
         };
-        let detail = format!("All agents belonging to {source} will be transferred to {target}.");
+        let detail = if self.move_agents {
+            format!("All agents belonging to {source} will transfer to {target}.")
+        } else {
+            format!("All agents will stay with {source}.")
+        };
         sheet::section("Agents")
             .child(
                 sheet::card(cx).child(

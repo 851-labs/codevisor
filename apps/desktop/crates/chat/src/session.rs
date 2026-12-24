@@ -1,4 +1,8 @@
+mod echoes;
+
 use crate::{config::Setting, question::Request, slash::NativeSkills};
+use desktop_transcript::AppAttribution;
+pub(crate) use echoes::Echoes;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -14,8 +18,11 @@ pub(crate) struct Attachment {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Queued {
     pub id: String,
+    pub session_id: Option<String>,
+    pub created_at: Option<String>,
     pub text: String,
     #[serde(default, deserialize_with = "crate::nullable")]
     pub attachments: Vec<Attachment>,
@@ -23,22 +30,32 @@ pub(crate) struct Queued {
     origin: String,
     #[serde(default, deserialize_with = "crate::nullable")]
     steered: bool,
-    attribution: Option<Attribution>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct Attribution {
-    plugin: String,
+    pub attribution: Option<AppAttribution>,
 }
 
 impl Queued {
     pub fn sender(&self) -> Option<&str> {
-        let name = self.attribution.as_ref()?.plugin.trim();
-        (!name.is_empty()).then_some(name)
+        self.attribution.as_ref().map(AppAttribution::sender)
     }
 
     pub fn visible(&self) -> bool {
         self.origin != "system" && !self.steered
+    }
+
+    pub fn waiting_on_tool(&self) -> bool {
+        self.origin != "system" && self.steered
+    }
+
+    pub fn matches_message(&self, id: &str, source: Option<&AppAttribution>) -> bool {
+        self.id.eq_ignore_ascii_case(id) && self.attribution.as_ref() == source
+    }
+
+    pub fn belongs_to(&self, session: &str) -> bool {
+        !self.id.trim().is_empty()
+            && self
+                .session_id
+                .as_ref()
+                .is_none_or(|id| id.eq_ignore_ascii_case(session))
     }
 }
 
@@ -84,17 +101,37 @@ struct TextField {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Message {
+    id: String,
+    sequence: Option<u64>,
+    session_id: Option<String>,
     role: String,
+    origin: Option<String>,
     text: String,
     is_generating: bool,
     text_resource: Option<TextResource>,
     message_id: Option<String>,
+    attribution: Option<AppAttribution>,
+}
+
+impl Message {
+    fn is_prompt(&self) -> bool {
+        self.role == "user" && !matches!(self.origin.as_deref(), Some("event" | "fork" | "system"))
+    }
+
+    fn belongs_to(&self, session: &str) -> bool {
+        self.session_id
+            .as_ref()
+            .is_none_or(|id| id.eq_ignore_ascii_case(session))
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Summary {
+    pub id: String,
+    pub server_id: String,
     pub harness_id: String,
+    pub harness_account_id: Option<String>,
     #[serde(deserialize_with = "crate::nullable")]
     pub agent_session_id: String,
     pub project_id: String,
@@ -144,6 +181,8 @@ pub(crate) struct Detail {
     conversation: Vec<Message>,
     #[serde(default)]
     items: Vec<Message>,
+    #[serde(skip)]
+    pub earlier_echoes: Echoes,
 }
 
 impl Detail {
@@ -151,7 +190,10 @@ impl Detail {
         !self.session.agent_session_id.is_empty()
     }
     pub fn has_prompt(&self) -> bool {
-        self.messages().iter().any(|m| m.role == "user") || self.queue().next().is_some()
+        self.messages()
+            .iter()
+            .any(|m| m.belongs_to(&self.session.id) && m.is_prompt())
+            || self.queue().next().is_some()
     }
 
     pub fn fresh(&self) -> bool {
@@ -164,6 +206,11 @@ impl Detail {
         self.session.sidebar_state == "inProgress"
             || self.messages().last().is_some_and(|m| m.is_generating)
     }
+    pub fn last_assistant(&self) -> Option<&str> {
+        let last = self.messages().last()?;
+        (last.role == "assistant" && !last.id.is_empty()).then_some(&last.id)
+    }
+
     fn messages(&self) -> &[Message] {
         if self.items.is_empty() {
             &self.conversation
@@ -196,7 +243,15 @@ impl Detail {
         })
     }
     pub fn queue(&self) -> impl Iterator<Item = &Queued> + Clone {
-        self.prompt_queue.iter().filter(|q| q.visible())
+        self.unsettled_queue().filter(|q| q.visible())
+    }
+    pub fn steers(&self) -> impl Iterator<Item = &Queued> + Clone {
+        self.unsettled_queue().filter(|q| q.waiting_on_tool())
+    }
+    fn unsettled_queue(&self) -> impl Iterator<Item = &Queued> + Clone {
+        self.prompt_queue.iter().filter(|q| {
+            q.belongs_to(&self.session.id) && !self.echoed(&q.id, q.attribution.as_ref())
+        })
     }
     pub fn reorder(&self, from: &str, to: &str) -> Option<Vec<String>> {
         let mut ids: Vec<_> = self.queue().map(|q| q.id.clone()).collect();
@@ -209,15 +264,24 @@ impl Detail {
         ids.insert(target, moved);
         Some(ids)
     }
+    pub fn echoed(&self, id: &str, source: Option<&AppAttribution>) -> bool {
+        self.earlier_echoes.contains(id, source)
+            || self.messages().iter().any(|m| {
+                m.is_prompt()
+                    && m.attribution.as_ref() == source
+                    && m.belongs_to(&self.session.id)
+                    && m.message_id
+                        .as_deref()
+                        .is_some_and(|v| v.eq_ignore_ascii_case(id))
+            })
+    }
     pub fn received(&self, id: &str) -> bool {
-        self.messages().iter().any(|m| {
-            m.message_id
-                .as_deref()
-                .is_some_and(|v| v.eq_ignore_ascii_case(id))
-        }) || self
-            .prompt_queue
-            .iter()
-            .any(|q| q.id.eq_ignore_ascii_case(id))
+        self.echoed(id, None)
+            || self.prompt_queue.iter().any(|q| {
+                q.origin != "system"
+                    && q.belongs_to(&self.session.id)
+                    && q.matches_message(id, None)
+            })
     }
 }
 #[derive(Deserialize)]
@@ -227,10 +291,12 @@ pub(crate) struct HistoryPage {
     next_before: Option<String>,
 }
 
-fn prompts(messages: &[Message]) -> Vec<String> {
+fn prompts(session: &str, messages: &[Message]) -> Vec<String> {
     let mut entries = Vec::new();
     for m in messages.iter().filter(|m| {
-        m.role == "user"
+        m.is_prompt()
+            && m.belongs_to(session)
+            && m.attribution.is_none()
             && m.text_resource
                 .as_ref()
                 .and_then(|resource| resource.fields.first())
@@ -246,6 +312,7 @@ fn prompts(messages: &[Message]) -> Vec<String> {
 
 #[derive(Default)]
 pub(crate) struct History {
+    session: String,
     entries: Vec<String>,
     index: Option<usize>,
     tail_start: usize,
@@ -259,11 +326,16 @@ impl History {
     }
 
     pub fn update(&mut self, detail: &Detail) -> bool {
-        let entries = prompts(detail.messages());
-        if self.tail_cursor == detail.next_before && self.entries[self.tail_start..] == entries {
+        let session = &detail.session.id;
+        let entries = prompts(session, detail.messages());
+        if self.session.eq_ignore_ascii_case(session)
+            && self.tail_cursor == detail.next_before
+            && self.entries[self.tail_start..] == entries
+        {
             return false;
         }
         *self = Self {
+            session: session.clone(),
             entries,
             tail_cursor: detail.next_before.clone(),
             next: detail.next_before.clone(),
@@ -283,7 +355,7 @@ impl History {
     }
 
     pub fn prepend(&mut self, page: HistoryPage) {
-        let mut older = prompts(&page.items);
+        let mut older = prompts(&self.session, &page.items);
         if older.last() == self.entries.first() {
             older.pop();
         }

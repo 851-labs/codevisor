@@ -1,6 +1,9 @@
 use crate::{TranscriptPane, rows::Line};
-use gpui::{App, Context, MouseButton, Pixels, Point, Window, canvas, point, prelude::*, px};
+use gpui::{
+    App, Bounds, Context, MouseButton, Pixels, Point, Window, canvas, point, prelude::*, px,
+};
 use gpui_base::TextSelection;
+use gpui_component::text::{SourceHit, TextViewState};
 use std::{ops::Range, sync::Arc};
 
 #[derive(Clone, Debug)]
@@ -39,30 +42,34 @@ impl Endpoint {
 #[derive(Clone, Debug)]
 pub(crate) enum Extent {
     All,
-    Span { start: Endpoint, end: Endpoint },
+    Span { anchor: Endpoint, focus: Endpoint },
 }
 
 impl Extent {
-    pub fn between(a: Endpoint, b: Endpoint) -> Self {
-        let (start, end) = if (a.index, a.offset) <= (b.index, b.offset) {
-            (a, b)
-        } else {
-            (b, a)
+    pub fn between(anchor: Endpoint, focus: Endpoint) -> Self {
+        Self::Span { anchor, focus }
+    }
+
+    fn ordered(&self) -> Option<(&Endpoint, &Endpoint)> {
+        let Self::Span { anchor, focus } = self else {
+            return None;
         };
-        Self::Span { start, end }
+        if (anchor.index, anchor.offset) <= (focus.index, focus.offset) {
+            Some((anchor, focus))
+        } else {
+            Some((focus, anchor))
+        }
     }
 
     pub fn remap(&mut self, lines: &[Line]) -> bool {
         match self {
             Self::All => true,
-            Self::Span { start, end } => {
-                start.remap(lines) && end.remap(lines) && start.index <= end.index
-            }
+            Self::Span { anchor, focus } => anchor.remap(lines) && focus.remap(lines),
         }
     }
 
     pub fn range(&self, index: usize) -> Option<Range<usize>> {
-        let Self::Span { start, end } = self else {
+        let Some((start, end)) = self.ordered() else {
             return Some(0..usize::MAX);
         };
         if index < start.index || index > end.index {
@@ -82,10 +89,10 @@ impl Extent {
     }
 
     pub fn endpoint_text(&self, index: usize) -> Option<&str> {
-        let Self::Span { start, end } = self else {
+        let Self::Span { anchor, focus } = self else {
             return None;
         };
-        let row = [start, end]
+        let row = [focus, anchor]
             .into_iter()
             .find(|point| point.index == index)?;
         let range = self.range(index)?;
@@ -106,8 +113,27 @@ fn scroll_distance(overshoot: Pixels) -> Pixels {
     if overshoot < px(0.) { -step } else { step }
 }
 
+#[derive(PartialEq)]
+enum HitTarget {
+    Anchor,
+    Drag,
+    Selection,
+}
+
+struct TextHit<'a> {
+    index: usize,
+    state: &'a TextViewState,
+    source: SourceHit,
+    bounds: Bounds<Pixels>,
+}
+
 impl TranscriptPane {
-    fn endpoint(&self, position: Point<Pixels>, anchor: bool, cx: &App) -> Option<Endpoint> {
+    fn text_hit<'a>(
+        &self,
+        position: Point<Pixels>,
+        target: HitTarget,
+        cx: &'a App,
+    ) -> Option<TextHit<'a>> {
         let viewport = self.list.viewport_bounds();
         let first = self.list.logical_scroll_top().item_ix;
         let mut nearest = None;
@@ -125,9 +151,18 @@ impl TranscriptPane {
             let bounds = state.bounds().intersect(&viewport);
             if bounds.size.height <= px(1.)
                 || bounds.size.width <= px(1.)
-                || anchor && !bounds.contains(&position)
+                || target == HitTarget::Anchor && !bounds.contains(&position)
             {
                 continue;
+            }
+            if target == HitTarget::Selection {
+                let selected = match &self.selection.extent {
+                    Some(span) => span.range(index).is_some(),
+                    None => !state.selected_text().is_empty(),
+                };
+                if !selected {
+                    continue;
+                }
             }
             let hit = point(
                 position.x.clamp(bounds.left(), bounds.right() - px(1.)),
@@ -140,24 +175,49 @@ impl TranscriptPane {
             let Some(source) = state.source_offset_for_point(hit) else {
                 continue;
             };
-            let rendered = state.rendered_text();
-            let offset = if position.y < bounds.top() && bounds.top() > viewport.top() {
-                0
-            } else if position.y >= bounds.bottom() && bounds.bottom() < viewport.bottom() {
-                rendered.len()
-            } else {
-                rendered
-                    .range_for_source(source.offset()..rendered.source().len())
-                    .map_or(rendered.len(), |range| range.start)
-            };
             distance = delta;
-            nearest = Some((index, line.id(), offset, rendered));
+            nearest = Some(TextHit {
+                index,
+                state,
+                source,
+                bounds,
+            });
             if delta == px(0.) {
                 break;
             }
         }
-        let (index, id, offset, text) = nearest?;
-        Some(Endpoint::new(index, id, offset, text.as_str()))
+        nearest
+    }
+
+    pub(crate) fn selection_caret(
+        &self,
+        position: Point<Pixels>,
+        cx: &App,
+    ) -> Option<Bounds<Pixels>> {
+        let hit = self.text_hit(position, HitTarget::Selection, cx)?;
+        hit.state
+            .bounds_for_source_offset(hit.source.offset(), hit.source.affinity())
+    }
+
+    fn endpoint(&self, position: Point<Pixels>, target: HitTarget, cx: &App) -> Option<Endpoint> {
+        let hit = self.text_hit(position, target, cx)?;
+        let viewport = self.list.viewport_bounds();
+        let rendered = hit.state.rendered_text();
+        let offset = if position.y < hit.bounds.top() && hit.bounds.top() > viewport.top() {
+            0
+        } else if position.y >= hit.bounds.bottom() && hit.bounds.bottom() < viewport.bottom() {
+            rendered.len()
+        } else {
+            rendered
+                .range_for_source(hit.source.offset()..rendered.source().len())
+                .map_or(rendered.len(), |range| range.start)
+        };
+        Some(Endpoint::new(
+            hit.index,
+            self.rows[hit.index].id(),
+            offset,
+            rendered.as_str(),
+        ))
     }
 
     pub(crate) fn selection_surface(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -186,15 +246,26 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.reset_selection(cx);
         if event.click_count == 1
-            && !event.modifiers.shift
             && TextSelection::is_selectable_at(event.position, window, cx)
+            && let Some(cursor) = self.endpoint(event.position, HitTarget::Anchor, cx)
         {
-            self.selection.anchor = self.endpoint(event.position, true, cx);
-            if self.selection.anchor.is_some() {
-                cx.notify();
+            let previous = std::mem::take(&mut self.selection);
+            if !event.modifiers.shift {
+                self.selection.anchor = Some(cursor);
+            } else if let Some(anchor) = previous
+                .extent
+                .and_then(|extent| extent.into_anchor(&self.rows))
+            {
+                TextSelection::clear(window, cx);
+                window.focus(&self.focus, cx);
+                self.selection.extent = Some(Extent::between(anchor.clone(), cursor));
+                self.selection.anchor = Some(anchor);
+                cx.stop_propagation();
             }
+            cx.notify();
+        } else {
+            self.reset_selection(cx);
         }
     }
 
@@ -240,7 +311,7 @@ impl TranscriptPane {
             TextSelection::clear(window, cx);
             window.focus(&self.focus, cx);
         }
-        if let Some(cursor) = self.endpoint(position, false, cx) {
+        if let Some(cursor) = self.endpoint(position, HitTarget::Drag, cx) {
             self.selection.extent = Some(Extent::between(anchor.clone(), cursor));
             cx.notify();
         }

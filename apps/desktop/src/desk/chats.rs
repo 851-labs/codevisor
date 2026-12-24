@@ -1,0 +1,257 @@
+mod host;
+mod restore;
+
+use super::fleet::{PeerAction, PeerTarget};
+use super::{Content, Desk, Pane, Workspace};
+use crate::launch::Existing;
+use desktop_chat::{ChatEvent, ChatPane, OpenDocument};
+use desktop_core::navigation::Session;
+use gpui::{App, AppContext, Context, Window};
+
+fn unstarted(session: &Session, sent: bool, bot: bool) -> bool {
+    !sent
+        && !bot
+        && !session.is_archived
+        && session
+            .agent_session_id
+            .as_deref()
+            .is_none_or(str::is_empty)
+        && !matches!(
+            session.sidebar_state.as_str(),
+            "inProgress" | "waitingForUser" | "errored"
+        )
+}
+
+impl Desk {
+    pub(super) fn thread(&self, cx: &App) -> Option<gpui::Entity<ChatPane>> {
+        if self.archived() {
+            return None;
+        }
+        let pane = if self.bots.is_some() {
+            self.main_pane()?
+        } else {
+            self.current()?
+        };
+        match self.views.get(&pane.id)? {
+            Content::Chat(_, view) if view.read(cx).has_open_bot_thread(cx) => Some(view.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn resume_plugin_sign_in(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((source, request)) = self.plugin_sign_in.take() else {
+            return false;
+        };
+        if !self.visible
+            || self.account_session.is_none()
+            || self.archived()
+            || self.offline.is_some()
+            || !self
+                .layout()
+                .and_then(crate::layout::Layout::active)
+                .is_some_and(|tab| tab.contains(&source))
+        {
+            return false;
+        }
+        let Some(Content::Chat(_, chat)) = self.views.get(&source) else {
+            return false;
+        };
+        self.machine_for(chat.read(cx).connection_id()).is_some()
+            && chat.update(cx, |pane, cx| {
+                pane.resume_plugin_after_cloud_sign_in(request, window, cx)
+            })
+    }
+
+    pub(super) fn chat_view(
+        &self,
+        pane: &Pane,
+        session: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Content> {
+        let client = self.session_client(pane.resource_server_id.as_deref())?;
+        let connection = client.connection_id();
+        let machine = self.machine_for(connection)?.id.clone();
+        let desk = cx.weak_entity();
+        let source = pane.id.clone();
+        let chat = cx.new(|cx| {
+            let key = cx.entity_id();
+            ChatPane::new(client, session.into(), window, cx).on_plugin_app(
+                move |resource, w, cx| {
+                    desk.update(cx, |desk, cx| {
+                        desk.open_plugin_app(&source, key, resource, w, cx)
+                    })
+                    .unwrap_or(false)
+                },
+            )
+        });
+        self.configure_chat(&chat, window, cx);
+        let state = self.bot_state_on(connection, session, cx);
+        chat.update(cx, |pane, cx| pane.set_bot_state(state, window, cx));
+        let drafts = self.profile.read(cx).drafts.clone();
+        let session_key = session.to_owned();
+        if let Some(saved) = drafts.chat(&machine, session) {
+            chat.update(cx, |view, cx| view.restore_draft(saved, window, cx));
+        }
+        Self::connect_harness_settings(&chat, |pane| Some(pane.connection_id()), window, cx);
+        Self::watch_transcript(&chat, &pane.id, window, cx);
+        let source = pane.id.clone();
+        cx.subscribe_in(&chat, window, move |this, chat, request:&desktop_chat::PluginCloudSignInRequested, window, cx| {
+            if !this.visible || this.modal_open() || this.archived() || this.offline.is_some()
+                || !matches!(this.views.get(&source), Some(Content::Chat(_, current)) if current == chat)
+                || !this.layout().and_then(crate::layout::Layout::active).is_some_and(|tab|tab.contains(&source))
+                || this.machine_for(connection).is_none() {return;}
+            this.plugin_sign_in = Some((source.clone(),*request));
+            if this.account_session.is_some() {
+                this.resume_plugin_sign_in(window,cx);
+            } else {
+                cx.emit(super::DeskEvent::Account);
+            }
+        }).detach();
+        let source = pane.id.clone();
+        cx.subscribe_in(&chat, window, move |this, chat, event: &ChatEvent, window, cx| {
+            if !matches!(this.views.get(&source), Some(Content::Chat(_, current)) if current == chat) {
+                return;
+            }
+            if let ChatEvent::DraftChanged(saved) = event {
+                drafts.save_chat(&machine, &session_key, saved);
+                return;
+            }
+            if this.bot_pages.pane(&source).is_some() {
+                let link=match event {
+                    ChatEvent::OpenDocument(target) => Some(target.clone()),
+                    ChatEvent::OpenFile(path) => Some(OpenDocument {path:path.clone(),line:None}),
+                    _ => None,
+                };
+                if let Some(link)=link {
+                    if this.visible && !this.modal_open() && this.presented_agent().is_some_and(|p|p.id==source){
+                        this.preview_session_document(connection,&session_key,&link,window,cx);
+                    }
+                    return;
+                }
+            }
+            if let ChatEvent::OpenSession(id) = event && this.route_bot_page(connection,id,window,cx) { return; }
+            if connection != this.client.connection_id() {
+                let action = match event {
+                    ChatEvent::OpenSession(id) => PeerAction::Session(id.clone()),
+                    ChatEvent::OpenFile(path) => PeerAction::Document {
+                        session: session_key.clone(),
+                        target: OpenDocument { path:path.clone(), line:None }
+                    },
+                    ChatEvent::OpenDocument(target) => PeerAction::Document {
+                        session: session_key.clone(), target: target.clone(),
+                    },
+                    ChatEvent::Changed => {
+                        if let Some(desk) = this.peer(connection) {
+                            desk.read(cx).refresh();
+                        }
+                        return;
+                    }
+                    ChatEvent::ThreadChanged => {cx.notify();return;}
+                    ChatEvent::DraftChanged(_) => return,
+                };
+                this.send_to_peer(PeerTarget { connection, action }, cx);
+                return;
+            }
+            match event {
+                ChatEvent::Changed => this.refresh(),
+                ChatEvent::OpenSession(id) => this.pick_session(id, window, cx),
+                ChatEvent::OpenFile(path) => this.open_file(path.clone(), false, window, cx),
+                ChatEvent::OpenDocument(target) => this.open_chat_document(&session_key, target, window, cx),
+                ChatEvent::ThreadChanged => cx.notify(),
+                ChatEvent::DraftChanged(_) => {}
+            }
+        }).detach();
+        Some(Content::Chat(session.into(), chat))
+    }
+
+    pub(super) fn is_new_chat(&self, pane: &Pane, workspace: &Workspace, cx: &App) -> bool {
+        if pane.provider_id != "codevisor"
+            || pane.pane_type != "chat"
+            || pane
+                .resource_server_id
+                .as_ref()
+                .is_some_and(|id| *id != self.machine.id)
+        {
+            return false;
+        }
+        let Some(id) = pane.session_id() else {
+            return pane.resource_id.is_none() && pane.resource_kind.is_none();
+        };
+        let store = &self.profile.read(cx).drafts;
+        if let Some(saved) = store.launcher(&self.machine.id, Some(&pane.id))
+            && let Some(reserved) = saved.pending_session()
+        {
+            return reserved.eq_ignore_ascii_case(id);
+        }
+        let bot = self
+            .nav
+            .project(&workspace.project_id)
+            .is_some_and(|p| p.is_bot);
+        self.nav.session(id).is_some_and(|session| {
+            unstarted(session, self.sent_sessions.contains(id), bot)
+                && store.chat(&self.machine.id, id).is_none()
+        })
+    }
+
+    pub(super) fn new_chat_view(
+        &self,
+        pane: &Pane,
+        workspace: &Workspace,
+        cwd: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Content> {
+        let existing = Existing {
+            workspace: workspace.id.clone(),
+            project: workspace.project_id.clone(),
+            pane: pane.id.clone(),
+            worktree: self
+                .nav
+                .main_session(workspace)
+                .and_then(|s| s.worktree_name.clone()),
+        };
+        let launcher = Self::launcher(
+            self.client.clone(),
+            &self.machine.id,
+            &self.profile,
+            &self.state,
+            Some(existing),
+            window,
+            cx,
+        );
+        let accepted = launcher.update(cx, |view, cx| {
+            if let Some(cwd) = cwd {
+                view.set_pane_cwd(cwd, cx);
+            }
+            pane.session_id().is_none() || view.adopt_pane(pane, cx)
+        });
+        accepted.then_some(Content::New(launcher))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn first_send_stays_in_the_chat_even_when_the_harness_id_arrives_later() {
+        let mut session: Session = serde_json::from_value(json!({
+            "id":"chat","projectId":"project","title":"New Chat","harnessId":"test","createdAt":""
+        }))
+        .unwrap();
+        assert!(unstarted(&session, false, false));
+        assert!(!unstarted(&session, true, false));
+        assert!(!unstarted(&session, false, true));
+        session.sidebar_state = "inProgress".into();
+        assert!(!unstarted(&session, false, false));
+        session.sidebar_state.clear();
+        session.agent_session_id = Some("native".into());
+        assert!(!unstarted(&session, false, false));
+    }
+}

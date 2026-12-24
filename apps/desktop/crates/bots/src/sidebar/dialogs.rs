@@ -84,20 +84,31 @@ impl BotSidebar {
             input: sheet::input(name, "Name", window, cx),
             rename: matches!(prompt, SectionPrompt::Rename(_)),
         });
+        let generation = std::rc::Rc::downgrade(&self.generation);
         cx.subscribe(&view, move |sidebar, _, confirmed: &Confirmed, cx| {
+            if generation.upgrade().is_none() {
+                return;
+            }
             let sections = &sidebar.roster.sections;
-            let changes = match &prompt {
+            let (moving, changes) = match &prompt {
                 SectionPrompt::Create { moving } => {
                     if let Some(id) = moving
                         && sidebar.roster.by_id(id).is_none_or(|c| c.bot.is_archived)
                     {
                         return;
                     }
-                    sections.create(Uuid::new_v4(), &confirmed.0, moving.as_deref())
+                    let member = moving
+                        .as_deref()
+                        .and_then(|id| sidebar.roster.by_id(id))
+                        .map(|c| c.bot.id.as_str());
+                    (
+                        moving.as_deref(),
+                        sections.create(Uuid::new_v4(), &confirmed.0, member),
+                    )
                 }
-                SectionPrompt::Rename(id) => sections.rename(*id, &confirmed.0),
+                SectionPrompt::Rename(id) => (None, sections.rename(*id, &confirmed.0)),
             };
-            sidebar.change_sections(changes, cx);
+            sidebar.change_sections(moving, changes, cx);
         })
         .detach();
         sheet::present(&view, window, cx);
@@ -105,10 +116,12 @@ impl BotSidebar {
 
     pub(super) fn confirm_delete(&self, bot: &Bot, window: &mut Window, cx: &mut Context<Self>) {
         let title = format!("Delete {}?", bot.name);
-        let id = bot.id.clone();
+        let bot = bot.clone();
+        let generation = std::rc::Rc::downgrade(&self.generation);
         let sidebar = cx.weak_entity();
         window.open_alert_dialog(cx, move |alert, _, _| {
-            let id = id.clone();
+            let bot = bot.clone();
+            let generation = generation.clone();
             let sidebar = sidebar.clone();
             alert
                 .centered()
@@ -119,7 +132,9 @@ impl BotSidebar {
                 .ok_variant(ButtonVariant::Danger)
                 .cancel_text("Cancel")
                 .on_ok(move |_, _, cx| {
-                    let _ = sidebar.update(cx, |view, cx| view.delete(&id, cx));
+                    if generation.upgrade().is_some() {
+                        let _ = sidebar.update(cx, |view, cx| view.delete(bot.clone(), cx));
+                    }
                     true
                 })
         });

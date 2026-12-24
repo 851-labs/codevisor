@@ -1,10 +1,13 @@
 use super::*;
 use crate::{screen::Screen, tests::viewport};
 use alacritty_terminal::{
-    index::{Column, Side},
+    index::{Column, Point, Side},
     selection::SelectionType,
 };
-use gpui::px;
+use gpui::{
+    accesskit::{NodeId, TextPosition},
+    px,
+};
 
 fn text(screen: &Snapshot) -> String {
     screen
@@ -184,4 +187,78 @@ fn history_refreshes_once_after_output_stops_and_resets_discard_stale_text_immed
     screen.set_accessible(false);
     assert!(screen.snapshot_at(due).document.is_none());
     assert_eq!(screen.accessibility_deadline(), None);
+}
+
+#[test]
+fn native_selection_uses_utf16_offsets_and_masks_hidden_text_in_reverse_drags() {
+    let mut screen = Screen::new(viewport());
+    screen.write("😀\r\na文e\u{301}\x1b[8mx\x1b[0mb".as_bytes(), false, false);
+    screen.local(Local::Select(
+        SelectionType::Simple,
+        Point::new(1, Column(5)),
+        Side::Right,
+    ));
+    screen.local(Local::Extend(Point::new(1, Column(2)), Side::Left));
+    let snapshot = screen.snapshot();
+    let selected = snapshot.native_selection().unwrap();
+    assert_eq!(selected.range, 4..9);
+    assert_eq!(selected.text, "文e\u{301} b");
+    let ids = [NodeId(1), NodeId(2)];
+    let selection = snapshot
+        .text_selection(&snapshot.accessible_runs(), &ids)
+        .unwrap();
+    assert_eq!(selection.anchor.character_index, 5);
+    assert_eq!(selection.focus.character_index, 1);
+}
+
+#[test]
+fn pending_wrap_places_the_caret_after_the_last_glyph_and_line_selection_includes_the_break() {
+    let mut screen = Screen::new(viewport());
+    screen.write("12345678文".as_bytes(), false, false);
+    let snapshot = screen.snapshot();
+    let ids = [NodeId(1), NodeId(2), NodeId(3)];
+    let caret = snapshot
+        .text_selection(&snapshot.accessible_runs(), &ids)
+        .unwrap();
+    assert_eq!(caret.focus.character_index, 9);
+    screen.write(b"more\r\nnext", false, false);
+    screen.local(Local::Select(
+        SelectionType::Lines,
+        Point::new(1, Column(1)),
+        Side::Left,
+    ));
+    let snapshot = screen.snapshot();
+    assert_eq!(
+        snapshot.native_selection().unwrap().text,
+        "12345678文more\n"
+    );
+    let selection = snapshot
+        .text_selection(&snapshot.accessible_runs(), &ids)
+        .unwrap();
+    assert_eq!(
+        selection.focus,
+        TextPosition {
+            node: ids[1],
+            character_index: 5
+        }
+    );
+}
+
+#[test]
+fn selecting_new_output_refreshes_a_cached_history_before_the_next_scheduled_refresh() {
+    let mut screen = Screen::new(viewport());
+    screen.set_accessible(true);
+    screen.write(b"zero\r\none\r\ntwo\r\nthree", false, false);
+    let now = std::time::Instant::now();
+    let _ = screen.snapshot_at(now);
+    screen.write(b"\r\nfour", false, false);
+    screen.local(Local::Select(
+        SelectionType::Semantic,
+        Point::new(2, Column(2)),
+        Side::Left,
+    ));
+    let snapshot = screen.snapshot_at(now);
+    let selection = snapshot.native_selection().unwrap();
+    assert_eq!(selection.text, "four");
+    assert_eq!(selection.range, 19..23);
 }

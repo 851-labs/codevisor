@@ -8,7 +8,29 @@ use crate::{engine::Command, paint::Geometry, screen::Local};
 pub(super) struct Wheel {
     x: f32,
     y: f32,
-    reporting: bool,
+    destination: Destination,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Destination {
+    #[default]
+    History,
+    Application,
+    Arrows,
+}
+
+impl Destination {
+    fn for_event(e: &ScrollEvent, mode: TermMode, capture_shift: bool) -> Self {
+        if super::captured(mode, e.modifiers, capture_shift) {
+            Self::Application
+        } else if !e.modifiers.shift
+            && mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL)
+        {
+            Self::Arrows
+        } else {
+            Self::History
+        }
+    }
 }
 
 impl Wheel {
@@ -19,13 +41,14 @@ impl Wheel {
         mac_scale: Option<f32>,
         mode: TermMode,
         cell: CellPoint<usize>,
+        capture_shift: bool,
     ) -> Option<Command> {
-        let reporting = !e.modifiers.shift && mode.intersects(TermMode::MOUSE_MODE);
+        let destination = Destination::for_event(e, mode, capture_shift);
         if matches!(e.touch_phase, TouchPhase::Started | TouchPhase::Cancelled)
-            || self.reporting != reporting
+            || self.destination != destination
         {
             *self = Self {
-                reporting,
+                destination,
                 ..Self::default()
             };
         }
@@ -51,8 +74,11 @@ impl Wheel {
             ScrollDelta::Lines(delta) => (delta.x, delta.y),
         };
         let lines = accumulate(&mut self.y, dy);
-        if reporting {
-            let cols = accumulate(&mut self.x, dx);
+        let cols = accumulate(&mut self.x, dx);
+        if e.touch_phase == TouchPhase::Ended {
+            *self = Self::default();
+        }
+        if destination == Destination::Application {
             let mut data = String::new();
             for (count, code) in [
                 (lines, if lines > 0 { 64 } else { 65 }),
@@ -68,7 +94,7 @@ impl Wheel {
         if lines == 0 {
             return None;
         }
-        if !e.modifiers.shift && mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
+        if destination == Destination::Arrows {
             let prefix = if mode.contains(TermMode::APP_CURSOR) {
                 'O'
             } else {
@@ -111,6 +137,7 @@ mod tests {
             mac_scale,
             mode,
             CellPoint::new(2, Column(1)),
+            false,
         )
     }
 
@@ -176,5 +203,32 @@ mod tests {
         assert!(
             matches!(wheel(&mut state, &e, None, alt), Some(Command::Mouse(s)) if s == "\x1bOA\x1bOA")
         );
+    }
+
+    #[test]
+    fn a_gesture_never_transfers_fractional_history_scroll_to_an_application() {
+        let mut state = Wheel::default();
+        let mut event = ScrollEvent {
+            delta: ScrollDelta::Pixels(point(px(0.), px(12.))),
+            ..ScrollEvent::default()
+        };
+        assert!(wheel(&mut state, &event, None, TermMode::NONE).is_none());
+        let alt = TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL;
+        event.touch_phase = TouchPhase::Ended;
+        assert!(wheel(&mut state, &event, None, alt).is_none());
+        event.touch_phase = TouchPhase::Moved;
+        assert!(wheel(&mut state, &event, None, alt).is_none());
+        event.modifiers.shift = true;
+        event.delta = ScrollDelta::Lines(point(0., 1.));
+        let mode = TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;
+        let command = state.command(
+            &event,
+            Geometry::default(),
+            None,
+            mode,
+            CellPoint::new(0, Column(0)),
+            true,
+        );
+        assert!(matches!(command, Some(Command::Mouse(s)) if s == "\x1b[<68;1;1M"));
     }
 }

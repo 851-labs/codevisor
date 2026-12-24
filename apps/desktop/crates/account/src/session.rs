@@ -14,6 +14,18 @@ struct Snapshot {
     pins: Result<Arc<pins::Pins>>,
 }
 
+enum SessionUpdate {
+    Hub(Result<Update>),
+    Refresh(Result<Snapshot>),
+}
+
+enum Effect {
+    None,
+    Expired,
+    CloseRemotes,
+    Reconcile { refresh: bool },
+}
+
 impl Snapshot {
     async fn fetch(
         cloud: &Cloud,
@@ -41,6 +53,7 @@ impl AccountPane {
     ) -> Task<()> {
         cx.spawn(async move |weak, cx| {
             let (tx, mut rx) = mpsc::channel(32);
+            let owner = token.clone();
             let work = desktop_core::background(async move {
                 realtime::maintain(cloud, token, identity, tx).await;
                 Ok(())
@@ -49,7 +62,7 @@ impl AccountPane {
                 while let Some(update) = rx.recv().await {
                     if weak
                         .update(cx, |pane, cx| {
-                            pane.apply_hub(update, cx);
+                            pane.apply_update(&owner, SessionUpdate::Hub(update), cx);
                             cx.notify();
                         })
                         .is_err()
@@ -62,20 +75,18 @@ impl AccountPane {
         })
     }
 
-    fn apply_hub(&mut self, update: Result<Update>, cx: &mut Context<Self>) {
+    fn apply_update(&mut self, owner: &Token, update: SessionUpdate, cx: &mut Context<Self>) {
         let Some(session) = &mut self.session else {
             return;
         };
-        match update {
-            Err(Problem::Expired) => self.fail(Problem::Expired, cx),
-            Err(problem) => {
-                session.hub_error = Some(problem);
-                session.refresh = None;
+        match session.apply(owner, update) {
+            Effect::None => {}
+            Effect::Expired => self.fail(Problem::Expired, cx),
+            Effect::CloseRemotes => {
                 #[cfg(feature = "relay")]
                 self.close_remotes(cx);
             }
-            Ok(update) => {
-                let refresh = session.receive(update);
+            Effect::Reconcile { refresh } => {
                 #[cfg(feature = "relay")]
                 self.reconcile_remotes(cx);
                 if refresh {
@@ -96,6 +107,7 @@ impl AccountPane {
         let user = session.user.id.clone();
         #[cfg(feature = "relay")]
         let previous = session.remotes.pins.as_ref().ok().cloned();
+        let owner = token.clone();
         session.refresh = Some(desktop_ui::run(
             cx,
             async move {
@@ -112,31 +124,12 @@ impl AccountPane {
                 )
                 .await)
             },
-            |pane, result, cx| {
-                pane.refreshed(result.unwrap_or(Err(Problem::Network)), cx);
+            move |pane, result, cx| {
+                let update = SessionUpdate::Refresh(result.unwrap_or(Err(Problem::Network)));
+                pane.apply_update(&owner, update, cx);
             },
         ));
         cx.notify();
-    }
-
-    fn refreshed(&mut self, result: Result<Snapshot>, cx: &mut Context<Self>) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        session.refresh = None;
-        match result {
-            Ok(snapshot) => {
-                session.refresh_error = None;
-                session.roster = snapshot.machines;
-                #[cfg(feature = "relay")]
-                {
-                    session.remotes.pins = snapshot.pins;
-                    self.reconcile_remotes(cx);
-                }
-            }
-            Err(Problem::Expired) => self.fail(Problem::Expired, cx),
-            Err(problem) => session.refresh_error = Some(problem),
-        }
     }
 
     pub fn network_changed(&mut self, cx: &mut Context<Self>) {
@@ -157,10 +150,63 @@ impl AccountPane {
 }
 
 impl Session {
-    pub(super) fn is_local(&self, id: &str) -> bool {
+    pub(super) fn sign_out(self) -> impl Iterator<Item = AccountEvent> {
+        #[cfg(feature = "relay")]
+        let closed = {
+            let mut remotes = self.remotes;
+            remotes.close()
+        };
+        #[cfg(not(feature = "relay"))]
+        let closed = Vec::new();
+        closed.into_iter().chain([AccountEvent::SignedOut])
+    }
+
+    pub(super) fn protected_local_id(&self) -> Option<&str> {
         self.local_machine
             .as_ref()
-            .is_some_and(|local| local.id == id)
+            .map(|machine| machine.id.as_str())
+    }
+
+    pub(super) fn is_local(&self, id: &str) -> bool {
+        self.protected_local_id() == Some(id) && self.roster.get(id).is_some()
+    }
+
+    fn apply(&mut self, owner: &Token, update: SessionUpdate) -> Effect {
+        if !self.token.same_instance(owner) {
+            return Effect::None;
+        }
+        match update {
+            SessionUpdate::Hub(Err(Problem::Expired))
+            | SessionUpdate::Refresh(Err(Problem::Expired)) => Effect::Expired,
+            SessionUpdate::Hub(Err(problem)) => {
+                self.hub_error = Some(problem);
+                self.refresh = None;
+                Effect::CloseRemotes
+            }
+            SessionUpdate::Hub(Ok(update)) => Effect::Reconcile {
+                refresh: self.receive(update),
+            },
+            SessionUpdate::Refresh(result) => self.refreshed(result),
+        }
+    }
+
+    fn refreshed(&mut self, result: Result<Snapshot>) -> Effect {
+        self.refresh = None;
+        match result {
+            Ok(snapshot) => {
+                self.refresh_error = None;
+                self.roster = snapshot.machines;
+                #[cfg(feature = "relay")]
+                {
+                    self.remotes.pins = snapshot.pins;
+                }
+                Effect::Reconcile { refresh: false }
+            }
+            Err(problem) => {
+                self.refresh_error = Some(problem);
+                Effect::None
+            }
+        }
     }
 
     fn receive(&mut self, update: Update) -> bool {

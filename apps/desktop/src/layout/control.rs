@@ -1,4 +1,4 @@
-use super::{Direction, Layout, NewTab, Tree};
+use super::{Direction, Layout, LocalTab, Tree, geometry::valid_ratio};
 use desktop_control::{Edge, LayoutAction, SplitContext};
 use std::collections::{HashMap, HashSet};
 
@@ -80,10 +80,9 @@ impl Tree {
             && *a > 0.
             && *b > 0.
             && (a + b - 1.).abs() < 1e-6
-            && (*a as f32) > 0.
-            && (*a as f32) < 1.
+            && let Some(value) = valid_ratio((a / (a + b)) as f32)
         {
-            *ratio = *a as f32;
+            *ratio = value;
             return Ok(());
         }
         Err("Fractions must be positive and sum to 1")
@@ -102,12 +101,15 @@ impl Layout {
         self.tabs.iter().find(|t| self.tab_id(t) == id)
     }
 
-    pub fn add_blank(
+    pub fn add_local(
         &mut self,
-        tab: &NewTab,
+        tab: &LocalTab,
         split: Option<(&str, Direction)>,
         focus: bool,
     ) -> Result<(), &'static str> {
+        if tab.id.is_empty() || self.tabs.iter().any(|tree| tree.contains(&tab.id)) {
+            return Err("A new leaf needs a unique id");
+        }
         if let Some((anchor, direction)) = split {
             let previous = self.tab_focus(self.require_leaf(anchor)?).to_owned();
             let selected = self.focus.clone();
@@ -117,7 +119,7 @@ impl Layout {
                 self.select(&selected);
             }
         } else {
-            self.tabs.push(Tree::Leaf(tab.id.clone()));
+            self.append_tab(&tab.id, false);
             if focus || self.active().is_none() {
                 self.select(&tab.id);
             }
@@ -166,17 +168,17 @@ impl Layout {
         workspace: &str,
         action: LayoutAction,
         focus: bool,
-    ) -> Result<Option<NewTab>, &'static str> {
+    ) -> Result<Option<LocalTab>, &'static str> {
         let old_focus = self.focus.clone();
         match action {
             LayoutAction::NewTab => {
-                let blank = NewTab::new(workspace);
-                self.add_blank(&blank, None, focus)?;
+                let blank = LocalTab::new(workspace);
+                self.add_local(&blank, None, focus)?;
                 return Ok(Some(blank));
             }
             LayoutAction::Split { leaf_id, edge } => {
-                let blank = NewTab::new(workspace);
-                self.add_blank(&blank, Some((&leaf_id, edge.into())), focus)?;
+                let blank = LocalTab::new(workspace);
+                self.add_local(&blank, Some((&leaf_id, edge.into())), focus)?;
                 return Ok(Some(blank));
             }
             LayoutAction::Move {
@@ -232,6 +234,30 @@ mod tests {
         let mut layout = Layout::default();
         layout.reconcile(["a", "b", "c", "d"]);
         layout
+    }
+
+    #[test]
+    fn returning_local_leaf_cannot_steal_a_surviving_tab_or_be_added_twice() {
+        let mut layout = layout();
+        layout.group("b", "a", Direction::Right);
+        layout.reconcile(["b", "c", "d"]);
+        let tab = LocalTab {
+            workspace: "ws".into(),
+            id: "a".into(),
+            subagent: None,
+        };
+        layout.add_local(&tab, None, false).unwrap();
+        let id = layout.tab_id(layout.tabs.last().unwrap()).to_owned();
+        assert_ne!(id, "a");
+        assert_eq!(layout.tab("a").unwrap().first(), "b");
+        let original = layout.clone();
+        for split in [None, Some(("c", Direction::Up))] {
+            assert!(layout.add_local(&tab, split, true).is_err());
+            assert_eq!(layout, original);
+        }
+        layout.reconcile(["a", "b", "c", "d"]);
+        assert_eq!(layout.tab(&id).unwrap().first(), "a");
+        assert_eq!(layout.focus, "b");
     }
 
     #[test]
@@ -315,6 +341,20 @@ mod tests {
         let result = layout.tab("a").unwrap().splits();
         assert_eq!(result[0].fractions, [0.5, 0.5]);
         assert_eq!(result[1].fractions, [0.25, 0.75]);
+        let saved = serde_json::to_vec(&layout).unwrap();
+        let mut restored: Layout = serde_json::from_slice(&saved).unwrap();
+        restored.reconcile(["a", "b", "c", "d"]);
+        for source in [&layout, &restored] {
+            let tree = source.tab("a").unwrap();
+            for (height, expected) in [(501., 250.), (801., 280.), (1201., 300.)] {
+                let size = crate::layout::floating::Size {
+                    width: 801.,
+                    height,
+                };
+                assert_eq!(tree.leaf_size("c", size).unwrap().height, expected);
+            }
+            assert_eq!(tree.splits()[1].fractions, [0.25, 0.75]);
+        }
     }
 
     #[test]

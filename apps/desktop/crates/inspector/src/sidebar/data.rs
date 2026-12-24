@@ -1,3 +1,4 @@
+use desktop_core::navigation::Machine;
 use serde::Deserialize;
 
 #[derive(Default)]
@@ -10,7 +11,6 @@ pub(super) struct WorkspaceData {
     pub size: Option<u64>,
     pub changes: Changes,
     pub mirrors: Vec<Mirror>,
-    pub subscriptions: Vec<Subscription>,
     pub tasks: Vec<Background>,
     pub commands: Vec<Command>,
     pub jobs: Vec<Job>,
@@ -18,7 +18,7 @@ pub(super) struct WorkspaceData {
     pub limits: Option<Limits>,
     pub context: Option<SessionContext>,
     pub stats: Option<Stats>,
-    pub latency: Option<u128>,
+    pub latency: Option<f64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -54,22 +54,10 @@ pub struct Project {
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub id: String,
-    pub title: String,
     pub project_id: String,
     pub worktree_name: Option<String>,
-    pub created_by_agent_id: Option<String>,
     pub harness_id: String,
-    pub sidebar_state: Option<String>,
     pub usage: Option<Usage>,
-    #[serde(default)]
-    pub is_archived: bool,
-}
-
-#[derive(Deserialize)]
-pub struct Machine {
-    pub name: String,
-    pub platform: Option<String>,
-    pub arch: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -133,27 +121,14 @@ pub struct Mirror {
 }
 
 #[derive(Deserialize)]
-pub struct Subscriptions {
-    pub subscriptions: Vec<Subscription>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Subscription {
-    pub id: String,
-    pub plugin_name: String,
-    pub event: String,
-    pub event_title: Option<String>,
-    pub label: Option<String>,
-    pub explained: String,
-    pub fires_at: Option<String>,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transcript {
     #[serde(default)]
     pub background_tasks: Vec<Background>,
+}
+
+#[derive(Deserialize)]
+pub struct HarnessTranscript {
     pub usage: Option<Usage>,
 }
 
@@ -161,20 +136,21 @@ pub struct Transcript {
 #[serde(rename_all = "camelCase")]
 pub struct Background {
     pub id: String,
+    pub task_type: Option<String>,
+    pub started_at: Option<String>,
+    pub tool_use_id: Option<String>,
     pub description: String,
     pub status: String,
     pub command: Option<String>,
-    #[serde(default)]
-    pub has_output: bool,
-    #[serde(default)]
-    pub can_stop: bool,
+    pub has_output: Option<bool>,
+    pub can_stop: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Command {
     pub task_id: String,
-    pub session_id: String,
+    pub started_at: Option<String>,
     pub machine: Target,
     pub description: String,
     pub command: String,

@@ -222,6 +222,9 @@ const DEFINITIONS: &[(&str, &[Definition])] = &[
     (
         "Browser",
         &[
+            ("Open Location", "⌘L", "While browsing"),
+            ("Reload Page", "⌘R", "While browsing"),
+            ("Reload Page Ignoring Cache", "⇧⌘R", "While browsing"),
             ("Zoom In", "⌘+ / ⌘=", "While browsing"),
             ("Zoom Out", "⌘-", "While browsing"),
             ("Reset Zoom", "⌘0", "While browsing"),
@@ -229,7 +232,20 @@ const DEFINITIONS: &[(&str, &[Definition])] = &[
     ),
     (
         "Transcript",
-        &[("Find…", "⌘F", "Searches the current chat or browser page")],
+        &[
+            (
+                "Find…",
+                "⌘F",
+                "Searches the current chat, file or browser page",
+            ),
+            ("Find Next", "⌘G", "In a chat or browser page"),
+            ("Find Previous", "⇧⌘G", "In a chat or browser page"),
+            (
+                "Add Selection to Chat",
+                "⌘L",
+                "With text selected in the transcript",
+            ),
+        ],
     ),
     (
         "Composer",
@@ -293,6 +309,11 @@ mod tests {
         let pc = catalog(false);
         assert_eq!(matches(&pc, "ctrl-alt-up"), ["Previous Workspace"]);
         assert!(matches(&pc, "cmd-shift-d").is_empty());
+        assert_eq!(
+            matches(&pc, "ctrl-l"),
+            ["Open Location", "Add Selection to Chat"]
+        );
+        assert_eq!(matches(&mac, "Cmd-Shift-G"), ["Find Previous"]);
     }
 
     #[test]

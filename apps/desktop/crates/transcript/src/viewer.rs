@@ -1,178 +1,110 @@
+mod document;
+mod download;
+mod markup;
+mod panel;
+
 use crate::{
     TranscriptPane,
+    attachment::{File, Preview},
     attachment_group::Group,
-    media::{File, Visual},
-    output::Output,
-    pictures::{Picture, Source},
+    pictures::{Source, render_inline},
 };
-use desktop_ui::{column, row};
-use gpui::{
-    AnyElement, App, ClipboardItem, Context, FocusHandle, Task, Window, div, img, prelude::*, px,
-};
-use gpui_component::{ActiveTheme, spinner::Spinner};
+use anyhow::Result;
+use desktop_media::{keyboard, preview};
+use document::{Document, Pages};
+use gpui::{App, Context, Entity, FocusHandle, RenderImage, Task, Window, prelude::*};
 use std::sync::Arc;
 
 pub(crate) struct Viewer {
     group: Group,
     phase: Phase,
-    actual_size: bool,
+    pages: Pages,
     previous: Option<FocusHandle>,
+    show_download: bool,
+    show_source: bool,
+    row: String,
+    markup: Option<Entity<markup::Markup>>,
 }
 
 enum Phase {
     Loading { _task: Task<()> },
-    Ready(Picture),
-    Text(Output),
+    Media(Entity<preview::Viewer>),
+    Text(Document),
     Failed(String),
 }
 
 impl Viewer {
-    pub fn is_document(&self) -> bool {
-        matches!(self.phase, Phase::Text(_))
+    pub(crate) fn has_message(&self) -> bool {
+        !self.group.from_composer
     }
 
-    pub fn original(&self, source: &Source) -> Option<Arc<gpui::Image>> {
-        let file = self.group.current();
-        if file.visual == Some(Visual::Image)
-            && file.source == *source
-            && let Phase::Ready(image) = &self.phase
-        {
-            return Some(image.original.clone());
-        }
-        None
+    pub(crate) fn on_device(&self) -> bool {
+        matches!(self.group.current().source, Source::Device(_))
     }
 
-    pub fn release(self, cx: &mut App) {
-        self.phase.release(cx);
-    }
-
-    fn load(
-        group: &Group,
-        client: desktop_core::Client,
-        cx: &mut Context<TranscriptPane>,
-    ) -> Phase {
-        let file = group.current().clone();
-        let svg = cx.svg_renderer();
-        let work = async move {
-            if let Some(visual) = file.visual {
-                let poster = visual != Visual::Image;
-                let image = file.source.load(client, poster, svg).await?;
-                Ok(Phase::Ready(image))
-            } else {
-                let document = tokio::time::timeout(
-                    std::time::Duration::from_secs(30),
-                    file.document(&client),
-                )
-                .await??;
-                Ok(Phase::Text(document))
-            }
-        };
-        let task = desktop_ui::run(cx, work, |pane, result, _| {
-            if let Some(viewer) = pane.media.viewer.as_mut() {
-                viewer.phase = result.unwrap_or_else(|error| Phase::Failed(error.to_string()));
-            }
-        });
-        Phase::Loading { _task: task }
-    }
-}
-
-impl Phase {
-    fn release(self, cx: &mut App) {
-        if let Phase::Ready(image) = self {
-            cx.drop_image(image.render, None);
-        }
-    }
-
-    fn body(
-        &self,
-        pane: &TranscriptPane,
-        viewer: &Viewer,
-        cx: &mut Context<TranscriptPane>,
-    ) -> AnyElement {
-        match self {
-            Phase::Loading { .. } => {
-                let poster = pane
-                    .media
-                    .thumbnails
-                    .read(cx)
-                    .poster(&viewer.group.current().source);
-                div()
-                    .relative()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children(poster.map(|image| img(image).size_full()))
-                    .child(div().absolute().child(Spinner::new()))
-                    .into_any_element()
-            }
-            Phase::Text(output) if output.text.is_empty() => {
-                div().child("Empty file").into_any_element()
-            }
-            Phase::Text(output) => {
-                let id = format!("viewer:{}", viewer.group.index());
-                div()
-                    .id("document-viewport")
-                    .size_full()
-                    .overflow_scroll()
-                    .child(pane.output(id, output, false, cx))
-                    .into_any_element()
-            }
-            Phase::Failed(error) => {
-                let file = viewer.group.current().clone();
-                column()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(format!("Preview unavailable · {error}"))
-                    .child(
-                        action("Retry", cx).on_click(cx.listener(move |pane, _, window, cx| {
-                            pane.show_viewer(file.clone(), window, cx)
-                        })),
-                    )
-                    .into_any_element()
-            }
-            Phase::Ready(image) => {
-                let size = image.render.size(0);
-                div()
-                    .id(("image-viewport", viewer.group.index()))
-                    .size_full()
-                    .overflow_scroll()
-                    .child(
-                        img(image.render.clone())
-                            .id(("original", viewer.group.index()))
-                            .flex_none()
-                            .cursor_pointer()
-                            .when(!viewer.actual_size, |d| d.size_full())
-                            .when(viewer.actual_size, |d| {
-                                d.w(px(size.width.0 as f32)).h(px(size.height.0 as f32))
-                            })
-                            .on_click(cx.listener(|pane, _, _, cx| pane.toggle_size(cx))),
-                    )
-                    .into_any_element()
-            }
+    pub(crate) fn document_path(&self) -> Option<&str> {
+        match &self.group.current().source {
+            Source::Path { path, .. } => Some(path),
+            _ => None,
         }
     }
 }
 
 impl TranscriptPane {
-    pub(crate) fn show_viewer(&mut self, file: File, window: &mut Window, cx: &mut Context<Self>) {
-        let previous = if let Some(viewer) = self.media.viewer.take() {
-            let previous = viewer.previous.clone();
-            viewer.release(cx);
-            previous
-        } else {
-            window.focused(cx)
+    pub(crate) fn preview_image(&self, source: &Source, cx: &App) -> Option<Arc<RenderImage>> {
+        let viewer = self.media.viewer.as_ref()?;
+        if let Phase::Media(media) = &viewer.phase
+            && &viewer.group.current().source == source
+        {
+            return media.read(cx).image();
+        }
+        None
+    }
+
+    pub(crate) fn previewing(&self, source: &Source) -> bool {
+        self.media
+            .viewer
+            .as_ref()
+            .is_some_and(|viewer| &viewer.group.current().source == source)
+    }
+
+    pub(crate) fn show_viewer(
+        &mut self,
+        row: &str,
+        file: File,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let group = Group::new(file, row, &self.rows);
+        self.show_group(row, group, window, cx);
+    }
+
+    pub(crate) fn show_group(
+        &mut self,
+        row: &str,
+        group: Group,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        keyboard::install(cx);
+        let previous = match self.media.viewer.take() {
+            Some(viewer) => viewer.previous,
+            None => window.focused(cx),
         };
-        window.focus(&self.focus, cx);
         self.reset_selection(cx);
-        gpui_base::TextSelection::clear(window, cx);
-        let group = Group::new(file, &self.history);
-        let phase = Viewer::load(&group, self.client.clone(), cx);
+        self.media.error = None;
+        let show_source = group.current().line.is_some();
+        self.focus_preview(window, cx);
+        let phase = self.load_preview(&group, show_source, window, cx);
         self.media.viewer = Some(Viewer {
             group,
             phase,
-            actual_size: false,
             previous,
+            pages: Pages::default(),
+            show_download: false,
+            show_source,
+            row: row.to_owned(),
+            markup: None,
         });
         cx.notify();
     }
@@ -183,119 +115,130 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(viewer) = self.media.viewer.as_mut()
-            && viewer.group.step(delta)
-        {
-            gpui_base::TextSelection::clear(window, cx);
-            window.focus(&self.focus, cx);
-            let phase = Viewer::load(&viewer.group, self.client.clone(), cx);
-            std::mem::replace(&mut viewer.phase, phase).release(cx);
-            viewer.actual_size = false;
+        let Some(mut viewer) = self.media.viewer.take() else {
+            return;
+        };
+        let index = viewer.group.index();
+        if viewer.markup.is_none() && (delta == 0 || viewer.group.step(delta)) {
+            self.focus_preview(window, cx);
+            viewer.show_download = false;
+            if delta != 0 {
+                viewer.pages.save(index, viewer.show_source, &viewer.phase);
+                viewer.show_source = viewer.group.current().line.is_some();
+            }
+            viewer.phase = if let Some((source, document)) = viewer.pages.take(viewer.group.index())
+            {
+                viewer.show_source = source;
+                Phase::Text(document)
+            } else {
+                self.load_preview(&viewer.group, viewer.show_source, window, cx)
+            };
             cx.notify();
         }
+        self.media.viewer = Some(viewer);
+    }
+
+    fn focus_preview(&self, window: &mut Window, cx: &mut Context<Self>) {
+        gpui_base::TextSelection::clear(window, cx);
+        window.focus(&self.focus, cx);
+    }
+
+    fn load_preview(
+        &self,
+        group: &Group,
+        show_source: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Phase {
+        let file = group.current();
+        match file.preview {
+            Preview::Media(kind) if kind != preview::Kind::Svg || !show_source => self
+                .load_media(group, kind, window, cx)
+                .unwrap_or_else(|error| Phase::Failed(error.to_string())),
+            Preview::None => Phase::Failed("Preview unavailable".into()),
+            _ => Document::load(self.client.clone(), file.clone(), window, cx),
+        }
+    }
+
+    fn load_media(
+        &self,
+        group: &Group,
+        kind: preview::Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Phase> {
+        let file = group.current();
+        let client = self.client.clone();
+        let request = file.request(kind)?;
+        let poster = self
+            .media
+            .thumbnails
+            .read(cx)
+            .cached(&(file.source.clone(), file.name.clone()));
+        let media = match (&file.source, poster) {
+            (Source::Device(local), _) => {
+                cx.new(|cx| preview::Viewer::from_device(local.clone(), request, window, cx))
+            }
+            (Source::File(_), _) if group.from_composer => {
+                cx.new(|cx| preview::Viewer::from_original(client, request, window, cx))
+            }
+            (Source::Inline(_), Some(image)) => {
+                cx.new(|cx| preview::Viewer::from_image(client, request, image, cx))
+            }
+            (Source::Inline(uri), None) => {
+                let task = desktop_ui::run_in(
+                    window,
+                    cx,
+                    render_inline(uri.clone()),
+                    move |pane, result, window, cx| {
+                        let Some(viewer) = pane.media.viewer.as_mut() else {
+                            return;
+                        };
+                        viewer.phase = match result {
+                            Ok(image) => {
+                                let media = cx.new(|cx| {
+                                    preview::Viewer::from_image(client, request, image, cx)
+                                });
+                                if pane.focus.is_focused(window) {
+                                    media.update(cx, |viewer, cx| viewer.focus(window, cx));
+                                }
+                                Phase::Media(media)
+                            }
+                            Err(error) => Phase::Failed(error.to_string()),
+                        };
+                    },
+                );
+                return Ok(Phase::Loading { _task: task });
+            }
+            (_, poster) => {
+                cx.new(|cx| preview::Viewer::new(client, request, window, cx).with_poster(poster))
+            }
+        };
+        media.update(cx, |viewer, cx| viewer.focus(window, cx));
+        Ok(Phase::Media(media))
     }
 
     pub(crate) fn dismiss_viewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(viewer) = self.media.viewer.take() {
             gpui_base::TextSelection::clear(window, cx);
-            self.output_pages
-                .retain(|key, _| !key.starts_with("viewer:"));
-            if let Some(previous) = &viewer.previous {
-                window.focus(previous, cx);
-            }
-            viewer.release(cx);
+            let previous = viewer
+                .previous
+                .as_ref()
+                .filter(|focus| focus.is_rendered(window));
+            window.focus(previous.unwrap_or(&self.focus), cx);
             cx.notify();
         }
     }
 
-    pub(crate) fn copy_preview(&self, cx: &mut Context<Self>) {
-        if let Some(viewer) = &self.media.viewer
-            && let Some(image) = viewer.original(&viewer.group.current().source)
-        {
-            cx.write_to_clipboard(ClipboardItem::new_image(&image));
+    pub(crate) fn copy_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(viewer) = &self.media.viewer {
+            self.copy_file(&viewer.group.current().clone(), cx);
         }
     }
 
-    pub(crate) fn toggle_size(&mut self, cx: &mut Context<Self>) {
-        if let Some(viewer) = self.media.viewer.as_mut() {
-            viewer.actual_size = !viewer.actual_size;
-            cx.notify();
+    pub(crate) fn save_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(viewer) = &self.media.viewer {
+            self.save_file(&viewer.group.current().clone(), window, cx);
         }
     }
-
-    pub(crate) fn preview(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let viewer = self.media.viewer.as_ref()?;
-        let file = viewer.group.current().clone();
-        let mut controls = row()
-            .w_full()
-            .flex_wrap()
-            .gap(px(12.))
-            .child(div().flex_1().min_w_0().truncate().child(file.name.clone()));
-        if let Some(position) = viewer.group.position() {
-            controls =
-                controls
-                    .child(action("‹", cx).on_click(
-                        cx.listener(|pane, _, window, cx| pane.step_viewer(-1, window, cx)),
-                    ))
-                    .child(position)
-                    .child(action("›", cx).on_click(
-                        cx.listener(|pane, _, window, cx| pane.step_viewer(1, window, cx)),
-                    ));
-        }
-        if file.bytes > 0 {
-            controls = controls.child(
-                desktop_ui::muted(format!("{} KB", file.bytes.div_ceil(1024)), cx)
-                    .text_size(px(11.)),
-            );
-        }
-        if matches!(viewer.phase, Phase::Ready(_)) {
-            let label = if viewer.actual_size { "Fit" } else { "100%" };
-            controls = controls.child(
-                action(label, cx).on_click(cx.listener(|pane, _, _, cx| pane.toggle_size(cx))),
-            );
-            if file.visual == Some(Visual::Image) {
-                controls = controls.child(
-                    action("Copy Image", cx)
-                        .on_click(cx.listener(|pane, _, _, cx| pane.copy_preview(cx))),
-                );
-            }
-        }
-        controls = controls
-            .child(
-                action("Save As…", cx)
-                    .on_click(cx.listener(move |pane, _, _, cx| pane.save_file(file.clone(), cx))),
-            )
-            .child(
-                action("Close", cx)
-                    .on_click(cx.listener(|pane, _, window, cx| pane.dismiss_viewer(window, cx))),
-            );
-        Some(
-            column()
-                .id("attachment-preview")
-                .absolute()
-                .inset_0()
-                .bg(cx.theme().background.opacity(0.97))
-                .items_center()
-                .p(px(16.))
-                .gap(px(10.))
-                .occlude()
-                .child(
-                    row()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .justify_center()
-                        .child(viewer.phase.body(self, viewer, cx)),
-                )
-                .child(controls),
-        )
-    }
-}
-
-fn action(label: &'static str, cx: &App) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(label)
-        .cursor_pointer()
-        .text_color(cx.theme().link)
-        .child(label)
 }

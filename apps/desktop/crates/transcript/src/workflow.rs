@@ -21,9 +21,15 @@ impl Tool {
         }
 
         let failed = self.status == "failed" || execution["state"] == "failed";
+        if !failed && self.status == "completed" {
+            self.apps = crate::plugin::decode_apps(&execution["apps"]);
+        }
         let description = payload["rawInput"]["description"]
             .as_str()
             .or_else(|| execution["description"].as_str());
+        if !self.settled() {
+            self.bot_step = crate::bot_history::Step::workflow(payload, description);
+        }
         self.title = workflow_title(description, execution, failed, self.settled());
         for call in array(&execution["calls"]) {
             for file in array(&call["files"]) {

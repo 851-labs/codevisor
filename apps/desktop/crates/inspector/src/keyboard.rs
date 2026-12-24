@@ -3,13 +3,11 @@ use gpui_component::input::{Copy, Replace, Search, SelectAll};
 
 pub(crate) const TREE: &str = "InspectorTree";
 pub(crate) const TEXT: &str = "InspectorText";
-pub(crate) const MEDIA: &str = "InspectorMedia";
-
-gpui::actions!(desktop_inspector, [CloseMedia]);
+pub use desktop_media::keyboard::{CloseMedia, MEDIA};
 
 #[derive(gpui::Action, Clone, Copy, PartialEq, Eq)]
 #[action(namespace = desktop_inspector, no_json)]
-pub(crate) enum Document {
+pub enum Document {
     Save,
     GoToLine,
     TogglePreview,
@@ -20,8 +18,9 @@ pub(crate) enum Document {
 struct Bindings;
 impl Global for Bindings {}
 
-pub(crate) fn install(cx: &mut App) {
+pub fn install(cx: &mut App) {
     if !cx.has_global::<Bindings>() {
+        desktop_media::keyboard::install(cx);
         cx.set_global(Bindings);
         cx.bind_keys(bindings(cx.platform_info().is_mac()));
     }
@@ -29,7 +28,7 @@ pub(crate) fn install(cx: &mut App) {
 
 fn bindings(mac: bool) -> Vec<KeyBinding> {
     let find = if mac { "cmd-f" } else { "ctrl-f" };
-    let mut keys = vec![
+    vec![
         KeyBinding::new(find, Search, Some(TEXT)),
         KeyBinding::new(find, Search, Some(TREE)),
         KeyBinding::new(if mac { "cmd-c" } else { "ctrl-c" }, Copy, Some(TREE)),
@@ -39,31 +38,32 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
             Replace,
             Some(TEXT),
         ),
-        KeyBinding::new("ctrl-g", Document::GoToLine, Some(TEXT)),
+        KeyBinding::new(
+            "ctrl-g",
+            Document::GoToLine,
+            Some("InspectorText || ActiveFile"),
+        ),
         KeyBinding::new(
             if mac { "cmd-s" } else { "ctrl-s" },
             Document::Save,
-            Some(TEXT),
+            Some("InspectorText || ActiveFile"),
         ),
         KeyBinding::new(
             if mac { "cmd-shift-p" } else { "ctrl-shift-p" },
             Document::TogglePreview,
             Some(TEXT),
         ),
-        KeyBinding::new("escape", CloseMedia, Some(MEDIA)),
         KeyBinding::new(
-            if mac { "cmd-w" } else { "ctrl-w" },
-            CloseMedia,
-            Some(MEDIA),
+            if mac { "cmd-g" } else { "f3" },
+            Document::NextMatch,
+            Some(TEXT),
         ),
-    ];
-    if mac {
-        keys.extend([
-            KeyBinding::new("cmd-g", Document::NextMatch, Some(TEXT)),
-            KeyBinding::new("cmd-shift-g", Document::PreviousMatch, Some(TEXT)),
-        ]);
-    }
-    keys
+        KeyBinding::new(
+            if mac { "cmd-shift-g" } else { "shift-f3" },
+            Document::PreviousMatch,
+            Some(TEXT),
+        ),
+    ]
 }
 
 #[cfg(test)]
@@ -81,6 +81,7 @@ mod tests {
                 KeyBinding::new(close, Escape, Some("Desktop")),
                 KeyBinding::new(find, Escape, Some("Desktop")),
             ]);
+            map.add_bindings(desktop_media::keyboard::bindings(mac));
             map.add_bindings(bindings(mac));
             let key = |context: &str, stroke: &'static str| {
                 let path = ["Desktop", context].map(|name| KeyContext::parse(name).unwrap());
@@ -100,23 +101,20 @@ mod tests {
             assert!(key(TREE, select)[0].action().partial_eq(&SelectAll));
             assert!(key(TEXT, copy).is_empty());
             assert!(key(MEDIA, select).is_empty());
-            assert!(
-                key(TEXT, "ctrl-g")[0]
-                    .action()
-                    .partial_eq(&Document::GoToLine)
-            );
-            assert!(key(TREE, "ctrl-g").is_empty());
+            for (stroke, command) in [
+                (if mac { "cmd-s" } else { "ctrl-s" }, crate::Document::Save),
+                ("ctrl-g", crate::Document::GoToLine),
+                (if mac { "cmd-g" } else { "f3" }, crate::Document::NextMatch),
+                (
+                    if mac { "cmd-shift-g" } else { "shift-f3" },
+                    crate::Document::PreviousMatch,
+                ),
+            ] {
+                assert!(key(TEXT, stroke)[0].action().partial_eq(&command));
+                assert!(key(TREE, stroke).is_empty());
+                assert!(key(MEDIA, stroke).is_empty());
+            }
             if mac {
-                assert!(
-                    key(TEXT, "cmd-g")[0]
-                        .action()
-                        .partial_eq(&Document::NextMatch)
-                );
-                assert!(
-                    key(TEXT, "cmd-shift-g")[0]
-                        .action()
-                        .partial_eq(&Document::PreviousMatch)
-                );
                 assert!(key(TEXT, "cmd-ctrl-f").is_empty());
             }
         }

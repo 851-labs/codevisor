@@ -1,6 +1,9 @@
+mod field;
+#[cfg(test)]
+mod tests;
+
 use super::*;
-use anyhow::ensure;
-use gpui_component::input::{Input, Textarea, TextareaState};
+use gpui_component::input::TextareaState;
 use std::collections::BTreeMap;
 
 pub(super) struct Values(pub BTreeMap<String, String>);
@@ -31,6 +34,10 @@ enum Kind {
         input: Option<Entity<TextareaState>>,
     },
     Toggle,
+    Checkbox,
+    Generated,
+    Info,
+    Button(String, Action),
     Choice(Vec<(String, String)>),
 }
 
@@ -45,199 +52,25 @@ pub(super) struct Field {
     kind: Kind,
 }
 
-impl Field {
-    pub fn new(key: impl Into<String>, label: impl Into<String>) -> Self {
-        Self {
-            key: key.into(),
-            label: label.into(),
-            help: String::new(),
-            hint: String::new(),
-            value: String::new(),
-            required: false,
-            condition: None,
-            kind: Kind::Text {
-                masked: false,
-                input: None,
-            },
-        }
-    }
-    pub fn help(mut self, help: impl Into<String>) -> Self {
-        self.help = help.into();
-        self
-    }
-    pub fn hint(mut self, hint: impl Into<String>) -> Self {
-        self.hint = hint.into();
-        self
-    }
-    pub fn initial(mut self, value: impl Into<String>) -> Self {
-        self.value = value.into();
-        self
-    }
-    pub fn required(mut self) -> Self {
-        self.required = true;
-        self
-    }
-    pub fn secret(mut self) -> Self {
-        self.kind = Kind::Text {
-            masked: true,
-            input: None,
-        };
-        self
-    }
-    pub fn area(mut self, height: f32) -> Self {
-        self.kind = Kind::Area {
-            height,
-            input: None,
-        };
-        self
-    }
-    pub fn toggle(mut self, on: bool) -> Self {
-        self.value = on.to_string();
-        self.kind = Kind::Toggle;
-        self
-    }
-    pub fn choice(mut self, choices: Vec<(String, String)>) -> Self {
-        self.kind = Kind::Choice(choices);
-        self
-    }
-    pub fn when(mut self, key: impl Into<String>, value: impl Into<String>, equal: bool) -> Self {
-        self.condition = Some((key.into(), value.into(), equal));
-        self
-    }
-    fn mount(&mut self, window: &mut Window, cx: &mut Context<SettingsPane>, watch: bool) {
-        match &mut self.kind {
-            Kind::Text { masked, input } if input.is_none() => {
-                let state = cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .masked(*masked)
-                        .placeholder(self.hint.clone())
-                        .default_value(std::mem::take(&mut self.value))
-                });
-                cx.subscribe(&state, move |pane, _, event: &InputEvent, cx| match event {
-                    InputEvent::PressEnter { .. } => pane.submit(cx),
-                    InputEvent::Change if watch || pane.error.is_some() => {
-                        pane.error = None;
-                        cx.notify();
-                    }
-                    _ => (),
-                })
-                .detach();
-                *input = Some(state);
-            }
-            Kind::Area { input, .. } if input.is_none() => {
-                *input = Some(cx.new(|cx| {
-                    TextareaState::new(window, cx)
-                        .rows(6)
-                        .placeholder(self.hint.clone())
-                        .default_value(std::mem::take(&mut self.value))
-                }));
-            }
-            _ => (),
-        }
-    }
-    fn read(&self, cx: &App) -> String {
-        match &self.kind {
-            Kind::Text {
-                input: Some(input), ..
-            } => input.read(cx).value().to_string(),
-            Kind::Area {
-                input: Some(input), ..
-            } => input.read(cx).value().to_string(),
-            _ => self.value.clone(),
-        }
-    }
-
-    fn change(&self, next: String) -> Action {
-        let key = self.key.clone();
-        Action::new(move |pane, _| {
-            if let Some(field) = pane
-                .form
-                .as_mut()
-                .and_then(|f| f.fields.iter_mut().find(|f| f.key == key))
-            {
-                field.value = next.clone();
-                pane.error = None;
-            }
-        })
-    }
-
-    fn view(&self, ui: &Ui) -> Div {
-        let label = if self.required {
-            format!("{} *", self.label)
-        } else {
-            self.label.clone()
-        };
-        let id = format!("field-{}", self.key);
-        let disabled = ui.pane.saving;
-        let input = match &self.kind {
-            Kind::Text {
-                input: Some(input), ..
-            } => Input::new(input)
-                .small()
-                .disabled(disabled)
-                .aria_label(label.clone())
-                .into_any_element(),
-            Kind::Area {
-                input: Some(input),
-                height,
-            } => Textarea::new(input)
-                .small()
-                .disabled(disabled)
-                .h(px(*height))
-                .aria_label(label.clone())
-                .into_any_element(),
-            Kind::Toggle => {
-                let on = self.value == "true";
-                return ui.line(label.clone(), self.help.clone()).child(ui.toggle(
-                    id,
-                    label,
-                    on,
-                    self.change((!on).to_string()),
-                ));
-            }
-            Kind::Choice(choices) => {
-                let current = choices
-                    .iter()
-                    .find(|(code, _)| code == &self.value)
-                    .map(|(_, title)| title.clone())
-                    .unwrap_or_else(|| "Choose…".into());
-                let items = choices
-                    .iter()
-                    .map(|(code, title)| {
-                        (
-                            title.clone(),
-                            code == &self.value,
-                            self.change(code.clone()),
-                        )
-                    })
-                    .collect();
-                return ui
-                    .line(label, self.help.clone())
-                    .child(ui.menu(id, current, items));
-            }
-            _ => unreachable!("inputs are mounted before rendering"),
-        };
-        column()
-            .gap(px(5.))
-            .child(label)
-            .child(input)
-            .when(!self.help.is_empty(), |col| {
-                col.child(ui.note(self.help.clone()))
-            })
-    }
-}
-
 type Submit = dyn Fn(&Values) -> Result<Action>;
+type Primary = dyn Fn(&Values) -> Option<String>;
+type UrlHandler = dyn Fn(&str) -> Option<Action>;
 
 pub(super) struct Form {
     pub title: String,
     submit_label: String,
     pub fields: Vec<Field>,
+    step_fields: Option<Vec<String>>,
+    require_complete: bool,
+    focus_key: Option<String>,
     note: String,
     extras: Vec<(String, Action)>,
     submit: Box<Submit>,
-    pub cancel: Option<Call>,
+    primary: Option<Box<Primary>>,
+    back: Option<Action>,
+    pub cancel: Option<std::pin::Pin<Box<dyn Future<Output = Result<()>> + Send>>>,
     pub poll: Option<Task<()>>,
+    pub on_url: Option<Box<UrlHandler>>,
 }
 
 impl Form {
@@ -250,16 +83,37 @@ impl Form {
             title: title.into(),
             submit_label: submit_label.into(),
             fields: vec![],
+            step_fields: None,
+            require_complete: false,
+            focus_key: None,
             note: String::new(),
             extras: vec![],
             submit: Box::new(submit),
+            primary: None,
+            back: None,
             cancel: None,
             poll: None,
+            on_url: None,
         }
     }
     pub fn field(mut self, field: Field) -> Self {
         self.fields.push(field);
         self
+    }
+    pub fn require_complete(mut self) -> Self {
+        self.require_complete = true;
+        self
+    }
+    pub fn append(&mut self, field: Field) {
+        self.focus(&field.key);
+        self.fields.push(field);
+    }
+    pub fn focus(&mut self, key: &str) {
+        self.focus_key = Some(key.to_owned());
+    }
+    pub fn step(mut self, keys: Vec<String>) -> Self {
+        self.step_fields = Some(keys);
+        self.require_complete()
     }
     pub fn note(mut self, note: impl Into<String>) -> Self {
         self.note = note.into();
@@ -269,8 +123,37 @@ impl Form {
         self.extras.push((label.into(), action));
         self
     }
-    pub fn cancel(mut self, action: Call) -> Self {
-        self.cancel = Some(action);
+    pub fn primary(mut self, label: impl Fn(&Values) -> Option<String> + 'static) -> Self {
+        self.primary = Some(Box::new(label));
+        self
+    }
+    pub fn back(mut self, action: Action) -> Self {
+        self.back = Some(action);
+        self
+    }
+    fn selection_action(&self) -> Option<(&'static str, Action)> {
+        let mut choices = self
+            .fields
+            .iter()
+            .filter(|f| matches!(f.kind, Kind::Checkbox))
+            .peekable();
+        choices.peek()?;
+        let select = choices.any(|f| f.value != "true");
+        let label = if select { "Select All" } else { "Deselect All" };
+        let action = Action::new(move |pane, _| {
+            if let Some(form) = pane.form.as_mut() {
+                for field in &mut form.fields {
+                    if matches!(field.kind, Kind::Checkbox) {
+                        field.value = select.to_string();
+                    }
+                }
+                pane.error = None;
+            }
+        });
+        Some((label, action))
+    }
+    pub fn cancel(mut self, work: impl Future<Output = Result<()>> + Send + 'static) -> Self {
+        self.cancel = Some(Box::pin(work));
         self
     }
 
@@ -281,7 +164,19 @@ impl Form {
             .filter_map(|field| field.condition.as_ref().map(|(k, ..)| k.clone()))
             .collect();
         for field in &mut self.fields {
-            field.mount(window, cx, watch.contains(&field.key));
+            field.mount(
+                window,
+                cx,
+                self.primary.is_some() || self.require_complete || watch.contains(&field.key),
+            );
+        }
+        if let Some(key) = self.focus_key.take()
+            && let Some(field) = self.fields.iter().find(|field| field.key == key)
+            && let Kind::Text {
+                input: Some(input), ..
+            } = &field.kind
+        {
+            window.focus(&input.focus_handle(cx), cx);
         }
     }
 
@@ -301,27 +196,59 @@ impl Form {
     }
 
     fn visible(&self, field: &Field, cx: &App) -> bool {
-        let Some((key, value, equal)) = &field.condition else {
-            return true;
-        };
-        self.fields
-            .iter()
-            .find(|f| &f.key == key)
-            .is_some_and(|f| (f.read(cx) == *value) == *equal)
+        self.in_step(field) && self.applies(field, &|parent| parent.read(cx))
     }
 
-    fn action(&self, cx: &App) -> Result<Action> {
-        let mut data = BTreeMap::new();
-        for field in self.fields.iter().filter(|f| self.visible(f, cx)) {
-            let value = field.read(cx);
-            ensure!(
-                !field.required || !value.trim().is_empty(),
-                "{} is required.",
-                field.label
-            );
-            data.insert(field.key.clone(), value);
+    fn in_step(&self, field: &Field) -> bool {
+        self.step_fields
+            .as_ref()
+            .is_none_or(|keys| keys.contains(&field.key))
+    }
+
+    fn applies<'a>(&'a self, mut field: &'a Field, read: &impl Fn(&Field) -> String) -> bool {
+        for _ in 0..=self.fields.len() {
+            let Some((key, value, equal)) = &field.condition else {
+                return true;
+            };
+            let Some(parent) = self.fields.iter().find(|f| &f.key == key) else {
+                return false;
+            };
+            if (read(parent) == *value) != *equal {
+                return false;
+            }
+            field = parent;
         }
-        (self.submit)(&Values(data))
+        false
+    }
+
+    pub fn values(&self, cx: &App) -> Values {
+        self.collect(|field| field.read(cx))
+    }
+
+    fn collect(&self, read: impl Fn(&Field) -> String) -> Values {
+        let mut data = BTreeMap::new();
+        for field in self.fields.iter().filter(|f| self.applies(f, &read)) {
+            if !matches!(field.kind, Kind::Info | Kind::Button(..)) {
+                data.insert(field.key.clone(), read(field));
+            }
+        }
+        Values(data)
+    }
+
+    fn missing(&self, values: &Values) -> Option<&Field> {
+        self.fields.iter().find(|f| {
+            f.required
+                && self.in_step(f)
+                && values.0.contains_key(&f.key)
+                && values.text(&f.key).is_empty()
+        })
+    }
+
+    pub fn action(&self, values: &Values) -> Result<Action> {
+        if let Some(field) = self.missing(values) {
+            anyhow::bail!("{} is required.", field.label);
+        }
+        (self.submit)(values)
     }
 
     pub fn body(&self, ui: &Ui) -> Div {
@@ -335,6 +262,12 @@ impl Form {
             .when(!self.note.is_empty(), |col| {
                 col.child(div().child(self.note.clone()))
             })
+            .when_some(self.selection_action(), |col, (label, action)| {
+                col.child(
+                    ui.actions()
+                        .child(ui.button("toggle-selection", label, action).ghost()),
+                )
+            })
             .when(!rows.is_empty(), |col| col.child(ui.section("", rows)))
             .when(!self.extras.is_empty(), |col| {
                 col.child(ui.actions().children(self.extras.iter().enumerate().map(
@@ -346,20 +279,33 @@ impl Form {
     }
 
     pub fn footer(&self, ui: &Ui) -> Div {
+        let values = (self.primary.is_some() || self.require_complete).then(|| self.values(ui.cx));
+        let primary = self
+            .primary
+            .as_ref()
+            .zip(values.as_ref())
+            .map(|(label, values)| label(values));
+        let disabled = matches!(primary, Some(None))
+            || (self.require_complete
+                && values.as_ref().is_some_and(|v| self.missing(v).is_some()));
+        let label = primary
+            .flatten()
+            .unwrap_or_else(|| self.submit_label.clone());
         ui.actions()
             .px(px(18.))
             .py(px(10.))
             .border_t_1()
             .border_color(ui.cx.theme().border)
+            .when_some(self.back.clone(), |bar, back| {
+                bar.child(ui.button("back-form", "Back", back))
+                    .child(div().flex_1())
+            })
             .child(ui.button("cancel-form", "Cancel", Action::new(SettingsPane::dismiss)))
             .child(
-                ui.button(
-                    "submit-form",
-                    self.submit_label.clone(),
-                    Action::new(SettingsPane::submit),
-                )
-                .primary()
-                .loading(ui.pane.saving),
+                ui.button("submit-form", label, Action::new(SettingsPane::submit))
+                    .primary()
+                    .disabled(ui.busy() || disabled)
+                    .loading(ui.pane.saving),
             )
     }
 }
@@ -372,7 +318,15 @@ impl SettingsPane {
         let Some(form) = &self.form else {
             return;
         };
-        match form.action(cx) {
+        let values = form.values(cx);
+        if form
+            .primary
+            .as_ref()
+            .is_some_and(|label| label(&values).is_none())
+        {
+            return;
+        }
+        match form.action(&values) {
             Ok(action) => action.invoke(self, cx),
             Err(error) => self.error = Some(error.to_string()),
         }
@@ -394,6 +348,19 @@ impl Form {
             && choices.iter().any(|(id, _)| id == value)
         {
             field.value = value.into();
+        }
+    }
+
+    pub fn suggest(&mut self, key: &str, value: String, cx: &App) {
+        if let Some(field) = self.fields.iter_mut().find(|f| f.key == key)
+            && field.read(cx).trim().is_empty()
+            && let Kind::Text {
+                input,
+                masked: false,
+            } = &mut field.kind
+        {
+            field.value = value;
+            *input = None;
         }
     }
 }

@@ -1,6 +1,10 @@
-use crate::menu::Kind;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Navigation {
+    Inline,
+    Menu,
+}
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Move {
     First,
     Last,
@@ -18,22 +22,22 @@ impl Cursor {
         self.index = None;
     }
 
-    pub fn reconcile(&mut self, kind: Kind, count: usize, searching: bool) {
+    pub fn reconcile(&mut self, kind: Navigation, count: usize, searching: bool) {
         if count == 0 {
             self.reset();
-        } else if kind == Kind::Slash {
+        } else if kind == Navigation::Inline {
             self.index = Some(self.index.unwrap_or(0).min(count - 1));
         } else if self.index.is_none_or(|i| i >= count) {
             self.index = searching.then_some(0);
         }
     }
 
-    pub fn navigate(&mut self, kind: Kind, count: usize, movement: Move) {
+    pub fn navigate(&mut self, kind: Navigation, count: usize, movement: Move) {
         let Some(last) = count.checked_sub(1) else {
             self.reset();
             return;
         };
-        let wraps = kind == Kind::Slash;
+        let wraps = kind == Navigation::Inline;
         self.index = Some(match (movement, self.index) {
             (Move::First, _) | (Move::Down, None) => 0,
             (Move::Last, _) | (Move::Up, None) => last,
@@ -52,33 +56,33 @@ mod tests {
     #[test]
     fn slash_selection_wraps_and_clamps_when_the_catalog_shrinks() {
         let mut cursor = Cursor::default();
-        cursor.reconcile(Kind::Slash, 3, false);
+        cursor.reconcile(Navigation::Inline, 3, false);
         assert_eq!(cursor.index, Some(0));
-        cursor.navigate(Kind::Slash, 3, Move::Up);
+        cursor.navigate(Navigation::Inline, 3, Move::Up);
         assert_eq!(cursor.index, Some(2));
-        cursor.reconcile(Kind::Slash, 2, false);
+        cursor.reconcile(Navigation::Inline, 2, false);
         assert_eq!(cursor.index, Some(1));
-        cursor.navigate(Kind::Slash, 2, Move::Down);
+        cursor.navigate(Navigation::Inline, 2, Move::Down);
         assert_eq!(cursor.index, Some(0));
-        cursor.reconcile(Kind::Slash, 0, true);
+        cursor.reconcile(Navigation::Inline, 0, true);
         assert_eq!(cursor.index, None);
     }
 
     #[test]
     fn model_menu_needs_explicit_navigation_or_a_search_and_stops_at_edges() {
         let mut cursor = Cursor::default();
-        cursor.reconcile(Kind::Models, 3, false);
+        cursor.reconcile(Navigation::Menu, 3, false);
         assert_eq!(cursor.index, None);
-        cursor.navigate(Kind::Models, 3, Move::Up);
+        cursor.navigate(Navigation::Menu, 3, Move::Up);
         assert_eq!(cursor.index, Some(2));
-        cursor.navigate(Kind::Models, 3, Move::Down);
+        cursor.navigate(Navigation::Menu, 3, Move::Down);
         assert_eq!(cursor.index, Some(2));
         cursor.reset();
-        cursor.reconcile(Kind::Models, 2, true);
+        cursor.reconcile(Navigation::Menu, 2, true);
         assert_eq!(cursor.index, Some(0));
-        cursor.navigate(Kind::Models, 2, Move::Up);
+        cursor.navigate(Navigation::Menu, 2, Move::Up);
         assert_eq!(cursor.index, Some(0));
-        cursor.reconcile(Kind::Models, 0, true);
+        cursor.reconcile(Navigation::Menu, 0, true);
         assert_eq!(cursor.index, None);
     }
 }

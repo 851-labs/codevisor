@@ -1,17 +1,14 @@
 use crate::{
     document::{Buffer, Snapshot},
-    editor::Source,
+    editor::Documents,
 };
-use gpui::WeakEntity;
 use gpui_component::input::Rope;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    cell::RefCell,
     collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
-    rc::Rc,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -19,29 +16,27 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+mod root;
+use root::DraftRoot;
+
 #[derive(Clone)]
 pub struct InspectorProfile {
     store: Arc<Store>,
-    documents: Rc<RefCell<HashMap<String, WeakEntity<Source>>>>,
+    pub(crate) documents: Documents,
 }
 
 impl InspectorProfile {
     pub fn new(profile_dir: impl AsRef<Path>, machine_id: &str) -> io::Result<Self> {
-        let profile_dir = profile_dir.as_ref();
-        if profile_dir.as_os_str().is_empty() || machine_id.trim().is_empty() {
+        if machine_id.trim().is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Missing client profile or machine ID",
+                "Missing machine ID",
             ));
         }
+        let root = DraftRoot::for_profile(profile_dir.as_ref())?;
         Ok(Self {
-            store: Arc::new(Store {
-                directory: profile_dir.join("FileDrafts").join(digest(machine_id)),
-                active: AtomicBool::new(true),
-                pending: Mutex::default(),
-                io: Mutex::default(),
-            }),
-            documents: Rc::default(),
+            store: root.open(machine_id),
+            documents: Documents::default(),
         })
     }
 
@@ -52,17 +47,17 @@ impl InspectorProfile {
 
     pub fn shutdown(&self) -> io::Result<()> {
         self.store.active.store(false, Ordering::Release);
-        self.documents.borrow_mut().clear();
+        self.documents.clear();
         self.flush()
     }
 
     pub fn reset_local(&self) -> io::Result<()> {
-        self.store.active.store(false, Ordering::Release);
-        self.documents.borrow_mut().clear();
-        let _guard = self.store.io.lock().unwrap();
-        self.store.pending.lock().unwrap().clear();
-        self.store.check_directory()?;
-        ignore_missing(fs::remove_dir_all(&self.store.directory))
+        self.documents.clear();
+        self.store.root.reset_machine(&self.store)
+    }
+
+    pub fn reset_profile(profile_dir: impl AsRef<Path>) -> io::Result<()> {
+        DraftRoot::for_profile(profile_dir.as_ref())?.reset()
     }
 
     pub(crate) fn active(&self) -> bool {
@@ -75,44 +70,10 @@ impl InspectorProfile {
             file: self.store.directory.join(format!("{}.json", digest(path))),
         }
     }
-
-    pub(crate) fn document(
-        &self,
-        path: &str,
-        create: impl FnOnce() -> gpui::Entity<Source>,
-    ) -> gpui::Entity<Source> {
-        let mut documents = self.documents.borrow_mut();
-        documents.retain(|_, weak| weak.upgrade().is_some());
-        if let Some(source) = documents.get(path).and_then(WeakEntity::upgrade) {
-            return source;
-        }
-        let source = create();
-        documents.insert(path.to_owned(), source.downgrade());
-        source
-    }
-
-    pub(crate) fn rename_document(
-        &self,
-        from: &str,
-        to: &str,
-        source: &gpui::Entity<Source>,
-    ) -> bool {
-        let mut documents = self.documents.borrow_mut();
-        if !self.active()
-            || documents
-                .get(to)
-                .and_then(WeakEntity::upgrade)
-                .is_some_and(|other| other != *source)
-        {
-            return false;
-        }
-        documents.remove(from);
-        documents.insert(to.to_owned(), source.downgrade());
-        true
-    }
 }
 
 struct Store {
+    root: Arc<DraftRoot>,
     directory: PathBuf,
     active: AtomicBool,
     pending: Mutex<HashMap<PathBuf, Arc<Change>>>,
@@ -150,8 +111,8 @@ impl DraftFile {
             return Ok(());
         }
         self.store.check_directory()?;
-        reject_symlink(&self.file)?;
-        reject_symlink(&next.file)?;
+        validate_path(&self.file, fs::Metadata::is_file)?;
+        validate_path(&next.file, fs::Metadata::is_file)?;
         let change = self.store.pending.lock().unwrap().get(&self.file).cloned();
         if let Some(change) = change {
             self.store.commit(&self.file, change)?;
@@ -179,7 +140,7 @@ impl DraftFile {
         }
 
         self.store.check_directory()?;
-        reject_symlink(&self.file)?;
+        validate_path(&self.file, fs::Metadata::is_file)?;
         let bytes = match fs::read(&self.file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             result => result?,
@@ -230,6 +191,12 @@ impl DraftFile {
 }
 
 impl Store {
+    fn discard(&self) {
+        self.active.store(false, Ordering::Release);
+        let _guard = self.io.lock().unwrap();
+        self.pending.lock().unwrap().clear();
+    }
+
     fn flush(&self) -> io::Result<()> {
         let pending = self.pending.lock().unwrap().clone();
         let mut result = Ok(());
@@ -240,8 +207,8 @@ impl Store {
     }
 
     fn check_directory(&self) -> io::Result<()> {
-        reject_symlink(self.directory.parent().unwrap())?;
-        reject_symlink(&self.directory)
+        self.root.check_directory()?;
+        validate_path(&self.directory, fs::Metadata::is_dir)
     }
 
     fn commit(&self, path: &Path, change: Arc<Change>) -> io::Result<()> {
@@ -293,8 +260,20 @@ fn digest(key: &str) -> String {
     hex
 }
 
-fn reject_symlink(path: &Path) -> io::Result<()> {
-    if path.is_symlink() {
+fn validate_path(path: &Path, expected: fn(&fs::Metadata) -> bool) -> io::Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    #[cfg(windows)]
+    let redirected = {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let redirected = metadata.is_symlink();
+    if redirected || !expected(&metadata) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Unsafe draft path",

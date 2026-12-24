@@ -8,6 +8,7 @@ const APPEARANCES: [(&str, &str); 3] = [("system", "System"), ("light", "Light")
 pub struct SettingsPreferences {
     #[serde(deserialize_with = "read_appearance")]
     pub theme: String,
+    pub menu_bar_mode: bool,
     pub confirm_before_quitting: bool,
     pub confirm_before_closing_working_chat: bool,
     pub notifications_enabled: bool,
@@ -45,6 +46,7 @@ impl Default for SettingsPreferences {
         let sound = notifications::default_sound().to_owned();
         Self {
             theme: "system".into(),
+            menu_bar_mode: false,
             confirm_before_quitting: true,
             confirm_before_closing_working_chat: true,
             notifications_enabled: true,
@@ -92,14 +94,52 @@ pub(super) fn section(ui: &Ui) -> Div {
     };
     let rows = vec![
         div().child(login::OpenAtLogin),
+        tray(ui, preferences.menu_bar_mode),
         appearance_row(ui),
         ui.line(quit_title, "").child(quit),
         ui.line(close_title, "").child(close),
+        ui.line("Machine setup", "").child(ui.button(
+            "show-setup",
+            "Show Setup…",
+            Action::event(SettingsEvent::Setup),
+        )),
     ];
     let explanation = format!(
         "Shows a confirmation when you {quit_action}, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on."
     );
     ui.section("General", rows).child(ui.note(explanation))
+}
+
+fn tray(ui: &Ui, enabled: bool) -> Div {
+    let title = if cfg!(target_os = "macos") {
+        "Menu bar mode"
+    } else {
+        "System tray mode"
+    };
+    let location = if cfg!(target_os = "macos") {
+        "menu bar"
+    } else {
+        "system tray"
+    };
+    let (prompt, message, button) = if enabled {
+        (
+            format!("Turn off {location} mode?"),
+            "Codevisor will run as a regular app. Your chats keep running.".to_owned(),
+            "Turn Off",
+        )
+    } else {
+        (
+            format!("Turn on {location} mode?"),
+            format!(
+                "Codevisor will move to the {location} and stop sending notifications on this device. Your chats keep running."
+            ),
+            "Turn On",
+        )
+    };
+    let action =
+        Action::event(SettingsEvent::MenuBarMode(!enabled)).review(prompt, message, button);
+    ui.line(title, "")
+        .child(ui.toggle("menu-bar-mode", title, enabled, action))
 }
 
 fn appearance_row(ui: &Ui) -> Div {

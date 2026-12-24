@@ -1,12 +1,12 @@
 use super::*;
-use crate::profile::SavedServer;
+use crate::profile::{Replacement, SavedServer};
 use anyhow::{Context as _, Result, ensure};
 use desktop_credentials::Kind;
 
 pub(super) enum Persistence {
     Temporary,
     Save(Option<String>),
-    Resume(String),
+    Resume(SavedServer),
 }
 
 fn can_remember(client: &Client, token: bool) -> bool {
@@ -16,9 +16,19 @@ fn can_remember(client: &Client, token: bool) -> bool {
 
 use desktop_account::persistent_origin as persistent_cloud;
 
-fn verify_server(machine_id: &str, expected: &str) -> Result<()> {
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Discovery {
+    server_id: String,
+    machine_id: String,
+}
+
+fn verify_server(machine_id: &str, instance: Option<&str>, expected: &SavedServer) -> Result<()> {
     ensure!(
-        machine_id == expected,
+        machine_id == expected.machine_id
+            && instance.is_some_and(|id| {
+                !id.trim().is_empty() && expected.instance_id.as_deref().is_none_or(|old| old == id)
+            }),
         "This server has changed. Forget the saved connection and verify the new address."
     );
     Ok(())
@@ -56,11 +66,24 @@ impl Shell {
     ) -> Result<()> {
         let token = match preference {
             Persistence::Temporary => return Ok(()),
-            Persistence::Resume(id) => return verify_server(&machine.id, &id),
+            Persistence::Resume(saved) => {
+                verify_server(&machine.id, machine.machine_id.as_deref(), &saved)?;
+                if saved.instance_id.is_none() {
+                    self.profile.update(cx, |profile, _| {
+                        if let Some(record) =
+                            profile.preferences.remembered.get_mut(client.base_url())
+                        {
+                            record.instance_id.clone_from(&machine.machine_id);
+                            profile.save();
+                        }
+                    });
+                }
+                return Ok(());
+            }
             Persistence::Save(token) => token,
         };
         if !can_remember(client, token.is_some()) {
-            self.credential_warning = Some(
+            self.warning = Some(
                 "Connected for this session. Saving a remote server token requires HTTPS.".into(),
             );
             return Ok(());
@@ -69,36 +92,83 @@ impl Shell {
         let saved = SavedServer {
             name: machine.name.clone(),
             machine_id: machine.id.clone(),
+            instance_id: machine.machine_id.clone(),
             needs_token: token.is_some(),
         };
-        let replaced_token = self.profile.update(cx, |p, _| {
-            let prior = p.preferences.remembered.insert(origin.clone(), saved);
-            p.save();
-            prior.is_some_and(|s| s.needs_token)
-        });
-        if token.is_some() || replaced_token {
-            self.write_credential(Kind::Direct, origin, token, cx);
+        if let Some(token) = token {
+            let change = self.profile.update(cx, |profile, _| {
+                let change = profile.preferences.replace_token(origin, saved);
+                profile.save();
+                change
+            });
+            self.save_credential(change, token, cx);
+        } else {
+            let delete = self.profile.update(cx, |profile, _| {
+                let old_token = profile.preferences.forget_direct(&origin);
+                profile.preferences.remembered.insert(origin.clone(), saved);
+                profile.save();
+                old_token
+            });
+            if delete {
+                self.delete_credential(Kind::Direct, origin, cx);
+            }
         }
         Ok(())
     }
 
-    fn write_credential(
-        &self,
-        kind: Kind,
-        origin: String,
-        token: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let saving = token.is_some();
-        let job = self.profile.read(cx).credentials.write(kind, origin, token);
-        desktop_ui::run(cx,job, move |this,result,_| {
-            if result.is_err() {
-                let warning = if saving {
-                    "Signed in for this session. Your system credential store could not save the token."
-                } else {
-                    "The system credential store could not delete a saved credential. Check Codevisor Rust Alpha in your password manager."
-                };
-                this.credential_warning = Some(warning.into());
+    fn save_credential(&self, change: Replacement, secret: String, cx: &mut Context<Self>) {
+        let save = self
+            .profile
+            .read(cx)
+            .credentials
+            .save(change.clone(), secret);
+        desktop_ui::run(cx, save, move |this, result, cx| {
+            let current = this.profile.update(cx, |profile, _| {
+                let current = change.commit(&mut profile.preferences, result.is_ok());
+                if current {
+                    profile.save();
+                }
+                current
+            });
+            if current && result.is_err() {
+                this.warning = Some("Connected for this session. Your system credential store could not save the new token.".into());
+            }
+        }).detach();
+    }
+
+    pub(super) fn retry_deletions(&self, cx: &mut Context<Self>) {
+        let removals = self
+            .profile
+            .read(cx)
+            .preferences
+            .pending_credentials
+            .removals()
+            .collect::<Vec<_>>();
+        for (kind, origin) in removals {
+            self.delete_credential(kind, origin, cx);
+        }
+    }
+
+    fn delete_credential(&self, kind: Kind, origin: String, cx: &mut Context<Self>) {
+        let profile = self.profile.read(cx);
+        let Some(version) = profile
+            .preferences
+            .pending_credentials
+            .deletion(kind, &origin)
+        else {
+            return;
+        };
+        let delete = profile.credentials.forget(kind, origin.clone());
+        desktop_ui::run(cx, delete, move |this, result, cx| {
+            if this.resetting {return;}
+            if result.is_ok() {
+                this.profile.update(cx,|profile,_| {
+                    if profile.preferences.pending_credentials.acknowledge(kind,&origin,version) {
+                        profile.save();
+                    }
+                });
+            } else if this.profile.read(cx).preferences.pending_credentials.deletion(kind,&origin) == Some(version) {
+                this.warning = Some("Could not delete a saved credential. Codevisor Rust Alpha will retry on the next launch.".into());
             }
         }).detach();
     }
@@ -130,6 +200,7 @@ impl Shell {
             .needs_token
             .then(|| profile.credentials.get(Kind::Direct, origin));
         let origin = origin.to_owned();
+        let expected = saved.clone();
         let client = async move {
             let token = if let Some(read) = read {
                 let endpoint = Client::new(&origin, None)?;
@@ -137,6 +208,8 @@ impl Shell {
                     can_remember(&endpoint, true),
                     "Saved tokens require HTTPS for remote servers."
                 );
+                let report: Discovery = endpoint.get("/v1/discovery").await?;
+                verify_server(&report.server_id, Some(&report.machine_id), &expected)?;
                 Some(
                     read.await?
                         .context("No saved token. Connect again to update it.")?,
@@ -146,7 +219,7 @@ impl Shell {
             };
             Client::new(&origin, token)
         };
-        self.start_connection(client, None, Persistence::Resume(saved.machine_id), w, cx);
+        self.start_connection(client, None, Persistence::Resume(saved), w, cx);
         true
     }
 
@@ -156,12 +229,12 @@ impl Shell {
             if p.preferences.last_server.as_deref() == Some(origin) {
                 p.preferences.last_server = None;
             }
-            let saved = p.preferences.remembered.remove(origin);
+            let saved = p.preferences.forget_direct(origin);
             p.save();
             saved
         });
-        if removed.is_some_and(|s| s.needs_token) {
-            self.write_credential(Kind::Direct, origin.into(), None, cx);
+        if removed {
+            self.delete_credential(Kind::Direct, origin.into(), cx);
         }
         cx.notify();
     }
@@ -255,21 +328,26 @@ impl Shell {
             return;
         }
         let get = saved.credentials.get(Kind::Cloud, &origin);
-        self.restoring_cloud = Some(run_in(w, cx, get, |this, result, w, cx| {
+        self.restoring_cloud = Some(run_in(w, cx, get, move |this, result, w, cx| {
             this.restoring_cloud = None;
+            if this.resetting
+                || this.cloud.is_some()
+                || this.profile.read(cx).preferences.cloud_origin.as_deref() != Some(&origin)
+            {
+                return;
+            }
             match result {
-                Ok(Some(token)) if this.cloud.is_none() => {
+                Ok(Some(token)) => {
                     this.prepare_account(w, cx);
                     if let Some(account) = &this.account {
                         account.update(cx, |view, cx| view.restore_token(token, cx));
                     }
                 }
                 Ok(None) => this.forget_cloud(cx),
-                Err(_) => this.credential_warning = Some(
+                Err(_) => this.warning = Some(
                     "Could not read the saved Codevisor Cloud session. Sign in again to reconnect."
                         .into(),
                 ),
-                _ => {}
             }
         }));
     }
@@ -282,47 +360,32 @@ impl Shell {
         if !persistent_cloud(origin) {
             return;
         }
-        let origin = discovery.as_str();
-        let previous = self.profile.update(cx, |p, _| {
-            p.preferences.device_origins.insert(origin.to_owned());
-            let saved = p.preferences.cloud_origin.replace(origin.into());
-            p.save();
-            saved
+        let (change, previous) = self.profile.update(cx, |profile, _| {
+            let change = profile.preferences.replace_cloud(discovery);
+            profile.save();
+            change
         });
-        if let Some(old) = previous.filter(|old| old != origin) {
-            self.write_credential(Kind::Cloud, old, None, cx);
+        if let Some(previous) = previous {
+            self.delete_credential(Kind::Cloud, previous, cx);
         }
-        self.write_credential(Kind::Cloud, origin.into(), Some(token.into()), cx);
+        self.save_credential(change, token.into(), cx);
     }
 
     pub(super) fn forget_cloud(&mut self, cx: &mut Context<Self>) {
         self.restoring_cloud = None;
+        let Some(origin) = Self::cloud_origin() else {
+            return;
+        };
+        if self.profile.read(cx).preferences.cloud_credential() != Some(origin.as_str()) {
+            return;
+        }
         let old = self.profile.update(cx, |p, _| {
-            let old = p.preferences.cloud_origin.take();
+            let old = p.preferences.forget_cloud();
             p.save();
             old
         });
         if let Some(old) = old {
-            self.write_credential(Kind::Cloud, old, None, cx);
-        }
-    }
-
-    pub(super) fn forget_credentials(&mut self, cx: &mut Context<Self>) {
-        self.forget_cloud(cx);
-        let mut devices = self.profile.read(cx).preferences.device_origins.clone();
-        if self.account.take().is_some()
-            && let Some(current) = Self::cloud_origin().filter(|s| persistent_cloud(s))
-        {
-            devices.insert(current);
-        }
-        for origin in devices {
-            self.write_credential(Kind::Device, origin, None, cx);
-        }
-        let servers = self.profile.read(cx).preferences.remembered.clone();
-        for (origin, saved) in servers {
-            if saved.needs_token {
-                self.write_credential(Kind::Direct, origin, None, cx);
-            }
+            self.delete_credential(Kind::Cloud, old, cx);
         }
     }
 }
@@ -361,7 +424,17 @@ mod tests {
 
     #[test]
     fn resuming_the_same_origin_still_requires_the_expected_machine() {
-        assert!(verify_server("known", "known").is_ok());
-        assert!(verify_server("replacement", "known").is_err());
+        let mut expected = SavedServer {
+            name: "A".into(),
+            machine_id: "known".into(),
+            instance_id: None,
+            needs_token: true,
+        };
+        assert!(verify_server("known", Some("original"), &expected).is_ok());
+        assert!(verify_server("known", None, &expected).is_err());
+        assert!(verify_server("replacement", Some("original"), &expected).is_err());
+        expected.instance_id = Some("original".into());
+        assert!(verify_server("known", Some("original"), &expected).is_ok());
+        assert!(verify_server("known", Some("replacement"), &expected).is_err());
     }
 }

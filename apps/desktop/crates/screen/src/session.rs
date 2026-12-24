@@ -1,8 +1,8 @@
 use std::{fmt, sync::Arc, time::Duration};
 
-use anyhow::{Context, Result, anyhow, bail};
+pub(crate) use crate::picture::{Picture, render_image, turned_image};
+use anyhow::{Result, anyhow, bail};
 use desktop_core::ServerError;
-use gpui::RenderImage;
 use serde_json::Value;
 use tokio::{
     sync::{mpsc, watch},
@@ -10,25 +10,32 @@ use tokio::{
 };
 
 use crate::{
-    api::{Display, Host, Info, Reply, Unavailable},
-    clipboard::ClipboardAction,
+    api::{Display, Host, Reply, Target, Unavailable},
+    clipboard::{ClipboardAction, Sharing},
     input::Input,
-    native,
+    native, setup,
     simulator::DeviceState,
-    vnc,
 };
 
-pub enum Command {
-    Control(bool),
-    Input(Input),
-    Simulator(Value),
-    Switch(String),
-    Resize(Option<(u16, u16)>),
-    Scale(u8),
-    Clipboard(ClipboardAction),
+mod connection;
+
+enum Outcome {
+    Ended,
+    CheckDesktop,
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+pub enum Command {
+    Control(Option<u64>),
+    Input(Input),
+    Simulator(Value),
+    Switch(Arc<str>),
+    Resize(Option<(u16, u16)>, Option<u8>),
+    Scale(u8),
+    Clipboard(ClipboardAction),
+    ShareClipboard(bool),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Access {
     #[default]
     Viewing,
@@ -42,6 +49,8 @@ pub enum Phase {
     #[default]
     Connecting,
     Reconnecting,
+    Setup(setup::Status),
+    WaitingForSimulator,
     Live,
     Failed(Failure),
 }
@@ -60,9 +69,23 @@ impl fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
+#[derive(Debug)]
+struct NothingToView;
+
+impl fmt::Display for NothingToView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Nothing to show yet.")
+    }
+}
+
+impl std::error::Error for NothingToView {}
+
 #[derive(Default, Clone)]
 pub struct Snapshot {
     pub phase: Phase,
+    pub desktop: Option<Arc<crate::desktop_preview::Source>>,
+    pub machine: Option<Arc<crate::preferences::Machine>>,
+    pub connected_at: Option<std::time::Instant>,
     pub name: String,
     pub step: &'static str,
     pub slow: bool,
@@ -70,14 +93,22 @@ pub struct Snapshot {
     pub displays: Arc<[Display]>,
     pub unavailable: Arc<[Unavailable]>,
     pub selected: Option<String>,
-    pub switching: Option<String>,
+    pub switching: Option<crate::selection::DisplaySwitch>,
     pub notice: Option<String>,
+    pub sound: Option<native::audio::Control>,
+    pub commands: Option<mpsc::Sender<Command>>,
     pub access: Access,
+    pub request: Option<u64>,
     pub resizable: bool,
+    pub resize_issue: Option<String>,
+    pub scale: Option<u8>,
     pub device: DeviceState,
     pub picture: Option<Arc<Picture>>,
-    pub details: String,
+    pub painted: Option<mpsc::Sender<crate::metrics::Paint>>,
+    pub metrics: crate::metrics::Metrics,
+    pub cursor: crate::cursor::RemoteCursor,
     pub clipboard: Option<Arc<String>>,
+    pub sharing: Sharing,
     pub clipboard_busy: bool,
 }
 
@@ -93,34 +124,24 @@ impl Snapshot {
     }
 
     pub fn ended(&mut self, error: Failure) {
+        self.stop_stream();
         self.phase = Phase::Failed(error);
-        self.picture = None;
-        self.access = Access::Viewing;
-        self.clipboard = None;
         self.switching = None;
     }
-}
 
-pub struct Picture {
-    pub width: u32,
-    pub height: u32,
-    pub turns: u8,
-    pub stripes: Vec<Arc<RenderImage>>,
-}
-
-impl Picture {
-    pub fn single(image: image::RgbaImage) -> Self {
-        Self {
-            width: image.width(),
-            height: image.height(),
-            turns: 0,
-            stripes: vec![render_image(image)],
-        }
+    fn stop_stream(&mut self) {
+        self.picture = None;
+        self.commands = None;
+        self.sound = None;
+        self.painted = None;
+        self.cursor = Default::default();
+        self.access = Access::Viewing;
+        self.request = None;
+        self.clipboard = None;
+        self.sharing = Sharing::default();
+        self.clipboard_busy = false;
+        self.resizable = false;
     }
-}
-
-pub fn render_image(bgra: image::RgbaImage) -> Arc<RenderImage> {
-    Arc::new(RenderImage::new([image::Frame::new(bgra)]))
 }
 
 pub type Updates = watch::Sender<Snapshot>;
@@ -135,19 +156,20 @@ pub async fn run(
     host: Host,
     preferred: Option<String>,
     open: bool,
-    mut commands: InputQueue,
     updates: Updates,
+    restart: Arc<tokio::sync::Notify>,
+    mut turns: watch::Receiver<usize>,
 ) {
     let mut tries = 0;
     let mut opened = open;
+    let mut await_share = true;
     loop {
         let started = Instant::now();
         let display = updates
             .borrow()
-            .selected
-            .clone()
+            .picked()
+            .map(str::to_owned)
             .or_else(|| preferred.clone());
-        while commands.try_recv().is_ok() {}
         updates.send_modify(|view| {
             *view = Snapshot {
                 phase: if tries == 0 {
@@ -156,6 +178,7 @@ pub async fn run(
                     Phase::Reconnecting
                 },
                 name: view.name.clone(),
+                switching: view.switching.take(),
                 selected: display.clone(),
                 step: "Reaching the host…",
                 ..Snapshot::default()
@@ -164,13 +187,58 @@ pub async fn run(
         let result = tokio::select! {
             biased;
             _ = updates.closed() => return,
-            done = attempt(&host, display, opened, &mut commands, &updates) => done,
+            _ = restart.notified() => {
+                opened = false;
+                tries = 0;
+                continue;
+            }
+            done = attempt(&host, display, opened, &updates) => done,
         };
         opened = false;
-        let Err(error) = result else { return };
+        let error = match result {
+            Ok(Outcome::CheckDesktop) => {
+                let resume = tokio::select! {
+                    biased;
+                    _ = updates.closed() => return,
+                    resume = setup::check(&host.client, &updates, await_share) => resume,
+                };
+                if resume {
+                    await_share = false;
+                    tries = 0;
+                    continue;
+                }
+                return;
+            }
+            Ok(Outcome::Ended) if updates.borrow().pending().is_some() => {
+                tries = 0;
+                continue;
+            }
+            Ok(Outcome::Ended) => return,
+            Err(error) => error,
+        };
+        if updates.send_if_modified(Snapshot::fall_back) {
+            tries = 0;
+            continue;
+        }
+        let nothing = error.is::<NothingToView>();
+        if matches!(host.target, Target::Simulator(_)) && nothing {
+            updates.send_replace(Snapshot {
+                phase: Phase::WaitingForSimulator,
+                ..Default::default()
+            });
+            return;
+        }
         if let Some(failure) = terminal_failure(&error) {
             updates.send_modify(|s| s.ended(failure));
             return;
+        }
+        if host.target.is_preview() && (nothing || updates.borrow().provider.is_empty()) {
+            updates.send_replace(Snapshot::default());
+            tries = 0;
+            tokio::select! {
+                _ = updates.closed() => return,
+                _ = crate::preview::next_poll(&mut turns) => continue,
+            }
         }
         if started.elapsed() >= STABLE && updates.borrow().live() {
             tries = 0;
@@ -187,12 +255,12 @@ pub async fn run(
         tries += 1;
         updates.send_modify(|s| {
             s.phase = Phase::Reconnecting;
-            s.access = Access::Viewing;
-            s.picture = None;
+            s.stop_stream();
             s.notice = Some(error.to_string());
         });
         tokio::select! {
             _ = updates.closed() => return,
+            _ = restart.notified() => tries = 0,
             _ = time::sleep(Duration::from_secs(seconds)) => {}
         }
     }
@@ -202,103 +270,68 @@ async fn attempt(
     host: &Host,
     preferred: Option<String>,
     open: bool,
-    commands: &mut InputQueue,
     updates: &Updates,
-) -> Result<()> {
+) -> Result<Outcome> {
+    let (sender, mut commands) = mpsc::channel(256);
     let (pictures, mut frames) = watch::channel(None);
-    let stream = connect(host, preferred, open, commands, updates, pictures);
+    let stream = connection::connect(host, preferred, open, &mut commands, updates, pictures);
     tokio::pin!(stream);
     let start = Instant::now();
+    let mut deadline = start + FIRST_FRAME;
+    let mut capture = crate::preview::CaptureWait::default();
     let mut waiting = true;
     let mut slow = false;
+    let mut meter = crate::metrics::Rate::new();
+    let (report, mut paints) = mpsc::channel(32);
+    let mut timeline = crate::metrics::Timeline::default();
+    let mut tick = time::interval(Duration::from_secs(1));
+    tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             result = &mut stream => return result,
-            _ = time::sleep_until(start+FIRST_FRAME), if waiting => bail!("{} No response from the host.",updates.borrow().step),
-            _ = time::sleep_until(start+Duration::from_secs(4)), if waiting && !slow => {
+            _ = time::sleep_until(deadline), if waiting => {
+                let view = updates.borrow();
+                if host.target.is_preview() && let Some(extra) = capture.extension(&view, FIRST_FRAME) {
+                    deadline = Instant::now() + extra;
+                } else {
+                    bail!("{} No response from the host.", view.step);
+                }
+            }
+            _ = time::sleep_until(start + Duration::from_secs(4)), if waiting && !slow => {
                 slow = true;
                 updates.send_modify(|s| s.slow = true);
             }
+            Some(paint) = paints.recv() => timeline.record(paint),
+            _ = tick.tick(), if !waiting && host.target.is_desktop() => {
+                if let Some(fps) = meter.sample(timeline.presented) {
+                    let sample = timeline.sample();
+                    updates.send_modify(|s| {
+                        s.metrics.fps = Some(fps);
+                        if let Some(sample) = sample {
+                            s.metrics.timeline = sample;
+                        }
+                    });
+                }
+            }
             changed = frames.changed() => {
                 if changed.is_err() { return stream.await; }
-                waiting = false;
                 let picture = frames.borrow_and_update().clone();
                 updates.send_modify(|s| {
+                    if waiting {
+                        s.settle_on_first_picture();
+                        waiting = false;
+                        meter = crate::metrics::Rate::new();
+                        s.commands = (!host.target.is_preview()).then(|| sender.clone());
+                        s.painted = host.target.is_desktop().then(|| report.clone());
+                        s.metrics.connected_in = start.elapsed();
+                        s.connected_at = Some(std::time::Instant::now());
+                    }
                     s.picture = picture;
                     s.phase = Phase::Live;
                 });
             }
         }
     }
-}
-
-async fn connect(
-    host: &Host,
-    preferred: Option<String>,
-    open: bool,
-    commands: &mut InputQueue,
-    updates: &Updates,
-    pictures: Pictures,
-) -> Result<()> {
-    if host.target.is_none() {
-        let info: Info = host
-            .client
-            .get("/v1/info")
-            .await
-            .context("Couldn’t reach Codevisor Server.")?;
-        updates.send_modify(|s| s.name.clone_from(&info.name));
-        if !host.client.is_remote() && info.is_local_mac(host.client.base_url()) {
-            return Err(Failure {
-                message: "Codevisor doesn't show the desktop of the Mac it's running on.".into(),
-                action: None,
-            }
-            .into());
-        }
-        if !info.features.iter().any(|f| f == "screen-sharing-v1") {
-            return Err(Failure {
-                message: format!("{} has no desktop to share.", info.name),
-                action: Some("Retry"),
-            }
-            .into());
-        }
-    }
-    let mut reply = host.capabilities().await?;
-    if !matches!(reply.status.as_str(), "available" | "busy") {
-        return Err(refusal(&reply));
-    }
-    let is_vnc = reply.provider.as_deref() == Some("vnc");
-    let chosen = reply
-        .displays
-        .iter()
-        .find(|d| Some(&d.id) == preferred.as_ref())
-        .or_else(|| is_vnc.then(|| reply.displays.first()).flatten())
-        .map(|d| d.id.clone());
-    updates.send_modify(|s| {
-        s.step = "Setting up video…";
-        s.provider = if is_vnc { "VNC" } else { "v2" };
-        s.selected.clone_from(&chosen);
-        s.displays = std::mem::take(&mut reply.displays).into();
-        s.unavailable = std::mem::take(&mut reply.unavailable).into();
-    });
-    if is_vnc {
-        let Some(display) = chosen.filter(|_| host.target.is_none()) else {
-            return Err(Failure {
-                message: "This machine has no desktop to share.".into(),
-                action: Some("Retry"),
-            }
-            .into());
-        };
-        return vnc::view(
-            host,
-            &display,
-            reply.control_lease,
-            commands,
-            updates,
-            pictures,
-        )
-        .await;
-    }
-    native::view(host, reply, open, commands, updates, pictures).await
 }
 
 fn terminal_failure(error: &anyhow::Error) -> Option<Failure> {
@@ -339,7 +372,8 @@ pub fn refusal(reply: &Reply) -> anyhow::Error {
             action = None;
             supplied("Update Codevisor on the host.")
         }
-        "nothing-to-view" | "stopped" => return anyhow!(supplied("The stream ended.")),
+        "nothing-to-view" => return anyhow!(NothingToView).context(supplied("The stream ended.")),
+        "stopped" => return anyhow!(supplied("The stream ended.")),
         _ => supplied("This machine can’t share its screen right now."),
     };
     Failure { message, action }.into()
@@ -369,21 +403,39 @@ mod tests {
     }
 
     #[test]
+    fn a_starting_simulator_waits_for_the_next_catalog_refresh_only_on_nothing_to_view() {
+        for reason in ["nothing-to-view", "stopped-on-host", "in-use", "stopped"] {
+            let reply: Reply = serde_json::from_value(
+                json!({"version":1,"status":"starting","displays":[],"reason":reason}),
+            )
+            .unwrap();
+            assert_eq!(
+                refusal(&reply).is::<NothingToView>(),
+                reason == "nothing-to-view"
+            );
+        }
+    }
+
+    #[test]
     fn ending_a_session_clears_remote_state() {
         let mut view = Snapshot {
             phase: Phase::Live,
             picture: Some(Arc::new(Picture::single(image::RgbaImage::new(1, 1)))),
             access: Access::Granted,
+            request: Some(7),
+            sharing: Sharing::Receiving(Some(Arc::new("staged".into()))),
+            clipboard_busy: true,
             clipboard: Some(Arc::new("text".into())),
-            switching: Some("main".into()),
             ..Snapshot::default()
         };
+        view.switch_to("main".into());
         view.ended(Failure {
             message: "Stopped".into(),
             action: None,
         });
         assert!(!view.live());
         assert!(view.picture.is_none() && view.switching.is_none() && view.clipboard.is_none());
+        assert!(!view.sharing.active() && !view.clipboard_busy && view.request.is_none());
         assert!(view.access == Access::Viewing);
     }
 }

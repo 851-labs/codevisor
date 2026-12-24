@@ -5,12 +5,12 @@ use url::Url;
 
 #[derive(Deserialize)]
 pub(super) struct Field {
-    key: String,
+    pub key: String,
     pub label: String,
     #[serde(rename = "type")]
     pub kind: String,
     #[serde(default)]
-    required: bool,
+    pub required: bool,
     #[serde(default)]
     generated: bool,
     #[serde(default)]
@@ -63,6 +63,18 @@ impl Field {
         }
     }
 
+    pub fn needs_input(&self) -> bool {
+        self.required && !self.generated && self.initial().trim().is_empty()
+    }
+
+    pub fn safe_for_link(&self) -> bool {
+        !self.generated && self.kind != "secret"
+    }
+
+    pub fn text_input(&self) -> bool {
+        !matches!(self.kind.as_str(), "boolean" | "choice")
+    }
+
     pub fn visible(&self, fields: &[Field], get: impl Fn(usize) -> String) -> bool {
         if self.generated {
             return false;
@@ -77,6 +89,15 @@ impl Field {
         } else {
             equals
         }
+    }
+
+    pub fn submission(&self, input: &str) -> Result<Option<Value>> {
+        let text = input.trim();
+        if text.is_empty() {
+            ensure!(!self.required, "Enter a value for {}.", self.label);
+            return Ok(None);
+        }
+        self.parse(text).map(Some)
     }
 
     fn parse(&self, text: &str) -> Result<Value> {
@@ -117,13 +138,9 @@ pub(super) fn values(fields: &[Field], get: impl Fn(usize) -> String) -> Result<
         if !field.visible(fields, &get) {
             continue;
         }
-        let input = get(i);
-        let text = input.trim();
-        if text.is_empty() {
-            ensure!(!field.required, "Enter a value for {}.", field.label);
-            continue;
+        if let Some(value) = field.submission(&get(i))? {
+            values[&field.key] = value;
         }
-        values[&field.key] = field.parse(text)?;
     }
     Ok(values)
 }

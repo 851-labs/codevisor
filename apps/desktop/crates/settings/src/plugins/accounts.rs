@@ -1,12 +1,35 @@
+mod guide;
+mod removal;
+
 use super::*;
 use config::ConfigField;
+use gpui_component::menu::ContextMenuExt;
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 pub(super) struct Spec {
     label: String,
+    noun: Option<String>,
     fields: Vec<ConfigField>,
-    oauth: Option<Value>,
-    guide: Option<Value>,
+    oauth: Option<OAuth>,
+    guide: Option<GuideSummary>,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+struct OAuth {
+    provider: String,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+struct GuideSummary {
+    title: String,
+    summary: String,
+    #[serde(default)]
+    steps: Vec<StepSummary>,
+}
+
+#[derive(Clone, Deserialize, PartialEq)]
+struct StepSummary {
+    title: String,
 }
 
 #[derive(Deserialize)]
@@ -18,39 +41,36 @@ struct Roster {
 #[serde(rename_all = "camelCase")]
 struct Account {
     id: String,
+    plugin: String,
     label: Option<String>,
     identity: Option<String>,
     status: String,
     values: Value,
     secrets_set: Vec<String>,
     method: String,
-    #[serde(default)]
-    github_installations: Vec<Installation>,
+    github_installations: Option<Vec<Installation>>,
+    #[serde(skip)]
+    webhooks: Option<Webhooks>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
-struct Installation {
+pub(super) struct Installation {
+    kind: String,
     login: String,
     repository_selection: String,
     suspended: bool,
 }
 
-#[derive(Deserialize)]
-struct Guide {
-    summary: String,
-    steps: Vec<Step>,
+#[derive(Clone, Deserialize)]
+struct Webhooks {
+    ingress: Vec<Webhook>,
 }
-#[derive(Deserialize)]
-struct Step {
-    title: String,
-    detail: String,
-    hint: Option<String>,
-    link: Option<Link>,
-}
-#[derive(Deserialize)]
-struct Link {
-    title: String,
+
+#[derive(Clone, Deserialize)]
+struct Webhook {
+    name: String,
+    title: Option<String>,
     url: String,
 }
 
@@ -63,24 +83,50 @@ fn path(id: &str) -> String {
     format!("/v1/plugins/{}/accounts", segment(id))
 }
 
-pub(super) async fn load(client: &Client, server: &Server) -> Option<Accounts> {
-    let id = server.catalog_id.as_ref()?;
-    let entry = client.get::<catalog::Entry>(&catalog::path(id)).await;
-    let spec = match entry {
-        Ok(entry) => Some(entry.accounts?),
-        Err(_) => None,
+pub(super) async fn load(client: &Client, server: &Server, spec: Option<Spec>) -> Option<Accounts> {
+    let spec = match spec {
+        Some(spec) => Some(spec),
+        None => {
+            let id = server.catalog_id.as_ref()?;
+            match client.get::<catalog::Entry>(&catalog::path(id)).await {
+                Ok(entry) => Some(entry.accounts?),
+                Err(_) => None,
+            }
+        }
     };
-    let roster = client.get(&path(&server.id)).await.ok();
+    let path = path(&server.id);
+    let mut roster = client.get::<Roster>(&path).await.ok();
+    if spec.as_ref().is_some_and(|s| s.guide.is_none())
+        && server.capabilities.webhooks()
+        && let Some(roster) = &mut roster
+    {
+        for account in &mut roster.accounts {
+            let target = format!("{path}/{}/ingress", segment(&account.id));
+            account.webhooks = client.get(&target).await.ok();
+        }
+    }
     Some(Accounts { spec, roster })
 }
 
 impl Accounts {
+    pub fn setup(&self, id: &str, allow_browser: bool) -> Option<Action> {
+        let spec = self.spec.as_ref()?;
+        if !allow_browser && spec.direct_sign_in() {
+            return None;
+        }
+        self.roster
+            .as_ref()?
+            .accounts
+            .is_empty()
+            .then(|| spec.edit(path(id), None))
+    }
+
     pub fn section(&self, ui: &Ui, server: &Server) -> Div {
         let (Some(spec), Some(roster)) = (&self.spec, &self.roster) else {
             return ui.section(
                 "Accounts",
                 vec![ui.line("Couldn’t load accounts", "").child(ui.button(
-                    "retry",
+                    "retry-accounts",
                     "Retry",
                     Action::new(SettingsPane::refresh),
                 ))],
@@ -89,129 +135,215 @@ impl Accounts {
         let path = path(&server.id);
         let mut rows = vec![];
         for account in &roster.accounts {
-            let label = account
-                .label
-                .as_ref()
-                .or(account.identity.as_ref())
-                .unwrap_or(&spec.label);
-            let status = if account.status == "reauthorize" {
-                "Sign in again"
-            } else {
-                "Connected"
-            };
-            let remove = Call::Delete(format!("{path}/{}", segment(&account.id)))
-                .save()
-                .confirm(
-                    format!("Remove “{label}”?"),
-                    "Automations and chats using this account will lose access.",
-                    "Remove Account",
-                );
-            let mut row = ui.line(label.clone(), status);
-            if account.method != "mcpOAuth" {
-                row = row.child(ui.button(
-                    format!("edit-{}", account.id),
-                    if account.method == "oauth2" {
-                        "Sign In…"
-                    } else {
-                        "Edit…"
-                    },
-                    spec.edit(path.clone(), Some(account.clone())),
-                ));
-            }
-            rows.push(row.child(ui.button(format!("remove-{}", account.id), "Remove…", remove)));
-            for install in &account.github_installations {
-                let detail = if install.suspended {
-                    "Suspended".into()
-                } else {
-                    format!("Repositories · {}", install.repository_selection)
-                };
-                rows.push(ui.line(install.login.clone(), detail));
-            }
+            rows.extend(account.rows(ui, &path, spec));
         }
-        rows.push(ui.actions().child(ui.button(
-            "add-account",
-            spec.label.clone(),
-            spec.edit(path, None),
-        )));
-        ui.section("Accounts", rows)
+        let add = if roster.accounts.is_empty() {
+            let message = spec.guide.as_ref().map_or("Not signed in", |g| &g.summary);
+            rows.push(ui.line(message.to_owned(), ""));
+            spec.add_title()
+        } else {
+            format!("Add {}…", spec.noun())
+        };
+        rows.push(
+            ui.actions()
+                .child(ui.button("add-account", add, spec.edit(path, None))),
+        );
+        ui.section(format!("{}s", spec.noun()), rows)
     }
 }
 
-impl Spec {
-    fn edit(&self, path: String, account: Option<Account>) -> Action {
-        let spec = self.clone();
-        if self.guide.is_some() && account.is_none() {
-            return Action::new(move |pane, cx| {
-                let id = uuid::Uuid::new_v4().to_string();
-                let target = format!("{path}/{id}/guide");
-                let path = path.clone();
-                let spec = spec.clone();
-                Call::Get(target)
-                    .then(move |pane, guide: Guide, cx| {
-                        let mut form = spec.form(path.clone(), None, Some(id.clone()));
-                        let mut note = guide.summary;
-                        for (index, step) in guide.steps.into_iter().enumerate() {
-                            note.push_str(&format!(
-                                "\n\n{}. {}\n{}",
-                                index + 1,
-                                step.title,
-                                step.detail
-                            ));
-                            if let Some(hint) = step.hint {
-                                note.push_str(&format!("\n{hint}"));
-                            }
-                            if let Some(link) = step.link {
-                                form = form.extra(link.title, Action::link(link.url));
-                            }
-                        }
-                        pane.edit(form.note(note), cx);
-                    })
-                    .invoke(pane, cx);
-            });
+impl Account {
+    fn is_oauth(&self) -> bool {
+        self.method == "oauth2"
+    }
+
+    fn rows(&self, ui: &Ui, path: &str, spec: &Spec) -> Vec<Div> {
+        let name = self
+            .label
+            .as_ref()
+            .or(self.identity.as_ref())
+            .unwrap_or(&spec.label);
+        let expired = self.status == "reauthorize";
+        let status = if expired {
+            "Sign in again"
+        } else {
+            "Connected"
+        };
+        let detail = match &self.identity {
+            Some(identity) if identity != name => format!("{identity} · {status}"),
+            _ => status.to_owned(),
+        };
+        let mut row = ui.line(name.clone(), detail);
+        let edit = if self.is_oauth() {
+            "Sign In Again…"
+        } else {
+            "Edit…"
+        };
+        let revisit = spec.edit(path.into(), Some(self.clone()));
+        if self.method == "fields" || (self.is_oauth() && expired) {
+            row = row.child(
+                ui.button(format!("edit-{}", self.id), edit, revisit.clone())
+                    .accessibility_label(format!("{edit} {name}")),
+            );
         }
-        if self.oauth.is_some() && self.fields.is_empty() {
+        let remove = if self.is_oauth() {
+            "Sign Out…"
+        } else {
+            "Remove…"
+        };
+        let removal = self.remove(path, name);
+        let revisit_item = ui.context_item(edit, revisit);
+        let remove_item = ui.context_item(remove, removal.clone());
+        let row = row
+            .id(format!("plugin-account-{}", self.id))
+            .child(
+                ui.button(format!("remove-{}", self.id), remove, removal)
+                    .accessibility_label(format!("{remove} {name}")),
+            )
+            .context_menu(move |menu, _, _| menu.item(revisit_item()).item(remove_item().danger()));
+        let mut rows = vec![div().child(row)];
+        if self.plugin == "dev.codevisor/github" && !expired {
+            rows.extend(self.installations(ui));
+        }
+        if let Some(webhooks) = &self.webhooks {
+            for (i, webhook) in webhooks.ingress.iter().enumerate() {
+                let title = webhook.title.as_ref().unwrap_or(&webhook.name);
+                rows.push(
+                    ui.line(title.clone(), "Webhook URL").child(
+                        ui.button(
+                            format!("copy-{}-{i}", self.id),
+                            "Copy URL",
+                            Action::copy(webhook.url.clone(), "Webhook URL copied."),
+                        )
+                        .accessibility_label(format!("Copy {title} webhook URL for {name}")),
+                    ),
+                );
+            }
+        }
+        rows
+    }
+
+    fn installations(&self, ui: &Ui) -> Vec<Div> {
+        let Some(installations) = &self.github_installations else {
+            return vec![ui.empty("Repository access unavailable")];
+        };
+        if installations.is_empty() {
+            return vec![ui.empty("No GitHub installations")];
+        }
+        installations
+            .iter()
+            .map(|install| {
+                let detail = if install.suspended {
+                    "Suspended"
+                } else if install.repository_selection == "all" {
+                    "All repositories"
+                } else {
+                    "Selected repositories"
+                };
+                ui.line(install.login.clone(), detail)
+            })
+            .collect()
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    format!("{}{}", first.to_uppercase(), chars.as_str())
+}
+
+#[cfg(test)]
+mod tests;
+
+impl Spec {
+    fn direct_sign_in(&self) -> bool {
+        self.oauth.is_some() && self.guide.is_none() && self.fields.is_empty()
+    }
+
+    fn noun(&self) -> String {
+        capitalized(self.noun.as_deref().unwrap_or("account"))
+    }
+
+    fn provider(&self) -> Option<String> {
+        match self.oauth.as_ref()?.provider.as_str() {
+            "github-plugin" => Some("GitHub".into()),
+            "" => None,
+            name => Some(capitalized(name)),
+        }
+    }
+
+    pub fn add_title(&self) -> String {
+        if self
+            .oauth
+            .as_ref()
+            .is_some_and(|o| o.provider == "github-plugin")
+        {
+            return "Add Account…".into();
+        }
+        if let Some(guide) = &self.guide {
+            return format!("{}…", guide.title);
+        }
+        self.provider().map_or_else(
+            || format!("Add {}", self.noun()),
+            |p| format!("Sign in with {p}"),
+        )
+    }
+
+    fn edit(&self, path: String, account: Option<Account>) -> Action {
+        if let (Some(guide), None) = (&self.guide, &account) {
+            return guide::start(path, self.fields.clone(), guide.clone());
+        }
+        let sign_in = self.oauth.is_some() && account.as_ref().is_none_or(Account::is_oauth);
+        if sign_in && self.fields.is_empty() {
             let mut body = json!({});
             if let Some(account) = account {
                 body["accountId"] = json!(account.id);
             }
-            return oauth(Call::Post(format!("{path}/oauth/start"), body));
+            return oauth::account(path, body);
         }
-        Action::edit(move || spec.form(path.clone(), account.as_ref(), None))
+        let spec = self.clone();
+        Action::edit(move || spec.form(path.clone(), account.as_ref(), sign_in))
     }
 
-    fn form(&self, path: String, account: Option<&Account>, new_id: Option<String>) -> Form {
+    fn form(&self, path: String, account: Option<&Account>, sign_in: bool) -> Form {
         let config = self.fields.clone();
         let existing = account.map(|a| a.id.clone());
-        let sign_in = self.oauth.is_some();
         let title = if existing.is_some() {
-            "Edit Account".into()
+            "Edit Account"
         } else {
-            self.label.clone()
+            "Add Account"
         };
-        let form = Form::new(title, if sign_in { "Sign In" } else { "Save" }, move |v| {
+        let label = if sign_in {
+            self.provider()
+                .map_or_else(|| "Sign In".into(), |p| format!("Sign in with {p}"))
+        } else if existing.is_some() {
+            "Save".into()
+        } else {
+            "Add".into()
+        };
+        let mut form = Form::new(title, label, move |v| {
             let mut body = json!({"values":config::submitted(&config,v)?});
-            if let Some(label) = v.optional("label") {
-                body["label"] = json!(label);
-            }
             if sign_in {
                 if let Some(id) = &existing {
                     body["accountId"] = json!(id);
                 }
-                return Ok(oauth(Call::Post(format!("{path}/oauth/start"), body)));
+                return Ok(oauth::account(path.clone(), body));
             }
+            body["label"] = json!(v.text("label"));
             if let Some(id) = &existing {
                 return Ok(Call::Put(format!("{path}/{}", segment(id)), body).save());
             }
-            if let Some(id) = &new_id {
-                body["id"] = json!(id);
-            }
             Ok(Call::Post(path.clone(), body).save())
-        })
-        .field(
-            Field::new("label", "Name")
-                .initial(account.and_then(|a| a.label.clone()).unwrap_or_default())
-                .hint("Optional"),
-        );
+        });
+        if !sign_in {
+            form = form.field(
+                Field::new("label", "Name")
+                    .initial(account.and_then(|a| a.label.clone()).unwrap_or_default())
+                    .hint("Optional"),
+            );
+        }
         config::fields(
             form,
             &self.fields,

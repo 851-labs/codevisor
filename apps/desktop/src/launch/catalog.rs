@@ -1,121 +1,287 @@
-use desktop_chat::Setting;
-use desktop_core::Client;
-use serde::Deserialize;
+use desktop_chat::{
+    Setting,
+    composer::ComposerConfig,
+    model_picker::{Catalog, Model, ModelPreferences, PickerEvent},
+};
+use desktop_ui::run;
+use gpui::{Context, Task};
 use std::collections::BTreeMap;
 
-#[derive(Default, Deserialize)]
-pub struct Catalog {
-    pub harnesses: Vec<Capability>,
+use super::{ActiveDraft, LaunchEvent, Launcher};
+
+#[derive(Default)]
+pub(super) enum ModelSelection {
+    #[default]
+    Empty,
+    Resolving {
+        model: Model,
+        _task: Task<()>,
+    },
+    Retry {
+        key: (String, String),
+        parameters: BTreeMap<String, String>,
+    },
+    Ready {
+        model: Model,
+        config: ComposerConfig,
+        scoped: Option<Catalog>,
+    },
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Capability {
-    pub harness: Harness,
-    #[serde(default)]
-    pub config_options: Vec<Setting>,
-}
-
-#[derive(Deserialize)]
-pub struct Harness {
-    pub id: String,
-    pub name: String,
-    pub enabled: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Model {
-    pub harness: String,
-    pub section: String,
-    pub field: Option<String>,
-    pub value: String,
-    pub name: String,
-}
-
-impl Catalog {
-    pub async fn load(client: &Client, cwd: Option<String>) -> anyhow::Result<Self> {
-        let path = match cwd {
-            Some(path) => format!("/v1/capabilities?cwd={}", desktop_core::segment(&path)),
-            None => "/v1/capabilities".into(),
-        };
-        client.get(&path).await
+impl ModelSelection {
+    pub fn model(&self) -> Option<&Model> {
+        match self {
+            Self::Empty | Self::Retry { .. } => None,
+            Self::Resolving { model, .. } | Self::Ready { model, .. } => Some(model),
+        }
     }
 
-    pub fn models(&self) -> Vec<Model> {
-        let mut rows = Vec::new();
-        for cap in self.harnesses.iter().filter(|cap| cap.harness.enabled) {
-            let harness = &cap.harness;
-            if let Some(setting) = cap
-                .config_options
-                .iter()
-                .find(|s| s.model() && !s.options.is_empty())
-            {
-                for option in &setting.options {
-                    rows.push(Model {
-                        harness: harness.id.clone(),
-                        section: harness.name.clone(),
-                        field: Some(setting.id.clone()),
-                        name: option.name.clone(),
-                        value: option.value.clone(),
-                    });
+    pub fn options(&self) -> &[Setting] {
+        self.config().map_or(&[], ComposerConfig::options)
+    }
+
+    pub fn config(&self) -> Option<&ComposerConfig> {
+        match self {
+            Self::Ready { config, .. } => Some(config),
+            _ => None,
+        }
+    }
+
+    pub fn pending(&self) -> bool {
+        matches!(self, Self::Resolving { .. })
+    }
+
+    pub fn preferred<'a>(&'a self, draft: &'a ActiveDraft) -> Option<&'a (String, String)> {
+        match self {
+            Self::Retry { key, .. } => Some(key),
+            _ => draft.preferred.as_ref(),
+        }
+    }
+
+    pub fn requested_settings(
+        &self,
+        draft: &ActiveDraft,
+        target: &Model,
+        mut remembered: BTreeMap<String, String>,
+    ) -> BTreeMap<String, String> {
+        let target_key = target.key();
+        if let Self::Retry { key, parameters } = self
+            && *key == target_key
+        {
+            remembered.extend(parameters.clone());
+        } else if draft.preferred.as_ref() == Some(&target_key) {
+            remembered.extend(draft.parameters.clone());
+        } else if self
+            .model()
+            .is_some_and(|current| current.harness == target.harness)
+        {
+            for mode in self.options().iter().filter(|option| option.mode()) {
+                if let Some(value) = draft.parameters.get(&mode.id) {
+                    remembered.insert(mode.id.clone(), value.clone());
                 }
-            } else {
-                rows.push(Model {
-                    harness: harness.id.clone(),
-                    section: harness.name.clone(),
-                    field: None,
-                    value: String::new(),
-                    name: harness.name.clone(),
-                });
             }
         }
-        rows
-    }
-
-    pub fn options(&self, harness: &str) -> impl Iterator<Item = &Setting> {
-        self.harnesses
-            .iter()
-            .filter(move |cap| cap.harness.id == harness)
-            .flat_map(|cap| cap.config_options.iter())
-            .filter(|setting| !setting.model() && !setting.options.is_empty())
+        remembered
     }
 }
 
-impl Model {
-    pub fn key(&self) -> (String, String) {
-        (self.harness.clone(), self.value.clone())
-    }
-
-    pub fn selections(&self, parameters: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-        let mut values = parameters.clone();
-        if let Some(field) = &self.field {
-            values.insert(field.clone(), self.value.clone());
+impl Launcher {
+    pub(super) fn load_models(&mut self, cx: &mut Context<Self>) {
+        if !self.routed() || self.selection.pending() || self.loading.is_some() {
+            return;
         }
-        values
+        let ready = ModelPreferences::ready(cx);
+        let client = self.client.clone();
+        let cwd = self.cwd().map(str::to_owned);
+        self.loading = Some(run(
+            cx,
+            async move {
+                let catalog = Catalog::load(&client, cwd.as_deref()).await?;
+                ready.await;
+                Ok(catalog)
+            },
+            |this, result, cx| {
+                this.loading = None;
+                match result {
+                    Err(e) => this.error = Some(format!("{e:#}")),
+                    Ok(catalog) => this.catalog_loaded(catalog, cx),
+                }
+                this.merge_commands(cx);
+            },
+        ));
+        cx.notify();
+    }
+
+    fn catalog_loaded(&mut self, catalog: Catalog, cx: &mut Context<Self>) {
+        self.catalog.refresh(catalog);
+        self.promote_if_ready(cx);
+        let preferred = self.selection.preferred(&self.draft);
+        let retry = matches!(self.selection, ModelSelection::Retry { .. });
+        if let Some(model) = preferred.and_then(|key| self.catalog.find(key)) {
+            self.resolve_model(model, retry, cx);
+        } else {
+            self.error = preferred.map(|(_, value)| unavailable(value));
+            if !retry {
+                self.selection = ModelSelection::Empty;
+            }
+        }
+        self.refresh_picker(cx);
+    }
+
+    pub(super) fn resolve_model(&mut self, model: Model, explicit: bool, cx: &mut Context<Self>) {
+        self.loading = None;
+        self.error = None;
+        let remembered = ModelPreferences::settings(&model, cx);
+        let values = self
+            .selection
+            .requested_settings(&self.draft, &model, remembered);
+        if self.catalog.default_settings(&model).is_some() {
+            self.accept_model(model, None, values, explicit, cx);
+            return;
+        }
+        let client = self.client.clone();
+        let cwd = self.cwd().map(str::to_owned);
+        let target = model.clone();
+        let fallback = if explicit {
+            ModelSelection::Retry {
+                key: model.key(),
+                parameters: values.clone(),
+            }
+        } else {
+            ModelSelection::Empty
+        };
+        let task = run(
+            cx,
+            async move {
+                let scoped =
+                    ComposerConfig::inspect(&client, cwd.as_deref(), &target, &values).await?;
+                Ok((target, scoped, values))
+            },
+            move |this, result, cx| {
+                this.selection = fallback;
+                match result {
+                    Ok((target, scoped, values)) => {
+                        this.accept_model(target, Some(scoped), values, explicit, cx);
+                    }
+                    Err(e) => this.error = Some(format!("Couldn’t load model settings. {e}")),
+                }
+                this.merge_commands(cx);
+                this.refresh_picker(cx);
+            },
+        );
+        self.selection = ModelSelection::Resolving { model, _task: task };
+        cx.notify();
+    }
+
+    fn accept_model(
+        &mut self,
+        model: Model,
+        scoped: Option<Catalog>,
+        mut values: BTreeMap<String, String>,
+        explicit: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let source = scoped.as_ref().unwrap_or(&self.catalog);
+        let Some(mut config) = ComposerConfig::resolve(source, &model, &mut values) else {
+            if explicit {
+                self.selection = ModelSelection::Retry {
+                    key: model.key(),
+                    parameters: values,
+                };
+            } else {
+                self.selection = ModelSelection::Empty;
+            }
+            self.error = Some(unavailable(&model.name));
+            self.merge_commands(cx);
+            return;
+        };
+        if explicit {
+            ModelPreferences::remember_model(&model, cx);
+            cx.emit(LaunchEvent::Preferred(model.key()));
+        }
+        let key = model.key();
+        let same_harness = self.draft.preferred.as_ref().is_some_and(|k| k.0 == key.0);
+        if self.draft.identity.created() {
+            if let Some(mode) = &self.draft.mode {
+                config.set_mode(mode);
+            }
+            self.selection = ModelSelection::Ready {
+                model,
+                config,
+                scoped,
+            };
+            self.merge_commands(cx);
+            return;
+        }
+        if !same_harness
+            || self
+                .draft
+                .mode
+                .as_deref()
+                .is_some_and(|mode| !config.set_mode(mode))
+        {
+            self.draft.mode = None;
+        }
+        self.draft.preferred = Some(key);
+        self.promote_if_ready(cx);
+        self.draft.parameters = values;
+        self.selection = ModelSelection::Ready {
+            model,
+            config,
+            scoped,
+        };
+        if self.draft.goal
+            && let Some((true, exit)) = self.plan()
+        {
+            self.configure(&exit, cx);
+        }
+        self.merge_commands(cx);
+        self.save_draft(cx);
+        cx.notify();
+    }
+
+    pub(super) fn plan(&self) -> Option<(bool, PickerEvent)> {
+        self.selection.config()?.plan()
+    }
+
+    pub(super) fn configure(&mut self, pick: &PickerEvent, cx: &mut Context<Self>) {
+        if self.configuration_locked() {
+            return;
+        }
+        let ModelSelection::Ready { model, config, .. } = &mut self.selection else {
+            return;
+        };
+        match pick {
+            PickerEvent::Setting { id, value } => {
+                let Some(setting) = config.setting_mut(id) else {
+                    return;
+                };
+                if setting.current_value == *value || !setting.offers(value) {
+                    return;
+                }
+                if setting.category == "thought_level" && value == "persistent" {
+                    self.draft.remember_effort(&setting.current_value);
+                }
+                setting.current_value.clone_from(value);
+                self.draft.parameters.insert(id.clone(), value.clone());
+                ModelPreferences::remember_setting(model, setting, cx);
+            }
+            PickerEvent::Mode(id) if config.set_mode(id) => self.draft.mode = Some(id.clone()),
+            _ => return,
+        }
+        if matches!(self.plan(), Some((true, _))) {
+            self.draft.goal = false;
+        }
+        self.save_draft(cx);
+        self.refresh_commands(cx);
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn model_choice_preserves_harness_specific_keys_and_filters_disabled_harnesses() {
-        let catalog: Catalog = serde_json::from_str(
-            r#"{"harnesses":[
-        {"harness":{"id":"agent","name":"Work","enabled":true},"configOptions":[
-        {"id":"provider-model","name":"Model","category":"model","currentValue":"ids/selected",
-        "options":[{"name":"Local","options":[{"value":"ids/selected","name":"Model Name"}]}]}]},
-        {"harness":{"id":"disabled","name":"Unavailable","enabled":false}}
-        ]}"#,
-        )
-        .unwrap();
-        let models = catalog.models();
-        assert_eq!(models.len(), 1);
-        let model = &models[0];
-        assert_eq!(model.name, "Model Name");
-        assert_eq!(
-            model.selections(&BTreeMap::new())["provider-model"],
-            "ids/selected"
-        );
-    }
+fn unavailable(model: &str) -> String {
+    let title = if model.is_empty() {
+        "This harness"
+    } else {
+        model
+    };
+    format!("{title} is no longer available. Select another model.")
 }

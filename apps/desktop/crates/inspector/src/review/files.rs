@@ -1,4 +1,4 @@
-use crate::git::{Comparison, Refs, Snapshot};
+use crate::git::{Change, Comparison, Refs, Snapshot};
 use gpui::SharedString;
 use gpui_component::diff::DiffFile;
 use std::collections::{HashMap, HashSet};
@@ -8,6 +8,7 @@ pub struct File {
     pub diff: DiffFile,
     pub notice: Option<&'static str>,
     fingerprint: Option<String>,
+    old_path: Option<String>,
 }
 impl File {
     pub fn can_mark(&self) -> bool {
@@ -22,15 +23,14 @@ pub struct Prepared {
 }
 
 impl Prepared {
-    pub fn build(data: &Snapshot, index: Option<usize>, previous: &Self) -> anyhow::Result<Self> {
-        let mut files = Vec::new();
-        for (ix, change) in data.files.iter().enumerate() {
-            if index.is_some_and(|n| n != ix) {
-                continue;
-            }
+    pub fn build(changes: &[Change], previous: &Self) -> anyhow::Result<Self> {
+        let mut files = Vec::with_capacity(changes.len());
+        for change in changes {
             if let Some(file) = previous.find(&change.path)
                 && file.fingerprint.is_some()
                 && file.fingerprint == change.fingerprint
+                && file.old_path == change.old_path
+                && file.notice.is_none()
             {
                 files.push(file.clone());
                 continue;
@@ -43,6 +43,7 @@ impl Prepared {
                 diff,
                 notice,
                 fingerprint: change.fingerprint.clone(),
+                old_path: change.old_path.clone(),
             });
         }
         let by_path = files
@@ -107,17 +108,16 @@ impl Viewed {
 
 impl Refs {
     pub fn matches(&self, query: &str) -> Vec<&str> {
+        const LIMIT: usize = 8;
         let needle = query.trim().to_lowercase();
         let mut result = Vec::new();
         for branch in &self.branches {
-            if Some(&branch.name) == self.current_branch.as_ref() {
-                continue;
-            }
             if branch.name.eq_ignore_ascii_case(&needle) {
                 result.insert(0, branch.name.as_str());
+                result.truncate(LIMIT);
                 break;
             }
-            if result.len() < 8 && branch.name.to_lowercase().contains(&needle) {
+            if result.len() < LIMIT && branch.name.to_lowercase().contains(&needle) {
                 result.push(branch.name.as_str());
             }
         }
@@ -140,7 +140,10 @@ mod tests {
         refs.branches.push(crate::git::Branch {
             name: "feature".into(),
         });
-        assert_eq!(refs.matches("feature")[0], "feature");
+        refs.current_branch = Some("feature".into());
+        let matches = refs.matches("feature");
+        assert_eq!(matches[0], "feature");
+        assert_eq!(matches.len(), 8);
         assert_eq!(refs.matches("").len(), 8);
     }
 
@@ -152,12 +155,12 @@ mod tests {
  {"path":"pic","status":"added","fingerprint":"image","omitted":"binary"}]}),
         )
         .unwrap();
-        let old = Prepared::build(&data, None, &Prepared::default()).unwrap();
+        let old = Prepared::build(&data.files, &Prepared::default()).unwrap();
         assert_eq!(old.find("pic").unwrap().notice, Some("Binary file"));
         let mut viewed = Viewed::default();
         assert!(viewed.toggle(old.find("a").unwrap(), &data));
         data.files[0].fingerprint = Some("next".into());
-        let new = Prepared::build(&data, None, &old).unwrap();
+        let new = Prepared::build(&data.files, &old).unwrap();
         let (_, expand) = viewed.reconcile(&viewed, &old, &new);
         assert_eq!(expand[0].as_str(), "a");
         assert!(!viewed.has(new.find("a").unwrap()));

@@ -47,14 +47,7 @@ impl Output {
         page.markdown
             .get_or_init(|| {
                 let chunk = &self.text[page.range.clone()];
-                let ticks = chunk
-                    .split(|c| c != '`')
-                    .map(str::len)
-                    .max()
-                    .unwrap_or_default();
-                let fence = "`".repeat((ticks + 1).max(3));
-                let newline = if chunk.ends_with('\n') { "" } else { "\n" };
-                format!("{fence}{}\n{chunk}{newline}{fence}", self.language).into()
+                markdown::fenced(chunk, &self.language)
             })
             .clone()
     }

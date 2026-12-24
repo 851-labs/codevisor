@@ -1,34 +1,79 @@
 use super::*;
-use crate::{keyboard::Document, widgets::*};
+use crate::{Document, widgets::*};
 use desktop_ui::{column, muted, row};
 use gpui_component::{
-    ActiveTheme, Sizable,
-    input::{Editor, Escape, Input, Replace, Search},
+    ActiveTheme, Disableable, Sizable, Size as InputSize, Theme,
+    button::{Button, ButtonVariants},
+    input::{Editor, Escape, GutterStyle, Input, Replace, Search},
 };
 use gpui_kit_assets::IconName as I;
+use std::sync::LazyLock;
+
+const VERTICAL_INSET: Pixels = px(16.);
+const NUMBER_TO_TEXT: Pixels = px(19.);
+const FOLD_COLUMN: Pixels = px(18.);
+static TABULAR_DIGITS: LazyLock<FontFeatures> =
+    LazyLock::new(|| FontFeatures(vec![("tnum".into(), 1)].into()));
+
+fn gutter(theme: &Theme) -> GutterStyle {
+    GutterStyle::default()
+        .with_line_number_font_family(theme.font_family.clone())
+        .with_line_number_font_size(px(11.))
+        .with_line_number_color(theme.muted_foreground)
+        .with_active_line_number_color(theme.muted_foreground)
+        .with_gap(NUMBER_TO_TEXT - FOLD_COLUMN)
+}
 
 impl Source {
     pub(super) fn can_preview(&self) -> bool {
         self.kind == Some(Kind::Svg) || links::has_markup(self.location.name())
     }
 
-    fn command(&mut self, command: &Document, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn can_dispatch(&self, command: Document, cx: &App) -> bool {
+        if !self.can_find(cx) {
+            return false;
+        }
         match command {
-            Document::Save if self.buffer.editable() => self.save(false, cx),
-            Document::GoToLine => self.prompt_line(window, cx),
-            Document::TogglePreview if self.can_preview() => self.toggle_preview(window, cx),
-            Document::NextMatch | Document::PreviousMatch
-                if !self.preview && self.editor.read(cx).search_session().is_active() =>
-            {
-                self.editor.update(cx, |state, cx| {
-                    if *command == Document::NextMatch {
-                        state.next_search_match(cx);
-                    } else {
-                        state.previous_search_match(cx);
-                    }
-                });
+            Document::Save => self.document.read(cx).active() && self.buffer(cx).can_save(false),
+            Document::GoToLine => true,
+            Document::TogglePreview => self.preview_action(cx).is_some(),
+            Document::NextMatch | Document::PreviousMatch => {
+                let search = self.editor.read(cx).search_session();
+                !self.preview && search.is_active() && !search.matcher.is_empty()
             }
-            _ => cx.propagate(),
+        }
+    }
+
+    pub(crate) fn dispatch(
+        &mut self,
+        command: Document,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.can_dispatch(command, cx) {
+            return false;
+        }
+        match command {
+            Document::Save => self.save(false, cx),
+            Document::GoToLine => self.prompt_line(window, cx),
+            Document::TogglePreview => self.toggle_preview(window, cx),
+            Document::NextMatch => {
+                return self
+                    .editor
+                    .update(cx, |state, cx| state.next_search_match(cx).is_some());
+            }
+            Document::PreviousMatch => {
+                return self
+                    .editor
+                    .update(cx, |state, cx| state.previous_search_match(cx).is_some());
+            }
+        }
+        true
+    }
+
+    fn command(&mut self, command: &Document, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.dispatch(*command, window, cx) {
+            cx.propagate();
         }
     }
 
@@ -40,11 +85,46 @@ impl Source {
         cx.stop_propagation();
     }
 
-    pub(super) fn has_text(&self) -> bool {
-        self.buffer
+    pub(super) fn has_text(&self, cx: &App) -> bool {
+        self.buffer(cx)
             .base
             .as_ref()
             .is_some_and(|s| s.content.is_some())
+    }
+
+    pub(super) fn editable(&self, cx: &App) -> bool {
+        self.document.read(cx).active() && self.buffer(cx).editable()
+    }
+
+    fn line_prompt(&self, cx: &Context<Self>) -> Div {
+        let valid = parse_position(&self.line.read(cx).value()).is_some();
+        row()
+            .px(px(8.))
+            .py(px(4.))
+            .gap(px(6.))
+            .child("Go to")
+            .child(
+                div().min_w_0().flex_1().child(
+                    Input::new(&self.line)
+                        .small()
+                        .aria_label("Line number and optional column"),
+                ),
+            )
+            .child(
+                Button::new("cancel-jump")
+                    .small()
+                    .ghost()
+                    .label("Cancel")
+                    .on_click(cx.listener(|this, _, win, cx| this.dismiss(win, cx))),
+            )
+            .child(
+                Button::new("jump")
+                    .small()
+                    .primary()
+                    .label("Go")
+                    .disabled(!valid)
+                    .on_click(cx.listener(|this, _, win, cx| this.go(win, cx))),
+            )
     }
 
     fn issue(&self, issue: &Issue, cx: &Context<Self>) -> Div {
@@ -60,21 +140,21 @@ impl Source {
                 button("review", "Review Changes", true, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.review_conflict(window, cx))),
             ),
-            Issue::Missing => {
-                bar.child("File moved or deleted.")
-                    .when(self.buffer.editable(), |bar| {
-                        bar.child(
-                            button("recreate", "Restore file", true, cx)
-                                .on_click(cx.listener(|this, _, _, cx| this.save(true, cx))),
-                        )
-                    })
-            }
+            Issue::Missing => bar.child("File moved or deleted.").when(
+                self.buffer(cx).dirty && self.buffer(cx).can_save(true),
+                |bar| {
+                    bar.child(
+                        button("recreate", "Restore file", true, cx)
+                            .on_click(cx.listener(|this, _, _, cx| this.save(true, cx))),
+                    )
+                },
+            ),
             Issue::Failure(error) => {
                 bar.child(error.clone())
                     .child(button("retry", "Retry", true, cx).on_click(cx.listener(
                         |this, _, win, cx| {
-                            if this.buffer.dirty {
-                                this.backup(false, cx);
+                            if this.buffer(cx).dirty {
+                                this.document.update(cx, |doc, cx| doc.backup(false, cx));
                             }
                             this.refresh(win, cx);
                         },
@@ -85,11 +165,11 @@ impl Source {
 
     fn footer(&self, cx: &Context<Self>) -> Div {
         let pos = self.editor.read(cx).cursor_position();
-        let status = if self.buffer.saving {
+        let status = if self.buffer(cx).saving {
             "Saving…"
-        } else if self.buffer.dirty {
+        } else if self.buffer(cx).dirty {
             "Unsaved"
-        } else if self.buffer.editable() {
+        } else if self.buffer(cx).editable() {
             "Saved"
         } else {
             "Read-only"
@@ -106,7 +186,9 @@ impl Source {
             .border_color(cx.theme().border)
             .child(status)
             .child(div().flex_1())
-            .when_some(self.buffer.base.as_ref(), |bar, s| bar.child(bytes(s.size)))
+            .when_some(self.buffer(cx).base.as_ref(), |bar, s| {
+                bar.child(bytes(s.size))
+            })
             .child(language(self.location.name()))
             .child(
                 button(
@@ -119,28 +201,36 @@ impl Source {
             )
     }
 
+    fn source_editor(&self, cx: &App) -> Editor {
+        let theme = cx.theme();
+        Editor::new(&self.editor)
+            .appearance(false)
+            .bordered(false)
+            .readonly(!self.editable(cx))
+            .aria_label(self.location.name().to_owned())
+            .font_family(theme.mono_font_family.clone())
+            .font_features(TABULAR_DIGITS.clone())
+            .text_size(px(13.))
+            .line_height(px(16.))
+            .gutter_style(gutter(theme))
+            .py(VERTICAL_INSET - InputSize::default().input_py())
+            .h(relative(1.))
+            .w_full()
+    }
+
     fn body(&self, cx: &Context<Self>) -> AnyElement {
         if let Some(viewer) = &self.viewer {
             return viewer.element();
         }
-        if self.has_text() {
-            return Editor::new(&self.editor)
-                .appearance(false)
-                .bordered(false)
-                .readonly(!self.active() || !self.buffer.editable())
-                .aria_label(self.location.name().to_owned())
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_size(px(13.))
-                .h(relative(1.))
-                .w_full()
-                .into_any_element();
+        if self.has_text(cx) {
+            return self.source_editor(cx).into_any_element();
         }
-        if self.loading.is_some() {
+        if self.document.read(cx).loading.is_some() {
             return hint("Loading…", self.location.name().to_owned(), I::File, cx)
                 .into_any_element();
         }
         let reason = self
-            .buffer
+            .buffer(cx)
             .base
             .as_ref()
             .and_then(|b| b.reason.as_deref())
@@ -151,7 +241,8 @@ impl Source {
 
 impl Render for Source {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let (Some(review), Some(Issue::Conflict(latest))) = (&self.reviewing, &self.buffer.issue)
+        if let (Some(review), Some(Issue::Conflict(latest))) =
+            (&self.reviewing, &self.buffer(cx).issue)
         {
             return self
                 .conflict(review, latest, cx)
@@ -163,13 +254,16 @@ impl Render for Source {
                     }
                 }));
         }
+        if self.viewer.is_none() && self.has_text(cx) {
+            self.pending_viewport = None;
+        }
         column()
             .id("source")
             .track_focus(&self.focus)
             .size_full()
             .min_h_0()
             .overflow_hidden()
-            .when(self.has_text(), |view| {
+            .when(self.can_find(cx), |view| {
                 view.key_context(crate::keyboard::TEXT)
                     .on_action(cx.listener(Self::command))
                     .capture_action(cx.listener(|this, _: &Search, win, cx| {
@@ -181,48 +275,34 @@ impl Render for Source {
                         cx.stop_propagation();
                     }))
             })
-            .when(self.show_line, |view| {
+            .when(self.show_line && self.can_find(cx), |view| {
                 view.capture_action(cx.listener(|this, _: &Escape, win, cx| {
                     if !this.line.read(cx).is_composing() {
                         this.dismiss(win, cx);
                     }
                 }))
+                .child(self.line_prompt(cx))
             })
-            .when(self.show_line, |view| {
-                view.child(
-                    row()
-                        .px(px(8.))
-                        .py(px(4.))
-                        .gap(px(6.))
-                        .child("Go to")
-                        .child(Input::new(&self.line).small())
-                        .child(
-                            button("jump", "Go", true, cx)
-                                .on_click(cx.listener(|this, _, win, cx| this.go(win, cx))),
-                        ),
-                )
-            })
-            .when_some(self.buffer.issue.as_ref(), |view, issue| {
+            .when_some(self.buffer(cx).issue.as_ref(), |view, issue| {
                 view.child(self.issue(issue, cx))
             })
-            .when_some(self.backup_error, |view, error| {
+            .when_some(self.document.read(cx).backup_error, |view, error| {
                 view.child(
                     row()
                         .gap(px(8.))
                         .p(px(8.))
                         .bg(cx.theme().warning.opacity(0.13))
                         .child(error)
-                        .when(self.buffer.dirty || self.rename.pending(), |bar| {
-                            bar.child(button("retry-backup", "Retry", true, cx).on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    if this.rename.pending() {
-                                        this.move_backup(window, cx);
-                                    } else {
-                                        this.backup(false, cx);
-                                    }
-                                }),
-                            ))
-                        }),
+                        .when(
+                            self.buffer(cx).dirty || self.document.read(cx).rename.pending(),
+                            |bar| {
+                                bar.child(button("retry-backup", "Retry", true, cx).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.document.update(cx, SharedDocument::retry_backup);
+                                    }),
+                                ))
+                            },
+                        ),
                 )
             })
             .when_some(self.message.clone(), |view, msg| {
@@ -236,8 +316,13 @@ impl Render for Source {
                     .overflow_hidden()
                     .child(self.body(cx)),
             )
-            .when(self.has_text() && !self.preview, |view| {
-                view.child(self.footer(cx))
-            })
+            .when(
+                self.has_text(cx)
+                    && !self.preview
+                    && (self.buffer(cx).dirty
+                        || self.buffer(cx).saving
+                        || !self.buffer(cx).editable()),
+                |view| view.child(self.footer(cx)),
+            )
     }
 }

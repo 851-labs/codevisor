@@ -60,7 +60,7 @@ enum Frame {
         config: desktop_relay::Config,
     },
     Presence {
-        machine: Machine,
+        machine: Box<Machine>,
         #[serde(default)]
         removed: bool,
     },

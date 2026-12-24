@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const SETTINGS: &str = "/v1/sync/settings";
 
 #[derive(Deserialize)]
-struct Synced {
+pub(super) struct Synced {
     entries: Vec<Entry>,
 }
 #[derive(Deserialize)]
@@ -23,7 +23,7 @@ struct Stamp {
 }
 
 impl Synced {
-    fn get(&self, key: &str) -> &Value {
+    pub(super) fn get(&self, key: &str) -> &Value {
         self.entries
             .iter()
             .find(|e| e.key == key && !e.deleted)
@@ -31,6 +31,9 @@ impl Synced {
             .unwrap_or(&Value::Null)
     }
     fn write(&self, key: &str, value: &Value, now: u64, device: &str) -> Value {
+        json!({"entries":[self.entry(key, value, now, device)]})
+    }
+    pub(super) fn entry(&self, key: &str, value: &Value, now: u64, device: &str) -> Value {
         let latest = self
             .entries
             .iter()
@@ -42,7 +45,11 @@ impl Synced {
         } else {
             0
         };
-        json!({"entries":[{"key":key,"value":value,"timestamp":{"wallMs":now.max(latest.wall_ms),"counter":counter,"deviceId":device}}]})
+        json!({
+            "key": key,
+            "value": value,
+            "timestamp": {"wallMs": now.max(latest.wall_ms), "counter": counter, "deviceId": device}
+        })
     }
 }
 
@@ -51,8 +58,7 @@ fn sync(key: &'static str, value: Value) -> Action {
 }
 
 pub(super) fn write_setting(path: &'static str, key: String, value: Value) -> Action {
-    Action::new(move |pane, cx| {
-        let client = pane.client.clone();
+    Action::with_client(move |pane, client, cx| {
         let value = value.clone();
         let key = key.clone();
         pane.run(
@@ -89,28 +95,37 @@ pub(super) async fn load(client: &Client) -> Result<Box<dyn Screen>> {
 impl Screen for General {
     fn body(&self, ui: &Ui) -> Div {
         let mut view = ui.stack().child(preferences::section(&ui.local()));
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(registration) = desktop_ui::browser_sign_in::setting(ui.cx) {
+            view = view.child(ui.section("Sign-In Links", vec![div().child(registration)]));
+        }
         if let Some(settings) = &self.0 {
             view = view
                 .child(retention(ui, settings))
-                .children(permissions(ui))
+                .child(permissions(ui))
                 .child(privacy(ui, settings));
+        } else if ui.pane.machine.is_none() {
+            view = view.child(permissions(ui)).child(ui.section(
+                "Synced Settings",
+                vec![ui.connect("Manage privacy and chat retention across your machines.")],
+            ));
         } else if ui.pane.loading.is_some() {
             view = view
                 .child(ui.empty("Loading privacy and chat retention…"))
-                .children(permissions(ui));
+                .child(permissions(ui));
         } else {
             let retry = ui.button("retry-sync", "Retry", Action::new(SettingsPane::refresh));
             let warning = ui
                 .line("Unable to load privacy and chat retention.", "")
                 .child(retry);
             view = view
-                .children(permissions(ui))
+                .child(permissions(ui))
                 .child(ui.section("Synced Settings", vec![warning]));
         }
         let delete = Action::event(SettingsEvent::DeleteAppData).confirm(
-            "Delete Codevisor’s app data on this device?",
-            "This can’t be undone. Codevisor will restart signed out, with default settings.",
-            "Delete and Restart",
+            "Delete Rust Alpha’s local app data?",
+            "This clears the current Rust Alpha profile and signs you out. Your projects and chats stay on their machines. This can’t be undone.",
+            "Delete App Data",
         );
         view.child(ui.section("Data",vec![ui.line("Delete app data","Removes local caches, sign-in, and settings. Projects and chats on your machines aren’t changed.")
             .child(ui.button("delete-local","Delete…",delete).danger())]))
@@ -166,198 +181,59 @@ fn privacy(ui: &Ui, settings: &Synced) -> Div {
     ui.section("Privacy",rows).child(ui.note("Anonymous, and applies to every computer on your account. Prompts, responses, code, file paths, browser content, and terminal commands are never included."))
 }
 
-fn permissions(ui: &Ui) -> Option<Div> {
-    let links: &[(&str, &str)] = if cfg!(target_os = "macos") {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PermissionLink {
+    pub title: &'static str,
+    url: &'static str,
+}
+
+pub(super) const ACCESSIBILITY: PermissionLink = PermissionLink {
+    title: "Accessibility",
+    url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+};
+
+pub(super) const SCREEN_RECORDING: PermissionLink = PermissionLink {
+    title: "Screen Recording",
+    url: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+};
+
+impl PermissionLink {
+    pub fn open(self, cx: &mut Context<SettingsPane>) {
+        cx.open_url(self.url);
+    }
+}
+
+fn permissions(ui: &Ui) -> Div {
+    let links: &[PermissionLink] = if cfg!(target_os = "macos") {
         &[
-            (
-                "Full Disk Access",
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
-            ),
-            (
-                "Screen Recording",
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-            ),
-            (
-                "Accessibility",
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-            ),
-            (
-                "Notifications",
-                "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
-            ),
+            PermissionLink {
+                title: "Full Disk Access",
+                url: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+            },
+            SCREEN_RECORDING,
+            ACCESSIBILITY,
         ]
     } else if cfg!(target_os = "windows") {
-        &[
-            ("Notifications", "ms-settings:notifications"),
-            ("Microphone", "ms-settings:privacy-microphone"),
-        ]
+        &[PermissionLink {
+            title: "Microphone",
+            url: "ms-settings:privacy-microphone",
+        }]
     } else {
         &[]
     };
-    (!links.is_empty()).then(|| {
-        ui.section(
-            "Permissions",
-            links
-                .iter()
-                .map(|&(title, url)| {
-                    ui.line(title, "").child(ui.button(
-                        title,
-                        "Open Settings…",
-                        Action::new(move |_, cx| cx.open_url(url)),
-                    ))
-                })
-                .collect(),
-        )
-    })
-}
-
-#[derive(Deserialize)]
-pub(super) struct Flags {
-    flags: Vec<Flag>,
-}
-#[derive(Deserialize)]
-struct Flag {
-    id: String,
-    title: String,
-    description: String,
-    enabled: bool,
-}
-impl Flags {
-    pub fn enabled(&self, id: &str) -> bool {
-        self.flags.iter().any(|flag| flag.id == id && flag.enabled)
-    }
-}
-
-pub(super) async fn developer(client: &Client) -> Result<Box<dyn Screen>> {
-    Ok(Box::new(client.get::<Flags>("/v1/feature-flags").await?))
-}
-
-impl Screen for Flags {
-    fn body(&self, ui: &Ui) -> Div {
-        let alpha = ui.pane.preferences.alpha_updates_enabled;
-        let options = [("Stable", false), ("Alpha", true)]
-            .into_iter()
-            .map(|(title, value)| {
-                (
-                    title.into(),
-                    alpha == value,
-                    Action::preference(move |p| p.alpha_updates_enabled = value),
-                )
-            })
-            .collect();
-        let detail = if alpha {
-            "The newest build from main, every 30 minutes. Expect some instability."
-        } else {
-            "Tested releases, published when a version is ready."
-        };
-        let channel = ui.line("Update channel", detail).child(ui.menu(
-            "channel",
-            if alpha { "Alpha" } else { "Stable" },
-            options,
-        ));
-        let rows = self
-            .flags
-            .iter()
-            .map(|flag| {
-                let change = Call::Put(
-                    format!("/v1/feature-flags/{}", segment(&flag.id)),
-                    json!({"enabled":!flag.enabled}),
-                )
-                .then(|pane, _: Flag, cx| {
-                    pane.refresh_flags(cx);
-                    pane.saved(cx);
-                });
-                ui.line(flag.title.clone(), flag.description.clone())
-                    .child(ui.toggle(flag.id.clone(), flag.title.clone(), flag.enabled, change))
-            })
-            .collect();
-        ui.stack()
-            .child(ui.section("App Version", vec![channel]))
-            .child(ui.section("Experimental Features", rows))
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Voice {
-    has_api_key: bool,
-    voice: String,
-    voices: Vec<VoiceOption>,
-}
-#[derive(Deserialize)]
-struct VoiceOption {
-    id: String,
-    title: String,
-    detail: String,
-}
-
-pub(super) async fn voice(client: &Client) -> Result<Box<dyn Screen>> {
-    Ok(Box::new(client.get::<Voice>("/v1/voice/settings").await?))
-}
-
-impl Screen for Voice {
-    fn body(&self, ui: &Ui) -> Div {
-        let key = Action::edit(|| {
-            Form::new("OpenAI API Key", "Save", |v| {
-                Ok(Call::Put("/v1/voice/settings".into(), json!({"apiKey":v.text("key")})).save())
-            })
-            .field(Field::new("key", "API key").secret().required())
-            .note("The key is synced across your machines.")
-        });
-        let remove = Call::Put("/v1/voice/settings".into(), json!({"apiKey":""}))
-            .save()
-            .confirm(
-                "Remove the OpenAI API key?",
-                "Voice calls will be unavailable on your machines until you add a key.",
-                "Remove",
-            );
-        let api = ui
-            .line(
-                "OpenAI API key",
-                if self.has_api_key {
-                    "Configured"
-                } else {
-                    "Required for voice calls"
-                },
-            )
-            .child(ui.button(
-                "voice-key",
-                if self.has_api_key {
-                    "Replace…"
-                } else {
-                    "Add…"
-                },
-                key,
+    let ui = ui.local();
+    let mut rows = links
+        .iter()
+        .map(|&link| {
+            ui.line(link.title, "").child(ui.button(
+                link.title,
+                "Open Settings…",
+                Action::new(move |_, cx| link.open(cx)),
             ))
-            .when(self.has_api_key, |r| {
-                r.child(ui.button("remove-key", "Remove…", remove).danger())
-            });
-        let rows = self
-            .voices
-            .iter()
-            .map(|voice| {
-                let selected = self.voice == voice.id;
-                let pick = Call::Put("/v1/voice/settings".into(), json!({"voice":voice.id})).save();
-                let preview = notifications::preview(voice.id.clone());
-                ui.line(voice.title.clone(), voice.detail.clone())
-                    .child(
-                        ui.button(format!("preview-{}", voice.id), "Play", preview)
-                            .disabled(!self.has_api_key || ui.busy()),
-                    )
-                    .child(
-                        ui.button(
-                            voice.id.clone(),
-                            if selected { "Selected" } else { "Select" },
-                            pick,
-                        )
-                        .disabled(selected || ui.busy()),
-                    )
-            })
-            .collect();
-        ui.stack()
-            .child(ui.section("Account", vec![api]))
-            .child(ui.section("Voice", rows))
-    }
+        })
+        .collect::<Vec<_>>();
+    rows.push(notifications::permission_row(&ui));
+    ui.section("Permissions", rows)
 }
 
 #[cfg(test)]

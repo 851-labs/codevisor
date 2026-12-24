@@ -1,17 +1,29 @@
+mod activation;
 mod address;
 mod commands;
+pub use commands::Command as BrowserCommand;
 mod cookies;
+mod document;
 mod downloads;
 mod driver;
 mod error;
+mod favicon;
 mod find;
 mod history;
-pub use history::BrowserProfile;
+pub use history::{BrowserProfile, TabLabels};
+mod links;
+pub use links::BrowserLink;
 mod location;
 mod navigation;
+mod opening;
+mod pip;
 mod platform;
 mod plugin;
+mod popup;
+pub use popup::BrowserPopup;
+mod preview;
 mod privacy;
+mod routes;
 mod suggestions;
 mod toolbar;
 mod view;
@@ -24,8 +36,12 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme, Theme, input::InputState};
 use navigation::{Page, Proxy};
+use opening::Start;
 use platform::WebView;
 use plugin::Plugin;
+pub use plugin::{PluginAppResource, PluginDisplay, PluginDisplayMode};
+pub use preview::{BrowserPreview, BrowserPreviewEvent, PreviewTool};
+pub use routes::{BrowserLinkDestination, BrowserRoute};
 use std::{cell::Cell, rc::Rc, time::Instant};
 use suggestions::Suggestions;
 
@@ -41,13 +57,21 @@ pub struct BrowserPane {
     client: Client,
     pane_id: String,
     plugin: Option<Result<Plugin, plugin::Failure>>,
+    plugin_display: Option<PluginDisplay>,
+    placement: pip::Placement,
+    handler: Option<Rc<routes::Handler>>,
+    popup_handler: Option<Rc<popup::Handler>>,
     page: Page,
     phase: Phase,
+    session_revision: u64,
+    host: gpui::AnyWindowHandle,
+    #[cfg(target_os = "linux")]
+    page_input: Option<Subscription>,
     session: Option<Session>,
     driver: Option<Task<()>>,
     publication: Option<futures::future::Shared<Task<()>>>,
     polling: Option<Task<()>>,
-    activation: Option<Task<()>>,
+    activation: activation::Activation,
     diagnosis: Option<Task<()>>,
     hidden: Rc<Cell<Option<Instant>>>,
     focus: FocusHandle,
@@ -72,13 +96,29 @@ enum Phase {
     Closed,
 }
 
+type BrowserContext = (Rc<Proxy>, Profile);
+
 struct Session {
+    opener_id: Option<String>,
+    host: Rc<gpui::AnyWindowHandle>,
+    loaded_cookies: u64,
     view: Rc<WebView>,
-    browser: Option<(Proxy, Profile)>,
+    browser: Option<BrowserContext>,
     launch: Option<url::Url>,
 }
 
+#[cfg(not(target_os = "macos"))]
+impl Drop for Session {
+    fn drop(&mut self) {
+        if self.browser.is_none() && self.launch.is_none() {
+            self.view
+                .script("window.codevisorHost?.teardown('The tab was closed.')");
+        }
+    }
+}
+
 struct Controls {
+    document: document::Document,
     profile: BrowserProfile,
     downloads: Entity<downloads::Downloads>,
     show_downloads: bool,
@@ -91,7 +131,7 @@ struct Controls {
     query: Option<Task<()>>,
     find_input: Entity<InputState>,
     find: Find,
-    zoom_popover: Option<Task<()>>,
+    zoom_popover: Option<commands::ZoomPopover>,
 }
 
 impl EventEmitter<BrowserEvent> for BrowserPane {}
@@ -111,7 +151,7 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let profile = BrowserProfile::for_client(&client);
-        Self::browser(client, pane_id, url, profile, window, cx)
+        Self::browser(client, pane_id, url, profile, Start::Restore, window, cx)
     }
 
     pub fn new_with_profile(
@@ -122,7 +162,26 @@ impl BrowserPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::browser(client, pane_id, url, Some(profile), window, cx)
+        Self::browser(
+            client,
+            pane_id,
+            url,
+            Some(profile),
+            Start::Restore,
+            window,
+            cx,
+        )
+    }
+
+    pub fn new_tab(
+        client: Client,
+        pane_id: String,
+        url: Option<String>,
+        profile: BrowserProfile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::browser(client, pane_id, url, Some(profile), Start::Load, window, cx)
     }
 
     fn browser(
@@ -130,17 +189,19 @@ impl BrowserPane {
         pane_id: String,
         url: Option<String>,
         profile: Option<BrowserProfile>,
+        start: Start,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut pane = Self::init(client, pane_id, None, profile.as_ref().and(url), cx);
+        let page = Page::new(profile.as_ref().and(url.as_deref()));
+        let mut pane = Self::init(client, pane_id, None, page, window, cx);
         if let Some(profile) = profile {
             commands::install(cx);
             pane.install_controls(profile, window, cx);
         }
         #[cfg(target_os = "linux")]
         pane.track_page_input(window, cx);
-        pane.start(true, false, window, cx);
+        pane.start(start, window, cx);
         pane
     }
 
@@ -154,7 +215,28 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let plugin = Plugin::from_pane(provider_id, pane_type, resource_id);
-        let mut pane = Self::init(client, pane_id, Some(plugin), None, cx);
+        Self::host_plugin(client, pane_id, plugin, window, cx)
+    }
+
+    pub fn plugin_tab(
+        client: Client,
+        pane: &desktop_core::navigation::Pane,
+        cwd: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let plugin = Plugin::from_tab(pane, cwd);
+        Self::host_plugin(client, pane.id.clone(), plugin, window, cx)
+    }
+
+    fn host_plugin(
+        client: Client,
+        pane_id: String,
+        plugin: Result<Plugin, plugin::Failure>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut pane = Self::init(client, pane_id, Some(plugin), Page::new(None), window, cx);
         pane.subscriptions
             .push(cx.observe_global_in::<Theme>(window, |this, _, cx| {
                 let dark = cx.theme().is_dark();
@@ -166,7 +248,7 @@ impl BrowserPane {
             }));
         #[cfg(target_os = "linux")]
         pane.track_page_input(window, cx);
-        pane.start(false, false, window, cx);
+        pane.start(Start::Load, window, cx);
         pane
     }
 
@@ -174,20 +256,32 @@ impl BrowserPane {
         client: Client,
         pane_id: String,
         plugin: Option<Result<Plugin, plugin::Failure>>,
-        url: Option<String>,
+        page: Page,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
+            host: window.window_handle(),
+            #[cfg(target_os = "linux")]
+            page_input: None,
             client,
             pane_id,
+            plugin_display: plugin
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .and_then(PluginDisplay::for_plugin),
+            handler: None,
+            popup_handler: None,
+            placement: Default::default(),
             plugin,
-            page: Page::new(url.as_deref()),
+            page,
             phase: Phase::Opening,
+            session_revision: 0,
             session: None,
             driver: None,
             publication: None,
             polling: None,
-            activation: None,
+            activation: Default::default(),
             diagnosis: None,
             hidden: Rc::default(),
             focus: cx.focus_handle(),
@@ -227,12 +321,14 @@ impl BrowserPane {
 
     #[cfg(target_os = "linux")]
     fn track_page_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.subscriptions
-            .push(cx.on_blur(&self.focus, window, |pane, _, _| {
-                if let Some(session) = &pane.session {
-                    session.view.focus_host();
-                }
-            }));
+        self.page_input = Some(cx.on_blur(&self.focus, window, |pane, window, _| {
+            if pane.host == window.window_handle()
+                && window.is_window_active()
+                && let Some(session) = &pane.session
+            {
+                session.view.focus_host();
+            }
+        }));
     }
 
     fn focus_page(&self, window: &mut Window, cx: &mut App) {

@@ -40,7 +40,7 @@ impl Directory {
         );
         let windows = paths::windows(&self.path);
         ensure!(
-            !name.contains(['/', '\0']) && (!windows || valid_windows_name(name)),
+            !name.contains(['/', '\0']) && (!windows || paths::valid_windows_name(name)),
             "The folder name contains an invalid character."
         );
         let exists = self
@@ -51,24 +51,6 @@ impl Directory {
 
         Ok(paths::join(&self.path, name))
     }
-}
-
-fn valid_windows_name(name: &str) -> bool {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || matches!(
-            stem.as_bytes(),
-            [b'C', b'O', b'M', b'1'..=b'9'] | [b'L', b'P', b'T', b'1'..=b'9']
-        );
-    !device
-        && !name.ends_with('.')
-        && !name.contains(['<', '>', ':', '"', '\\', '|', '?', '*'])
-        && !name.chars().any(char::is_control)
 }
 
 pub(super) async fn mkdir(client: &Client, path: &str) -> Result<String> {

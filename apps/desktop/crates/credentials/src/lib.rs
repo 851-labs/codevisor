@@ -29,6 +29,8 @@ pub enum Kind {
 #[derive(Clone)]
 pub struct Store {
     profile: Profile,
+    #[cfg(target_os = "macos")]
+    legacy: Option<Profile>,
     backend: Arc<Mutex<Backend>>,
 }
 
@@ -36,13 +38,24 @@ impl Store {
     pub fn new(profile_dir: &Path) -> Self {
         Self {
             profile: Profile::new(profile_dir),
+            #[cfg(target_os = "macos")]
+            legacy: Profile::legacy_alias(profile_dir),
             backend: Arc::default(),
         }
     }
 
     pub async fn get(&self, kind: Kind, origin: &str) -> Result<Option<String>> {
         let key = self.profile.key(kind, origin)?;
-        let Some(bytes) = self.execute(key, Operation::Get).await? else {
+        let bytes = self.execute(key, Operation::Get).await?;
+        #[cfg(target_os = "macos")]
+        let bytes = match (&self.legacy, bytes) {
+            (Some(legacy), None) => {
+                self.execute(legacy.key(kind, origin)?, Operation::Get)
+                    .await?
+            }
+            (_, found) => found,
+        };
+        let Some(bytes) = bytes else {
             return Ok(None);
         };
         let secret = std::str::from_utf8(&bytes)
@@ -65,8 +78,13 @@ impl Store {
 
     pub async fn delete(&self, kind: Kind, origin: &str) -> Result<()> {
         let key = self.profile.key(kind, origin)?;
-        self.execute(key, Operation::Delete).await?;
-        Ok(())
+        let current = self.execute(key, Operation::Delete).await;
+        #[cfg(target_os = "macos")]
+        if let Some(legacy) = &self.legacy {
+            self.execute(legacy.key(kind, origin)?, Operation::Delete)
+                .await?;
+        }
+        current.map(|_| ())
     }
 
     async fn execute(&self, key: Key, operation: Operation) -> Result<Option<Secret>> {

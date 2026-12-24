@@ -2,7 +2,6 @@ mod view;
 
 use std::rc::Rc;
 
-use desktop_core::Client;
 use desktop_ui::run;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, PathPromptOptions,
@@ -17,11 +16,12 @@ use crate::{
     browser::{Browser, FolderEvent},
     catalog::{self, Catalog},
     git::CloneSheet,
+    routes::Route,
 };
 
 pub(super) struct AddProject {
-    client: Client,
-    machine: Option<String>,
+    target: Route,
+    targets: Vec<Route>,
     catalog: Option<Rc<Catalog>>,
     catalog_error: Option<String>,
     focus: FocusHandle,
@@ -44,8 +44,8 @@ impl EventEmitter<AddEvent> for AddProject {}
 
 impl AddProject {
     pub fn new(
-        client: Client,
-        machine: Option<String>,
+        target: Route,
+        targets: Vec<Route>,
         catalog: Option<Rc<Catalog>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -53,16 +53,15 @@ impl AddProject {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let mut recent = Folders::default();
-        if let Some(machine) = &machine
-            && let Some(cached) = cx
-                .try_global::<Cache>()
-                .and_then(|cache| cache.folders(machine))
+        if let Some(cached) = cx
+            .try_global::<Cache>()
+            .and_then(|cache| cache.folders(&target))
         {
             recent.replace(cached, catalog.as_deref());
         }
         let mut add = Self {
-            client,
-            machine,
+            target,
+            targets,
             catalog,
             catalog_error: None,
             focus,
@@ -76,6 +75,21 @@ impl AddProject {
         };
         add.load(cx);
         add
+    }
+
+    pub(super) fn set_targets(&mut self, targets: Vec<Route>, cx: &mut Context<Self>) {
+        self.targets = targets;
+        cx.notify();
+    }
+
+    pub(super) fn ready_for_action(&self) -> bool {
+        self.target.live() && self.adding.is_none() && matches!(self.page, Page::Recent)
+    }
+
+    fn select_target(&self, route: &Route, cx: &mut Context<Self>) {
+        if self.ready_for_action() && route.live() && !route.same(&self.target) {
+            cx.emit(AddEvent::Target(route.clone()));
+        }
     }
 
     pub(super) fn catalog_loaded(
@@ -93,8 +107,8 @@ impl AddProject {
             }
         };
         self.catalog_error = None;
-        if self.machine.is_none() {
-            self.machine = catalog
+        if self.target.id.is_none() {
+            self.target.id = catalog
                 .projects
                 .first()
                 .and_then(|p| p.machine())
@@ -124,17 +138,18 @@ impl AddProject {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         self.load_error = None;
-        let client = self.client.clone();
+        let route = self.target.clone();
         self.loading = Some(run(
             cx,
-            async move { catalog::recommendations(&client).await },
+            async move { catalog::recommendations(route.verified().await?).await },
             |this, result, cx| {
                 this.loading = None;
+                if !this.target.live() {
+                    return;
+                }
                 match result {
                     Ok(recent) => {
-                        if let Some(machine) = &this.machine {
-                            cx.default_global::<Cache>().record(machine, &recent);
-                        }
+                        cx.default_global::<Cache>().record(&this.target, &recent);
                         this.recent.replace(recent, this.catalog.as_deref());
                     }
                     Err(err) => this.load_error = Some(err.to_string()),
@@ -151,11 +166,16 @@ impl AddProject {
     }
 
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let browser = cx.new(|cx| Browser::new(self.client.clone(), window, cx));
+        let browser = cx.new(|cx| Browser::new(self.target.clone(), window, cx));
         cx.subscribe_in(
             &browser,
             window,
-            |this, _, event: &FolderEvent, window, cx| {
+            |this, sender, event: &FolderEvent, window, cx| {
+                if !matches!(&this.page, Page::Browse(page) if page == sender)
+                    || !this.target.live()
+                {
+                    return;
+                }
                 this.show_recent(window, cx);
                 if let FolderEvent::Choose(path) = event {
                     this.add_folder(path.clone(), cx);
@@ -168,7 +188,10 @@ impl AddProject {
     }
 
     fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.client.is_remote() {
+        if !self.ready_for_action() || self.catalog.is_none() {
+            return;
+        }
+        if self.target.client.is_remote() {
             self.browse(window, cx);
             return;
         }
@@ -183,6 +206,9 @@ impl AddProject {
             let _ = cx.update(|window, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     this.adding = None;
+                    if !this.ready_for_action() {
+                        return;
+                    }
                     window.focus(&this.focus, cx);
                     match result {
                         Ok(Ok(Some(paths))) => {
@@ -204,23 +230,33 @@ impl AddProject {
     }
 
     fn clone_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sheet = cx.new(|cx| CloneSheet::new(self.client.clone(), window, cx));
-        cx.subscribe_in(&sheet, window, |this, _, event: &AddEvent, window, cx| {
-            this.show_recent(window, cx);
-            if let AddEvent::Added(project) = event {
-                match project.clone().added(this.machine.as_deref(), None) {
-                    Ok(project) => cx.emit(AddEvent::Added(project)),
-                    Err(err) => this.add_error = Some(err.to_string()),
+        if !self.ready_for_action() {
+            return;
+        }
+        let sheet = cx.new(|cx| CloneSheet::new(self.target.clone().into(), window, cx));
+        cx.subscribe_in(
+            &sheet,
+            window,
+            |this, sender, event: &AddEvent, window, cx| {
+                if !matches!(&this.page, Page::Git(page) if page == sender) || !this.target.live() {
+                    return;
                 }
-            }
-        })
+                this.show_recent(window, cx);
+                if let AddEvent::Added(project) = event {
+                    match project.clone().added(this.target.id.as_deref(), None) {
+                        Ok(project) => cx.emit(AddEvent::Added(project)),
+                        Err(err) => this.add_error = Some(err.to_string()),
+                    }
+                }
+            },
+        )
         .detach();
         self.page = Page::Git(sheet);
         cx.notify();
     }
 
     fn add(&mut self, cx: &mut Context<Self>) {
-        if self.adding.is_some() || self.catalog.is_none() {
+        if !self.ready_for_action() || self.catalog.is_none() {
             return;
         }
         let Some(path) = self.recent.selected() else {
@@ -230,7 +266,7 @@ impl AddProject {
     }
 
     fn add_folder(&mut self, path: String, cx: &mut Context<Self>) {
-        if self.adding.is_some() {
+        if !self.ready_for_action() || self.catalog.is_none() {
             return;
         }
         if let Some(project) = self
@@ -241,12 +277,13 @@ impl AddProject {
             cx.emit(AddEvent::Added(project.clone()));
             return;
         }
-        let client = self.client.clone();
-        let machine = self.machine.clone();
+        let target = self.target.clone();
         self.add_error = None;
         self.adding = Some(run(
             cx,
-            async move { catalog::add_folder(&client, machine.as_deref(), &path).await },
+            async move {
+                catalog::add_folder(target.verified().await?, target.id.as_deref(), &path).await
+            },
             |this, result, cx| {
                 this.adding = None;
                 match result {

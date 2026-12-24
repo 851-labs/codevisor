@@ -3,15 +3,26 @@ use gpui::{App, Div, ElementId, Role, Stateful, div, prelude::*, px};
 use gpui_component::{ActiveTheme, Icon, Sizable, spinner::Spinner, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
-pub(crate) fn surface(cx: &App) -> Div {
+pub fn surface(cx: &App) -> Div {
     column()
         .w_full()
         .min_w_0()
         .rounded(px(25.))
         .border_1()
-        .border_color(cx.theme().foreground.opacity(0.14))
-        .bg(cx.theme().background)
-        .shadow_sm()
+        .border_color(cx.theme().foreground.opacity(0.12))
+        .bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(
+                cx.theme()
+                    .background
+                    .blend(cx.theme().foreground.opacity(0.022)),
+                0.,
+            ),
+            gpui::linear_color_stop(cx.theme().background, 0.60),
+        ))
+        .shadow(vec![
+            gpui::BoxShadow::new(px(0.), px(5.), gpui::black().opacity(0.06)).blur_radius(px(15.)),
+        ])
 }
 
 pub(crate) fn tool(
@@ -81,54 +92,5 @@ pub(crate) fn spacer() -> Div {
 }
 
 pub(crate) fn harness(id: &str) -> Icon {
-    macro_rules! glyphs {
-        ($($name:literal),*) => {
-            match id {
-                $($name => Icon::default().data(include_bytes!(concat!("../../../../../packages/swift/CodevisorUI/Symbols/harness-",$name,".svg"))),)*
-                _=> Icon::new(IconName::Sparkles),
-            }
-        }
-    }
-    glyphs!(
-        "amp",
-        "antigravity",
-        "auggie",
-        "autohand",
-        "blackbox",
-        "claude-code",
-        "cline",
-        "codebuddy-code",
-        "codex",
-        "cortex-code",
-        "cursor",
-        "devin",
-        "dimcode",
-        "dirac",
-        "factory-droid",
-        "gemini",
-        "github-copilot-cli",
-        "github-copilot",
-        "glm-acp-agent",
-        "goose",
-        "grok-build",
-        "harn",
-        "junie",
-        "kilo",
-        "kimchi",
-        "kimi",
-        "kiro",
-        "minimax-code",
-        "mistral-vibe",
-        "muse-code",
-        "nova",
-        "opencode",
-        "openhands",
-        "pi",
-        "poolside",
-        "qwen-code",
-        "sigit",
-        "stakpak",
-        "vtcode"
-    )
-    .size(px(13.))
+    desktop_icons::harness(id, 13.)
 }

@@ -1,4 +1,4 @@
-use super::{Desk, commands::Command};
+use super::{Desk, commands::Command, panels::Side};
 use crate::controls::{panel_toggle, tool};
 use desktop_ui::{column, row};
 use gpui::{Context, FontWeight, Window, WindowControlArea, div, prelude::*, px};
@@ -14,89 +14,143 @@ impl Desk {
             .on_click(cx.listener(|this, _, w, cx| this.perform(Command::ToggleInspector, w, cx)))
     }
 
+    pub(super) fn inspector_header(
+        &self,
+        inspector: &super::inspect::Details,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let files = inspector.view.read(cx).tab() == desktop_inspector::InspectorTab::Files;
+        row()
+            .group("inspector-header")
+            .h(px(crate::appearance::TITLEBAR_HEIGHT))
+            .w_full()
+            .px(px(7.))
+            .flex_none()
+            .window_control_area(WindowControlArea::Drag)
+            .child(self.inspector_toggle(cx))
+            .child(div().flex_1())
+            .when(files, |bar| {
+                bar.child(
+                    tool(
+                        "find-files",
+                        "Search files and show file actions",
+                        IconName::Search,
+                        cx,
+                    )
+                    .opacity(0.)
+                    .group_hover("inspector-header", |style| style.opacity(1.))
+                    .on_click(cx.listener(|desk, _, window, cx| {
+                        if let Some(i) = &desk.inspector {
+                            i.view.update(cx, |v, cx| v.search_files(window, cx));
+                        }
+                    })),
+                )
+            })
+    }
+
     fn tab_button(&self, cx: &Context<Self>) -> impl IntoElement {
         tool("tab", "New tab", IconName::Plus, cx)
             .on_click(cx.listener(|this, _, w, cx| this.perform(Command::NewTab, w, cx)))
     }
 
-    fn present_browsers(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn present_panes(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if self.archived() {
             return None;
         }
         let layout = self.layout()?;
         let mut ids = Vec::new();
         layout.active()?.leaves(&mut ids);
+        let obscured = self.modal_open()
+            || self.panels.drawer.is_some()
+            || self.context_menu.is_some()
+            || (self.split_drop.is_some() && cx.has_active_drag());
         let mut toolbar = None;
         for id in ids {
-            let Some(super::panes::Content::Browser(_, view)) = self.views.get(id) else {
-                continue;
+            let view = match self.views.get(id) {
+                Some(super::panes::Content::Browser(_, view)) => view,
+                Some(super::panes::Content::Chat(_, view)) => {
+                    view.update(cx, |chat, cx| chat.cover(obscured, cx));
+                    continue;
+                }
+                Some(super::panes::Content::File(_, view)) => {
+                    view.update(cx, |file, cx| file.cover(obscured, cx));
+                    continue;
+                }
+                _ => continue,
             };
+            if layout.is_floating(id) {
+                view.update(cx, |browser, cx| browser.use_inline_toolbar(obscured, cx));
+                continue;
+            }
             let insets = (id == layout.focus).then_some(desktop_browser::Titlebar {
-                leading: if self.state.sidebar {
+                leading: if self.docked_sidebar() {
                     0.
                 } else if cfg!(target_os = "macos") {
                     134.
                 } else {
                     50.
                 },
-                trailing: if self.state.sidebar { 52. } else { 87. },
+                trailing: if self.docked_inspector() { 8. } else { 52. }
+                    + if self.docked_sidebar() { 0. } else { 35. },
             });
-            if let Some(bar) = view.update(cx, |browser, cx| {
-                browser.present(
-                    insets,
-                    self.modal_open()
-                        || self.pane_menu_open
-                        || self.sidebar_menu.is_some()
-                        || (self.split_drop.is_some() && cx.has_active_drag()),
-                    cx,
-                )
-            }) {
+            if let Some(bar) = view.update(cx, |browser, cx| browser.present(insets, obscured, cx))
+            {
                 toolbar = Some(bar);
             }
         }
         toolbar
     }
 
-    fn toolbar(&self, cx: &Context<Self>) -> impl IntoElement {
-        let title = self
-            .workspace()
-            .filter(|ws| ws.is_archived)
-            .map(|ws| ws.name.as_str())
-            .or_else(|| {
-                self.current().map(|p| match p.pane_type.as_str() {
-                    "browser" | "file" | "review" => "",
-                    _ => self.pane_title(p),
-                })
-            })
-            .unwrap_or(if self.bots.is_some() {
-                "Bots"
-            } else {
-                "New chat"
-            })
-            .to_owned();
+    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let header = self.bot_header(cx);
+        let container_height = if header.is_some() {
+            74.
+        } else {
+            crate::appearance::TITLEBAR_HEIGHT
+        };
+        let (title, controls) = match (self.workspace(), self.current()) {
+            (Some(ws), _) if ws.is_archived => (ws.name.clone(), None),
+            (Some(ws), Some(p)) if self.layout().is_some_and(|l| l.is_floating(&p.id)) => {
+                (ws.name.clone(), None)
+            }
+            (_, Some(p)) => match self.views.get(&p.id) {
+                Some(super::panes::Content::File(_, view)) => {
+                    view.update(cx, |file, cx| (file.title(), file.controls(cx)))
+                }
+                _ => (self.pane_title(p).to_owned(), None),
+            },
+            _ if self.bots.is_some() => ("Bots".into(), None),
+            _ => ("New chat".into(), None),
+        };
         row()
             .w_full()
-            .h(px(52.))
+            .relative()
+            .h(px(container_height))
             .flex_none()
-            .pl(px(12.))
+            .pl(px(if self.docked_sidebar() { 12. } else { 20. }))
             .pr(px(7.))
             .gap(px(9.))
             .window_control_area(WindowControlArea::Drag)
-            .when(!self.state.sidebar, |d| {
+            .when(!self.docked_sidebar(), |d| {
                 d.when(cfg!(target_os = "macos"), |d| d.pl(px(95.)))
                     .child(self.sidebar_toggle(cx))
             })
+            .children(self.bot_page_button(cx))
             .child(
                 div()
                     .flex_1()
                     .truncate()
-                    .text_size(px(15.))
+                    .text_size(px(14.5))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .when(!self.hides_bot_title(), |d| d.child(title)),
             )
+            .when_some(header, |bar, header| {
+                bar.child(row().absolute().inset_0().justify_center().child(header))
+            })
+            .children(controls)
             .map(|d| {
                 #[cfg(feature = "voice")]
-                if self.bots.is_some()
+                if let Some(bots) = &self.bots
                     && let Some(ws) = self.workspace()
                     && let Some(session) = self.nav.main_session(ws)
                     && self.nav.project(&ws.project_id).is_some_and(|p| p.is_bot)
@@ -105,22 +159,39 @@ impl Desk {
                         server_id: self.machine.id.clone(),
                         session_id: session.id.clone(),
                         name: ws.name.clone(),
-                        is_archived: ws.is_archived,
+                        is_archived: ws.is_archived
+                            || self.bot_state_on(self.client.connection_id(), &session.id, cx)
+                                != desktop_chat::BotState::Active,
                     };
+                    let sidebar = bots.sidebar.downgrade();
+                    let session_id = target.session_id.clone();
                     return d
-                        .children(desktop_voice::toolbar(
+                        .children(desktop_voice::toolbar_with_avatar(
                             &self.calls,
                             self.client.clone(),
                             target,
-                            self.voice_enabled,
+                            self.features.read(cx).voice(),
+                            move |cx| {
+                                sidebar.upgrade()?.update(cx, |sidebar, cx| {
+                                    sidebar.call_portrait(&session_id, cx)
+                                })
+                            },
                             cx,
                         ))
-                        .children(desktop_voice::banner(&self.calls, &session.id, cx));
+                        .children(desktop_voice::banner_for(
+                            &self.calls,
+                            &self.machine.id,
+                            &session.id,
+                            cx,
+                        ));
                 }
                 d
             })
             .when(
-                self.workspace().is_some() && !self.state.sidebar && !self.archived(),
+                self.bots.is_none()
+                    && self.workspace().is_some()
+                    && !self.docked_sidebar()
+                    && !self.archived(),
                 |d| d.child(self.tab_button(cx)),
             )
             .when(self.archived(), |d| {
@@ -134,42 +205,68 @@ impl Desk {
                         })),
                 )
             })
-            .when(self.workspace().is_some() && !self.archived(), |d| {
-                d.child(self.inspector_toggle(cx))
-            })
+            .when(
+                !self.docked_inspector() && self.workspace().is_some() && !self.archived(),
+                |d| d.child(self.inspector_toggle(cx)),
+            )
     }
 }
 impl Render for Desk {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.menu_state(cx);
+        let context = state.key_context();
+        let menu = state.render(window, cx);
         if !cx.has_active_drag() {
             self.split_drop = None;
         }
-        let browser_bar = self.present_browsers(cx);
+        self.finish_interrupted_drag(cx);
+        let browser_bar = self.present_panes(cx);
         let integrated = browser_bar.is_some();
         let body = if self.archived() {
             self.archive_view(cx)
-        } else if let Some(tree) = self.layout().and_then(|l| l.active()) {
-            self.tree(tree, cx)
+        } else if let Some(body) = self.workspace_body(cx) {
+            body
         } else if let Some(bots) = &self.bots {
             bots.home.clone().into_any_element()
         } else {
             self.home.clone().into_any_element()
         };
-        row()
+        let content = row()
             .id("desktop")
             .relative()
             .size_full()
             .track_focus(&self.focus)
-            .when(self.overlay.is_none(), |d| {
-                d.key_context("Desktop").on_action(cx.listener(
-                    |this, action: &Command, window, cx| this.perform(*action, window, cx),
-                ))
+            .when(!self.modal_open(), |d| {
+                d.key_context(context)
+                    .on_action(cx.listener(
+                        |this, action: &desktop_inspector::Document, window, cx| {
+                            if !matches!(
+                                action,
+                                desktop_inspector::Document::Save
+                                    | desktop_inspector::Document::GoToLine
+                            ) || !this.dispatch_document(*action, window, cx)
+                            {
+                                cx.propagate();
+                            }
+                        },
+                    ))
+                    .on_action(cx.listener(|this, action: &Command, window, cx| {
+                        if this.menu_state(cx).allows(*action) {
+                            this.perform(*action, window, cx);
+                        } else {
+                            cx.propagate();
+                        }
+                    }))
             })
             .capture_key_down(cx.listener(Self::key))
+            .on_key_down(cx.listener(Self::agent_key))
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_size(px(13.))
-            .when(self.state.sidebar, |d| d.child(self.sidebar(cx)))
+            .on_drag_move::<super::panels::Resize>(cx.listener(Self::resize_column))
+            .when(self.docked_sidebar(), |d| {
+                d.child(self.sidebar(Side::Sidebar.width(&self.state), cx))
+            })
             .child(
                 column()
                     .flex_1()
@@ -209,7 +306,7 @@ impl Render for Desk {
                             .child(body),
                     )
                     .when(integrated, |d| {
-                        d.when(!self.state.sidebar, |d| {
+                        d.when(!self.docked_sidebar(), |d| {
                             let leading = if cfg!(target_os = "macos") { 95. } else { 12. };
                             d.child(
                                 div()
@@ -225,24 +322,35 @@ impl Render for Desk {
                                 .top(px(7.))
                                 .right(px(7.))
                                 .gap(px(9.))
-                                .when(!self.state.sidebar, |d| d.child(self.tab_button(cx)))
-                                .child(self.inspector_toggle(cx)),
+                                .when(self.bots.is_none() && !self.docked_sidebar(), |d| {
+                                    d.child(self.tab_button(cx))
+                                })
+                                .when(!self.docked_inspector(), |r| {
+                                    r.child(self.inspector_toggle(cx))
+                                }),
                         )
                     }),
             )
-            .when_some(self.inspector.as_ref(), |d, i| {
-                d.child(
-                    column()
-                        .h_full()
-                        .w(px(self.state.inspector_width))
-                        .flex_none()
-                        .border_l_1()
-                        .border_color(cx.theme().border)
-                        .child(i.view.clone()),
-                )
+            .when_some(
+                self.inspector.as_ref().filter(|_| self.docked_inspector()),
+                |d, i| {
+                    d.child(self.inspector_panel(i, Side::Inspector.width(&self.state), cx))
+                        .child(self.resize_handle(Side::Inspector, cx))
+                },
+            )
+            .when(self.docked_sidebar(), |d| {
+                d.child(self.resize_handle(Side::Sidebar, cx))
             })
+            .children(self.panels.drawer.and_then(|side| self.drawer(side, cx)))
             .when_some(self.overlay.as_ref(), |d, o| {
-                d.child(o.render(cx, cx.listener(|this, _, w, cx| this.dismiss(w, cx))))
-            })
+                d.child(o.render(
+                    cx,
+                    cx.listener(|this, _, w, cx| this.dismiss_overlay(w, cx)),
+                ))
+            });
+        column()
+            .size_full()
+            .children(menu)
+            .child(content.flex_1().min_h_0())
     }
 }

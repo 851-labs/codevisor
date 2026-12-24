@@ -16,13 +16,30 @@ pub(crate) struct Target {
 pub(crate) struct Machine {
     pub name: String,
     pub icon: Option<String>,
-    ephemeral: Option<Sandbox>,
+    pub ephemeral: Option<Sandbox>,
     #[serde(flatten)]
     pub target: Target,
 }
 
 #[derive(Clone, Deserialize, Eq, PartialEq)]
-struct Sandbox {}
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Sandbox {
+    provider: String,
+    owner_device_id: String,
+}
+
+#[cfg(feature = "relay")]
+impl Sandbox {
+    fn valid(&self, roster: &Roster) -> bool {
+        (1..=32).contains(&self.provider.len())
+            && self
+                .provider
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && (self.owner_device_id == "codevisor-cloud"
+                || roster.get(&self.owner_device_id).is_some())
+    }
+}
 
 impl Machine {
     pub fn id(&self) -> &str {
@@ -59,8 +76,21 @@ impl Roster {
     }
 
     #[cfg(feature = "relay")]
+    fn valid_registration(&self, machine: &Machine) -> bool {
+        machine
+            .ephemeral
+            .as_ref()
+            .is_none_or(|origin| origin.valid(self))
+    }
+
+    #[cfg(feature = "relay")]
+    pub fn registration(&self, id: &str) -> Option<&Machine> {
+        self.0.get(id).filter(|m| self.valid_registration(m))
+    }
+
+    #[cfg(feature = "relay")]
     pub fn registrations(&self) -> impl Iterator<Item = &Machine> {
-        self.0.values()
+        self.0.values().filter(|m| self.valid_registration(m))
     }
 
     pub fn apply(&mut self, change: Change) -> bool {
@@ -73,10 +103,10 @@ impl Roster {
                 true
             }
             Change::Presence(machine) => {
-                if self.0.get(machine.id()) == Some(&machine) {
+                if self.0.get(machine.id()) == Some(machine.as_ref()) {
                     return false;
                 }
-                self.0.insert(machine.id().to_owned(), machine);
+                self.0.insert(machine.id().to_owned(), *machine);
                 true
             }
             Change::Remove(id) => self.0.remove(&id).is_some(),
@@ -92,7 +122,7 @@ impl Roster {
 
 pub(crate) enum Change {
     Replace(Roster),
-    Presence(Machine),
+    Presence(Box<Machine>),
     Remove(String),
     Offline(String),
 }

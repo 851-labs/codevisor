@@ -2,57 +2,15 @@ use crate::{
     document::{self, Issue, Snapshot},
     paths, preview,
 };
-use desktop_core::{Client, segment};
-use percent_encoding::percent_decode_str;
+use desktop_core::Client;
+use desktop_media::attachment::Attachment;
 
-const ORIGIN: &str = "https://attachments.codevisor.invalid/";
 const TEXT_LIMIT: u64 = 4 * 1024 * 1024;
-
-#[derive(Clone, Debug)]
-struct Attachment {
-    name: String,
-    url: String,
-}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Location {
     pub path: String,
     attachment: Option<Attachment>,
-}
-
-fn leaf(value: &str) -> bool {
-    paths::valid_leaf(value) && !value.chars().any(char::is_control)
-}
-
-fn basename(name: &str) -> Option<&str> {
-    name.rsplit(['/', '\\']).next().filter(|s| leaf(s))
-}
-
-pub(crate) fn attachment_target(id: &str, name: &str, mime: &str) -> Option<String> {
-    if !leaf(id) || id.contains('#') {
-        return None;
-    }
-    let name = preview::typed_name(basename(name)?, mime);
-    Some(format!("{ORIGIN}{}?name={}", segment(id), segment(&name)))
-}
-
-impl Attachment {
-    fn parse(target: &str) -> Option<Self> {
-        let (id, query) = target.strip_prefix(ORIGIN)?.split_once('?')?;
-        let id = percent_decode_str(id).decode_utf8().ok()?;
-        if !leaf(&id) || id.contains('#') {
-            return None;
-        }
-        let query = query.split('#').next()?;
-        let name = query
-            .split('&')
-            .find_map(|pair| pair.strip_prefix("name="))?;
-        let name = percent_decode_str(name).decode_utf8().ok()?;
-        Some(Self {
-            name: basename(&name)?.to_owned(),
-            url: format!("/v1/files/{}", segment(&id)),
-        })
-    }
 }
 
 impl Location {
@@ -129,6 +87,7 @@ fn saved_copy(path: String, length: u64, bytes: Option<Vec<u8>>) -> Snapshot {
 mod tests {
     use super::*;
     use crate::document::Buffer;
+    use desktop_media::attachment::{ORIGIN, attachment_target};
 
     #[test]
     fn saved_attachments_round_trip_through_a_single_authenticated_file_route() {

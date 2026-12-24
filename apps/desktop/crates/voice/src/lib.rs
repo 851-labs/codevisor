@@ -1,16 +1,20 @@
 mod audio;
 mod levels;
+mod panel;
 mod peer;
+mod session;
 mod signaling;
 mod view;
 
 pub use levels::{Level, Status};
-pub use view::{banner, toolbar};
+pub use view::{banner, banner_for, toolbar, toolbar_with_avatar};
 
 use desktop_core::Client;
 use gpui::{AnyElement, AnyWindowHandle, App, Context, EventEmitter, Pixels, Point, Task};
-use levels::{Live, Meter};
-use tokio::sync::watch;
+use levels::Meter;
+use session::Session;
+use std::sync::Arc;
+use tokio::sync::{Mutex, watch};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallTarget {
@@ -35,8 +39,10 @@ type Avatar = Box<dyn Fn(&CallTarget, &App) -> AnyElement>;
 
 pub struct VoiceCallCenter {
     state: State,
+    audio: Arc<Mutex<()>>,
     panel: Option<AnyWindowHandle>,
     anchor: Option<Point<Pixels>>,
+    anchor_display: Option<gpui::DisplayId>,
     drag: Option<Point<Pixels>>,
     avatar: Option<Avatar>,
 }
@@ -44,12 +50,13 @@ pub struct VoiceCallCenter {
 enum State {
     Idle,
     Calling(Call),
-    Failed { session: String, message: String },
+    Failed { target: CallTarget, message: String },
 }
 
 struct Call {
+    portrait: Option<gpui::AnyView>,
     target: CallTarget,
-    live: Option<Live>,
+    session: Session,
     meter: Meter,
     mute: watch::Sender<bool>,
     _watch: Task<()>,
@@ -71,8 +78,10 @@ impl VoiceCallCenter {
     fn idle() -> Self {
         Self {
             state: State::Idle,
+            audio: Arc::default(),
             panel: None,
             anchor: None,
+            anchor_display: None,
             drag: None,
             avatar: None,
         }
@@ -80,6 +89,7 @@ impl VoiceCallCenter {
 
     pub fn restore_position(&mut self, position: PanelPosition) {
         if position.x.is_finite() && position.y.is_finite() {
+            self.anchor_display = None;
             self.anchor = Some(gpui::point(gpui::px(position.x), gpui::px(position.y)));
         }
     }
@@ -102,7 +112,23 @@ impl VoiceCallCenter {
 
     pub fn failure(&self, session_id: &str) -> Option<&str> {
         match &self.state {
-            State::Failed { session, message } if session.eq_ignore_ascii_case(session_id) => {
+            State::Failed { target, message }
+                if target.session_id.eq_ignore_ascii_case(session_id) =>
+            {
+                Some(message)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn is_reconnecting(&self) -> bool {
+        self.call()
+            .is_some_and(|call| matches!(call.session, Session::Reconnecting { .. }))
+    }
+
+    pub fn failure_for(&self, server_id: &str, session_id: &str) -> Option<&str> {
+        match &self.state {
+            State::Failed { target, message } if target.matches(server_id, session_id) => {
                 Some(message)
             }
             _ => None,
@@ -114,7 +140,7 @@ impl VoiceCallCenter {
             && !target.is_archived
             && !self
                 .active()
-                .is_some_and(|bot| bot.session_id.eq_ignore_ascii_case(&target.session_id))
+                .is_some_and(|bot| bot.matches(&target.server_id, &target.session_id))
     }
 
     pub fn start(
@@ -124,14 +150,32 @@ impl VoiceCallCenter {
         voice_enabled: bool,
         cx: &mut Context<Self>,
     ) {
+        self.start_with_avatar(client, target, voice_enabled, None, cx);
+    }
+
+    fn start_with_avatar(
+        &mut self,
+        client: Client,
+        target: CallTarget,
+        voice_enabled: bool,
+        portrait: Option<gpui::AnyView>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_start(&target, voice_enabled) {
             return;
         }
+        self.drag = None;
         self.state = State::Idle;
         let (mute, control) = watch::channel(false);
-        let (tx, mut rx) = watch::channel(None);
+        let (tx, mut rx) = watch::channel(Session::Connecting);
         let identity = control.clone();
-        let worker = desktop_core::spawn(peer::run(client, target.session_id.clone(), control, tx));
+        let worker = desktop_core::spawn(peer::run(
+            client,
+            target.session_id.clone(),
+            control,
+            self.audio.clone(),
+            tx,
+        ));
         let observer = cx.spawn(async move |weak, cx| {
             while rx.changed().await.is_ok() {
                 if identity.has_changed().is_err() {
@@ -139,18 +183,7 @@ impl VoiceCallCenter {
                 }
                 let sample = rx.borrow_and_update().clone();
                 if weak
-                    .update(cx, |this, cx| {
-                        if let State::Calling(call) = &mut this.state {
-                            let connected = call.live.is_none();
-                            call.live = sample;
-                            call.update_meter();
-                            if connected {
-                                cx.notify();
-                            } else if let Some(panel) = this.panel {
-                                let _ = panel.update(cx, |_, window, _| window.refresh());
-                            }
-                        }
-                    })
+                    .update(cx, |this, cx| this.update_session(sample, cx))
                     .is_err()
                 {
                     return;
@@ -165,8 +198,9 @@ impl VoiceCallCenter {
             }
         });
         self.state = State::Calling(Call {
+            portrait,
             target,
-            live: None,
+            session: Session::Connecting,
             meter: Meter::default(),
             mute,
             _watch: observer,
@@ -177,7 +211,7 @@ impl VoiceCallCenter {
 
     pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
         if let State::Calling(call) = &mut self.state
-            && call.live.is_some()
+            && call.session.since().is_some()
         {
             call.mute.send_modify(|muted| *muted = !*muted);
             call.update_meter();
@@ -187,6 +221,14 @@ impl VoiceCallCenter {
 
     pub fn end(&mut self, cx: &mut Context<Self>) {
         self.finish(None, cx);
+    }
+
+    pub fn reset(&mut self, cx: &mut Context<Self>) {
+        self.end(cx);
+        self.dismiss_failure(cx);
+        self.anchor = None;
+        self.anchor_display = None;
+        self.drag = None;
     }
 
     pub fn dismiss_failure(&mut self, cx: &mut Context<Self>) {
@@ -201,6 +243,21 @@ impl VoiceCallCenter {
             Some(call)
         } else {
             None
+        }
+    }
+
+    fn update_session(&mut self, session: Session, cx: &mut Context<Self>) {
+        let State::Calling(call) = &mut self.state else {
+            return;
+        };
+        let previous = call.status();
+        let was_live = call.session.since().is_some();
+        call.session = session;
+        call.update_meter();
+        if !was_live || call.status() != previous {
+            cx.notify();
+        } else if let Some(panel) = self.panel {
+            let _ = panel.update(cx, |_, window, _| window.refresh());
         }
     }
 
@@ -221,7 +278,7 @@ impl VoiceCallCenter {
         let Some(target) = self.active() else { return };
         self.state = match failure {
             Some(message) => State::Failed {
-                session: target.session_id.clone(),
+                target: target.clone(),
                 message,
             },
             None => State::Idle,
@@ -230,12 +287,18 @@ impl VoiceCallCenter {
     }
 }
 
+impl CallTarget {
+    fn matches(&self, server_id: &str, session_id: &str) -> bool {
+        self.server_id == server_id && self.session_id.eq_ignore_ascii_case(session_id)
+    }
+}
+
 impl Call {
     fn update_meter(&mut self) {
-        if let Some(live) = &self.live {
-            self.meter
-                .set(live.loudness(self.muted()), std::time::Instant::now());
-        }
+        self.meter.set(
+            self.session.loudness(self.muted()),
+            std::time::Instant::now(),
+        );
     }
 
     fn muted(&self) -> bool {
@@ -243,9 +306,7 @@ impl Call {
     }
 
     fn status(&self) -> Status {
-        self.live
-            .as_ref()
-            .map_or(Status::Connecting, |live| live.status(self.muted()))
+        self.session.status(self.muted())
     }
 }
 
@@ -268,8 +329,9 @@ mod tests {
         assert!(center.can_start(&target, true));
         let (mute, control) = watch::channel(false);
         center.state = State::Calling(Call {
+            portrait: None,
             target: target.clone(),
-            live: None,
+            session: Session::Connecting,
             meter: Meter::default(),
             mute,
             _watch: Task::ready(()),
@@ -277,6 +339,8 @@ mod tests {
         assert_eq!(center.status(), Some(Status::Connecting));
         target.session_id = "abc".into();
         assert!(!center.can_start(&target, true));
+        target.server_id = "another".into();
+        assert!(center.can_start(&target, true));
         target.session_id = "DEF".into();
         assert!(center.can_start(&target, true));
         center.disconnect(Some("refused".into()));
@@ -284,5 +348,7 @@ mod tests {
         assert_eq!(center.status(), None);
         assert_eq!(center.failure("abc"), Some("refused"));
         assert_eq!(center.failure("DEF"), None);
+        assert_eq!(center.failure_for("local", "abc"), Some("refused"));
+        assert_eq!(center.failure_for("another", "abc"), None);
     }
 }

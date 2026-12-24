@@ -1,20 +1,37 @@
 mod activities;
+mod agents;
+mod automations;
+mod clients;
 mod data;
+mod debug;
+mod desktop;
+mod disclosure;
 mod fetch;
 mod info;
 mod meters;
+mod refresh;
+mod tabs;
 mod view;
 
+pub use crate::gallery::LightboxOpen;
 use crate::{FileRoute, InspectorEvent, gallery::Gallery, routes::Routes, tree::Tree};
+pub use agents::{ChildAgentEvent, ChildAgents};
+pub use clients::InspectorClients;
 use data::WorkspaceData;
+pub use debug::BotTranscriptEvent;
+pub use desktop::{DesktopAction, DesktopEvent};
 use desktop_core::Client;
+pub use disclosure::InspectorDisclosure;
 use gpui::{prelude::*, *};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     time::Duration,
 };
 
-#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Hash)]
+#[derive(
+    Debug, Clone, Copy, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
 pub enum InspectorTab {
     #[default]
     Info,
@@ -27,23 +44,30 @@ pub enum InspectorTab {
 use InspectorTab as Tab;
 
 pub struct Inspector {
-    client: Client,
+    clients: InspectorClients,
     workspace_id: String,
     session_id: Option<String>,
     cwd: String,
     tab: Tab,
+    show_harness: bool,
     focus: FocusHandle,
-    tabs: ScrollHandle,
+    tabs: tabs::TabStrip,
     offsets: HashMap<Tab, ScrollHandle>,
-    collapsed: HashSet<&'static str>,
+    collapsed: BTreeSet<String>,
+    desktop: desktop::Desktop,
+    gallery_refresh: Option<Task<()>>,
     data: WorkspaceData,
+    debug: debug::DebugSection,
+    agents: agents::Agents,
+    automations: automations::Automations,
     loading: HashMap<&'static str, Task<()>>,
     errors: BTreeMap<&'static str, String>,
     tree: Option<Entity<Tree>>,
     routes: Routes,
     active_file: Option<String>,
-    galleries: HashMap<Tab, Entity<Gallery>>,
-    detail: Option<String>,
+    galleries: HashMap<Tab, refresh::GalleryPanel>,
+    can_open_in_tab: bool,
+    detail: Option<activities::ActivityKey>,
     output: Option<String>,
     pending: Option<String>,
     visible_changes: usize,
@@ -51,6 +75,12 @@ pub struct Inspector {
 }
 
 impl EventEmitter<InspectorEvent> for Inspector {}
+impl EventEmitter<LightboxOpen> for Inspector {}
+impl EventEmitter<DesktopEvent> for Inspector {}
+impl EventEmitter<InspectorDisclosure> for Inspector {}
+impl EventEmitter<BotTranscriptEvent> for Inspector {}
+impl EventEmitter<ChildAgentEvent> for Inspector {}
+impl EventEmitter<InspectorTab> for Inspector {}
 
 impl Inspector {
     pub fn new(
@@ -61,34 +91,57 @@ impl Inspector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::new_with_tab(client, workspace_id, session_id, cwd, Tab::Info, window, cx)
+    }
+
+    pub fn new_with_tab(
+        clients: impl Into<InspectorClients>,
+        workspace_id: String,
+        session_id: Option<String>,
+        cwd: String,
+        tab: Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         crate::keyboard::install(cx);
         let mut inspector = Self {
-            client,
+            clients: clients.into(),
             workspace_id,
             session_id: session_id.filter(|s| !s.is_empty()),
             cwd,
             tab: Tab::Info,
+            show_harness: true,
             focus: cx.focus_handle().tab_stop(true),
-            tabs: ScrollHandle::new(),
+            tabs: tabs::TabStrip::default(),
             offsets: HashMap::new(),
-            collapsed: HashSet::new(),
+            collapsed: BTreeSet::new(),
+            desktop: desktop::Desktop::default(),
+            gallery_refresh: None,
             data: WorkspaceData::default(),
+            debug: debug::DebugSection::default(),
+            agents: agents::Agents::default(),
+            automations: automations::Automations::default(),
             loading: HashMap::new(),
             errors: BTreeMap::new(),
             tree: None,
             routes: Routes::default(),
             active_file: None,
             galleries: HashMap::new(),
+            can_open_in_tab: true,
             detail: None,
             output: None,
             pending: None,
             visible_changes: 12,
             tick: 0,
         };
-        inspector.refresh(cx);
+        if tab == Tab::Info || !inspector.available().contains(&tab) {
+            inspector.refresh(cx);
+        } else {
+            inspector.show(tab, window, cx);
+        }
         cx.spawn_in(window, async move |weak, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_secs(3)).await;
+                cx.background_executor().timer(Duration::from_secs(1)).await;
                 let alive = cx.update(|window, cx| {
                     weak.update(cx, |this, cx| {
                         if window.is_window_active() && this.focus.is_rendered(window) {
@@ -118,6 +171,30 @@ impl Inspector {
         self
     }
 
+    pub fn search_files(&self, window: &mut Window, cx: &mut App) {
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |v, cx| v.focus_search(window, cx));
+        }
+    }
+
+    pub fn set_chat_active(
+        &mut self,
+        active: bool,
+        preferred: InspectorTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.session_id.is_none() || self.show_harness == active {
+            return;
+        }
+        self.show_harness = active;
+        self.tabs.remeasure();
+        if preferred == Tab::Harness || !self.available().contains(&self.tab) {
+            self.show(self.available().resolve(preferred), window, cx);
+        }
+        cx.notify();
+    }
+
     pub fn set_active_file(&mut self, path: Option<String>, cx: &mut Context<Self>) {
         if self.active_file == path {
             return;
@@ -129,21 +206,35 @@ impl Inspector {
     }
 
     pub fn select(&mut self, tab: InspectorTab, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.available().iter().position(|t| *t == tab) else {
-            return;
-        };
-        if self.tab == tab {
+        let previous = self.tab;
+        self.show(tab, window, cx);
+        if previous != self.tab {
+            cx.emit(self.tab);
+        }
+    }
+
+    fn show(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab == tab || !self.available().contains(&tab) {
             return;
         }
+        if self.tab == Tab::Media {
+            self.dismiss_lightbox(window, cx);
+        }
         self.tab = tab;
-        self.tabs.scroll_to_item(index);
+        self.close_activity();
+        self.desktop.hide();
+        self.gallery_refresh = None;
+        self.debug.hide();
+        self.automations.hide();
         self.loading.clear();
         self.errors.clear();
         self.tick = 0;
         match tab {
             Tab::Files if self.tree.is_none() => {
-                let tree =
-                    cx.new(|cx| Tree::new(self.client.clone(), self.cwd.clone(), window, cx));
+                let tree = cx.new(|cx| {
+                    Tree::new(self.clients.workspace.clone(), self.cwd.clone(), window, cx)
+                        .compact()
+                });
                 if let Some(path) = &self.active_file {
                     tree.update(cx, |tree, cx| tree.select_file(path, cx));
                 }
@@ -155,16 +246,7 @@ impl Inspector {
                 self.tree = Some(tree);
             }
             Tab::Media | Tab::Links if !self.galleries.contains_key(&tab) => {
-                let gallery = cx.new(|cx| {
-                    Gallery::new(
-                        self.client.clone(),
-                        self.workspace_id.clone(),
-                        tab == Tab::Media,
-                        cx,
-                    )
-                });
-                self.forward(&gallery, cx);
-                self.galleries.insert(tab, gallery);
+                self.create_gallery(tab, window, cx);
             }
             _ => self.refresh(cx),
         }
@@ -175,12 +257,11 @@ impl Inspector {
         match self.tab {
             Tab::Info => self.load_info(cx),
             Tab::Harness => self.load_harness(cx),
-            Tab::Machine => self.load_stats(cx),
-            Tab::Media | Tab::Links => {
-                if let Some(view) = self.galleries.get(&self.tab) {
-                    view.update(cx, |v, cx| v.refresh(cx));
-                }
+            Tab::Machine => {
+                self.load_stats(cx);
+                self.load_desktop(cx);
             }
+            Tab::Media | Tab::Links => self.refresh_gallery(cx),
             Tab::Files => {
                 if let Some(tree) = &self.tree {
                     tree.update(cx, |v, cx| v.refresh(cx));
@@ -201,39 +282,39 @@ impl Inspector {
         .detach();
     }
 
-    fn available(&self) -> Vec<Tab> {
-        [
-            Tab::Info,
-            Tab::Harness,
-            Tab::Machine,
-            Tab::Media,
-            Tab::Links,
-            Tab::Files,
-        ]
-        .into_iter()
-        .filter(|tab| *tab != Tab::Harness || self.session_id.is_some())
-        .collect()
+    fn available(&self) -> tabs::Available {
+        tabs::Available::new(self.show_harness && self.session_id.is_some())
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) {
         self.tick = self.tick.wrapping_add(1);
         match self.tab {
-            Tab::Machine => self.load_stats(cx),
+            Tab::Machine if self.tick.is_multiple_of(3) => {
+                self.load_stats(cx);
+                self.load_desktop(cx);
+            }
             Tab::Info => {
-                self.load_tasks(cx);
-                if self.tick.is_multiple_of(5) {
+                self.follow_activity(cx);
+                if self.tick.is_multiple_of(60) {
+                    self.load_info(cx);
+                    return;
+                }
+                if self.tick.is_multiple_of(15) {
                     self.load_changes(cx);
                 }
-                if self.tick.is_multiple_of(20) {
-                    self.load_info(cx);
+                if self.tick.is_multiple_of(3) {
+                    self.load_session_activity(cx);
                 }
-                if let Some(key) = self.detail.clone()
-                    && self.output.is_some()
+                if self.tick.is_multiple_of(5) {
+                    self.load_commands(cx);
+                }
+                if !self.collapsed.contains("Tasks")
+                    && (!self.data.tasks.is_empty() || !self.data.commands.is_empty())
                 {
-                    self.load_output(key, cx);
+                    cx.notify();
                 }
             }
-            Tab::Harness if self.tick.is_multiple_of(40) => self.load_harness(cx),
+            Tab::Harness if self.tick.is_multiple_of(120) => self.load_harness(cx),
             _ => {}
         }
     }

@@ -1,10 +1,16 @@
+mod changes;
+mod download;
 mod edit;
+mod entry;
 mod keys;
 mod model;
 mod picker;
+mod removal;
+mod scope;
 mod view;
 
 use crate::{FileRoute, InspectorEvent, paths};
+use changes::Change;
 use desktop_core::{Client, segment};
 use desktop_ui::run;
 use edit::Edit;
@@ -19,6 +25,8 @@ pub(super) struct Tree {
     client: Client,
     model: Model,
     search: Entity<InputState>,
+    compact: bool,
+    show_search: bool,
     field: Entity<InputState>,
     form: Option<Edit>,
     focus: FocusHandle,
@@ -26,10 +34,12 @@ pub(super) struct Tree {
     loading: HashMap<String, Task<()>>,
     requests: Arc<Semaphore>,
     query_task: Option<Task<()>>,
+    removal: Option<removal::Removal>,
     busy: bool,
     message: Option<String>,
     typed: TypeSelect,
     picker: Option<picker::Picker>,
+    _changes: Subscription,
 }
 
 impl EventEmitter<InspectorEvent> for Tree {}
@@ -79,10 +89,14 @@ impl Tree {
             loading: HashMap::new(),
             requests: Arc::new(Semaphore::new(5)),
             query_task: None,
+            removal: None,
             busy: false,
             message: None,
             typed: TypeSelect::default(),
             picker: None,
+            _changes: Self::observe_changes(cx),
+            compact: false,
+            show_search: false,
         };
         cx.on_focus(&tree.focus, window, |_, _, cx| cx.notify())
             .detach();
@@ -97,7 +111,14 @@ impl Tree {
         cx.notify();
     }
 
-    pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_search = true;
+        cx.notify();
         self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
@@ -107,6 +128,7 @@ impl Tree {
         }
         self.loading.clear();
         self.message = None;
+        self.model.prepare_refresh();
         self.load(self.model.root.clone(), cx);
         for folder in self.model.open.clone() {
             self.load(folder, cx);
@@ -131,22 +153,54 @@ impl Tree {
                 let _permit = requests.acquire().await?;
                 client.get::<Listing>(&url).await
             },
-            move |this, result, _| {
+            move |this, result, cx| {
                 this.loading.remove(&path);
-                match result {
-                    Ok(listing) => this.model.list(path, listing),
-                    Err(err) => {
-                        this.model.open.remove(&path);
-                        this.model.rebuild();
-                        this.message = Some(err.to_string());
-                    }
+                if path == this.model.root && this.picker.is_none() && this.removal.is_none() {
+                    this.check_removal(cx);
                 }
-                if !this.model.searching {
+                let removed = match result {
+                    Ok(listing) => {
+                        let root = this.model.root.clone();
+                        let removed = this.model.list(path, listing);
+                        if this.model.searching && root != this.model.root {
+                            this.search(cx);
+                        }
+                        removed
+                    }
+                    Err(err) => {
+                        this.model.failed(&path);
+                        this.message = Some(err.to_string());
+                        scope::Subtrees::default()
+                    }
+                };
+                this.loading
+                    .retain(|folder, _| this.model.requested(folder));
+                this.retire(&removed);
+                this.discard_stale_form();
+                if !this.model.searching || !removed.is_empty() {
                     this.update_picker();
                 }
             },
         );
         self.loading.insert(key, task);
+    }
+
+    fn discard_stale_form(&mut self) {
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|edit| !edit.available(&self.model))
+        {
+            self.form = None;
+        }
+    }
+
+    fn check_selection(&mut self, entries: &[Arc<Entry>]) -> bool {
+        if self.model.matches_selection(entries) {
+            return true;
+        }
+        self.message = Some("The selection changed. Review the files and try again.".into());
+        false
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
@@ -193,7 +247,9 @@ impl Tree {
     }
 
     fn toggle(&mut self, path: String, cx: &mut Context<Self>) {
-        if !self.model.open.remove(&path) {
+        if self.model.open.remove(&path) {
+            self.loading.remove(&path);
+        } else {
             self.model.open.insert(path.clone());
             self.load(path, cx);
         }

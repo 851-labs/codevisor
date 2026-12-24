@@ -1,0 +1,286 @@
+use super::{Desk, FilePane, FileRoute};
+use crate::overlay::Overlay;
+use desktop_chat::OpenDocument;
+use desktop_core::{ConnectionId, navigation::Navigation};
+use desktop_inspector::InspectorEvent;
+use gpui::{AppContext, Context, Window};
+
+fn root<'a>(nav: &'a Navigation, machine: &str, session: &str) -> Option<&'a str> {
+    let chat = nav.session(session).filter(|s| !s.is_archived)?;
+    chat.cwd
+        .as_deref()
+        .filter(|path| !path.trim().is_empty())
+        .or_else(|| {
+            let project = nav.project(&chat.project_id)?;
+            project
+                .locations
+                .iter()
+                .find(|loc| loc.server_id == machine && !loc.folder_path.trim().is_empty())
+                .map(|loc| loc.folder_path.as_str())
+        })
+}
+
+pub(in crate::desk) enum PreviewTarget {
+    Document {
+        path: String,
+        line: Option<u32>,
+        rendered: bool,
+    },
+    Diff(String),
+}
+
+impl Desk {
+    pub(in crate::desk) fn preview_owned_document(
+        &mut self,
+        session: &str,
+        target: &OpenDocument,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview_session_document(self.client.connection_id(), session, target, window, cx);
+    }
+
+    pub(in crate::desk) fn preview_session_document(
+        &mut self,
+        connection: ConnectionId,
+        session: &str,
+        target: &OpenDocument,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(owner) = self.preview_owner(connection, cx) else {
+            return;
+        };
+        let Some(root) = root(&owner.nav, &owner.machine.id, session) else {
+            self.notice =
+                Some("The chat’s working directory is unavailable on this machine.".into());
+            cx.notify();
+            return;
+        };
+        let Some(FileRoute::Reveal {
+            path,
+            line,
+            rendered,
+        }) = FileRoute::from_document(root, &target.path, target.line)
+        else {
+            self.notice = Some("This file link is unavailable.".into());
+            cx.notify();
+            return;
+        };
+        self.preview_on(
+            connection,
+            root.to_owned(),
+            PreviewTarget::Document {
+                path,
+                line,
+                rendered,
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub(in crate::desk) fn preview_document(
+        &mut self,
+        root: String,
+        target: PreviewTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview_on(self.client.connection_id(), root, target, window, cx);
+    }
+
+    fn preview_owner<'a>(
+        &'a self,
+        connection: ConnectionId,
+        cx: &'a gpui::App,
+    ) -> Option<&'a Desk> {
+        let owner = if connection == self.client.connection_id() {
+            self
+        } else {
+            self.peer(connection)?.read(cx)
+        };
+        (self.offline.is_none()
+            && owner.offline.is_none()
+            && owner.client.connection_id() == connection)
+            .then_some(owner)
+    }
+
+    pub(in crate::desk) fn close_unavailable_preview(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(connection) = self.overlay.as_ref().and_then(Overlay::connection)
+            && self.preview_owner(connection, cx).is_none()
+        {
+            self.overlay = None;
+            if self.visible {
+                self.focus_current(w, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    fn preview_on(
+        &mut self,
+        connection: ConnectionId,
+        root: String,
+        target: PreviewTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(owner) = self.preview_owner(connection, cx) else {
+            return;
+        };
+        let (client, files) = (owner.client.clone(), owner.files.clone());
+        let (path, line, rendered, diff) = match target {
+            PreviewTarget::Document {
+                path,
+                line,
+                rendered,
+            } => (path, line, rendered, false),
+            PreviewTarget::Diff(path) => (path, None, false, true),
+        };
+        let host = cx.weak_entity();
+        let file = cx.new(|cx| {
+            let origin = cx.weak_entity();
+            let directory = root.clone();
+            FilePane::new_with_profile(client, root.clone(), path, diff, files.as_ref(), window, cx)
+                .on_file_route(move |route, w, cx| {
+                    let Some(view) = origin.upgrade() else { return };
+                    let _ = host.update(cx, |desk, cx| {
+                        if !desk.visible
+                            || !desk
+                                .overlay
+                                .as_ref()
+                                .is_some_and(|overlay| overlay.contains(&view))
+                        {
+                            return;
+                        }
+                        let (path, line, rendered) = match route {
+                            FileRoute::Preview(path) | FileRoute::Navigate(path) => {
+                                (path.clone(), None, false)
+                            }
+                            FileRoute::Reveal {
+                                path,
+                                line,
+                                rendered,
+                            } => (path.clone(), *line, *rendered),
+                            FileRoute::Renamed { .. } | FileRoute::Pin(_) => return,
+                        };
+                        if view.update(cx, |file, cx| file.navigate(&path, w, cx)) {
+                            view.update(cx, |file, cx| file.reveal(line, rendered, w, cx));
+                        } else {
+                            desk.preview_on(
+                                connection,
+                                directory.clone(),
+                                PreviewTarget::Document {
+                                    path,
+                                    line,
+                                    rendered,
+                                },
+                                w,
+                                cx,
+                            );
+                        }
+                    });
+                })
+        });
+        cx.subscribe_in(
+            &file,
+            window,
+            |desk, file, event: &desktop_inspector::FileDeleted, w, cx| {
+                if desk
+                    .overlay
+                    .as_ref()
+                    .is_some_and(|overlay| overlay.contains(file))
+                    && file.read(cx).deleted(&event.path, cx)
+                {
+                    desk.dismiss(w, cx);
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &file,
+            window,
+            move |desk, file, event: &InspectorEvent, w, cx| {
+                if !desk.visible
+                    || !desk
+                        .overlay
+                        .as_ref()
+                        .is_some_and(|overlay| overlay.contains(file))
+                {
+                    return;
+                }
+                match event {
+                    InspectorEvent::OpenFile(path) => desk.preview_on(
+                        connection,
+                        root.clone(),
+                        PreviewTarget::Document {
+                            path: path.clone(),
+                            line: None,
+                            rendered: false,
+                        },
+                        w,
+                        cx,
+                    ),
+                    InspectorEvent::OpenDiff(path) => desk.preview_on(
+                        connection,
+                        root.clone(),
+                        PreviewTarget::Diff(path.clone()),
+                        w,
+                        cx,
+                    ),
+                    InspectorEvent::OpenUrl(url) => {
+                        if let Some(link) = desktop_browser::BrowserLink::parse(url) {
+                            cx.open_url(&link.into_address());
+                        }
+                    }
+                    _ => {}
+                }
+            },
+        )
+        .detach();
+        file.update(cx, |view, cx| {
+            view.reveal(line, rendered, window, cx);
+            view.focus(window, cx);
+        });
+        self.overlay = Some(Overlay::new(file, 920., 680.).on_connection(connection));
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn peer_links_only_use_the_chat_directory_or_its_own_machines_checkout() {
+        let mut nav = Navigation::default();
+        nav.sessions.push(
+            serde_json::from_value(json!({
+                "id":"s","title":"Chat","projectId":"p","harnessId":"h","createdAt":"",
+                "cwd":"/worktree"
+            }))
+            .unwrap(),
+        );
+        nav.projects.push(
+            serde_json::from_value(json!({
+                "id":"p","name":"Test","locations":[
+                    {"serverId":"host","folderPath":"/host"},
+                    {"serverId":"peer","folderPath":"/owner"}
+                ]
+            }))
+            .unwrap(),
+        );
+        assert_eq!(root(&nav, "peer", "s"), Some("/worktree"));
+        nav.sessions[0].cwd = None;
+        assert_eq!(root(&nav, "peer", "s"), Some("/owner"));
+        assert_eq!(root(&nav, "missing", "s"), None);
+        nav.sessions[0].is_archived = true;
+        assert_eq!(root(&nav, "peer", "s"), None);
+    }
+}

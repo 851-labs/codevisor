@@ -31,17 +31,11 @@ impl View<'_, '_> {
                     pane.show(Page::Vendors, cx)
                 }));
             }
-            Target::Machine { machine, .. }
-                if self
-                    .pane
-                    .data
-                    .machine(machine)
-                    .is_some_and(|m| m.can_disconnect()) =>
-            {
+            Target::Machine { machine, .. } if self.pane.removal(machine).is_some() => {
                 let id = machine.clone();
                 left = left.child(
                     self.button("disconnect-editor", "Disconnect…", move |pane, cx| {
-                        pane.request(Operation::Disconnect(id.clone()), cx);
+                        pane.disconnect(&id, cx);
                     })
                     .danger(),
                 );
@@ -240,28 +234,51 @@ impl View<'_, '_> {
         } else if field.choices.is_some() {
             line = line.child(self.picker(editor, field, disabled));
         } else if let Some((state, _)) = editor.inputs.get(&field.key) {
-            line = line.child(self.input(field, state, disabled));
+            line = line.child(self.input(editor, field, state, disabled));
         } else {
             line = line.child(self.note("Update required"));
         }
         let mut result = column().gap(px(4.)).child(line);
+        if field.kind == Kind::Machine && field.choices.as_ref().is_some_and(Vec::is_empty) {
+            result = result.child(self.note("None of your connected Macs can run this provider."));
+        }
         if field.section != Section::Lifecycle
-            && let Some(note) = &field.description
+            && let Some(note) = field.description.as_ref().or(field.help.as_ref())
+            && Some(note) != editor.note.as_ref()
         {
             result = result.child(self.note(note.clone()));
         }
         if let Some(invalid) = &editor.invalid
             && field.key == invalid.key
         {
-            result = result.child(self.warning(invalid.message.clone()));
+            result = result.child(
+                self.warning(invalid.message.clone())
+                    .id(SharedString::from(format!("invalid-{}", field.key)))
+                    .role(gpui::Role::Alert),
+            );
         }
         result
     }
 
-    fn input(&self, field: &Field, state: &Entity<InputState>, disabled: bool) -> Div {
+    fn input(
+        &self,
+        editor: &Editor,
+        field: &Field,
+        state: &Entity<InputState>,
+        disabled: bool,
+    ) -> Div {
+        let mut label = field.label.clone();
+        if field.secret() && editor.saved_secret(&field.key) {
+            label.push_str(", saved. Leave blank to keep it");
+        } else if field.required {
+            label.push_str(", required");
+        }
+        if let Some(error) = editor.invalid.as_ref().filter(|e| e.key == field.key) {
+            label.push_str(&format!(". {}", error.message));
+        }
         let input = Input::new(state)
             .small()
-            .aria_label(field.label.clone())
+            .aria_label(label)
             .accessibility_id(format!("machine-input-{}", field.key))
             .disabled(disabled)
             .when(field.secret(), |input| {
@@ -275,7 +292,7 @@ impl View<'_, '_> {
 
     fn picker(&self, editor: &Editor, field: &Field, disabled: bool) -> AnyElement {
         let selected = editor.text(&field.key);
-        let choices = field.choices.clone().unwrap_or_default();
+        let mut choices = field.choices.clone().unwrap_or_default();
         let empty = if field.kind == Kind::Machine {
             "Choose a Mac"
         } else {
@@ -284,29 +301,46 @@ impl View<'_, '_> {
         let label = choices
             .iter()
             .find(|c| c.value == selected)
-            .map(|c| c.label.clone())
+            .map(|c| c.title())
             .unwrap_or_else(|| empty.into());
+        if !field.required
+            && field.default.is_none()
+            && field.steps.is_none()
+            && !choices.is_empty()
+            && choices.iter().all(|c| !c.value.is_empty())
+        {
+            choices.insert(0, crate::fields::Choice::new("", "None"));
+        }
+        let options: Vec<_> = choices
+            .iter()
+            .map(|choice| (choice.title(), field.selection(choice)))
+            .collect();
         let key = field.key.clone();
         let id: SharedString = format!("choice-{key}").into();
         let entity = self.cx.weak_entity();
         Button::new(id)
             .small()
             .compact()
-            .label(label)
+            .max_w(px(235.))
+            .label(label.clone())
             .dropdown_caret(true)
-            .accessibility_label(field.label.clone())
+            .accessibility_label(format!("{}, {label}", field.label))
+            .when_some(editor.pickers.get(&field.key), |button, focus| {
+                button.track_focus(focus)
+            })
+            .tooltip(label)
             .disabled(disabled || choices.is_empty())
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
-                for choice in &choices {
+                for (title, selection) in &options {
                     let entity = entity.clone();
                     let key = key.clone();
-                    let value = choice.value.clone();
+                    let value = selection.clone();
                     menu = menu.item(
-                        PopupMenuItem::new(choice.title())
-                            .checked(value == selected)
+                        PopupMenuItem::new(title.clone())
+                            .checked(value.text() == selected)
                             .on_click(move |_, _, cx| {
                                 let _ = entity.update(cx, |pane, cx| {
-                                    pane.edit_value(&key, Value::Text(value.clone()), true, cx)
+                                    pane.edit_value(&key, value.clone(), true, cx)
                                 });
                             }),
                     );

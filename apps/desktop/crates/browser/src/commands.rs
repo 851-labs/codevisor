@@ -1,9 +1,12 @@
+mod availability;
+mod zoom;
+
 use crate::{
     BrowserPane, Controls, Phase, find::Find, location, platform::Action, suggestions::Suggestions,
 };
 use gpui::{App, Context, Entity, Global, KeyBinding, KeyDownEvent, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
-use std::time::Duration;
+pub(super) use zoom::ZoomPopover;
 
 #[derive(gpui::Action, Clone, Copy, PartialEq, Eq)]
 #[action(namespace = desktop_browser, no_json)]
@@ -14,6 +17,7 @@ pub enum Command {
     Stop,
     Reload,
     HardReload,
+    DeveloperTools,
     Find,
     Next,
     Previous,
@@ -22,6 +26,7 @@ pub enum Command {
     ZoomOut,
     ZoomReset,
     ZoomMenu,
+    PictureInPicture,
     Downloads(bool),
 }
 
@@ -38,10 +43,11 @@ pub fn install(cx: &mut App) {
 
 fn bindings() -> Vec<KeyBinding> {
     use Command::*;
-    [
+    let mut keys = [
         ("cmd-l", "ctrl-l", Location),
         ("cmd-r", "ctrl-r", Reload),
         ("cmd-shift-r", "ctrl-shift-r", HardReload),
+        ("cmd-alt-i", "ctrl-shift-i", DeveloperTools),
         ("cmd-f", "ctrl-f", Find),
         ("cmd-g", "ctrl-g", Next),
         ("cmd-shift-g", "ctrl-shift-g", Previous),
@@ -49,23 +55,35 @@ fn bindings() -> Vec<KeyBinding> {
         ("cmd-]", "alt-right", Forward),
         ("cmd-=", "ctrl-=", ZoomIn),
         ("cmd-+", "ctrl-+", ZoomIn),
+        ("cmd-shift-+", "ctrl-shift-+", ZoomIn),
         ("cmd-shift-=", "ctrl-shift-=", ZoomIn),
         ("cmd--", "ctrl--", ZoomOut),
         ("cmd-0", "ctrl-0", ZoomReset),
     ]
-    .into_iter()
     .map(|(mac, other, action)| {
-        KeyBinding::new(
+        (
             if cfg!(target_os = "macos") {
                 mac
             } else {
                 other
             },
             action,
-            Some("BrowserPane"),
         )
     })
-    .collect()
+    .to_vec();
+    if !cfg!(target_os = "macos") {
+        keys.extend([
+            ("f3", Next),
+            ("shift-f3", Previous),
+            ("f5", Reload),
+            ("shift-f5", HardReload),
+            ("ctrl-f5", HardReload),
+            ("f12", DeveloperTools),
+        ]);
+    }
+    keys.into_iter()
+        .map(|(key, action)| KeyBinding::new(key, action, Some("BrowserPane")))
+        .collect()
 }
 
 #[cfg(target_os = "macos")]
@@ -92,11 +110,14 @@ impl BrowserPane {
             .push(cx.subscribe_in(&find_input, window, Self::find_event));
         let history = profile.history(cx);
         self.subscriptions
+            .push(cx.observe(&history, |_, _, cx| cx.notify()));
+        self.subscriptions
             .push(cx.subscribe_in(&history, window, Self::history_event));
         let downloads = crate::downloads::Downloads::shared(&profile, cx);
         self.subscriptions
             .push(cx.observe(&downloads, |_, _, cx| cx.notify()));
         self.controls = Some(Controls {
+            document: Default::default(),
             downloads,
             show_downloads: false,
             profile,
@@ -120,6 +141,9 @@ impl BrowserPane {
         cx: &mut Context<Self>,
     ) {
         use Command::*;
+        if !self.can_execute(command) {
+            return;
+        }
         let Some(controls) = &mut self.controls else {
             return;
         };
@@ -131,15 +155,21 @@ impl BrowserPane {
             session.view.focus_host();
         }
         match command {
-            Downloads(show) => controls.show_downloads = show,
+            Downloads(show) => {
+                controls.zoom_popover = None;
+                controls.show_downloads = show;
+            }
+            DeveloperTools => {
+                #[cfg(target_os = "macos")]
+                self.route(crate::BrowserRoute::DeveloperTools, window, cx);
+                #[cfg(not(target_os = "macos"))]
+                self.perform(Action::DeveloperTools);
+            }
+            PictureInPicture => self.inspect_document(false, true),
             Location => self.edit_address(window, cx),
             Back | Forward => {
-                if (command == Back && !self.page.back)
-                    || (command == Forward && !self.page.forward)
-                {
-                    return;
-                }
-                self.activation = None;
+                controls.zoom_popover = None;
+                self.activation.cancel();
                 self.diagnosis = None;
                 self.phase = Phase::Showing;
                 self.perform(if command == Back {
@@ -149,8 +179,20 @@ impl BrowserPane {
                 });
             }
             Reload | HardReload => {
-                if self.session.is_none() || !matches!(self.phase, Phase::Showing) {
-                    self.start(false, false, window, cx);
+                controls.zoom_popover = None;
+                controls.document.reset();
+                self.activation.cancel();
+                self.diagnosis = None;
+                if let Some(session) = &self.session
+                    && matches!(self.phase, Phase::Failed(_))
+                {
+                    self.phase = Phase::Showing;
+                    self.page.loading = true;
+                    session
+                        .view
+                        .navigate(&crate::platform::target(&self.page.url));
+                } else if self.session.is_none() || !matches!(self.phase, Phase::Showing) {
+                    self.start(crate::Start::Load, window, cx);
                 } else {
                     self.page.loading = true;
                     self.perform(Action::Reload {
@@ -159,13 +201,15 @@ impl BrowserPane {
                 }
             }
             Stop => {
+                self.activation.cancel();
                 if matches!(self.phase, Phase::Opening) {
                     self.detach();
                     self.phase = Phase::Stopped;
                 } else {
                     self.perform(Action::Stop);
                 }
-                self.page.loading = false;
+                self.page.cancel_provisional();
+                self.update_address(window, cx);
             }
             Find | Next | Previous => {
                 if !controls.find.visible || command == Find {
@@ -187,38 +231,17 @@ impl BrowserPane {
                 self.run_find(0);
                 self.focus_page(window, cx);
             }
-            ZoomIn | ZoomOut | ZoomReset | ZoomMenu => {
-                if command != ZoomMenu {
-                    let step = match command {
-                        ZoomIn => 1,
-                        ZoomOut => -1,
-                        _ => 0,
-                    };
-                    let Some(percent) = self.page.zoom_target(step) else {
-                        return;
-                    };
-                    self.page.zoom = percent;
-                    self.perform(Action::Zoom(f64::from(percent) / 100.0));
-                }
-                self.show_zoom(cx);
+            ZoomMenu => self.show_zoom(window, cx),
+            ZoomIn | ZoomOut | ZoomReset => {
+                let Some(percent) = self.page.zoom_target(command) else {
+                    return;
+                };
+                self.page.zoom = percent;
+                self.perform(Action::Zoom(self.page.zoom_factor()));
+                self.show_zoom(window, cx);
             }
         }
         cx.notify();
-    }
-
-    fn show_zoom(&mut self, cx: &mut Context<Self>) {
-        let Some(controls) = &mut self.controls else {
-            return;
-        };
-        controls.zoom_popover = Some(cx.spawn(async move |weak, cx| {
-            cx.background_executor().timer(Duration::from_secs(3)).await;
-            let _ = weak.update(cx, |pane, cx| {
-                if let Some(controls) = &mut pane.controls {
-                    controls.zoom_popover = None;
-                }
-                cx.notify();
-            });
-        }));
     }
 
     pub(super) fn key_down(
@@ -231,9 +254,24 @@ impl BrowserPane {
             return;
         };
         let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.platform
+            || modifiers.alt
+            || modifiers.control
+            || modifiers.shift
+            || controls.editing && controls.address.read(cx).is_composing()
+            || controls.find.visible && controls.find_input.read(cx).is_composing()
+        {
+            return;
+        }
         if key == "escape" && controls.show_downloads {
             controls.show_downloads = false;
-        } else if controls.editing && !controls.address.read(cx).is_composing() {
+        } else if key == "escape"
+            && controls.zoom_popover.is_some()
+            && controls.suggestions.items.is_empty()
+        {
+            controls.zoom_popover = None;
+        } else if controls.editing {
             match key {
                 "up" | "down" if !controls.suggestions.items.is_empty() => {
                     controls.suggestions.select(key == "down");
@@ -247,12 +285,9 @@ impl BrowserPane {
                 }
                 _ => return,
             }
-        } else if key == "escape"
-            && controls.find.visible
-            && !controls.find_input.read(cx).is_composing()
-        {
+        } else if key == "escape" && controls.find.visible {
             self.command(Command::CloseFind, window, cx);
-        } else if key == "escape" && self.page.loading {
+        } else if key == "escape" && self.can_execute(Command::Stop) {
             self.command(Command::Stop, window, cx);
         } else {
             return;
@@ -265,7 +300,7 @@ impl BrowserPane {
         &mut self,
         field: &Entity<InputState>,
         event: &InputEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(c) = &mut self.controls else { return };
@@ -274,7 +309,17 @@ impl BrowserPane {
                 c.find.query = field.read(cx).value().to_string();
                 self.run_find(0);
             }
-            InputEvent::PressEnter { shift, .. } => self.run_find(if *shift { -1 } else { 1 }),
+            InputEvent::PressEnter { shift, .. }
+                if c.find.visible && !field.read(cx).is_composing() =>
+            {
+                let command = if *shift {
+                    Command::Previous
+                } else {
+                    Command::Next
+                };
+                self.command(command, window, cx);
+                return;
+            }
             _ => return,
         }
         cx.notify();
@@ -285,7 +330,9 @@ impl BrowserPane {
             return;
         };
         let (revision, script) = c.find.request(step);
-        session.view.find(revision, &script);
+        session
+            .view
+            .evaluate(crate::platform::Query::Find, revision, &script);
     }
 }
 
@@ -294,23 +341,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shortcut_map_binds_location_find_and_literal_minus() {
+    fn shortcut_map_reserves_browser_commands_with_their_native_modifiers() {
         let bindings = bindings();
-        for (key, expected) in [
-            ("l", Command::Location),
-            ("f", Command::Find),
-            ("-", Command::ZoomOut),
+        let mac = cfg!(target_os = "macos");
+        for (key, alt, shift, expected) in [
+            ("l", false, false, Command::Location),
+            ("f", false, false, Command::Find),
+            (if mac { "[" } else { "left" }, !mac, false, Command::Back),
+            (
+                if mac { "]" } else { "right" },
+                !mac,
+                false,
+                Command::Forward,
+            ),
+            ("=", false, false, Command::ZoomIn),
+            ("+", false, true, Command::ZoomIn),
+            ("-", false, false, Command::ZoomOut),
+            ("0", false, false, Command::ZoomReset),
+            ("r", false, true, Command::HardReload),
+            ("i", mac, !mac, Command::DeveloperTools),
         ] {
             let binding = bindings
                 .iter()
                 .find(|binding| {
                     let stroke = &binding.keystrokes()[0];
+                    let modifiers = stroke.modifiers();
                     stroke.key() == key
-                        && if cfg!(target_os = "macos") {
-                            stroke.modifiers().platform
-                        } else {
-                            stroke.modifiers().control
-                        }
+                        && modifiers.platform == mac
+                        && modifiers.control == (!mac && !alt)
+                        && modifiers.alt == alt
+                        && modifiers.shift == shift
                 })
                 .unwrap();
             assert!(binding.action().as_any().downcast_ref::<Command>() == Some(&expected));

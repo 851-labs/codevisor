@@ -1,9 +1,14 @@
-use crate::{Level, audio::Devices, levels::Live, signaling::Line};
-use anyhow::{Result, bail, ensure};
+use crate::{
+    Level,
+    audio::{DeviceMonitor, Devices},
+    session::{Event, LOST, Session},
+    signaling::Line,
+};
+use anyhow::{Result, ensure};
 use desktop_core::Client;
 use libwebrtc::{
     audio_track::RtcAudioTrack,
-    data_channel::DataChannel,
+    data_channel::{DataChannel, DataChannelState},
     media_stream_track::MediaStreamTrack,
     peer_connection::{IceGatheringState, OfferOptions, PeerConnection, PeerConnectionState},
     peer_connection_factory::{
@@ -12,26 +17,31 @@ use libwebrtc::{
     },
     session_description::{SdpType, SessionDescription},
 };
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::{
     sync::{mpsc, watch},
-    time::{MissedTickBehavior, interval, timeout},
+    time::{Interval, MissedTickBehavior, interval, timeout},
 };
 
-const LOST: &str = "The call's connection was lost.";
-const NOT_CONNECTED: &str =
-    "Couldn't connect to OpenAI. Check your internet connection, then try again.";
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(100);
+const DEVICE_INTERVAL: Duration = Duration::from_secs(2);
 
 pub(super) async fn run(
     client: Client,
     session: String,
     mut mute: watch::Receiver<bool>,
-    updates: watch::Sender<Option<Live>>,
+    audio: std::sync::Arc<tokio::sync::Mutex<()>>,
+    updates: watch::Sender<Session>,
 ) -> Result<()> {
+    let mut cancellation = mute.clone();
     tokio::select! {
         biased;
+        _ = cancellation.wait_for(|_| false) => Ok(()),
         _ = updates.closed() => Ok(()),
-        result = connect(client,session,&mut mute,&updates) => result,
+        result = async {
+            let _audio = audio.lock().await;
+            connect(client, session, &mut mute, &updates).await
+        } => result,
     }
 }
 
@@ -39,7 +49,7 @@ async fn connect(
     client: Client,
     session: String,
     mute: &mut watch::Receiver<bool>,
-    updates: &watch::Sender<Option<Live>>,
+    updates: &watch::Sender<Session>,
 ) -> Result<()> {
     let devices = Devices::open().await?;
     let microphone = devices.0.create_device_audio_track("microphone");
@@ -49,48 +59,18 @@ async fn connect(
     let answer = SessionDescription::parse(line.sdp(), SdpType::Answer)
         .map_err(|_| anyhow::anyhow!("The call couldn't start. Try again."))?;
     peer.connection.set_remote_description(answer).await?;
-    match timeout(Duration::from_secs(10), peer.events.recv()).await {
-        Ok(Some(Event::Connected)) => {}
-        Ok(Some(Event::Closed(reason))) => return ended(reason),
-        _ => bail!(NOT_CONNECTED),
-    }
-
-    let mut live = Live::new();
-    updates.send_replace(Some(live.clone()));
-    let mut clock = interval(Duration::from_millis(100));
-    clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    loop {
-        tokio::select! {
-            event = peer.events.recv() => match event {
-                Some(Event::Connected) => {}
-                Some(Event::Closed(reason)) => return ended(reason),
-                _ => bail!(LOST),
-            },
-            changed = mute.changed() => {
-                if changed.is_err() {return Ok(())}
-                let enabled = !*mute.borrow_and_update();
-                ensure!(peer.microphone.set_enabled(enabled),"Couldn't switch the microphone.");
-            }
-            _ = clock.tick() => {
-                let stats = peer.connection.get_stats().await.unwrap_or_default();
-                live.take(Level::from_stats(stats));
-                updates.send_replace(Some(live.clone()));
-            }
-        }
-    }
+    peer.listen(&devices, mute, updates).await
 }
 
-enum Event {
-    Connected,
-    Failed,
-    Closed(Option<&'static str>),
-}
-
-fn ended(reason: Option<&str>) -> Result<()> {
-    if let Some(reason) = reason {
-        bail!("{reason}");
+async fn sample(clock: &mut Interval, connection: &PeerConnection, live: bool) -> Level {
+    clock.tick().await;
+    if !live {
+        return Level::default();
     }
-    Ok(())
+    match timeout(Duration::from_millis(500), connection.get_stats()).await {
+        Ok(Ok(stats)) => Level::from_stats(stats),
+        _ => Level::default(),
+    }
 }
 
 fn closing(bytes: &[u8]) -> Option<Event> {
@@ -123,13 +103,20 @@ impl Peer {
         connection.on_connection_state_change(Some(Box::new(move |s| {
             let event = match s {
                 PeerConnectionState::Connected => Event::Connected,
-                PeerConnectionState::Failed => Event::Failed,
+                PeerConnectionState::Disconnected => Event::Disconnected,
+                PeerConnectionState::Failed | PeerConnectionState::Closed => Event::Failed,
                 _ => return,
             };
             let _ = state.send(event);
         })));
         connection.add_track(MediaStreamTrack::Audio(microphone.clone()), &["voice"])?;
         let channel = connection.create_data_channel("oai-events", Default::default())?;
+        let channel_state = tx.clone();
+        channel.on_state_change(Some(Box::new(move |state| {
+            if state == DataChannelState::Closed {
+                let _ = channel_state.send(Event::Failed);
+            }
+        })));
         channel.on_message(Some(Box::new(move |buffer| {
             if let Some(event) = closing(buffer.data) {
                 let _ = tx.send(event);
@@ -141,6 +128,64 @@ impl Peer {
             microphone,
             events,
         })
+    }
+
+    async fn listen(
+        &mut self,
+        devices: &Devices,
+        mute: &mut watch::Receiver<bool>,
+        updates: &watch::Sender<Session>,
+    ) -> Result<()> {
+        let started = Instant::now();
+        let mut monitor = DeviceMonitor::default();
+        let mut next_check = started + DEVICE_INTERVAL;
+        let mut session = Session::Connecting;
+        let mut clock = interval(SAMPLE_INTERVAL);
+        clock.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            let live = matches!(session, Session::Live(_));
+            tokio::select! {
+                biased;
+                changed = mute.changed() => {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                    let enabled = !*mute.borrow_and_update();
+                    ensure!(self.microphone.set_enabled(enabled), "Couldn't switch the microphone.");
+                    continue;
+                }
+                event = self.events.recv() => {
+                    let now = Instant::now();
+                    session.check_timeout(started, now)?;
+                    if !session.handle(event.unwrap_or(Event::Failed), now)? {
+                        return Ok(());
+                    }
+                }
+                level = sample(&mut clock, &self.connection, live) => {
+                    let now = Instant::now();
+                    session.check_timeout(started, now)?;
+                    if live && now >= next_check {
+                        let muted = *mute.borrow();
+                        monitor.check(devices, muted)?;
+                        next_check = now + DEVICE_INTERVAL;
+                    }
+                    session.take(level);
+                }
+            }
+            if session.since().is_some() {
+                updates.send_replace(session.clone());
+            }
+        }
+    }
+
+    async fn description(&self) -> Result<SessionDescription> {
+        Ok(self
+            .connection
+            .create_offer(OfferOptions {
+                offer_to_receive_audio: Some(true),
+                ..Default::default()
+            })
+            .await?)
     }
 
     async fn offer(&self) -> Result<String> {
@@ -155,13 +200,7 @@ impl Peer {
                     let _ = tx.send(None);
                 }
             })));
-        let offer = self
-            .connection
-            .create_offer(OfferOptions {
-                offer_to_receive_audio: Some(true),
-                ..Default::default()
-            })
-            .await?;
+        let offer = self.description().await?;
         let sdp = offer.to_string();
         self.connection.set_local_description(offer).await?;
         let mut gathered = Vec::new();
@@ -214,7 +253,12 @@ mod tests {
         let source = NativeAudioSource::new(Default::default(), 48000, 1, 100);
         let track = factory.create_audio_track("microphone", source);
         let peer = Peer::new(&factory, track).unwrap();
-        let offer = peer.offer().await.unwrap();
+        let offer = peer.description().await.unwrap().to_string();
+        assert_eq!(
+            peer.connection.ice_gathering_state(),
+            IceGatheringState::New
+        );
+        assert!(!factory.is_platform_adm_active());
         SessionDescription::parse(&offer, SdpType::Offer).unwrap();
         let audio = offer
             .split("m=audio ")

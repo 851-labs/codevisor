@@ -180,10 +180,11 @@ async fn disconnect_invalidates_pending_reply_and_reconnects_with_the_same_windo
 
 #[test]
 fn remote_control_refuses_insecure_or_unauthenticated_origins_before_spawning() {
-    for (base, token) in [
-        ("http://localhost.example.invalid", Some("test-only".into())),
-        ("https://example.invalid", None),
+    assert!(Client::new("http://localhost.example.invalid", Some("test-only".into())).is_err());
+    for base in [
+        "http://localhost.example.invalid",
+        "https://example.invalid",
     ] {
-        assert!(start(Client::new(base, token).unwrap()).is_none());
+        assert!(start(Client::new(base, None).unwrap()).is_none());
     }
 }

@@ -1,16 +1,52 @@
 use super::controls::{MenuItem, popup};
 use super::*;
-use crate::machine::{Invite, Machine, date};
-use chrono::{Local, Utc};
+use crate::{
+    RemoteDestination,
+    machine::{Machine, date},
+};
+use chrono::Utc;
 use std::rc::Rc;
 
 impl View<'_, '_> {
+    pub(super) fn key_review(&self, device_id: &str) -> Div {
+        let warning = self.warning("This machine’s encryption key changed. Verify the key in Account before reconnecting. Work already sent to the machine may continue.")
+            .id("server-key-changed")
+            .role(gpui::Role::Alert);
+        let mut actions =
+            self.actions()
+                .child(self.button("close-key-review", "Close", MachinesPane::back));
+        if let Some(access) = &self.pane.remote
+            && self
+                .pane
+                .data
+                .info
+                .as_ref()
+                .and_then(|info| info.cloud_device_id.as_deref())
+                == Some(device_id)
+        {
+            let label = if access.changed_keys.contains(device_id) {
+                "Review Key…"
+            } else {
+                "Reconnect"
+            };
+            let device_id = device_id.to_owned();
+            actions = actions.child(self.button("review-server-key", label, move |pane, cx| {
+                if let Some(access) = &pane.remote {
+                    cx.emit(access.request(&device_id, RemoteDestination::Machine));
+                }
+            }));
+        }
+        self.sheet("Key Changed", self.group().child(warning), actions)
+    }
+
     pub(super) fn machines(&self) -> Div {
         let data = &self.pane.data;
         let mut rows: Vec<_> = data
             .machines
             .iter()
-            .filter(|m| m.ephemeral.is_none())
+            .filter(|m| {
+                m.ephemeral.is_none() && data.device(m).is_none_or(|d| d.ephemeral.is_none())
+            })
             .map(|m| self.machine_row(m))
             .collect();
         if rows.is_empty() {
@@ -18,11 +54,10 @@ impl View<'_, '_> {
         }
         let section = self.section("Machines", rows)
             .child(self.note("To add a machine, install Codevisor on it and run codevisor auth login to sign in to your Codevisor Cloud account."));
-        let cloud = match &data.link {
-            Some(link) if link.connected => "Connected",
-            Some(link) => link.state.as_deref().unwrap_or("Disconnected"),
-            None => "Unavailable",
-        };
+        let cloud = data
+            .link
+            .as_ref()
+            .map_or("Unavailable", |link| link.status());
         let mut settings = vec![self.network()];
         let roles = data
             .roles
@@ -32,11 +67,15 @@ impl View<'_, '_> {
                 format!("{count} held on this machine")
             })
             .unwrap_or_else(|| "Unavailable".into());
-        settings.push(
-            self.link("roles", self.pair("Machine Roles", roles), |pane, cx| {
-                pane.show(Page::Roles, cx)
-            }),
-        );
+        settings.push(self.link(
+            "roles",
+            "Machine Roles",
+            self.pair("Machine Roles", roles),
+            |pane, cx| {
+                pane.show(Page::Roles, cx);
+                pane.refresh(cx);
+            },
+        ));
         settings.push(self.line("Codevisor Cloud", cloud.to_owned()));
         self.stack()
             .child(section)
@@ -48,18 +87,19 @@ impl View<'_, '_> {
     }
 
     pub(super) fn machine_menu(&self) -> AnyElement {
-        let mut items = vec![
-            self.item("Connect to Server…", |pane, cx| {
-                pane.edit(Editor::direct(), cx)
-            }),
-            self.item("Add via SSH…", |pane, cx| pane.edit(Editor::ssh(), cx)),
-            self.item("Create Invite…", |pane, cx| {
-                pane.request(Operation::Invite, cx)
-            }),
-        ];
+        let mut items = vec![self.item("Connect to Server…", |pane, cx| {
+            pane.edit(Editor::direct(), cx)
+        })];
         if self.pane.data.link.as_ref().is_some_and(|l| !l.connected) {
             items.push(self.item("Join with Invite…", |pane, cx| {
                 pane.edit(Editor::join(), cx)
+            }));
+        } else if self.pane.data.link.is_some()
+            && (self.pane.api.cloud.is_none() || self.pane.data.cloud_connected())
+        {
+            items.push(self.item("Add via SSH…", |pane, cx| pane.edit(Editor::ssh(), cx)));
+            items.push(self.item("Create Invite…", |pane, cx| {
+                pane.request(Operation::Invite, cx)
             }));
         }
         Button::new("add-machine")
@@ -79,27 +119,37 @@ impl View<'_, '_> {
         let mut items = vec![self.item("Details…", move |pane, cx| {
             pane.open_machine(id.clone(), cx)
         })];
-        if machine.online && self.desktop_available(machine) {
+        if self.pane.changed_key(machine) {
             let id = machine.id.clone();
-            items.push(self.item("Open Desktop", move |_, cx| {
-                cx.emit(MachineEvent::Desktop(id.clone()))
+            items.push(self.item("Review Changed Key…", move |pane, cx| {
+                pane.review_key(&id, cx)
             }));
+        } else if machine.online {
+            if self.pane.remote_available(machine) {
+                let id = machine.id.clone();
+                items.push(self.item("Connect", move |pane, cx| {
+                    pane.open_remote(&id, RemoteDestination::Machine, cx)
+                }));
+            }
+            if self.desktop_available(machine) {
+                let id = machine.id.clone();
+                items.push(self.item("Open Desktop", move |pane, cx| {
+                    pane.open_remote(&id, RemoteDestination::Desktop, cx)
+                }));
+            }
         }
         if data
-            .presence
-            .for_machine(machine, data.info.as_ref())
-            .is_some()
+            .device(machine)
+            .is_some_and(|device| device.ephemeral.is_none())
         {
             let id = machine.id.clone();
             items.push(self.item("Edit…", move |pane, cx| pane.edit_machine(&id, cx)));
         }
-        if machine.can_disconnect() {
+        if self.pane.removal(&machine.id).is_some() {
             let id = machine.id.clone();
             items.push(
-                self.item("Disconnect…", move |pane, cx| {
-                    pane.request(Operation::Disconnect(id.clone()), cx)
-                })
-                .danger(),
+                self.item("Disconnect…", move |pane, cx| pane.disconnect(&id, cx))
+                    .danger(),
             );
         }
         items
@@ -107,7 +157,7 @@ impl View<'_, '_> {
 
     fn desktop_available(&self, machine: &Machine) -> bool {
         if !machine.is_current {
-            return true;
+            return self.pane.remote_available(machine);
         }
         self.pane.data.info.as_ref().is_some_and(|info| {
             info.features
@@ -119,7 +169,7 @@ impl View<'_, '_> {
     fn machine_row(&self, machine: &Machine) -> Div {
         let api = &self.pane.api;
         let data = &self.pane.data;
-        let presence = data.presence.for_machine(machine, data.info.as_ref());
+        let presence = data.device(machine);
         let name = presence.map(|d| &d.name).unwrap_or(&machine.name);
         let symbol = presence.and_then(|d| d.icon.as_deref()).or_else(|| {
             if machine.is_current {
@@ -133,7 +183,15 @@ impl View<'_, '_> {
         } else {
             "Codevisor Cloud"
         };
-        let status = machine.status(!api.server.is_remote(), Utc::now());
+        let changed = self.pane.changed_key(machine);
+        let update = data.needs_update(machine);
+        let status = if changed {
+            "Key Changed".into()
+        } else if update {
+            "Update needed".into()
+        } else {
+            machine.status(!api.server.is_remote(), Utc::now())
+        };
         let theme = self.cx.theme();
         let id = machine.id.clone();
         let items = Rc::new(self.actions_for(machine));
@@ -150,15 +208,22 @@ impl View<'_, '_> {
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| popup(menu, &items));
         let link = row()
             .id(row_id)
+            .role(gpui::Role::Button)
+            .aria_label(format!("{name}, {subtitle}, {status}. Machine details"))
             .min_w_0()
             .flex_1()
             .gap(px(10.))
             .rounded(px(5.))
             .child(icon(machine_icon(symbol), 18.).text_color(theme.muted_foreground))
             .child(self.pair(name.clone(), subtitle.to_owned()))
-            .child(self.badge(status, machine.online, false))
+            .when(!changed, |r| {
+                r.child(self.badge(status, machine.online && !update, false))
+            })
             .when(self.pane.write.is_none(), |r| {
-                r.cursor_pointer()
+                r.focusable()
+                    .tab_index(0)
+                    .focus_visible(|s| s.bg(theme.list_hover))
+                    .cursor_pointer()
                     .hover(|s| s.bg(theme.list_hover))
                     .on_click(
                         self.cx
@@ -166,20 +231,49 @@ impl View<'_, '_> {
                     )
             })
             .context_menu(move |menu, _, _| popup(menu, &context));
-        row().gap(px(8.)).child(link).child(menu)
+        row()
+            .gap(px(8.))
+            .child(link)
+            .when(changed, |line| line.child(self.review_key_button(machine)))
+            .child(menu)
+    }
+
+    pub(super) fn review_key_button(&self, machine: &Machine) -> Button {
+        let id = machine.id.clone();
+        self.button(format!("review-{id}"), "Key Changed", move |pane, cx| {
+            pane.review_key(&id, cx)
+        })
+        .ghost()
+        .icon(IconName::ShieldAlert)
+        .text_color(self.cx.theme().warning)
+        .accessibility_label(format!(
+            "Review changed encryption key for {}",
+            machine.name
+        ))
+        .tooltip("Review the changed encryption key in Account")
     }
 
     fn network(&self) -> Div {
+        if self.pane.api.local.is_none() {
+            return self.pair(
+                "Connect over LAN",
+                "Connect to your local Codevisor server to change this setting.",
+            );
+        }
         let mut line = row().gap(px(10.)).child(self.pair(
             "Connect over LAN",
             if self.pane.lan.as_ref().is_some_and(|lan| lan.denied) {
-                "Allow node in System Settings › Privacy & Security › Local Network."
+                if cfg!(target_os = "macos") {
+                    "Allow node in System Settings › Privacy & Security › Local Network."
+                } else {
+                    "Allow the local Codevisor server to access your network."
+                }
             } else {
                 ""
             },
         ));
         if let Some(lan) = &self.pane.lan {
-            if lan.denied && cfg!(target_os = "macos") && !self.pane.api.server.is_remote() {
+            if lan.denied && cfg!(target_os = "macos") {
                 line = line.child(self.button("network-settings","Open System Settings",|_,cx| {
                     cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork");
                 }));
@@ -206,7 +300,16 @@ impl View<'_, '_> {
             return self.note("This machine is no longer on your account.");
         };
         let local = !self.pane.api.server.is_remote();
-        let mut info = vec![self.line("Status", machine.status(local, Utc::now()))];
+        let changed = self.pane.changed_key(machine);
+        let mut info = if changed {
+            vec![self.warning("The encryption key changed. Verify the new key in Account before connecting. An unexpected change could mean someone is intercepting your connection.")]
+        } else if data.needs_update(machine) {
+            vec![self.note(
+                "Update Codevisor on this machine to connect. It isn’t advertising a tunnel.",
+            )]
+        } else {
+            vec![self.line("Status", machine.status(local, Utc::now()))]
+        };
         if let Some(os) = machine.os.as_deref() {
             info.push(
                 self.line(
@@ -241,32 +344,60 @@ impl View<'_, '_> {
                 info.push(self.line("Architecture", arch.clone()));
             }
         }
+        if !machine.is_current
+            && let Some(version) = data.device(machine).and_then(|d| d.app_version.as_ref())
+        {
+            info.push(self.line("Version", version.clone()));
+        }
         info.push(self.line("Machine ID", id.to_owned()));
         let mut actions = self.actions();
-        if machine.can_disconnect() {
+        if self.pane.removal(id).is_some() {
             let id = id.to_owned();
             actions = actions.child(
                 self.button("disconnect", "Disconnect…", move |pane, cx| {
-                    pane.request(Operation::Disconnect(id.clone()), cx);
+                    pane.disconnect(&id, cx);
                 })
                 .danger(),
             );
         }
         if data
-            .presence
-            .for_machine(machine, data.info.as_ref())
-            .is_some()
+            .device(machine)
+            .is_some_and(|device| device.ephemeral.is_none())
         {
             let id = id.to_owned();
             actions = actions.child(self.button("edit-machine", "Edit…", move |pane, cx| {
                 pane.edit_machine(&id, cx)
             }));
         }
-        if machine.online && self.desktop_available(machine) {
+        if changed {
+            actions = actions.child(self.review_key_button(machine));
+        } else if machine.online && self.pane.remote_available(machine) {
             let id = id.to_owned();
-            actions = actions.child(self.button("desktop", "Open Desktop", move |_, cx| {
-                cx.emit(MachineEvent::Desktop(id.clone()));
+            actions = actions.child(
+                self.button("connect", "Connect", move |pane, cx| {
+                    pane.open_remote(&id, RemoteDestination::Machine, cx);
+                })
+                .primary(),
+            );
+        }
+        if machine.online && !changed && self.desktop_available(machine) {
+            let id = id.to_owned();
+            actions = actions.child(self.button("desktop", "Open Desktop", move |pane, cx| {
+                pane.open_remote(&id, RemoteDestination::Desktop, cx);
             }));
+        }
+        if machine.online
+            && !changed
+            && self.pane.remote_available(machine)
+            && machine.os.as_deref() == Some("linux")
+        {
+            let id = id.to_owned();
+            actions =
+                actions.child(
+                    self.button("remote-setup", "Desktop Setup…", move |pane, cx| {
+                        pane.open_remote(&id, RemoteDestination::DesktopSetup, cx);
+                    }),
+                );
         }
         let mut body = self
             .stack()
@@ -274,83 +405,10 @@ impl View<'_, '_> {
         if machine.is_current {
             body = body.child(self.local_details(machine));
         }
-        body
-    }
-
-    pub(super) fn roles(&self) -> Div {
-        let Some(roles) = &self.pane.data.roles else {
-            return self.note("Machine roles are unavailable on this server.");
-        };
-        let mut rows = Vec::new();
-        for role in &roles.roles {
-            let holder = if role.held {
-                "This machine".into()
-            } else {
-                roles.holder(role.holder.as_deref())
-            };
-            rows.push(self.line(role.role.clone(), format!("{holder} · v{}", role.version)));
-        }
-        if rows.is_empty() {
-            rows.push(self.note("No machine roles"));
-        }
-        let mut body = self.stack().child(self.section("Machine Roles", rows));
-        if roles.cloud_error.is_some() {
-            body = body.child(
-                self.note("Cloud roles are unavailable. Check the machine’s Cloud connection."),
-            );
-        }
-        for role in &roles.cloud {
-            let mut rows = vec![self.line("Holder", roles.holder(role.holder.as_deref()))];
-            if let Some(expires) = &role.lease_expires_at {
-                rows.push(self.line("Lease expires", date(expires)));
-            }
-            if role.handing_off {
-                rows.push(self.note("Handing off…"));
-            }
-            for candidate in &role.candidates {
-                let mut detail = candidate.availability.clone();
-                if let Some(rank) = candidate.rank {
-                    detail.push_str(&format!(" · rank {rank}"));
-                }
-                if candidate.recent_drops > 0 {
-                    detail.push_str(&format!(" · {} recent disconnects", candidate.recent_drops));
-                }
-                let status = if candidate.online {
-                    "Online"
-                } else {
-                    "Offline"
-                };
-                rows.push(
-                    row()
-                        .gap(px(10.))
-                        .child(self.pair(roles.holder(Some(&candidate.device_id)), detail))
-                        .child(self.badge(status, candidate.online, false)),
-                );
-            }
-            body =
-                body.child(self.section(format!("{} · Cloud v{}", role.role, role.version), rows));
+        if let Some(roles) = self.machine_roles(machine) {
+            body = body.child(roles);
         }
         body
-    }
-
-    pub(super) fn invite(&self, invite: &Invite) -> Div {
-        let expires = invite
-            .expires_at
-            .with_timezone(&Local)
-            .format("%b %-d at %H:%M");
-        let body = self.group()
-            .child(div().child("On the new machine, run the command below and paste the one-time invite on standard input."))
-            .child(self.card(vec![div().child("codevisor auth login --invite -")]))
-            .child(self.note(format!("Expires {expires}. Keep this code private.")));
-        let footer = self
-            .actions()
-            .child(self.button("finish-invite", "Done", MachinesPane::back))
-            .child(
-                self.button("copy-invite", "Copy Invite", MachinesPane::copy_invite)
-                    .primary()
-                    .disabled(invite.expires_at <= Utc::now()),
-            );
-        self.sheet("Machine Invite", body, footer)
     }
 }
 

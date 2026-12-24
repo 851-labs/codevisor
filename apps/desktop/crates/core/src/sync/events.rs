@@ -1,0 +1,167 @@
+use super::{Delta, IdentityMismatch, Update, valid_id};
+use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
+use std::{future::pending, time::Duration};
+use tokio::time::{Instant, sleep_until};
+
+const MCP_RELOAD_DELAY: Duration = Duration::from_millis(150);
+
+pub(super) struct Events<'a> {
+    server_id: &'a str,
+    cursor: u64,
+    mcp: Option<McpChange>,
+}
+
+struct McpChange {
+    id: Option<String>,
+    due: Instant,
+}
+
+impl<'a> Events<'a> {
+    pub(super) fn new(server_id: &'a str, cursor: u64) -> Self {
+        Self {
+            server_id,
+            cursor,
+            mcp: None,
+        }
+    }
+
+    pub(super) fn decode(&mut self, bytes: &[u8]) -> Result<Option<Update>> {
+        let event: Envelope = serde_json::from_slice(bytes)?;
+        ensure!(
+            event.server_id.as_str() == Some(self.server_id),
+            IdentityMismatch
+        );
+        if event.kind == "snapshot_required" {
+            bail!("The server requested a fresh snapshot");
+        }
+        if event.kind == "keepalive" {
+            ensure!(event.id == self.cursor, "Missed updates");
+            return Ok(None);
+        }
+        if event.id <= self.cursor {
+            return Ok(None);
+        }
+        ensure!(
+            event
+                .previous_event_id
+                .is_none_or(|prior| prior == self.cursor),
+            "Missed updates"
+        );
+
+        let update = match event.kind {
+            "navigation.changed" => Some(navigation(bytes, event.id)?),
+            "bot.updated" | "bot.message" => Some(Update::Bots),
+            "harness.auth.updated" | "harness.lifecycle.updated" => Some(Update::Catalog),
+            "firstRun.updated" => Some(Update::FirstRun),
+            "update.run.updated" => Some(Update::UpdateRun),
+            "update.changed" => availability(bytes),
+            "sync.changed" => Some(settings(bytes)),
+            "mcp.updated" => {
+                let id = payload::<Mcp>(bytes).ok().map(|mcp| mcp.id);
+                self.record_mcp(id.filter(|id| valid_id(id)));
+                None
+            }
+            "plugin.subscriptions.updated" => {
+                let session_id = payload::<Subscriptions>(bytes)
+                    .ok()
+                    .map(|change| change.session_id);
+                Some(Update::PluginSubscriptions {
+                    session_id: session_id.filter(|id| valid_id(id)),
+                })
+            }
+            _ => None,
+        };
+        self.cursor = event.id;
+        Ok(update)
+    }
+
+    pub(super) async fn mcp_due(&self) {
+        match &self.mcp {
+            Some(change) => sleep_until(change.due).await,
+            None => pending().await,
+        }
+    }
+
+    pub(super) fn take_mcp(&mut self) -> Option<Update> {
+        self.mcp.take().map(|change| Update::Mcp { id: change.id })
+    }
+
+    fn record_mcp(&mut self, mut id: Option<String>) {
+        if self.mcp.as_ref().is_some_and(|prior| prior.id != id) {
+            id = None;
+        }
+        self.mcp = Some(McpChange {
+            id,
+            due: Instant::now() + MCP_RELOAD_DELAY,
+        });
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Envelope<'a> {
+    id: u64,
+    kind: &'a str,
+    #[serde(default)]
+    server_id: serde_json::Value,
+    previous_event_id: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Mcp {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Subscriptions {
+    session_id: String,
+}
+
+fn payload<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> serde_json::Result<T> {
+    #[derive(Deserialize)]
+    struct Frame<T> {
+        payload: T,
+    }
+
+    serde_json::from_slice::<Frame<T>>(bytes).map(|frame| frame.payload)
+}
+
+fn navigation(bytes: &[u8], event_id: u64) -> Result<Update> {
+    let delta: Delta = payload(bytes).context("Refreshing workspace list")?;
+    ensure!(
+        event_id == delta.changes.event_cursor,
+        "Invalid navigation cursor"
+    );
+    Ok(Update::Delta(Box::new(delta)))
+}
+
+fn availability(bytes: &[u8]) -> Option<Update> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Availability {
+        channel: String,
+        update_available: bool,
+    }
+    let change: Availability = payload(bytes).ok()?;
+    Some(Update::Availability {
+        channel: change.channel,
+        available: change.update_available,
+    })
+}
+
+fn settings(bytes: &[u8]) -> Update {
+    #[derive(Deserialize)]
+    struct Namespace<'a> {
+        namespace: &'a str,
+    }
+    if payload::<Namespace<'_>>(bytes).is_ok_and(|change| change.namespace == "feature-flags") {
+        Update::FeatureFlags
+    } else {
+        Update::Settings
+    }
+}
+
+#[cfg(test)]
+mod tests;

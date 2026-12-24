@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::{
-    ProjectPreferences, Selection,
+    MissingCheckout, ProjectPreferences, Selection,
     catalog::{Catalog, Project},
     menu::{Command, Matches, Target},
     preferences::{NO_PROJECT, group_key},
@@ -22,7 +22,13 @@ pub(super) struct Choice {
     pub selected: bool,
     pub favorite: bool,
     order: usize,
-    members: Vec<usize>,
+    members: Vec<Project>,
+}
+
+pub(super) enum Pick {
+    NoProject,
+    Project(Draft),
+    Missing(MissingCheckout),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -51,8 +57,8 @@ impl Choices {
             members: vec![],
         }];
         let mut indices = HashMap::new();
-        for (index, project) in catalog.projects.iter().enumerate() {
-            let key = group_key(machine, project);
+        for project in catalog.for_picker() {
+            let key = group_key(project.machine().unwrap_or(machine), project);
             let position = indices.entry(key.clone()).or_insert_with(|| {
                 let order = rows.len();
                 rows.push(Choice {
@@ -65,24 +71,27 @@ impl Choices {
                 order
             });
             let row = &mut rows[*position];
-            row.selected |=
-                current.is_some_and(|selected| selected.id.eq_ignore_ascii_case(&project.id));
-            row.members.push(index);
+            row.selected |= project.belongs_to(machine)
+                && current.is_some_and(|selected| selected.id.eq_ignore_ascii_case(&project.id));
+            row.members.push(project.clone());
         }
         for row in &mut rows {
-            row.members.sort_by(|left, right| {
-                let left = &catalog.projects[*left];
-                let right = &catalog.projects[*right];
-                left.member_order(right)
-            });
+            row.members.sort_by(Project::member_order);
         }
         let mut choices = Self {
             rows,
             matches: Matches::default(),
             star_focused: false,
         };
-        choices.order(catalog, prefs, query);
+        choices.order(prefs, query);
         choices
+    }
+
+    pub fn mark_missing(&mut self, missing: &MissingCheckout) {
+        let key = format!("repo|{}", missing.repo_key);
+        for row in &mut self.rows {
+            row.selected = row.key == key;
+        }
     }
 
     pub fn filter(&mut self, query: &str) {
@@ -111,18 +120,12 @@ impl Choices {
         self.rows.iter().position(|row| row.key == key)
     }
 
-    pub fn toggle(
-        &mut self,
-        key: &str,
-        prefs: &mut ProjectPreferences,
-        catalog: &Catalog,
-        query: &str,
-    ) {
+    pub fn toggle(&mut self, key: &str, prefs: &mut ProjectPreferences, query: &str) {
         if self.index(key).is_none() {
             return;
         }
         prefs.toggle(key);
-        self.order(catalog, prefs, query);
+        self.order(prefs, query);
         self.restore(key);
     }
 
@@ -159,7 +162,7 @@ impl Choices {
         Action::Handled
     }
 
-    fn order(&mut self, catalog: &Catalog, prefs: &ProjectPreferences, query: &str) {
+    fn order(&mut self, prefs: &ProjectPreferences, query: &str) {
         let ranks: HashMap<_, _> = prefs
             .favorites
             .iter()
@@ -176,52 +179,67 @@ impl Choices {
                 row.order,
             )
         });
-        self.matches =
-            Matches::new(self.rows.iter().map(|row| row.terms(catalog)), query).with_footer();
+        self.matches = Matches::new(self.rows.iter().map(Choice::terms), query).with_footer();
     }
 }
 
 impl Choice {
-    pub fn project<'a>(&self, catalog: &'a Catalog) -> Option<&'a Project> {
+    pub fn project(&self) -> Option<&Project> {
+        self.members.first()
+    }
+
+    pub fn member(&self, machine: &str) -> Option<&Project> {
         self.members
-            .first()
-            .and_then(|index| catalog.projects.get(*index))
+            .iter()
+            .find(|project| project.belongs_to(machine))
     }
 
-    pub fn draft(
-        &self,
-        catalog: &Catalog,
-        machine: &str,
-        prefs: &ProjectPreferences,
-    ) -> Option<Draft> {
-        let project = self.project(catalog)?.clone();
-        let mut draft = Draft::new(project);
-        if draft.project.is_git() {
-            let shared = self
-                .members
-                .iter()
-                .map(|&i| &catalog.projects[i])
-                .filter(|project| project.is_git())
-                .find_map(|project| project.default_run_location);
-            let preferred = shared.unwrap_or_else(|| {
-                if prefs.prefers_worktree(machine, &draft.project) {
-                    Location::NewWorktree
-                } else {
-                    Location::ProjectDirectory
-                }
-            });
-            draft.choose_location(preferred);
+    pub fn pick(&self, machine: &str, prefs: &ProjectPreferences) -> Option<Pick> {
+        if self.key == NO_PROJECT {
+            return Some(Pick::NoProject);
         }
-        Some(draft)
+        let shared = self
+            .members
+            .iter()
+            .filter(|project| project.is_git())
+            .find_map(|project| project.default_run_location);
+        if let Some(project) = self.member(machine) {
+            let mut draft = Draft::new(project.clone());
+            if project.is_git() {
+                draft.choose_location(shared.unwrap_or_else(|| {
+                    if prefs.prefers_worktree(machine, project) {
+                        Location::NewWorktree
+                    } else {
+                        Location::ProjectDirectory
+                    }
+                }));
+            }
+            return Some(Pick::Project(draft));
+        }
+        let primary = self.project().filter(|project| project.is_git())?;
+        Some(Pick::Missing(MissingCheckout {
+            machine_id: machine.into(),
+            repo_key: primary.repository()?.into(),
+            name: primary.name.clone(),
+            new_worktree: shared.map_or_else(
+                || {
+                    self.members.iter().any(|member| {
+                        member
+                            .machine()
+                            .is_some_and(|source| prefs.prefers_worktree(source, member))
+                    })
+                },
+                |location| location == Location::NewWorktree,
+            ),
+        }))
     }
 
-    fn terms(&self, catalog: &Catalog) -> String {
+    fn terms(&self) -> String {
         if self.members.is_empty() {
             return "Projects No project".to_owned();
         }
         let mut terms = String::from("Projects");
-        for &index in &self.members {
-            let project = &catalog.projects[index];
+        for project in &self.members {
             for term in [
                 &project.name,
                 project.path(),

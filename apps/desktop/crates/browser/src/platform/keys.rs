@@ -16,6 +16,11 @@ pub(crate) fn shortcut(
 ) -> Option<Shortcut> {
     use Command::*;
     let command = match (control, alt, shift, key) {
+        (false, false, false, "f3") => Some(Next),
+        (false, false, true, "f3") => Some(Previous),
+        (false, false, false, "f5") => Some(Reload),
+        (true, false, false, "f5") | (false, false, true, "f5") => Some(HardReload),
+        (false, false, false, "f12") | (true, false, true, "i") => Some(DeveloperTools),
         (false, true, false, "left") => Some(Back),
         (false, true, false, "right") => Some(Forward),
         (true, false, false, "l") => Some(Location),
@@ -32,18 +37,17 @@ pub(crate) fn shortcut(
     if let Some(command) = command {
         return (!plugin).then_some(Shortcut::Browser(command));
     }
-    if !control {
-        return None;
-    }
-    match (alt, shift, key) {
-        (
+    match (control, alt, shift, key) {
+        (false, false, false, "f11")
+        | (
+            true,
             false,
             false,
-            "n" | "k" | "," | "w" | "b" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9",
+            "n" | "k" | "," | "w" | "b" | "q" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9",
         )
-        | (false, _, "t" | "d" | "[" | "]")
-        | (false, true, "a")
-        | (true, false, "b" | "[" | "]" | "up" | "down" | "left" | "right") => {}
+        | (true, false, _, "t" | "d" | "[" | "]")
+        | (true, false, true, "a" | "w" | "p")
+        | (true, true, false, "b" | "[" | "]" | "up" | "down" | "left" | "right") => {}
         _ => return None,
     }
     Some(Shortcut::Desktop(Keystroke {
@@ -70,8 +74,41 @@ mod tests {
             assert!(shortcut(key, true, false, false, false).is_none());
         }
         assert!(shortcut("n", false, false, false, false).is_none());
+        assert!(shortcut("p", true, false, false, false).is_none());
+        assert!(
+            matches!(shortcut("f11",false,false,false,false),Some(Shortcut::Desktop(stroke)) if stroke.modifiers==Modifiers::none() && stroke.key=="f11")
+        );
         assert!(shortcut("w", true, true, false, false).is_none());
         assert!(shortcut("l", true, false, false, true).is_none());
+    }
+
+    #[test]
+    fn browser_function_keys_and_zoom_work_only_on_regular_pages() {
+        use Command::*;
+        for (key, control, shift, command) in [
+            ("f3", false, false, Next),
+            ("f3", false, true, Previous),
+            ("f5", false, false, Reload),
+            ("f5", true, false, HardReload),
+            ("f5", false, true, HardReload),
+            ("i", true, true, DeveloperTools),
+            ("f12", false, false, DeveloperTools),
+            ("=", true, false, ZoomIn),
+            ("=", true, true, ZoomIn),
+            ("+", true, true, ZoomIn),
+            ("-", true, false, ZoomOut),
+            ("0", true, false, ZoomReset),
+        ] {
+            assert!(
+                shortcut(key, control, false, shift, false) == Some(Shortcut::Browser(command)),
+                "{key}"
+            );
+            assert!(shortcut(key, control, false, shift, true).is_none());
+        }
+        assert!(shortcut("f5", true, true, false, false).is_none());
+        assert!(shortcut("f3", true, false, false, false).is_none());
+        assert!(shortcut("0", true, false, true, false).is_none());
+        assert!(shortcut("+", true, true, false, false).is_none());
     }
 
     #[test]
@@ -81,12 +118,19 @@ mod tests {
             Some(Shortcut::Browser(Command::Back))
         ));
         assert!(matches!(
+            shortcut("right", false, true, false, false),
+            Some(Shortcut::Browser(Command::Forward))
+        ));
+        assert!(matches!(
             shortcut("g", true, false, true, false),
             Some(Shortcut::Browser(Command::Previous))
         ));
         for (key, alt, shift) in [
             ("t", false, false),
             ("w", false, false),
+            ("q", false, false),
+            ("w", false, true),
+            ("p", false, true),
             ("]", false, true),
             ("up", true, false),
             ("9", false, false),

@@ -1,11 +1,11 @@
 mod api;
+mod checkout;
 mod job;
 mod progress;
 mod view;
 
 use std::collections::VecDeque;
 
-use desktop_core::Client;
 use desktop_ui::run;
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent, ScrollHandle, Task,
@@ -18,16 +18,20 @@ use uuid::Uuid;
 
 use self::{
     api::{AuthStatus, Check, CloneRequest, CloneSettings},
+    checkout::Destination,
     job::{Job, Outcome, Update},
     progress::Progress,
 };
 use crate::{
     picker::AddEvent,
+    routes::Route,
     widgets::{field, focus},
 };
 
+pub(crate) use checkout::Checkout;
+
 pub(crate) struct CloneSheet {
-    client: Client,
+    target: Destination,
     machine: String,
     base_folder: Option<String>,
     _details: Task<()>,
@@ -46,6 +50,19 @@ enum Phase {
     Confirm(AuthStatus),
     Running(Running),
     SignedIn(Option<String>),
+}
+
+impl Phase {
+    fn allows_clone(&self, target: &Destination) -> bool {
+        if target.checked().is_err() {
+            return false;
+        }
+        match self {
+            Self::Editing | Self::SignedIn(_) => target.plan.is_none(),
+            Self::Checked(check) => target.plan.is_none() || check.access.ok,
+            _ => false,
+        }
+    }
 }
 
 struct Running {
@@ -72,19 +89,28 @@ enum Activity {
 impl EventEmitter<AddEvent> for CloneSheet {}
 
 impl CloneSheet {
-    pub fn new(client: Client, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(target: Destination, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let url = field("https://github.com/you/project.git", window, cx);
         let name = field("Optional", window, cx);
-        cx.subscribe_in(&url, window, Self::on_input).detach();
-        cx.subscribe_in(&name, window, Self::on_input).detach();
-        focus(&url, window, cx);
-        let details = Self::details(client.clone(), cx);
+        let sheet_focus = cx.focus_handle();
+        if target.plan.is_some() {
+            window.focus(&sheet_focus, cx);
+        } else {
+            cx.subscribe_in(&url, window, Self::on_input).detach();
+            cx.subscribe_in(&name, window, Self::on_input).detach();
+            focus(&url, window, cx);
+        }
+        let route = &target.route;
+        let details = Self::details(route.clone(), cx);
         Self {
-            machine: client.base_url().to_owned(),
+            machine: route
+                .name
+                .clone()
+                .unwrap_or_else(|| route.client.base_url().to_owned()),
             base_folder: None,
             _details: details,
-            client,
-            focus: cx.focus_handle(),
+            target,
+            focus: sheet_focus,
             url,
             name,
             name_edited: false,
@@ -93,7 +119,11 @@ impl CloneSheet {
         }
     }
 
-    fn details(client: Client, cx: &mut Context<Self>) -> Task<()> {
+    pub(crate) fn connected(&self) -> bool {
+        self.target.checked().is_ok()
+    }
+
+    fn details(route: Route, cx: &mut Context<Self>) -> Task<()> {
         #[derive(Deserialize)]
         struct Machine {
             name: String,
@@ -101,17 +131,25 @@ impl CloneSheet {
         run(
             cx,
             async move {
-                Ok(tokio::join!(
-                    client.get::<Machine>("/v1/info"),
-                    client.get::<CloneSettings>("/v1/projects/clone-settings")
-                ))
+                let client = route.verified().await?;
+                let name = if route.name.is_none() {
+                    client.get::<Machine>("/v1/info").await.ok().map(|m| m.name)
+                } else {
+                    None
+                };
+                let settings = route
+                    .checked()?
+                    .get::<CloneSettings>("/v1/projects/clone-settings")
+                    .await
+                    .ok();
+                Ok((name, settings))
             },
             |this, result, _| {
                 if let Ok((machine, settings)) = result {
-                    if let Ok(machine) = machine {
-                        this.machine = machine.name;
+                    if let Some(name) = machine {
+                        this.machine = name;
                     }
-                    this.base_folder = settings.ok().map(|value| value.base_folder);
+                    this.base_folder = settings.map(|value| value.base_folder);
                 }
             },
         )
@@ -147,23 +185,36 @@ impl CloneSheet {
         }
     }
 
+    fn has_url(&self, cx: &App) -> bool {
+        self.target.plan.is_some() || !self.url.read(cx).value().trim().is_empty()
+    }
+
+    fn can_check(&self, cx: &App) -> bool {
+        self.connected()
+            && matches!(
+                self.phase,
+                Phase::Editing | Phase::Checked(_) | Phase::SignedIn(_)
+            )
+            && self.has_url(cx)
+    }
+
     fn can_start(&self, cx: &App) -> bool {
-        matches!(
-            self.phase,
-            Phase::Editing | Phase::Checked(_) | Phase::SignedIn(_)
-        ) && !self.url.read(cx).value().trim().is_empty()
+        self.phase.allows_clone(&self.target) && self.has_url(cx)
     }
 
     fn check(&mut self, cx: &mut Context<Self>) {
-        if !self.can_start(cx) {
+        if !self.can_check(cx) {
             return;
         }
-        let client = self.client.clone();
-        let url = self.url.read(cx).value().trim().to_owned();
+        let target = self.target.clone();
+        let url = match &target.plan {
+            Some(plan) => plan.url.clone(),
+            None => self.url.read(cx).value().trim().to_owned(),
+        };
         self.error = None;
         let task = run(
             cx,
-            async move { api::check(&client, &url).await },
+            async move { api::check(target.verified().await?, &url).await },
             |this, result, _| match result {
                 Ok(check) => this.phase = Phase::Checked(check),
                 Err(err) => {
@@ -200,11 +251,11 @@ impl CloneSheet {
         if !self.can_start(cx) {
             return;
         }
-        let request = CloneRequest::new(
-            Uuid::new_v4().to_string(),
-            &self.url.read(cx).value(),
-            &self.name.read(cx).value(),
-        );
+        let id = Uuid::new_v4().to_string();
+        let request = match &self.target.plan {
+            Some(plan) => CloneRequest::from_plan(id, plan),
+            None => CloneRequest::new(id, &self.url.read(cx).value(), &self.name.read(cx).value()),
+        };
         let activity = Activity::Cloning {
             progress: None,
             lines: VecDeque::new(),
@@ -215,7 +266,7 @@ impl CloneSheet {
 
     fn start(&mut self, job: Job, activity: Activity, window: &mut Window, cx: &mut Context<Self>) {
         self.error = None;
-        let (cancel, mut updates) = job.start(self.client.clone());
+        let (cancel, mut updates) = job.start(self.target.clone());
         let follow = cx.spawn(async move |weak, cx| {
             while let Some(update) = updates.recv().await {
                 let finished = matches!(update, Update::Finished(_));
@@ -241,6 +292,9 @@ impl CloneSheet {
     }
 
     fn update(&mut self, update: Update, cx: &mut Context<Self>) {
+        if !self.connected() {
+            return;
+        }
         let Phase::Running(running) = &mut self.phase else {
             return;
         };
@@ -262,9 +316,11 @@ impl CloneSheet {
             Update::Installing(installing) => running.activity = Activity::Starting { installing },
             Update::Verify { code, link } => running.activity = Activity::Waiting { code, link },
             Update::Finished(outcome) => {
+                let cancelling = running.cancel.is_none();
                 self.phase = Phase::Editing;
                 match outcome {
-                    Ok(Outcome::Cloned(project)) => cx.emit(AddEvent::Added(project)),
+                    Ok(_) if cancelling => {}
+                    Ok(Outcome::Cloned(project)) => cx.emit(AddEvent::Added(*project)),
                     Ok(Outcome::SignedIn(account)) => self.phase = Phase::SignedIn(account),
                     Ok(Outcome::Cancelled) => {}
                     Err(err) => self.error = Some(err.to_string()),
@@ -283,7 +339,11 @@ impl CloneSheet {
             }
             Phase::Confirm(_) | Phase::Checking { .. } => {
                 self.phase = Phase::Editing;
-                focus(&self.url, window, cx);
+                if self.target.plan.is_none() {
+                    focus(&self.url, window, cx);
+                } else {
+                    window.focus(&self.focus, cx);
+                }
             }
             _ => cx.emit(AddEvent::Cancel),
         }
@@ -302,6 +362,7 @@ impl Focusable for CloneSheet {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self.phase {
             Phase::Running(_) | Phase::Confirm(_) => self.focus.clone(),
+            _ if self.target.plan.is_some() => self.focus.clone(),
             _ => self.url.focus_handle(cx),
         }
     }

@@ -1,4 +1,4 @@
-use super::{BotSidebar, drag::Item, menu::Menu, roster::Row};
+use super::{BotSidebar, Origin, drag::Item, menu::Menu, requests::Refresh, roster::Row};
 use crate::{
     avatar::{avatar, symbol},
     conversation::{Activity, Conversation, Motion},
@@ -21,7 +21,7 @@ use std::time::Duration;
 
 impl Render for BotSidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let menu = Menu::new(cx);
+        let menu = Menu::new(self, cx);
         let mut pane = column()
             .w_full()
             .flex_1()
@@ -41,7 +41,16 @@ impl Render for BotSidebar {
                     .px(px(10.))
                     .h(px(32.))
                     .flex_shrink_0()
-                    .when(self.writing, |d| d.child(Spinner::new().small()))
+                    .when(
+                        self.writing.is_some()
+                            || self.opening.is_some()
+                            || self.servers.iter().any(|s| {
+                                s.loading
+                                    .as_ref()
+                                    .is_some_and(|load| load.refresh == Refresh::Roster)
+                            }),
+                        |d| d.child(Spinner::new().small()),
+                    )
                     .when(self.roster.active().next().is_some(), |d| {
                         d.child(self.search_button(cx))
                     })
@@ -58,27 +67,37 @@ impl Render for BotSidebar {
                     ),
             );
         }
+        if self.rows.is_empty() && matches!(self.availability(), super::Availability::Loading) {
+            pane = pane.child(
+                row()
+                    .justify_center()
+                    .p(px(12.))
+                    .child(Spinner::new().small()),
+            );
+        }
         if let Some(error) = self.write_error.as_ref().or(self.load_error.as_ref()) {
             pane = pane.child(
                 column()
                     .p(px(10.))
                     .gap(px(6.))
                     .child(sheet::error(error.clone(), cx))
-                    .child(
-                        Button::new("retry-bots")
-                            .small()
-                            .label(if self.write_error.is_some() {
-                                "Dismiss"
-                            } else {
-                                "Try Again"
-                            })
-                            .on_click(cx.listener(|sidebar, _, _, cx| {
-                                if sidebar.write_error.take().is_none() {
-                                    sidebar.refresh(cx);
-                                }
-                                cx.notify();
-                            })),
-                    ),
+                    .when(self.write_error.is_some() || self.can_retry(), |pane| {
+                        pane.child(
+                            Button::new("retry-bots")
+                                .small()
+                                .label(if self.write_error.is_some() {
+                                    "Dismiss"
+                                } else {
+                                    "Try Again"
+                                })
+                                .on_click(cx.listener(|sidebar, _, _, cx| {
+                                    if sidebar.write_error.take().is_none() {
+                                        sidebar.refresh(cx);
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    }),
             );
         }
         let can_edit = self.can_edit_sections();
@@ -143,6 +162,7 @@ impl BotSidebar {
         let disclosure = if expanded { "Collapse" } else { "Expand" };
         let help = format!("{disclosure} {title}");
         let color = cx.theme().muted_foreground;
+        let generation = std::rc::Rc::downgrade(&self.generation);
         let header = row()
             .id(format!("bot-header-{kind:?}"))
             .role(Role::Button)
@@ -177,10 +197,12 @@ impl BotSidebar {
                     .child(icon(arrow, 11.)),
             )
             .on_click(cx.listener(move |sidebar, _, _, cx| {
-                sidebar.toggle(kind, cx);
+                if generation.upgrade().is_some() {
+                    sidebar.toggle(kind, cx);
+                }
             }));
         if let Row::Section(id) = kind {
-            let menu = Menu::new(cx);
+            let menu = Menu::new(self, cx);
             self.draggable(header, Item::Section(id), title.into(), index, cx)
                 .context_menu(move |m, _, cx| menu.section(id, m, cx))
                 .into_any_element()
@@ -191,6 +213,11 @@ impl BotSidebar {
 
     fn conversation(&self, c: &Conversation, index: usize, cx: &mut Context<Self>) -> AnyElement {
         let bot = &c.bot;
+        let Some(server) = self.server(&bot.server_id) else {
+            return div().into_any_element();
+        };
+        let origin = server.origin();
+        let machine = &server.label;
         let selected = self.display.selected(bot);
         let unread = c.attention.is_some_and(|a| a.unread) && !selected;
         let dot = div()
@@ -204,15 +231,33 @@ impl BotSidebar {
             .gap(px(2.))
             .line_height(px(16.))
             .child(
-                div()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(bot.name.clone()),
+                row()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(bot.name.clone()),
+                    )
+                    .when(self.servers.len() > 1, |d| {
+                        d.child(
+                            div()
+                                .max_w(px(86.))
+                                .truncate()
+                                .text_size(px(11.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(machine.clone()),
+                        )
+                    }),
             )
             .child(preview(c, cx));
         let hover = cx.theme().muted_foreground.opacity(0.12);
-        let session = bot.session_id.clone();
-        let id = bot.id.clone();
+        let session = bot.session_key();
+        let id = bot.key();
+        let pressed = id.clone();
+        let archived = bot.is_archived;
         let label = match c.activity {
             Activity::Working => "Working",
             Activity::NeedsInput => "Needs your input",
@@ -227,7 +272,11 @@ impl BotSidebar {
             .pr(px(10.))
             .role(Role::Button)
             .aria_selected(selected)
-            .aria_label(bot.name.clone())
+            .aria_label(if self.servers.len() > 1 {
+                format!("{}, {machine}", bot.name)
+            } else {
+                bot.name.clone()
+            })
             .aria_description(format!(
                 "{}{}{}",
                 if unread { "Unread. " } else { "" },
@@ -243,13 +292,21 @@ impl BotSidebar {
             .child(self.avatar(c, selected, cx))
             .child(text)
             .on_click(cx.listener(move |sidebar, _, window, cx| {
+                if !origin.current()
+                    || sidebar
+                        .roster
+                        .by_session(&session)
+                        .is_none_or(|bot| !bot.matches(&pressed) || bot.is_archived != archived)
+                {
+                    return;
+                }
                 sidebar.focus.focus(window, cx);
                 sidebar.open(Some(session.clone()), cx);
             }));
-        if !bot.is_archived {
+        if !bot.is_archived && !self.roster.ambiguous_member(bot) {
             line = self.draggable(line, Item::Bot(id.clone()), bot.name.clone(), index, cx);
         }
-        let menu = Menu::new(cx);
+        let menu = Menu::new(self, cx);
         line.context_menu(move |m, w, cx| menu.bot(&id, m, w, cx))
             .into_any_element()
     }
@@ -260,9 +317,10 @@ impl BotSidebar {
             .size(px(40.))
             .flex_shrink_0()
             .justify_center();
-        let motion = c.motion(selected);
+        let motion = self.roster.motion(c, selected);
         if let Some(look) = &c.bot.mascot
-            && let Some(data) = self.art.figure(look, motion, cx)
+            && let Some(server) = self.server(&c.bot.server_id)
+            && let Some(data) = server.art.figure(look, motion, cx)
         {
             let figure = img(data)
                 .id("bot-figure")
@@ -331,4 +389,93 @@ fn typing(cx: &App) -> Div {
             })
             .into_any_element()
         }))
+}
+
+struct CallPortrait {
+    origin: Origin,
+    art: crate::art::Artwork,
+    mascot: Option<crate::mascot::Mascot>,
+    symbol: IconName,
+}
+
+impl BotSidebar {
+    pub fn conversation_header(
+        &self,
+        machine_id: &str,
+        session_id: &str,
+        cx: &mut App,
+    ) -> Option<Div> {
+        let bot = self.roster.resolve_session(Some(machine_id), session_id)?;
+        let server = self.server(machine_id).filter(|s| s.available())?;
+        let portrait = bot.mascot.as_ref().and_then(|m| server.art.portrait(m, cx));
+        let image = avatar(symbol(bot.symbol_name.as_deref()), portrait, 44.);
+        Some(
+            column()
+                .items_center()
+                .justify_center()
+                .h(px(74.))
+                .max_w(px(214.))
+                .child(image.shadow_sm())
+                .child(
+                    row()
+                        .bg(cx.theme().background)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .rounded_full()
+                        .px(px(11.))
+                        .h(px(23.))
+                        .mt(px(-4.))
+                        .shadow_sm()
+                        .min_w_0()
+                        .max_w_full()
+                        .gap(px(3.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(bot.name.clone()),
+                        )
+                        .when(!bot.is_archived, |d| {
+                            d.child(
+                                icon(IconName::ChevronRight, 10.)
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                        }),
+                ),
+        )
+    }
+
+    pub fn call_portrait(&self, session_id: &str, cx: &mut App) -> Option<gpui::AnyView> {
+        self.call_portrait_on(&self.display.home, session_id, cx)
+    }
+
+    pub fn call_portrait_on(
+        &self,
+        machine_id: &str,
+        session_id: &str,
+        cx: &mut App,
+    ) -> Option<gpui::AnyView> {
+        let bot = self.roster.resolve_session(Some(machine_id), session_id)?;
+        let server = self.server(machine_id).filter(|s| s.available())?;
+        let portrait = cx.new(|cx| CallPortrait {
+            origin: server.origin(),
+            art: server.art.watch(cx),
+            mascot: bot.mascot.clone(),
+            symbol: symbol(bot.symbol_name.as_deref()),
+        });
+        Some(portrait.into())
+    }
+}
+
+impl Render for CallPortrait {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let portrait = self
+            .mascot
+            .as_ref()
+            .filter(|_| self.origin.current())
+            .and_then(|mascot| self.art.portrait(mascot, cx));
+        avatar(self.symbol, portrait, 36.)
+    }
 }

@@ -65,6 +65,29 @@ fn choosing_an_existing_directory_reuses_its_project_and_preserves_the_server_pa
 }
 
 #[test]
+fn only_a_new_project_and_folder_count_as_a_sidebar_addition() {
+    let mut catalog = Catalog::default();
+    let project = multi_machine().added(Some("windows"), None).unwrap();
+    assert!(catalog.adopt(&project));
+
+    let replacement = serde_json::from_value(json!({
+        "id":"replacement", "name":"Example", "createdAt":"2026-01-01",
+        "locations":[{"serverId":"windows","folderPath":"d:/源 #1/./app/"}]
+    }))
+    .unwrap();
+    assert!(!catalog.adopt(&replacement));
+    assert_eq!(catalog.at_path(project.path()).unwrap().id, "replacement");
+
+    let moved = serde_json::from_value(json!({
+        "id":"APP", "name":"Example", "createdAt":"2026-01-01",
+        "locations":[{"serverId":"windows","folderPath":"d:/new"}]
+    }))
+    .unwrap();
+    assert!(!catalog.adopt(&moved));
+    assert_eq!(catalog.project("app").unwrap().path(), "d:/new");
+}
+
+#[test]
 fn folder_and_clone_results_must_resolve_on_the_chosen_machine() {
     let windows = Some("windows");
     assert!(
@@ -95,6 +118,7 @@ fn imported_projects_require_their_own_session_but_local_projects_do_not() {
     filter_imports(
         &mut projects,
         vec![Session {
+            server_id: None,
             project_id: "APP".into(),
         }],
     );
@@ -132,6 +156,48 @@ fn projects_use_latest_workspace_creation_then_project_recency_and_hide_managed_
             .collect::<Vec<_>>(),
         ["a", "b", "d", "c"]
     );
+}
+
+#[test]
+fn peer_workspace_recency_is_scoped_to_its_own_project_and_only_git_groups_are_shared() {
+    let mut local = Catalog::ordered(
+        serde_json::from_value(json!([
+            {"id":"same", "name":"Local", "createdAt":"2026-03-01",
+             "locations":[{"serverId":"mac", "folderPath":"/local"}]},
+            {"id":"other", "name":"Other", "createdAt":"2026-01-01",
+             "locations":[{"serverId":"mac", "folderPath":"/other"}]}
+        ]))
+        .unwrap(),
+        serde_json::from_value(json!([
+            {"projectId":"other","createdAt":"2026-04-01"}
+        ]))
+        .unwrap(),
+    );
+    let peer = Catalog::ordered(serde_json::from_value(json!([
+        {"id":"SAME", "name":"Remote", "createdAt":"2025-01-01", "repoKey":"git/org/app",
+         "locations":[{"serverId":"linux", "folderPath":"/app", "isGitRepository":true}]},
+        {"id":"plain", "name":"Plain", "createdAt":"2026-02-01",
+         "locations":[{"serverId":"linux", "folderPath":"/plain", "isGitRepository":false}]},
+        {"id":"solo", "name":"Solo", "createdAt":"2026-01-01",
+         "locations":[{"serverId":"linux", "folderPath":"/solo", "isGitRepository":true}]},
+        {"id":"foreign", "name":"Foreign", "createdAt":"2026-01-01", "repoKey":"git/org/foreign",
+         "locations":[{"serverId":"other", "folderPath":"/foreign", "isGitRepository":true}]}
+    ])).unwrap(), serde_json::from_value(json!([
+        {"projectId":"same","createdAt":"2026-05-01"}
+    ])).unwrap());
+    local.include_peer("linux", peer);
+    let order: Vec<_> = local
+        .for_picker()
+        .into_iter()
+        .map(|p| p.name.as_str())
+        .collect();
+    assert_eq!(order, ["Remote", "Other", "Local"]);
+    let mut suggestions = vec![Recent {
+        name: "App".into(),
+        path: "/app".into(),
+    }];
+    local.suggestions(&mut suggestions);
+    assert_eq!(suggestions.len(), 1);
 }
 
 #[test]

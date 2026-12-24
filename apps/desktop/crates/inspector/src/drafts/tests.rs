@@ -147,7 +147,7 @@ fn reset_is_scoped_and_a_late_backup_cannot_recreate_a_wiped_draft() {
     let file = profile.draft(path);
     file.stage(Some(edit("local")));
     profile.flush().unwrap();
-    assert!(file.file.starts_with(dir.path()));
+    assert!(file.file.starts_with(dir.path().canonicalize().unwrap()));
     assert!(!file.file.to_string_lossy().contains("secret.rs"));
     assert!(other_machine.draft(path).load().unwrap().is_none());
     assert!(other_profile.draft(path).load().unwrap().is_none());
@@ -250,8 +250,127 @@ fn reset_and_backup_refuse_a_redirected_drafts_directory() {
     file.stage(Some(edit("text")));
     assert!(profile.flush().is_err());
     assert!(profile.reset_local().is_err());
+    assert!(InspectorProfile::reset_profile(dir.path()).is_err());
     assert_eq!(
         fs::read_to_string(machine.join("keep")).unwrap(),
         "untouched"
     );
+}
+
+#[test]
+fn profile_reset_removes_offline_and_unreadable_drafts_only_in_the_selected_profile() {
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("work");
+    let sibling = dir.path().join("work-other");
+    let path = "/repo/file";
+    for machine in ["offline", "forgotten"] {
+        let profile = InspectorProfile::new(&target, machine).unwrap();
+        profile.draft(path).stage(Some(edit("remove")));
+        profile.shutdown().unwrap();
+    }
+    let other = InspectorProfile::new(&sibling, "offline").unwrap();
+    other.draft(path).stage(Some(edit("keep")));
+    other.flush().unwrap();
+    let drafts = target.join("FileDrafts");
+    let recovery = drafts.join("quarantine");
+    fs::create_dir(&recovery).unwrap();
+    fs::write(recovery.join("unparsed"), [0xff, 0]).unwrap();
+    fs::write(drafts.join("legacy.json"), "{").unwrap();
+    fs::write(target.join("profile.json"), "unrelated").unwrap();
+
+    InspectorProfile::reset_profile(&target).unwrap();
+    InspectorProfile::reset_profile(&target).unwrap();
+
+    assert!(!drafts.try_exists().unwrap());
+    assert_eq!(
+        fs::read_to_string(target.join("profile.json")).unwrap(),
+        "unrelated"
+    );
+    assert_eq!(other.draft(path).load().unwrap().unwrap().text, "keep");
+    other.draft(path).stage(Some(edit("still active")));
+    other.flush().unwrap();
+    assert_eq!(
+        other.draft(path).load().unwrap().unwrap().text,
+        "still active"
+    );
+}
+
+#[test]
+fn profile_reset_retires_queued_file_writes_and_deletes_even_after_desks_drop() {
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("new");
+    let path = "/repo/file";
+    let old = InspectorProfile::new(&target, "work").unwrap();
+    let deletion = old.draft(path);
+    deletion.stage(None);
+    let delayed = InspectorProfile::new(&target, "work").unwrap().draft(path);
+    delayed.stage(Some(edit("waiting")));
+    let offline = InspectorProfile::new(&target, "offline")
+        .unwrap()
+        .draft(path);
+    offline.stage(Some(edit("unsaved")));
+
+    InspectorProfile::reset_profile(&target).unwrap();
+    offline.flush().unwrap();
+    assert!(!target.try_exists().unwrap());
+    assert!(!old.active());
+
+    let fresh = InspectorProfile::new(&target, "work").unwrap();
+    let file = fresh.draft(path);
+    file.stage(Some(edit("fresh")));
+    fresh.flush().unwrap();
+    deletion.flush().unwrap();
+    delayed.flush().unwrap();
+    delayed.stage(Some(edit("late")));
+    delayed.flush().unwrap();
+    old.shutdown().unwrap();
+    old.reset_local().unwrap();
+    assert!(delayed.load().unwrap().is_none());
+    assert_eq!(file.load().unwrap().unwrap().text, "fresh");
+}
+
+#[test]
+fn profile_reset_rejects_invalid_paths_and_reports_storage_errors() {
+    let dir = tempdir().unwrap();
+    let traversal = dir.path().join("child/../other");
+    assert_eq!(
+        InspectorProfile::reset_profile(traversal)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidInput
+    );
+    let blocked = dir.path().join("FileDrafts");
+    fs::write(&blocked, "occupied").unwrap();
+    let file = InspectorProfile::new(dir.path(), "work")
+        .unwrap()
+        .draft("/repo/file");
+    file.stage(Some(edit("failed")));
+    assert!(file.flush().is_err());
+    assert!(InspectorProfile::reset_profile(dir.path()).is_err());
+    assert_eq!(fs::read_to_string(&blocked).unwrap(), "occupied");
+    fs::remove_file(blocked).unwrap();
+    file.flush().unwrap();
+    assert!(!file.file.try_exists().unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn profile_reset_never_traverses_links_to_another_profile() {
+    use std::os::unix::fs::symlink;
+    let dir = tempdir().unwrap();
+    let external = tempdir().unwrap();
+    let keep = external.path().join("FileDrafts");
+    fs::create_dir(&keep).unwrap();
+    fs::write(keep.join("edit"), "keep").unwrap();
+    let link = dir.path().join("linked-profile");
+    symlink(external.path(), &link).unwrap();
+    assert!(InspectorProfile::reset_profile(&link).is_err());
+    assert!(InspectorProfile::reset_profile(link.join(".")).is_err());
+
+    let drafts = dir.path().join("FileDrafts");
+    fs::create_dir(&drafts).unwrap();
+    symlink(&keep, drafts.join("machine")).unwrap();
+    InspectorProfile::reset_profile(dir.path()).unwrap();
+    assert!(!drafts.try_exists().unwrap());
+    assert_eq!(fs::read_to_string(keep.join("edit")).unwrap(), "keep");
 }
