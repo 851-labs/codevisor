@@ -281,7 +281,7 @@ impl AccountPane {
 
     fn signed_in(&mut self, login: Validated, source: Source, cx: &mut Context<Self>) {
         #[cfg(feature = "relay")]
-        self.close_remotes(cx);
+        self.close_remotes(false, cx);
         let Validated {
             cloud,
             token,

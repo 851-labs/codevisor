@@ -270,9 +270,14 @@ impl AccountPane {
         }
     }
 
-    pub(super) fn close_remotes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_remotes(&mut self, interrupted: bool, cx: &mut Context<Self>) {
         if let Some(session) = &mut self.session {
-            for event in session.remotes.close() {
+            let events = if interrupted {
+                session.remotes.interrupt(&session.roster)
+            } else {
+                session.remotes.close()
+            };
+            for event in events {
                 cx.emit(event);
             }
         }

@@ -1,3 +1,6 @@
+mod recovery;
+pub use recovery::{RunnerLocation, RunnerRecovery, RunnerTarget};
+
 use crate::{
     CloudSession,
     api::{Api, Data, optional, path_id},

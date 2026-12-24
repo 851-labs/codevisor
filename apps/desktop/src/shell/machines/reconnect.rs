@@ -96,7 +96,7 @@ impl Shell {
             })
     }
 
-    pub(in crate::shell) fn connect_bot_guest(
+    pub(in crate::shell) fn connect_sandbox_guest(
         &mut self,
         device: &str,
         sandbox: &str,

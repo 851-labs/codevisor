@@ -12,6 +12,7 @@ use tokio::sync::{
     watch,
 };
 
+mod interruption;
 #[path = "ownership_tests.rs"]
 mod ownership;
 mod reconnect;

@@ -8,6 +8,7 @@ use desktop_transcript::AppAttribution;
 pub(crate) use echoes::Echoes;
 pub(crate) use reads::{RunnerRead, SessionReads};
 pub(crate) use runner::Runner;
+pub use runner::reopen_runner_chat;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 

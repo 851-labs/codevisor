@@ -1,5 +1,6 @@
 mod approval;
 mod endpoint;
+mod link;
 #[cfg(test)]
 mod tests;
 
@@ -419,10 +420,10 @@ impl Remotes {
                 .get(id)
                 .is_some_and(|machine| approval.matches(machine, self.pins.as_deref().ok()))
         });
-        self.reconcile_links(roster)
+        self.reconcile_links(Some(roster))
     }
 
-    fn reconcile_links(&mut self, roster: &Roster) -> Vec<AccountEvent> {
+    fn reconcile_links(&mut self, roster: Option<&Roster>) -> Vec<AccountEvent> {
         let mut events = vec![];
         self.links.retain(|id, link| {
             let valid = link.valid();
@@ -435,19 +436,28 @@ impl Remotes {
                     .as_ref()
                     .is_some_and(|e| Arc::ptr_eq(e, &link.attempt.endpoint))
                 && roster
-                    .registration(id)
+                    .and_then(|roster| roster.registration(id))
                     .is_some_and(|m| link.attempt.matches(m, &self.pins));
             if !keep && !matches!(link.state, State::Failed) {
-                events.push(AccountEvent::DisconnectRemote(id.clone()));
+                events.push(
+                    roster
+                        .and_then(|roster| link.interruption(roster))
+                        .unwrap_or_else(|| AccountEvent::DisconnectRemote(id.clone())),
+                );
             }
             keep
         });
         events
     }
 
+    pub fn interrupt(&mut self, roster: &Roster) -> Vec<AccountEvent> {
+        self.endpoint = None;
+        self.reconcile_links(Some(roster))
+    }
+
     pub fn close(&mut self) -> Vec<AccountEvent> {
         self.endpoint = None;
-        self.reconcile_links(&Roster::default())
+        self.reconcile_links(None)
     }
 }
 
@@ -478,31 +488,5 @@ impl Attempt {
             && pins.as_ref().is_ok_and(
                 |pins| matches!(pins.trust(machine),Trust::Verified(pin) if pin == self.pin),
             )
-    }
-}
-
-impl Link {
-    fn valid(&self) -> bool {
-        match &self.state {
-            State::Ready(ready) => ready.proof.valid(),
-            State::Connecting | State::Failed => true,
-        }
-    }
-
-    fn has_connection(&self, connection: desktop_core::ConnectionId) -> bool {
-        matches!(&self.state, State::Ready(ready) if ready.client.connection_id() == connection)
-    }
-
-    fn event(&self) -> Option<AccountEvent> {
-        let State::Ready(connection) = &self.state else {
-            return None;
-        };
-        if !connection.proof.valid() {
-            return None;
-        }
-        Some(AccountEvent::ConnectRemote {
-            machine_id: self.attempt.target.device_id.clone(),
-            client: connection.client.clone(),
-        })
     }
 }

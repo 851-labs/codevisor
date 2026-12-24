@@ -28,6 +28,7 @@ pub use groups::{BotGuest, BotResume, BotSandbox, BotSandboxPower, SandboxGroup,
 pub use hosts::SandboxHost;
 pub use remote::{MachineRequest, RemoteAccess, RemoteDestination};
 pub use reservation::{ReadySandbox, SandboxRequest, SandboxReservation};
+pub use runner::{RunnerLocation, RunnerRecovery, RunnerTarget};
 
 use api::{Api, Data, LocalDetail};
 use controller::{Confirmation, Write};
