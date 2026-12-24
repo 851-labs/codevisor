@@ -71,7 +71,8 @@ pub(super) struct Plan {
     pub url: String,
     pub worktree_base: Option<Base>,
     pub default_run_location: Option<Location>,
-    source_id: String,
+    pub(super) source_id: String,
+    pub(super) folder: String,
     repository: String,
 }
 
@@ -103,6 +104,7 @@ impl Checkout {
         let plan = Plan {
             source: source.clone(),
             source_id: project.id.clone(),
+            folder: project.path().to_owned(),
             repository: missing.repo_key.clone(),
             name,
             url: url.to_owned(),
@@ -120,6 +122,7 @@ impl Plan {
     fn matches_source(&self, project: &Project) -> bool {
         project.id.eq_ignore_ascii_case(&self.source_id)
             && project.machine() == self.source.id.as_deref()
+            && project.path() == self.folder
             && project.is_git()
             && project.repository() == Some(&self.repository)
             && project.remote() == Some(&self.url)

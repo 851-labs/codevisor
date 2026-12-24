@@ -33,24 +33,45 @@ struct Member {
 impl Routes {
     pub fn projects(&self) -> ProjectRoutes {
         let current = self.current.clone();
-        let sharing = current.name.is_some()
-            && !current.client.is_runner()
-            && (!current.client.is_remote() || current.client.is_relayed());
         let peers = self
             .peers()
             .into_iter()
-            .filter(|peer| {
-                sharing
-                    && !peer.client.is_runner()
-                    && (peer.client.is_relayed()
-                        || current.client.is_relayed() && !peer.client.is_remote())
-            })
+            .filter(|peer| current.shares_projects_with(peer))
             .collect();
         ProjectRoutes { current, peers }
     }
 }
 
 impl Route {
+    fn shares_projects_with(&self, peer: &Route) -> bool {
+        self.name.is_some()
+            && !self.client.is_runner()
+            && (!self.client.is_remote() || self.client.is_relayed())
+            && !peer.client.is_runner()
+            && (peer.client.is_relayed() || self.client.is_relayed() && !peer.client.is_remote())
+    }
+
+    pub(crate) async fn verify_transfer_to(&self, destination: &Route) -> Result<()> {
+        let target = destination.server_id().context(CHANGED)?;
+        ensure!(
+            self.shares_projects_with(destination)
+                && destination.name.is_some()
+                && self
+                    .server_id()
+                    .is_some_and(|id| !id.eq_ignore_ascii_case(target))
+                && self.checked()?.connection_id() != destination.checked()?.connection_id()
+                && self.client.verified_server_id() == self.server_id()
+                && destination.client.verified_server_id() == Some(target),
+            "{CHANGED}"
+        );
+        let pair = ProjectRoutes {
+            current: self.clone(),
+            peers: vec![destination.clone()],
+        };
+        pair.for_write(target).await?;
+        Ok(())
+    }
+
     async fn verify_project_machine(&self) -> Result<()> {
         let client = self.checked()?;
         ensure!(

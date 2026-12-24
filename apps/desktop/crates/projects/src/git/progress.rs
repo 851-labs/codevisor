@@ -46,7 +46,7 @@ impl Progress {
     }
 }
 
-fn byte_count(mut size: f64) -> String {
+pub(super) fn byte_count(mut size: f64) -> String {
     for unit in ["B", "KB", "MB", "GB", "TB"] {
         if size < 1000. || unit == "TB" {
             return if size.fract() == 0. {

@@ -15,11 +15,12 @@ use super::{
     api::{CloneRequest, CloneResponse, Flow, Login, clone_response, verification_link},
     checkout::Destination,
     progress::Progress,
+    source::{self, Review},
 };
 use crate::catalog::Project;
 
 pub(super) enum Job {
-    Clone(CloneRequest),
+    Clone(CloneRequest, Option<Box<Review>>),
     SignIn(String),
 }
 
@@ -66,7 +67,14 @@ impl Job {
             return Ok(Outcome::Cancelled);
         }
         match self {
-            Self::Clone(request) => clone(target, &request, updates, cancel).await,
+            Self::Clone(request, review) => {
+                let post = tokio::select! {
+                    biased;
+                    _ = &mut cancel => return Ok(Outcome::Cancelled),
+                    post = source::post(target, &request, review.as_deref()) => post?,
+                };
+                clone(target, &request.id, post, updates, cancel).await
+            }
             Self::SignIn(host) => sign_in(target, &host, updates, &mut cancel).await,
         }
     }
@@ -163,30 +171,32 @@ async fn cancel_job(
 
 async fn clone(
     target: &Destination,
-    request: &CloneRequest,
+    id: &str,
+    post: reqwest::RequestBuilder,
     updates: &Updates,
     cancel: Cancel,
 ) -> Result<Outcome> {
-    let progress = clone_to_completion(target, request, updates, cancel);
+    let progress = clone_to_completion(target, id, post, updates, cancel);
     let client = target.checked()?;
     tokio::pin!(progress);
     tokio::select! {
         result = &mut progress => result,
-        _ = logs(client, &request.id, updates) => progress.await,
+        _ = logs(client, id, updates) => progress.await,
     }
 }
 
 async fn clone_to_completion(
     target: &Destination,
-    request: &CloneRequest,
+    expected: &str,
+    post: reqwest::RequestBuilder,
     updates: &Updates,
     mut cancel: Cancel,
 ) -> Result<Outcome> {
-    let post = target
-        .checked()?
-        .request(Method::POST, "/v1/projects/from-git?background=1")?
-        .json(request);
-    let path = format!("/v1/projects/from-git/{}", segment(&request.id));
+    if !matches!(cancel.try_recv(), Err(oneshot::error::TryRecvError::Empty)) {
+        return Ok(Outcome::Cancelled);
+    }
+    target.checked()?;
+    let path = format!("/v1/projects/from-git/{}", segment(expected));
     let mut response = clone_response(post).await?;
 
     loop {
@@ -195,7 +205,7 @@ async fn clone_to_completion(
                 return Ok(Outcome::Cloned(Box::new(target.accept(project)?)));
             }
             CloneResponse::Pending { id, progress } => {
-                ensure!(id.eq_ignore_ascii_case(&request.id), "Unexpected clone ID.");
+                ensure!(id.eq_ignore_ascii_case(expected), "Unexpected clone ID.");
                 if let Some(value) = progress {
                     let _ = updates.send(Update::Progress(value)).await;
                 }
@@ -274,11 +284,10 @@ mod tests {
             if cancelled {
                 stop.send(()).unwrap();
             }
-            let job = Job::Clone(CloneRequest::new(
-                "job".into(),
-                "git@git.example:team/site",
-                "Site",
-            ));
+            let job = Job::Clone(
+                CloneRequest::new("job".into(), "git@git.example:team/site", "Site"),
+                None,
+            );
             let result = job
                 .run(&destination, &updates, cancel)
                 .now_or_never()

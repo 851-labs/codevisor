@@ -1,3 +1,5 @@
+mod setup;
+
 use desktop_ui::{column, icon, row};
 use gpui::{Context, Div, Entity, FontWeight, Render, Window, div, prelude::*, px};
 use gpui_component::{
@@ -74,8 +76,7 @@ impl CloneSheet {
                     .child(self.input("Repository URL", &self.url))
                     .child(self.input("Project Name", &self.name)),
             })
-            .when_some(self.base_folder.as_ref(), |view, path| {
-                let path = path.clone();
+            .when_some(self.destination_hint(), |view, path| {
                 view.child(
                     row()
                         .gap_2()
@@ -99,18 +100,27 @@ impl CloneSheet {
         let retry = self.error.is_some()
             || matches!(&self.phase, Phase::Checked(check) if !check.access.ok);
         let setup = self.target.plan.is_some();
-        sheet()
-            .child(self.title(if setup { "Set Up Project" } else { "Clone Repository" }, cx))
+        let copy = self.copy_approved();
+        let options = column()
+            .w_full()
+            .gap(px(12.))
             .when_some(self.target.plan.as_ref(), |view, plan| {
                 let source = plan.source.name.as_deref().unwrap_or("the source machine");
-                view.child(caption(format!(
-                    "Clone {} on {} from its Git remote? Local changes and environment files stay on {source}.",
-                    plan.name, self.machine
-                ), cx))
+                view.child(caption(
+                    format!(
+                        "Clone {} on {} from its Git remote? Local changes stay on {source}.",
+                        plan.name, self.machine
+                    ),
+                    cx,
+                ))
             })
             .child(self.fields(cx))
             .map(|view| match &self.phase {
-                Phase::Checked(check) => view.child(self.access(check, cx)),
+                Phase::Checked(check) => view
+                    .child(self.access(check, cx))
+                    .when(setup && check.access.ok, |view| {
+                        view.child(self.setup_files(check, cx))
+                    }),
                 Phase::SignedIn(account) => {
                     let label = account
                         .as_ref()
@@ -126,7 +136,28 @@ impl CloneSheet {
             })
             .when_some(self.error.as_ref(), |view, text| {
                 view.child(error(text, cx))
-            })
+            });
+        sheet()
+            .child(
+                self.title(
+                    if setup {
+                        "Set Up Project"
+                    } else {
+                        "Clone Repository"
+                    },
+                    cx,
+                )
+                .flex_none(),
+            )
+            .child(
+                div()
+                    .id("clone-options")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_y_scroll()
+                    .child(options),
+            )
             .child(
                 row()
                     .mt(gpui::auto())
@@ -136,13 +167,20 @@ impl CloneSheet {
                     .child(self.cancel_button(cx))
                     .child(div().flex_1())
                     .child(
-                        button("check-access", if setup && retry { "Try Again" } else { "Check Git Access" })
-                            .disabled(!self.can_check(cx))
-                            .loading(checking)
-                            .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
+                        button(
+                            "check-access",
+                            if setup && retry {
+                                "Try Again"
+                            } else {
+                                "Check Git Access"
+                            },
+                        )
+                        .disabled(!self.can_check(cx))
+                        .loading(checking)
+                        .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
                     )
                     .child(
-                        button("clone", "Clone")
+                        button("clone", if copy { "Clone and Copy" } else { "Clone" })
                             .primary()
                             .disabled(!self.can_start(cx))
                             .on_click(
