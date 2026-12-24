@@ -68,7 +68,6 @@ impl ChatPane {
             );
         }
         if let Some(model) = &self.configuration.unavailable
-            && !runner
             && self.dismissed_model.as_ref() != Some(model)
         {
             panels.push(

@@ -51,15 +51,22 @@ impl ChatPane {
 
     fn picker_contents(&self, kind: PickerKind, cx: &App) -> PickerMenu {
         match kind {
-            PickerKind::Models => self.catalog.chat_menu(ActiveHarness {
-                id: self.harness(),
-                account: self
-                    .detail
-                    .as_ref()
-                    .and_then(|d| d.session.harness_account_id.as_deref()),
-                config: &self.configuration,
-                can_switch: self.can_switch_harness(cx),
-            }),
+            PickerKind::Models => {
+                let menu = self.catalog.chat_menu(ActiveHarness {
+                    id: self.harness(),
+                    account: self
+                        .detail
+                        .as_ref()
+                        .and_then(|d| d.session.harness_account_id.as_deref()),
+                    config: &self.configuration,
+                    can_switch: self.can_switch_harness(cx),
+                });
+                if self.api.client.is_runner() {
+                    menu.for_managed_harness("codex")
+                } else {
+                    menu
+                }
+            }
             PickerKind::Modes => self
                 .configuration
                 .modes
@@ -101,6 +108,9 @@ impl ChatPane {
             return;
         }
         self.close_menu(window, cx);
+        if self.api.client.is_runner() && !self.configuration.offers_runner_event(event) {
+            return;
+        }
         match event {
             PickerEvent::Manage(harness_id) => {
                 self.catalog.invalidate();

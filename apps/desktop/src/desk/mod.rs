@@ -27,6 +27,7 @@ mod preferences;
 mod reconcile;
 mod remote;
 mod rename;
+mod runner;
 pub(crate) mod settings;
 pub(crate) use commands::Command;
 #[cfg(feature = "screen")]
@@ -443,6 +444,7 @@ impl Desk {
                     &self.nav,
                     &nav.sessions,
                 );
+                self.sync_runner_settings(&nav.sessions, window, cx);
                 self.nav = *nav;
                 self.publish_attention(changes, cx);
                 self.publish_bot_navigation(cx);
@@ -490,6 +492,7 @@ impl Desk {
                         &delta,
                     )
                 });
+                self.sync_runner_settings(delta.sessions(), window, cx);
                 self.nav.apply(*delta);
                 self.publish_attention(changes, cx);
                 if unchanged {

@@ -97,6 +97,12 @@ impl Desk {
     }
 
     fn rename_target(&self, host: &Desk, pane: &Pane, cx: &gpui::App) -> Option<(Client, Session)> {
+        if host.client.is_runner() {
+            host.runner_project()?;
+            let session =
+                super::runner::chat(&host.nav, &host.machine.id, &pane.workspace_id, &pane.id)?;
+            return Some((host.client.clone(), session.clone()));
+        }
         let ws = host.nav.workspace(&pane.workspace_id)?;
         if host.offline.is_some()
             || ws.server_id != host.machine.id
@@ -135,6 +141,9 @@ impl Desk {
             return;
         };
         let connection = client.connection_id();
+        let runner = client
+            .is_runner()
+            .then(|| (host.machine.clone(), session.clone()));
         let title = session.title;
         self.name_dialog(
             "Rename chat",
@@ -162,12 +171,20 @@ impl Desk {
                     cx.notify();
                     return;
                 };
-                let path = format!("/v1/sessions/{}", segment(&session.id));
-                let body = json!({"title":name,"titleIntent":"rename"});
+                let name = name.to_owned();
+                let runner = runner.clone();
                 run_in(
                     window,
                     cx,
-                    async move { client.patch::<Value>(&path, &body).await },
+                    async move {
+                        if let Some((machine, expected)) = runner {
+                            return super::runner::rename(&client, &machine, &expected, &name)
+                                .await;
+                        }
+                        let path = format!("/v1/sessions/{}", segment(&session.id));
+                        let body = json!({"title":name,"titleIntent":"rename"});
+                        client.patch::<Value>(&path, &body).await.map(|_| ())
+                    },
                     move |desk, result, _, cx| match result {
                         Ok(_) if connection == desk.client.connection_id() => desk.refresh(),
                         Ok(_) => {

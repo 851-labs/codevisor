@@ -196,7 +196,9 @@ impl SessionApi {
             if let Action::SendNow(id) = &action {
                 Queued::runner_priority(&self.visible_queue().await?, id)?;
             }
-            client.verify_runner().await?;
+            if !matches!(action, Action::Pick(_) | Action::ChooseModel(_)) {
+                client.verify_runner().await?;
+            }
             action
         } else {
             action
@@ -358,6 +360,10 @@ impl SessionApi {
         struct Reply {
             #[serde(default)]
             config_options: Vec<Setting>,
+        }
+        if self.runner.is_some() {
+            return Runner::configure(&self.client, &self.route("config"), id, value, action_id)
+                .await;
         }
         let body = json!({"configId":id,"value":value,"clientActionId":action_id});
         let reply: Reply = self.client.post(&self.route("config"), &body).await?;

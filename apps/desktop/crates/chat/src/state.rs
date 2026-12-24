@@ -15,6 +15,27 @@ use crate::{
 };
 
 impl ChatPane {
+    pub fn sync_runner_settings(
+        &mut self,
+        session: &desktop_core::navigation::Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(device) = self.api.client.runner_device()
+            && session.server_id.as_deref() == Some(device)
+            && session.id == self.session_id
+            && self.busy != Some(crate::submission::Busy::Configure)
+            && self.detail.as_ref().is_none_or(|current| {
+                session.config_selections.as_deref().map_or_else(
+                    || !current.session.config_selections.is_empty(),
+                    |saved| saved != &current.session.config_selections,
+                )
+            })
+        {
+            self.refresh(window, cx);
+        }
+    }
+
     pub(super) fn session_summary(
         &mut self,
         source: &Entity<TranscriptPane>,
@@ -96,9 +117,6 @@ impl ChatPane {
     }
 
     pub(crate) fn inspect(&mut self, cx: &mut Context<Self>) {
-        if self.api.client.is_runner() {
-            return;
-        }
         let Some(scope) = self.scope.clone() else {
             return;
         };
@@ -108,6 +126,14 @@ impl ChatPane {
             cx,
             async move {
                 let mut catalog: Catalog = client.get(&scope.path()).await?;
+                if client.is_runner() {
+                    anyhow::ensure!(
+                        catalog
+                            .capability("codex")
+                            .is_some_and(|cap| cap.harness.available()),
+                        "Couldn’t load Codex settings from this sandbox."
+                    );
+                }
                 if scope.fresh && !scope.selections.is_empty() {
                     let mut query = scope.clone();
                     query.selections.clear();
@@ -152,11 +178,7 @@ impl ChatPane {
         let Some(detail) = &self.detail else {
             return;
         };
-        let config = if detail.runner {
-            Configuration::default()
-        } else {
-            Configuration::resolve(detail, self.catalog.capability(self.harness()))
-        };
+        let config = Configuration::resolve(detail, self.catalog.capability(self.harness()));
         let refresh_picker = self.menu.picker.is_some()
             && (catalog_changed
                 || config.options != self.configuration.options

@@ -204,6 +204,15 @@ impl Menu {
                 .icon(IconName::Pin)
                 .disabled(!source.listing(cx).tree.can_pin(&desk.machine.id, id)),
             );
+            if runner
+                && let Some(main) = ws.main_session_id.as_deref()
+                && let Some(pane) = desk.nav.pane(main)
+                && pane.workspace_id == ws.id
+                && desk.can_rename_chat(pane, cx)
+            {
+                let primary = Row::new(row.at.connection, ws, Some(pane));
+                menu = menu.item(self.rename_item(&primary));
+            }
             if desk.editable() && desk.unambiguous_member(id, cx) {
                 let data = source.sidebar_sections(cx);
                 let current = data.membership(id);

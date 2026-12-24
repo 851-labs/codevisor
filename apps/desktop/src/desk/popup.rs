@@ -82,7 +82,7 @@ impl Menu {
         pane: &Pane,
         cx: &gpui::App,
     ) -> Option<PopupMenuItem> {
-        if desk.client.is_runner() || !desk.can_rename_chat(pane, cx) {
+        if !desk.can_rename_chat(pane, cx) {
             return None;
         }
         let id = pane.id.clone();
