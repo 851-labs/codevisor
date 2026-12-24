@@ -216,6 +216,8 @@ impl ChatPane {
                 })
         });
         Self::wire_retry(&transcript, window, cx);
+        cx.subscribe_in(&transcript, window, Self::session_summary)
+            .detach();
         cx.subscribe(
             &transcript,
             |pane, _, action: &desktop_transcript::BotAction, cx| {

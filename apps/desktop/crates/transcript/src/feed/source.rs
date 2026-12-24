@@ -59,7 +59,12 @@ impl Source {
     ) -> Result<()> {
         let mut state = Session::default();
         match self {
-            Self::Chat { capture } => state.capture = capture && !client.is_runner(),
+            Self::Chat { capture } => {
+                if !client.is_runner() {
+                    state.chat_connection = Some(client.connection_id());
+                    state.capture = capture;
+                }
+            }
             Self::BotConversation => state.bot = Some(bot_history::Log::default()),
             Self::Subagent(agent) => state.mirror = Some(Mirror::new(agent)),
             Self::BotThread(id) => return bot_thread::run(client, session, id, rx, tx).await,

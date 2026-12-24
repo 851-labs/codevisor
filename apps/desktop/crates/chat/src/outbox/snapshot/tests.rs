@@ -1,3 +1,5 @@
+mod summary;
+
 use super::*;
 use crate::{
     BotState,

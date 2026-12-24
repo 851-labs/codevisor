@@ -57,6 +57,6 @@ pub use keyboard::Document;
 pub use recents::FileRecents;
 pub use routes::FileRoute;
 pub use sidebar::{
-    BotTranscriptEvent, ChildAgentEvent, ChildAgents, DesktopAction, DesktopEvent, Inspector,
-    InspectorClients, InspectorDisclosure, InspectorTab, InspectorTarget, LightboxOpen,
+    AgentFamilies, BotTranscriptEvent, ChildAgentEvent, ChildAgents, DesktopAction, DesktopEvent,
+    Inspector, InspectorClients, InspectorDisclosure, InspectorTab, InspectorTarget, LightboxOpen,
 };

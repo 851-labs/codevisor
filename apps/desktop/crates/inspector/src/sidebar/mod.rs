@@ -17,7 +17,7 @@ mod view;
 
 pub use crate::gallery::LightboxOpen;
 use crate::{FileRoute, InspectorEvent, gallery::Gallery, routes::Routes, tree::Tree};
-pub use agents::{ChildAgentEvent, ChildAgents};
+pub use agents::{AgentFamilies, ChildAgentEvent, ChildAgents};
 pub use clients::InspectorClients;
 use clients::{Scope, TreeKey};
 use data::WorkspaceData;

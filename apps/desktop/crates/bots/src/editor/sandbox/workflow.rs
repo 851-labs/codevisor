@@ -204,11 +204,11 @@ impl Editor {
                 );
                 return;
             }
-            cx.emit(BotEvent::Changed);
             let route = pending.guest.route;
             if route.check().is_ok()
                 && let Some(bot) = pending.bot
             {
+                cx.emit(BotEvent::Changed(route.client().connection_id()));
                 cx.emit(BotEvent::OpenMachineSession {
                     machine_id: route.id().to_owned(),
                     connection: route.client().connection_id(),

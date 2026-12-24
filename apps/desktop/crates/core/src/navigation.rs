@@ -1,11 +1,15 @@
 mod activity;
 mod agent_checkout;
+mod attention;
 mod bot_helper;
+mod bot_preview;
 mod git;
 mod runner;
 
 pub use activity::{AgentPaneStatus, TerminalActivity};
 pub use agent_checkout::AgentCheckout;
+pub use attention::{Attention, AttentionMark};
+pub use bot_preview::{BotMessagePreview, ConfigSelections};
 pub use git::{Git, PullRequest, PullRequestChecks, PullRequestState};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -80,6 +84,7 @@ pub struct Session {
     pub harness_id: String,
     pub harness_account_id: Option<String>,
     pub agent_session_id: Option<String>,
+    pub config_selections: Option<ConfigSelections>,
     #[serde(default)]
     pub sidebar_state: String,
     pub sidebar_state_changed_at: Option<String>,
@@ -95,6 +100,11 @@ pub struct Session {
     pub has_unread_error: bool,
     #[serde(default)]
     pub action_required: bool,
+    #[serde(default)]
+    pub pending_plan_approval: bool,
+    #[serde(default)]
+    pub talking_to_agent: bool,
+    pub latest_bot_message: Option<BotMessagePreview>,
     pub created_by_agent_id: Option<String>,
     pub created_by_agent_machine_id: Option<String>,
     pub forked_from_agent_id: Option<String>,
@@ -103,42 +113,6 @@ pub struct Session {
     pub is_detached: bool,
     pub created_at: String,
     pub updated_at: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Attention {
-    pub unread: bool,
-    pub sequence: u64,
-}
-
-impl Session {
-    pub fn attention(&self) -> Option<Attention> {
-        Some(Attention {
-            unread: self.unread_count > 0
-                || self.has_unread_error
-                || self.sidebar_state == "unread",
-            sequence: self.latest_attention_sequence?,
-        })
-    }
-}
-
-impl Attention {
-    pub async fn toggle(self, session_id: &str, client: &crate::Client) -> anyhow::Result<()> {
-        let path = format!("/v1/sessions/{}", crate::segment(session_id));
-        anyhow::ensure!(
-            self.unread || !client.is_runner(),
-            "This sandbox doesn’t support marking chats unread."
-        );
-        let (action, body) = if self.unread {
-            ("read", serde_json::json!({"throughSequence":self.sequence}))
-        } else {
-            ("unread", serde_json::json!({}))
-        };
-        client
-            .post::<serde_json::Value>(&format!("{path}/{action}"), &body)
-            .await?;
-        Ok(())
-    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

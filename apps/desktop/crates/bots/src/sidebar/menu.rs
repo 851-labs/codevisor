@@ -240,17 +240,25 @@ impl Menu {
         &self,
         label: &'static str,
         icon: IconName,
-        action: impl Fn(&mut BotSidebar, &mut Window, &mut Context<BotSidebar>) + 'static,
+        action: impl Fn(&mut BotSidebar, &mut Window, &mut Context<BotSidebar>) + Clone + 'static,
     ) -> PopupMenuItem {
-        let owner = self.owner.clone();
-        let generation = self.generation.clone();
+        let menu = self.clone();
         PopupMenuItem::new(label)
             .icon(icon)
             .on_click(move |_, window, cx| {
-                if generation.upgrade().is_none() {
-                    return;
-                }
-                let _ = owner.update(cx, |sidebar, cx| action(sidebar, window, cx));
+                let menu = menu.clone();
+                let action = action.clone();
+                window.defer(cx, move |window, cx| {
+                    if menu.generation.upgrade().is_none() {
+                        return;
+                    }
+                    let _ = menu.owner.update(cx, |sidebar, cx| {
+                        if window.focused(cx).is_none() && sidebar.focus.is_rendered(window) {
+                            sidebar.focus.focus(window, cx);
+                        }
+                        action(sidebar, window, cx);
+                    });
+                });
             })
     }
 }

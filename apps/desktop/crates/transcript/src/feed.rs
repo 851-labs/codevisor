@@ -7,6 +7,8 @@ mod source;
 pub(crate) use source::{Source, Subscription};
 #[cfg(test)]
 mod subagent_tests;
+mod summary;
+pub use summary::SessionSummaryUpdate;
 
 use crate::{
     api::{Api, Details, Page},
@@ -44,17 +46,20 @@ pub(crate) enum Update {
     Thread(Option<Arc<crate::bot_thread::Details>>),
     Subagent(subagent::Update),
     RefreshSession,
+    SessionSummary(Box<SessionSummaryUpdate>),
     Connection(Option<String>),
     Finished(Request, Option<String>),
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Event {
     id: u64,
     #[serde(default)]
     subject_id: String,
     previous_event_id: Option<u64>,
+    #[serde(flatten)]
+    envelope: serde_json::Map<String, Value>,
     kind: String,
     payload: Value,
 }
@@ -77,6 +82,8 @@ struct Session {
     cursor: u64,
     changed: bool,
     refresh: bool,
+    chat_connection: Option<desktop_core::ConnectionId>,
+    summary: Option<Box<SessionSummaryUpdate>>,
     snapshot: bool,
 }
 
@@ -100,6 +107,7 @@ impl Session {
             self.cursor = event.id;
             return Ok(());
         }
+        let id = event.id;
         let p = &event.payload;
         let kind = p["sessionUpdate"].as_str().unwrap_or_default();
         let streaming = matches!(
@@ -134,7 +142,6 @@ impl Session {
                 self.history.active_agents = active;
             }
             self.changed |= self.history.apply_interaction(event.id, p);
-            self.refresh = true;
             self.snapshot = matches!(
                 event.kind.as_str(),
                 "session.error" | "project.setup" | "worktree.setup" | "sandbox.setup"
@@ -151,27 +158,9 @@ impl Session {
                         | "assistant_text_rewritten"
                         | "agent_message_chunk"
                 );
+            self.request_refresh(event);
         }
-        self.cursor = event.id;
-        Ok(())
-    }
-
-    async fn publish(&mut self, tx: &Sender<Update>) -> Result<()> {
-        if let Some(mirror) = &mut self.mirror {
-            self.refresh = false;
-            if std::mem::take(&mut self.changed)
-                && let Some(update) = mirror.update(&self.history)
-            {
-                tx.send(Update::Subagent(update)).await?;
-            }
-            return Ok(());
-        }
-        if std::mem::take(&mut self.changed) {
-            tx.send(self.history_update()).await?;
-        }
-        if std::mem::take(&mut self.refresh) {
-            tx.send(Update::RefreshSession).await?;
-        }
+        self.cursor = id;
         Ok(())
     }
 }
@@ -247,6 +236,7 @@ async fn run(
             }
             let pending = session.changed
                 || session.refresh
+                || session.summary.is_some()
                 || replay.as_ref().is_some_and(runner::Replay::pending);
             tokio::select! {
                 command=rx.recv()=>{
@@ -268,7 +258,7 @@ async fn run(
                             if !offline {
                                 tx.send(Update::Connection(Some("Reconnecting…".into()))).await?;
                                 offline=true;
-                                session.refresh |= is_runner;
+                                session.refresh |= is_runner || session.summary.is_some();
                             }
                             if session.bot.is_some() || is_runner {
                                 session.refresh |= session.bot.is_some();
@@ -473,6 +463,7 @@ mod question_events {
             previous_event_id: None,
             kind: "session.output".into(),
             payload,
+            ..Event::default()
         };
         s.apply(event(9, question.clone())).unwrap();
         let rows = timeline(&s.history, &Disclosure::default());

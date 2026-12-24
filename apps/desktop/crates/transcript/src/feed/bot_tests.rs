@@ -23,6 +23,7 @@ fn posted(id: u64, message: Value) -> Event {
         subject_id: "CHAT".into(),
         kind: "bot.message".into(),
         payload: json!({"message":message}),
+        ..Event::default()
     }
 }
 
@@ -150,6 +151,7 @@ fn private_streaming_text_only_changes_bot_activity_and_stays_visible_in_full_tr
                 subject_id: "chat".into(),
                 kind: "session.output".into(),
                 payload: patch("private", 81, "draft", 0, 5),
+                ..Event::default()
             })
             .unwrap();
     }

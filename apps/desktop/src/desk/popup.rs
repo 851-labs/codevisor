@@ -209,26 +209,27 @@ impl Desk {
             return;
         }
         let id = id.to_owned();
-        self.manual_unread = (!attention.unread
-            && self.current().is_some_and(|pane| {
-                pane.session_id() == Some(id.as_str())
-                    && self
-                        .session_client(pane.resource_server_id.as_deref())
-                        .is_some_and(|c| c.connection_id() == connection)
-            }))
-        .then(|| (connection, id.clone(), attention.sequence));
+        if let Some(mark) = attention.begin_mark() {
+            self.update_manual_unread(connection, &id, mark);
+        }
+        let saved = id.clone();
+        let runner = client.is_runner();
         desktop_ui::run(
             cx,
             async move { attention.toggle(&id, &client).await },
             move |desk, result, cx| {
-                if let Err(e) = result {
-                    desk.manual_unread = None;
+                if let Some(mark) = attention.finish_mark(result.is_ok()) {
+                    desk.update_manual_unread(connection, &saved, mark);
+                }
+                if let Err(e) = &result {
                     desk.notice = Some(e.to_string());
+                    cx.notify();
                 }
-                if let Some(peer) = desk.peer(connection) {
-                    peer.read(cx).refresh();
+                if (runner || result.is_err())
+                    && let Some(owner) = desk.sidebar_desk(connection, cx)
+                {
+                    owner.refresh();
                 }
-                desk.refresh();
             },
         )
         .detach();

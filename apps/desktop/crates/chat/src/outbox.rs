@@ -16,6 +16,7 @@ use crate::{
 use delivery::{Attempt, Deliveries, QueueSnapshot};
 pub(crate) use delivery::{Message, Notice};
 use desktop_core::ConnectionId;
+use desktop_transcript::SessionSummaryUpdate;
 use desktop_ui::run;
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, Global, ScrollHandle, Task, WeakEntity, Window,
@@ -68,6 +69,7 @@ pub(crate) struct Outbox {
     pub(super) reads: SessionReads,
     next_sequence: u64,
     queue_task: Option<Task<()>>,
+    empty_queue_at: Option<u64>,
     requests: HashMap<String, Task<()>>,
     progress: Vec<Task<()>>,
     persistence: Persistence,
@@ -99,6 +101,7 @@ impl Outbox {
             paused: false,
             next_sequence: 0,
             queue_task: None,
+            empty_queue_at: None,
             requests: HashMap::new(),
             progress: Vec::new(),
             persistence: Persistence::default(),
@@ -193,6 +196,7 @@ impl Outbox {
         self.bot = state;
         if state != BotState::Ordinary {
             self.queue_task = None;
+            self.empty_queue_at = None;
         }
         self.drain(cx);
     }
@@ -213,6 +217,7 @@ impl Outbox {
             Chip::resume_staged(chip, &self.api.client, cx);
             Self::observe_upload(chip, cx);
         }
+        self.empty_queue_at = None;
         self.entries.push(prompt, files);
         if bot {
             self.schedule_progress(cx);
@@ -265,7 +270,42 @@ impl Outbox {
         }
     }
 
+    fn delivery_idle(&self) -> bool {
+        self.steer_task.is_none() && self.requests.is_empty() && self.entries.is_empty()
+    }
+
+    pub(crate) fn accept_rename(
+        &self,
+        api: &SessionApi,
+        detail: &mut Detail,
+        update: &SessionSummaryUpdate,
+    ) -> bool {
+        self.bot == BotState::Ordinary
+            && !api.client.is_runner()
+            && api.client.connection_id() == update.connection_id
+            && self.api.client.connection_id() == update.connection_id
+            && self.api.session == api.session
+            && detail.session.id == api.session
+            && self.bound_to(&detail.session.server_id, &api.session)
+            && !self.paused
+            && self.queue_task.is_none()
+            && self.delivery_idle()
+            && self.empty_queue_at == Some(detail.event_cursor)
+            && self.reads.current(detail.read, detail.event_cursor)
+            && detail.accept_rename(update)
+    }
+
+    fn record_queue(&mut self, queue: &VisibleQueue, was_empty: bool) {
+        self.empty_queue_at = (was_empty
+            && self.delivery_idle()
+            && self.reads.current(queue.read, queue.cursor)
+            && queue.items.as_ref().is_some_and(Vec::is_empty))
+        .then_some(queue.cursor);
+    }
+
     fn load_queue(&mut self, detail: &Detail, cx: &mut Context<Self>) {
+        self.empty_queue_at = None;
+        let was_empty = detail.prompt_queue.is_empty() && self.delivery_idle();
         let api = self.api.clone();
         let cursor = detail.event_cursor;
         let read = detail.read;
@@ -308,9 +348,11 @@ impl Outbox {
                 this.queue_task = None;
                 if this.active()
                     && let Ok(queue) = result
-                    && (queue.items.is_some() || queue.earlier.is_some())
                 {
-                    cx.emit(queue);
+                    this.record_queue(&queue, was_empty);
+                    if queue.items.is_some() || queue.earlier.is_some() {
+                        cx.emit(queue);
+                    }
                 }
             },
         ));

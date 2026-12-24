@@ -78,6 +78,7 @@ pub(super) enum PeerUpdate {
     Navigation,
     Sidebar,
     Bots,
+    BotSections,
     LocalSettings,
     Subscriptions(Option<String>),
 }
@@ -129,8 +130,10 @@ impl Peer {
                         if !this.visible {
                             return;
                         }
-                        this.bot_sidebar
-                            .update(cx, |sidebar, cx| sidebar.refresh_navigation(connection, cx));
+                        if let Some(update) = origin.read(cx).bot_navigation.clone() {
+                            this.bot_sidebar
+                                .update(cx, |sidebar, cx| sidebar.apply_navigation(&update, cx));
+                        }
                         if w.is_window_active()
                             && !this.modal_open()
                             && this.current().is_some_and(|pane| {
@@ -148,6 +151,12 @@ impl Peer {
                             this.configure_bots(cx);
                             this.bot_sidebar
                                 .update(cx, |sidebar, cx| sidebar.refresh_machine(connection, cx));
+                        }
+                    }
+                    PeerUpdate::BotSections => {
+                        if this.visible {
+                            this.bot_sidebar
+                                .update(cx, |sidebar, cx| sidebar.refresh_sections(connection, cx));
                         }
                     }
                     PeerUpdate::LocalSettings => {

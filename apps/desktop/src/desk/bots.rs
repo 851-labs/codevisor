@@ -35,10 +35,8 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> Entity<BotSidebar> {
         let dir = profile.read(cx).dir.clone();
-        let sidebar =
-            cx.new(|cx| BotSidebar::new_with_profile(client.clone(), &dir, &machine.id, w, cx));
+        let sidebar = cx.new(|cx| BotSidebar::new_in_desk(client.clone(), &dir, &machine.id, cx));
         sidebar.update(cx, |sidebar, cx| {
-            sidebar.use_window_selection(cx);
             let routes = (!client.is_runner())
                 .then(|| (machine.clone(), client.clone()))
                 .into_iter()
@@ -48,6 +46,13 @@ impl Desk {
         cx.subscribe_in(&sidebar, w, |this, _, event, w, cx| {
             this.bot_event(event, w, cx)
         })
+        .detach();
+        cx.subscribe(
+            &sidebar,
+            |this, _, mark: &desktop_bots::BotAttentionChange, _| {
+                this.update_manual_unread(mark.connection, &mark.session_id, mark.mark);
+            },
+        )
         .detach();
         cx.observe_in(&sidebar, w, |this, _, w, cx| {
             this.sync_bot_outboxes(cx);
@@ -61,6 +66,21 @@ impl Desk {
         })
         .detach();
         sidebar
+    }
+
+    pub(super) fn publish_bot_navigation(&mut self, cx: &mut Context<Self>) {
+        if self.client.is_runner() {
+            return;
+        }
+        self.bot_navigation = desktop_bots::BotNavigation::from_verified(
+            self.client.connection_id(),
+            &self.machine,
+            &self.nav,
+        );
+        if let Some(update) = &self.bot_navigation {
+            self.bot_sidebar
+                .update(cx, |sidebar, cx| sidebar.apply_navigation(update, cx));
+        }
     }
 
     pub(super) fn configure_bots(&self, cx: &mut Context<Self>) {
@@ -82,8 +102,21 @@ impl Desk {
                 }
             }
         }
-        self.bot_sidebar
-            .update(cx, |sidebar, cx| sidebar.set_routes(routes, cx));
+        self.bot_sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_routes(routes, cx);
+            if let Some(update) = &self.bot_navigation {
+                sidebar.apply_navigation(update, cx);
+            }
+            if self.visible {
+                for peer in &self.peers {
+                    if let Some(desk) = peer.desk.upgrade()
+                        && let Some(update) = desk.read(cx).bot_navigation.clone()
+                    {
+                        sidebar.apply_navigation(&update, cx);
+                    }
+                }
+            }
+        });
         self.apply_bot_options(cx);
     }
 
@@ -190,12 +223,9 @@ impl Desk {
 
     fn bot_event(&mut self, event: &BotEvent, w: &mut Window, cx: &mut Context<Self>) {
         match event {
-            BotEvent::Changed => {
-                self.refresh();
-                for peer in &self.peers {
-                    if let Some(other) = peer.desk.upgrade() {
-                        other.read(cx).refresh();
-                    }
+            BotEvent::Changed(connection) => {
+                if let Some(owner) = self.sidebar_desk(*connection, cx) {
+                    owner.refresh();
                 }
             }
             _ if !self.visible => (),

@@ -1,6 +1,7 @@
 mod echoes;
 mod reads;
 mod runner;
+mod summary;
 
 use crate::{config::Setting, question::Request, slash::NativeSkills};
 use desktop_transcript::AppAttribution;
@@ -173,6 +174,8 @@ impl Message {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Summary {
+    #[serde(skip)]
+    title_baseline: Option<Box<summary::TitleBaseline>>,
     pub id: String,
     pub server_id: String,
     pub harness_id: String,
@@ -208,6 +211,7 @@ enum StateUpdate {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Detail {
+    #[serde(deserialize_with = "summary::hydrate")]
     pub session: Summary,
     #[serde(skip)]
     pub runner: bool,

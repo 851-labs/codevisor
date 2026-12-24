@@ -1,6 +1,6 @@
 use super::{Content, Desk};
 use desktop_core::{Client, ConnectionId, navigation::Navigation};
-use desktop_inspector::{ChildAgentEvent, ChildAgents};
+use desktop_inspector::{AgentFamilies, ChildAgentEvent, ChildAgents};
 use gpui::{App, AppContext, Context, Entity, EntityId, Window};
 use std::collections::{HashMap, HashSet};
 
@@ -39,18 +39,39 @@ impl Desk {
             self.show(false, w, cx);
         } else if self.visible {
             self.close_unavailable_preview(w, cx);
-            self.sync_child_agents(w, cx);
             self.update_inspector(w, cx);
         }
     }
 
-    pub(super) fn sync_child_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(active) = self.layout().and_then(|layout| layout.active()) else {
-            self.children.views.clear();
-            return;
-        };
+    pub(super) fn sync_child_agents(
+        &mut self,
+        inspected: Option<(ConnectionId, &str)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AgentFamilies {
         let mut views = Vec::new();
-        active.leaves(&mut views);
+        if !self.archived()
+            && let Some(active) = self.layout().and_then(|layout| layout.active())
+        {
+            active.leaves(&mut views);
+        }
+        let families = {
+            let targets = views
+                .iter()
+                .filter_map(|id| match self.views.get(*id) {
+                    Some(Content::Chat(session, chat)) => {
+                        Some((chat.read(cx).connection_id(), session.as_str()))
+                    }
+                    _ => None,
+                })
+                .chain(inspected)
+                .collect::<Vec<_>>();
+            AgentFamilies::new(
+                &self.agent_sources(cx),
+                &self.bot_sidebar.read(cx).bot_sessions().collect::<Vec<_>>(),
+                &targets,
+            )
+        };
         let mut next = HashMap::new();
         for id in views {
             let Some(Content::Chat(session, chat)) = self.views.get(id) else {
@@ -79,10 +100,7 @@ impl Desk {
                 agents
             });
             let show = agents.update(cx, |children, cx| {
-                children
-                    .set_agent_bots(&self.bot_sidebar.read(cx).bot_sessions().collect::<Vec<_>>());
-                let sources = self.agent_sources(cx);
-                if children.set_sources(&sources) {
+                if children.set_families(connection, &families) {
                     cx.notify();
                 }
                 !children.is_empty()
@@ -93,5 +111,6 @@ impl Desk {
             next.insert(key, agents);
         }
         self.children.views = next;
+        families
     }
 }

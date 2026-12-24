@@ -51,7 +51,7 @@ impl<'a> Events<'a> {
 
         let update = match event.kind {
             "navigation.changed" => Some(navigation(bytes, event.id)?),
-            "bot.updated" | "bot.message" => Some(Update::Bots),
+            "bot.updated" => Some(Update::Bots),
             "harness.auth.updated" | "harness.lifecycle.updated" => Some(Update::Catalog),
             "firstRun.updated" => Some(Update::FirstRun),
             "update.run.updated" => Some(Update::UpdateRun),
@@ -162,7 +162,11 @@ fn settings(bytes: &[u8]) -> Update {
     {
         Some("feature-flags") => Update::FeatureFlags,
         Some("sandbox-accounts" | "sandbox-profiles") => Update::SandboxProfiles,
-        _ => Update::Settings,
+        Some("client-preferences") => Update::Preferences,
+        Some("workspace-sections") => Update::WorkspaceSections,
+        Some("bot-sections") => Update::BotSections,
+        None | Some("") => Update::LegacySettings,
+        Some(_) => Update::Settings,
     }
 }
 

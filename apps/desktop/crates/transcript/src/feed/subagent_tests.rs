@@ -33,6 +33,7 @@ fn event(id: u64, payload: Value) -> Event {
         previous_event_id: Some(id - 1),
         kind: "session.output".into(),
         payload,
+        ..Event::default()
     }
 }
 

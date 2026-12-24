@@ -1,8 +1,11 @@
+mod batch;
 mod bots;
 mod family;
 
 use super::{Agents, Bots, Client, Navigation, Session, Target, Workspace, sources};
 use serde_json::json;
+
+pub(super) use batch::count;
 
 impl Agents {
     pub(super) fn related(source: sources::Source<'_>, id: Option<&str>) -> Self {

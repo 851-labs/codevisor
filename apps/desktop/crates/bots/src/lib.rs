@@ -17,7 +17,9 @@ pub use editor::{
 };
 use gpui::{App, Window};
 pub use home::BotsHome;
-pub use sidebar::{BotDestination, BotSidebar, MachineFavorites};
+pub use sidebar::{
+    BotAttentionChange, BotDestination, BotNavigation, BotSidebar, MachineFavorites,
+};
 use std::collections::HashMap;
 
 #[derive(Clone, Default)]
@@ -74,5 +76,5 @@ pub enum BotEvent {
         connection: desktop_core::ConnectionId,
     },
     Home,
-    Changed,
+    Changed(desktop_core::ConnectionId),
 }
