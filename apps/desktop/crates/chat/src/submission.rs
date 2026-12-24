@@ -259,6 +259,15 @@ impl ChatPane {
             }
             other => other,
         };
+        let changes_model = match &action {
+            Action::ChooseModel(_) => true,
+            Action::Pick(Pick::Config { id, .. }) => self
+                .configuration
+                .model()
+                .is_some_and(|option| &option.id == id),
+            _ => false,
+        };
+        let dismiss_fallback = changes_model.then(|| self.fallback.cursor());
         let busy = match &action {
             Action::Answer { .. } | Action::DismissPlan(_) => Busy::Answer,
             Action::Goal(_) | Action::Update { .. } => Busy::Save,
@@ -308,6 +317,9 @@ impl ChatPane {
                 this.pending_model = None;
                 match result {
                     Ok(effect) => {
+                        if let Some(cursor) = dismiss_fallback {
+                            this.fallback.dismiss(cursor);
+                        }
                         match effect {
                             Effect::Open(id) => cx.emit(ChatEvent::OpenSession(id)),
                             Effect::Goal(goal) => {

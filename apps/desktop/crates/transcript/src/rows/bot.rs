@@ -153,12 +153,7 @@ fn stopped_turn(context: &History) -> Option<&Arc<Turn>> {
         turn.item.role == "assistant" && turn.item.origin.as_deref() != Some("event")
     })?;
     let item = &latest.item;
-    (!item.is_generating
-        && item
-            .stop_detail
-            .as_deref()
-            .is_some_and(|text| !text.trim().is_empty()))
-    .then_some(latest)
+    (!item.is_generating && item.has_stop_notice()).then_some(latest)
 }
 
 fn parse(value: &Option<String>) -> Option<Moment> {

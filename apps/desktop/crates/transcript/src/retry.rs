@@ -56,6 +56,12 @@ impl TranscriptPane {
 
     pub(crate) fn turn_error(&self, turn: &Arc<Turn>, cx: &mut Context<Self>) -> AnyElement {
         let item = &turn.item;
+        if item.stop_kind.as_deref() == Some("usageLimit")
+            && !self.client.is_runner()
+            && self.subagent.is_none()
+        {
+            return self.usage_limit(turn, cx);
+        }
         let detail = item.stop_detail.clone().unwrap_or_default();
         let account = self.turn_account_target(turn);
         if let Some(target @ Target::SignIn(_)) = account {

@@ -1,10 +1,10 @@
 use super::{
     ChatPane,
-    action::{Delivery, Prompt},
+    action::{Action, Delivery, Prompt},
     session::Detail,
     submission::{Busy, validate_runner_message},
 };
-use desktop_transcript::{RetryTurn, TranscriptPane};
+use desktop_transcript::{CancelAutoResume, RetryTurn, TranscriptPane};
 use gpui::{App, Context, Entity, Window};
 
 impl ChatPane {
@@ -14,6 +14,8 @@ impl ChatPane {
         cx: &mut Context<Self>,
     ) {
         cx.subscribe_in(transcript, window, Self::retry).detach();
+        cx.subscribe_in(transcript, window, Self::cancel_resume)
+            .detach();
         cx.observe_self(Self::sync_retry).detach();
         cx.observe(transcript, |pane, _, cx| pane.sync_retry(cx))
             .detach();
@@ -21,8 +23,40 @@ impl ChatPane {
 
     fn sync_retry(&mut self, cx: &mut Context<Self>) {
         let available = self.retryable_turn(cx).is_some();
-        self.transcript
-            .update(cx, |view, cx| view.set_retry_enabled(available, cx));
+        let cancel = self.resume_target(cx);
+        self.transcript.update(cx, |view, cx| {
+            view.set_retry_enabled(available, cx);
+            view.set_cancel_auto_resume(cancel, cx);
+        });
+    }
+
+    fn resume_target(&self, cx: &App) -> Option<CancelAutoResume> {
+        if self.busy.is_some()
+            || self.load_error.is_some()
+            || !self.can_compose(cx)
+            || self.api.client.is_runner()
+        {
+            return None;
+        }
+        let detail = self.detail.as_ref()?;
+        if self.api.client.verified_server_id() != Some(detail.session.server_id.as_str())
+            || !detail.belongs_to(&self.session_id)
+        {
+            return None;
+        }
+        detail.resume_target()
+    }
+
+    fn cancel_resume(
+        &mut self,
+        source: &Entity<TranscriptPane>,
+        target: &CancelAutoResume,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if source == &self.transcript && self.resume_target(cx).as_ref() == Some(target) {
+            self.execute(Action::CancelResume(target.clone()), window, cx);
+        }
     }
 
     fn retryable_turn<'a>(&self, cx: &'a App) -> Option<&'a str> {
@@ -120,6 +154,39 @@ impl Prompt {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cancellation_revalidates_the_original_turn_and_schedule() {
+        let raw = json!({"session":{"id":"chat"},"eventCursor":4,"promptQueue":[],
+            "items":[{"role":"assistant","id":"limit","sessionId":"chat"}],
+            "autoResume":{"resumesAt":"2026-12-25T00:00:00Z"}});
+        let detail: Detail = serde_json::from_value(raw.clone()).unwrap();
+        let target = detail.resume_target().unwrap();
+        assert!(detail.matches_resume(&target));
+        let mut scheduled = raw.clone();
+        scheduled["autoResume"]["state"] = json!("scheduled");
+        let scheduled: Detail = serde_json::from_value(scheduled).unwrap();
+        assert!(scheduled.matches_resume(&target));
+        for edit in [
+            json!({"autoResume":null}),
+            json!({"autoResume":{"state":"failed"}}),
+            json!({"autoResume":{"state":"resuming"}}),
+            json!({"autoResume":{"resumesAt":"2026-12-26T00:00:00Z"}}),
+            json!({"session":{"id":"chat","sidebarState":"inProgress"}}),
+            json!({"items":[{"role":"assistant","id":"new"}]}),
+            json!({"items":[{"role":"assistant","id":"limit","sessionId":"other"}]}),
+            json!({"items":[{"role":"assistant","id":"limit"},{"role":"user","id":"new"}]}),
+            json!({"items":[{"role":"assistant","id":"limit","isGenerating":true}]}),
+        ] {
+            let mut changed = raw.clone();
+            changed
+                .as_object_mut()
+                .unwrap()
+                .extend(edit.as_object().unwrap().clone());
+            let changed: Detail = serde_json::from_value(changed).unwrap();
+            assert!(!changed.matches_resume(&target), "{edit}");
+        }
+    }
 
     #[test]
     fn retry_keeps_the_original_message_and_attachments_but_uses_a_new_action() {

@@ -226,7 +226,7 @@ pub(crate) struct Detail {
     pub goal: Option<Goal>,
     pub session_plan: Option<Plan>,
     pub update_gate: Option<UpdateGate>,
-    pub auto_resume: Option<AutoResume>,
+    pub auto_resume: Option<desktop_transcript::AutoResume>,
     pub skills: Option<NativeSkills>,
     #[serde(default)]
     state_updates: Vec<StateUpdate>,
@@ -280,6 +280,36 @@ impl Detail {
                 self.messages().last().is_some_and(|m| m.is_generating)
             }
     }
+    pub(crate) fn resume_target(&self) -> Option<desktop_transcript::CancelAutoResume> {
+        if self.runner || self.running() {
+            return None;
+        }
+        let schedule = self.auto_resume.as_ref().filter(|r| r.scheduled())?;
+        let assistant = self
+            .messages()
+            .iter()
+            .rev()
+            .find(|m| !matches!(m.origin.as_deref(), Some("fork" | "event")))?;
+        if assistant.role != "assistant"
+            || assistant.id.trim().is_empty()
+            || assistant.is_generating
+            || !assistant.belongs_to(&self.session.id)
+        {
+            return None;
+        }
+        Some(desktop_transcript::CancelAutoResume {
+            assistant_id: assistant.id.clone(),
+            schedule: schedule.clone(),
+        })
+    }
+
+    pub(crate) fn matches_resume(&self, target: &desktop_transcript::CancelAutoResume) -> bool {
+        self.resume_target().is_some_and(|current| {
+            current.assistant_id == target.assistant_id
+                && current.schedule.matches_schedule(&target.schedule)
+        })
+    }
+
     pub fn last_assistant(&self) -> Option<&str> {
         let last = self.messages().last()?;
         (last.role == "assistant" && !last.id.is_empty()).then_some(&last.id)
@@ -478,11 +508,4 @@ impl History {
         self.index = (index < self.entries.len()).then_some(index);
         Some(self.entries.get(index).map_or("", String::as_str))
     }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AutoResume {
-    pub state: Option<String>,
-    pub resumes_at: Option<String>,
 }

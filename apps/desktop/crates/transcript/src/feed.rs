@@ -2,7 +2,7 @@
 mod bot_tests;
 mod conversation;
 mod live;
-pub use live::{QueueUpdate, SessionProgress};
+pub use live::{ModelFallback, QueueUpdate, SessionProgress};
 mod requests;
 mod runner;
 mod source;
@@ -50,6 +50,7 @@ pub(crate) enum Update {
     RefreshSession,
     Queue(Box<QueueUpdate>),
     Progress(SessionProgress),
+    ModelFallback(Box<ModelFallback>),
     SessionSummary(Box<SessionSummaryUpdate>),
     Connection(Option<String>),
     Finished(Request, Option<String>),

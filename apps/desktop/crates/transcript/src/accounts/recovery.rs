@@ -8,7 +8,7 @@ use std::sync::Arc;
 #[derive(Clone, Default)]
 pub(crate) struct Recovery {
     has_newer: bool,
-    resuming: bool,
+    pub(super) auto_resume: Option<super::AutoResume>,
     authentication: Option<Authentication>,
 }
 
@@ -51,9 +51,12 @@ impl History {
         };
         let item = &turn.item;
         match item.stop_kind.as_deref() {
-            Some("usageLimit") => {
-                (!self.recovery.resuming).then(|| Target::SwitchAccount(turn.clone()))
-            }
+            Some("usageLimit") => (!self
+                .recovery
+                .auto_resume
+                .as_ref()
+                .is_some_and(super::AutoResume::resuming))
+            .then(|| Target::SwitchAccount(turn.clone())),
             Some("authRequired") => Some(Target::SignIn(turn.clone())),
             _ if self.recovery.matches_error(item.stop_detail.as_deref()) => {
                 Some(Target::SignIn(turn.clone()))
@@ -74,8 +77,14 @@ impl History {
             "session.authRequired" => self.require_sign_in(payload["detail"].as_str()),
             "session.error" => self.apply_session_error(payload),
             "session.autoResume.updated" => {
-                let resuming = payload["state"] == "resuming";
-                std::mem::replace(&mut self.recovery.resuming, resuming) != resuming
+                let Some(next) = super::AutoResume::update(payload) else {
+                    return false;
+                };
+                if self.recovery.auto_resume == next {
+                    return false;
+                }
+                self.recovery.auto_resume = next;
+                true
             }
             "session.updated" if payload["turnState"] == "started" => {
                 self.recovery.authentication.take().is_some()
@@ -123,7 +132,12 @@ impl Item {
         self.role == "assistant"
             && !self.is_generating
             && !self.id.trim().is_empty()
-            && self
+            && self.has_stop_notice()
+    }
+
+    pub(crate) fn has_stop_notice(&self) -> bool {
+        self.stop_kind.as_deref() == Some("usageLimit")
+            || self
                 .stop_detail
                 .as_deref()
                 .is_some_and(|s| !s.trim().is_empty())
@@ -133,11 +147,7 @@ impl Item {
 impl Recovery {
     pub(crate) fn snapshot(&mut self, page: &Page) {
         self.has_newer = page.has_newer;
-        self.resuming = page
-            .auto_resume
-            .as_ref()
-            .and_then(|progress| progress.state.as_deref())
-            == Some("resuming");
+        self.auto_resume = page.auto_resume.clone();
         if let Some(auth) = &self.authentication {
             let latest = page.items.iter().rfind(|item| item.is_account_context());
             if latest.map(|item| &item.id) != auth.owner.as_ref() {

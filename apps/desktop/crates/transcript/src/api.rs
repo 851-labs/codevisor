@@ -1,4 +1,5 @@
 use crate::{
+    AutoResume,
     interaction::{self, Interaction},
     plugin::{self, AppAttribution, PluginApp},
     question,
@@ -34,11 +35,6 @@ pub(crate) struct Page {
     pub setup_activities: Vec<crate::setup::Setup>,
     pub pending_question: Option<question::Request>,
     pub pending_plan_approval: Option<bool>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct AutoResume {
-    pub state: Option<String>,
 }
 
 #[derive(Debug)]
