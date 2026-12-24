@@ -8,6 +8,56 @@ fn client(id: &str) -> Client {
     Client::new(&format!("https://{id}.invalid"), None).unwrap()
 }
 
+fn machine(id: &str, instance: Option<&str>) -> navigation::Machine {
+    navigation::Machine {
+        machine_id: instance.map(str::to_owned),
+        id: id.into(),
+        name: "Laptop".into(),
+        platform: "darwin".into(),
+        version: "1".into(),
+        features: Vec::new(),
+    }
+}
+
+#[test]
+fn a_sandbox_can_share_the_composer_connection_or_use_one_distinct_host() {
+    let composer = (machine("source", Some("first")), client("source"));
+    let (shared, host) = Routes::pinned_pair(composer.clone(), composer.clone()).unwrap();
+    assert!(shared.current.same(&host));
+    let target = (machine("host", Some("second")), client("host"));
+    let (routes, remote) = Routes::pinned_pair(composer.clone(), target.clone()).unwrap();
+    let source = routes.current.clone();
+    assert_eq!(
+        source.checked().unwrap().connection_id(),
+        composer.1.connection_id()
+    );
+    assert_eq!(
+        remote.checked().unwrap().connection_id(),
+        target.1.connection_id()
+    );
+    assert_eq!(remote.name.as_deref(), Some("Laptop (host)"));
+    drop(routes);
+    assert!(source.checked().is_err());
+    assert!(remote.checked().is_err());
+    assert!(host.checked().is_ok());
+}
+
+#[test]
+fn sandbox_routes_reject_replacements_aliases_and_missing_installation_ids() {
+    let composer = (machine("source", Some("first")), client("source"));
+    for target in [
+        (machine("source", Some("replacement")), composer.1.clone()),
+        (machine("other", Some("second")), composer.1.clone()),
+        (machine("SOURCE", Some("second")), client("host")),
+        (machine("host", Some("FIRST")), client("host")),
+        (machine("host", Some("second")), client("source")),
+        (machine("host", None), client("host")),
+        (machine("host", Some("bad/instance")), client("host")),
+    ] {
+        assert!(Routes::pinned_pair(composer.clone(), target).is_err());
+    }
+}
+
 #[test]
 fn changing_targets_invalidates_outstanding_folder_selections_even_when_switching_back() {
     let home = client("home");

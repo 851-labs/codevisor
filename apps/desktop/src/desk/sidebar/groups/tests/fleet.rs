@@ -1,10 +1,13 @@
 use super::*;
 
+mod sandboxes;
+
 struct Host {
     nav: Navigation,
     state: ServerState,
     sections: Sections,
     machine: Machine,
+    sandbox: Option<SandboxGroup>,
 }
 
 impl Host {
@@ -19,12 +22,14 @@ impl Host {
             nav,
             state,
             machine,
+            sandbox: None,
             sections: Sections::default(),
         }
     }
     fn source(&self) -> Source<'_> {
         Source {
             machine: &self.machine,
+            sandbox: self.sandbox.as_ref(),
             nav: &self.nav,
             state: &self.state,
             sections: &self.sections,

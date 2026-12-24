@@ -1,6 +1,8 @@
+mod checkout;
 mod project;
 mod remote;
 
+pub(crate) use checkout::ActiveCheckout;
 pub(crate) use project::Project;
 use project::folder_keys;
 use std::collections::{HashMap, HashSet};

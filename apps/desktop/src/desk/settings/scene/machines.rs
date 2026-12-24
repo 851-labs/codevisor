@@ -62,6 +62,7 @@ impl Scene {
                     if let Some(desk) = scene.owner().and_then(WeakEntity::upgrade) {
                         desk.read(cx).refresh();
                     }
+                    cx.emit(Event::Machine(MachineEvent::Changed));
                 }
                 event => cx.emit(Event::Machine(event.clone())),
             }

@@ -21,7 +21,7 @@ impl Target {
             (Self::Tab(ws, _), Self::Tab(other, _)) => ws == other,
             (Self::Header(Id::Custom(_)), Self::Header(Id::Custom(_))) => true,
             (Self::Header(Id::Project(_)), Self::Header(Id::Project(_))) => true,
-            (Self::Header(Id::Machine(_)), Self::Header(Id::Machine(_))) => true,
+            (Self::Header(to), Self::Header(src)) => to.machine_group() && src.machine_group(),
             (Self::Workspace(to, _) | Self::Header(to), Self::Workspace(src, _)) => {
                 *to != Id::Archive && *src != Id::Archive && (!to.nested() || to == src)
             }
@@ -292,5 +292,27 @@ mod tests {
         assert!(Target::Header(Id::Pinned).accepts(&project));
         assert!(!Target::Header(Id::Archive).accepts(&project));
         assert!(!Target::Header(Id::Pinned).accepts(&a));
+    }
+
+    #[test]
+    fn profile_headers_reorder_with_machines_but_guest_rows_stay_within_their_profile() {
+        let studio = Id::SandboxProfile("studio".into());
+        let build = Id::SandboxProfile("build".into());
+        let machine = Id::Machine("studio".into());
+        let header = Target::Header(studio.clone());
+        assert!(header.accepts(&Target::Header(machine.clone())));
+        assert!(Target::Header(machine.clone()).accepts(&header));
+        assert!(Target::Header(build.clone()).accepts(&header));
+        assert!(!Target::Header(Id::Project("studio".into())).accepts(&header));
+
+        let guest =
+            |group| Target::Workspace(group, Location::new(groups::tests::connection(), "ws"));
+        let row = guest(studio.clone());
+        assert!(guest(studio).accepts(&row));
+        assert!(header.accepts(&row));
+        assert!(!guest(build).accepts(&row));
+        assert!(!Target::Header(machine).accepts(&row));
+        assert!(Target::Header(Id::Pinned).accepts(&row));
+        assert!(!Target::Header(Id::Archive).accepts(&row));
     }
 }

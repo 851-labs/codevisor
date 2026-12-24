@@ -1,4 +1,5 @@
 mod choices;
+pub(crate) use choices::sandbox_icon;
 mod keys;
 mod results;
 mod rows;

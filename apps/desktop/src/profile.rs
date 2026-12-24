@@ -65,6 +65,8 @@ pub struct ServerState {
     pub plugin_owners: BTreeMap<String, String>,
     pub layouts: BTreeMap<String, Layout>,
     pub preferred_model: Option<(String, String)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) new_chat_destination: Option<crate::launch::RememberedDestination>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -99,6 +101,7 @@ impl Default for ServerState {
             plugin_owners: Default::default(),
             layouts: Default::default(),
             preferred_model: None,
+            new_chat_destination: None,
         }
     }
 }

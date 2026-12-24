@@ -214,11 +214,15 @@ fn availability(
         return Unavailable("Choose a host in Sandbox Settings.".into());
     }
     let Some(host) = machine.filter(|m| m.is_available()) else {
-        return Unavailable("Its Mac isn't connected".into());
+        return Unavailable("The sandbox host isn’t connected.".into());
     };
     if host.device_id.is_none() {
         return Unavailable("Connect this machine to your Codevisor account first.".into());
     }
+    let unsupported = placement
+        .capability
+        .is_some_and(|capability| !host.can_host(capability));
+    let cannot_run = || Unavailable(format!("{} can’t run this sandbox profile.", host.name));
     let answers = if host.is_current {
         &data.catalog.availability
     } else {
@@ -226,7 +230,11 @@ fn availability(
             .get(&host.id)
             .and_then(|peer| peer.availability.as_ref())
         else {
-            return Checking;
+            return if unsupported {
+                cannot_run()
+            } else {
+                Unavailable("Couldn’t verify sandbox availability. Refresh to try again.".into())
+            };
         };
         &answer.profiles
     };
@@ -236,11 +244,8 @@ fn availability(
     if let Some(reason) = status.and_then(disabled) {
         return reason;
     }
-    if placement
-        .capability
-        .is_some_and(|capability| !host.can_host(capability))
-    {
-        return Unavailable("This machine can’t run this profile.".into());
+    if unsupported {
+        return cannot_run();
     }
     Available
 }

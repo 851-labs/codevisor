@@ -115,6 +115,10 @@ impl Remotes {
         Some(MachineAccess {
             local_device_id: local.map(str::to_owned),
             changed_keys,
+            sandboxes: roster
+                .registrations()
+                .filter_map(|machine| Some((machine.id().to_owned(), machine.ephemeral.clone()?)))
+                .collect(),
         })
     }
 

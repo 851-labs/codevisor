@@ -1,0 +1,159 @@
+use super::{Launcher, Promotion};
+use crate::controls::tool;
+use desktop_ui::row;
+use gpui::{Context, Div, div, prelude::*};
+use gpui_component::ActiveTheme;
+use gpui_kit_assets::IconName;
+
+#[derive(Clone, Copy)]
+enum Notice {
+    Info,
+    Sandbox,
+    Unavailable,
+    Promotion,
+    Attachment,
+    Send,
+    Resume,
+    Setup,
+}
+
+impl Launcher {
+    pub(super) fn notice(&self, cx: &Context<Self>) -> Option<Div> {
+        let (error, kind) = match &self.promotion {
+            Promotion::Failed(message) => (message.as_str(), Notice::Promotion),
+            Promotion::Locked => ("This pane has changed. Your draft was kept.", Notice::Info),
+            _ if self.attachments.error.is_some() => {
+                (self.attachments.error.as_deref()?, Notice::Attachment)
+            }
+            _ if self.fleet.notice.is_some() => (
+                self.fleet.notice.as_deref()?,
+                if self.sandbox_unavailable().is_some() && !self.fleet.waiting_for_connection() {
+                    Notice::Unavailable
+                } else {
+                    Notice::Info
+                },
+            ),
+            _ if self.sandbox.message.is_some() => {
+                (self.sandbox.message.as_deref()?, Notice::Sandbox)
+            }
+            _ if self.sandbox_unavailable().is_some() => {
+                (self.sandbox_unavailable()?, Notice::Unavailable)
+            }
+            _ if !self.runner_destination() && self.unsupported_goal() => (
+                "Choose a model that supports goals or turn off Goal.",
+                Notice::Info,
+            ),
+            _ if self.send_error.is_some() && self.runner_blocker().is_none() => {
+                (self.send_error.as_deref()?, Notice::Send)
+            }
+            _ if self.draft.identity.runner_staged()
+                && self.runner_ready()
+                && !self.draft.target.pending() =>
+            {
+                return None;
+            }
+            _ if self.error.is_some() => (self.error.as_deref()?, Notice::Setup),
+            _ if self.runner_destination() => return None,
+            _ if self
+                .draft
+                .target
+                .missing()
+                .is_some_and(|m| m.repo_key.is_empty()) =>
+            {
+                (
+                    "This folder is only available on its original machine. Choose a project or No Project.",
+                    Notice::Info,
+                )
+            }
+            _ if self.draft.target.missing().is_some() => (
+                "You’ll be asked to set up this project before the first message is sent.",
+                Notice::Info,
+            ),
+            _ if self.draft.slot.is_some()
+                && self.draft.identity.created()
+                && self.sending.is_none()
+                && !self.sandbox.busy()
+                && !self.draft.goal =>
+            {
+                (
+                    "Delivery wasn’t confirmed. Retry checks the chat before sending.",
+                    Notice::Resume,
+                )
+            }
+            _ => return None,
+        };
+        let retry = match kind {
+            Notice::Unavailable if self.fleet.can_connect() && !self.fleet.loading_catalog() => {
+                Some("Refresh sandbox availability")
+            }
+            Notice::Promotion => Some("Retry preparing chat"),
+            Notice::Send | Notice::Resume if self.can_submit(cx) => Some("Retry send"),
+            Notice::Setup if self.draft.target.pending() || !self.runner_ready() => {
+                Some("Retry loading project")
+            }
+            Notice::Setup => Some("Refresh models"),
+            _ => None,
+        };
+        Some(
+            row()
+                .gap_2()
+                .px_2()
+                .text_color(
+                    if matches!(
+                        kind,
+                        Notice::Info | Notice::Sandbox | Notice::Unavailable | Notice::Resume
+                    ) {
+                        cx.theme().muted_foreground
+                    } else {
+                        cx.theme().danger
+                    },
+                )
+                .child(div().flex_1().min_w_0().child(error.to_owned()))
+                .when(matches!(kind, Notice::Unavailable), |d| {
+                    d.children(self.sandbox_recovery(cx))
+                })
+                .when(matches!(kind, Notice::Sandbox), |d| {
+                    d.child(
+                        tool(
+                            "cancel-sandbox",
+                            "Stop waiting for sandbox",
+                            IconName::X,
+                            cx,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.stop_sandbox_wait(cx))),
+                    )
+                })
+                .when_some(retry, |d, label| {
+                    d.child(
+                        tool("retry", label, IconName::RefreshCw, cx).on_click(cx.listener(
+                            move |this, _, window, cx| match kind {
+                                Notice::Unavailable => this.refresh_machines(cx),
+                                Notice::Promotion => this.retry_promotion(cx),
+                                Notice::Send | Notice::Resume => this.submit(window, cx),
+                                Notice::Setup => this.reload(cx),
+                                _ => {}
+                            },
+                        )),
+                    )
+                })
+                .when(
+                    matches!(kind, Notice::Attachment | Notice::Send | Notice::Setup),
+                    |d| {
+                        d.child(
+                            tool("dismiss", "Dismiss", IconName::X, cx).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    match kind {
+                                        Notice::Attachment => this.attachments.error = None,
+                                        Notice::Send => this.send_error = None,
+                                        Notice::Setup => this.error = None,
+                                        _ => {}
+                                    }
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                    },
+                ),
+        )
+    }
+}

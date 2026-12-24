@@ -1,0 +1,165 @@
+use super::{Routes, Shell};
+use desktop_account::{MachineAccess, SandboxDevice};
+use desktop_core::{Client, ConnectionId, navigation::Machine};
+use desktop_machines::{CloudSession, SandboxGroup, SandboxGroups};
+use gpui::{Context, Task, Window};
+use std::{collections::HashMap, rc::Rc};
+
+type Endpoint = (Machine, Client, String);
+
+#[derive(Default)]
+pub(super) struct Catalog {
+    scope: Option<Rc<Scope>>,
+    loading: Option<Task<()>>,
+}
+
+struct Scope {
+    cloud: CloudSession,
+    registrations: HashMap<ConnectionId, Registration>,
+}
+
+#[derive(Eq, PartialEq)]
+struct Registration {
+    server: String,
+    instance: Option<String>,
+    device: String,
+    sandbox: Option<SandboxDevice>,
+}
+
+impl Scope {
+    fn new(cloud: &CloudSession, access: &MachineAccess, endpoints: &[Endpoint]) -> Option<Self> {
+        let mut registrations = HashMap::new();
+        for (machine, client, device) in endpoints {
+            let registration = Registration {
+                server: machine.id.clone(),
+                instance: machine.machine_id.clone(),
+                device: device.clone(),
+                sandbox: access.sandboxes.get(device).cloned(),
+            };
+            if registrations
+                .insert(client.connection_id(), registration)
+                .is_some()
+            {
+                return None;
+            }
+        }
+        registrations
+            .values()
+            .any(|registration| registration.sandbox.is_some())
+            .then(|| Self {
+                cloud: cloud.clone(),
+                registrations,
+            })
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        self.cloud.same_session(&other.cloud) && self.registrations == other.registrations
+    }
+
+    fn approves(&self, guest: ConnectionId, group: &SandboxGroup) -> bool {
+        let Some(origin) = self
+            .registrations
+            .get(&guest)
+            .and_then(|entry| entry.sandbox.as_ref())
+        else {
+            return false;
+        };
+        origin.provider == group.provider
+            && origin.owner_device_id == group.owner_device_id
+            && group.owner.is_none_or(|owner| {
+                self.registrations.get(&owner).is_some_and(|registration| {
+                    registration.sandbox.is_none() && registration.device == origin.owner_device_id
+                })
+            })
+    }
+}
+
+impl Shell {
+    pub(in crate::shell) fn machines_changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.machines.refresh = Some(cx.spawn_in(w, async move |weak, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(160))
+                .await;
+            let _ = cx.update(|w, cx| {
+                let _ = weak.update(cx, |shell, cx| shell.reload_sandbox_profiles(w, cx));
+            });
+        }));
+    }
+
+    fn reload_sandbox_profiles(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.machines.refresh = None;
+        self.machines.groups = Catalog::default();
+        self.configure_machines(w, cx);
+        for server in &self.desks {
+            if server.desk.read(cx).can_connect_draft() {
+                server.desk.update(cx, |desk, cx| desk.machines_changed(cx));
+            }
+        }
+    }
+
+    pub(super) fn configure_sandbox_groups(&mut self, routes: &Routes, cx: &mut Context<Self>) {
+        let endpoints: Vec<_> = self
+            .desks
+            .iter()
+            .filter_map(|server| {
+                let desk = server.desk.read(cx);
+                let client = desk.connected_client();
+                let device = routes.devices.get(&client.connection_id())?;
+                routes
+                    .approved(desk.machine_id(), &client)
+                    .then(|| (desk.machine().clone(), client, device.clone()))
+            })
+            .collect();
+        let scope = self
+            .cloud
+            .as_ref()
+            .zip(self.machines.access.as_ref())
+            .and_then(|(cloud, access)| Scope::new(&cloud.machines, access, &endpoints));
+        if let (Some(old), Some(new)) = (&self.machines.groups.scope, &scope)
+            && old.matches(new)
+        {
+            return;
+        }
+        self.machines.groups = Catalog::default();
+        for server in &self.desks {
+            server
+                .desk
+                .update(cx, |desk, cx| desk.set_sandbox_group(None, cx));
+        }
+        let Some(scope) = scope.map(Rc::new) else {
+            return;
+        };
+        self.machines.groups.scope = Some(scope.clone());
+        self.machines.groups.loading = Some(desktop_ui::run(
+            cx,
+            SandboxGroups::load(scope.cloud.clone(), endpoints),
+            move |shell, result, cx| {
+                if !shell
+                    .machines
+                    .groups
+                    .scope
+                    .as_ref()
+                    .is_some_and(|active| Rc::ptr_eq(active, &scope))
+                {
+                    return;
+                }
+                shell.machines.groups.loading = None;
+                let Ok(groups) = result else {
+                    shell.machines.groups.scope = None;
+                    return;
+                };
+                for server in &shell.desks {
+                    server.desk.update(cx, |desk, cx| {
+                        let guest = desk.connected_client().connection_id();
+                        let group = groups
+                            .get(guest)
+                            .filter(|group| scope.approves(guest, group));
+                        desk.set_sandbox_group(group, cx);
+                    });
+                }
+            },
+        ));
+    }
+}
+#[cfg(test)]
+mod tests;

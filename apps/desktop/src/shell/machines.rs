@@ -1,5 +1,6 @@
 mod reconnect;
 mod recovery;
+mod sandboxes;
 use super::{Shell, remember::Persistence};
 use desktop_account::MachineAccess;
 use desktop_core::Client;
@@ -13,6 +14,8 @@ pub(super) struct Machines {
     opening: Option<Opening>,
     reconnect: reconnect::Reconnect,
     recovery: recovery::Recovery,
+    groups: sandboxes::Catalog,
+    refresh: Option<gpui::Task<()>>,
 }
 
 #[derive(Clone, Default)]
@@ -22,6 +25,7 @@ pub(crate) struct Routes {
     pub peers: Vec<(String, Client)>,
     pub access: Option<RemoteAccess>,
     pub direct: Option<bool>,
+    pub account: Option<String>,
 }
 
 pub(super) struct Opening {
@@ -136,7 +140,7 @@ impl Shell {
             .find(|client| !client.is_remote() && client.base_url() == origin)
     }
 
-    pub(super) fn configure_machines(&self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn configure_machines(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let access = self
             .machines
             .access
@@ -176,6 +180,7 @@ impl Shell {
                 changed_keys: a.changed_keys.clone(),
             }),
             direct: access.map(|_| self.profile.read(cx).preferences.direct_paths),
+            account: access.and_then(|_| self.account.as_ref()?.read(cx).selection_scope()),
         };
         let candidates = self
             .desks
@@ -189,6 +194,7 @@ impl Shell {
                 )
             })
             .collect::<Vec<_>>();
+        self.configure_sandbox_groups(&routes, cx);
         for server in &self.desks {
             server.desk.update(cx, |desk, cx| {
                 desk.set_routes(routes.clone(), &candidates, w, cx)

@@ -1,6 +1,33 @@
 use super::Id;
 use std::collections::{HashMap, HashSet};
 
+fn shared_machine(key: &str) -> Option<&str> {
+    key.strip_prefix("machine:")
+        .or_else(|| key.starts_with("sandbox-profile:").then_some(key))
+}
+
+pub(in crate::desk) fn shared_machines(keys: &[String]) -> impl Iterator<Item = &str> {
+    let mut seen = HashSet::new();
+    keys.iter()
+        .filter_map(|key| shared_machine(key))
+        .filter(move |key| seen.insert(*key))
+}
+
+pub(in crate::desk) fn apply_machines(order: &mut Vec<String>, shared: Vec<String>) {
+    order.retain(|key| shared_machine(key).is_none());
+    let mut seen = HashSet::new();
+    for id in &shared {
+        if !seen.insert(id) {
+            continue;
+        }
+        if id.starts_with("sandbox-profile:") {
+            order.push(id.clone());
+        } else {
+            order.push(format!("machine:{id}"));
+        }
+    }
+}
+
 pub(super) fn project_id(key: &str) -> &str {
     key.strip_prefix("project|")
         .and_then(|id| id.rsplit_once('|'))
@@ -48,7 +75,7 @@ pub(super) fn reorder(saved: &mut Vec<String>, shown: &[Id]) {
         if saved.contains(key) {
             continue;
         }
-        let previous = group.order_key();
+        let previous = group.previous_order_key();
         if let Some(existing) = saved.iter_mut().find(|old| **old == previous) {
             existing.clone_from(key);
         } else {
@@ -64,6 +91,49 @@ pub(super) fn reorder(saved: &mut Vec<String>, shown: &[Id]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn machine_order_sync_keeps_profile_keys_intact_and_preserves_hidden_slots_on_drag() {
+        let mut order = vec!["project:repo|app".into()];
+        apply_machines(
+            &mut order,
+            vec![
+                "mac".into(),
+                "sandbox-profile:offline".into(),
+                "hidden".into(),
+                "sandbox-profile:studio".into(),
+            ],
+        );
+        reorder(
+            &mut order,
+            &[
+                Id::SandboxProfile("studio".into()),
+                Id::Machine("mac".into()),
+            ],
+        );
+        assert_eq!(
+            order,
+            [
+                "project:repo|app",
+                "sandbox-profile:studio",
+                "sandbox-profile:offline",
+                "machine:hidden",
+                "machine:mac",
+            ]
+        );
+        assert_eq!(
+            shared_machines(&order).collect::<Vec<_>>(),
+            [
+                "sandbox-profile:studio",
+                "sandbox-profile:offline",
+                "hidden",
+                "mac"
+            ]
+        );
+        apply_machines(&mut order, Vec::new());
+        assert_eq!(order, ["project:repo|app"]);
+    }
+
     #[test]
     fn local_order_keeps_identical_project_ids_distinct_and_preserves_hidden_groups() {
         let linux = Id::Project("project|linux|abc".into());

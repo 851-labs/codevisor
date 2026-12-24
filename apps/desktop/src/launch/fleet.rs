@@ -1,12 +1,13 @@
 mod picker;
+mod recovery;
 mod routes;
+mod switching;
 
 use super::{
     Catalog, LaunchEvent, Launcher, Menu, Target, draft::Destination, machine_picker::Choice,
 };
 use desktop_core::{Client, ConnectionId, navigation::Machine};
 use desktop_machines::{ChatAvailability, ChatMachine, ChatMachines, CloudSession};
-use desktop_projects::Selection;
 use desktop_ui::run;
 use gpui::{Context, Task, Window};
 pub(crate) use routes::Route;
@@ -15,6 +16,7 @@ pub(crate) use routes::Route;
 pub(super) struct Fleet {
     routes: Vec<Route>,
     pub(super) cloud: Option<CloudSession>,
+    pub(super) account: Option<String>,
     pub catalog: ChatMachines,
     loading: Option<Task<()>>,
     switching: Option<Task<()>>,
@@ -24,9 +26,34 @@ pub(super) struct Fleet {
     pub notice: Option<String>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
 struct Pending {
     machine: String,
     device: String,
+    purpose: Purpose,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Switch,
+    SandboxHost,
+}
+
+impl Pending {
+    fn for_machine(item: &ChatMachine, purpose: Purpose) -> Option<Self> {
+        let device = item.device_id.as_ref()?;
+        (item.online
+            && !item.is_current
+            && !item.is_available()
+            && item.connection_id.is_none()
+            && !item.id.trim().is_empty()
+            && !device.trim().is_empty())
+        .then(|| Self {
+            machine: item.id.clone(),
+            device: device.clone(),
+            purpose,
+        })
+    }
 }
 
 impl Fleet {
@@ -59,6 +86,10 @@ impl Fleet {
             })
             .collect();
         catalog
+    }
+
+    pub fn loading_catalog(&self) -> bool {
+        self.loading.is_some()
     }
 
     pub fn waiting_for_connection(&self) -> bool {
@@ -114,31 +145,36 @@ impl Launcher {
         &mut self,
         routes: Vec<Route>,
         cloud: Option<CloudSession>,
+        account: Option<String>,
         alpha: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let old = self.routed();
         let prior = self.client.connection_id();
-        let changed_cloud = match (&self.fleet.cloud, &cloud) {
-            (Some(a), Some(b)) => !a.same_session(b),
-            (None, None) => false,
-            _ => true,
-        };
+        let changed_cloud = self.fleet.account != account
+            || match (&self.fleet.cloud, &cloud) {
+                (Some(a), Some(b)) => !a.same_session(b),
+                (None, None) => false,
+                _ => true,
+            };
         let revoked = self.fleet.cloud.is_some() && changed_cloud;
         let changed_routes = !routes::same(&self.fleet.routes, &routes);
         self.fleet.routes = routes;
         self.fleet.channel = if alpha { "alpha" } else { "stable" }.into();
         self.fleet.cloud = cloud;
-        if !changed_cloud && !changed_routes && self.fleet.waiting.is_none() && !self.sandbox.busy()
-        {
+        self.fleet.account = account;
+        if !changed_cloud && !changed_routes && self.fleet.waiting.is_none() {
+            self.sync_sandbox_route(w, cx);
             return;
         }
+        self.invalidate_git_review(cx);
         if let Some(Menu::Picker(_, picker)) = &self.menu {
             picker.update(cx, |picker, cx| {
                 picker.set_routes(self.fleet.projects(), w, cx)
             });
         }
+        self.restore_destination(cx);
         if let Some(saved) = &self.draft.destination
             && let Some(route) = self
                 .fleet
@@ -200,7 +236,23 @@ impl Launcher {
         self.reset_skills(cx);
     }
 
-    fn refresh_machines(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn machines_changed(&mut self, cx: &mut Context<Self>) {
+        self.invalidate_git_review(cx);
+        if self.fleet.waiting.is_some()
+            || matches!(self.menu, Some(Menu::Machine(_)))
+            || self.draft.sandbox.is_some()
+        {
+            self.refresh_machines(cx);
+        } else {
+            self.fleet.dirty = self.fleet.can_connect();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn refresh_machines(&mut self, cx: &mut Context<Self>) {
+        if self.fleet.waiting.is_none() && self.draft.sandbox.is_some() {
+            self.fleet.notice = None;
+        }
         self.fleet.dirty = false;
         if !self.fleet.can_connect() {
             self.fleet.loading = None;
@@ -262,7 +314,10 @@ impl Launcher {
                                             && item.device_id.as_ref() == Some(&pending.device)
                                     },
                                 ) {
-                                    this.choose_machine(pending.machine, cx);
+                                    match pending.purpose {
+                                        Purpose::Switch => this.choose_machine(pending.machine, cx),
+                                        Purpose::SandboxHost => this.fleet.notice = None,
+                                    }
                                 } else {
                                     this.fleet.notice = Some(
                                         "The connected machine changed. Refresh the machine list."
@@ -285,155 +340,5 @@ impl Launcher {
                 },
             ));
         self.refresh_machine_picker(cx);
-    }
-
-    pub fn connection_failed(&mut self, device: &str, message: &str, cx: &mut Context<Self>) {
-        if self.sandbox_failed(device, message, cx) {
-            return;
-        }
-        if self
-            .fleet
-            .waiting
-            .as_ref()
-            .is_some_and(|pending| pending.device == device)
-        {
-            self.fleet.waiting = None;
-            self.fleet.notice = Some(message.into());
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn choose_machine(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.readonly() || self.draft.target.pane().is_some() {
-            return;
-        }
-        if self.draft.identity.configuration_bound() && (self.routed() || id != self.draft.machine)
-        {
-            self.fleet.notice =
-                Some("Reconnect the original machine to finish sending this draft.".into());
-            return;
-        }
-        self.fleet.waiting = None;
-        if id != self.draft.owner {
-            let Some(item) = self.fleet.catalog.machine(&id) else {
-                self.fleet.notice = Some("Refresh the machine list before switching.".into());
-                return;
-            };
-            if !item.is_available() {
-                if self.fleet.can_connect()
-                    && item.online
-                    && item.connection_id.is_none()
-                    && let Some(device) = item.device_id.clone()
-                {
-                    self.fleet.waiting = Some(Pending {
-                        machine: id,
-                        device: device.clone(),
-                    });
-                    self.fleet.notice = Some(format!("Connecting to {}…", item.name));
-                    cx.emit(LaunchEvent::Connect {
-                        device,
-                        sandbox: None,
-                    });
-                } else {
-                    self.fleet.notice = item.availability.reason().map(str::to_owned);
-                }
-                return;
-            }
-            if self.fleet.route(&id).is_none_or(|route| {
-                Some(route.client.connection_id()) != item.connection_id
-                    || route.device != item.device_id
-            }) {
-                self.fleet.notice =
-                    Some("The selected connection changed. Refresh the machine list.".into());
-                return;
-            }
-        }
-        if self.draft.identity.configuration_bound() {
-            self.fleet.notice = Some("The connected machine doesn’t match the saved draft.".into());
-            return;
-        }
-        let Some(to) = self.fleet.route(&id).cloned() else {
-            return;
-        };
-        if to.client.connection_id() == self.client.connection_id() && self.routed() {
-            self.clear_sandbox(cx);
-            self.fleet.notice = None;
-            self.save_draft(cx);
-            return;
-        }
-        let from = self
-            .fleet
-            .route(&self.draft.machine)
-            .filter(|_| self.routed())
-            .cloned();
-        let pin = to.client.connection_id();
-        let previous = from
-            .as_ref()
-            .map(|route| (route.machine.id.clone(), route.client.connection_id()));
-        self.fleet.notice = Some(format!("Loading projects on {}…", to.machine.name));
-        self.fleet.switching = Some(run(
-            cx,
-            routes::retarget(from, to, self.draft.target.clone()),
-            move |this, result, cx| {
-                this.fleet.switching = None;
-                match result {
-                    Ok(target)
-                        if this
-                            .fleet
-                            .route(&id)
-                            .is_some_and(|route| route.client.connection_id() == pin)
-                            && previous.is_none_or(|(name, source)| {
-                                this.fleet
-                                    .route(&name)
-                                    .is_some_and(|r| r.client.connection_id() == source)
-                            }) =>
-                    {
-                        this.move_draft(&id, target, cx);
-                    }
-                    Ok(_) => {
-                        this.fleet.notice = Some("The destination machine disconnected.".into())
-                    }
-                    Err(error) => this.fleet.notice = Some(error.to_string()),
-                }
-            },
-        ));
-    }
-
-    pub(crate) fn choose_project(
-        &mut self,
-        machine: &str,
-        project: Selection,
-        cx: &mut Context<Self>,
-    ) {
-        if self.configuration_locked() || self.draft.target.pane().is_some() {
-            return;
-        }
-        if self.draft.machine == machine && self.routed() {
-            self.select_project(Some(project), cx);
-        } else {
-            self.move_draft(machine, Target::Pending(project), cx);
-        }
-    }
-
-    fn move_draft(&mut self, machine: &str, target: Target, cx: &mut Context<Self>) {
-        let Some(route) = self.fleet.route(machine).cloned() else {
-            return;
-        };
-        let Some(identity) = route.identity() else {
-            return;
-        };
-        self.clear_sandbox(cx);
-        self.fleet.notice = None;
-        self.fleet.waiting = None;
-        self.draft.destination = (machine != self.draft.owner).then_some(identity);
-        self.draft.machine = machine.into();
-        self.draft.identity = Default::default();
-        self.draft.target = target;
-        self.client = route.client;
-        self.clear_destination_state(cx);
-        self.save_draft(cx);
-        self.reload(cx);
-        self.refresh_machines(cx);
-        cx.notify();
     }
 }

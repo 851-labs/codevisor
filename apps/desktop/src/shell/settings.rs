@@ -152,6 +152,12 @@ impl Shell {
                 let Some(index) = index else {
                     return;
                 };
+                if matches!(event, MachineEvent::Changed) {
+                    if self.desks[index].desk.read(cx).can_connect_draft() {
+                        self.machines_changed(w, cx);
+                    }
+                    return;
+                }
                 tray::show(w, cx);
                 match event {
                     MachineEvent::Connect(url, token) => {

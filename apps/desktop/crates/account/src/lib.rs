@@ -36,6 +36,7 @@ pub use identity::Identity as DeviceIdentity;
 use links::{Callback, DeviceLink, Origin};
 use local::Local;
 use restore::Restore;
+pub use roster::Sandbox as SandboxDevice;
 use std::{pin::Pin, sync::Arc};
 use url::Url;
 
@@ -54,6 +55,7 @@ pub fn persistent_origin(address: &str) -> bool {
 pub struct MachineAccess {
     pub local_device_id: Option<String>,
     pub changed_keys: std::collections::BTreeSet<String>,
+    pub sandboxes: std::collections::BTreeMap<String, SandboxDevice>,
 }
 
 #[cfg(not(feature = "relay"))]

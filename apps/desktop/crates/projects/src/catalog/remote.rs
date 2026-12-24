@@ -20,6 +20,36 @@ pub(super) fn deserialize<'de, D: Deserializer<'de>>(
     }))
 }
 
+pub(super) fn sign_in_key(raw: &str) -> Option<String> {
+    let remote = raw.trim();
+    if remote.contains('\\')
+        || remote.contains(char::is_control)
+        || remote.contains(char::is_whitespace)
+    {
+        return None;
+    }
+    if let Some((scheme, rest)) = remote.split_once("://") {
+        let (authority, _) = rest.split_once('/')?;
+        if !matches!(scheme, "https" | "http" | "ssh" | "git")
+            || authority.is_empty()
+            || authority.matches('@').count() > 1
+        {
+            return None;
+        }
+        let url = Url::parse(remote).ok()?;
+        return repository(&format!("https://{}{}", url.host_str()?, url.path()));
+    }
+
+    let (authority, path) = remote.split_once(':')?;
+    if authority.contains('/') || path.starts_with('/') {
+        return None;
+    }
+    let host = authority
+        .split_once('@')
+        .map_or(authority, |(_, host)| host);
+    repository(&format!("git@{host}:{path}"))
+}
+
 fn repository(remote: &str) -> Option<String> {
     if remote.contains(['?', '#', '\\'])
         || remote.contains(char::is_control)

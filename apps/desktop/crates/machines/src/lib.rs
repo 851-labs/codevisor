@@ -7,6 +7,7 @@ mod editor;
 mod enrollment;
 mod fields;
 mod forms;
+mod groups;
 mod hosts;
 mod invite;
 mod machine;
@@ -23,6 +24,7 @@ mod ui;
 
 pub use chat::{ChatAvailability, ChatMachine, ChatMachines, SandboxProfile};
 pub use cloud::CloudSession;
+pub use groups::{SandboxGroup, SandboxGroups};
 pub use hosts::SandboxHost;
 pub use remote::{MachineRequest, RemoteAccess, RemoteDestination};
 pub use reservation::{ReadySandbox, SandboxRequest, SandboxReservation};

@@ -23,9 +23,9 @@ pub(crate) struct Machine {
 
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Sandbox {
-    provider: String,
-    owner_device_id: String,
+pub struct Sandbox {
+    pub provider: String,
+    pub owner_device_id: String,
 }
 
 #[cfg(feature = "relay")]

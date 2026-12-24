@@ -2,10 +2,13 @@ mod attachments;
 mod catalog;
 mod commands;
 mod delivery;
+mod destination;
+pub(crate) use destination::RememberedDestination;
 mod draft;
 mod files;
 mod fleet;
 mod machine_picker;
+pub(crate) use machine_picker::sandbox_icon;
 mod menus;
 mod pending;
 mod popup;
@@ -49,6 +52,7 @@ pub enum LaunchEvent {
     Started(uuid::Uuid),
     Failed,
     Sent(Box<Pane>, desktop_core::ConnectionId),
+    Account,
     Machines {
         sandboxes: bool,
     },
@@ -59,6 +63,7 @@ pub enum LaunchEvent {
     Checkout(desktop_projects::MissingCheckout),
     AddProject(String),
     Preferred((String, String)),
+    Destination(Option<Box<RememberedDestination>>),
     Settings,
     ManageProjects(Option<String>),
 }
@@ -185,7 +190,9 @@ impl Launcher {
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(preview) = &self.attachments.preview {
+        if let Some(view) = self.git_prompt() {
+            view.focus_handle(cx).focus(window, cx);
+        } else if let Some(preview) = &self.attachments.preview {
             preview.update(cx, |view, cx| view.focus_attachment(window, cx));
         } else if let Some(picker) = self.model_picker() {
             picker.focus_handle(cx).focus(window, cx);

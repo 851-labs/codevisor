@@ -1,3 +1,4 @@
+mod git;
 mod guest;
 
 use super::{LaunchEvent, Launcher, Route, Target, start::Start};
@@ -12,12 +13,20 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Plan {
-    pub profile: String,
-    account: Option<String>,
-    host: Option<String>,
-    provider: String,
+    #[serde(flatten)]
+    pub choice: Choice,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_account: Option<String>,
     channel: String,
     reservation: Option<Reserved>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Choice {
+    pub profile: String,
+    account: Option<String>,
+    pub host: Option<String>,
+    provider: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,23 +36,44 @@ struct Reserved {
     harness: Option<String>,
 }
 
-impl Plan {
-    fn new(profile: &SandboxProfile, channel: &str) -> Self {
+impl Choice {
+    pub(super) fn from_group(group: &desktop_machines::SandboxGroup) -> Self {
+        Self {
+            profile: group.profile_id.clone(),
+            account: group.account_id.clone(),
+            host: group.host_machine_id.clone(),
+            provider: group.provider.clone(),
+        }
+    }
+
+    fn from_profile(profile: &SandboxProfile) -> Self {
         Self {
             profile: profile.id.clone(),
             account: profile.account_id.clone(),
             host: profile.host_machine_id.clone(),
             provider: profile.provider.clone(),
+        }
+    }
+
+    pub(super) fn plan(self, channel: &str, account: Option<String>) -> Plan {
+        Plan {
+            choice: self,
+            cloud_account: account,
             channel: channel.into(),
             reservation: None,
         }
     }
+}
 
-    fn matches(&self, profile: &SandboxProfile) -> bool {
-        self.profile == profile.id
-            && self.account == profile.account_id
-            && self.host == profile.host_machine_id
-            && self.provider == profile.provider
+impl Plan {
+    pub(super) fn matches(&self, profile: &SandboxProfile, account: Option<&str>) -> bool {
+        self.cloud_account
+            .as_deref()
+            .is_none_or(|id| Some(id) == account)
+            && self.choice.profile == profile.id
+            && self.choice.account == profile.account_id
+            && self.choice.host == profile.host_machine_id
+            && self.choice.provider == profile.provider
     }
 
     fn request(&mut self, project: &str, harness: Option<String>) -> Result<SandboxRequest> {
@@ -61,7 +91,7 @@ impl Plan {
         }
         Ok(SandboxRequest {
             sandbox_id: reservation.id.clone(),
-            profile_id: self.profile.clone(),
+            profile_id: self.choice.profile.clone(),
             project_id: reservation.project.clone(),
             harness_id: reservation.harness.clone(),
             release_channel: self.channel.clone(),
@@ -73,26 +103,36 @@ impl Plan {
 pub(super) struct Setup {
     pub message: Option<String>,
     prewarm: Option<Task<()>>,
+    interactive: bool,
+    git: Option<git::Pending>,
     machine: Option<SandboxReservation>,
     connecting: Option<(ReadySandbox, Start)>,
 }
 
 impl Setup {
     pub fn busy(&self) -> bool {
-        self.connecting.is_some()
+        self.connecting.is_some() || self.git.is_some()
     }
 }
 
 impl Launcher {
     pub(super) fn sandbox_unavailable(&self) -> Option<&str> {
         let plan = self.draft.sandbox.as_ref()?;
+        if self.fleet.account.is_none() && cfg!(feature = "relay") {
+            return Some("Sign in to Codevisor Cloud to use this sandbox.");
+        }
         if !self.routed() || !self.fleet.can_connect() {
             return Some("Connect to an approved machine to use this sandbox.");
         }
-        let Some(profile) = self.fleet.catalog.profile(&plan.profile) else {
-            return Some("Refresh the machine list to verify the sandbox profile.");
+        if self.fleet.loading_catalog() && plan.reservation.is_none() {
+            return Some("Checking sandbox availability…");
+        }
+        let Some(profile) = self.fleet.catalog.profile(&plan.choice.profile) else {
+            return Some(
+                "This sandbox profile is unavailable. Choose another destination or refresh.",
+            );
         };
-        if !plan.matches(profile) {
+        if !plan.matches(profile, self.fleet.account.as_deref()) {
             return Some("This sandbox profile changed. Review it before sending.");
         }
         if plan.reservation.is_none() && !profile.is_available() {
@@ -118,7 +158,9 @@ impl Launcher {
         if self.sandbox.message.is_none() {
             return;
         }
-        if self.sandbox.prewarm.is_some() {
+        if self.sandbox.git.is_some() {
+            self.stop_git_review(None, cx);
+        } else if self.sandbox.prewarm.is_some() {
             self.clear_sandbox(cx);
             self.save_draft(cx);
         } else {
@@ -132,6 +174,7 @@ impl Launcher {
 
     pub(super) fn clear_sandbox(&mut self, cx: &mut Context<Self>) {
         self.cancel_prewarm(cx);
+        self.sandbox.interactive = false;
         self.draft.sandbox = None;
     }
 
@@ -154,13 +197,17 @@ impl Launcher {
         if let Some(plan) = &mut self.draft.sandbox {
             plan.reservation = None;
         }
-        self.sandbox = Setup::default();
+        self.sandbox = Setup {
+            interactive: self.sandbox.interactive,
+            ..Setup::default()
+        };
     }
 
     pub(super) fn select_sandbox(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.configuration_locked() || self.draft.target.pane().is_some() || !self.routed() {
             return;
         }
+        self.cancel_machine_switch();
         let Some(profile) = self.fleet.catalog.profile(id) else {
             self.fleet.notice = Some("Refresh the sandbox profiles and try again.".into());
             return;
@@ -169,14 +216,17 @@ impl Launcher {
             self.fleet.notice = Some("Connect to an approved machine to use this sandbox.".into());
             return;
         }
-        let plan = Plan::new(profile, &self.fleet.channel);
+        let plan =
+            Choice::from_profile(profile).plan(&self.fleet.channel, self.fleet.account.clone());
         if self
             .draft
             .sandbox
             .as_ref()
-            .is_some_and(|p| p.matches(profile))
+            .is_some_and(|p| p.matches(profile, self.fleet.account.as_deref()))
         {
             self.fleet.notice = None;
+            self.sandbox.interactive = true;
+            self.remember_destination(cx);
             self.prewarm_sandbox(cx);
             return;
         }
@@ -185,6 +235,8 @@ impl Launcher {
         self.send_error = None;
         self.draft.identity = Default::default();
         self.draft.sandbox = Some(plan);
+        self.sandbox.interactive = true;
+        self.remember_destination(cx);
         self.save_draft(cx);
         self.prewarm_sandbox(cx);
     }
@@ -193,15 +245,26 @@ impl Launcher {
         let Some(plan) = &self.draft.sandbox else {
             return;
         };
-        if self.configuration_locked()
+        if !self.sandbox.interactive
+            || self.configuration_locked()
             || self.sandbox_unavailable().is_some()
             || plan.reservation.is_some()
             || self.sandbox.machine.is_some()
             || self
                 .fleet
                 .catalog
-                .profile(&plan.profile)
+                .profile(&plan.choice.profile)
                 .is_none_or(|p| p.waits_for_send || !p.is_available())
+        {
+            return;
+        }
+        self.check_prewarm(cx);
+    }
+
+    fn start_prewarm(&mut self, cx: &mut Context<Self>) {
+        if self.configuration_locked()
+            || !self.sandbox.interactive
+            || self.sandbox_unavailable().is_some()
         {
             return;
         }
@@ -258,10 +321,10 @@ impl Launcher {
             .as_mut()
             .context("Choose a sandbox profile.")?;
         let profile = catalog
-            .profile(&plan.profile)
+            .profile(&plan.choice.profile)
             .context("Refresh the sandbox profiles before sending.")?;
         ensure!(
-            plan.matches(profile),
+            plan.matches(profile, self.fleet.account.as_deref()),
             "This sandbox profile changed. Review it before sending."
         );
         let resume = plan.reservation.is_some() && self.sandbox.machine.is_none();
@@ -439,26 +502,4 @@ impl Launcher {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn a_restored_reservation_reuses_the_same_sandbox_and_rejects_a_changed_project() {
-        let mut plan = Plan {
-            profile: "p".into(),
-            account: Some("account".into()),
-            host: None,
-            provider: "cloud".into(),
-            channel: "alpha".into(),
-            reservation: None,
-        };
-        let request = plan.request("project", Some("agent".into())).unwrap();
-        let mut restored: Plan =
-            serde_json::from_slice(&serde_json::to_vec(&plan).unwrap()).unwrap();
-        assert_eq!(restored.request("project", None).unwrap(), request);
-        assert!(restored.request("other", None).is_err());
-        let next = restored.request("project", Some("new".into())).unwrap();
-        assert_eq!(next.sandbox_id, request.sandbox_id);
-        assert_eq!(next.release_channel, "alpha");
-        assert_eq!(next.harness_id.as_deref(), Some("new"));
-    }
-}
+mod tests;

@@ -156,10 +156,13 @@ fn settings(bytes: &[u8]) -> Update {
     struct Namespace<'a> {
         namespace: &'a str,
     }
-    if payload::<Namespace<'_>>(bytes).is_ok_and(|change| change.namespace == "feature-flags") {
-        Update::FeatureFlags
-    } else {
-        Update::Settings
+    match payload::<Namespace<'_>>(bytes)
+        .ok()
+        .map(|change| change.namespace)
+    {
+        Some("feature-flags") => Update::FeatureFlags,
+        Some("sandbox-accounts" | "sandbox-profiles") => Update::SandboxProfiles,
+        _ => Update::Settings,
     }
 }
 

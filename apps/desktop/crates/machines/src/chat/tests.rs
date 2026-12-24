@@ -133,11 +133,11 @@ fn capability_and_capacity_come_from_the_creator_even_when_the_composer_is_capab
     assert!(choices(data(), Some(peer)).reserve(request()).is_err());
     let mut peer = studio();
     peer.availability = None;
-    let checking = choices(data(), Some(peer));
-    assert_eq!(
-        checking.profile("vm").unwrap().availability,
-        ChatAvailability::Checking
+    let unavailable = choices(data(), Some(peer));
+    assert!(
+        matches!(unavailable.profile("vm").unwrap().availability,ChatAvailability::Unavailable(ref reason) if reason.contains("Refresh"))
     );
+    assert!(unavailable.reserve(request()).is_err());
 
     let list = choices(data(), Some(studio()));
     assert!(list.machine("there").unwrap().can_host("tart"));
@@ -146,6 +146,24 @@ fn capability_and_capacity_come_from_the_creator_even_when_the_composer_is_capab
     let local = list.profile("container").unwrap();
     assert_eq!(local.host_machine_id.as_deref(), Some("here"));
     assert!(!local.is_available());
+}
+
+#[test]
+fn a_connected_host_without_the_sandbox_service_does_not_leave_availability_pending() {
+    let mut peer = studio();
+    peer.availability = None;
+    peer.capabilities.clear();
+    let result = choices(data(), Some(peer));
+    assert_eq!(
+        result.profile("vm").unwrap().availability,
+        ChatAvailability::Unavailable("Studio can’t run this sandbox profile.".into())
+    );
+    assert!(result.reserve(request()).is_err());
+    let disconnected = choices(data(), None);
+    assert_eq!(
+        disconnected.profile("vm").unwrap().availability,
+        ChatAvailability::Unavailable("The sandbox host isn’t connected.".into())
+    );
 }
 
 #[test]

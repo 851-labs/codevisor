@@ -4,6 +4,41 @@ use desktop_machines::{MachinesPane, RemoteDestination};
 use gpui::{Context, Entity, Window};
 
 impl Desk {
+    pub(super) fn sandbox_group(&self) -> Option<&desktop_machines::SandboxGroup> {
+        if self.loading
+            || self.offline.is_some()
+            || !self.routes.approved(&self.machine.id, &self.client)
+        {
+            return None;
+        }
+        self.sandbox_group.as_ref()
+    }
+
+    pub(crate) fn set_sandbox_group(
+        &mut self,
+        group: Option<&desktop_machines::SandboxGroup>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sandbox_group.as_ref() != group {
+            self.sandbox_group = group.cloned();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn refresh_machine_settings(&self, cx: &mut Context<Self>) {
+        if let Some(view) = self.machines_view.as_ref().and_then(|pane| pane.upgrade()) {
+            view.update(cx, |pane, cx| pane.refresh(cx));
+        }
+    }
+
+    pub(crate) fn machines_changed(&self, cx: &mut Context<Self>) {
+        for launcher in self.launchers() {
+            launcher.update(cx, |view, cx| view.machines_changed(cx));
+        }
+        self.apply_bot_options(cx);
+        self.refresh_machine_settings(cx);
+    }
+
     pub fn set_routes(
         &mut self,
         routes: Routes,
@@ -86,7 +121,7 @@ impl Desk {
             .alpha_updates_enabled;
         let cloud = self.cloud.clone().filter(|_| self.can_connect_draft());
         view.update(cx, |view, cx| {
-            view.set_routes(endpoints, cloud, alpha, w, cx)
+            view.set_routes(endpoints, cloud, self.routes.account.clone(), alpha, w, cx)
         });
     }
 
@@ -228,6 +263,37 @@ impl Desk {
         } else {
             self.notice = Some("Choose a workspace on this sandbox.".into());
         }
+    }
+
+    pub(super) fn sandbox_owner(&self, profile: &desktop_machines::SandboxGroup) -> bool {
+        let connection = self.client.connection_id();
+        !self.loading
+            && self.offline.is_none()
+            && self.cloud.is_some()
+            && !self.client.is_runner()
+            && profile.owner == Some(connection)
+            && self.routes.approved(&self.machine.id, &self.client)
+            && self.routes.devices.get(&connection) == Some(&profile.owner_device_id)
+    }
+
+    pub(super) fn open_sandbox_chat(
+        &mut self,
+        profile: &desktop_machines::SandboxGroup,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.sandbox_owner(profile)
+            || !self
+                .sidebar_desks(cx)
+                .any(|desk| desk.sandbox_group() == Some(profile))
+        {
+            self.notice = Some("This sandbox profile is no longer available.".into());
+            cx.notify();
+            return;
+        }
+        self.get_started(w, cx);
+        self.home
+            .update(cx, |home, cx| home.choose_sandbox_group(profile, cx));
     }
 
     pub(super) fn new_project_chat(

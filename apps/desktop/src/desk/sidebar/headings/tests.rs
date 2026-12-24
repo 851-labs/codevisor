@@ -28,6 +28,7 @@ fn group(id: Id, roots: Vec<&Workspace>) -> Group<'_> {
     Group {
         id,
         title: "Example".into(),
+        sandbox: None,
         roots,
         closed: true,
         more: false,
@@ -212,4 +213,47 @@ fn a_checkout_without_open_workspaces_still_receives_its_repository_shortcut() {
     .unwrap();
     assert_eq!(chat.connection, local);
     assert_eq!(chat.project.unwrap().id, "local");
+}
+
+#[test]
+fn a_sandbox_heading_rechecks_the_owner_and_profile_before_starting_a_chat() {
+    let owner = connection();
+    let group = desktop_machines::SandboxGroup {
+        profile_id: "profile".into(),
+        name: "Development".into(),
+        provider: "tart".into(),
+        owner_device_id: "device".into(),
+        owner: Some(owner),
+        host_machine_id: Some("host".into()),
+        account_id: Some("account".into()),
+    };
+    let target = |group| NewChatTarget {
+        connection: owner,
+        machine: "host".into(),
+        project: None,
+        sandbox: Some(Box::new(group)),
+    };
+    let original = target(group.clone());
+    assert!(original.revalidate(Some(target(group.clone()))).is_some());
+    assert!(original.revalidate(None).is_none());
+    for changed in [
+        desktop_machines::SandboxGroup {
+            owner: Some(connection()),
+            ..group.clone()
+        },
+        desktop_machines::SandboxGroup {
+            host_machine_id: Some("peer".into()),
+            ..group.clone()
+        },
+        desktop_machines::SandboxGroup {
+            account_id: None,
+            ..group.clone()
+        },
+        desktop_machines::SandboxGroup {
+            profile_id: "replacement".into(),
+            ..group
+        },
+    ] {
+        assert!(original.revalidate(Some(target(changed))).is_none());
+    }
 }

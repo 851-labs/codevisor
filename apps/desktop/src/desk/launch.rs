@@ -93,6 +93,14 @@ impl Desk {
                 }
                 self.reveal_sent(pane, window, cx);
             }
+            LaunchEvent::Destination(value) => {
+                if launcher == &self.home
+                    && self.state.new_chat_destination.as_ref() != value.as_deref()
+                {
+                    self.state.new_chat_destination = value.as_deref().cloned();
+                    self.save(cx);
+                }
+            }
             LaunchEvent::Preferred(key) => {
                 if let Some(connection) = launcher.read(cx).connection()
                     && connection != self.client.connection_id()
@@ -122,6 +130,7 @@ impl Desk {
                     self.manage_projects(project.as_deref(), window, cx);
                 }
             }
+            LaunchEvent::Account => cx.emit(DeskEvent::Account),
             LaunchEvent::Machines { sandboxes } => self.machines(*sandboxes, window, cx),
             LaunchEvent::Connect { device, .. } if !self.visible => {
                 launcher.update(cx, |view, cx| {

@@ -62,7 +62,7 @@ impl Values {
             let value = if prefix == "project:" {
                 strings(order::shared_projects(order).map(swift))
             } else {
-                strings(order.map(str::to_owned))
+                strings(order::shared_machines(&state.group_order).map(str::to_owned))
             };
             self.0.insert(name, value);
         }
@@ -192,10 +192,7 @@ impl Incoming<'_> {
                         order.iter().map(|s| local(s)).collect(),
                     );
                 } else {
-                    state.group_order.retain(|s| !s.starts_with(prefix));
-                    state
-                        .group_order
-                        .extend(order.into_iter().map(|id| format!("{prefix}{id}")));
+                    order::apply_machines(&mut state.group_order, order);
                 }
             }
         }

@@ -269,6 +269,16 @@ impl Shell {
                 this.identity_mismatch(desk, w, cx);
                 return;
             }
+            if matches!(event, DeskEvent::SandboxProfilesChanged) {
+                if this.desks.iter().any(|server| &server.desk == desk) {
+                    if desk.read(cx).can_connect_draft() {
+                        this.machines_changed(w, cx);
+                    } else {
+                        desk.update(cx, |desk, cx| desk.refresh_machine_settings(cx));
+                    }
+                }
+                return;
+            }
             if matches!(event, DeskEvent::Reconnected) {
                 this.network_changed(cx);
             }
@@ -312,7 +322,7 @@ impl Shell {
                         this.connect_bot_guest(device, sandbox, *refresh, cx);
                     }
                 }
-                DeskEvent::IdentityMismatch => return,
+                DeskEvent::IdentityMismatch | DeskEvent::SandboxProfilesChanged => return,
                 DeskEvent::Reconnected | DeskEvent::SetupChanged => this.setup_changed(w, cx),
                 DeskEvent::Account => this.show_account(w, cx),
                 DeskEvent::FeaturesChanged => this.sync_agent_access(cx),
