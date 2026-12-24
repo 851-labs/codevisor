@@ -10,6 +10,10 @@ pub(crate) struct FallbackNotice {
 }
 
 impl FallbackNotice {
+    pub(crate) fn pending(&self) -> bool {
+        self.current.is_some()
+    }
+
     fn apply(&mut self, event: &ModelFallback) -> bool {
         if event.cursor <= self.cursor {
             return false;

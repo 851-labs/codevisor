@@ -9,6 +9,7 @@ pub mod composer;
 mod config;
 mod controls;
 mod draft;
+mod idle;
 mod menu;
 mod model_change;
 pub mod model_picker;
@@ -34,6 +35,7 @@ mod slash;
 pub mod staging;
 mod state;
 mod submission;
+mod transcript;
 mod upload;
 
 use std::collections::HashMap;
@@ -42,7 +44,7 @@ use action::SessionApi;
 use attachments::Chip;
 use config::{Catalog, Configuration, Scope};
 use desktop_core::Client;
-use desktop_transcript::{TranscriptEvent, TranscriptPane};
+use desktop_transcript::TranscriptPane;
 use gpui::{AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, Task, Window};
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use menu::Menu;
@@ -218,82 +220,7 @@ impl ChatPane {
                     markup.update(cx, |this, cx| this.attach_markup(name, image, window, cx))?
                 })
         });
-        Self::wire_retry(&transcript, window, cx);
-        cx.subscribe_in(&transcript, window, Self::session_progress)
-            .detach();
-        cx.subscribe_in(&transcript, window, Self::queue_update)
-            .detach();
-        cx.subscribe_in(&transcript, window, Self::session_summary)
-            .detach();
-        cx.subscribe(
-            &transcript,
-            |pane, _, action: &desktop_transcript::BotAction, cx| {
-                pane.bot_action(action, cx);
-            },
-        )
-        .detach();
-        cx.subscribe(
-            &transcript,
-            |this, _, event: &desktop_transcript::OpenHarnessAccounts, cx| {
-                if !this.api.client.is_runner()
-                    && this.can_compose(cx)
-                    && event.session_id == this.session_id
-                    && event.connection_id == this.connection_id()
-                {
-                    cx.emit(event.clone());
-                }
-            },
-        )
-        .detach();
-        cx.subscribe(
-            &transcript,
-            |_, _, agent: &desktop_transcript::OpenSubagent, cx| {
-                cx.emit(agent.clone());
-            },
-        )
-        .detach();
-        cx.subscribe(
-            &transcript,
-            |_, _, link: &desktop_transcript::OpenMarkdownLink, cx| {
-                cx.emit(link.clone());
-            },
-        )
-        .detach();
-        cx.subscribe(&transcript, |_, _, target: &OpenDocument, cx| {
-            cx.emit(ChatEvent::OpenDocument(target.clone()));
-        })
-        .detach();
-        cx.subscribe_in(
-            &transcript,
-            window,
-            |this, _, _: &desktop_transcript::DismissLivePreview, window, cx| {
-                this.dismiss_live_preview(cx);
-                this.sync_previews(window, cx);
-            },
-        )
-        .detach();
-        cx.subscribe(&transcript, Self::model_fallback).detach();
-        cx.observe_in(&transcript, window, |this, transcript, window, cx| {
-            this.sync_thread(transcript.read(cx).has_open_bot_thread(), cx);
-            this.confirm_messages(cx);
-            if !this.api.client.is_runner() {
-                this.sync_previews(window, cx);
-                this.restore_plugin_tabs(window, cx);
-                this.reconcile_plugin(window, cx);
-            }
-            this.sync_active_question(window, cx);
-        })
-        .detach();
-        cx.subscribe_in(
-            &transcript,
-            window,
-            |this, _, event: &TranscriptEvent, window, cx| match event {
-                TranscriptEvent::Quote(text) => this.insert(text.clone(), window, cx),
-                TranscriptEvent::OpenFile(path) => cx.emit(ChatEvent::OpenFile(path.clone())),
-                TranscriptEvent::RefreshSession => this.refresh(window, cx),
-            },
-        )
-        .detach();
+        Self::observe_transcript(&transcript, window, cx);
 
         let editor = cx.new(|cx| {
             TextareaState::new(window, cx)

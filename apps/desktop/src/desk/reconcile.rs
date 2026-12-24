@@ -66,7 +66,9 @@ impl Desk {
             }
             let connection = match content {
                 Content::Chat(_, chat) => Some(chat.read(cx).connection_id()),
-                Content::Subagent(_, connection, _) => Some(*connection),
+                Content::Subagent(_, connection, _) | Content::DormantChat(_, connection) => {
+                    Some(*connection)
+                }
                 _ => None,
             };
             if let (Some(connection), Some(pane)) = (connection, pane) {

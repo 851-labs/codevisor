@@ -26,18 +26,20 @@ pub(crate) struct Previews {
     last: Option<PreviewTool>,
     shown: ChatPreview,
     active: ChatPreview,
-    hidden: bool,
+    pub(super) hidden_since: Option<std::time::Instant>,
     thread: bool,
     covered: bool,
 }
 
 impl Previews {
     fn obscured(&self, overlay: bool) -> bool {
-        self.hidden || self.thread || self.covered || overlay
+        self.hidden_since.is_some() || self.thread || self.covered || overlay
     }
 
     fn pause_browser(&self) -> bool {
-        self.hidden || self.thread || self.computer && self.last != Some(PreviewTool::Browser)
+        self.hidden_since.is_some()
+            || self.thread
+            || self.computer && self.last != Some(PreviewTool::Browser)
     }
 
     fn preferred(&self, browser: bool, app: bool) -> ChatPreview {
@@ -89,9 +91,8 @@ impl ChatPane {
     }
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        let hidden = !visible;
-        if self.previews.hidden != hidden {
-            self.previews.hidden = hidden;
+        if self.previews.hidden_since.is_some() == visible {
+            self.previews.hidden_since = (!visible).then(std::time::Instant::now);
             #[cfg(feature = "screen")]
             self.update_computer_preview(cx);
             self.cover_transcript(cx);
@@ -247,7 +248,7 @@ mod tests {
         assert!(!previews.pause_browser());
         assert_eq!(previews.preferred(false, false), ChatPreview::Computer);
         assert_eq!(previews.preferred(true, false), ChatPreview::Browser);
-        previews.hidden = true;
+        previews.hidden_since = Some(std::time::Instant::now());
         assert!(previews.pause_browser());
     }
 
@@ -278,7 +279,7 @@ mod tests {
         previews.covered = false;
         assert_eq!(previews.present(true), None);
         assert_eq!(previews.present(false), Some(ChatPreview::Computer));
-        previews.hidden = true;
+        previews.hidden_since = Some(std::time::Instant::now());
         assert_eq!(previews.present(false), Some(ChatPreview::None));
         assert_eq!(previews.shown, ChatPreview::Computer);
     }

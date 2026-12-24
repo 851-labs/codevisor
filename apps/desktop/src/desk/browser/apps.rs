@@ -264,7 +264,7 @@ impl Desk {
             let owner = self.state.plugin_owners.get(&pane.id).map(String::as_str);
             let chat = owner_chat(self.nav.panes_for(&pane.workspace_id), owner).cloned();
             if let Some(chat) = chat
-                && !self.views.contains_key(&chat.id)
+                && self.needs_view(&chat.id)
                 && !self.browser_tabs.apps.returning.contains_key(&pane.id)
                 && let Some(view) = self.make_pane(&chat, w, cx)
             {

@@ -1,19 +1,13 @@
+mod content;
+pub(super) use content::Content;
 mod split;
 use super::{Desk, Destination};
-use crate::{
-    launch::Launcher,
-    layout::{DIVIDER, Tree, floating::Size},
-};
-use desktop_browser::BrowserPane;
-use desktop_chat::ChatPane;
+use crate::layout::{DIVIDER, Tree, floating::Size};
 use desktop_core::navigation::Pane;
 use desktop_inspector::FilePane;
 use desktop_terminal::{TerminalEvent, TerminalPane};
 use desktop_ui::{column, muted, row};
-use gpui::{
-    App, Context, Entity, Focusable, IntoElement, MouseButton, Window, div, prelude::*, px,
-    relative,
-};
+use gpui::{Context, Focusable, IntoElement, MouseButton, Window, div, prelude::*, px, relative};
 use gpui_component::ActiveTheme;
 
 #[derive(Clone, PartialEq)]
@@ -21,100 +15,6 @@ struct Divider(String, String);
 impl gpui::Render for Divider {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         gpui::Empty
-    }
-}
-
-pub(super) enum Content {
-    Blank(Entity<super::blank::Blank>),
-    Chat(String, Entity<ChatPane>),
-    Subagent(
-        crate::layout::Subagent,
-        desktop_core::ConnectionId,
-        Entity<desktop_transcript::TranscriptPane>,
-    ),
-    File(Pane, Entity<FilePane>),
-    Browser(Pane, Entity<BrowserPane>),
-    #[cfg(feature = "screen")]
-    Screen(String, Entity<desktop_screen::ScreenPane>),
-    New(Entity<Launcher>),
-    Terminal(String, Entity<TerminalPane>),
-}
-
-impl Content {
-    pub(super) fn matches(&self, pane: &Pane) -> bool {
-        match self {
-            #[cfg(feature = "screen")]
-            Self::Screen(kind, _) => kind == &pane.pane_type && pane.provider_id == "codevisor",
-            Self::File(p, _) => {
-                p.workspace_id == pane.workspace_id
-                    && p.provider_id == pane.provider_id
-                    && p.resource_server_id == pane.resource_server_id
-                    && p.resource_kind == pane.resource_kind
-                    && p.resource_id == pane.resource_id
-                    && p.checkout_id == pane.checkout_id
-                    && p.created_at == pane.created_at
-                    && (pane.pane_type == "review" || p.metadata == pane.metadata)
-                    && p.pane_type == pane.pane_type
-            }
-            Self::Browser(p, _) => {
-                p.workspace_id == pane.workspace_id
-                    && p.provider_id == pane.provider_id
-                    && p.resource_server_id == pane.resource_server_id
-                    && p.resource_kind == pane.resource_kind
-                    && (p.provider_id != "plugin-app" || p.metadata == pane.metadata)
-                    && p.pane_type == pane.pane_type
-                    && p.resource_id == pane.resource_id
-            }
-            Self::Blank(_) => crate::layout::LocalTab::is_blank(pane),
-            Self::Chat(id, _) => pane.session_id() == Some(id),
-            Self::Subagent(agent, _, _) => {
-                crate::layout::LocalTab::is_subagent(pane)
-                    && pane.resource_id.as_deref() == Some(agent.tool_call_id.as_str())
-                    && pane.resource_server_id == agent.server
-            }
-            Self::New(_) => pane.pane_type == "chat" && pane.session_id().is_none(),
-            Self::Terminal(key, _) => {
-                pane.pane_type == "terminal" && pane.resource_id.as_ref().unwrap_or(&pane.id) == key
-            }
-        }
-    }
-
-    pub(super) fn set_visible(&self, visible: bool, cx: &mut App) {
-        match self {
-            Self::Chat(_, view) => view.update(cx, |chat, cx| chat.set_visible(visible, cx)),
-            Self::Terminal(_, term) => term.update(cx, |term, cx| term.set_visible(visible, cx)),
-            #[cfg(feature = "screen")]
-            Self::Screen(_, view) => view.update(cx, |pane, cx| pane.set_visible(visible, cx)),
-            _ => {}
-        }
-    }
-
-    fn element(&self) -> gpui::AnyElement {
-        match self {
-            Self::Chat(_, view) => view.clone().into_any_element(),
-            Self::Subagent(_, _, view) => view.clone().into_any_element(),
-            #[cfg(feature = "screen")]
-            Self::Screen(_, v) => v.clone().into_any_element(),
-            Self::File(_, v) => v.clone().into_any_element(),
-            Self::Browser(_, v) => v.clone().into_any_element(),
-            Self::New(view) => view.clone().into_any_element(),
-            Self::Blank(view) => view.clone().into_any_element(),
-            Self::Terminal(_, view) => view.clone().into_any_element(),
-        }
-    }
-
-    fn focus(&self, window: &mut Window, cx: &mut App) {
-        match self {
-            Self::Chat(_, view) => view.update(cx, |view, cx| view.focus(window, cx)),
-            Self::Subagent(..) => {}
-            #[cfg(feature = "screen")]
-            Self::Screen(_, v) => gpui::Focusable::focus_handle(v.read(cx), cx).focus(window, cx),
-            Self::File(_, view) => view.update(cx, |view, cx| view.focus(window, cx)),
-            Self::Browser(_, v) => v.update(cx, |v, cx| v.focus(window, cx)),
-            Self::Blank(view) => view.update(cx, |view, cx| view.focus(window, cx)),
-            Self::New(view) => view.update(cx, |view, cx| view.focus(window, cx)),
-            Self::Terminal(_, view) => view.update(cx, |view, cx| view.focus(window, cx)),
-        }
     }
 }
 
@@ -174,7 +74,7 @@ impl Desk {
             .cloned()
             .collect::<Vec<_>>();
         for pane in &visible {
-            if !self.views.contains_key(&pane.id)
+            if self.needs_view(&pane.id)
                 && let Some(content) = self.make_pane(pane, window, cx)
             {
                 self.views.insert(pane.id.clone(), content);
@@ -215,6 +115,7 @@ impl Desk {
         for (id, content) in &self.views {
             content.set_visible(visible.iter().any(|pane| &pane.id == id), cx);
         }
+        super::chats::trim_idle(cx);
         if let Some(pane) = self.current() {
             window.set_window_title(self.pane_title(pane));
         } else {
@@ -244,6 +145,14 @@ impl Desk {
         }
         if crate::layout::LocalTab::is_subagent(pane) {
             return self.subagent_view(pane, window, cx);
+        }
+        if let Some(Content::DormantChat(session, connection)) = self.views.get(&pane.id)
+            && pane.session_id() == Some(session)
+            && self
+                .session_client(pane.resource_server_id.as_deref())
+                .is_some_and(|client| client.connection_id() == *connection)
+        {
+            return self.chat_view(pane, session, window, cx);
         }
         let ws = self.nav.workspace(&pane.workspace_id)?;
         let client = self.client.clone();

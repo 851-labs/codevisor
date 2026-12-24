@@ -48,6 +48,13 @@ pub(crate) struct Media {
 }
 
 impl Media {
+    pub(crate) fn idle(&self) -> bool {
+        self.viewer.is_none()
+            && self.copying.is_none()
+            && !self.menu_open()
+            && !self.downloads.running()
+    }
+
     pub(crate) fn menu_open(&self) -> bool {
         self.menu.is_some()
     }

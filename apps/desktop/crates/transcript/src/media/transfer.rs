@@ -225,6 +225,12 @@ struct Entry {
 pub(crate) struct Downloads(Vec<Entry>);
 
 impl Downloads {
+    pub(super) fn running(&self) -> bool {
+        self.0
+            .iter()
+            .any(|entry| matches!(entry.status, Download::Running))
+    }
+
     pub fn status(&self, source: &Source) -> Option<&Download> {
         self.0
             .iter()
