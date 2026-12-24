@@ -11,6 +11,7 @@ use gpui::{Context, FollowMode, Window};
 
 pub(crate) struct Conversation {
     pub log: Log,
+    pub(crate) recent: bot_thread::Recent,
     pub(super) outbox: Outbox,
     pub typing: Typing,
     pub archived: bool,
@@ -20,6 +21,7 @@ impl Conversation {
     pub fn new(client: &Client, session: &str, cx: &mut Context<TranscriptPane>) -> Self {
         Self {
             log: Log::default(),
+            recent: Default::default(),
             outbox: Outbox::default(),
             typing: Typing::new(client, session, cx),
             archived: false,

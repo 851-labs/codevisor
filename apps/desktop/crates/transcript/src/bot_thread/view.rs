@@ -24,7 +24,7 @@ const AVATAR: f32 = 28.;
 const SPACING: f32 = 6.;
 
 pub(crate) struct Header {
-    details: Arc<Details>,
+    pub(super) details: Arc<Details>,
     portraits: Portraits,
 }
 

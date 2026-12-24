@@ -1,4 +1,4 @@
-use crate::{TranscriptPane, bot_thread, feed::Request};
+use crate::{TranscriptPane, bot_thread};
 use gpui::{Context, FollowMode, Window, px};
 
 impl TranscriptPane {
@@ -88,10 +88,10 @@ impl TranscriptPane {
             _ => return,
         }
         if self.list.logical_scroll_top().item_ix == 0
-            && let Some(cursor) = &self.visible_history().before
+            && let Some(request) = self.earlier_request()
             && !self.list.is_following_tail()
         {
-            self.load(Request::Older(cursor.clone()), cx);
+            self.load(request, cx);
         }
         cx.stop_propagation();
         cx.notify();

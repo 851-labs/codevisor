@@ -81,9 +81,13 @@ impl Participant {
     }
 
     fn belongs_to(&self, bot: &Bot) -> bool {
-        self.bot_id
-            .as_ref()
-            .is_some_and(|id| id.eq_ignore_ascii_case(&bot.id))
+        self.machine_id
+            .as_deref()
+            .is_none_or(|machine| machine == bot.server_id)
+            && self
+                .bot_id
+                .as_ref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(&bot.id))
             && self.agent_id.eq_ignore_ascii_case(&bot.session_id)
     }
 
@@ -95,26 +99,39 @@ impl Participant {
 }
 
 impl Details {
+    pub(super) fn same_thread(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.bot.server_id == other.bot.server_id
+            && self.bot.id == other.bot.id
+            && self.bot.session_id == other.bot.session_id
+            && self.peer.same_party(&other.peer)
+    }
+
     pub(super) async fn resolve(client: &Client, session: &str, id: &str) -> Result<Option<Self>> {
         ensure!(valid_id(id), "Invalid thread");
         let bots: Vec<Bot> = read(client, "/v1/bots").await?;
-        let Some(bot) = bots
+        let mut owners = bots
             .iter()
-            .find(|bot| bot.session_id.eq_ignore_ascii_case(session))
-        else {
+            .filter(|bot| bot.session_id.eq_ignore_ascii_case(session));
+        let Some(bot) = owners.next() else {
             return Ok(None);
         };
-        ensure!(
-            valid_id(&bot.id) && !bot.server_id.is_empty(),
-            "Invalid bot"
-        );
+        if owners.next().is_some()
+            || !valid_id(&bot.id)
+            || client.verified_server_id() != Some(&bot.server_id)
+        {
+            return Ok(None);
+        }
         let path = format!("/v1/bots/{}/threads", segment(&bot.id));
         let threads: Vec<Thread> = read(client, &path).await?;
-        threads
-            .into_iter()
-            .find(|thread| thread.thread_id == id)
-            .map(|thread| Self::verified(bot, &bots, thread))
-            .transpose()
+        let mut matches = threads.into_iter().filter(|thread| thread.thread_id == id);
+        let Some(thread) = matches.next() else {
+            return Ok(None);
+        };
+        if matches.next().is_some() {
+            return Ok(None);
+        }
+        Ok(Self::verified(bot, &bots, thread).ok())
     }
 
     pub(super) fn verified(bot: &Bot, bots: &[Bot], thread: Thread) -> Result<Self> {

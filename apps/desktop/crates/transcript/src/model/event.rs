@@ -140,6 +140,10 @@ impl EventMarker {
         Self { events, thread_id }
     }
 
+    pub(crate) fn visible_in_bot(&self) -> bool {
+        self.events.iter().any(|event| event.kind.shown_in_bot())
+    }
+
     pub fn for_bot(self: &Arc<Self>) -> Option<Arc<Self>> {
         if self.events.iter().all(|event| event.kind.shown_in_bot()) {
             return Some(self.clone());

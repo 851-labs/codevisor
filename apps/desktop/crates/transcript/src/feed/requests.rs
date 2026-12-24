@@ -23,6 +23,10 @@ impl Session {
         Box::pin(async move {
             let response = async {
                 Ok(match &request {
+                    Request::EarlierActivity(cursor) => {
+                        anyhow::ensure!(conversation, "Not a bot conversation");
+                        Loaded::Older(super::activity::load(&api, cursor).await?)
+                    }
                     Request::Older(cursor) if conversation => {
                         let page = api.conversation(Some(cursor.parse()?)).await?;
                         Loaded::Conversation(api.session.clone(), page)
@@ -56,6 +60,11 @@ impl Session {
                     self.changed |= log.older(&session, cursor, page)?;
                 }
                 return Ok(());
+            }
+            (Request::EarlierActivity(cursor), Loaded::Older(page))
+                if self.bot.is_some() && Some(cursor) == self.history.before.as_ref() =>
+            {
+                super::activity::prepend(&mut self.history, page);
             }
             (Request::Older(cursor), Loaded::Older(page))
                 if Some(cursor) == self.history.before.as_ref() =>

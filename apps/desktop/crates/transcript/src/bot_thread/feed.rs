@@ -1,4 +1,5 @@
 use super::{
+    Saved,
     contract::Details,
     history::Log,
     live::{self, Change, Cursor},
@@ -20,36 +21,50 @@ pub(crate) async fn run(
     client: Client,
     session: String,
     id: String,
+    saved: Option<Box<Saved>>,
     commands: Receiver<Request>,
     updates: Sender<Update>,
 ) -> Result<()> {
+    let (mut owner, log) = saved.map_or_else(
+        || (None, Log::default()),
+        |saved| (Some(saved.thread), saved.log),
+    );
     let mut reader = Reader {
         client,
         commands,
         updates,
-        log: Log::default(),
+        log,
     };
     let mut failures = 0;
     while !reader.commands.is_closed() {
-        let details = Details::resolve(&reader.client, &session, &id).await;
-        let thread = match details {
-            Ok(Some(details)) => Arc::new(details),
-            Ok(None) => {
-                reader.updates.send(Update::Thread(None)).await?;
-                return Ok(());
+        let (thread, stream) = match reader.connect(&session, &id).await {
+            Ok((Some(details), stream))
+                if owner
+                    .as_ref()
+                    .is_none_or(|previous| previous.same_thread(&details)) =>
+            {
+                (Arc::new(details), stream)
             }
-            Err(_) => {
+            Err(error) if crate::cache::revocation(&error).is_none() => {
                 reader.status(Some("Couldn’t open thread")).await?;
                 reader.wait(None, backoff(&mut failures)).await?;
                 continue;
             }
+            _ => {
+                reader.updates.send(Update::Thread(None)).await?;
+                return Ok(());
+            }
         };
+        owner = Some(thread.clone());
         reader
             .updates
             .send(Update::Thread(Some(thread.clone())))
             .await?;
-        let stream = reader.client.socket(live::PATH).await;
-        if reader.log.refresh(&reader.client, &thread).await.is_err() {
+        if let Err(error) = reader.log.refresh(&reader.client, &thread).await {
+            if crate::cache::revocation(&error).is_some() {
+                reader.updates.send(Update::Thread(None)).await?;
+                return Ok(());
+            }
             reader.status(Some("Couldn’t load thread messages")).await?;
             reader.wait(None, backoff(&mut failures)).await?;
             continue;
@@ -68,6 +83,13 @@ pub(crate) async fn run(
 }
 
 impl Reader {
+    async fn connect(&self, session: &str, id: &str) -> Result<(Option<Details>, Result<Socket>)> {
+        self.client.verify_connection().await?;
+        let stream = self.client.socket(live::PATH).await;
+        let details = Details::resolve(&self.client, session, id).await?;
+        Ok((details, stream))
+    }
+
     async fn status(&self, value: Option<&str>) -> Result<()> {
         self.updates
             .send(Update::Connection(value.map(str::to_owned)))
@@ -135,6 +157,11 @@ impl Reader {
         let error = match (&request, thread) {
             (Request::Older(cursor), Some(thread)) => match self.older(thread, cursor).await {
                 Ok(()) => None,
+                Err(error) if crate::cache::revocation(&error).is_some() => {
+                    self.commands.close();
+                    self.updates.send(Update::Thread(None)).await?;
+                    return Ok(true);
+                }
                 Err(_) => Some("Couldn’t load earlier messages".into()),
             },
             _ => Some("Thread unavailable".into()),

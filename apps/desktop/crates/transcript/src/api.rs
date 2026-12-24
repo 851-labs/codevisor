@@ -96,6 +96,7 @@ pub(crate) struct Item {
     pub plan_resource: Option<Resource>,
     pub is_generating: bool,
     pub has_details: bool,
+    pub created_at: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
     pub plan_proposed_at: Option<String>,
@@ -129,6 +130,7 @@ impl Item {
             && self.compaction == other.compaction
             && self.sequence == other.sequence
             && self.origin == other.origin
+            && self.created_at == other.created_at
             && self.cards().eq(other.cards())
             && self.apps == other.apps
             && self.attribution == other.attribution
@@ -271,8 +273,8 @@ impl Api {
         Ok(page)
     }
 
-    pub async fn conversation_context(&self) -> Result<Page> {
-        let mut page = self.snapshot(None).await?;
+    pub async fn conversation_context(&self, before: Option<&str>) -> Result<Page> {
+        let mut page = self.snapshot(before).await?;
         for item in &mut page.items {
             if item.origin.as_deref() == Some("event")
                 && let Some(resource) = &item.text_resource

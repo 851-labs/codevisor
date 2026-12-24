@@ -9,7 +9,10 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use desktop_core::Client;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 #[derive(Clone, Default)]
 pub(super) struct Log {
@@ -18,6 +21,17 @@ pub(super) struct Log {
 }
 
 impl Log {
+    pub(super) fn retained(turns: BTreeMap<u64, Arc<Turn>>, original: &History) -> Self {
+        Self {
+            has_more: original.before.is_some() || turns.len() < original.turns.len(),
+            turns,
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.turns.len()
+    }
+
     pub fn history(&self) -> History {
         History {
             turns: self.turns.values().cloned().collect(),
@@ -39,21 +53,20 @@ impl Log {
         self.turns.keys().next_back().copied()
     }
 
+    fn needs_earlier(&self, incoming: &Self) -> Option<u64> {
+        let cursor = incoming.cursor()?;
+        self.newest().filter(|last| cursor > *last).map(|_| cursor)
+    }
+
     pub async fn refresh(&mut self, client: &Client, thread: &Details) -> Result<()> {
         let mut incoming = Self::default();
         let mut before = None;
         loop {
             let page = thread.messages(client, before).await?;
             incoming.merge(thread, page, before)?;
-            let Some(cursor) = incoming.cursor() else {
+            let Some(cursor) = self.needs_earlier(&incoming) else {
                 break;
             };
-            if self
-                .newest()
-                .is_none_or(|last| cursor <= last.saturating_add(1))
-            {
-                break;
-            }
             before = Some(cursor);
         }
         self.join(incoming);
@@ -61,7 +74,13 @@ impl Log {
     }
 
     fn join(&mut self, incoming: Self) {
-        if !incoming.has_more || self.oldest().is_none() {
+        let continuous = self.newest().is_some_and(|sequence| {
+            self.turns
+                .get(&sequence)
+                .zip(incoming.turns.get(&sequence))
+                .is_some_and(|(old, current)| old.item.id == current.item.id)
+        });
+        if !incoming.has_more || !continuous {
             *self = incoming;
             return;
         }
@@ -74,12 +93,27 @@ impl Log {
     pub fn merge(&mut self, thread: &Details, page: Messages, before: Option<u64>) -> Result<()> {
         ensure!(self.cursor() == before, "Thread page changed");
         ensure!(
-            !page.has_more || !page.messages.is_empty(),
+            !page.messages.is_empty() || before.is_none() && !page.has_more,
             "Missing earlier messages"
         );
+        let mut ids = HashSet::new();
         ensure!(
-            page.messages.iter().all(|message| thread.accepts(message)
-                && before.is_none_or(|end| message.sequence < end)),
+            page.messages
+                .iter()
+                .all(|message| thread.accepts(message) && ids.insert(message.id.as_str()))
+                && page
+                    .messages
+                    .windows(2)
+                    .all(|pair| pair[0].sequence.checked_add(1) == Some(pair[1].sequence))
+                && before.is_none_or(|cursor| page
+                    .messages
+                    .last()
+                    .and_then(|message| message.sequence.checked_add(1))
+                    == Some(cursor))
+                && !self
+                    .turns
+                    .values()
+                    .any(|turn| ids.contains(turn.item.id.as_str())),
             "Invalid thread page"
         );
         for message in page.messages {
@@ -93,9 +127,19 @@ impl Log {
         ensure!(thread.accepts(&message), "Unexpected thread message");
         let last = self.newest().unwrap_or(0);
         if message.sequence <= last {
+            ensure!(
+                self.turns
+                    .get(&message.sequence)
+                    .is_none_or(|turn| turn.item.id == message.id),
+                "Thread sequence changed"
+            );
             return Ok(false);
         }
         ensure!(message.sequence == last + 1, "Missing thread messages");
+        ensure!(
+            !self.turns.values().any(|turn| turn.item.id == message.id),
+            "Thread message repeated"
+        );
         self.insert(thread, message);
         Ok(true)
     }

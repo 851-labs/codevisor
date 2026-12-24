@@ -22,7 +22,7 @@ impl Session {
             }
             return Ok(page);
         };
-        let page = api.conversation_context().await?;
+        let page = api.conversation_context(None).await?;
         log.newest(&api.session, api.conversation(None).await?)?;
         if page.event_cursor < self.cursor {
             self.cursor = page.event_cursor;

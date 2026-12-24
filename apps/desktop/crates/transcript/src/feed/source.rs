@@ -9,7 +9,7 @@ pub(crate) enum Source {
     Chat { capture: bool },
     BotConversation,
     Subagent(OpenSubagent),
-    BotThread(String),
+    BotThread(String, Option<Box<bot_thread::Saved>>),
 }
 
 pub(crate) struct Subscription {
@@ -67,7 +67,9 @@ impl Source {
             }
             Self::BotConversation => state.bot = Some(bot_history::Log::default()),
             Self::Subagent(agent) => state.mirror = Some(Mirror::new(agent)),
-            Self::BotThread(id) => return bot_thread::run(client, session, id, rx, tx).await,
+            Self::BotThread(id, saved) => {
+                return bot_thread::run(client, session, id, saved, rx, tx).await;
+            }
         }
         let api = Api::new(client, &session, state.mirror.is_some());
         super::run(api, rx, tx, state).await
