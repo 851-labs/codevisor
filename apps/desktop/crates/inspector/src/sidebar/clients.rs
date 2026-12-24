@@ -6,7 +6,17 @@ use gpui::Context;
 pub struct InspectorClients {
     pub(super) workspace: Client,
     pub(super) chat: Client,
+    agent_files: Option<Client>,
+    workspace_cwd: Option<String>,
     tasks: Option<(Client, TaskRoute)>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct TreeKey<'a> {
+    workspace: ConnectionId,
+    workspace_id: &'a str,
+    files: ConnectionId,
+    root: &'a str,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -19,7 +29,14 @@ pub(super) struct TaskRoute {
 pub(super) enum Scope {
     Workspace,
     Chat,
+    Files,
     Tasks(TaskRoute),
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum RoutedEvent {
+    Workspace(InspectorEvent),
+    Agent(ChildAgentEvent),
 }
 
 impl InspectorClients {
@@ -27,8 +44,41 @@ impl InspectorClients {
         Self {
             workspace,
             chat,
+            agent_files: None,
+            workspace_cwd: None,
             tasks: None,
         }
+    }
+
+    pub fn with_files(mut self, files: Client) -> Self {
+        self.agent_files = Some(files);
+        self
+    }
+
+    pub fn with_workspace_cwd(mut self, cwd: String) -> Self {
+        self.workspace_cwd = Some(cwd);
+        self
+    }
+
+    pub(super) fn files(&self) -> &Client {
+        self.agent_files.as_ref().unwrap_or(&self.workspace)
+    }
+
+    pub(super) fn workspace_cwd(&self, files_root: &str) -> String {
+        match (&self.workspace_cwd, &self.agent_files) {
+            (Some(cwd), _) => cwd.clone(),
+            (None, None) => files_root.to_owned(),
+            (None, Some(_)) => String::new(),
+        }
+    }
+
+    pub(super) fn tree_key<'a>(&self, workspace_id: &'a str, root: &'a str) -> Option<TreeKey<'a>> {
+        (!root.is_empty()).then_some(TreeKey {
+            workspace: self.workspace.connection_id(),
+            workspace_id,
+            files: self.files().connection_id(),
+            root,
+        })
     }
 
     pub(super) fn split(&self) -> bool {
@@ -39,11 +89,22 @@ impl InspectorClients {
         match scope {
             Scope::Workspace => Some(self.workspace.clone()),
             Scope::Chat => Some(self.chat.clone()),
+            Scope::Files => Some(self.files().clone()),
             Scope::Tasks(route) => self
                 .tasks
                 .as_ref()
                 .filter(|(_, current)| current == route)
                 .map(|(client, _)| client.clone()),
+        }
+    }
+
+    fn route_event(&self, scope: Scope, event: InspectorEvent) -> Option<RoutedEvent> {
+        let connection = self.client(&scope)?.connection_id();
+        let from_agent_tree = scope == Scope::Files && self.agent_files.is_some();
+        if from_agent_tree || connection != self.workspace.connection_id() {
+            Some(RoutedEvent::Agent(ChildAgentEvent { connection, event }))
+        } else {
+            Some(RoutedEvent::Workspace(event))
         }
     }
 
@@ -100,14 +161,13 @@ impl Inspector {
     }
 
     pub(super) fn emit_scoped(&self, scope: Scope, event: InspectorEvent, cx: &mut Context<Self>) {
-        let Some(client) = self.clients.client(&scope) else {
-            return;
-        };
-        let connection = client.connection_id();
-        if connection == self.clients.workspace.connection_id() {
-            cx.emit(event);
-        } else {
-            cx.emit(ChildAgentEvent { connection, event });
+        match self.clients.route_event(scope, event) {
+            Some(RoutedEvent::Workspace(event)) => cx.emit(event),
+            Some(RoutedEvent::Agent(event)) => cx.emit(event),
+            None => {}
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

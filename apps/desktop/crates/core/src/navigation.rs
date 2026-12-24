@@ -1,8 +1,11 @@
 mod activity;
+mod agent_checkout;
+mod bot_helper;
 mod git;
 mod runner;
 
 pub use activity::{AgentPaneStatus, TerminalActivity};
+pub use agent_checkout::AgentCheckout;
 pub use git::{Git, PullRequest, PullRequestChecks, PullRequestState};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -84,6 +87,7 @@ pub struct Session {
     pub is_archived: bool,
     pub worktree_name: Option<String>,
     pub cwd: Option<String>,
+    pub checkout_id: Option<String>,
     pub latest_attention_sequence: Option<u64>,
     #[serde(default)]
     pub unread_count: u64,

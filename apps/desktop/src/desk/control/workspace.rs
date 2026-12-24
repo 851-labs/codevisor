@@ -59,6 +59,9 @@ impl Desk {
             .workspace(&request.workspace_id)
             .filter(|ws| available(ws, &self.machine.id))
             .ok_or("Workspace is unavailable")?;
+        if self.bot_pages.layout(&workspace.id).is_some() {
+            return Err("Return to the bot conversation to change splits");
+        }
         if self
             .nav
             .project(&workspace.project_id)
@@ -93,13 +96,18 @@ impl Desk {
             .iter()
             .filter(|ws| available(ws, &self.machine.id))
             .filter_map(|ws| {
-                self.control_view(ws)?.snapshot(|pane| {
-                    if self.client.is_remote() {
+                let page = self.bot_pages.layout(&ws.id).is_some();
+                let mut snapshot = self.control_view(ws)?.snapshot(|pane| {
+                    if page || self.client.is_remote() {
                         self.nav.pane_title(pane).to_owned()
                     } else {
                         self.pane_title(pane).to_owned()
                     }
-                })
+                })?;
+                if page {
+                    snapshot.layout_actions = Some(Vec::new());
+                }
+                Some(snapshot)
             })
             .collect()
     }
@@ -108,7 +116,10 @@ impl Desk {
         Some(WorkspaceView {
             nav: &self.nav,
             workspace,
-            layout: self.state.layouts.get(&workspace.id)?,
+            layout: self
+                .bot_pages
+                .layout(&workspace.id)
+                .or_else(|| self.state.layouts.get(&workspace.id))?,
         })
     }
 }

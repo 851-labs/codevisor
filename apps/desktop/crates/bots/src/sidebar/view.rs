@@ -7,7 +7,7 @@ use crate::{
 use desktop_ui::{column, icon, row};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Render, Role, Window, div,
-    img, list, prelude::*, px,
+    list, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Sizable,
@@ -322,8 +322,9 @@ impl BotSidebar {
             && let Some(server) = self.server(&c.bot.server_id)
             && let Some(data) = server.art.figure(look, motion, cx)
         {
-            let figure = img(data)
+            let figure = div()
                 .id("bot-figure")
+                .child(data)
                 .absolute()
                 .bottom_0()
                 .left(px(-4.))

@@ -103,7 +103,9 @@ impl Desk {
         let layout = self.layout().filter(|_| !self.archived()).map(|layout| {
             let primary = self.main_pane();
             let is_main = primary.is_some_and(|p| p.id == layout.focus);
-            let size = self.pane_size(&layout.focus);
+            let size = (!self.showing_bot_page())
+                .then(|| self.pane_size(&layout.focus))
+                .flatten();
             let mut state = Layout {
                 protected_pane: is_main
                     && self.presented_agent().is_none()

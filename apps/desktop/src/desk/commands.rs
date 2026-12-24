@@ -228,6 +228,11 @@ impl Desk {
             #[cfg(feature = "screen")]
             Screen | Simulator => self.tab(command, window, cx),
             Connect => cx.emit(DeskEvent::OtherServer),
+            Close if self.bots.is_some() && self.thread(cx).is_some() => {
+                if let Some(chat) = self.thread(cx) {
+                    chat.update(cx, |chat, cx| chat.close_bot_thread(window, cx));
+                }
+            }
             Close
                 if self
                     .current()
@@ -354,6 +359,9 @@ impl Desk {
     }
 
     fn cycle(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if self.showing_bot_page() {
+            return;
+        }
         let Some(id) = &self.state.selected else {
             return;
         };

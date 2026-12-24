@@ -13,6 +13,7 @@ mod fleet;
 mod floating;
 pub(crate) mod history;
 mod inspect;
+pub(crate) use inspect::FileSource;
 mod launch;
 pub(crate) mod menu;
 mod metadata;
@@ -382,10 +383,7 @@ impl Desk {
             Update::Offline(error) => {
                 self.offline = Some(error);
                 cx.emit(fleet::PeerUpdate::Sidebar);
-                self.close_unavailable_preview(window, cx);
-                if self.sync_agent_pages(cx) && self.visible {
-                    self.show(false, window, cx);
-                }
+                self.refresh_agent_sources(window, cx);
                 self.configure_bots(cx);
                 self.sync_bot_outboxes(cx);
                 cx.emit(fleet::PeerUpdate::Bots);
@@ -818,7 +816,10 @@ impl Desk {
     }
 
     fn layout(&self) -> Option<&Layout> {
-        self.state.layouts.get(self.state.selected.as_ref()?)
+        let id = self.state.selected.as_ref()?;
+        self.bot_pages
+            .layout(id)
+            .or_else(|| self.state.layouts.get(id))
     }
 
     fn pane_title<'a>(&'a self, pane: &'a Pane) -> &'a str {

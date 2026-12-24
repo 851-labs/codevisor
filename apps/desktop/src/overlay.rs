@@ -13,7 +13,7 @@ enum Surface {
         view: AnyView,
         width: f32,
         height: f32,
-        connection: Option<desktop_core::ConnectionId>,
+        files: Option<Box<crate::desk::FileSource>>,
     },
     Palette {
         picker: Entity<Palette>,
@@ -27,20 +27,20 @@ impl Overlay {
             view: view.into(),
             width,
             height,
-            connection: None,
+            files: None,
         })
     }
 
-    pub(crate) fn on_connection(mut self, id: desktop_core::ConnectionId) -> Self {
-        if let Surface::Dialog { connection, .. } = &mut self.0 {
-            *connection = Some(id);
+    pub(crate) fn with_files(mut self, source: crate::desk::FileSource) -> Self {
+        if let Surface::Dialog { files, .. } = &mut self.0 {
+            *files = Some(Box::new(source));
         }
         self
     }
 
-    pub(crate) fn connection(&self) -> Option<desktop_core::ConnectionId> {
+    pub(crate) fn files(&self) -> Option<&crate::desk::FileSource> {
         match &self.0 {
-            Surface::Dialog { connection, .. } => *connection,
+            Surface::Dialog { files, .. } => files.as_deref(),
             Surface::Palette { .. } => None,
         }
     }

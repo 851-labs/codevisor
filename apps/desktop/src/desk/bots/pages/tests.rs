@@ -64,3 +64,28 @@ fn only_a_listed_active_attached_agent_can_replace_its_own_bot_conversation() {
     primary.resource_id = Some("other".into());
     assert!(presentation(&primary, &home, &page, &chat).is_none());
 }
+
+#[test]
+fn a_bot_page_hides_other_splits_only_for_its_own_workspace() {
+    let mut saved = Layout::default();
+    saved.reconcile_bot(["main", "terminal", "side"], Some("main"));
+    saved.select("terminal");
+    let mut pages = Pages::default();
+    pages.present(Some(("cedar", "main")));
+    let active = pages.layout("cedar").unwrap();
+    assert_eq!(
+        active.active(),
+        Some(&crate::layout::Tree::Leaf("main".into()))
+    );
+    assert_eq!(active.focus, "main");
+    assert!(pages.layout("willow").is_none());
+    pages.present(Some(("willow", "shared")));
+    assert_eq!(pages.layout("willow").unwrap().focus, "shared");
+    assert!(pages.layout("cedar").is_none());
+    pages.present(None);
+    let restored = pages.layout("cedar").unwrap_or(&saved);
+    assert_eq!(restored.focus, "terminal");
+    for id in ["main", "terminal", "side"] {
+        assert!(restored.active().unwrap().contains(id));
+    }
+}

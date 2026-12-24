@@ -249,9 +249,13 @@ impl Menu {
                     return;
                 }
                 let row = target.clone();
-                desk.confirm_archive(w, cx, move |desk, w, cx| {
-                    row.perform(Action::ChangeArchive, desk, w, cx)
-                });
+                desk.confirm_archive(
+                    target.at.connection,
+                    &target.at.workspace,
+                    w,
+                    cx,
+                    move |desk, _, w, cx| row.perform(Action::ChangeArchive, desk, w, cx),
+                );
             })
         };
         menu.item(self.rename_item(row))

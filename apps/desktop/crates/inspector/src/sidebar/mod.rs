@@ -19,6 +19,7 @@ pub use crate::gallery::LightboxOpen;
 use crate::{FileRoute, InspectorEvent, gallery::Gallery, routes::Routes, tree::Tree};
 pub use agents::{ChildAgentEvent, ChildAgents};
 pub use clients::InspectorClients;
+use clients::{Scope, TreeKey};
 use data::WorkspaceData;
 pub use debug::BotTranscriptEvent;
 pub use desktop::{DesktopAction, DesktopEvent};
@@ -27,6 +28,7 @@ pub use disclosure::InspectorDisclosure;
 use gpui::{prelude::*, *};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    rc::Rc,
     time::Duration,
 };
 
@@ -52,6 +54,13 @@ pub struct InspectorTarget {
     pub tab: InspectorTab,
 }
 
+#[derive(Default)]
+struct TreeCallbacks {
+    owner: Rc<()>,
+    routes: Routes,
+    _subscriptions: Option<[Subscription; 2]>,
+}
+
 pub struct Inspector {
     clients: InspectorClients,
     workspace_id: String,
@@ -66,14 +75,16 @@ pub struct Inspector {
     desktop: desktop::Desktop,
     gallery_refresh: Option<Task<()>>,
     data: WorkspaceData,
+    agent_place: Option<place::AgentPlace>,
     debug: debug::DebugSection,
     agents: agents::Agents,
     automations: automations::Automations,
     loading: HashMap<&'static str, Task<()>>,
     errors: BTreeMap<&'static str, String>,
+    files_root: String,
     tree: Option<Entity<Tree>>,
     files_changed: bool,
-    routes: Routes,
+    tree_callbacks: TreeCallbacks,
     active_file: Option<String>,
     galleries: HashMap<Tab, refresh::GalleryPanel>,
     can_open_in_tab: bool,
@@ -127,18 +138,14 @@ impl Inspector {
         let InspectorTarget {
             workspace_id,
             session_id,
-            cwd,
+            cwd: files_root,
             tab,
         } = target;
-        let existing = previous
-            .map(|view| view.read(cx))
-            .filter(|old| {
-                old.clients.workspace.connection_id() == clients.workspace.connection_id()
-                    && old.workspace_id == workspace_id
-                    && old.cwd == cwd
-                    && !cwd.is_empty()
-            })
-            .and_then(|old| old.tree.clone());
+        let cwd = clients.workspace_cwd(&files_root);
+        let existing = previous.and_then(|view| {
+            let key = clients.tree_key(&workspace_id, &files_root)?;
+            view.update(cx, |old, _| old.take_tree(key))
+        });
         let mut inspector = Self {
             clients,
             workspace_id,
@@ -153,14 +160,16 @@ impl Inspector {
             desktop: desktop::Desktop::default(),
             gallery_refresh: None,
             data: WorkspaceData::default(),
+            agent_place: None,
             debug: debug::DebugSection::default(),
             agents: agents::Agents::default(),
             automations: automations::Automations::default(),
             loading: HashMap::new(),
             errors: BTreeMap::new(),
+            files_root,
             tree: None,
             files_changed: false,
-            routes: Routes::default(),
+            tree_callbacks: TreeCallbacks::default(),
             active_file: None,
             galleries: HashMap::new(),
             can_open_in_tab: true,
@@ -206,7 +215,12 @@ impl Inspector {
         mut self,
         handler: impl Fn(&FileRoute, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.routes = Routes::new(handler);
+        let owner = Rc::downgrade(&self.tree_callbacks.owner);
+        self.tree_callbacks.routes = Routes::new(move |route, window, cx| {
+            if owner.upgrade().is_some() {
+                handler(route, window, cx);
+            }
+        });
         self
     }
 
@@ -272,8 +286,13 @@ impl Inspector {
             Tab::Files if self.tree.is_some() => self.files_changed = true,
             Tab::Files => {
                 let tree = cx.new(|cx| {
-                    Tree::new(self.clients.workspace.clone(), self.cwd.clone(), window, cx)
-                        .compact()
+                    Tree::new(
+                        self.clients.files().clone(),
+                        self.files_root.clone(),
+                        window,
+                        cx,
+                    )
+                    .compact()
                 });
                 if let Some(path) = &self.active_file {
                     tree.update(cx, |tree, cx| tree.select_file(path, cx));
@@ -288,12 +307,28 @@ impl Inspector {
         cx.notify();
     }
 
+    fn take_tree(&mut self, key: TreeKey<'_>) -> Option<Entity<Tree>> {
+        let current = self
+            .clients
+            .tree_key(&self.workspace_id, &self.files_root)?;
+        if current != key {
+            return None;
+        }
+        let tree = self.tree.take()?;
+        self.tree_callbacks = TreeCallbacks::default();
+        Some(tree)
+    }
+
     fn bind_tree(&mut self, tree: Entity<Tree>, window: &mut Window, cx: &mut Context<Self>) {
-        cx.subscribe_in(&tree, window, |this, _, route: &FileRoute, win, cx| {
-            this.routes.dispatch(route, win, cx)
-        })
-        .detach();
-        self.forward(&tree, cx);
+        let routes = cx.subscribe_in(&tree, window, |this, tree, route: &FileRoute, win, cx| {
+            tree.update(cx, |_, cx| {
+                this.tree_callbacks.routes.dispatch(route, win, cx)
+            });
+        });
+        let events = cx.subscribe(&tree, |this, _, event: &InspectorEvent, cx| {
+            this.emit_scoped(Scope::Files, event.clone(), cx);
+        });
+        self.tree_callbacks._subscriptions = Some([routes, events]);
         self.tree = Some(tree);
     }
 
@@ -314,17 +349,6 @@ impl Inspector {
             }
         }
         cx.notify();
-    }
-
-    fn forward<T: EventEmitter<InspectorEvent> + 'static>(
-        &self,
-        child: &Entity<T>,
-        cx: &mut Context<Self>,
-    ) {
-        cx.subscribe(child, |_, _, event: &InspectorEvent, cx| {
-            cx.emit(event.clone())
-        })
-        .detach();
     }
 
     fn available(&self) -> tabs::Available {

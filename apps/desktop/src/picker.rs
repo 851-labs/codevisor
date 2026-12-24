@@ -54,8 +54,6 @@ pub enum Pick {
 }
 
 pub struct Picker {
-    title: &'static str,
-    compact: bool,
     input: Entity<InputState>,
     items: Vec<Item>,
     matches: Vec<usize>,
@@ -66,17 +64,6 @@ pub struct Picker {
 impl EventEmitter<Pick> for Picker {}
 
 impl Picker {
-    pub fn new(
-        title: &'static str,
-        items: Vec<Item>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let picker = Self::unfocused(title, items, window, cx);
-        picker.focus(window, cx);
-        picker
-    }
-
     pub fn focus(&self, window: &mut Window, cx: &mut gpui::App) {
         self.input.update(cx, |field, cx| field.focus(window, cx));
     }
@@ -98,19 +85,7 @@ impl Picker {
     }
 
     pub fn for_tab(items: Vec<Item>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self {
-            compact: true,
-            ..Self::unfocused("Search", items, window, cx)
-        }
-    }
-
-    fn unfocused(
-        title: &'static str,
-        items: Vec<Item>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(title));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Change => {
                 let query = this.input.read(cx).value().to_lowercase();
@@ -123,8 +98,6 @@ impl Picker {
         })
         .detach();
         Self {
-            title,
-            compact: false,
             input,
             matches: (0..items.len()).collect(),
             items,
@@ -170,12 +143,11 @@ impl Picker {
             .aria_label(item.label.clone())
             .cursor_pointer()
             .w_full()
-            .h(px(if self.compact { 24. } else { 30. }))
-            .px(px(if self.compact { 11. } else { 9. }))
+            .h(px(24.))
+            .px(px(11.))
             .gap_2()
             .rounded_md()
-            .when(active && !self.compact, |d| d.bg(cx.theme().muted))
-            .when(active && self.compact, |d| {
+            .when(active, |d| {
                 d.text_color(gpui::white())
                     .bg(cx.theme().primary.opacity(if focused { 1. } else { 0.6 }))
             })
@@ -211,25 +183,18 @@ impl Render for Picker {
         .size_full();
         column()
             .size_full()
-            .p(px(if self.compact { 5. } else { 10. }))
-            .gap(px(if self.compact { 4. } else { 8. }))
+            .p(px(5.))
+            .gap(px(4.))
             .capture_key_down(cx.listener(Self::key))
             .child(
                 Input::new(&self.input)
                     .prefix(icon(IconName::Search, 15.))
-                    .aria_label(if self.compact {
-                        "Search new tab options"
-                    } else {
-                        self.title
-                    })
-                    .when(self.compact, |input| {
-                        input
-                            .small()
-                            .focus_bordered(false)
-                            .h(px(28.))
-                            .rounded_full()
-                            .bg(cx.theme().foreground.opacity(0.08))
-                    })
+                    .aria_label("Search new tab options")
+                    .small()
+                    .focus_bordered(false)
+                    .h(px(28.))
+                    .rounded_full()
+                    .bg(cx.theme().foreground.opacity(0.08))
                     .cleanable(true),
             )
             .child(

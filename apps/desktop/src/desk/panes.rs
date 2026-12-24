@@ -165,6 +165,8 @@ impl Desk {
         }
         self.prune_previews();
         self.sync_bot_workspace(window, cx);
+        self.present_bot_page(cx);
+        self.close_unavailable_preview(window, cx);
         if !self.restoring_selection() {
             self.visit_selection();
             self.remember_selection(cx);

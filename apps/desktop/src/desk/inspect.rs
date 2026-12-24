@@ -1,3 +1,5 @@
+mod files;
+pub(crate) use files::FileSource;
 mod updates;
 use super::{
     Desk,
@@ -36,7 +38,8 @@ pub(super) struct Details {
     workspace: String,
     pub(super) connection: ConnectionId,
     pub(super) session: Option<String>,
-    files: Option<(String, Option<String>)>,
+    files: Option<FileSource>,
+    agent: bool,
     changes: Option<Checkout>,
     pub(super) lightbox: bool,
     pub view: Entity<Inspector>,
@@ -79,7 +82,8 @@ impl Desk {
         });
         let client = owner.unwrap_or_else(|| self.client.clone());
         let connection = client.connection_id();
-        let files = self.file_checkout().map(|c| (c.root, c.id));
+        let agent = self.presented_agent().is_some();
+        let files = self.inspector_files(cx);
         let changes = Checkout::workspace(&self.nav, ws);
         let active = self
             .current()
@@ -90,6 +94,15 @@ impl Desk {
         let chat_active = self.current().and_then(Pane::session_id).is_some();
         let task_source = self.task_source(ws);
         let update = |inspector: &mut Inspector, w: &mut Window, cx: &mut Context<Inspector>| {
+            if agent {
+                let source = self
+                    .sidebar_desk(connection, cx)
+                    .filter(|owner| !owner.loading && owner.offline.is_none())
+                    .map(|owner| (&owner.machine, &owner.client, &owner.nav));
+                if inspector.set_agent_place(source) {
+                    cx.notify();
+                }
+            }
             inspector.set_task_source(task_source, cx);
             inspector.set_can_open_in_tab(self.bots.is_none(), cx);
             inspector.set_collapsed_sections(&self.state.inspector_collapsed, cx);
@@ -98,13 +111,10 @@ impl Desk {
                 cx,
             );
             inspector.set_developer_mode(self.features.read(cx).developer_mode(), cx);
-            if let Some(peer) = self.peer(connection) {
-                let owner = peer.read(cx);
-                if inspector.set_agent_source(&owner.machine.id, &owner.nav) {
-                    cx.notify();
-                }
-            } else if connection == self.client.connection_id() {
-                inspector.set_agents(&self.machine.id, &self.nav, cx);
+            let server = self.machine_for(connection).map_or("", |m| m.id.as_str());
+            inspector.set_agent_bots(&self.bot_sidebar.read(cx).bot_sessions().collect::<Vec<_>>());
+            if inspector.update_agent_sources(server, &self.agent_sources(cx)) {
+                inspector.agents_changed(cx);
             }
             inspector.set_chat_active(chat_active, self.state.inspector_tab, w, cx);
             inspector.set_active_file(active, cx);
@@ -113,6 +123,7 @@ impl Desk {
             i.workspace == workspace
                 && i.session == session
                 && i.files == files
+                && i.agent == agent
                 && i.changes == changes
                 && i.connection == connection
         }) {
@@ -122,26 +133,39 @@ impl Desk {
         let previous = self
             .inspector
             .as_ref()
-            .filter(|details| files.is_some() && details.files == files)
+            .filter(|details| {
+                files.is_some() && details.files == files && details.workspace == workspace
+            })
             .map(|details| &details.view);
+        let desk = cx.weak_entity();
         let route = Self::document_handler(&workspace, None, cx);
+        let mut clients = InspectorClients::new(self.client.clone(), client.clone());
+        if agent {
+            clients = clients
+                .with_files(client)
+                .with_workspace_cwd(changes.as_ref().map(|c| c.root.clone()).unwrap_or_default());
+        }
         let view = cx.new(|cx| {
             let inspector = Inspector::open(
-                InspectorClients::new(self.client.clone(), client),
+                clients,
                 InspectorTarget {
                     workspace_id: workspace.clone(),
                     session_id: session.clone(),
                     cwd: files
                         .as_ref()
-                        .map(|(root, _)| root.clone())
+                        .map(|source| source.root.clone())
                         .unwrap_or_default(),
                     tab: self.state.inspector_tab,
                 },
                 previous,
                 w,
                 cx,
-            )
-            .on_file_route(route);
+            );
+            let inspector = if agent {
+                inspector.on_file_route(Self::agent_file_handler(desk, cx.weak_entity()))
+            } else {
+                inspector.on_file_route(route)
+            };
             #[cfg(feature = "screen")]
             let inspector = {
                 use desktop_screen::DesktopPreview;
@@ -181,7 +205,18 @@ impl Desk {
                 if this.inspector.as_ref().is_some_and(|current| {
                     &current.view == view && current.connection == connection
                 }) {
-                    this.routed_inspector_event(event.connection, &event.event, w, cx);
+                    if agent
+                        && matches!(
+                            &event.event,
+                            InspectorEvent::OpenFile(_)
+                                | InspectorEvent::OpenDiff(_)
+                                | InspectorEvent::Insert(_)
+                        )
+                    {
+                        this.agent_file_event(event.connection, &event.event, w, cx);
+                    } else {
+                        this.routed_inspector_event(event.connection, &event.event, w, cx);
+                    }
                 }
             },
         )
@@ -208,6 +243,7 @@ impl Desk {
             workspace,
             connection,
             session,
+            agent,
             files,
             changes,
             view,
@@ -252,23 +288,12 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let InspectorEvent::OpenFile(path) = event
-            && let Some(agent) = self.presented_agent()
-            && self
-                .session_client(agent.resource_server_id.as_deref())
-                .is_some_and(|owner| owner.connection_id() == connection)
-            && let Some(session) = agent.session_id().map(str::to_owned)
-        {
-            self.preview_session_document(
-                connection,
-                &session,
-                &desktop_chat::OpenDocument {
-                    path: path.clone(),
-                    line: None,
-                },
-                w,
-                cx,
-            );
+        if let InspectorEvent::RenameWorkspace(id) = event {
+            self.rename_workspace_on(connection, id, w, cx);
+            return;
+        }
+        if let InspectorEvent::ArchiveWorkspace(id) = event {
+            self.archive_workspace_on(connection, id, w, cx);
             return;
         }
         if let InspectorEvent::OpenSession(id) = event
