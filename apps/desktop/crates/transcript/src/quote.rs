@@ -262,6 +262,22 @@ impl TranscriptPane {
         self.quote.highlights = highlights;
     }
 
+    pub fn pending_text(
+        source: gpui::SharedString,
+        transcript: &gpui::Entity<Self>,
+    ) -> gpui_component::text::TextView {
+        let pane = transcript.downgrade();
+        gpui_component::text::TextView::markdown("pending-quote", prompt(&source))
+            .selectable(true)
+            .scrollable(false)
+            .image_source(|_| gpui::ImageSource::Custom(std::sync::Arc::new(|_, _| None)))
+            .on_link_click(move |link, _, _, cx| {
+                if let Some(markup) = linked_markup(&source, link) {
+                    let _ = pane.update(cx, |pane, cx| pane.reveal_quote(markup, cx));
+                }
+            })
+    }
+
     pub fn reveal_quote(&mut self, markup: &str, cx: &mut Context<Self>) {
         let Some(quote) = Quote::parse(markup) else {
             return;

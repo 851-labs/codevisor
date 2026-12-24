@@ -12,7 +12,13 @@ use uuid::Uuid;
 const SCOPE: &str = "installation\0chat";
 
 fn store(temp: &tempfile::TempDir, scope: &str) -> FileStore {
-    FileStore::new(scope.into(), temp.path().join("attachments"), || Ok(()))
+    let directory = temp.path().join("attachments");
+    FileStore::new(
+        scope.into(),
+        directory.clone(),
+        || Ok(()),
+        move |file| file.device(&directory),
+    )
 }
 
 async fn staged(temp: &tempfile::TempDir, store: &FileStore) -> Result<Upload> {
@@ -58,6 +64,10 @@ async fn scoped_draft_and_outbox_restore_only_the_saved_copy_until_an_explicit_s
         let mut bytes = Vec::new();
         stream.read_to_end(&mut bytes).await?;
         assert_eq!(bytes, b"saved contents");
+        let Some(desktop_transcript::ComposerFile::Staged(device)) = chip.viewer_file() else {
+            panic!("the retained original should open before uploading or retrying");
+        };
+        assert_eq!(device.bytes(64).await?, b"saved contents");
         assert_eq!(Upload::capture(&chip), saved);
     }
     Ok(())

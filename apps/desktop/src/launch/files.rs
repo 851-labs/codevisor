@@ -14,12 +14,8 @@ pub(crate) fn discard_staged(store: &Drafts, files: Vec<StagedFile>) {
         if saved.await.is_err() {
             return;
         }
-        let _ = tokio::task::spawn_blocking(move || {
-            for file in files {
-                file.discard_if(&store.attachments, |id| store.may_discard_attachment(id));
-            }
-        })
-        .await;
+        futures_util::future::join_all(files.into_iter().map(|file| store.discard_file(file)))
+            .await;
     });
 }
 

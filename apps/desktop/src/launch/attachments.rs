@@ -201,7 +201,7 @@ impl Launcher {
         let owner = self.attachments.owner(&self.draft);
         let slot = self.draft.slot.as_ref().map(|slot| slot.id);
         desktop_chat::composer::file_paste(
-            gpui::div(),
+            desktop_chat::composer::quote_clipboard(&self.editor),
             &self.editor,
             cx,
             move |this, item, _, cx| {

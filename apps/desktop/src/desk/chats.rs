@@ -127,10 +127,14 @@ impl Desk {
             );
         }
         let guard = drafts.clone();
+        let previews = drafts.clone();
         chat.update(cx, |view, _| {
-            view.set_attachment_store(attachment_scope, drafts.attachments.clone(), move || {
-                guard.verify_attachments()
-            });
+            view.set_attachment_store(
+                attachment_scope,
+                drafts.attachments.clone(),
+                move || guard.verify_attachments(),
+                move |file| previews.preview_file(file),
+            );
         });
         if let Some(instance) = instance {
             let pending = drafts.outbox(&storage, &instance, session);

@@ -1,5 +1,6 @@
 use super::{Identity, Origin, Target, files::StagedFile, pending::Slot};
 use crate::{drafts::Drafts, profile::ServerState};
+use desktop_chat::composer::QuoteLinks;
 use desktop_projects::{MissingCheckout, ProjectPreferences, Selection};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -8,6 +9,8 @@ use std::collections::BTreeMap;
 #[serde(default)]
 pub struct LaunchDraft {
     pub text: String,
+    #[serde(skip_serializing_if = "QuoteLinks::is_implicit")]
+    quote_links: QuoteLinks,
     pub files: Vec<StagedFile>,
     pub(super) project: Option<Selection>,
     pub(super) missing: Option<MissingCheckout>,
@@ -55,6 +58,7 @@ impl LaunchDraft {
 
     pub(crate) fn follow_up(&self, scope: &str) -> desktop_chat::ComposerDraft {
         desktop_chat::ComposerDraft::unsent(self.text.clone(), self.goal, &self.files, scope)
+            .with_quote_links(self.quote_links.clone())
     }
 
     pub fn pending_session(&self) -> Option<&str> {
@@ -74,6 +78,7 @@ pub(super) struct Destination {
 }
 
 pub(super) struct ActiveDraft {
+    pub quote_links: QuoteLinks,
     pub owner: String,
     pub initial: Option<super::RememberedDestination>,
     pub slot: Option<Slot>,
@@ -130,6 +135,7 @@ impl ActiveDraft {
         let home = target.pane().is_none();
         let destination = saved.destination.filter(|_| home);
         let draft = Self {
+            quote_links: saved.quote_links,
             machine: destination
                 .as_ref()
                 .map_or_else(|| machine.clone(), |dest| dest.server.clone()),
@@ -202,6 +208,7 @@ impl ActiveDraft {
             || !self.parameters.is_empty())
         .then(|| LaunchDraft {
             text: text.to_owned(),
+            quote_links: self.quote_links.clone(),
             files: self.files.clone(),
             project: self.target.selection().cloned(),
             destination: self.destination.clone(),

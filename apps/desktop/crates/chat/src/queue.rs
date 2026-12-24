@@ -1,3 +1,4 @@
+use desktop_transcript::QuotedPrompt;
 use desktop_ui::{icon, row};
 use gpui::{Context, Div, Render, Window, div, prelude::*, px};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
@@ -54,8 +55,13 @@ impl ChatPane {
             .aria_label("Queued messages")
             .max_h(px(220.))
             .overflow_y_scroll()
-            .children(remote.enumerate().map(|(i, q)| self.queued(i, q, cx)))
-            .children(local.map(|entry| self.outgoing(entry, cx)));
+            .children(remote.enumerate().map(|(i, q)| {
+                crate::quotes::copyable(self.queued(i, q, cx), q.text.clone().into())
+            }))
+            .children(local.map(|entry| {
+                let text = entry.text.to_owned().into();
+                crate::quotes::copyable(self.outgoing(entry, cx), text)
+            }));
         Some(
             controls::surface(cx)
                 .p(px(6.))
@@ -191,7 +197,24 @@ impl ChatPane {
             .text_color(cx.theme().muted_foreground)
             .child(outgoing_status(entry.notice, cx))
             .child(title)
-            .when(entry.file_count > 0, |s| s.child(count(entry.file_count)));
+            .when(entry.file_count > 0, |s| {
+                let target = (!self.api.client.is_runner())
+                    .then(|| (0..entry.file_count).find_map(|i| entry.pending_file(i, cx)?.target))
+                    .flatten();
+                let badge =
+                    count(entry.file_count)
+                        .id("files")
+                        .when_some(target, |badge, target| {
+                            badge
+                                .role(gpui::Role::Button)
+                                .aria_label("Open attachments")
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |pane, _, window, cx| {
+                                    target.open(pane, window, cx)
+                                }))
+                        });
+                s.child(badge)
+            });
         let Notice::Failed(error) = entry.notice else {
             return line;
         };
@@ -257,7 +280,15 @@ fn count(n: usize) -> Div {
 }
 
 fn preview(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    let displayed = text
+        .contains("<codevisor-quote ")
+        .then(|| QuotedPrompt::displayed(text));
+    displayed
+        .as_deref()
+        .unwrap_or(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -265,6 +296,21 @@ mod tests {
     use super::*;
     use crate::session::Detail;
     use serde_json::json;
+
+    #[test]
+    fn queued_message_previews_use_readable_excerpts_without_changing_plain_prompts() {
+        let source =
+            "<codevisor-quote role=\"assistant\" message=\"1\">this\nline</codevisor-quote> please";
+        assert_eq!(preview(source), "“this line” please");
+        assert_eq!(
+            preview("  \"this\"\nline   please "),
+            "\"this\" line please"
+        );
+        assert_eq!(
+            preview("<codevisor-quote incomplete"),
+            "<codevisor-quote incomplete"
+        );
+    }
 
     #[test]
     fn a_runner_prioritizes_only_the_exact_text_item_even_without_steering() {

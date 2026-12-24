@@ -136,7 +136,7 @@ impl Launcher {
         });
         if !text.is_empty() {
             editor.update(cx, |input, cx| {
-                input.set_value(composer::restore(text), window, cx);
+                input.set_value(draft.quote_links.restore(text), window, cx);
                 let end = input.text().len();
                 input.set_selected_range(end..end, cx);
             });
@@ -201,7 +201,9 @@ impl Launcher {
 
     fn save_draft(&mut self, cx: &Context<Self>) {
         if !matches!(self.promotion, Promotion::Locked) {
-            self.draft.save(&composer::prompt(self.editor.read(cx)));
+            let (text, links) = composer::QuoteLinks::capture(self.editor.read(cx));
+            self.draft.quote_links = links;
+            self.draft.save(&text);
         }
     }
 

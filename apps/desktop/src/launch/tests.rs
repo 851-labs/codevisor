@@ -439,3 +439,31 @@ async fn changing_the_run_machine_does_not_replace_its_existing_draft_even_after
     writer.await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn retargeted_quotes_keep_their_original_ranges_in_a_follow_up_after_relaunch()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let (mut home, _) = restore(&store, "host", None);
+    let tag = r#"<codevisor-quote role="user" message="q">reply</codevisor-quote>"#;
+    let prefix = format!("{tag} then 🐚 ");
+    let prompt = format!("{prefix}{tag}");
+    let links = json!([{"start": prefix.len(), "end": prompt.len()}]);
+    home.quote_links = serde_json::from_value(links.clone())?;
+    home.retarget(Target::selected(Some(selection("target", false))), &prompt);
+    drop((home, store));
+    writer.await?;
+
+    let (store, writer) = Drafts::load(temp.path())?;
+    let (home, text) = restore(&store, "host", None);
+    let editor = home.quote_links.restore(text);
+    assert_eq!(editor.tokens().len(), 1);
+    assert!(editor.text().starts_with(prefix.as_str()));
+    let follow = serde_json::to_value(home.saved().unwrap().follow_up("scope"))?;
+    assert_eq!(follow["quoteLinks"], links);
+    assert_eq!(follow["prompt"], prompt);
+    drop((home, store));
+    writer.await?;
+    Ok(())
+}

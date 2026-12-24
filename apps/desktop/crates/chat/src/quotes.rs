@@ -1,6 +1,7 @@
 use desktop_transcript::QuotedPrompt;
 use gpui::{App, ClipboardItem, Context, Div, Entity, Focusable, Window, div, prelude::*};
 use gpui_component::input::{Copy, Cut, InlineToken, InlineTokenSpan, InputContent, TextareaState};
+use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
 fn badge(markup: &str, body: &str) -> InlineToken {
@@ -25,6 +26,44 @@ fn badge(markup: &str, body: &str) -> InlineToken {
         label.push_str("Quote");
     }
     InlineToken::new(markup.to_owned(), label)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct QuoteLinks(Option<Vec<Range<usize>>>);
+
+impl QuoteLinks {
+    pub fn is_implicit(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub fn capture(editor: &TextareaState) -> (String, Self) {
+        if editor.tokens().is_empty() {
+            let source = editor.text().to_string();
+            let links = Self(source.contains("<codevisor-quote ").then(Vec::new));
+            return (source, links);
+        }
+        Self::from_content(&editor.content())
+    }
+
+    fn from_content(content: &InputContent) -> (String, Self) {
+        let mut ranges = Vec::with_capacity(content.tokens().len());
+        let source = expand_range(content, 0..content.text().len(), |range| ranges.push(range));
+        (source, Self(Some(ranges)))
+    }
+
+    pub fn restore(&self, source: String) -> InputContent {
+        let Some(ranges) = &self.0 else {
+            return restore(source);
+        };
+        if !ranges.is_empty()
+            && let Some(prompt) = QuotedPrompt::from_ranges(&source, ranges)
+            && let Some(content) = input_content(&prompt)
+        {
+            return content;
+        }
+        InputContent::new(source)
+    }
 }
 
 pub(crate) fn restore(source: String) -> InputContent {
@@ -76,12 +115,22 @@ fn selected_tokens<'a>(
 }
 
 fn render_range(content: &InputContent, selection: Range<usize>) -> String {
+    expand_range(content, selection, |_| {})
+}
+
+fn expand_range(
+    content: &InputContent,
+    selection: Range<usize>,
+    mut quote: impl FnMut(Range<usize>),
+) -> String {
     let mut source = String::new();
     let mut offset = selection.start;
     for span in selected_tokens(content, &selection) {
         let range = span.range();
         source.push_str(&content.text()[offset..range.start]);
+        let start = source.len();
         source.push_str(span.token().id());
+        quote(start..source.len());
         offset = range.end;
     }
     source.push_str(&content.text()[offset..selection.end]);
@@ -115,7 +164,25 @@ fn pasted_content(item: &ClipboardItem) -> Option<InputContent> {
     input_content(&QuotedPrompt::from_clipboard(item)?)
 }
 
-pub(crate) fn clipboard(editor: &Entity<TextareaState>) -> Div {
+pub(crate) fn copyable(body: gpui::Stateful<Div>, source: gpui::SharedString) -> gpui::AnyElement {
+    use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
+    use gpui_kit_assets::IconName;
+
+    if source.is_empty() {
+        return body.into_any_element();
+    }
+    body.context_menu(move |menu, _, _| {
+        let source = source.clone();
+        menu.item(
+            PopupMenuItem::new("Copy")
+                .icon(IconName::Copy)
+                .on_click(move |_, _, cx| QuotedPrompt::from_prompt(&source).copy(cx)),
+        )
+    })
+    .into_any_element()
+}
+
+pub fn clipboard(editor: &Entity<TextareaState>) -> Div {
     let copy = editor.clone();
     let cut = editor.clone();
     div()
@@ -156,7 +223,7 @@ fn copy_selection(editor: &Entity<TextareaState>, cut: bool, window: &mut Window
     cx.stop_propagation();
 }
 
-pub(crate) fn paste(
+pub fn paste(
     editor: &Entity<TextareaState>,
     item: &ClipboardItem,
     window: &mut Window,
@@ -295,6 +362,44 @@ pub(crate) fn insert(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_ranges_distinguish_plain_markup_from_the_same_quote_across_restarts() {
+        let tag = "<codevisor-quote role=\"assistant\" message=\"id\">大\n🦐</codevisor-quote>";
+        let mut copied = QuotedPrompt::default();
+        copied.push_str("🦞 ");
+        copied.push_str(tag);
+        copied.push_str(" then ");
+        copied.push_quote(tag).unwrap();
+        let editor = pasted_content(&copied.clipboard_item()).unwrap();
+        let (source, links) = QuoteLinks::from_content(&editor);
+        assert_eq!(source, format!("🦞 {tag} then {tag}"));
+        let saved = serde_json::to_value(links).unwrap();
+        let links: QuoteLinks = serde_json::from_value(saved).unwrap();
+        let restored = links.restore(source.clone());
+        assert_eq!(restored.text(), editor.text());
+        assert_eq!(restored.tokens().len(), 1);
+        assert_eq!(restored.tokens()[0].token().id(), tag);
+        assert_eq!(expand(&restored), source);
+        assert_eq!(QuoteLinks::default().restore(source).tokens().len(), 2);
+    }
+
+    #[test]
+    fn stale_overlapping_and_invalid_quote_ranges_cannot_hide_text() {
+        let tag = r#"<codevisor-quote role="user" message="1">body</codevisor-quote>"#;
+        let source = format!("🦞{tag}");
+        for ranges in [
+            vec![],
+            vec![4..source.len(), 4..source.len()],
+            vec![4..source.len(), 0..4],
+            vec![1..7, 8..10],
+            vec![4..source.len(), source.len()..usize::MAX],
+        ] {
+            let restored = QuoteLinks(Some(ranges)).restore(source.clone());
+            assert!(restored.tokens().is_empty());
+            assert_eq!(restored.text().as_ref(), source);
+        }
+    }
 
     #[test]
     fn multiline_quote_badges_retain_the_source_sent_to_the_session() {

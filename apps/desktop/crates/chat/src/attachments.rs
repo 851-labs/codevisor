@@ -1,5 +1,6 @@
 mod compose;
 mod gallery;
+mod pending;
 mod picker;
 mod poster;
 mod recovery;
