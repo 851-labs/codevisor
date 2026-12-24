@@ -42,7 +42,7 @@ impl Builder<'_> {
         for step in steps {
             match step {
                 Step::Text(key) => self.block(key, 0),
-                Step::Agent(key) => {
+                Step::Standalone(key) => {
                     self.block(key, 0);
                     self.children(key, 1);
                 }

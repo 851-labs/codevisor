@@ -4,6 +4,7 @@ pub mod document;
 pub mod keyboard;
 pub mod paths;
 pub mod preview;
+pub mod tool_icons;
 pub mod transfer;
 pub mod widgets;
 

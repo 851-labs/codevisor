@@ -1,10 +1,7 @@
 use super::{Gallery, InspectorEvent, model::Link};
-use crate::{
-    preview,
-    widgets::{copy, label},
-};
-use desktop_core::{Client, segment};
-use desktop_ui::{column, icon, muted, row};
+use crate::widgets::{copy, label};
+use desktop_media::tool_icons::{self, ToolIcon};
+use desktop_ui::{column, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme,
@@ -12,12 +9,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName as I;
-use std::{
-    hash::{Hash, Hasher},
-    sync::Arc,
-};
-use tokio::sync::Semaphore;
-use url::{Position, Url};
+use url::Position;
 
 impl Gallery {
     pub(super) fn link(&self, link: &Link, cx: &Context<Self>) -> AnyElement {
@@ -35,11 +27,9 @@ impl Gallery {
         let site = metadata
             .and_then(|m| m.site_name.as_deref())
             .unwrap_or(host);
-        let icon = SiteIcon {
-            client: self.client.clone(),
-            path: icon_path(&address, cx.theme().is_dark()),
-            permits: self.permits.clone(),
-        };
+        let artwork = ToolIcon::site(&address);
+        let icon = tool_icons::view(&self.client, artwork.as_ref(), I::Globe, 12.)
+            .with_permits(&self.permits);
         let body = column()
             .flex_1()
             .min_w_0()
@@ -143,88 +133,4 @@ fn link_menu(menu: PopupMenu, link: &str, session: &str, owner: &WeakEntity<Gall
                 });
             }),
     )
-}
-
-fn icon_path(address: &Url, dark: bool) -> String {
-    let origin = segment(&address.origin().ascii_serialization());
-    let theme = if dark { "dark" } else { "light" };
-    format!("/v1/tool-icons/site?origin={origin}&theme={theme}")
-}
-
-#[derive(Clone, IntoElement)]
-struct SiteIcon {
-    client: Client,
-    path: String,
-    permits: Arc<Semaphore>,
-}
-
-impl Hash for SiteIcon {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.client.connection_id().hash(state);
-        self.path.hash(state);
-    }
-}
-
-struct Artwork;
-
-impl Asset for Artwork {
-    type Source = SiteIcon;
-    type Output = Option<Arc<Image>>;
-
-    fn load(source: SiteIcon, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        let task = desktop_core::spawn(source.fetch());
-        async move { task.await.ok().flatten() }
-    }
-}
-
-impl SiteIcon {
-    async fn fetch(self) -> Option<Arc<Image>> {
-        let _permit = self.permits.acquire().await.ok()?;
-        let response = preview::fetch(&self.client, &self.path).await.ok()?;
-        let mime = response
-            .headers()
-            .get(reqwest::header::CONTENT_TYPE)?
-            .to_str()
-            .ok()?;
-        let format = match mime.split(';').next()?.trim() {
-            "image/png" => ImageFormat::Png,
-            "image/x-icon" => ImageFormat::Ico,
-            _ => return None,
-        };
-        let bytes = preview::bytes(response, 512 * 1024).await.ok()?;
-        Some(Arc::new(Image::from_bytes(format, bytes)))
-    }
-}
-
-impl RenderOnce for SiteIcon {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let fallback = || icon(I::Globe, 12.).into_any_element();
-        match window.use_asset::<Artwork>(&self, cx).flatten() {
-            Some(image) => img(image)
-                .size(px(12.))
-                .object_fit(ObjectFit::Contain)
-                .with_fallback(fallback)
-                .into_any_element(),
-            None => fallback(),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::icon_path;
-    use url::Url;
-
-    #[test]
-    fn site_icon_is_scoped_to_the_origin_and_theme() {
-        let url = Url::parse("https://www.example.org:8080/path?q=one#two").unwrap();
-        assert_eq!(
-            icon_path(&url, true),
-            "/v1/tool-icons/site?origin=https%3A%2F%2Fwww.example.org%3A8080&theme=dark"
-        );
-        assert_eq!(
-            icon_path(&url, false),
-            "/v1/tool-icons/site?origin=https%3A%2F%2Fwww.example.org%3A8080&theme=light"
-        );
-    }
 }

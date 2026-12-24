@@ -1,11 +1,41 @@
 use crate::tool::{Tool, array};
 use serde_json::Value;
 
+mod artwork;
+pub(crate) use artwork::Artwork;
+
+#[derive(Debug)]
+pub(crate) enum Integration {
+    Discovery,
+    Skills,
+    Workflow {
+        named: bool,
+        icon: Option<Box<Artwork>>,
+    },
+}
+
 impl Tool {
+    pub(crate) fn standalone_workflow(&self) -> bool {
+        matches!(
+            self.integration,
+            Some(Integration::Skills | Integration::Workflow { named: true, .. })
+        )
+    }
+
     pub(super) fn workflow(&mut self, payload: &Value) -> bool {
         let execution = &payload["_meta"]["codevisorExecution"];
         let name = self.title.trim().to_ascii_lowercase();
-        let gateway = [
+        if name.bytes().filter(|&c| c != b'_').eq("toolsearch".bytes()) {
+            self.integration = Some(Integration::Discovery);
+            self.title = if self.settled() {
+                "Searched available tools"
+            } else {
+                "Searching available tools…"
+            }
+            .into();
+            return false;
+        }
+        let operation = [
             "mcp__codevisor__",
             "codevisor__",
             "codevisor.",
@@ -15,18 +45,32 @@ impl Tool {
             "herdman_",
         ]
         .iter()
-        .any(|prefix| name.strip_prefix(prefix) == Some("execute"));
-        if !gateway && !(name == "execute" && execution.is_object()) {
+        .find_map(|prefix| name.strip_prefix(prefix));
+        if operation == Some("execute") || name == "execute" && execution.is_object() {
+            self.execution(payload, execution);
+        } else if operation == Some("skills") || payload["_meta"]["codevisorSkill"].is_object() {
+            self.skill(payload);
+        } else {
             return false;
         }
+        true
+    }
 
+    fn execution(&mut self, payload: &Value, execution: &Value) {
         let failed = self.status == "failed" || execution["state"] == "failed";
         if !failed && self.status == "completed" {
             self.apps = crate::plugin::decode_apps(&execution["apps"]);
         }
         let description = payload["rawInput"]["description"]
             .as_str()
-            .or_else(|| execution["description"].as_str());
+            .or_else(|| execution["description"].as_str())
+            .and_then(|text| text.lines().find(|line| !line.is_empty()))
+            .map(str::trim)
+            .filter(|line| !line.is_empty());
+        self.integration = Some(Integration::Workflow {
+            named: description.is_some(),
+            icon: Artwork::execution(execution, self.settled()).map(Box::new),
+        });
         if !self.settled() {
             self.bot_step = crate::bot_history::Step::workflow(payload, description);
         }
@@ -36,31 +80,45 @@ impl Tool {
                 self.add_file(file);
             }
         }
-        let text = output_text(&payload["rawOutput"]).or_else(|| output_text(&payload["content"]));
+        let text = gateway_output(payload);
         if failed {
-            let error = execution["error"].as_str().or(text).unwrap_or_default();
-            let detail = error
-                .lines()
-                .filter(|line| !line.trim_start().starts_with("at "))
-                .collect::<Vec<_>>()
-                .join("\n");
-            let detail = detail.trim();
-            let message = if detail.is_empty() {
-                "The workflow failed"
-            } else {
-                detail
-            };
-            self.code("Error", message.to_owned(), "");
+            let error = execution["error"]
+                .as_str()
+                .or_else(|| text.filter(|output| wrapper(output).is_none()))
+                .unwrap_or_default();
+            self.code("Error", error_detail(error), "");
         } else if let Some(text) = text {
             self.workflow_result(text);
         }
-        true
+    }
+
+    fn skill(&mut self, payload: &Value) {
+        self.integration = Some(Integration::Skills);
+        let skill = &payload["_meta"]["codevisorSkill"];
+        let name = payload["rawInput"]["name"]
+            .as_str()
+            .or_else(|| skill["name"].as_str())
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let failed = self.status == "failed" || skill["ok"] == false;
+        self.title = match (name, failed, self.settled()) {
+            (Some(name), true, _) => format!("Couldn’t read the {name} skill"),
+            (Some(name), false, true) => format!("Read the {name} skill"),
+            (Some(name), false, false) => format!("Reading the {name} skill…"),
+            (None, true, _) => "Couldn’t list skills".into(),
+            (None, false, true) => "Listed skills".into(),
+            (None, false, false) => "Listing skills…".into(),
+        };
+        if let Some(text) = gateway_output(payload)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            self.code(if failed { "Error" } else { "Result" }, text.to_owned(), "");
+        }
     }
 
     fn workflow_result(&mut self, text: &str) {
-        if let Ok(mut wrapper) = serde_json::from_str::<Value>(text)
-            && (wrapper.get("result").is_some() || wrapper.get("logs").is_some())
-        {
+        if let Some(mut wrapper) = wrapper(text) {
             if let Some(result) = clean(wrapper["result"].take(), 0) {
                 self.raw("Result", &result);
             }
@@ -76,11 +134,7 @@ fn workflow_title(
     failed: bool,
     settled: bool,
 ) -> String {
-    let Some(line) = description
-        .and_then(|s| s.lines().next())
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-    else {
+    let Some(line) = description else {
         return if settled {
             "Ran an integration workflow"
         } else {
@@ -97,24 +151,68 @@ fn workflow_title(
     {
         return status.into();
     }
-    let mut title = if line.chars().count() > 80 {
-        format!("{}…", line.chars().take(79).collect::<String>().trim_end())
-    } else {
-        line.to_owned()
-    };
+    let mut title = abbreviated(line);
     if failed {
         title.push_str(" — failed");
-        if let Some(error) = execution["error"]
-            .as_str()
-            .and_then(|s| s.lines().next())
-            .map(|s| s.trim_start_matches("Error:").trim())
-            .filter(|s| !s.is_empty())
-        {
+        if let Some(error) = execution["error"].as_str().and_then(short_error) {
             title.push_str(": ");
-            title.extend(error.chars().take(100));
+            title.push_str(&abbreviated(error));
         }
     }
     title
+}
+
+fn abbreviated(line: &str) -> String {
+    if line.chars().nth(80).is_some() {
+        format!("{}…", line.chars().take(79).collect::<String>().trim_end())
+    } else {
+        line.to_owned()
+    }
+}
+
+fn error_detail(error: &str) -> String {
+    let detail = error
+        .lines()
+        .filter(|line| {
+            !line
+                .trim_start()
+                .strip_prefix("at")
+                .is_some_and(|frame| frame.starts_with(char::is_whitespace))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let detail = detail.trim();
+    if detail.is_empty() {
+        "The workflow failed".into()
+    } else {
+        detail.to_owned()
+    }
+}
+
+fn short_error(message: &str) -> Option<&str> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static LABELS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:[A-Za-z]*Error:\s*)+").unwrap());
+    static STACK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\s+at\s+(?:<anonymous>|file:|node:|[\w$.]+\s*\()").unwrap());
+    let mut line = message.lines().find(|line| !line.is_empty())?.trim();
+    if let Some(prefix) = LABELS.find(line) {
+        line = &line[prefix.end()..];
+    }
+    if let Some(frame) = STACK.find(line) {
+        line = line[..frame.start()].trim_end();
+    }
+    (!line.is_empty()).then_some(line)
+}
+
+fn wrapper(text: &str) -> Option<Value> {
+    let value = serde_json::from_str::<Value>(text).ok()?;
+    (value.get("result").is_some() || value.get("logs").is_some()).then_some(value)
+}
+
+fn gateway_output(payload: &Value) -> Option<&str> {
+    output_text(&payload["rawOutput"]).or_else(|| output_text(&payload["content"]))
 }
 
 fn output_text(value: &Value) -> Option<&str> {
@@ -171,20 +269,4 @@ fn clean(value: Value, depth: usize) -> Option<Value> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::tool::Part;
-    use serde_json::json;
-
-    #[test]
-    fn workflow_errors_keep_user_details_without_script_frames_and_plain_shell_is_unchanged() {
-        let mut payload = json!({"title":"execute","kind":"other","status":"failed","rawInput":{"description":"Load data\nignored"},"_meta":{"codevisorExecution":{"state":"failed","error":"Error: offline\nplease retry\n  at helper (file.js:1)"}}});
-        let workflow = Tool::new(&payload);
-        assert_eq!(workflow.title, "Load data — failed: offline");
-        assert!(
-            matches!(&workflow.parts[..],[Part::Code(result)] if result.text=="Error: offline\nplease retry")
-        );
-        payload["title"] = "Bash".into();
-        assert_eq!(Tool::new(&payload).title, "Bash");
-    }
-}
+mod tests;

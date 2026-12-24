@@ -46,7 +46,7 @@ impl<'a> Work<'a> {
 
 pub(crate) enum Step<'a> {
     Text(&'a Key),
-    Agent(&'a Key),
+    Standalone(&'a Key),
     Tools(Vec<&'a Key>),
 }
 
@@ -54,7 +54,7 @@ pub(crate) fn steps<'a>(turn: &Turn, work: &[&'a Key]) -> Vec<Step<'a>> {
     let mut steps = Vec::new();
     for &key in work {
         match &turn.blocks[key].content {
-            Content::Tool(tool) if turn.agent(tool) => steps.push(Step::Agent(key)),
+            Content::Tool(tool) if turn.agent(tool) => steps.push(Step::Standalone(key)),
             Content::Tool(_) => {
                 if let Some(Step::Tools(group)) = steps.last_mut() {
                     group.push(key);
@@ -64,6 +64,15 @@ pub(crate) fn steps<'a>(turn: &Turn, work: &[&'a Key]) -> Vec<Step<'a>> {
             }
             Content::Text(_) => steps.push(Step::Text(key)),
             Content::Compaction(_) => {}
+        }
+    }
+    for step in &mut steps {
+        if let Step::Tools(keys) = step
+            && let [key] = keys.as_slice()
+            && let Content::Tool(tool) = &turn.blocks[*key].content
+            && tool.standalone_workflow()
+        {
+            *step = Step::Standalone(key);
         }
     }
     steps
@@ -93,7 +102,11 @@ fn describe<'a>(tools: impl Iterator<Item = &'a Tool>, live: bool) -> String {
     let mut counts: Vec<(&str, usize)> = Vec::new();
     let mut busy = false;
     let mut last = None;
+    let mut integrations = 0;
+    let mut total = 0;
     for tool in tools {
+        total += 1;
+        integrations += usize::from(tool.integration.is_some());
         busy |= !tool.settled();
         last = Some(tool);
         let category = match tool.kind.as_str() {
@@ -112,6 +125,15 @@ fn describe<'a>(tools: impl Iterator<Item = &'a Tool>, live: bool) -> String {
         && let Some(tool) = last
     {
         return tool.title.clone();
+    }
+    if integrations == total
+        && let Some(tool) = last
+    {
+        return match integrations {
+            1 if tool.standalone_workflow() => tool.title.clone(),
+            1 => "Used an integration tool".into(),
+            n => format!("Used {n} integration tools"),
+        };
     }
     let mut phrases = counts
         .into_iter()
@@ -154,6 +176,35 @@ fn phrase(kind: &str, n: usize) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn all_integration_groups_use_swift_titles_while_mixed_groups_keep_action_counts() {
+        let skill = Tool::new(
+            &json!({"title":"codevisor.skills","kind":"other","status":"completed","rawInput":{"name":"files"}}),
+        );
+        let workflow = Tool::new(
+            &json!({"title":"codevisor.execute","kind":"other","status":"completed","rawInput":{"description":"Check changes"}}),
+        );
+        let search = Tool::new(&json!({"title":"ToolSearch","kind":"other","status":"completed"}));
+        let file = Tool::new(&json!({"title":"Read","kind":"read","status":"completed"}));
+        assert_eq!(
+            describe([&skill].into_iter(), false),
+            "Read the files skill"
+        );
+        assert_eq!(describe([&workflow].into_iter(), false), "Check changes");
+        assert_eq!(
+            describe([&search].into_iter(), false),
+            "Used an integration tool"
+        );
+        assert_eq!(
+            describe([&search, &workflow, &skill].into_iter(), false),
+            "Used 3 integration tools"
+        );
+        assert_eq!(
+            describe([&skill, &file].into_iter(), false),
+            describe([&search, &file].into_iter(), false)
+        );
+    }
 
     #[test]
     fn group_preserves_first_seen_order_and_reports_the_live_call() {

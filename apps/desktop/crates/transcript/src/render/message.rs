@@ -64,12 +64,13 @@ impl TranscriptPane {
         } else {
             rgb(0x808080).into()
         };
+        let title = rows::worked(&message.turn, implementation, Utc::now());
         let label = row()
             .gap(px(6.))
             .line_height(px(18.))
             .text_size(px(12.))
             .text_color(color)
-            .child(rows::worked(&message.turn, implementation, Utc::now()));
+            .child(title.clone());
         let Some(expanded) = expanded else {
             return label.into_any_element();
         };
@@ -77,6 +78,7 @@ impl TranscriptPane {
         label
             .id("disclosure")
             .role(Role::Button)
+            .aria_label(title)
             .aria_expanded(expanded)
             .cursor_pointer()
             .hover(|s| s.text_color(cx.theme().foreground))
