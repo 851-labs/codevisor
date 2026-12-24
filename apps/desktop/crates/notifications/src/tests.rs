@@ -13,6 +13,28 @@ fn event(kind: ChatAttentionKind) -> ChatAttentionEvent {
     }
 }
 
+#[test]
+fn diagnostic_output_omits_chat_titles_and_reply_content() {
+    let mut chat = event(Finished);
+    let preview = BotMessagePreview {
+        text: "private reply".into(),
+        attachment_names: vec!["sensitive.txt".into()],
+    };
+    let debug = format!("{preview:?}");
+    chat.bot_message = Some(preview);
+    let all = format!("{chat:?} {debug}");
+    assert!(all.contains("Finished"));
+    for hidden in [
+        "private reply",
+        "sensitive.txt",
+        "Fix search",
+        SESSION,
+        "machine-a",
+    ] {
+        assert!(!all.contains(hidden));
+    }
+}
+
 fn manager() -> (ChatNotificationManager, mpsc::UnboundedReceiver<Command>) {
     let (commands, queue) = mpsc::unbounded_channel();
     let profile = Profile::new(Path::new("profiles/one")).id;

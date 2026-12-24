@@ -1,3 +1,8 @@
+mod delivery;
+mod transition;
+pub(crate) use delivery::Announcement;
+pub(super) use transition::{Origin, changes};
+
 use super::Desk;
 use desktop_core::{ConnectionId, navigation::AttentionMark};
 
@@ -15,7 +20,9 @@ impl ManualUnread {
         session: &str,
         sequence: Option<u64>,
     ) -> bool {
-        self.connection == connection && self.session == session && Some(self.sequence) == sequence
+        self.connection == connection
+            && self.session.eq_ignore_ascii_case(session)
+            && Some(self.sequence) == sequence
     }
 
     fn change(held: &mut Option<Self>, connection: ConnectionId, id: &str, change: AttentionMark) {
@@ -43,11 +50,46 @@ impl Desk {
     fn current_chat_is(&self, connection: ConnectionId, session: &str) -> bool {
         self.visible
             && self.current().is_some_and(|pane| {
-                pane.session_id() == Some(session)
+                pane.session_id()
+                    .is_some_and(|id| id.eq_ignore_ascii_case(session))
                     && self
                         .session_client(pane.resource_server_id.as_deref())
                         .is_some_and(|client| client.connection_id() == connection)
             })
+    }
+
+    pub(super) fn read_current(&self, cx: &gpui::App) {
+        if !self.visible || self.modal_open() || self.archived() || self.offline.is_some() {
+            return;
+        }
+        let Some((client, session)) = self.current().and_then(|pane| self.chat_owner(pane, cx))
+        else {
+            return;
+        };
+        let Some(owner) = self.machine_for(client.connection_id()) else {
+            return;
+        };
+        if session.is_archived
+            || session.server_id.as_ref().is_some_and(|id| id != &owner.id)
+            || self.manual_unread.as_ref().is_some_and(|mark| {
+                mark.matches(
+                    client.connection_id(),
+                    &session.id,
+                    session.latest_attention_sequence,
+                )
+            })
+        {
+            return;
+        }
+        let Some(attention) = session.unseen_attention() else {
+            return;
+        };
+        self.notifications
+            .clear_notifications(&owner.id, &session.id);
+        let id = session.id;
+        desktop_core::spawn(async move {
+            let _ = attention.toggle(&id, &client).await;
+        });
     }
 
     pub(super) fn update_manual_unread(
@@ -90,6 +132,7 @@ mod tests {
         ManualUnread::change(&mut hold, owner, "chat", AttentionMark::Hold(7));
         let mark = hold.as_ref().unwrap();
         assert!(mark.matches(owner, "chat", Some(7)));
+        assert!(mark.matches(owner, "CHAT", Some(7)));
         assert!(!mark.matches(connection(), "chat", Some(7)));
         assert!(!mark.matches(owner, "other", Some(7)));
         assert!(!mark.matches(owner, "chat", Some(8)));

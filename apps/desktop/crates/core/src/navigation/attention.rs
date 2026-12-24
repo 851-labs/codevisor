@@ -7,6 +7,15 @@ pub struct Attention {
 }
 
 impl Session {
+    pub fn unseen_attention(&self) -> Option<Attention> {
+        let mut attention = self.attention()?;
+        if let Some(seen) = self.last_seen_attention_sequence {
+            attention.unread =
+                self.unread_count > 0 || self.has_unread_error || attention.sequence > seen;
+        }
+        attention.unread.then_some(attention)
+    }
+
     pub fn attention(&self) -> Option<Attention> {
         Some(Attention {
             unread: self.unread_count > 0
@@ -55,6 +64,42 @@ impl Attention {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn chat() -> Session {
+        serde_json::from_value(serde_json::json!({"id":"test","title":"Chat","harnessId":"test","projectId":"project","createdAt":"","latestAttentionSequence":8,"lastSeenAttentionSequence":8})).unwrap()
+    }
+
+    #[test]
+    fn read_through_the_latest_unseen_sequence_even_when_the_sidebar_is_busy() {
+        let mut chat = chat();
+        chat.sidebar_state = "inProgress".into();
+        assert_eq!(chat.unseen_attention(), None);
+        chat.last_seen_attention_sequence = Some(6);
+        assert_eq!(
+            chat.unseen_attention(),
+            Some(Attention {
+                unread: true,
+                sequence: 8
+            })
+        );
+        chat.last_seen_attention_sequence = Some(8);
+        chat.unread_count = 1;
+        assert!(chat.unseen_attention().is_some());
+        chat.unread_count = 0;
+        chat.has_unread_error = true;
+        assert!(chat.unseen_attention().is_some());
+    }
+
+    #[test]
+    fn inferred_unread_only_fills_in_for_missing_read_state() {
+        let mut chat = chat();
+        chat.sidebar_state = "unread".into();
+        assert!(chat.unseen_attention().is_none());
+        chat.last_seen_attention_sequence = None;
+        assert!(chat.unseen_attention().is_some());
+        chat.latest_attention_sequence = None;
+        assert!(chat.unseen_attention().is_none());
+    }
 
     #[test]
     fn marking_unread_holds_through_success_and_releases_on_rejection() {

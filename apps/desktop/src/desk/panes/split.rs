@@ -2,6 +2,7 @@ mod activity;
 
 use super::{Desk, Pane};
 use crate::layout::{Direction, floating::Size};
+use desktop_core::{ConnectionId, navigation::Session};
 use desktop_ui::{icon, row};
 use gpui::{
     Context, Div, EntityId, FontWeight, Render, Role, Stateful, Window, div, prelude::*, px,
@@ -16,13 +17,33 @@ impl Desk {
         size: f32,
         cx: &gpui::App,
     ) -> gpui::AnyElement {
+        self.pane_icon_with(pane, size, cx, |_, connection, id| {
+            self.sidebar_desk(connection, cx)?.nav.session(id)
+        })
+    }
+
+    pub(in crate::desk) fn pane_icon_with<'a>(
+        &self,
+        pane: &Pane,
+        size: f32,
+        cx: &gpui::App,
+        lookup: impl FnOnce(&str, ConnectionId, &str) -> Option<&'a Session>,
+    ) -> gpui::AnyElement {
         if let Some(status) = pane.terminal_agent_status() {
             return activity::indicator(status, "terminal", cx);
         }
-        if pane.pane_type == "chat"
-            && let Some(icon) = self.chat_tab_icon(pane, cx)
+        let chat = self.bot_pages.pane(&pane.id).unwrap_or(pane);
+        if let Some(id) = chat.session_id()
+            && let Some(client) = self.session_client(chat.resource_server_id.as_deref())
+            && let Some(session) = lookup(
+                chat.resource_server_id
+                    .as_deref()
+                    .unwrap_or(&self.machine.id),
+                client.connection_id(),
+                id,
+            )
         {
-            return icon;
+            return activity::chat(session, cx);
         }
         let page_icon = match self.views.get(&pane.id) {
             Some(super::Content::Browser(_, view)) => view.read(cx).favicon(cx),

@@ -1,27 +1,10 @@
-use super::{Desk, Pane};
 use desktop_core::navigation::{AgentPaneStatus, Session};
 use desktop_ui::row;
 use gpui::{Animation, AnimationExt, AnyElement, App, Role, div, prelude::*, px};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use std::time::Duration;
 
-impl Desk {
-    pub(super) fn chat_tab_icon(&self, pane: &Pane, cx: &App) -> Option<AnyElement> {
-        let pane = self.bot_pages.pane(&pane.id).unwrap_or(pane);
-        let id = pane.session_id()?;
-        if pane
-            .resource_server_id
-            .as_deref()
-            .is_some_and(|server| server != self.machine.id)
-        {
-            let (_, session) = self.chat_owner(pane, cx)?;
-            return Some(chat(&session, cx));
-        }
-        Some(chat(self.nav.session(id)?, cx))
-    }
-}
-
-fn chat(session: &Session, cx: &App) -> AnyElement {
+pub(super) fn chat(session: &Session, cx: &App) -> AnyElement {
     if let Some(status) = session.pane_status() {
         return indicator(status, "chat", cx);
     }

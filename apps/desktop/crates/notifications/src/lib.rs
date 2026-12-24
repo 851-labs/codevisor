@@ -30,19 +30,31 @@ pub enum ChatAttentionKind {
     ActionRequired,
 }
 
-#[derive(Debug)]
 pub struct BotMessagePreview {
     pub text: String,
     pub attachment_names: Vec<String>,
 }
 
-#[derive(Debug)]
 pub struct ChatAttentionEvent {
     pub session_id: String,
     pub server_id: String,
     pub session_title: String,
     pub kind: ChatAttentionKind,
     pub bot_message: Option<BotMessagePreview>,
+}
+
+impl std::fmt::Debug for BotMessagePreview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BotMessagePreview").finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for ChatAttentionEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ChatAttentionEvent")
+            .field("kind", &self.kind)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

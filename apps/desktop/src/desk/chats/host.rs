@@ -16,7 +16,27 @@ pub(super) enum Destination<'a> {
 
 impl<'a> Host<'a> {
     pub fn pane(self, server: &str, session: &str) -> Option<&'a Pane> {
-        self.nav.panes.iter().find(|pane| {
+        self.matching(server, session).next()
+    }
+
+    pub fn guest(self, server: &str, session: &str, selected: Option<&str>) -> Option<&'a Pane> {
+        if server == self.server {
+            return None;
+        }
+        self.matching(server, session)
+            .filter(|pane| {
+                self.nav
+                    .workspace(&pane.workspace_id)
+                    .is_some_and(|ws| ws.server_id == self.server && !ws.is_archived)
+            })
+            .max_by_key(|pane| Some(pane.workspace_id.as_str()) == selected)
+    }
+
+    fn matching<'b>(self, server: &'b str, session: &'b str) -> impl Iterator<Item = &'a Pane> + 'b
+    where
+        'a: 'b,
+    {
+        self.nav.panes.iter().filter(move |pane| {
             pane.resource_server_id.as_deref().unwrap_or(self.server) == server
                 && pane
                     .session_id()
@@ -155,6 +175,35 @@ mod tests {
             resolve(&hosts, "owner", "child"),
             Some(Destination::Workspace("owner", _))
         ));
+    }
+
+    #[test]
+    fn notifications_only_use_live_guest_tabs_and_prefer_the_current_workspace() {
+        let mut nav = navigation("host");
+        let mut ws = nav.workspaces[0].clone();
+        ws.id = "elsewhere".into();
+        nav.workspaces.push(ws);
+        for id in ["ws", "elsewhere"] {
+            nav.panes.push(serde_json::from_value(json!({
+                "id":id,"workspaceId":id,"providerId":"codevisor","paneType":"chat","title":"Guest",
+                "resourceId":"child","resourceKind":"session","resourceServerId":"guest","createdAt":"","revision":1
+            })).unwrap());
+        }
+        let locate = |nav: &Navigation, server: &str| {
+            Host {
+                nav,
+                server: "host",
+            }
+            .guest(server, "CHILD", Some("ws"))
+            .map(|pane| pane.id.clone())
+        };
+        assert_eq!(locate(&nav, "guest").as_deref(), Some("ws"));
+        assert!(locate(&nav, "host").is_none());
+        assert!(locate(&nav, "other").is_none());
+        nav.workspaces[0].is_archived = true;
+        assert_eq!(locate(&nav, "guest").as_deref(), Some("elsewhere"));
+        nav.workspaces[1].server_id = "other".into();
+        assert!(locate(&nav, "guest").is_none());
     }
 
     #[test]

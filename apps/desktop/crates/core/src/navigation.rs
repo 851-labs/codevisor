@@ -94,6 +94,7 @@ pub struct Session {
     pub cwd: Option<String>,
     pub checkout_id: Option<String>,
     pub latest_attention_sequence: Option<u64>,
+    pub last_seen_attention_sequence: Option<u64>,
     #[serde(default)]
     pub unread_count: u64,
     #[serde(default)]
