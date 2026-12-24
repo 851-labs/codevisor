@@ -262,7 +262,7 @@ impl Scene {
             SettingsEvent::Machines | SettingsEvent::Sandboxes => {
                 self.machines(matches!(event, SettingsEvent::Sandboxes), w, cx)
             }
-            SettingsEvent::Terminal(key) => {
+            SettingsEvent::Terminal(terminal) => {
                 let Some(desk) = self.owner().and_then(WeakEntity::upgrade) else {
                     return;
                 };
@@ -270,7 +270,7 @@ impl Scene {
                 let platform = desk.machine.platform.clone();
                 let client = desk.client.clone();
                 let term = cx.new(|cx| {
-                    TerminalPane::new(client, key.clone(), String::new(), w, cx)
+                    TerminalPane::managed(client, terminal.clone(), w, cx)
                         .with_server_platform(&platform)
                 });
                 term.update(cx, |v, cx| v.focus(w, cx));

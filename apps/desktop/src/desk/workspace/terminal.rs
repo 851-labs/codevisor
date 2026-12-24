@@ -1,6 +1,6 @@
 use super::{Content, Desk, Pane};
-use desktop_terminal::{TerminalPane, delete_server_shell};
-use gpui::{Context, Entity};
+use desktop_terminal::{ShellTarget, TerminalPane};
+use gpui::{App, Context, Entity};
 
 pub(in crate::desk) fn terminal_key<'a>(pane: &'a Pane, server: &str) -> Option<&'a str> {
     if pane.provider_id != "codevisor"
@@ -19,6 +19,11 @@ pub(in crate::desk) fn terminal_key<'a>(pane: &'a Pane, server: &str) -> Option<
     Some(pane.resource_id.as_deref().unwrap_or(&pane.id)).filter(|key| !key.is_empty())
 }
 
+pub(super) struct Mounted {
+    view: Entity<TerminalPane>,
+    target: ShellTarget,
+}
+
 impl Desk {
     pub(super) fn terminal_view(&self, pane: &Pane) -> Option<Entity<TerminalPane>> {
         let key = terminal_key(pane, self.machine_id())?;
@@ -28,10 +33,17 @@ impl Desk {
         }
     }
 
+    pub(super) fn mounted_shell(&self, pane: &Pane, cx: &App) -> Option<Mounted> {
+        let view = self.terminal_view(pane)?;
+        let target = view.read(cx).shell_target()?;
+        Some(Mounted { view, target })
+    }
+
     pub(super) fn close_terminal(
         &self,
         pane: &Pane,
-        captured: Option<Entity<TerminalPane>>,
+        captured: Option<Mounted>,
+        restored: Option<ShellTarget>,
         cx: &mut Context<Self>,
     ) {
         let Some(key) = terminal_key(pane, self.machine_id()) else {
@@ -45,19 +57,33 @@ impl Desk {
         {
             return;
         }
-        let job = self
-            .terminal_view(pane)
-            .or(captured)
-            .map(|view| view.update(cx, |term, _| term.will_delete()));
+        let job = match captured {
+            Some(Mounted { view, target }) => {
+                Some(view.update(cx, |term, _| term.finish_close(target)))
+            }
+            None if restored.is_none() => self
+                .terminal_view(pane)
+                .map(|view| view.update(cx, |term, _| term.will_delete())),
+            None => None,
+        };
+        let runner = self.client.is_runner();
         let key = key.to_owned();
         let client = self.client.clone();
         desktop_ui::run(
             cx,
             async move {
-                match job {
-                    Some(job) => job.await?,
-                    None => delete_server_shell(&client, &key).await,
+                if let Some(job) = job {
+                    return job.await?;
                 }
+                let target = if runner {
+                    ShellTarget::lookup(client, key).await?
+                } else {
+                    restored
+                };
+                if let Some(target) = target {
+                    target.close().await?;
+                }
+                Ok(())
             },
             |desk, result, _| {
                 if let Err(error) = result {

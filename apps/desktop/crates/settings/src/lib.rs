@@ -62,7 +62,7 @@ pub enum SettingsEvent {
     AddProject,
     Setup,
     DeleteAppData,
-    Terminal(String),
+    Terminal(desktop_core::HarnessTerminal),
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPane {}

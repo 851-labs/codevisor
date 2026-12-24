@@ -195,7 +195,12 @@ impl Login {
                 .note("Complete sign-in in the terminal.")
                 .extra(
                     "Open Terminal",
-                    Action::event(SettingsEvent::Terminal(terminal_key.unwrap_or(terminal_id))),
+                    Action::event(SettingsEvent::Terminal(
+                        desktop_core::HarnessTerminal::SignIn {
+                            key: terminal_key,
+                            terminal_id,
+                        },
+                    )),
                 ),
         };
         let cancel = self.account.cancel(&flow.id);

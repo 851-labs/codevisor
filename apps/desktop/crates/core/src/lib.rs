@@ -13,6 +13,18 @@ pub use endpoint::segment;
 
 use tokio::task::JoinHandle;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HarnessTerminal {
+    Installation {
+        key: String,
+        terminal_id: String,
+    },
+    SignIn {
+        key: Option<String>,
+        terminal_id: String,
+    },
+}
+
 pub fn spawn<F>(work: F) -> JoinHandle<F::Output>
 where
     F: Future + Send + 'static,

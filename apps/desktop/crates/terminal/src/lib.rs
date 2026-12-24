@@ -33,7 +33,7 @@ use keyboard::Keyboard;
 use mouse::Pointer;
 use paint::Geometry;
 use protocol::Session;
-pub use protocol::delete_server_shell;
+pub use protocol::ShellTarget;
 use screen::{Snapshot, Viewport};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,8 +42,25 @@ pub enum TerminalEvent {
     Exited(i32),
 }
 
+enum Recovery {
+    Changed(protocol::Changed),
+    RetryRestart,
+}
+
+impl Recovery {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Changed(protocol::Changed(Some(_))) => "Connect to Replacement",
+            Self::Changed(protocol::Changed(None)) => "Start Terminal",
+            Self::RetryRestart => "Retry Restart",
+        }
+    }
+}
+
 pub struct TerminalPane {
     session: Session,
+    recovery: Option<Recovery>,
+    restarting: Option<Task<()>>,
     shell: clipboard::Shell,
     settings: Arc<settings::Settings>,
     config_revision: Option<u64>,
@@ -87,6 +104,25 @@ impl TerminalPane {
     ) -> Self {
         let shell = clipboard::Shell::from_directory(&cwd);
         let session = Session::new(client, terminal_key, cwd);
+        Self::open(session, shell, window, cx)
+    }
+
+    pub fn managed(
+        client: Client,
+        terminal: desktop_core::HarnessTerminal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let session = Session::managed(client, terminal);
+        Self::open(session, clipboard::Shell::from_directory(""), window, cx)
+    }
+
+    fn open(
+        session: Session,
+        shell: clipboard::Shell,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         paint::register_fonts(cx);
         keyboard::register(cx);
         let handle = cx.focus_handle();
@@ -97,7 +133,10 @@ impl TerminalPane {
             config::subscribe(cx),
         ];
         let mut pane = Self {
-            worker: Some(Worker::new(session.clone(), None, cx)),
+            worker: Some(Worker::new(session.clone(), cx)),
+            recovery: None,
+            restarting: None,
+            read_only: session.output_only(),
             session,
             shell,
             settings: Arc::default(),
@@ -114,7 +153,6 @@ impl TerminalPane {
             ime: Composition::default(),
             status: None,
             exited: false,
-            read_only: false,
             visible: true,
             accessibility_active: false,
             blink: None,
@@ -176,7 +214,7 @@ impl TerminalPane {
     }
 
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
-        if self.read_only == read_only {
+        if self.session.output_only() || self.read_only == read_only {
             return;
         }
         self.release_keys();
@@ -198,17 +236,43 @@ impl TerminalPane {
     }
 
     pub fn run_when_ready(&self, command: String) {
+        if !self.session.owned() {
+            return;
+        }
         self.command(Command::FirstInput(format!("{command}\r")));
     }
 
     pub fn detach(&mut self) {
+        self.restarting = None;
+        self.recovery = None;
         self.reset_interaction();
         self.worker = None;
         self.clipboard_prompt = None;
         self.blink = None;
     }
 
+    pub fn shell_target(&self) -> Option<ShellTarget> {
+        if self.session.is_unbound() {
+            return None;
+        }
+        Some(ShellTarget(self.session.clone()))
+    }
+
+    pub fn finish_close(&mut self, target: ShellTarget) -> JoinHandle<anyhow::Result<()>> {
+        if self.session.same_binding(&target.0) {
+            self.will_delete()
+        } else {
+            desktop_core::spawn(target.close())
+        }
+    }
+
     pub fn will_delete(&mut self) -> JoinHandle<anyhow::Result<()>> {
+        self.stop(false)
+    }
+
+    fn stop(&mut self, restart: bool) -> JoinHandle<anyhow::Result<()>> {
+        self.restarting = None;
+        self.recovery = None;
         self.reset_interaction();
         self.blink = None;
         self.clipboard_prompt = None;
@@ -219,21 +283,76 @@ impl TerminalPane {
                 job.abort();
                 let _ = job.await;
             }
-            session.delete().await
+            session.stop(restart).await
         })
     }
 
     pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let deletion = self.will_delete();
+        if !self.can_restart() {
+            return;
+        }
+        let deletion = self.stop(true);
+        self.exited = true;
+        self.status = Some("Restarting terminal…".into());
+        self.restarting = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = deletion.await.map_err(anyhow::Error::from).and_then(|r| r);
+            let _ = this.update_in(cx, |pane, window, cx| {
+                pane.restarting = None;
+                match result {
+                    Ok(()) => pane.start_worker(None, window, cx),
+                    Err(error) => match error.downcast::<protocol::Changed>() {
+                        Ok(change) => pane.update(Update::Changed(change), cx),
+                        Err(_) => {
+                            pane.recovery = Some(Recovery::RetryRestart);
+                            pane.status = Some("Couldn’t verify that the shell stopped.".into());
+                            cx.notify();
+                        }
+                    },
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    fn can_restart(&self) -> bool {
+        self.session.owned()
+            && !self.read_only
+            && self.restarting.is_none()
+            && (self.worker.is_some() || matches!(self.recovery, Some(Recovery::RetryRestart)))
+    }
+
+    fn recover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.session.owned() {
+            return;
+        }
+        match &self.recovery {
+            Some(Recovery::RetryRestart) => self.restart(window, cx),
+            Some(Recovery::Changed(change)) => self.start_worker(change.0.clone(), window, cx),
+            None => {}
+        }
+    }
+
+    fn start_worker(
+        &mut self,
+        observed: Option<protocol::Created>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.recovery = None;
+        self.session = self.session.fresh(observed);
+        self.reset_interaction();
+        self.bell = false;
         self.screen = None;
         cx.emit(TerminalEvent::Title(String::new()));
         self.viewport = None;
         self.status = None;
         self.exited = false;
-        self.read_only = false;
         self.accessibility_active = false;
-        self.worker = Some(Worker::new(self.session.clone(), Some(deletion), cx));
+        self.worker = Some(Worker::new(self.session.clone(), cx));
         self.command(Command::Configure(self.settings.clone()));
+        if self.read_only {
+            self.command(Command::ReadOnly(true));
+        }
         if !self.visible {
             self.command(Command::Visible(false));
         }
@@ -350,6 +469,16 @@ impl TerminalPane {
                 }
                 cx.emit(event);
             }
+            Update::Changed(change) => {
+                self.detach();
+                self.exited = true;
+                if self.session.owned() {
+                    self.status = Some(change.to_string());
+                    self.recovery = Some(Recovery::Changed(change));
+                } else {
+                    self.status = Some("This harness terminal is no longer available.".into());
+                }
+            }
             Update::Status(status) => {
                 self.clipboard_prompt = None;
                 self.status = status;
@@ -391,22 +520,12 @@ struct Worker {
 }
 
 impl Worker {
-    fn new(
-        session: Session,
-        deletion: Option<JoinHandle<anyhow::Result<()>>>,
-        cx: &mut Context<TerminalPane>,
-    ) -> Self {
+    fn new(session: Session, cx: &mut Context<TerminalPane>) -> Self {
         let (start, viewport) = oneshot::channel();
         let (commands, rx) = async_channel::unbounded();
         let (updates, responses) = async_channel::bounded(8);
         let job = desktop_core::spawn(async move {
             if let Err(error) = session.validate() {
-                let _ = updates.send(Update::Status(Some(error.to_string()))).await;
-                return;
-            }
-            if let Some(deletion) = deletion
-                && let Err(error) = deletion.await.map_err(anyhow::Error::from).and_then(|r| r)
-            {
                 let _ = updates.send(Update::Status(Some(error.to_string()))).await;
                 return;
             }
