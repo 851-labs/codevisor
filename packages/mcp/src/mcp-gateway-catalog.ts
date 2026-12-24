@@ -6,12 +6,13 @@ import {
 } from "@codevisor/automation"
 import type { Tool } from "@modelcontextprotocol/server"
 
-import { BUILTIN_CAPABILITIES } from "./gateway-descriptions.js"
+import { BUILTIN_CAPABILITIES, pluginInstructions } from "./gateway-descriptions.js"
 import { automationSkills } from "./mcp-automation-builtins.js"
 import {
   executeSkill,
   packagedSkill,
   skillEntries,
+  skillsToolDescription,
   type BuiltinSkill,
   type SkillEntry
 } from "./mcp-gateway-skills.js"
@@ -26,6 +27,12 @@ export { executeToolDescription, type ExternalClient } from "./gateway-descripti
 export interface CatalogServer {
   readonly id: string
   readonly name: string
+}
+
+export interface GatewayInventory {
+  readonly description: string
+  readonly instructions: string | undefined
+  readonly skillsDescription: string
 }
 
 export interface GatewayCatalogDeps {
@@ -132,24 +139,14 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
       (server) => server.enabled && !isSuppressed(server.name)
     )
 
-  const integrationInventory = async (projectId?: string, sessionId?: string): Promise<string> => {
-    const enabled = await enabledServers(projectId, sessionId)
-    const builtins = Object.keys(BUILTIN_CAPABILITIES).filter((id) =>
-      enabled.some((server) => server.id === id)
-    )
-    const names = enabled
-      .filter((server) => !(server.id in BUILTIN_CAPABILITIES))
-      .map((server) => server.name.trim())
-      .filter((name, index, all) => name.length > 0 && all.indexOf(name) === index)
-      .toSorted((left, right) => left.localeCompare(right))
-    const shown = names.slice(0, INTEGRATION_LIMIT)
-    const more = names.length - shown.length
-    return [
-      ...builtins.map((id) => `- ${BUILTIN_CAPABILITIES[id]}`),
-      ...(names.length === 0
-        ? []
-        : [`- Integrations: ${shown.join(", ")}${more > 0 ? `, and ${more} more` : ""}.`])
-    ].join("\n")
+  const integrationInventory = async (
+    projectId?: string,
+    sessionId?: string
+  ): Promise<GatewayInventory> => {
+    const { enabled, skills, plugins } = await sessionCatalog(projectId, sessionId)
+    const instructions = pluginInstructions(plugins.map((skill) => skill.name))
+    const description = integrationDescription(enabled, instructions)
+    return { description, instructions, skillsDescription: skillsToolDescription(skills) }
   }
 
   const builtinSkills: ReadonlyArray<BuiltinSkill> = [
@@ -187,18 +184,19 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
 
   const pluginSkillReader = makePluginSkillReader({ accounts: config.accounts, connectUpstream })
 
-  const sessionSkills = async (
-    projectId?: string,
-    sessionId?: string
-  ): Promise<ReadonlyArray<SkillEntry>> => {
+  const sessionCatalog = async (projectId?: string, sessionId?: string) => {
     const enabled = await enabledServers(projectId, sessionId)
     const enabledIds = new Set(enabled.map((server) => server.id))
     if (enabledIds.has("codevisor") && (await isBotChat(sessionId))) {
       enabledIds.add("bot")
     }
     const saved = await skillEntries(builtinSkills, { enabledIds }, config.skillSource)
-    return [...saved, ...pluginSkillEntries(enabled, pluginSkillReader)]
+    const plugins = pluginSkillEntries(enabled, pluginSkillReader)
+    return { enabled, plugins, skills: [...saved, ...plugins] }
   }
+
+  const sessionSkills = async (projectId?: string, sessionId?: string) =>
+    (await sessionCatalog(projectId, sessionId)).skills
 
   const upstreamTools = async (server: CatalogServer): Promise<ReadonlyArray<Tool>> => {
     const tools = (await connectUpstream(server.id)).tools.filter((tool) =>
@@ -300,4 +298,27 @@ export const makeGatewayCatalog = (deps: GatewayCatalogDeps) => {
     searchCatalog,
     sessionSkills
   }
+}
+
+const integrationDescription = (
+  enabled: ReadonlyArray<CatalogServer>,
+  instructions: string | undefined
+): string => {
+  const builtins = Object.keys(BUILTIN_CAPABILITIES).filter((id) =>
+    enabled.some((server) => server.id === id)
+  )
+  const names = enabled
+    .filter((server) => !(server.id in BUILTIN_CAPABILITIES))
+    .map((server) => server.name.trim())
+    .filter((name, index, all) => name.length > 0 && all.indexOf(name) === index)
+    .toSorted((left, right) => left.localeCompare(right))
+  const shown = names.slice(0, INTEGRATION_LIMIT)
+  const more = names.length - shown.length
+  return [
+    ...builtins.map((id) => `- ${BUILTIN_CAPABILITIES[id]}`),
+    ...(names.length === 0
+      ? []
+      : [`- Integrations: ${shown.join(", ")}${more > 0 ? `, and ${more} more` : ""}.`]),
+    ...(instructions === undefined ? [] : [instructions])
+  ].join("\n")
 }

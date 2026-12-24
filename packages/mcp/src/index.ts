@@ -1,6 +1,7 @@
 export * from "./mcp-managed-oauth.js"
 export * from "./mcp-manager.js"
 export * from "./mcp-manager-types.js"
+export { pluginSkillLabel } from "./mcp-plugin-skills.js"
 export type {
   McpServerIdentity,
   McpServerLifecycleChange,

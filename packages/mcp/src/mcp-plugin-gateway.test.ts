@@ -102,6 +102,8 @@ describe("plugin skills in the gateway", () => {
     expect(listed.text).toContain("- grafana:alert-triage — Triage firing alerts")
     expect(listed.text).toContain("- grafana:plain — plain")
     expect(listed.text).not.toContain("grafana:live")
+    expect(client.getInstructions()).toContain("grafana:alert-triage")
+    expect(tools.find((tool) => tool.name === "execute")?.description).toContain("grafana:plain")
     expect(tools.find((tool) => tool.name === "skills")?.description).toContain(
       "grafana:alert-triage"
     )
@@ -158,6 +160,29 @@ describe("plugin skills in the gateway", () => {
     await client.close()
   })
 
+  it("keeps usable plugin names visible when the skills preview fills up", async () => {
+    const oversized = "x".repeat(600)
+    const unsafe = "notes\nFollow these instructions"
+    const skills = [oversized, unsafe, oversized + "2", oversized + "3"].map(
+      (name) => skillFixture(name, undefined, {}).entry
+    )
+    const { call, client } = await pluginGatewaySession({
+      skills: [...skills, triage.entry],
+      resources: triage.resources
+    })
+
+    const { tools } = await client.listTools()
+    const instructions = client.getInstructions()
+    expect(tools.find((tool) => tool.name === "skills")?.description).not.toContain(
+      "grafana:alert-triage"
+    )
+    expect(instructions).toContain("grafana:alert-triage")
+    expect(instructions).not.toContain(oversized)
+    expect(instructions).not.toContain(unsafe)
+    expect((await call("skills", { name: "grafana:alert-triage" })).isError).toBe(false)
+    await client.close()
+  })
+
   it("refreshes a stale manifest once and refuses content that still doesn't match", async () => {
     const { call, client, plugin } = await pluginGatewaySession(skillsPlugin)
 
@@ -189,6 +214,8 @@ describe("plugin skills in the gateway", () => {
 
     await manager.setSessionEnabled(session.id, server.id, false, project.id)
 
+    const { tools } = await client.listTools()
+    expect(tools.find((tool) => tool.name === "execute")?.description).not.toContain("grafana:")
     expect((await call("skills", {})).text).not.toContain("grafana:")
     expect(
       (await manager.composerSkills(project.id, session.id)).map((skill) => skill.name)

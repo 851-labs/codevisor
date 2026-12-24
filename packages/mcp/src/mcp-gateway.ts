@@ -18,13 +18,14 @@ import { registerGatewayTools } from "./gateway-tools.js"
 import {
   executeToolDescription,
   type ExternalClient,
+  type GatewayInventory,
   makeGatewayCatalog
 } from "./mcp-gateway-catalog.js"
 import { makeGatewayDispatch } from "./mcp-gateway-dispatch.js"
 import { makeExecuteHandler } from "./mcp-gateway-execute.js"
 import { reportSkillRead } from "./mcp-gateway-execution.js"
 import type { ExecutionJobs } from "./mcp-gateway-jobs.js"
-import { composerSkills, skillsToolDescription, skillsToolResult } from "./mcp-gateway-skills.js"
+import { composerSkills, skillsToolResult } from "./mcp-gateway-skills.js"
 import type { McpManagerConfig } from "./mcp-manager-types.js"
 import type { PluginAppViewStore } from "./mcp-plugin-app-views.js"
 import { makeRecordingPublisher } from "./mcp-recording-artifacts.js"
@@ -43,8 +44,7 @@ export interface GatewayRuntime {
   readonly projectId?: string | undefined
   readonly client?: ExternalClient | undefined
   readonly connections: Map<string, GatewayConnection>
-  inventory: string
-  skillsDescription: string
+  inventory: GatewayInventory
   sink?: RuntimeEventSink | undefined
   onDisconnected?: (() => void) | undefined
 }
@@ -160,20 +160,17 @@ export const makeMcpGateway = (deps: McpGatewayDeps) => {
     await Promise.all(
       [...gateways.values()].map(async (gateway) => {
         const inventory = await integrationInventory(gateway.projectId, gateway.sessionId)
-        const skillsDescription = skillsToolDescription(
-          await sessionSkills(gateway.projectId, gateway.sessionId)
-        )
-        const inventoryChanged = inventory !== gateway.inventory
-        const skillsChanged = skillsDescription !== gateway.skillsDescription
+        const inventoryChanged = inventory.description !== gateway.inventory.description
+        const skillsChanged = inventory.skillsDescription !== gateway.inventory.skillsDescription
         gateway.inventory = inventory
-        gateway.skillsDescription = skillsDescription
         for (const connection of gateway.connections.values()) {
           if (inventoryChanged) {
             connection.executeTool.update({
-              description: executeToolDescription(inventory, gateway.client)
+              description: executeToolDescription(inventory.description, gateway.client)
             })
           }
-          if (skillsChanged) connection.skillsTool.update({ description: skillsDescription })
+          if (skillsChanged)
+            connection.skillsTool.update({ description: inventory.skillsDescription })
         }
       })
     )
@@ -264,24 +261,25 @@ export const makeMcpGateway = (deps: McpGatewayDeps) => {
     client?: ExternalClient
   ): Promise<GatewayRuntime> => {
     const inventory = await integrationInventory(projectId, sessionId)
-    const skillsDescription = skillsToolDescription(await sessionSkills(projectId, sessionId))
     return {
       sessionId,
       ...(projectId === undefined ? {} : { projectId }),
       ...(client === undefined ? {} : { client }),
       connections: new Map(),
-      inventory,
-      skillsDescription
+      inventory
     }
   }
 
   const createGatewayConnection = async (runtime: GatewayRuntime): Promise<GatewayConnection> => {
     const { inventory, projectId, sessionId } = runtime
-    const sdkServer = new McpSdkServer({ name: "Codevisor Tool Gateway", version: "0.1.0" })
+    const sdkServer = new McpSdkServer(
+      { name: "Codevisor Tool Gateway", version: "0.1.0" },
+      inventory.instructions === undefined ? {} : { instructions: inventory.instructions }
+    )
     const { executeTool, skillsTool } = registerGatewayTools(sdkServer, {
-      executeDescription: executeToolDescription(inventory, runtime.client),
+      executeDescription: executeToolDescription(inventory.description, runtime.client),
       execute: executeHandler(runtime),
-      skillsDescription: runtime.skillsDescription,
+      skillsDescription: inventory.skillsDescription,
       skills: async ({ name, file }) => {
         const result = await skillsToolResult(await sessionSkills(projectId, sessionId), name, file)
         await reportSkillRead(runtime.sink, sessionId, {

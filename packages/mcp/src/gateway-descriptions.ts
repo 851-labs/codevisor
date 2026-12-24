@@ -10,6 +10,33 @@ export interface ExternalClient {
   readonly name: string
 }
 
+const PLUGIN_SKILL_BUDGET = 500
+const SKILL_SEPARATOR = ", "
+
+export const pluginInstructions = (names: ReadonlyArray<string>): string | undefined => {
+  if (names.length === 0) return undefined
+
+  const shown = compactSkillNames(names)
+  const lines = [
+    "For tasks a listed Codevisor plugin supports, first call `skills` with the exact plugin skill name. Use `execute` to check access and call the plugin. Skip local CLI and desktop checks unless the user requests them."
+  ]
+  if (shown.length > 0) lines.push(`Enabled plugin skills\n${shown.join(SKILL_SEPARATOR)}`)
+  if (shown.length < names.length) lines.push("Call `skills` without a name for the full list.")
+  return lines.join("\n")
+}
+
+const compactSkillNames = (names: ReadonlyArray<string>): string[] => {
+  const shown: string[] = []
+  let remaining = PLUGIN_SKILL_BUDGET
+  for (const name of names.toSorted()) {
+    if (!/^[\w-]+:[\w.-]+$/.test(name)) continue
+    if (name.length > remaining) continue
+    shown.push(name)
+    remaining -= name.length + SKILL_SEPARATOR.length
+  }
+  return shown
+}
+
 export const executeToolDescription = (inventory: string, client?: ExternalClient): string =>
   [
     `Sandboxed TypeScript runtime for using tools like:\n${inventory}`,

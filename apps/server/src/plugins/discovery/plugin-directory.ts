@@ -5,6 +5,7 @@ import type {
   PluginEventType,
   PluginSetupRequest
 } from "@codevisor/api"
+import { pluginSkillLabel } from "@codevisor/mcp"
 
 import type { PluginCatalog } from "../plugin-catalog.js"
 
@@ -49,9 +50,10 @@ export const makePluginDirectory = (deps: PluginDirectoryDeps) => {
   const itemFor = async (target: PluginTarget): Promise<PluginDirectoryItem> => {
     const accounts = await accountLabelsOf(target)
     const capabilities = capabilitiesOf(target)
+    const name = target.server?.name ?? target.entry!.name
     return {
       plugin: target.server?.id ?? target.plugin,
-      name: target.server?.name ?? target.entry!.name,
+      name,
       ...descriptionOf(target),
       installed: target.server !== undefined,
       enabled: target.server?.enabled ?? false,
@@ -60,7 +62,7 @@ export const makePluginDirectory = (deps: PluginDirectoryDeps) => {
       accounts,
       tools: capabilities.tools.map((tool) => tool.name),
       events: capabilities.events.map((event) => event.name),
-      skills: capabilities.skills.map((skill) => skill.name),
+      skills: capabilities.skills.map((skill) => pluginSkillLabel(name, skill.name)),
       panes: capabilities.panes.map((pane) => pane.title)
     }
   }
