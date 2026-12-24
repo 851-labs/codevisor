@@ -1,0 +1,99 @@
+use super::{Desk, groups::Source};
+use crate::profile::{Grouping, ServerState};
+use desktop_core::{ConnectionId, sections::Sections};
+use gpui::{App, Context};
+
+impl Desk {
+    pub(in crate::desk) fn sidebar_desks<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> impl Iterator<Item = &'a Desk> {
+        std::iter::once(self).chain(self.peers.iter().filter_map(move |peer| {
+            let candidate = peer.desk.upgrade()?.read(cx);
+            (peer.connection == candidate.client.connection_id()
+                && peer.machine.id == candidate.machine.id
+                && !candidate.loading
+                && candidate.offline.is_none()
+                && self
+                    .routes
+                    .approved(&candidate.machine.id, &candidate.client)
+                && self.routes.approved(&self.machine.id, &self.client))
+            .then_some(candidate)
+        }))
+    }
+
+    pub(in crate::desk) fn sidebar_desk<'a>(
+        &'a self,
+        connection: ConnectionId,
+        cx: &'a App,
+    ) -> Option<&'a Self> {
+        self.sidebar_desks(cx)
+            .find(|desk| desk.client.connection_id() == connection)
+    }
+
+    pub(super) fn sidebar_sources<'a>(&'a self, cx: &'a App) -> Vec<Source<'a>> {
+        self.sidebar_desks(cx)
+            .map(|desk| Source {
+                nav: &desk.nav,
+                state: &desk.state,
+                machine: &desk.machine,
+                sections: &desk.sections.data,
+            })
+            .collect()
+    }
+
+    pub(super) fn sidebar_host<'a>(&'a self, cx: &'a App) -> &'a Self {
+        let local = self
+            .routes
+            .local
+            .as_ref()
+            .map(|client| client.connection_id());
+        self.sidebar_desks(cx)
+            .min_by_key(|desk| {
+                (
+                    Some(desk.client.connection_id()) != local,
+                    desk.machine.id.as_str(),
+                )
+            })
+            .unwrap_or(self)
+    }
+
+    pub(super) fn sidebar_grouping(&self, cx: &App) -> Grouping {
+        self.sidebar_host(cx)
+            .state
+            .effective_grouping(self.sidebar_desks(cx).count())
+    }
+
+    pub(super) fn edit_sidebar(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut ServerState),
+    ) {
+        let host = self.sidebar_host(cx).client.connection_id();
+        if host == self.client.connection_id() {
+            edit(&mut self.state);
+            self.save_sidebar(cx);
+        } else if let Some(peer) = self.peer(host) {
+            peer.update(cx, |desk, cx| {
+                edit(&mut desk.state);
+                desk.save_sidebar(cx);
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    pub(super) fn sidebar_sections(&self, cx: &App) -> Sections {
+        Sections::merged(self.sidebar_desks(cx).map(|desk| &desk.sections.data))
+    }
+}
+
+impl ServerState {
+    pub(super) fn effective_grouping(&self, machines: usize) -> Grouping {
+        if !self.grouping_explicit && self.grouping == Grouping::Flat && machines >= 2 {
+            Grouping::Machine
+        } else {
+            self.grouping
+        }
+    }
+}

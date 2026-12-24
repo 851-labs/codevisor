@@ -81,6 +81,12 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
     keys.extend(pairs.into_iter().map(|(apple, other, action)| {
         let context = if matches!(action, FindNext | FindPrevious) {
             "ChatSearch"
+        } else if matches!(action, Back | Forward) {
+            if mac {
+                "(Desktop || (Desktop > Input)) && !BrowserPane"
+            } else {
+                "(Desktop || (Desktop > Input)) && !Terminal"
+            }
         } else if matches!(action, PreviousWorkspace | NextWorkspace) {
             "Desktop || (Desktop > (Input && mode != editor))"
         } else if !mac && reserved_for_terminal(action) {
@@ -124,6 +130,41 @@ mod tests {
     }
 
     #[test]
+    fn command_palette_and_editor_preview_use_distinct_shortcuts_in_the_combined_keymap() {
+        use gpui::{KeyContext, Keymap, Keystroke};
+        for mac in [true, false] {
+            let mut map = Keymap::new(bindings(mac));
+            map.add_bindings(desktop_inspector::keyboard::bindings(mac));
+            let contexts = [
+                "Desktop",
+                "ActiveFile",
+                "InspectorText",
+                "Input mode=editor",
+            ]
+            .map(|name| KeyContext::parse(name).unwrap());
+            for depth in [3, 4] {
+                let resolve = |chord| {
+                    map.bindings_for_input(&[Keystroke::parse(chord).unwrap()], &contexts[..depth])
+                        .0
+                };
+                let palette = if mac { "cmd-k" } else { "ctrl-shift-p" };
+                let preview = if mac { "cmd-shift-p" } else { "ctrl-shift-m" };
+                let command = resolve(palette);
+                assert!(command[0].action().partial_eq(&Palette));
+                assert!(!command.iter().any(|b| {
+                    b.action()
+                        .partial_eq(&desktop_inspector::Document::TogglePreview)
+                }));
+                assert!(
+                    resolve(preview)[0]
+                        .action()
+                        .partial_eq(&desktop_inspector::Document::TogglePreview)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn terminal_control_chords_belong_to_the_shell_and_shift_shortcuts_reach_the_window() {
         use gpui::{KeyContext, Keymap, Keystroke};
         let map = Keymap::new(bindings(false));
@@ -145,6 +186,55 @@ mod tests {
         for (chord, command) in [("ctrl-shift-p", Palette), ("ctrl-shift-w", Close)] {
             for depth in [2, 3] {
                 assert!(resolve(chord, depth)[0].action().partial_eq(&command));
+            }
+        }
+    }
+
+    #[test]
+    fn navigation_wins_over_the_editor_indent_keys_only_in_desktop_content() {
+        use gpui::{KeyContext, Keymap, Keystroke};
+        for mac in [true, false] {
+            let (back, forward) = if mac {
+                ("cmd-[", "cmd-]")
+            } else {
+                ("ctrl-[", "ctrl-]")
+            };
+            let mut keys = vec![
+                KeyBinding::new(back, input::Outdent, Some("Input")),
+                KeyBinding::new(forward, input::Indent, Some("Input")),
+            ];
+            keys.extend(bindings(mac));
+            let map = Keymap::new(keys);
+            let resolve = |names: &[&str], chord| {
+                let stack = names
+                    .iter()
+                    .map(|name| KeyContext::parse(name).unwrap())
+                    .collect::<Vec<_>>();
+                map.bindings_for_input(&[Keystroke::parse(chord).unwrap()], &stack)
+                    .0
+            };
+            for (chord, action) in [(back, Back), (forward, Forward)] {
+                for context in ["Input mode=editor", "Input mode=multiLine", "Input"] {
+                    let matched =
+                        resolve(&["Root", "Desktop ActiveFile", "Document", context], chord);
+                    assert!(matched[0].action().partial_eq(&action), "{context} {chord}");
+                }
+                assert!(
+                    !resolve(&["Root", "Input"], chord)[0]
+                        .action()
+                        .partial_eq(&action)
+                );
+                assert!(
+                    resolve(
+                        &[
+                            "Root",
+                            "Desktop",
+                            if mac { "BrowserPane" } else { "Terminal" }
+                        ],
+                        chord
+                    )
+                    .is_empty()
+                );
             }
         }
     }

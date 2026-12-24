@@ -8,6 +8,10 @@ impl Shell {
         }
         self.close_settings(cx);
         self.resetting = true;
+        self.restoring_cloud = None;
+        if let Some(account) = &self.account {
+            account.update(cx, |account, cx| account.cancel_restore(cx));
+        }
         self.reset_error = None;
         let directory = self.profile.read(cx).directory.clone();
         desktop_ui::run_in(
@@ -28,6 +32,9 @@ impl Shell {
                         if shell.resetting {
                             shell.reset_error = Some(message);
                         } else {
+                            if shell.cloud.is_none() {
+                                shell.restore_account(window, cx);
+                            }
                             shell.warning = Some(message);
                         }
                     }
@@ -39,6 +46,7 @@ impl Shell {
     }
 
     fn reset_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        desktop_chat::reset_outboxes(cx);
         self.history = Default::default();
         self.metrics = None;
         self.warning = None;

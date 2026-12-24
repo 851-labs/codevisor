@@ -175,7 +175,11 @@ impl Desk {
         #[cfg(feature = "voice")]
         cx.observe(&calls, |_, _, cx| cx.notify()).detach();
         let dir = &profile.read(cx).dir;
-        let files = desktop_inspector::InspectorProfile::new(dir, &machine.id).ok();
+        let directory = profile.read(cx).directory.clone();
+        let files = desktop_inspector::InspectorProfile::guarded(dir, &machine.id, move || {
+            directory.checked().is_ok()
+        })
+        .ok();
         let browser = desktop_browser::BrowserProfile::new(dir, &machine.id);
         cx.on_release(|desk, _| {
             if let Some(files) = &desk.files
@@ -429,6 +433,7 @@ impl Desk {
             }
             Update::Offline(error) => {
                 self.offline = Some(error);
+                cx.emit(fleet::PeerUpdate::Sidebar);
                 self.close_unavailable_preview(window, cx);
                 if self.sync_agent_pages(cx) && self.visible {
                     self.show(false, window, cx);
@@ -466,7 +471,7 @@ impl Desk {
                     }
                 }
                 self.loading = false;
-                selection = self.archive_selection();
+                selection = self.archive_selection(cx);
                 self.nav = *nav;
                 self.refresh_gallery(cx);
                 self.refresh_sections(cx);
@@ -524,7 +529,7 @@ impl Desk {
                     .as_deref()
                     .is_some_and(|id| delta.archives_workspace(id))
                 {
-                    self.archive_selection()
+                    self.archive_selection(cx)
                 } else {
                     archive_selection::ArchiveSelection::Inactive
                 };

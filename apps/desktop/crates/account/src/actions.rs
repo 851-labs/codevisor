@@ -4,7 +4,9 @@ impl AccountPane {
     pub(super) fn home(&mut self) {
         self.page = Page::Home;
         self.error = None;
-        self.job = None;
+        if !matches!(self.restore, Restore::Discovering(_)) {
+            self.job = None;
+        }
         self.browser = None;
     }
     pub(super) fn fail(&mut self, error: Problem, cx: &mut Context<Self>) {
@@ -14,16 +16,22 @@ impl AccountPane {
         self.error = Some(error);
     }
     pub(super) fn sign_out(&mut self, manual: bool, cx: &mut Context<Self>) {
-        let Some(session) = self.session.take() else {
+        let restoring = self.restore.pending();
+        self.cancel_restore(cx);
+        if self.session.is_none() && !(manual && restoring) {
             return;
-        };
+        }
         self.committing = false;
         self.home();
         if manual {
             self.approval = None
         }
-        for event in session.sign_out() {
-            cx.emit(event);
+        if let Some(session) = self.session.take() {
+            for event in session.sign_out() {
+                cx.emit(event);
+            }
+        } else {
+            cx.emit(AccountEvent::SignedOut);
         }
         cx.notify();
     }

@@ -144,6 +144,9 @@ impl Desk {
         if !self.visible {
             return;
         }
+        if focus {
+            self.sections.reveal.set(true);
+        }
         if self
             .manual_unread
             .as_ref()

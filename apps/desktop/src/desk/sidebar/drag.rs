@@ -1,5 +1,5 @@
 use super::{
-    Desk,
+    Action, Desk, Location,
     groups::{self, Id},
 };
 use gpui::{Context, Div, EntityId, Render, Stateful, Window, div, prelude::*, px};
@@ -8,8 +8,8 @@ use gpui_component::ActiveTheme;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Header(Id),
-    Workspace(Id, String),
-    Tab(String, String),
+    Workspace(Id, Location),
+    Tab(Location, String),
 }
 
 impl Target {
@@ -111,42 +111,40 @@ impl Desk {
                     line.border_t_2()
                 }
             })
-            .on_drop(cx.listener(move |desk, drag: &Drag, _, cx| {
+            .on_drop(cx.listener(move |desk, drag: &Drag, window, cx| {
                 let Some((hover, after)) = desk.sections.drop_target.take() else {
                     return;
                 };
                 if hover != target || owner != drag.owner || !target.accepts(&drag.from) {
                     return;
                 }
-                desk.drop_row(&drag.from, &target, after, cx);
+                desk.drop_row(&drag.from, &target, after, window, cx);
             }))
     }
 
-    fn drop_row(&mut self, from: &Target, target: &Target, after: bool, cx: &mut Context<Self>) {
+    fn drop_row(
+        &mut self,
+        from: &Target,
+        target: &Target,
+        after: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match (from, target) {
             (Target::Tab(workspace, source), Target::Tab(_, anchor)) => {
-                if self
-                    .nav
-                    .workspace(workspace)
-                    .is_none_or(|ws| ws.is_archived)
-                {
-                    return;
-                }
-                let Some(layout) = self.state.layouts.get_mut(workspace) else {
-                    return;
-                };
-                let mut ids: Vec<_> = layout
-                    .tabs
-                    .iter()
-                    .map(|t| layout.tab_id(t).to_owned())
-                    .collect();
-                if move_next_to(&mut ids, source, anchor, after) && layout.reorder(ids).is_ok() {
-                    self.save(cx);
-                    cx.notify();
-                }
+                workspace.active().perform(
+                    Action::ReorderTab {
+                        source: source.clone(),
+                        anchor: anchor.clone(),
+                        after,
+                    },
+                    self,
+                    window,
+                    cx,
+                );
             }
             (Target::Header(Id::Custom(id)), Target::Header(Id::Custom(anchor))) => {
-                let data = &self.sections.data;
+                let data = self.sidebar_sections(cx);
                 let mut ids: Vec<_> = data.items.iter().map(|s| s.id).collect();
                 if move_next_to(&mut ids, id, anchor, after)
                     && let Some(index) = ids.iter().position(|i| i == id)
@@ -156,44 +154,47 @@ impl Desk {
             }
             (Target::Header(id), Target::Header(anchor)) => {
                 let mut keys: Vec<_> = self
-                    .listing()
+                    .listing(cx)
                     .groups
                     .into_iter()
                     .filter(|g| g.id.nested())
-                    .map(|g| g.id.key())
+                    .map(|g| g.id)
                     .collect();
-                if move_next_to(&mut keys, &id.key(), &anchor.key(), after) {
-                    let order = &mut self.state.group_order;
-                    for key in &keys {
-                        if !order.contains(key) {
-                            order.push(key.clone());
-                        }
-                    }
-                    let mut ordered = keys.iter();
-                    for key in order.iter_mut().filter(|k| keys.contains(k)) {
-                        if let Some(moved) = ordered.next() {
-                            key.clone_from(moved);
-                        }
-                    }
-                    self.save_sidebar(cx);
-                    cx.notify();
+                if move_next_to(&mut keys, id, anchor, after) {
+                    self.edit_sidebar(cx, |state| {
+                        super::order::reorder(&mut state.group_order, &keys);
+                    });
                 }
             }
             (Target::Workspace(old, id), Target::Header(to) | Target::Workspace(to, _)) => {
-                let listing = self.listing();
-                let Some(moving) = listing
-                    .groups
-                    .iter()
-                    .find(|g| &g.id == old)
-                    .and_then(|g| g.roots.iter().find(|w| w.id == *id))
+                let Some(desk) = self
+                    .sidebar_desk(id.connection, cx)
+                    .filter(|desk| desk.editable())
                 else {
+                    return;
+                };
+                let server = &desk.machine.id;
+                let listing = self.listing(cx);
+                let Some(moving) = listing.groups.iter().find(|g| &g.id == old).and_then(|g| {
+                    g.roots
+                        .iter()
+                        .find(|w| w.id == id.workspace && &w.server_id == server)
+                }) else {
                     return;
                 };
                 let Some(group) = listing.groups.iter().find(|g| &g.id == to) else {
                     return;
                 };
                 let order = if let Target::Workspace(_, anchor) = target {
-                    match groups::order(moving, group, anchor, after) {
+                    let Some(destination) = self.sidebar_desk(anchor.connection, cx) else {
+                        return;
+                    };
+                    match groups::order(
+                        moving,
+                        group,
+                        (&destination.machine.id, &anchor.workspace),
+                        after,
+                    ) {
                         Ok(order) => order,
                         Err(e) => {
                             self.notice = Some(e.to_string());
@@ -204,14 +205,43 @@ impl Desk {
                 } else {
                     None
                 };
-                self.place_workspace(id.clone(), to.clone(), order, cx);
+                id.active()
+                    .perform(Action::Move(to.clone(), order), self, window, cx);
             }
             _ => {}
         }
     }
+
+    pub(super) fn reorder_tab(
+        &mut self,
+        workspace: &str,
+        source: &str,
+        anchor: &str,
+        after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(layout) = self.state.layouts.get_mut(workspace) else {
+            return;
+        };
+        let mut ids: Vec<_> = layout
+            .tabs
+            .iter()
+            .map(|t| layout.tab_id(t).to_owned())
+            .collect();
+        if move_next_to(&mut ids, source, anchor, after) && layout.reorder(ids).is_ok() {
+            self.save(cx);
+            cx.emit(crate::desk::fleet::PeerUpdate::Sidebar);
+            cx.notify();
+        }
+    }
 }
 
-fn move_next_to<T: PartialEq>(items: &mut Vec<T>, from: &T, to: &T, after: bool) -> bool {
+fn move_next_to<T: PartialEq<Q>, Q: ?Sized>(
+    items: &mut Vec<T>,
+    from: &Q,
+    to: &Q,
+    after: bool,
+) -> bool {
     let Some(i) = items.iter().position(|t| t == from) else {
         return false;
     };
@@ -245,10 +275,20 @@ mod tests {
     }
     #[test]
     fn tab_and_workspace_drops_respect_workspace_and_project_boundaries() {
-        let a = Target::Tab("a".into(), "1".into());
-        assert!(!a.accepts(&Target::Tab("b".into(), "2".into())));
-        let project = Target::Workspace(Id::Project("p".into()), "w".into());
-        assert!(!project.accepts(&Target::Workspace(Id::Project("other".into()), "o".into())));
+        let local = desktop_core::Client::new("http://127.0.0.1:3000", None)
+            .unwrap()
+            .connection_id();
+        let peer = desktop_core::Client::new("http://127.0.0.1:3001", None)
+            .unwrap()
+            .connection_id();
+        let a = Target::Tab(Location::new(local, "a"), "1".into());
+        assert!(!a.accepts(&Target::Tab(Location::new(peer, "a"), "2".into())));
+        assert!(!a.accepts(&Target::Tab(Location::new(local, "b"), "2".into())));
+        let project = Target::Workspace(Id::Project("p".into()), Location::new(local, "w"));
+        assert!(!project.accepts(&Target::Workspace(
+            Id::Project("other".into()),
+            Location::new(local, "o")
+        )));
         assert!(Target::Header(Id::Pinned).accepts(&project));
         assert!(!Target::Header(Id::Archive).accepts(&project));
         assert!(!Target::Header(Id::Pinned).accepts(&a));

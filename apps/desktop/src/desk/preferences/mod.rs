@@ -79,6 +79,7 @@ impl Desk {
             self.record_preferences(values, cx);
         }
         self.save(cx);
+        cx.emit(super::fleet::PeerUpdate::Sidebar);
     }
 
     fn save_favorites(&mut self, cx: &mut Context<Self>) {
@@ -196,6 +197,7 @@ impl Desk {
         local.sidebar(&self.state);
         if replica.local != local {
             replica.local = local;
+            cx.emit(super::fleet::PeerUpdate::Sidebar);
             self.save(cx);
             cx.notify();
         }

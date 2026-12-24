@@ -52,7 +52,7 @@ pub use controls::surface as composer_surface;
 pub use desktop_transcript::OpenDocument;
 pub use draft::ComposerDraft;
 pub use model_picker::ManageHarnesses;
-pub use outbox::sync_bot_states;
+pub use outbox::{OutboxSnapshot, disconnect_outboxes, reset_outboxes, sync_bot_states};
 pub use plugin::PluginCloudSignInRequested;
 pub use preview::ChatPreview;
 pub use retention::clear_retained_drafts;

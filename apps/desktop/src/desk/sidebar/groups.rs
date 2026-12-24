@@ -1,11 +1,15 @@
-use super::{Desk, tree::Tree};
+use super::{
+    Desk,
+    tree::{self, Tree},
+};
 use crate::profile::{Grouping, RowDetail, ServerState};
 use anyhow::{Context, Result};
 use desktop_core::{
     navigation::{Machine, Navigation, Session, Workspace},
     sections::{Order, Sections, position},
 };
-use std::collections::HashMap;
+use gpui::App;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 pub(super) const PAGE: usize = 10;
@@ -31,6 +35,13 @@ impl Id {
             Self::Archive => "Archived".into(),
         }
     }
+    pub(super) fn order_key(&self) -> String {
+        match self {
+            Self::Project(id) => format!("project:{}", super::order::project_id(id)),
+            _ => self.key(),
+        }
+    }
+
     pub fn nested(&self) -> bool {
         matches!(self, Self::Project(_) | Self::Machine(_))
     }
@@ -64,49 +75,132 @@ impl<'a> Group<'a> {
 }
 
 pub(super) struct Listing<'a> {
+    pub selected_server: &'a str,
     pub tree: Tree<'a>,
     pub groups: Vec<Group<'a>>,
 }
 
+pub(super) struct Source<'a> {
+    pub machine: &'a Machine,
+    pub state: &'a ServerState,
+    pub nav: &'a Navigation,
+    pub sections: &'a Sections,
+}
+
+pub(super) fn repo(project: &desktop_core::navigation::Project) -> Option<&str> {
+    project
+        .repo_key
+        .as_deref()
+        .filter(|key| !project.is_bot && !project.is_scratch && !key.trim().is_empty())
+}
+
+fn ambiguous_members<'a>(navs: impl IntoIterator<Item = &'a Navigation>) -> HashSet<String> {
+    let mut known = HashSet::new();
+    let mut duplicates = HashSet::new();
+    for nav in navs {
+        for ws in &nav.workspaces {
+            if !known.insert(ws.id.to_ascii_lowercase()) {
+                duplicates.insert(ws.id.to_ascii_lowercase());
+            }
+        }
+    }
+    duplicates
+}
+
 impl Desk {
-    pub(in crate::desk) fn palette_workspaces(&self) -> Vec<&Workspace> {
-        Listing::build(
-            &self.nav,
-            &self.state,
-            &self.sections.data,
-            &self.machine,
-            None,
-        )
-        .destinations()
+    pub(in crate::desk) fn palette_workspaces<'a>(&'a self, cx: &'a App) -> Vec<&'a Workspace> {
+        self.workspace_listing(None, cx).destinations()
     }
 
-    pub(in crate::desk) fn active_workspace_sections(&self) -> Vec<Vec<&str>> {
-        self.listing()
-            .active_sections(self.state.selected.as_deref())
+    pub(super) fn workspace_listing<'a>(
+        &'a self,
+        limit: Option<usize>,
+        cx: &'a App,
+    ) -> Listing<'a> {
+        let sources = self.sidebar_sources(cx);
+        let state = &self.sidebar_host(cx).state;
+        Listing::fleet(&sources, state, limit)
     }
 }
 
 impl<'a> Listing<'a> {
-    pub fn new(
+    #[cfg(test)]
+    fn new(
         nav: &'a Navigation,
-        state: &ServerState,
-        sections: &Sections,
-        machine: &Machine,
+        state: &'a ServerState,
+        sections: &'a Sections,
+        machine: &'a Machine,
         limit: usize,
     ) -> Self {
         Self::build(nav, state, sections, machine, Some(limit))
     }
 
+    #[cfg(test)]
     fn build(
         nav: &'a Navigation,
-        state: &ServerState,
-        sections: &Sections,
-        machine: &Machine,
+        state: &'a ServerState,
+        sections: &'a Sections,
+        machine: &'a Machine,
         archive_limit: Option<usize>,
     ) -> Self {
-        let tree = Tree::new(nav, state);
+        Self::fleet(
+            &[Source {
+                nav,
+                state,
+                sections,
+                machine,
+            }],
+            state,
+            archive_limit,
+        )
+    }
+
+    fn fleet(sources: &[Source<'a>], state: &ServerState, archive_limit: Option<usize>) -> Self {
+        let active = &sources[0];
+        let selected_server = active.machine.id.as_str();
+        let selected = active
+            .state
+            .selected
+            .as_deref()
+            .map(|id| (selected_server, id));
+        let mut machines = HashMap::new();
+        let mut projects = HashMap::new();
+        let mut primary = HashMap::new();
+        let mut rows = Vec::new();
+        for source in sources {
+            let server = source.machine.id.as_str();
+            machines.insert(server, source);
+            for project in &source.nav.projects {
+                projects.insert((server, project.id.as_str()), project);
+                if let Some(key) = repo(project) {
+                    let candidate = (
+                        (&project.created_at, server, &project.id),
+                        project.name.as_str(),
+                    );
+                    let current = primary.entry(key).or_insert(candidate);
+                    if candidate.0 < current.0 {
+                        *current = candidate;
+                    }
+                }
+            }
+            rows.push((server, source.nav, source.state));
+        }
+        let tree = Tree::build(&rows, selected);
+        let grouping = state.effective_grouping(sources.len());
+        let merged;
+        let sections = if sources.len() > 1 {
+            merged = Sections::merged(sources.iter().map(|source| source.sections));
+            &merged
+        } else {
+            active.sections
+        };
+        let ambiguous = if !sections.items.is_empty() && sources.len() > 1 {
+            ambiguous_members(sources.iter().map(|s| s.nav))
+        } else {
+            HashSet::new()
+        };
         let mut pinned = Group::new(Id::Pinned, "Pinned", state);
-        let list_title = match state.grouping {
+        let list_title = match grouping {
             Grouping::Flat => "Workspaces",
             Grouping::Project => "Projects",
             Grouping::Machine => "Machines",
@@ -127,36 +221,44 @@ impl<'a> Listing<'a> {
         let mut nested: Vec<Group<'a>> = Vec::new();
         let mut index = HashMap::new();
         for &ws in &tree.roots {
-            if tree.can_pin(&ws.id) && state.pinned.contains(&ws.id) {
+            let source = machines[ws.server_id.as_str()];
+            let machine = source.machine;
+            if tree.can_pin(&ws.server_id, &ws.id) && source.state.pinned.contains(&ws.id) {
                 pinned.roots.push(ws);
-            } else if let Some(i) = sections.membership(&ws.id).and_then(|id| by_id.get(&id)) {
+            } else if let Some(i) = sections.membership(&ws.id).and_then(|id| by_id.get(&id))
+                && !ambiguous.contains(&ws.id.to_ascii_lowercase())
+            {
                 custom[*i].roots.push(ws);
-            } else if state.grouping == Grouping::Flat || (list.closed && archive_limit.is_some()) {
+            } else if grouping == Grouping::Flat || (list.closed && archive_limit.is_some()) {
                 list.roots.push(ws);
             } else {
-                let project = nav.project(&ws.project_id);
-                let key = if state.grouping == Grouping::Machine {
+                let project = projects
+                    .get(&(ws.server_id.as_str(), ws.project_id.as_str()))
+                    .copied();
+                let key = if grouping == Grouping::Machine {
                     Id::Machine(ws.server_id.clone())
                 } else {
-                    let repository = project
-                        .and_then(|p| p.repo_key.as_deref())
-                        .filter(|repo| !repo.trim().is_empty());
-                    Id::Project(
-                        repository
-                            .map_or_else(|| ws.project_id.clone(), |repo| format!("repo|{repo}")),
-                    )
+                    let repository = project.and_then(repo);
+                    Id::Project(repository.map_or_else(
+                        || format!("project|{}|{}", ws.server_id, ws.project_id),
+                        |repo| format!("repo|{repo}"),
+                    ))
                 };
                 let i = *index.entry(key.clone()).or_insert_with(|| {
-                    let title = if state.grouping == Grouping::Machine {
-                        if ws.server_id == machine.id {
-                            machine.name.as_str()
-                        } else {
-                            ws.server_id.as_str()
-                        }
+                    let title = if grouping == Grouping::Machine {
+                        machine.name.as_str()
                     } else {
-                        project.map_or("Unknown Project", |p| p.name.as_str())
+                        project.map_or("Unknown Project", |p| {
+                            repo(p)
+                                .and_then(|key| primary.get(key))
+                                .map_or(p.name.as_str(), |(_, title)| *title)
+                        })
                     };
-                    nested.push(Group::new(key, title, state));
+                    let mut group = Group::new(key, title, state);
+                    if sources.len() == 1 && state.collapsed.contains(&group.id.order_key()) {
+                        group.closed = true;
+                    }
+                    nested.push(group);
                     nested.len() - 1
                 });
                 nested[i].roots.push(ws);
@@ -177,30 +279,40 @@ impl<'a> Listing<'a> {
                 .enumerate()
                 .map(|(i, g)| (g, i))
                 .collect();
-            nested.sort_by_cached_key(|g| rank.get(&g.id.key()).copied().unwrap_or(usize::MAX));
+            nested.sort_by_cached_key(|g| {
+                rank.get(&g.id.key())
+                    .or_else(|| rank.get(&g.id.order_key()))
+                    .copied()
+                    .unwrap_or(usize::MAX)
+            });
         }
         groups.extend(nested);
         if let Some(limit) = archive_limit.filter(|_| !tree.archived.is_empty()) {
             let mut archive = Group::new(Id::Archive, "Archived", state);
-            let selected = state
-                .selected
-                .as_ref()
-                .and_then(|id| tree.archived.iter().position(|w| &w.id == id));
+            let selected =
+                selected.and_then(|id| tree.archived.iter().position(|w| tree::key(w) == id));
             let count = limit.max(selected.map_or(0, |i| i + 1));
             archive.roots.extend(tree.archived.iter().take(count));
             archive.more = tree.archived.len() > count;
             groups.push(archive);
         }
-        Self { tree, groups }
+        Self {
+            tree,
+            groups,
+            selected_server,
+        }
     }
 
     fn destinations(&self) -> Vec<&'a Workspace> {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = HashSet::new();
         self.groups
             .iter()
             .filter(|g| g.id != Id::Archive)
             .flat_map(|g| self.tree.rows(&g.roots))
-            .filter_map(|(ws, _)| seen.insert(ws.id.to_ascii_lowercase()).then_some(ws))
+            .filter_map(|(ws, _)| {
+                seen.insert((ws.server_id.as_str(), ws.id.to_ascii_lowercase()))
+                    .then_some(ws)
+            })
             .collect()
     }
 
@@ -218,19 +330,19 @@ impl<'a> Listing<'a> {
         self.tree
             .rows(&group.roots)
             .into_iter()
-            .filter(|(ws, _)| ws.id == selected)
+            .filter(|(ws, _)| ws.server_id == self.selected_server && ws.id == selected)
             .map(|(ws, _)| (ws, 0))
             .collect()
     }
 
-    fn active_sections(&self, selected: Option<&str>) -> Vec<Vec<&'a str>> {
+    fn sections(&self, selected: Option<&str>) -> Vec<Vec<&'a Workspace>> {
         self.groups
             .iter()
             .filter(|group| group.id != Id::Archive)
             .map(|group| {
                 self.visible_rows(group, selected)
                     .into_iter()
-                    .map(|(ws, _)| ws.id.as_str())
+                    .map(|(ws, _)| ws)
                     .collect::<Vec<_>>()
             })
             .filter(|rows| !rows.is_empty())
@@ -238,24 +350,56 @@ impl<'a> Listing<'a> {
     }
 }
 
+impl Desk {
+    pub(in crate::desk) fn active_workspace_sections<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> Vec<Vec<crate::desk::archive_selection::Candidate<'a>>> {
+        let desks: HashMap<_, _> = self
+            .sidebar_desks(cx)
+            .map(|desk| (desk.machine.id.as_str(), desk.client.connection_id()))
+            .collect();
+        self.listing(cx)
+            .sections(self.state.selected.as_deref())
+            .into_iter()
+            .map(|group| {
+                group
+                    .into_iter()
+                    .map(|ws| {
+                        let connection = desks[ws.server_id.as_str()];
+                        (
+                            (connection != self.client.connection_id()).then_some(connection),
+                            ws.id.as_str(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+}
+
 pub(super) fn order(
     moving: &Workspace,
     group: &Group<'_>,
-    anchor: &str,
+    anchor: tree::Key<'_>,
     after: bool,
 ) -> Result<Option<Order>> {
     let others: Vec<_> = group
         .roots
         .iter()
         .copied()
-        .filter(|w| w.id != moving.id)
+        .filter(|w| tree::key(w) != tree::key(moving))
         .collect();
     let i = others
         .iter()
-        .position(|w| w.id == anchor)
+        .position(|w| tree::key(w) == anchor)
         .context("The destination has moved")?
         + usize::from(after);
-    if group.roots.get(i).is_some_and(|w| w.id == moving.id) {
+    if group
+        .roots
+        .get(i)
+        .is_some_and(|w| tree::key(w) == tree::key(moving))
+    {
         return Ok(None);
     }
     let lower = i

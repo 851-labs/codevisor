@@ -32,6 +32,7 @@ fn session(user: &str) -> Session {
         hub_error: None,
         refresh: None,
         refresh_error: None,
+        roster_retry: None,
     }
 }
 
@@ -47,6 +48,78 @@ fn reconnect_restarts_interrupted_roster_verification_even_with_an_identical_wel
     ));
     assert!(session.receive(welcome("new")));
     assert!(session.hub_error.is_none());
+}
+
+fn roster_timer(active: &mut Session, delay: Duration) -> Arc<()> {
+    let mut timer = None;
+    active.schedule_roster_retry(delay, |owner| {
+        timer = Some(owner);
+        Task::ready(())
+    });
+    timer.expect("expected a roster retry")
+}
+
+#[test]
+fn a_restored_login_retries_its_initial_roster_until_the_first_success() {
+    let mut active = session("user");
+    let owner = active.token.clone();
+    active.refresh_error = Some(Problem::Network);
+    let first = roster_timer(&mut active, Duration::from_secs(4));
+    assert!(matches!(
+        active.apply(&owner, SessionUpdate::Hub(Ok(welcome("pending")))),
+        Effect::Reconcile { refresh: false }
+    ));
+    assert!(active.take_roster_timer(&first));
+    assert!(!active.take_roster_timer(&first));
+    active.refresh = Some(Task::ready(()));
+    active.apply(&owner, SessionUpdate::Hub(Err(Problem::Network)));
+    assert!(active.refresh.is_some());
+
+    let retry = active.apply(&owner, SessionUpdate::Refresh(Err(Problem::Http(503))));
+    let Effect::RetryRoster(delay) = retry else {
+        panic!("expected another roster check");
+    };
+    assert_eq!(delay, Duration::from_secs(8));
+    let second = roster_timer(&mut active, delay);
+    assert!(!active.take_roster_timer(&first));
+    assert!(active.take_roster_timer(&second));
+    let snapshot = Snapshot {
+        machines: serde_json::from_value(json!([machine("verified", 1)])).unwrap(),
+        #[cfg(feature = "relay")]
+        pins: Err(Problem::Identity),
+    };
+    assert!(matches!(
+        active.apply(&owner, SessionUpdate::Refresh(Ok(snapshot))),
+        Effect::Reconcile { refresh: false }
+    ));
+    assert!(active.roster.get("verified").is_some());
+    assert!(active.refresh_error.is_none());
+    assert!(matches!(
+        active.apply(&owner, SessionUpdate::Refresh(Err(Problem::Network))),
+        Effect::None
+    ));
+}
+
+#[test]
+fn an_explicit_roster_refresh_replaces_the_wait_and_restarts_backoff() {
+    let mut active = session("user");
+    let owner = active.token.clone();
+    active.refresh_error = Some(Problem::Network);
+    let cancelled = roster_timer(&mut active, Duration::from_secs(60));
+    active.interrupt_roster_retry(Duration::ZERO);
+    assert!(!active.take_roster_timer(&cancelled));
+    assert!(matches!(
+        active.apply(&owner, SessionUpdate::Refresh(Err(Problem::Network))),
+        Effect::RetryRoster(delay) if delay == Duration::from_secs(1)
+    ));
+
+    let next = roster_timer(&mut active, Duration::from_secs(1));
+    assert!(active.take_roster_timer(&next));
+    assert!(matches!(
+        active.apply(&owner, SessionUpdate::Refresh(Err(Problem::Http(403)))),
+        Effect::None
+    ));
+    active.schedule_roster_retry(Duration::from_secs(2), |_| panic!("unexpected retry"));
 }
 
 #[test]

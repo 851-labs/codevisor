@@ -1,4 +1,7 @@
-use crate::profile::{Grouping, RowDetail, ServerState};
+use crate::{
+    desk::sidebar::order,
+    profile::{Grouping, RowDetail, ServerState},
+};
 use desktop_core::preferences::{Changes, Preferences};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -42,7 +45,9 @@ pub(super) struct Values(BTreeMap<&'static str, Value>);
 
 impl Values {
     pub fn sidebar(&mut self, state: &ServerState) {
-        self.0.insert(GROUPING, json!(state.grouping));
+        let grouping =
+            (state.grouping_explicit || state.grouping != Grouping::Flat).then_some(state.grouping);
+        self.0.insert(GROUPING, json!(grouping));
         for detail in RowDetail::ALL {
             self.0
                 .insert(key(detail), json!(state.row_details.contains(&detail)));
@@ -54,16 +59,12 @@ impl Values {
                 .group_order
                 .iter()
                 .filter_map(|s| s.strip_prefix(prefix));
-            self.0.insert(
-                name,
-                strings(order.map(|s| {
-                    if prefix == "project:" {
-                        swift(s)
-                    } else {
-                        s.to_owned()
-                    }
-                })),
-            );
+            let value = if prefix == "project:" {
+                strings(order::shared_projects(order).map(swift))
+            } else {
+                strings(order.map(str::to_owned))
+            };
+            self.0.insert(name, value);
         }
     }
 
@@ -90,7 +91,8 @@ impl Values {
             let deleted_flag = (name == GROUPING || previous.is_boolean())
                 && known.is_deleted(name)
                 && !edits.pending(name);
-            edits.record(name, (!deleted_flag).then_some(previous), Some(value))?;
+            let prior = (!deleted_flag && !previous.is_null()).then_some(previous);
+            edits.record(name, prior, Some(value))?;
         }
         Ok(())
     }
@@ -162,8 +164,10 @@ impl Incoming<'_> {
                 && let Ok(grouping) = serde_json::from_value(value.clone())
             {
                 state.grouping = grouping;
+                state.grouping_explicit = true;
             } else if self.document.is_deleted(GROUPING) {
                 state.grouping = Grouping::default();
+                state.grouping_explicit = false;
             }
         }
         for detail in RowDetail::ALL {
@@ -182,11 +186,17 @@ impl Incoming<'_> {
         }
         for (prefix, name) in ORDERS {
             if let Some(order) = self.list(name) {
-                state.group_order.retain(|s| !s.starts_with(prefix));
-                state.group_order.extend(order.into_iter().map(|s| {
-                    let id = if prefix == "project:" { local(&s) } else { s };
-                    format!("{prefix}{id}")
-                }));
+                if prefix == "project:" {
+                    order::apply_projects(
+                        &mut state.group_order,
+                        order.iter().map(|s| local(s)).collect(),
+                    );
+                } else {
+                    state.group_order.retain(|s| !s.starts_with(prefix));
+                    state
+                        .group_order
+                        .extend(order.into_iter().map(|id| format!("{prefix}{id}")));
+                }
             }
         }
     }

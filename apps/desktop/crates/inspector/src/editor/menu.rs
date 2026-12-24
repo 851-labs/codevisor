@@ -39,7 +39,11 @@ impl Toggle {
             .rounded_full()
             .hover(|s| s.bg(cx.theme().foreground.opacity(0.08)))
             .child(icon(glyph, 20.))
-            .tooltip(move |win, cx| Tooltip::new(title).build(win, cx))
+            .tooltip(move |win, cx| {
+                Tooltip::new(title)
+                    .action(&Document::TogglePreview, Some(crate::keyboard::TEXT))
+                    .build(win, cx)
+            })
             .on_click(move |_, window, cx| {
                 let _ = owner.update(cx, |source, cx| {
                     source.dispatch(Document::TogglePreview, window, cx);

@@ -14,8 +14,9 @@ pub(crate) struct Deliveries {
 }
 
 pub(super) struct Outgoing {
-    prompt: Prompt,
+    pub prompt: Prompt,
     attempted_at: Instant,
+    restored: bool,
     pub files: Vec<Entity<Chip>>,
     pub state: Attempt,
 }
@@ -71,12 +72,14 @@ pub(crate) enum Notice<'a> {
 }
 
 impl Deliveries {
+    pub(super) fn undelivered(&self) -> impl Iterator<Item = &Outgoing> {
+        self.sending
+            .iter()
+            .filter(|item| !matches!(item.state, Attempt::Accepted))
+    }
+
     pub(super) fn needs_retention(&self) -> bool {
-        !self.pending.is_empty()
-            || self
-                .sending
-                .iter()
-                .any(|item| !matches!(item.state, Attempt::Accepted))
+        !self.pending.is_empty() || self.undelivered().next().is_some()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -106,11 +109,21 @@ impl Deliveries {
     }
 
     pub(super) fn push(&mut self, prompt: Prompt, files: Vec<Entity<Chip>>) {
+        self.insert(prompt, files, None);
+    }
+
+    pub(super) fn insert(
+        &mut self,
+        prompt: Prompt,
+        files: Vec<Entity<Chip>>,
+        restored: Option<String>,
+    ) {
         if self.sending.iter().any(|entry| {
             entry
                 .prompt
                 .message_id
                 .eq_ignore_ascii_case(&prompt.message_id)
+                || entry.prompt.client_action_id == prompt.client_action_id
         }) || self.pending.iter().any(|entry| {
             entry.attribution.is_none() && entry.id.eq_ignore_ascii_case(&prompt.message_id)
         }) {
@@ -120,13 +133,22 @@ impl Deliveries {
             prompt,
             attempted_at: Instant::now(),
             files,
-            state: Attempt::Waiting,
+            restored: restored.is_some(),
+            state: restored.map_or(Attempt::Waiting, Attempt::Failed),
         });
     }
 
     pub(super) fn ready(&mut self) -> Option<&mut Outgoing> {
+        if self
+            .sending
+            .iter()
+            .any(|entry| !entry.delivery().is_bot() && matches!(entry.state, Attempt::Sending(_)))
+        {
+            return None;
+        }
         self.sending
             .iter_mut()
+            .filter(|item| !item.restored || !matches!(item.state, Attempt::Failed(_)))
             .find(|item| !item.prompt.delivery.is_bot() || matches!(item.state, Attempt::Waiting))
             .filter(|item| matches!(item.state, Attempt::Waiting))
     }
@@ -206,7 +228,10 @@ impl Deliveries {
         };
         match result {
             Err(error) => entry.state = Attempt::Failed(error),
-            Ok(detail) if detail.echoed(id, None) => {
+            Ok(detail)
+                if detail.echoed(id, None)
+                    || (entry.delivery().is_bot() && detail.received(id)) =>
+            {
                 self.remove_request(id);
             }
             Ok(detail) if detail.received(id) => {
@@ -224,7 +249,7 @@ impl Deliveries {
         }
     }
 
-    fn request(&mut self, id: &str) -> Option<&mut Outgoing> {
+    pub(super) fn request(&mut self, id: &str) -> Option<&mut Outgoing> {
         self.sending
             .iter_mut()
             .find(|entry| entry.prompt.message_id == id)

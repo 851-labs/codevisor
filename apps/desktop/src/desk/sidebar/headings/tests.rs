@@ -196,3 +196,20 @@ fn machine_chat_requires_a_live_route_and_never_inherits_the_first_project() {
     let replacement = resolve(Some(connection())).unwrap();
     assert!(chat.revalidate(Some(replacement)).is_none());
 }
+
+#[test]
+fn a_checkout_without_open_workspaces_still_receives_its_repository_shortcut() {
+    let peer = workspace("peer", "remote");
+    let group = group(Id::Project("repo|example".into()), vec![&peer]);
+    let host = Navigation {
+        projects: vec![project("host", "local")],
+        ..Default::default()
+    };
+    let local = connection();
+    let chat = NewChatTarget::resolve(&group, "host", &ProjectPreferences::default(), |id| {
+        (id == "host").then_some((local, &host))
+    })
+    .unwrap();
+    assert_eq!(chat.connection, local);
+    assert_eq!(chat.project.unwrap().id, "local");
+}

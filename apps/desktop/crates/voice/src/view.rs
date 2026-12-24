@@ -1,8 +1,9 @@
-use super::{Call, CallTarget, OpenChat, Status, VoiceCallCenter};
+use super::{Call, CallLauncher, CallOrigin, CallTarget, OpenChat, Status, VoiceCallCenter};
 use desktop_core::Client;
 use desktop_ui::{column, row};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
+use std::sync::Arc;
 
 pub fn toolbar(
     calls: &Entity<VoiceCallCenter>,
@@ -22,27 +23,76 @@ pub fn toolbar_with_avatar(
     avatar: impl Fn(&mut App) -> Option<AnyView> + 'static,
     cx: &App,
 ) -> Option<AnyElement> {
-    if !calls.read(cx).can_start(&target, enabled) {
+    let launcher = CallLauncher::new(client, target, enabled, None);
+    if !launcher.can_start(calls.read(cx)) {
         return None;
     }
-    let calls = calls.clone();
-    let title = format!("Call {}", target.name);
-    Some(
+    Some(launcher.origin.clone().button(
+        calls,
+        move |_| Some(launcher.clone()),
+        move |_, cx| avatar(cx),
+        cx,
+    ))
+}
+
+impl CallLauncher {
+    pub fn controls(
+        self,
+        calls: &Entity<VoiceCallCenter>,
+        resolve: impl Fn(&App) -> Option<Self> + Clone + 'static,
+        avatar: impl Fn(&CallTarget, &mut App) -> Option<AnyView> + 'static,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        let center = calls.read(cx);
+        if !self.can_start(center) {
+            return Vec::new();
+        }
+        let banner = self.origin.failure(center).map(|message| {
+            let origin = self.origin.clone();
+            let resolve = resolve.clone();
+            notice(
+                calls,
+                message,
+                move |center, cx| origin.revalidate(center, resolve(cx)).is_some(),
+                cx,
+            )
+        });
+        let button = self.origin.button(calls, resolve, avatar, cx);
+        std::iter::once(button).chain(banner).collect()
+    }
+}
+
+impl CallOrigin {
+    fn button(
+        self,
+        calls: &Entity<VoiceCallCenter>,
+        resolve: impl Fn(&App) -> Option<CallLauncher> + 'static,
+        avatar: impl Fn(&CallTarget, &mut App) -> Option<AnyView> + 'static,
+        cx: &App,
+    ) -> AnyElement {
+        let calls = calls.clone();
+        let title = format!("Call {}", self.target.name);
         button("voice.call.start", title, 28., 28.)
             .child(symbol("phone", 15.))
             .hover(|s| s.bg(cx.theme().muted))
             .on_click(move |_, _, cx| {
-                let portrait = avatar(cx);
-                calls.update(cx, |this, cx| {
-                    this.start_with_avatar(client.clone(), target.clone(), enabled, portrait, cx)
-                })
+                let Some(current) = self.revalidate(calls.read(cx), resolve(cx)) else {
+                    return;
+                };
+                let portrait = avatar(&current.origin.target, cx);
+                calls.update(cx, |this, cx| this.start_with_avatar(current, portrait, cx))
             })
-            .into_any_element(),
-    )
+            .into_any_element()
+    }
 }
 
 pub fn banner(calls: &Entity<VoiceCallCenter>, session_id: &str, cx: &App) -> Option<AnyElement> {
-    Some(notice(calls, calls.read(cx).failure(session_id)?, cx))
+    let (origin, message) = calls.read(cx).failed_call()?;
+    origin
+        .target
+        .session_id
+        .eq_ignore_ascii_case(session_id)
+        .then(|| notice(calls, message, |_, _| true, cx))
 }
 
 pub fn banner_for(
@@ -51,15 +101,21 @@ pub fn banner_for(
     session_id: &str,
     cx: &App,
 ) -> Option<AnyElement> {
-    Some(notice(
-        calls,
-        calls.read(cx).failure_for(server_id, session_id)?,
-        cx,
-    ))
+    let (origin, message) = calls.read(cx).failed_call()?;
+    origin
+        .target
+        .matches(server_id, session_id)
+        .then(|| notice(calls, message, |_, _| true, cx))
 }
 
-fn notice(calls: &Entity<VoiceCallCenter>, message: &str, cx: &App) -> AnyElement {
-    let message = SharedString::from(message.to_owned());
+fn notice(
+    calls: &Entity<VoiceCallCenter>,
+    failure: &Arc<str>,
+    current: impl Fn(&VoiceCallCenter, &App) -> bool + 'static,
+    cx: &App,
+) -> AnyElement {
+    let failure = failure.clone();
+    let message = SharedString::from(failure.to_string());
     let calls = calls.clone();
     let color = cx.theme().danger;
     row()
@@ -81,7 +137,12 @@ fn notice(calls: &Entity<VoiceCallCenter>, message: &str, cx: &App) -> AnyElemen
         .child(
             button("voice.call.dismiss", "Dismiss", 20., 20.)
                 .child(symbol("x", 12.))
-                .on_click(move |_, _, cx| calls.update(cx, |this, cx| this.dismiss_failure(cx))),
+                .on_click(move |_, _, cx| {
+                    let center = calls.read(cx);
+                    if center.is_current_failure(&failure) && current(center, cx) {
+                        calls.update(cx, |this, cx| this.dismiss_failure(cx));
+                    }
+                }),
         )
         .into_any_element()
 }
@@ -125,20 +186,21 @@ fn button(
 
 impl VoiceCallCenter {
     fn summary(&self, call: &Call, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let target = &call.origin.target;
         static DIGITS: std::sync::LazyLock<FontFeatures> = std::sync::LazyLock::new(|| {
             FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
         });
         let title = if cfg!(windows) {
             format!(
                 "Drag the level bars to move. Click to open {}.",
-                call.target.name
+                target.name
             )
         } else {
-            format!("Drag to move. Click to open {}.", call.target.name)
+            format!("Drag to move. Click to open {}.", target.name)
         };
         let avatar = match (&call.portrait, &self.avatar) {
             (Some(portrait), _) => portrait.clone().into_any_element(),
-            (_, Some(render)) => render(&call.target, cx),
+            (_, Some(render)) => render(target, cx),
             _ => row()
                 .justify_center()
                 .rounded_full()
@@ -159,7 +221,7 @@ impl VoiceCallCenter {
         row()
             .id("voice.call.open")
             .role(Role::Button)
-            .aria_label(format!("Open {}", call.target.name))
+            .aria_label(format!("Open {}", target.name))
             .aria_description(status.clone())
             .tab_index(0)
             .rounded_full()
@@ -184,7 +246,7 @@ impl VoiceCallCenter {
                             .line_height(px(16.))
                             .text_size(px(13.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(call.target.name.clone()),
+                            .child(target.name.clone()),
                     )
                     .child(
                         div()

@@ -9,6 +9,7 @@ use gpui::{App, Context, Entity, WeakEntity, Window};
 #[derive(Clone)]
 pub(crate) enum PeerAction {
     Workspace(String),
+    Sidebar(Box<super::sidebar::Request>),
     History(usize, super::history::Selection),
     Session(String),
     BotPage {
@@ -27,6 +28,31 @@ pub(crate) enum PeerAction {
     Desktop,
 }
 
+impl PeerAction {
+    pub(crate) fn activates(&self) -> bool {
+        match self {
+            Self::Sidebar(request) => request.activates(),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn available(&self, desk: &Desk) -> bool {
+        match self {
+            Self::Sidebar(request) => request.available(desk),
+            Self::Workspace(id) => {
+                !desk.loading
+                    && desk.offline.is_none()
+                    && desk
+                        .nav
+                        .workspace(id)
+                        .is_some_and(|ws| !ws.is_archived && ws.server_id == desk.machine.id)
+            }
+            Self::History(_, entry) => entry.available(desk),
+            _ => true,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct PeerTarget {
     pub connection: ConnectionId,
@@ -42,6 +68,7 @@ pub(super) struct Peer {
 
 pub(super) enum PeerUpdate {
     Navigation,
+    Sidebar,
     Bots,
     LocalSettings,
     Subscriptions(Option<String>),
@@ -66,6 +93,11 @@ impl Peer {
                     return;
                 }
                 match update {
+                    PeerUpdate::Sidebar => {
+                        if this.visible {
+                            cx.notify();
+                        }
+                    }
                     PeerUpdate::Navigation => {
                         let machine = origin.read(cx).machine.clone();
                         if let Some(peer) = this
@@ -232,6 +264,7 @@ impl Desk {
                     cx.notify();
                 }
             }
+            PeerAction::Sidebar(request) => request.run(self, window, cx),
             PeerAction::History(index, entry) => self.reopen_history(*index, entry, window, cx),
             PeerAction::Session(id) => self.pick_session(id, window, cx),
             PeerAction::Sent(pane) => self.reveal_sent(pane, window, cx),

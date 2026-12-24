@@ -75,7 +75,8 @@ impl Desk {
     ) -> Option<Content> {
         let client = self.session_client(pane.resource_server_id.as_deref())?;
         let connection = client.connection_id();
-        let machine = self.machine_for(connection)?.id.clone();
+        let owner = self.machine_for(connection)?;
+        let machine = owner.id.clone();
         let desk = cx.weak_entity();
         let source = pane.id.clone();
         let chat = cx.new(|cx| {
@@ -93,6 +94,20 @@ impl Desk {
         let state = self.bot_state_on(connection, session, cx);
         chat.update(cx, |pane, cx| pane.set_bot_state(state, window, cx));
         let drafts = self.profile.read(cx).drafts.clone();
+        if let Some(instance) = owner.machine_id.clone() {
+            let pending = drafts.outbox(&machine, &instance, session);
+            let store = drafts.clone();
+            let host = machine.clone();
+            let id = session.to_owned();
+            chat.update(cx, |chat, cx| {
+                chat.bind_outbox(
+                    &machine,
+                    pending,
+                    move |saved| store.save_outbox(&host, &instance, &id, saved),
+                    cx,
+                )
+            });
+        }
         let session_key = session.to_owned();
         if let Some(saved) = drafts.chat(&machine, session) {
             chat.update(cx, |view, cx| view.restore_draft(saved, window, cx));
@@ -183,6 +198,9 @@ impl Desk {
             return pane.resource_id.is_none() && pane.resource_kind.is_none();
         };
         let store = &self.profile.read(cx).drafts;
+        if store.has_outbox(&self.machine.id, self.machine.machine_id.as_deref(), id) {
+            return false;
+        }
         if let Some(saved) = store.launcher(&self.machine.id, Some(&pane.id))
             && let Some(reserved) = saved.pending_session()
         {

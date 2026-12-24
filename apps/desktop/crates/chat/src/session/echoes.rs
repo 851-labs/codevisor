@@ -27,9 +27,12 @@ impl Detail {
             .map_or(0, |n| n.saturating_add(1))
     }
 
-    pub fn gap(&self, from: u64) -> Option<Gap> {
-        let before = self.next_before.as_deref()?.parse().ok()?;
-        (before > from).then_some(Gap { from, before })
+    pub fn gap(&self, from: u64) -> Result<Option<Gap>> {
+        let Some(cursor) = self.next_before.as_deref() else {
+            return Ok(None);
+        };
+        let before = cursor.parse()?;
+        Ok((before > from).then_some(Gap { from, before }))
     }
 }
 
@@ -96,8 +99,8 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(tail.next_sequence(), 23);
-        assert!(tail.gap(21).is_none());
-        let mut gap = tail.gap(10).unwrap();
+        assert!(tail.gap(21).unwrap().is_none());
+        let mut gap = tail.gap(10).unwrap().unwrap();
         let page = serde_json::from_value(json!({"items":[
             {"sessionId":"chat","sequence":16,"role":"user","messageId":"app","attribution":{"plugin":"Tools"}},
             {"sessionId":"chat","sequence":17,"role":"assistant","messageId":"assistant"},
@@ -120,6 +123,11 @@ mod tests {
 
     #[test]
     fn a_repeated_cursor_or_foreign_session_cannot_confirm_a_send() {
+        let corrupt: Detail = serde_json::from_value(json!({
+            "eventCursor":10, "session":{"id":"chat"}, "promptQueue":[], "nextBefore":"not-a-number"
+        }))
+        .unwrap();
+        assert!(corrupt.gap(0).is_err());
         for page in [
             json!({"items":[], "nextBefore":"12"}),
             json!({"items":[], "nextBefore":"not-a-number"}),

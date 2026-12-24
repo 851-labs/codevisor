@@ -13,8 +13,12 @@ pub fn clear_retained_drafts(
     profile: &std::path::Path,
     cx: &mut App,
 ) -> impl Future<Output = bool> + use<> {
-    cx.default_global::<Drafts>().clear();
+    crate::reset_outboxes(cx);
     crate::model_picker::ModelPreferences::reset(profile, cx)
+}
+
+pub(crate) fn retire(connection: Option<ConnectionId>, cx: &mut App) {
+    cx.default_global::<Drafts>().retire(connection);
 }
 
 #[derive(Clone, Eq, PartialEq, Hash)]
@@ -30,6 +34,10 @@ impl SessionKey {
             path: api.path.clone(),
         }
     }
+
+    pub fn connection(&self) -> ConnectionId {
+        self.client
+    }
 }
 
 pub(crate) struct Retained {
@@ -40,18 +48,23 @@ pub(crate) struct Retained {
 type Entries = RefCell<HashMap<SessionKey, Retained>>;
 
 #[derive(Default)]
-struct Drafts(Rc<Entries>);
+struct Drafts(HashMap<ConnectionId, Rc<Entries>>);
 impl Global for Drafts {}
 
 impl Drafts {
-    fn clear(&mut self) {
-        *self = Self::default();
+    fn retire(&mut self, connection: Option<ConnectionId>) {
+        if let Some(connection) = connection {
+            self.0.remove(&connection);
+        } else {
+            self.0.clear();
+        }
     }
 
-    fn open(&self, key: SessionKey) -> Retention {
+    fn open(&mut self, key: SessionKey) -> Retention {
+        let entries = self.0.entry(key.client).or_default();
         Retention {
             key,
-            entries: Rc::downgrade(&self.0),
+            entries: Rc::downgrade(entries),
         }
     }
 }
@@ -103,7 +116,7 @@ mod tests {
     fn only_clones_of_the_same_connection_and_session_share_retained_content() {
         let url = "http://127.0.0.1:1234";
         let client = Client::new(url, Some("fixture-one".into())).unwrap();
-        let store = Drafts::default();
+        let mut store = Drafts::default();
         let key = |client, id| SessionKey::new(&SessionApi::new(client, id));
         store
             .open(key(client.clone(), "chat"))
@@ -129,7 +142,7 @@ mod tests {
         let key = SessionKey::new(&SessionApi::new(client, "chat"));
         let old = store.open(key.clone());
         old.save(draft(), Vec::new());
-        store.clear();
+        store.retire(None);
         let new = store.open(key);
         assert!(new.take().is_none());
         old.save(draft(), Vec::new());
@@ -137,5 +150,23 @@ mod tests {
         new.save(draft(), Vec::new());
         old.save(ComposerDraft::default(), Vec::new());
         assert_eq!(new.take().unwrap().draft, draft());
+    }
+
+    #[test]
+    fn retiring_one_route_revokes_its_panes_without_dropping_another_servers_drafts() {
+        let key = || {
+            let client = Client::new("https://example.invalid", None).unwrap();
+            SessionKey::new(&SessionApi::new(client, "chat"))
+        };
+        let mut store = Drafts::default();
+        let (first, second) = (key(), key());
+        let stale = store.open(first.clone());
+        stale.save(draft(), vec![]);
+        store.open(second.clone()).save(draft(), vec![]);
+        store.retire(Some(first.connection()));
+        let reopened = store.open(first);
+        stale.save(draft(), vec![]);
+        assert!(reopened.take().is_none());
+        assert_eq!(store.open(second).take().unwrap().draft, draft());
     }
 }

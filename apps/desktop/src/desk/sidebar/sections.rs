@@ -22,6 +22,8 @@ pub(in crate::desk) struct SectionState {
     writing: bool,
     ready: bool,
     pub(super) limit: usize,
+    pub(in crate::desk) reveal: std::cell::Cell<bool>,
+    pub(super) scroll: gpui::ScrollHandle,
     pub(super) drop_target: Option<(Target, bool)>,
 }
 
@@ -36,6 +38,8 @@ impl Default for SectionState {
             writing: false,
             ready: false,
             limit: PAGE,
+            reveal: true.into(),
+            scroll: gpui::ScrollHandle::new(),
             drop_target: None,
         }
     }
@@ -60,6 +64,7 @@ impl Desk {
                     Ok(data) => {
                         this.sections.data = data;
                         this.sections.ready = true;
+                        cx.emit(crate::desk::fleet::PeerUpdate::Sidebar);
                     }
                     Err(error) => {
                         this.sections.ready = false;
@@ -69,6 +74,13 @@ impl Desk {
                 this.resume_sections(cx);
             },
         ));
+    }
+
+    pub(super) fn unambiguous_member(&self, id: &str, cx: &gpui::App) -> bool {
+        !self.sidebar_desks(cx).any(|desk| {
+            desk.client.connection_id() != self.client.connection_id()
+                && desk.nav.workspace(id).is_some()
+        })
     }
 
     pub(super) fn editable(&self) -> bool {
@@ -93,27 +105,35 @@ impl Desk {
         }
 
         self.sections.check_archives = false;
-        let changes = archived_memberships(&self.sections.data, &self.nav.workspaces);
+        let data = self.sidebar_sections(cx);
+        let changes = archived_memberships(&data, &self.nav.workspaces, |id| {
+            self.unambiguous_member(id, cx)
+        });
         if !changes.is_empty() {
             self.write_sections(changes, None, None, cx);
         }
     }
 
-    pub(in crate::desk) fn section_prompt(
+    pub(super) fn section_prompt(
         &mut self,
         editing: Option<Uuid>,
-        moving: Option<String>,
+        moving: Option<super::Row>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.editable() {
+        if !moving
+            .as_ref()
+            .map_or(Some(&*self), |row| row.owner(self, cx))
+            .is_some_and(Desk::editable)
+        {
             self.refresh_sections(cx);
             self.notice = Some("Sections are unavailable. Try again after reconnecting.".into());
             cx.notify();
             return;
         }
         let (title, submit, initial) = if let Some(id) = editing {
-            let Some(s) = self.sections.data.get(id) else {
+            let data = self.sidebar_sections(cx);
+            let Some(s) = data.get(id) else {
                 return;
             };
             ("Rename Section", "Rename", s.name.clone())
@@ -126,23 +146,41 @@ impl Desk {
             initial,
             window,
             cx,
-            move |this, name, _, cx| {
-                if let Some(id) = &moving
-                    && !this.nav.workspace(id).is_some_and(|w| !w.is_archived)
-                {
-                    return;
+            move |this, name, window, cx| {
+                if let Some(id) = editing {
+                    let changes = this.sidebar_sections(cx).rename(id, name);
+                    this.commit_sections(changes, None, None, cx);
+                } else if let Some(row) = &moving {
+                    row.perform(
+                        super::Action::CreateSection(name.to_owned()),
+                        this,
+                        window,
+                        cx,
+                    );
+                } else {
+                    this.create_section(name, None, cx);
                 }
-                let (result, placement) = match editing {
-                    Some(id) => (this.sections.data.rename(id, name), None),
-                    None => {
-                        let id = Uuid::new_v4();
-                        let changes = this.sections.data.create(id, name, moving.as_deref());
-                        (changes, moving.clone().map(|ws| (ws, Id::Custom(id))))
-                    }
-                };
-                this.commit_sections(result, None, placement, cx);
             },
         );
+    }
+
+    pub(super) fn create_section(
+        &mut self,
+        name: &str,
+        moving: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if moving
+            .as_ref()
+            .is_some_and(|id| !self.unambiguous_member(id, cx))
+        {
+            return;
+        }
+        let id = Uuid::new_v4();
+        let changes = self
+            .sidebar_sections(cx)
+            .create(id, name, moving.as_deref());
+        self.commit_sections(changes, None, moving.map(|ws| (ws, Id::Custom(id))), cx);
     }
 
     pub(super) fn place_workspace(
@@ -155,15 +193,22 @@ impl Desk {
         if target == Id::Archive || !self.nav.workspace(&id).is_some_and(|w| !w.is_archived) {
             return;
         }
+        let data = self.sidebar_sections(cx);
         if let Some(s) = target.section()
-            && self.sections.data.get(s).is_none()
+            && data.get(s).is_none()
+        {
+            return;
+        }
+        if target != Id::Pinned
+            && !self.unambiguous_member(&id, cx)
+            && (target.section().is_some() || data.membership(&id).is_some())
         {
             return;
         }
         let changes = if target == Id::Pinned {
             Changes::default()
         } else {
-            self.sections.data.move_member(&id, target.section())
+            data.move_member(&id, target.section())
         };
         self.commit_sections(Ok(changes), order, Some((id, target)), cx);
     }
@@ -188,7 +233,21 @@ impl Desk {
                 return;
             }
         };
+        let data = self.sidebar_sections(cx);
+        self.sections.data.observe(&data);
         self.write_sections(vec![changes], order, placement, cx);
+    }
+
+    fn confirm_placement(&mut self, ws: String, target: Id, cx: &mut Context<Self>) {
+        let section = target.key();
+        let nested = target.nested();
+        if !apply_placement(&mut self.state, &self.nav, ws, target) {
+            return;
+        }
+        let collapsed = &self.sidebar_host(cx).state.collapsed;
+        if collapsed.contains(&section) || (nested && collapsed.contains(&Id::List.key())) {
+            self.edit_sidebar(cx, |state| expand_target(state, &section, nested));
+        }
     }
 
     fn write_sections(
@@ -232,12 +291,13 @@ impl Desk {
                             this.sections.data = data;
                         }
                         if let Some((ws, target)) = placement {
-                            apply_placement(&mut this.state, &this.nav, ws, target);
+                            this.confirm_placement(ws, target, cx);
                         }
+                        let sections = this.sidebar_sections(cx);
                         this.state.collapsed.retain(|key| {
                             key.strip_prefix("section:")
                                 .and_then(|s| s.parse().ok())
-                                .is_none_or(|id| this.sections.data.get(id).is_some())
+                                .is_none_or(|id| sections.get(id).is_some())
                         });
                         this.save_sidebar(cx);
                     }
@@ -254,28 +314,37 @@ impl Desk {
     }
 }
 
-fn apply_placement(state: &mut ServerState, nav: &Navigation, ws: String, target: Id) {
+fn apply_placement(state: &mut ServerState, nav: &Navigation, ws: String, target: Id) -> bool {
     if nav.workspace(&ws).is_none_or(|w| w.is_archived) {
-        return;
+        return false;
     }
     if target == Id::Pinned {
         state.pinned.insert(ws);
     } else {
         state.pinned.remove(&ws);
     }
-    state.collapsed.remove(&target.key());
-    if target.nested() {
+    expand_target(state, &target.key(), target.nested());
+    true
+}
+
+fn expand_target(state: &mut ServerState, section: &str, nested: bool) {
+    state.collapsed.remove(section);
+    if nested {
         state.collapsed.remove(&Id::List.key());
     }
 }
 
-fn archived_memberships(sections: &Sections, workspaces: &[Workspace]) -> Vec<Changes> {
+fn archived_memberships(
+    sections: &Sections,
+    workspaces: &[Workspace],
+    unique: impl Fn(&str) -> bool,
+) -> Vec<Changes> {
     if sections.items.is_empty() {
         return Vec::new();
     }
     workspaces
         .iter()
-        .filter(|ws| ws.is_archived)
+        .filter(|ws| ws.is_archived && sections.membership(&ws.id).is_some() && unique(&ws.id))
         .map(|ws| sections.move_member(&ws.id, None))
         .filter(|changes| !changes.is_empty())
         .collect()
@@ -314,7 +383,7 @@ mod tests {
             }));
         }
         let sections: Sections = serde_json::from_value(json!({"entries": entries})).unwrap();
-        let changes = archived_memberships(&sections, &navigation().workspaces);
+        let changes = archived_memberships(&sections, &navigation().workspaces, |_| true);
         let changes = serde_json::to_value(changes).unwrap();
         assert_eq!(
             changes,

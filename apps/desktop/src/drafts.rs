@@ -1,4 +1,5 @@
 mod attachments;
+mod outbox;
 mod paths;
 mod recovery;
 #[cfg(test)]
@@ -20,6 +21,8 @@ struct MachineDrafts {
     home: Option<LaunchDraft>,
     panes: BTreeMap<String, LaunchDraft>,
     chats: BTreeMap<String, ComposerDraft>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    outboxes: BTreeMap<String, BTreeMap<String, desktop_chat::OutboxSnapshot>>,
 }
 
 type Database = BTreeMap<String, MachineDrafts>;

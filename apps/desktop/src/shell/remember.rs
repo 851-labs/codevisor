@@ -1,5 +1,5 @@
 use super::*;
-use crate::profile::{Replacement, SavedServer};
+use crate::profile::{Removal, Replacement, SavedServer};
 use anyhow::{Context as _, Result, ensure};
 use desktop_credentials::Kind;
 
@@ -160,15 +160,24 @@ impl Shell {
         };
         let delete = profile.credentials.forget(kind, origin.clone());
         desktop_ui::run(cx, delete, move |this, result, cx| {
-            if this.resetting {return;}
-            if result.is_ok() {
-                this.profile.update(cx,|profile,_| {
-                    if profile.preferences.pending_credentials.acknowledge(kind,&origin,version) {
-                        profile.save();
-                    }
-                });
-            } else if this.profile.read(cx).preferences.pending_credentials.deletion(kind,&origin) == Some(version) {
-                this.warning = Some("Could not delete a saved credential. Codevisor Rust Alpha will retry on the next launch.".into());
+            if this.resetting || this.profile.read(cx).preferences.pending_credentials.deletion(kind,&origin)!=Some(version){
+                return;
+            }
+            match result{
+                Ok(Removal::Deleted)=>{
+                    this.profile.update(cx,|profile,_|{
+                        if profile.preferences.pending_credentials.acknowledge(kind,&origin,version){
+                            profile.save();
+                        }
+                    });
+                }
+                Ok(Removal::Pending)=>{
+                    this.warning=Some("Could not delete a saved credential. Codevisor Rust Alpha will retry on the next launch.".into());
+                }
+                Err(_)=>{
+                    this.profile.read(cx).save();
+                    this.warning=Some("Couldn’t remove the saved login or confirm the change on disk. This login may return after restarting. Check your profile folder and system credential store.".into());
+                }
             }
         }).detach();
     }

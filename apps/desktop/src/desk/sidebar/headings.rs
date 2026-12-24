@@ -63,11 +63,11 @@ impl Desk {
             .into_any_element()
     }
 
-    fn current_group(&self, id: &Id, cx: &App) -> Option<Group<'_>> {
+    fn current_group<'a>(&'a self, id: &Id, cx: &'a App) -> Option<Group<'a>> {
         if !self.visible || self.bots.is_some() || self.modal_open() || cx.has_active_drag() {
             return None;
         }
-        self.listing()
+        self.listing(cx)
             .groups
             .into_iter()
             .find(|group| group.id == *id)
@@ -80,13 +80,14 @@ impl Desk {
         {
             return;
         }
-        if closed {
-            self.state.collapsed.insert(id.key());
-        } else {
-            self.state.collapsed.remove(&id.key());
-        }
-        self.save(cx);
-        cx.notify();
+        self.edit_sidebar(cx, |state| {
+            state.collapsed.remove(&id.order_key());
+            if closed {
+                state.collapsed.insert(id.key());
+            } else {
+                state.collapsed.remove(&id.key());
+            }
+        });
     }
 
     fn group_chat(&self, group: &Group<'_>, cx: &App) -> Option<NewChatTarget> {
@@ -276,9 +277,33 @@ impl NewChatTarget {
         group: &Group<'_>,
         preferred: &str,
         choices: &ProjectPreferences,
-        route: impl FnOnce(&str) -> Option<(ConnectionId, &'a Navigation)>,
+        route: impl Fn(&str) -> Option<(ConnectionId, &'a Navigation)>,
     ) -> Option<Self> {
         let first = *group.roots.first()?;
+        if let Id::Project(key) = &group.id
+            && let Some(repo) = key.strip_prefix("repo|")
+            && !preferred.trim().is_empty()
+            && !group.roots.iter().any(|ws| ws.server_id == preferred)
+            && let Some((connection, nav)) = route(preferred)
+            && let Some(project) = nav
+                .projects
+                .iter()
+                .filter(|p| super::groups::repo(p) == Some(repo) && usable(p, preferred))
+                .min_by_key(|p| (&p.created_at, &p.id))
+            && nav
+                .projects
+                .iter()
+                .filter(|p| p.id.eq_ignore_ascii_case(&project.id))
+                .count()
+                == 1
+        {
+            return Some(Self::for_member(
+                connection,
+                preferred,
+                Some(project),
+                choices,
+            ));
+        }
         let root = match &group.id {
             Id::Machine(id) if first.server_id == *id => first,
             Id::Project(_) => group
@@ -295,8 +320,23 @@ impl NewChatTarget {
         }
         let (connection, nav) = route(machine)?;
         let project = if let Id::Project(key) = &group.id {
-            let project = member(nav, root, key)?;
-            Some(Selection {
+            Some(member(nav, root, key)?)
+        } else {
+            None
+        };
+        Some(Self::for_member(connection, machine, project, choices))
+    }
+
+    fn for_member(
+        connection: ConnectionId,
+        machine: &str,
+        project: Option<&Project>,
+        choices: &ProjectPreferences,
+    ) -> Self {
+        Self {
+            connection,
+            machine: machine.into(),
+            project: project.map(|project| Selection {
                 id: project.id.clone(),
                 name: project.name.clone(),
                 new_worktree: choices.saved_worktree(
@@ -304,15 +344,8 @@ impl NewChatTarget {
                     &project.id,
                     project.default_run_location.as_deref(),
                 ),
-            })
-        } else {
-            None
-        };
-        Some(Self {
-            connection,
-            machine: machine.clone(),
-            project,
-        })
+            }),
+        }
     }
 
     fn revalidate(&self, current: Option<Self>) -> Option<Self> {
@@ -363,25 +396,21 @@ fn member<'a>(nav: &'a Navigation, root: &Workspace, key: &str) -> Option<&'a Pr
         .iter()
         .filter(|p| p.id.eq_ignore_ascii_case(&root.project_id));
     let project = matches.next()?;
-    if matches.next().is_some()
-        || project.is_bot
-        || project.is_scratch
-        || project.id.trim().is_empty()
-    {
-        return None;
-    }
-    if let Some(repo) = key.strip_prefix("repo|")
-        && project.repo_key.as_deref() != Some(repo)
-    {
-        return None;
-    }
-    project
-        .locations
-        .iter()
-        .any(|location| {
-            location.server_id == root.server_id && !location.folder_path.trim().is_empty()
+    (matches.next().is_none()
+        && usable(project, &root.server_id)
+        && key
+            .strip_prefix("repo|")
+            .is_none_or(|repo| project.repo_key.as_deref() == Some(repo)))
+    .then_some(project)
+}
+
+fn usable(project: &Project, machine: &str) -> bool {
+    !project.is_bot
+        && !project.is_scratch
+        && !project.id.trim().is_empty()
+        && project.locations.iter().any(|location| {
+            location.server_id == machine && !location.folder_path.trim().is_empty()
         })
-        .then_some(project)
 }
 
 #[cfg(test)]

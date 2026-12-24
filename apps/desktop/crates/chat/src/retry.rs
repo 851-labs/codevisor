@@ -54,7 +54,7 @@ impl ChatPane {
         let api = self.api.clone();
         self.busy = Some(Busy::Other);
         self.error = None;
-        desktop_ui::run_in(
+        let task = desktop_ui::run_in(
             window,
             cx,
             async move { api.send(&prompt).await },
@@ -71,8 +71,8 @@ impl ChatPane {
                     }
                 }
             },
-        )
-        .detach();
+        );
+        self.track_action(task, cx);
         cx.notify();
     }
 }

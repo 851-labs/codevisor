@@ -16,11 +16,28 @@ pub struct SavedServer {
     pub needs_token: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Removal {
+    Deleted,
+    Pending,
+}
+
+async fn remove_credential(
+    recorded: Result<()>,
+    delete: impl Future<Output = Result<()>>,
+) -> Result<Removal> {
+    match delete.await {
+        Ok(()) => Ok(Removal::Deleted),
+        Err(_) if recorded.is_ok() => Ok(Removal::Pending),
+        Err(error) => Err(error),
+    }
+}
+
 enum Action {
     Get(oneshot::Sender<Result<Option<String>>>),
     Device(oneshot::Sender<Result<DeviceIdentity>>),
     Save(Replacement, String, oneshot::Sender<Result<()>>),
-    Forget(oneshot::Sender<Result<()>>),
+    Forget(oneshot::Sender<Result<Removal>>),
 }
 
 struct Operation {
@@ -59,11 +76,11 @@ impl Credentials {
                         let _ = reply.send(result);
                     }
                     Action::Forget(reply) => {
-                        let result = async {
-                            storage.flush().await?;
+                        let recorded = storage.flush().await;
+                        let result = remove_credential(recorded, async {
                             directory.checked()?;
                             store.delete(op.kind, &op.origin).await
-                        }
+                        })
                         .await;
                         let _ = reply.send(result);
                     }
@@ -117,7 +134,7 @@ impl Credentials {
         &self,
         kind: Kind,
         origin: String,
-    ) -> impl Future<Output = Result<()>> + Send + use<> {
+    ) -> impl Future<Output = Result<Removal>> + Send + use<> {
         self.send(kind, origin, Action::Forget)
     }
 }
@@ -140,6 +157,26 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn sign_out_still_removes_the_credential_when_the_profile_write_failed() {
+        let removed = remove_credential(Err(anyhow::anyhow!("disk full")), async { Ok(()) }).await;
+        assert_eq!(removed.unwrap(), Removal::Deleted);
+    }
+
+    #[tokio::test]
+    async fn a_failed_deletion_requires_a_durable_retry_record() {
+        let denied = || async { anyhow::bail!("locked") };
+        assert_eq!(
+            remove_credential(Ok(()), denied()).await.unwrap(),
+            Removal::Pending
+        );
+        assert!(
+            remove_credential(Err(anyhow::anyhow!("disk full")), denied())
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn sign_out_follows_pending_saves_even_after_the_login_view_closes() {
         let (send, mut receive) = mpsc::unbounded_channel();
         let vault = Credentials(send);
@@ -156,8 +193,8 @@ mod tests {
         let Action::Forget(reply) = delete.action else {
             panic!()
         };
-        reply.send(Ok(())).unwrap();
-        deleting.await.unwrap();
+        reply.send(Ok(Removal::Deleted)).unwrap();
+        assert_eq!(deleting.await.unwrap(), Removal::Deleted);
         let load = receive.recv().await.unwrap();
         assert_eq!(load.kind, Kind::Direct);
         let Action::Get(reply) = load.action else {

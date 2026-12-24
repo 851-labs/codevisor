@@ -70,7 +70,7 @@ impl Chip {
         }
     }
 
-    fn uploaded(file: Attachment) -> Self {
+    pub(crate) fn uploaded(file: Attachment) -> Self {
         Self {
             name: file.name.clone(),
             state: Transfer::Ready(file),
@@ -78,6 +78,28 @@ impl Chip {
             thumbnail: Poster::Empty,
             task: None,
         }
+    }
+
+    pub(crate) fn interrupted(name: String) -> Self {
+        Self {
+            name,
+            source: None,
+            state: Transfer::Failed("Choose this file again to finish uploading.".into()),
+            thumbnail: Poster::Empty,
+            task: None,
+        }
+    }
+
+    pub(crate) fn display_name(&self) -> &str {
+        self.name.rsplit(['/', '\\']).next().unwrap_or_default()
+    }
+
+    pub(crate) fn needs_file(&self) -> bool {
+        self.source.is_none() && matches!(self.state, Transfer::Failed(_))
+    }
+
+    pub(crate) fn replace_file(&mut self, path: PathBuf) {
+        *self = Self::pending(Source::Path(path));
     }
 
     pub(crate) fn attachment(&self) -> Option<&Attachment> {
@@ -119,6 +141,7 @@ impl Chip {
         let Some(source) = self.source.clone() else {
             return;
         };
+        crate::outbox::track_upload(client.connection_id(), cx);
         self.state = Transfer::Uploading;
         self.load_thumbnail(client.clone(), cx);
         let sender = client.clone();
@@ -130,16 +153,40 @@ impl Chip {
                     Source::Image(image, name) => upload_image(&sender, &name, &image).await,
                 }
             },
-            move |this, result, cx| match result {
-                Ok(file) => {
-                    this.source = None;
-                    this.state = Transfer::Ready(file);
+            move |this, result, cx| {
+                if this.finish_upload(result) {
                     this.load_thumbnail(client, cx);
                 }
-                Err(err) => this.state = Transfer::Failed(err.to_string()),
             },
         ));
         cx.notify();
+    }
+
+    fn finish_upload(&mut self, result: anyhow::Result<Attachment>) -> bool {
+        if self.task.take().is_none() {
+            return false;
+        }
+        match result {
+            Ok(file) => {
+                self.source = None;
+                self.state = Transfer::Ready(file);
+                true
+            }
+            Err(error) => {
+                self.state = Transfer::Failed(error.to_string());
+                false
+            }
+        }
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        self.task = None;
+        if matches!(self.thumbnail, Poster::Loading { .. }) {
+            self.thumbnail = Poster::Empty;
+        }
+        if self.source.take().is_some() {
+            self.state = Transfer::Failed("This upload was cancelled.".into());
+        }
     }
 }
 
@@ -178,7 +225,7 @@ impl ChatPane {
                 .into(),
             ),
         });
-        cx.spawn_in(window, async move |weak, cx| {
+        let task = cx.spawn_in(window, async move |weak, cx| {
             let Ok(result) = dialog.await else {
                 return;
             };
@@ -209,8 +256,8 @@ impl ChatPane {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        self.track_action(task, cx);
     }
 
     pub(crate) fn dropped(
@@ -331,5 +378,34 @@ impl ChatPane {
         .detach();
         self.files.push(chip);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancelled_upload_cannot_become_sendable_after_a_late_success() {
+        let uploading = || {
+            let mut chip = Chip::pending(Source::Path("selected.txt".into()));
+            chip.task = Some(Task::ready(()));
+            chip
+        };
+        let file = Attachment {
+            file_id: "remote".into(),
+            name: "selected.txt".into(),
+            mime_type: "text/plain".into(),
+            size_bytes: 12,
+            kind: "file".into(),
+        };
+        let mut active = uploading();
+        let mut cancelled = uploading();
+        cancelled.cancel();
+        assert!(active.finish_upload(Ok(file.clone())));
+        assert_eq!(active.attachment(), Some(&file));
+        assert!(!cancelled.finish_upload(Ok(file)));
+        assert!(cancelled.attachment().is_none());
+        assert!(cancelled.needs_file());
     }
 }
