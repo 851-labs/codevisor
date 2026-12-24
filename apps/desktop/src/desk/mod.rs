@@ -466,7 +466,11 @@ impl Desk {
                             kind,
                             bot_message: None,
                         },
-                        &self.profile.read(cx).preferences.settings,
+                        self.profile
+                            .read(cx)
+                            .preferences
+                            .settings
+                            .notification_delivery(),
                         window.is_window_active(),
                     );
                 }

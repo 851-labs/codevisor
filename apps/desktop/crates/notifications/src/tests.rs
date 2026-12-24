@@ -22,19 +22,19 @@ fn manager() -> (ChatNotificationManager, mpsc::UnboundedReceiver<Command>) {
 #[test]
 fn authorization_requires_both_switches_and_disabled_chats_do_nothing() {
     let (manager, mut queue) = manager();
-    let mut settings = SettingsPreferences {
-        notifications_enabled: false,
+    let mut settings = DeliveryPreferences {
+        enabled: false,
         ..Default::default()
     };
-    manager.prepare_authorization_if_needed(&settings);
-    manager.deliver(event(Finished), &settings, false);
-    settings.notifications_enabled = true;
-    settings.system_notifications_enabled = false;
-    manager.prepare_authorization_if_needed(&settings);
+    manager.prepare_authorization_if_needed(settings);
+    manager.deliver(event(Finished), settings, false);
+    settings.enabled = true;
+    settings.system = false;
+    manager.prepare_authorization_if_needed(settings);
     assert!(queue.is_empty());
-    settings.system_notifications_enabled = true;
-    settings.notification_sounds_enabled = false;
-    manager.prepare_authorization_if_needed(&settings);
+    settings.system = true;
+    settings.sounds = false;
+    manager.prepare_authorization_if_needed(settings);
     assert!(matches!(queue.try_recv(), Ok(Command::Prepare)));
 }
 
@@ -48,13 +48,13 @@ fn enabled_events_always_clear_and_independently_select_sound_and_banner() {
         (false, true, false, true, None),
         (false, true, true, true, Some("action.wav")),
     ] {
-        let settings = SettingsPreferences {
-            system_notifications_enabled: system,
-            notification_sounds_enabled: sounds,
-            action_required_sound_path: "action.wav".into(),
+        let settings = DeliveryPreferences {
+            system,
+            sounds,
+            action_required: "action.wav",
             ..Default::default()
         };
-        manager.deliver(event(ActionRequired), &settings, active);
+        manager.deliver(event(ActionRequired), settings, active);
         let Command::Deliver {
             target,
             banner,
@@ -97,18 +97,18 @@ fn bot_previews_use_the_chat_as_title_and_avoid_empty_attachment_lines() {
 async fn explicit_test_ignores_delivery_switches_and_reports_backend_result() {
     let (manager, mut queue) = manager();
     for (sounds, accepted) in [(true, false), (false, true)] {
-        let settings = SettingsPreferences {
-            notifications_enabled: false,
-            system_notifications_enabled: false,
-            notification_sounds_enabled: sounds,
-            chat_finished_sound_path: "done.wav".into(),
+        let settings = DeliveryPreferences {
+            enabled: false,
+            system: false,
+            sounds,
+            finished: "done.wav",
             ..Default::default()
         };
         let mut backend = Probe {
             reject_banners: !accepted,
             ..Default::default()
         };
-        let (sent, ()) = tokio::join!(manager.send_test_notification(Finished, &settings), async {
+        let (sent, ()) = tokio::join!(manager.send_test_notification(Finished, settings), async {
             backend.handle(queue.recv().await.unwrap());
         });
         assert_eq!(sent, accepted);
@@ -135,7 +135,7 @@ fn invalid_targets_cannot_post_clear_or_open_a_chat() {
         chat.server_id = server.into();
         chat.session_id = session.into();
         manager.clear_notifications(server, session);
-        manager.deliver(chat, &SettingsPreferences::default(), false);
+        manager.deliver(chat, DeliveryPreferences::default(), false);
     }
     assert!(queue.is_empty());
 }
@@ -222,15 +222,15 @@ impl Backend for Probe {
 fn automatic_and_explicit_clears_use_the_owning_machine_even_without_a_banner() {
     let (manager, mut queue) = manager();
     let mut backend = Probe::default();
-    let settings = SettingsPreferences {
-        notification_sounds_enabled: false,
+    let settings = DeliveryPreferences {
+        sounds: false,
         ..Default::default()
     };
     let mut peer = event(Finished);
     peer.server_id = "machine-b".into();
-    manager.deliver(event(Finished), &settings, false);
-    manager.deliver(peer, &settings, false);
-    manager.deliver(event(ActionRequired), &settings, true);
+    manager.deliver(event(Finished), settings, false);
+    manager.deliver(peer, settings, false);
+    manager.deliver(event(ActionRequired), settings, true);
     manager.clear_notifications("machine-b", &SESSION.to_uppercase());
     while let Ok(command) = queue.try_recv() {
         backend.handle(command);
@@ -269,14 +269,14 @@ fn rejected_banners_play_the_selected_sound_once_and_previews_report_errors() {
         reject_banners: true,
         ..Default::default()
     };
-    let settings = SettingsPreferences {
-        chat_finished_sound_path: "finished.wav".into(),
-        action_required_sound_path: "action.wav".into(),
+    let settings = DeliveryPreferences {
+        finished: "finished.wav",
+        action_required: "action.wav",
         ..Default::default()
     };
-    manager.deliver(event(Finished), &settings, false);
+    manager.deliver(event(Finished), settings, false);
     backend.handle(queue.try_recv().unwrap());
-    manager.deliver(event(ActionRequired), &settings, true);
+    manager.deliver(event(ActionRequired), settings, true);
     backend.handle(queue.try_recv().unwrap());
     let mut preview = manager.preview_sound("missing.wav");
     backend.handle(queue.try_recv().unwrap());

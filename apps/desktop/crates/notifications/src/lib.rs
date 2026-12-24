@@ -1,5 +1,8 @@
-use desktop_settings::{NotificationAuthorization, NotificationService, SettingsPreferences};
+mod preferences;
 use identity::{ChatKey, Profile, ProfileId};
+pub use preferences::{
+    DeliveryPreferences, NotificationAuthorization, NotificationService, default_sound,
+};
 use std::path::Path;
 use tokio::sync::{mpsc, oneshot};
 
@@ -67,8 +70,8 @@ impl ChatNotificationManager {
         (manager, activations)
     }
 
-    pub fn prepare_authorization_if_needed(&self, settings: &SettingsPreferences) {
-        if settings.notifications_enabled && settings.system_notifications_enabled {
+    pub fn prepare_authorization_if_needed(&self, settings: DeliveryPreferences<'_>) {
+        if settings.enabled && settings.system {
             let _ = self.commands.send(Command::Prepare);
         }
     }
@@ -76,10 +79,10 @@ impl ChatNotificationManager {
     pub fn deliver(
         &self,
         event: ChatAttentionEvent,
-        settings: &SettingsPreferences,
+        settings: DeliveryPreferences<'_>,
         app_active: bool,
     ) {
-        if !settings.notifications_enabled {
+        if !settings.enabled {
             return;
         }
         let target = Activation {
@@ -89,7 +92,7 @@ impl ChatNotificationManager {
         let Some(target) = target.scoped(self.profile) else {
             return;
         };
-        let banner = (!app_active && settings.system_notifications_enabled)
+        let banner = (!app_active && settings.system)
             .then(|| Banner::chat(event.kind, event.session_title, event.bot_message));
         let _ = self.commands.send(Command::Deliver {
             target,
@@ -108,11 +111,11 @@ impl ChatNotificationManager {
         self.response(Command::Reset)
     }
 
-    pub async fn send_test_notification(
+    pub fn send_test_notification(
         &self,
         kind: ChatAttentionKind,
-        settings: &SettingsPreferences,
-    ) -> bool {
+        settings: DeliveryPreferences<'_>,
+    ) -> impl Future<Output = bool> + Send + 'static + use<> {
         let (reply, result) = oneshot::channel();
         let banner = Banner {
             title: kind.title().into(),
@@ -125,10 +128,10 @@ impl ChatNotificationManager {
             sound: kind.sound(settings),
             reply,
         });
-        result.await.unwrap_or(false)
+        async move { result.await.unwrap_or(false) }
     }
 
-    pub fn play_preview(&self, kind: ChatAttentionKind, settings: &SettingsPreferences) {
+    pub fn play_preview(&self, kind: ChatAttentionKind, settings: DeliveryPreferences<'_>) {
         self.play_sample(kind.path(settings));
     }
 
@@ -180,17 +183,15 @@ impl ChatAttentionKind {
         }
     }
 
-    fn path(self, settings: &SettingsPreferences) -> &str {
+    fn path(self, settings: DeliveryPreferences<'_>) -> &str {
         match self {
-            Self::Finished => &settings.chat_finished_sound_path,
-            Self::ActionRequired => &settings.action_required_sound_path,
+            Self::Finished => settings.finished,
+            Self::ActionRequired => settings.action_required,
         }
     }
 
-    fn sound(self, settings: &SettingsPreferences) -> Option<String> {
-        settings
-            .notification_sounds_enabled
-            .then(|| self.path(settings).to_owned())
+    fn sound(self, settings: DeliveryPreferences<'_>) -> Option<String> {
+        settings.sounds.then(|| self.path(settings).to_owned())
     }
 }
 

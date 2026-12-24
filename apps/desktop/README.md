@@ -24,10 +24,13 @@ The Node wrapper sets the working directory so Cargo uses the local manifest, lo
 node apps/desktop/dev.mjs build --locked
 node apps/desktop/dev.mjs test --locked -p codevisor-desktop -p desktop-core
 node apps/desktop/dev.mjs test --locked -p desktop-chat -p desktop-transcript
+node apps/desktop/dev.mjs test --locked -p desktop-notifications --lib
 node --test apps/desktop/crates/browser/tests/scripts.mjs
 node apps/desktop/dev.mjs clippy -p codevisor-desktop --no-deps
 node apps/desktop/dev.mjs bundle
 ```
+
+The notification tests run independently of GPUI and Settings. The inspector receives its HTML preview from the app at startup. To check changes to that integration, run the desktop client and toggle Preview on an HTML file. When adding native source or header files to the browser or media crate, list them in its build script so incremental builds pick up edits.
 
 Bundle produces local unsigned output under apps/desktop/.artifacts. It does not package a server, register a release channel, or replace the existing macOS or iOS apps.
 

@@ -1,11 +1,17 @@
 fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        println!("cargo:rerun-if-changed=src/platform/macos");
+        let sources = [
+            "src/platform/macos/WebView.m",
+            "src/platform/macos/Preview.m",
+            "src/platform/macos/Cookies.m",
+            "src/platform/macos/Download.m",
+        ];
+        for path in sources.into_iter().chain(["src/platform/macos/Browser.h"]) {
+            println!("cargo:rerun-if-changed={path}");
+        }
         cc::Build::new()
-            .file("src/platform/macos/WebView.m")
-            .file("src/platform/macos/Preview.m")
-            .file("src/platform/macos/Cookies.m")
-            .file("src/platform/macos/Download.m")
+            .files(sources)
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("desktop_browser");

@@ -1,4 +1,5 @@
 use super::*;
+use desktop_notifications::DeliveryPreferences;
 use serde::Serialize;
 
 const APPEARANCES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
@@ -33,6 +34,16 @@ fn read_appearance<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
 }
 
 impl SettingsPreferences {
+    pub fn notification_delivery(&self) -> DeliveryPreferences<'_> {
+        DeliveryPreferences {
+            enabled: self.notifications_enabled,
+            system: self.system_notifications_enabled,
+            sounds: self.notification_sounds_enabled,
+            finished: &self.chat_finished_sound_path,
+            action_required: &self.action_required_sound_path,
+        }
+    }
+
     pub(super) fn normalize_appearance(&mut self) {
         let (id, _) = appearance(&self.theme);
         if self.theme != id {
@@ -43,17 +54,17 @@ impl SettingsPreferences {
 
 impl Default for SettingsPreferences {
     fn default() -> Self {
-        let sound = notifications::default_sound().to_owned();
+        let delivery = DeliveryPreferences::default();
         Self {
             theme: "system".into(),
             menu_bar_mode: false,
             confirm_before_quitting: true,
             confirm_before_closing_working_chat: true,
-            notifications_enabled: true,
-            system_notifications_enabled: true,
-            notification_sounds_enabled: true,
-            chat_finished_sound_path: sound.clone(),
-            action_required_sound_path: sound,
+            notifications_enabled: delivery.enabled,
+            system_notifications_enabled: delivery.system,
+            notification_sounds_enabled: delivery.sounds,
+            chat_finished_sound_path: delivery.finished.to_owned(),
+            action_required_sound_path: delivery.action_required.to_owned(),
             custom_sounds: vec![],
             alpha_updates_enabled: false,
         }
@@ -172,6 +183,36 @@ mod tests {
         );
         assert!(!preferences.notifications_enabled);
         assert_eq!(serde_json::to_value(preferences).unwrap()["theme"], "dark");
+    }
+
+    #[test]
+    fn delivery_uses_the_saved_sound_for_each_event_and_preserves_independent_switches() {
+        assert_eq!(
+            SettingsPreferences::default().notification_delivery(),
+            DeliveryPreferences::default()
+        );
+        let saved = json!({
+            "notificationsEnabled":true,
+            "systemNotificationsEnabled":false,
+            "notificationSoundsEnabled":true,
+            "chatFinishedSoundPath":"finished.wav",
+            "actionRequiredSoundPath":"needs attention.wav"
+        });
+        let prefs: SettingsPreferences = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(
+            prefs.notification_delivery(),
+            DeliveryPreferences {
+                enabled: true,
+                system: false,
+                sounds: true,
+                finished: "finished.wav",
+                action_required: "needs attention.wav"
+            }
+        );
+        let encoded = serde_json::to_value(prefs).unwrap();
+        for (key, value) in saved.as_object().unwrap() {
+            assert_eq!(encoded[key], *value);
+        }
     }
 
     #[test]

@@ -10,15 +10,7 @@ pub(super) struct Choices {
     pub custom: Vec<String>,
 }
 
-pub(crate) fn default_sound() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "/System/Library/Sounds/Glass.aiff"
-    } else if cfg!(windows) {
-        r"C:\Windows\Media\Windows Notify System Generic.wav"
-    } else {
-        "/usr/share/sounds/freedesktop/stereo/complete.oga"
-    }
-}
+pub(crate) use desktop_notifications::default_sound;
 
 pub(crate) async fn load() -> Result<Box<dyn Screen>> {
     let mut system = Vec::new();
