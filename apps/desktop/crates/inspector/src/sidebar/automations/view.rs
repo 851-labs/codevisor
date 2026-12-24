@@ -85,7 +85,7 @@ impl Inspector {
                             .w(px(20.))
                             .justify_center()
                             .text_color(cx.theme().muted_foreground)
-                            .child(event.artwork(&self.clients.chat, cx)),
+                            .child(event.artwork(&self.clients.chat)),
                     )
                     .child(label(title).text_size(px(12.))),
             )
@@ -130,7 +130,7 @@ impl Inspector {
             .w_full()
             .child(div().flex_none().child("Event"))
             .child(div().flex_1())
-            .child(event.artwork(&self.clients.chat, cx))
+            .child(event.artwork(&self.clients.chat))
             .child(div().min_w_0().child(event.label()));
         let details = column()
             .gap(px(8.))

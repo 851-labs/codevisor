@@ -3,11 +3,16 @@ use crate::{
     TranscriptEvent, TranscriptPane, media,
     rows::Row,
     tool::{Part, Tool},
+    workflow::{Artwork, Integration},
 };
+use desktop_media::tool_icons;
 use desktop_ui::{column, icon, muted, row};
 use gpui::{AnyElement, Context, Div, Role, div, prelude::*, px};
 use gpui_component::{ActiveTheme, Sizable, spinner::Spinner};
 use gpui_kit_assets::IconName;
+
+const CODEVISOR_MARK: &[u8] =
+    include_bytes!("../../../../../../packages/swift/CodevisorUI/Symbols/codevisor-mark.svg");
 
 impl TranscriptPane {
     pub(super) fn tool(&self, r: &Row, tool: &Tool, cx: &mut Context<Self>) -> AnyElement {
@@ -27,6 +32,7 @@ impl TranscriptPane {
             title
                 .id("tool")
                 .role(Role::Button)
+                .aria_label(tool.title.clone())
                 .aria_expanded(expanded)
                 .cursor_pointer()
                 .hover(|s| s.text_color(cx.theme().foreground))
@@ -55,12 +61,28 @@ impl TranscriptPane {
             .min_w_0()
             .line_height(px(17.))
             .text_color(cx.theme().muted_foreground);
-        if !tool.settled() && r.turn.item.is_generating {
+        let active = !tool.settled() && r.turn.item.is_generating;
+        if let Some(integration) = &tool.integration {
+            title = title.child(self.integration_icon(integration));
+        } else if active {
             title = title.child(Spinner::new().xsmall());
         } else {
             title = title.child(icon(tool_icon(&tool.kind), 14.));
         }
-        title = title.child(div().min_w_0().truncate().child(tool.title.clone()));
+        let label = div().min_w_0().truncate().child(tool.title.clone());
+        if active && tool.integration.is_some() && !cx.reduce_motion() {
+            use gpui::{Animation, AnimationExt};
+            let pulse = Animation::new(std::time::Duration::from_millis(1400))
+                .repeat_synced()
+                .with_max_fps(12.);
+            title = title.child(
+                label.with_animation("integration-activity", pulse, |label, t| {
+                    label.opacity(0.85 + 0.15 * (t * std::f32::consts::TAU).cos())
+                }),
+            );
+        } else {
+            title = title.child(label);
+        }
         if tool.added + tool.removed > 0 {
             title = title
                 .child(
@@ -76,7 +98,11 @@ impl TranscriptPane {
                         .child(format!("−{}", tool.removed)),
                 );
         }
-        if tool.status == "failed"
+        let named_workflow = matches!(
+            tool.integration,
+            Some(Integration::Workflow { named: true, .. })
+        );
+        if (tool.status == "failed" && !named_workflow)
             || tool.status == "cancelled"
             || (expanded && tool.exit_code.is_some())
         {
@@ -91,6 +117,29 @@ impl TranscriptPane {
             );
         }
         title
+    }
+
+    fn integration_icon(&self, integration: &Integration) -> AnyElement {
+        let display = |name| icon(name, 14.).into_any_element();
+        let remote = |source, symbol| {
+            tool_icons::view(&self.client, Some(source), symbol, 14.).into_any_element()
+        };
+        match integration {
+            Integration::Skills => display(IconName::BookOpen),
+            Integration::Discovery => display(IconName::Search),
+            Integration::Workflow { icon, .. } => match icon.as_deref() {
+                Some(Artwork::Site(icon)) => remote(icon, IconName::Globe),
+                Some(Artwork::App(icon)) => remote(icon, IconName::Monitor),
+                Some(Artwork::Mcp(icon)) => remote(icon, IconName::Network),
+                Some(Artwork::Codevisor) => gpui_component::Icon::default()
+                    .data(CODEVISOR_MARK)
+                    .size(px(14.))
+                    .into_any_element(),
+                Some(Artwork::Browser) => display(IconName::Globe),
+                Some(Artwork::Computer) => display(IconName::Monitor),
+                Some(Artwork::Plugin) | None => display(IconName::Puzzle),
+            },
+        }
     }
 
     fn part(

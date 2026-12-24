@@ -34,7 +34,7 @@ impl WorkLocation {
         let steps = group::steps(turn, &work.sections[section]);
         let section = turn.row_id(section_name(section == 1));
         let index = steps.iter().position(|step| match step {
-            Step::Agent(key) | Step::Text(key) => *key == root,
+            Step::Standalone(key) | Step::Text(key) => *key == root,
             Step::Tools(keys) => keys.contains(&root),
         })?;
         if index < group::hidden_count(&steps) {

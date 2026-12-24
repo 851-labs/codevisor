@@ -21,6 +21,7 @@ use std::{
 };
 
 const MAX_CHILD_DEPTH: usize = 8;
+pub(crate) const MESSAGE_ACTION_HEIGHT: f32 = 22.;
 
 fn section_name(implementation: bool) -> &'static str {
     if implementation {
@@ -130,7 +131,10 @@ impl Line {
         match (self, old) {
             (Self::BotTyping, Self::BotTyping) => true,
             (Self::Message(a), Self::Message(b)) => {
-                Arc::ptr_eq(&a.turn, &b.turn) && a.kind == b.kind
+                Arc::ptr_eq(&a.turn, &b.turn)
+                    && a.kind == b.kind
+                    && a.depth == b.depth
+                    && a.gap == b.gap
             }
             (Self::Setup(a), Self::Setup(b)) => Arc::ptr_eq(a, b),
             (Self::Interaction(a), Self::Interaction(b)) => Arc::ptr_eq(a, b) || a == b,
@@ -221,7 +225,9 @@ impl Builder<'_> {
             turn: self.turn.clone(),
             kind,
             depth,
-            gap: if !self.first {
+            gap: if !self.first && self.rows.last().is_some_and(Row::is_commentary) {
+                MESSAGE_ACTION_HEIGHT + 2.
+            } else if !self.first {
                 12.
             } else if self.turn.item.role == "user"
                 && !self.turn.is_marker()
@@ -405,6 +411,10 @@ impl Builder<'_> {
 }
 
 impl Row {
+    fn is_commentary(&self) -> bool {
+        matches!(&self.kind, Kind::Block(key) if matches!(self.turn.blocks[key].content, Content::Text(_)))
+    }
+
     pub fn tool(&self) -> Option<&Tool> {
         if let Kind::Block(key) = &self.kind
             && let Content::Tool(tool) = &self.turn.blocks[key].content

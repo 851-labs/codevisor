@@ -262,6 +262,7 @@ impl TranscriptPane {
                 row()
                     .id("tool-group")
                     .role(Role::Button)
+                    .aria_label(label.clone())
                     .aria_expanded(*expanded)
                     .gap(px(6.))
                     .cursor_pointer()

@@ -6,7 +6,7 @@ pub(crate) use menu::web_menu;
 use crate::quote::readable;
 use crate::{
     TranscriptPane, pictures,
-    rows::{Kind, Row},
+    rows::{Kind, MESSAGE_ACTION_HEIGHT, Row},
 };
 use ::markdown::{ParseOptions, mdast::Node, to_mdast};
 use desktop_ui::{column, icon, row};
@@ -255,6 +255,8 @@ pub(crate) fn quote(role: &str, id: &str, text: &str) -> String {
 pub(crate) fn copy_button(text: SharedString, cx: &App) -> impl IntoElement + use<> {
     row()
         .id("copy")
+        .role(gpui::Role::Button)
+        .aria_label("Copy text")
         .size(px(22.))
         .justify_center()
         .rounded(px(5.))
@@ -367,6 +369,8 @@ impl TranscriptPane {
             .child(
                 row()
                     .id("copy-message")
+                    .role(gpui::Role::Button)
+                    .aria_label("Copy message")
                     .p(px(4.))
                     .cursor_pointer()
                     .hover(|s| s.text_color(cx.theme().foreground))
@@ -377,6 +381,8 @@ impl TranscriptPane {
                 buttons.child(
                     row()
                         .id("quote-message")
+                        .role(gpui::Role::Button)
+                        .aria_label("Quote message")
                         .p(px(4.))
                         .cursor_pointer()
                         .hover(|s| s.text_color(cx.theme().foreground))
@@ -417,8 +423,8 @@ impl TranscriptPane {
             .max_w_full()
             .when(full_width, |d| d.w_full())
             .group("message")
-            .pb(px(22.))
-            .mb(px(-22.))
+            .pb(px(MESSAGE_ACTION_HEIGHT))
+            .mb(px(-MESSAGE_ACTION_HEIGHT))
             .child(body)
             .child(hover)
             .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())

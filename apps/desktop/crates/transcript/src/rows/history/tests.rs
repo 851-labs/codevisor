@@ -44,6 +44,76 @@ fn row<'a>(lines: &'a [Line], id: &str) -> &'a Row {
 }
 
 #[test]
+fn revealing_a_single_skill_does_not_require_a_group_disclosure() {
+    let mut turn = live_turn();
+    for (position, id, title, parent) in [
+        (5, "skill", "codevisor.skills", None),
+        (6, "nested", "read", Some("skill")),
+    ] {
+        turn.live(
+            position,
+            &json!({
+                "sessionUpdate":"tool_call","toolCallId":id,"parentToolCallId":parent,
+                "title":title,"kind":"other","status":"completed"
+            }),
+        )
+        .unwrap();
+        if position == 5 {
+            let mut single = Disclosure::default();
+            WorkLocation::tool(&turn, id).unwrap().expand(&mut single);
+            assert!(single.tools.is_empty());
+        }
+    }
+    let mut state = Disclosure::default();
+    let skill = WorkLocation::tool(&turn, "skill")
+        .unwrap()
+        .expand(&mut state);
+    assert!(state.tools.is_empty());
+    let target = WorkLocation::tool(&turn, "nested")
+        .unwrap()
+        .expand(&mut state);
+    assert_eq!(state.tools.len(), 1);
+    assert!(state.tools.contains(&skill));
+    let rows = timeline(&history(turn), &state);
+    assert_eq!(row(&rows, &target).depth, 1);
+    assert!(
+        !rows
+            .iter()
+            .filter_map(Line::message)
+            .any(|r| matches!(r.kind, Kind::Group { .. }))
+    );
+}
+
+#[test]
+fn commentary_keeps_copy_and_quote_clear_of_the_next_tool() {
+    let mut turn = live_turn();
+    turn.live(
+        5,
+        &json!({
+            "sessionUpdate":"tool_call","toolCallId":"check",
+            "title":"codevisor.execute","kind":"other","status":"completed",
+            "rawInput":{"description":"Check tool labels"}
+        }),
+    )
+    .unwrap();
+    let mut state = Disclosure::default();
+    let key = WorkLocation::tool(&turn, "check")
+        .unwrap()
+        .expand(&mut state);
+    let lines = timeline(&history(turn), &state);
+    let tool = row(&lines, &key);
+    assert!(
+        tool.gap >= 22.,
+        "message actions need 22px, got {}",
+        tool.gap
+    );
+    let original = Line::Message(tool.clone());
+    let mut moved = tool.clone();
+    moved.gap = 8.;
+    assert!(!original.unchanged(&Line::Message(moved)));
+}
+
+#[test]
 fn streaming_moves_the_recent_boundary_without_closing_earlier_steps() {
     let mut history = history(live_turn());
     let mut disclosure = Disclosure::default();
