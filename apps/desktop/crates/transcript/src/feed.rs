@@ -10,7 +10,7 @@ mod subagent_tests;
 
 use crate::{
     api::{Api, Details, Page},
-    bot_history,
+    bot_history, cache,
     model::{History, Key},
     subagent::{self, Mirror, OpenSubagent},
     tool::Tool,
@@ -37,6 +37,8 @@ pub(crate) enum Request {
 
 pub(crate) enum Update {
     History(History),
+    Latest(History, cache::Snapshot),
+    ForgetSnapshot(cache::Revocation),
     ResetHistory(History),
     Conversation(History, Box<bot_history::Log>),
     Thread(Option<Arc<crate::bot_thread::Details>>),
@@ -68,6 +70,8 @@ enum Loaded {
 #[derive(Default)]
 struct Session {
     history: History,
+    capture: bool,
+    preview: Option<cache::Snapshot>,
     bot: Option<bot_history::Log>,
     mirror: Option<Mirror>,
     cursor: u64,
@@ -221,10 +225,7 @@ async fn run(
         let page = match session.latest(&api).await {
             Ok(page) => page,
             Err(error) => {
-                tx.send(Update::Connection(Some(format!(
-                    "Couldn’t load conversation · {error}"
-                ))))
-                .await?;
+                tx.send(session.load_failure(error)).await?;
                 offline = true;
                 session.refresh |= is_runner;
                 sleep(backoff(&mut failures)).await;

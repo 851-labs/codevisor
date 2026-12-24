@@ -206,12 +206,14 @@ fn push_folded(result: &mut String, c: char) {
 }
 
 pub(crate) fn plain_text(text: &str) -> String {
-    let Some(root) = crate::markdown::parse(text) else {
-        return text.into();
-    };
+    rendered_text(text).unwrap_or_else(|| text.into())
+}
+
+pub(crate) fn rendered_text(text: &str) -> Option<String> {
+    let root = crate::markdown::parse(text)?;
     let mut result = String::new();
     append(&root, 0, &mut result);
-    result
+    Some(result)
 }
 
 fn append(node: &Node, depth: usize, result: &mut String) {

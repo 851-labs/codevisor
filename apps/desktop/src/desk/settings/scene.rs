@@ -296,9 +296,9 @@ impl Scene {
         match command {
             Command::Close => self.dismiss(w, cx),
             Command::Account => cx.emit(Event::Settings(SettingsEvent::Account)),
-            Command::Updates if !self.busy(cx) => {
+            Command::ShowSettings(tab) if !self.busy(cx) => {
                 if let Some(view) = self.view() {
-                    view.update(cx, |pane, cx| pane.show(SettingsTab::Updates, cx));
+                    view.update(cx, |pane, cx| pane.show(*tab, cx));
                 }
             }
             Command::Settings => {}

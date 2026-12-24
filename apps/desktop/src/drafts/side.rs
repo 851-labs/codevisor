@@ -79,6 +79,43 @@ impl Target<'_> {
 }
 
 impl Drafts {
+    pub(crate) fn reassign_side(
+        &self,
+        storage: &str,
+        previous: &str,
+        pane: &str,
+        reserved: &str,
+    ) -> Option<String> {
+        let mut next = None;
+        self.pending.send_if_modified(|state| {
+            if state.generation != self.generation {
+                return false;
+            }
+            let Some(machine) = state.data.get_mut(storage) else {
+                return false;
+            };
+            if machine.panes.contains_key(pane)
+                || machine
+                    .panes
+                    .get(previous)
+                    .and_then(LaunchDraft::unsent_reservation)
+                    != Some(reserved)
+            {
+                return false;
+            }
+            let Some(mut draft) = machine.panes.remove(previous) else {
+                return false;
+            };
+            draft.renew_reservation();
+            next = draft.pending_session().map(str::to_owned);
+            machine.panes.insert(pane.to_owned(), draft);
+            state.revision += 1;
+            state.flush = true;
+            true
+        });
+        next
+    }
+
     pub(crate) fn restore_side(
         &self,
         storage: &str,

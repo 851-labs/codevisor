@@ -102,6 +102,13 @@ impl Chip {
         self.name.rsplit(['/', '\\']).next().unwrap_or_default()
     }
 
+    fn copying(&self) -> bool {
+        self.store.is_some()
+            && self.task.is_some()
+            && matches!(self.state, Transfer::Uploading)
+            && matches!(self.source, Some(Source::Path(_) | Source::Image(..)))
+    }
+
     pub(crate) fn needs_file(&self) -> bool {
         self.source.is_none() && matches!(self.state, Transfer::Failed(_))
     }
@@ -151,6 +158,10 @@ impl Chip {
 }
 
 impl ChatPane {
+    pub fn copying_attachments(&self, cx: &gpui::App) -> bool {
+        self.files.iter().any(|chip| chip.read(cx).copying())
+    }
+
     pub(crate) fn observe_file(chip: &Entity<Chip>, cx: &mut Context<Self>) {
         cx.observe(chip, |this, _, cx| {
             this.attachments_changed(cx);

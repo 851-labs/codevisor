@@ -5,6 +5,15 @@ use serde::Deserialize;
 use serde_json::Value;
 
 impl Session {
+    pub(super) fn load_failure(&self, error: anyhow::Error) -> Update {
+        if self.capture
+            && let Some(scope) = crate::cache::revocation(&error)
+        {
+            return Update::ForgetSnapshot(scope);
+        }
+        Update::Connection(Some(format!("Couldn’t load conversation · {error}")))
+    }
+
     pub(super) async fn latest(&mut self, api: &Api) -> Result<Page> {
         let Some(log) = &mut self.bot else {
             return api.page(None).await;
@@ -19,6 +28,9 @@ impl Session {
     }
 
     pub(super) fn install(&mut self, page: Page) {
+        if self.capture {
+            self.preview = Some(crate::cache::Snapshot::capture(&page));
+        }
         self.cursor = self.cursor.max(page.event_cursor);
         if let Some(mirror) = &mut self.mirror {
             mirror.snapshot();
@@ -74,7 +86,7 @@ impl Session {
         }
     }
 
-    pub(super) fn history_update(&self) -> Update {
+    pub(super) fn history_update(&mut self) -> Update {
         if let Some(log) = &self.bot {
             return Update::Conversation(self.history.clone(), Box::new(log.clone()));
         }
@@ -83,6 +95,106 @@ impl Session {
                 turn.segments();
             }
         }
-        Update::History(self.history.clone())
+        match self.preview.take() {
+            Some(snapshot) => Update::Latest(self.history.clone(), snapshot),
+            None => Update::History(self.history.clone()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        cache::Revocation,
+        feed::{Loaded, Request},
+        tests::{assistant, page},
+    };
+    use desktop_core::ServerError;
+    use reqwest::StatusCode;
+    use serde_json::json;
+
+    fn answer(id: &str, position: u64, text: &str) -> Value {
+        let mut item = assistant(id, position);
+        item["sessionId"] = "chat".into();
+        item["text"] = text.into();
+        item["isGenerating"] = false.into();
+        item
+    }
+
+    #[test]
+    fn only_a_latest_page_produces_a_preview_and_it_never_includes_paged_in_history() {
+        let mut session = Session {
+            capture: true,
+            ..Session::default()
+        };
+        let mut turn = answer("turn", 2, "[answer](file:///private)");
+        turn["hasDetails"] = true.into();
+        turn["attachments"] = json!([{"fileId":"file","name":"photo","mimeType":"image/png"}]);
+        session.install(page(vec![turn.clone()], 8, Some("before")));
+        let Update::Latest(history, snapshot) = session.history_update() else {
+            panic!()
+        };
+        assert_eq!(&*snapshot.messages[0].text, "answer");
+        assert_eq!(history.before.as_deref(), Some("before"));
+        assert_eq!(history.turns[0].earlier.as_deref(), Some("latest"));
+        assert_eq!(history.turns[0].item.attachments[0].file_id, "file");
+        assert_eq!(
+            history.turns[0].response().unwrap().1.text,
+            "[answer](file:///private)"
+        );
+
+        let earlier = page(vec![answer("first", 1, "older")], 20, None);
+        session
+            .finish(&Request::Older("before".into()), Ok(Loaded::Older(earlier)))
+            .unwrap();
+        assert!(matches!(session.history_update(), Update::History(_)));
+        session.install(page(vec![turn, answer("end", 3, "new")], 9, Some("before")));
+        let Update::Latest(history, snapshot) = session.history_update() else {
+            panic!()
+        };
+        assert_eq!(session.cursor, 9);
+        assert_eq!(history.turns.len(), 3);
+        let visible: Vec<&str> = snapshot.messages.iter().map(|m| &*m.text).collect();
+        assert_eq!(visible, ["answer", "new"]);
+    }
+
+    #[test]
+    fn transient_failures_keep_the_preview_but_wrong_chats_and_denied_access_revoke_it() {
+        let session = Session {
+            capture: true,
+            ..Session::default()
+        };
+        let http = |status| {
+            ServerError {
+                status,
+                message: "private detail".into(),
+            }
+            .into()
+        };
+        assert!(matches!(
+            session.load_failure(http(StatusCode::SERVICE_UNAVAILABLE)),
+            Update::Connection(Some(_))
+        ));
+        assert!(matches!(
+            session.load_failure(http(StatusCode::UNAUTHORIZED)),
+            Update::ForgetSnapshot(Revocation::Connection)
+        ));
+        for status in [
+            StatusCode::FORBIDDEN,
+            StatusCode::NOT_FOUND,
+            StatusCode::GONE,
+        ] {
+            assert!(matches!(
+                session.load_failure(http(status)),
+                Update::ForgetSnapshot(Revocation::Chat)
+            ));
+        }
+        let wrong = page(vec![answer("turn", 1, "private")], 4, None);
+        let mismatch = wrong.validate_session("another").unwrap_err();
+        assert!(matches!(
+            session.load_failure(mismatch),
+            Update::ForgetSnapshot(Revocation::Chat)
+        ));
     }
 }

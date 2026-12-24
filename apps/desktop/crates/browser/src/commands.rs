@@ -35,7 +35,7 @@ impl Global for Bindings {}
 
 #[derive(gpui::Action, Clone, PartialEq)]
 #[action(namespace = desktop_browser, no_json, no_register)]
-struct PassReopenToDesktop;
+struct PassToDesktop;
 
 pub fn install(cx: &mut App) {
     if cx.has_global::<Bindings>() {
@@ -69,11 +69,10 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
     .map(|(apple, other, action)| browser(if mac { apple } else { other }, action))
     .collect::<Vec<_>>();
     if mac {
-        keys.push(KeyBinding::new(
-            "cmd-shift-t",
-            PassReopenToDesktop,
-            Some("Desktop > BrowserPane"),
-        ));
+        keys.extend(
+            ["cmd-shift-t", "cmd-k", "cmd-shift-k"]
+                .map(|key| KeyBinding::new(key, PassToDesktop, Some("Desktop > BrowserPane"))),
+        );
     } else {
         keys.extend([
             browser("f3", Next),
@@ -90,7 +89,7 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
 #[cfg(target_os = "macos")]
 pub fn reserve(native: &gpui::NativeView) {
     native.reserve_action::<Command>();
-    native.reserve_action::<PassReopenToDesktop>();
+    native.reserve_action::<PassToDesktop>();
 }
 
 impl BrowserPane {
@@ -343,7 +342,7 @@ mod tests {
     use super::*;
     use gpui::{KeyContext, Keymap, Keystroke};
 
-    gpui::actions!(desktop_browser_tests, [Reopen]);
+    gpui::actions!(desktop_browser_tests, [Reopen, Palette]);
 
     #[test]
     fn reopen_keeps_the_desktop_binding_after_the_webkit_reservation() {
@@ -361,7 +360,7 @@ mod tests {
             let matches = resolve(shortcut, &contexts);
             assert_eq!(matches.len(), if mac { 2 } else { 1 });
             if mac {
-                assert!(matches[0].action().partial_eq(&PassReopenToDesktop));
+                assert!(matches[0].action().partial_eq(&PassToDesktop));
             }
             assert!(matches.last().unwrap().action().partial_eq(&Reopen));
             assert!(
@@ -373,6 +372,21 @@ mod tests {
             for key in [other, "cmd-t", "ctrl-t", "cmd-alt-shift-t"] {
                 assert!(resolve(key, &contexts).is_empty(), "{key}");
             }
+        }
+    }
+
+    #[test]
+    fn both_palette_chords_leave_webkit_only_when_the_desktop_owns_the_pane() {
+        let contexts = ["Desktop", "BrowserPane"].map(|name| KeyContext::parse(name).unwrap());
+        for key in ["cmd-k", "cmd-shift-k"] {
+            let mut map = Keymap::new(vec![KeyBinding::new(key, Palette, Some("Desktop"))]);
+            map.add_bindings(bindings(true));
+            let stroke = [Keystroke::parse(key).unwrap()];
+            let matches = map.bindings_for_input(&stroke, &contexts).0;
+            assert_eq!(matches.len(), 2);
+            assert!(matches[0].action().partial_eq(&PassToDesktop));
+            assert!(matches[1].action().partial_eq(&Palette));
+            assert!(map.bindings_for_input(&stroke, &contexts[1..]).0.is_empty());
         }
     }
 

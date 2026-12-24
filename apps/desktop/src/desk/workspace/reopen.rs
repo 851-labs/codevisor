@@ -1,11 +1,16 @@
 mod chat;
+mod reservation;
+mod subagent;
 
 #[cfg(test)]
 mod tests;
 
 use super::{Desk, Pane, Placement, Tab};
-use crate::layout::{Layout, Tree};
-use desktop_core::{ConnectionId, navigation::Workspace};
+use crate::layout::{Layout, LocalTab, Subagent, Tree};
+use desktop_core::{
+    ConnectionId,
+    navigation::{Navigation, Workspace},
+};
 use gpui::{App, Context, Window};
 use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
@@ -18,20 +23,34 @@ pub(in crate::desk) struct ClosedPane {
     index: usize,
     sequence: u64,
     chat_connection: Option<ConnectionId>,
+    subagent: Option<subagent::Saved>,
+    reservation: Option<reservation::Reservation>,
     plugin_owner: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 enum Target {
     Select(String),
+    Subagent(Subagent),
     Create,
 }
 
 impl ClosedPane {
-    pub(super) fn capture(desk: &Desk, pane: &Pane) -> Option<Self> {
+    pub(super) fn capture(desk: &Desk, pane: &Pane, cx: &App) -> Option<Self> {
         let layout = desk.state.layouts.get(&pane.workspace_id)?;
         let mut closed = Self::record(pane, layout)?;
-        if pane.session_id().is_some() {
+        if LocalTab::is_subagent(pane) {
+            let client = desk.session_client(pane.resource_server_id.as_deref())?;
+            closed.subagent = Some(subagent::Saved::capture(
+                pane,
+                &desk.state.local_tabs,
+                client.connection_id(),
+                desk.views.get(&pane.id),
+            )?);
+        } else if reservation::placeholder(pane) {
+            closed.reservation = Some(reservation::Reservation::capture(desk, pane, cx)?);
+            closed.chat_connection = Some(desk.client.connection_id());
+        } else if pane.session_id().is_some() {
             let client = desk.session_client(pane.resource_server_id.as_deref())?;
             closed.chat_connection = Some(client.connection_id());
         }
@@ -40,7 +59,11 @@ impl ClosedPane {
     }
 
     fn record(pane: &Pane, layout: &Layout) -> Option<Self> {
+        if LocalTab::is_blank(pane) {
+            return None;
+        }
         if (pane.pane_type == "chat" || pane.resource_kind.as_deref() == Some("session"))
+            && !reservation::placeholder(pane)
             && pane.session_id().is_none_or(|id| id.trim().is_empty())
         {
             return None;
@@ -56,6 +79,8 @@ impl ClosedPane {
             index,
             sequence: NEXT_CLOSE.fetch_add(1, Ordering::Relaxed),
             chat_connection: None,
+            subagent: None,
+            reservation: None,
             plugin_owner: None,
         })
     }
@@ -80,12 +105,29 @@ impl ClosedPane {
     }
 
     fn target(&self, desk: &Desk, cx: &App) -> Option<Target> {
-        if self.pane.pane_type != "chat" {
+        let local = LocalTab::matches(&self.pane);
+        let connection = if local {
+            desk.session_client(self.pane.resource_server_id.as_deref())?
+                .connection_id()
+        } else if self.pane.pane_type == "chat" {
+            self.chat_connection?
+        } else {
             return Some(Target::Create);
-        }
-        let owner = desk.sidebar_desk(self.chat_connection?, cx)?;
+        };
+        let owner = desk.sidebar_desk(connection, cx)?;
         if !owner.can_reopen_here() {
             return None;
+        }
+        if local {
+            return self.subagent.as_ref()?.resolve(
+                desk.workspace()?,
+                &desk.state,
+                &desk.nav,
+                (connection, &owner.machine.id, &owner.nav),
+            );
+        }
+        if self.reservation.is_some() {
+            return Some(Target::Create);
         }
         let peers = desk
             .sidebar_desks(cx)
@@ -154,6 +196,14 @@ impl ClosedPane {
         {
             return false;
         }
+        if self.reservation.is_some() {
+            return pane.id == self.pane.id
+                && reservation::placeholder(pane)
+                && pane
+                    .resource_server_id
+                    .as_deref()
+                    .is_none_or(|id| id == host);
+        }
         pane.pane_type != "chat"
             || chat::Chat::new(&self.pane, host).is_some_and(|chat| chat.matches(pane, host))
     }
@@ -204,22 +254,53 @@ impl Desk {
             return;
         };
         while let Some(index) = self.closed_index() {
-            let closed = self.closed.remove(index);
+            let mut closed = self.closed.remove(index);
+            if closed.prepare_reservation(self, cx).is_none() {
+                continue;
+            }
             match closed.target(self, cx) {
                 None => continue,
                 Some(Target::Select(id)) => self.select_pane(&id, window, cx),
-                Some(Target::Create) => self.upsert(
-                    workspace,
-                    Uuid::new_v4().to_string(),
-                    closed.tab(),
-                    Placement::Reopen(Box::new(closed)),
-                    window,
-                    cx,
-                ),
+                Some(Target::Subagent(agent)) => {
+                    let Some(id) = closed.add_subagent(&mut self.state, &workspace, agent) else {
+                        continue;
+                    };
+                    self.reconcile(window, cx);
+                    self.select_pane(&id, window, cx);
+                }
+                Some(Target::Create) => {
+                    let id = Uuid::new_v4().to_string();
+                    if !closed.move_reservation(self, &id, cx) {
+                        continue;
+                    }
+                    self.upsert(
+                        workspace,
+                        id,
+                        closed.tab(),
+                        Placement::Reopen(Box::new(closed)),
+                        window,
+                        cx,
+                    );
+                }
             }
             return;
         }
     }
+}
+
+fn mounted<'a>(
+    workspace: &'a Workspace,
+    layout: &'a Layout,
+    nav: &'a Navigation,
+) -> impl Iterator<Item = &'a Pane> {
+    let mut leaves = Vec::new();
+    for tab in &layout.tabs {
+        tab.leaves(&mut leaves);
+    }
+    leaves.into_iter().filter_map(move |id| {
+        nav.pane(id)
+            .filter(|pane| pane.id == id && pane.workspace_id == workspace.id)
+    })
 }
 
 fn latest(history: &[ClosedPane], workspace: &Workspace, machine: &str) -> Option<usize> {

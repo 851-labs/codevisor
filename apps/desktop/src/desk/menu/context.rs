@@ -75,6 +75,7 @@ pub(crate) struct State {
     pub(super) surface: Surface,
     pub(super) pane: Pane,
     pub(super) layout: Option<Layout>,
+    pub(super) archived_tabs: Option<usize>,
     pub(super) runner: bool,
     pub(super) bots: bool,
     pub(super) sidebar: bool,
@@ -158,6 +159,9 @@ impl Desk {
             surface: Surface::Desk,
             pane,
             layout,
+            archived_tabs: self
+                .archived()
+                .then(|| self.layout().map_or(0, |layout| layout.tabs.len())),
             runner,
             bots: self.bots.is_some(),
             debug: self.debug_visible,
@@ -231,13 +235,13 @@ impl State {
 
     pub(in crate::desk) fn allows(&self, action: Command) -> bool {
         if self.surface == Surface::Shell {
-            return matches!(action, Settings | Updates | Account | Close);
+            return matches!(action, Settings | ShowSettings(_) | Account | Close);
         }
         if self.surface == Surface::Inactive {
             return false;
         }
         if self.surface == Surface::Secondary {
-            return matches!(action, Close | Settings | Account | Updates)
+            return matches!(action, Close | Settings | Account | ShowSettings(_))
                 || matches!(self.pane, Pane::Browser(_) | Pane::Chat) && action == Find
                 || self.pane == Pane::Chat && matches!(action, FindPrevious | FindNext);
         }
@@ -247,7 +251,14 @@ impl State {
         if self.bots && action.tab_only() {
             return false;
         }
+        if self.archived_tabs.is_some() && action.requires_active_workspace() {
+            return false;
+        }
         let layout = self.layout.as_ref();
+        let tabs = self
+            .archived_tabs
+            .or_else(|| layout.map(|layout| layout.tabs))
+            .unwrap_or(0);
         match action {
             Find => matches!(
                 self.pane,
@@ -255,8 +266,8 @@ impl State {
             ),
             FindNext | FindPrevious => self.pane == Pane::Chat,
             ReloadTerminalConfig => self.pane == Pane::Terminal,
-            SelectTab(index) => layout.is_some_and(|l| index < l.tabs),
-            NextTab | PreviousTab => layout.is_some_and(|l| l.tabs > 1),
+            SelectTab(index) => index < tabs,
+            NextTab | PreviousTab => tabs > 1,
             NextSplit | PreviousSplit | FocusSplit(_) => {
                 layout.is_some_and(|l| l.split && !l.floating)
             }
@@ -414,6 +425,25 @@ mod tests {
     }
 
     #[test]
+    fn keyboard_shortcuts_are_available_before_connecting_and_in_secondary_windows() {
+        let shortcuts = ShowSettings(desktop_settings::SettingsTab::Shortcuts);
+        for state in [
+            State::shell_window(),
+            State::settings_window(),
+            State::transcript_window(),
+            State::browser_window(|_| false),
+            State {
+                surface: Surface::Desk,
+                runner: true,
+                ..State::default()
+            },
+        ] {
+            assert!(offers(&state, &shortcuts));
+        }
+        assert!(!offers(&State::default(), &shortcuts));
+    }
+
+    #[test]
     fn transcript_windows_can_search_without_affecting_the_chat_or_workspace() {
         let state = State::transcript_window();
         assert_eq!(state.key_context(), "Desktop ChatSearch");
@@ -424,7 +454,7 @@ mod tests {
             FindPrevious,
             Settings,
             Account,
-            Updates,
+            ShowSettings(desktop_settings::SettingsTab::Updates),
         ] {
             assert!(offers(&state, &action));
         }
@@ -495,6 +525,44 @@ mod tests {
         assert!(offers(&state, &Dock));
         assert!(!offers(&state, &CloseTab));
         assert!(!offers(&state, &NextSplit));
+    }
+
+    #[test]
+    fn archives_allow_reading_tabs_without_enabling_workspace_edits() {
+        let mut state = State {
+            surface: Surface::Desk,
+            pane: Pane::Chat,
+            archived_tabs: Some(3),
+            ..State::default()
+        };
+        for action in [PreviousTab, NextTab, SelectTab(2), Find, FindNext, Close] {
+            assert!(offers(&state, &action));
+        }
+        for action in [
+            SelectTab(3),
+            NextSplit,
+            CloseTab,
+            NewTab,
+            Reopen,
+            Archive,
+            Split(Direction::Right),
+            Float,
+            ToggleInspector,
+        ] {
+            assert!(!offers(&state, &action));
+        }
+        for action in [SideChat, Terminal, Browser, File, Changes, Pin] {
+            assert!(!state.allows(action));
+        }
+        #[cfg(feature = "screen")]
+        for action in [Screen, Simulator] {
+            assert!(!state.allows(action));
+        }
+        state.archived_tabs = Some(1);
+        state.pane = Pane::Other;
+        for action in [PreviousTab, NextTab, SelectTab(1), Find] {
+            assert!(!offers(&state, &action));
+        }
     }
 
     #[test]

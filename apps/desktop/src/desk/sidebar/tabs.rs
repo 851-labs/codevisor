@@ -23,9 +23,10 @@ pub(super) struct WorkspaceTabs<'a> {
 }
 
 impl WorkspaceTabs<'_> {
-    pub fn apply_visibility(&mut self, archived: bool, closed: bool, focused: bool) {
-        self.side
-            .retain(|tab| !archived && (!closed || focused && tab.selected));
+    pub fn apply_visibility(&mut self, closed: bool, focused: bool) {
+        if closed {
+            self.side.retain(|tab| focused && tab.selected);
+        }
     }
 
     pub fn main_selected(&self, focused: bool) -> bool {
@@ -230,6 +231,26 @@ mod tests {
         assert_eq!(tabs.main.unwrap().id, "term");
         assert_eq!(tabs.side.len(), 1);
         assert_eq!(tabs.side[0].pane.id, "file");
+    }
+
+    #[test]
+    fn archived_tabs_preserve_the_active_split_and_collapse_with_their_group() {
+        let (mut nav, mut layout) = fixture();
+        nav.workspaces[0].is_archived = true;
+        layout.group("file", "side", Direction::Left);
+        layout.select("side");
+        let index = TabIndex::new(&nav);
+        let workspace = &nav.workspaces[0];
+        let mut tabs = index.tabs(workspace, Some(&layout));
+        tabs.apply_visibility(false, false);
+        assert!(tabs.side.iter().any(|tab| tab.pane.id == "term"));
+        assert!(!tabs.main_selected(true));
+        tabs.apply_visibility(true, true);
+        assert_eq!(tabs.side.len(), 1);
+        assert!(tabs.side[0].split);
+        assert_eq!(tabs.side[0].pane.id, "side");
+        tabs.apply_visibility(true, false);
+        assert!(tabs.side.is_empty());
     }
 
     #[test]

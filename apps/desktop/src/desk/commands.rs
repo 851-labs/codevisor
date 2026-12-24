@@ -36,7 +36,6 @@ pub(crate) enum Command {
     FindNext,
     FindPrevious,
     ReloadTerminalConfig,
-    Updates,
     Back,
     Forward,
     NextTab,
@@ -49,6 +48,7 @@ pub(crate) enum Command {
     ToggleDebug,
     ToggleInspector,
     Settings,
+    ShowSettings(desktop_settings::SettingsTab),
     Account,
     #[cfg(feature = "screen")]
     Screen,
@@ -71,6 +71,17 @@ impl Command {
             #[cfg(feature = "screen")]
             Screen | Simulator => false,
             _ => true,
+        }
+    }
+
+    pub(super) fn requires_active_workspace(self) -> bool {
+        match self {
+            NewTab | CloseTab | SideChat | Terminal | Browser | File | Changes | Split(_)
+            | NextSplit | PreviousSplit | FocusSplit(_) | DetachSplit | Float | Dock | Reopen
+            | ToggleInspector | Pin | Archive => true,
+            #[cfg(feature = "screen")]
+            Screen | Simulator => true,
+            _ => false,
         }
     }
 
@@ -181,26 +192,7 @@ impl Desk {
         {
             return;
         }
-        if self.archived()
-            && matches!(
-                command,
-                NewTab
-                    | CloseTab
-                    | SideChat
-                    | Terminal
-                    | Browser
-                    | File
-                    | Changes
-                    | Split(_)
-                    | DetachSplit
-                    | Float
-                    | Dock
-                    | Reopen
-                    | ToggleInspector
-                    | Pin
-                    | Archive
-            )
-        {
+        if self.archived() && command.requires_active_workspace() {
             self.notice = Some("Restore the workspace to use this action.".into());
             cx.notify();
             return;
@@ -295,7 +287,7 @@ impl Desk {
                 }
             }
             Settings => self.settings(window, cx),
-            Updates => self.show_updates(window, cx),
+            ShowSettings(tab) => self.setup_settings(tab, false, window, cx),
             ReloadTerminalConfig => desktop_terminal::reload_ghostty_config(cx),
             Bots | Code => self.switch_mode(command == Bots, window, cx),
             FindNext | FindPrevious => {

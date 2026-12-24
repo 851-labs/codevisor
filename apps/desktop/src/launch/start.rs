@@ -82,6 +82,10 @@ impl Identity {
         (self.progress != Progress::Draft).then_some(&self.session)
     }
 
+    pub(super) fn reserved(&self) -> Option<&str> {
+        (self.progress == Progress::Reserved).then_some(&self.session)
+    }
+
     pub(super) fn resume_draft(&mut self) {
         self.progress = Progress::Reserved;
     }

@@ -80,6 +80,8 @@ fn shell_keys_distinguish_text_control_application_and_navigation_modes() {
     for (key, mode, sequence) in [
         ("a", TermMode::NONE, None),
         ("ctrl-c", TermMode::NONE, Some("\x03")),
+        ("ctrl-k", TermMode::NONE, Some("\x0b")),
+        ("ctrl-p", TermMode::NONE, Some("\x10")),
         ("ctrl-space", TermMode::NONE, Some("\0")),
         ("ctrl-[", TermMode::NONE, Some("\x1b")),
         ("ctrl-/", TermMode::NONE, Some("\x1f")),
@@ -190,11 +192,13 @@ fn terminal_shortcuts_win_only_when_the_terminal_owns_focus() {
         KeyContext::parse("Terminal").unwrap(),
     ];
     for mac in [true, false] {
+        let palette = if mac { "cmd-shift-k" } else { "ctrl-shift-p" };
         let mut map = Keymap::new(vec![
             KeyBinding::new("tab", input::Cut, Some("Root")),
             KeyBinding::new("shift-tab", input::Cut, Some("Root")),
             KeyBinding::new("ctrl-c", input::Copy, Some("Root")),
             KeyBinding::new("cmd-k", input::Cut, Some("Desktop")),
+            KeyBinding::new(palette, input::Cut, Some("Desktop")),
             KeyBinding::new("cmd-t", input::Cut, Some("Desktop")),
             KeyBinding::new("ctrl-shift-a", input::Cut, Some("Desktop")),
         ]);
@@ -207,6 +211,7 @@ fn terminal_shortcuts_win_only_when_the_terminal_owns_focus() {
             assert!(resolve(key, 3).is_empty());
             assert!(!resolve(key, 2).is_empty());
         }
+        assert!(resolve(palette, 3)[0].action().partial_eq(&input::Cut));
         if mac {
             assert!(
                 resolve("cmd-shift-v", 3)[0]
@@ -221,6 +226,9 @@ fn terminal_shortcuts_win_only_when_the_terminal_owns_focus() {
             assert!(resolve("cmd-k", 2)[0].action().partial_eq(&input::Cut));
             assert!(resolve("cmd-t", 3)[0].action().partial_eq(&input::Cut));
         } else {
+            assert!(resolve("ctrl-k", 3).is_empty());
+            assert!(resolve("ctrl-p", 3).is_empty());
+            assert!(resolve("ctrl-shift-k", 3)[0].action().partial_eq(&Clear));
             assert!(
                 resolve("shift-insert", 3)[0]
                     .action()

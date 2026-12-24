@@ -6,7 +6,7 @@ use desktop_core::Client;
 use gpui::{Context, Task};
 
 pub(crate) enum Source {
-    Chat,
+    Chat { capture: bool },
     BotConversation,
     Subagent(OpenSubagent),
     BotThread(String),
@@ -59,7 +59,7 @@ impl Source {
     ) -> Result<()> {
         let mut state = Session::default();
         match self {
-            Self::Chat => {}
+            Self::Chat { capture } => state.capture = capture && !client.is_runner(),
             Self::BotConversation => state.bot = Some(bot_history::Log::default()),
             Self::Subagent(agent) => state.mirror = Some(Mirror::new(agent)),
             Self::BotThread(id) => return bot_thread::run(client, session, id, rx, tx).await,

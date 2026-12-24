@@ -9,6 +9,7 @@ use crate::{
     picker::{Choice, Glyph},
 };
 use desktop_inspector::InspectorTab;
+use desktop_settings::SettingsTab;
 use gpui::{App, Window};
 use gpui_kit_assets::IconName as I;
 
@@ -23,6 +24,12 @@ impl Desk {
             catalog.section(workspace_title(ws), workspace_commands(&ws.id, pin, cx));
         }
         catalog.section("General", general(cx));
+        catalog.section(
+            "Navigation",
+            navigation(self.bots.is_some())
+                .filter(|(action, _, _)| state.allows(*action))
+                .map(|(action, title, icon)| command(action, title, icon, cx)),
+        );
         catalog.section("View", self.view_commands(workspace.is_some(), cx));
         if let Some(pane) = self.current().filter(|p| self.can_rename_chat(p, cx)) {
             catalog.section(
@@ -39,11 +46,13 @@ impl Desk {
             catalog.section("Inspector", inspector_tabs(harness));
         }
         self.pane_commands(&mut catalog, window, cx);
-        if workspace.is_some() && self.layout().is_some() {
+        if self.layout().is_some() {
             catalog.section(
                 "Tabs & Splits",
                 layout_commands(cx).into_iter().filter(|(_, target)| {
-                    matches!(target, Target::Command(action) if state.allows(*action))
+                    matches!(target, Target::Command(action)
+                        if (workspace.is_some() || matches!(action, NextTab | PreviousTab))
+                            && state.allows(*action))
                 }),
             );
         }
@@ -93,15 +102,47 @@ fn workspace_commands(id: &str, pin: Option<bool>, cx: &App) -> Vec<Entry> {
     entries
 }
 
-fn general(cx: &App) -> [Entry; 5] {
+fn general(cx: &App) -> [Entry; 6] {
     let (settings, target) = command(Settings, "Settings…", I::Settings, cx);
     [
         command(NewChat, "New Chat", I::SquarePen, cx),
         command(NewBot, "New Bot…", I::Bot, cx),
         command(NewProject, "New Project…", I::FolderPlus, cx),
         (settings.alias("Preferences"), target),
-        command(Updates, "Check for Updates…", I::CircleArrowDown, cx),
+        command(
+            ShowSettings(SettingsTab::Shortcuts),
+            "Keyboard Shortcuts…",
+            I::Keyboard,
+            cx,
+        ),
+        command(
+            ShowSettings(SettingsTab::Updates),
+            "Check for Updates…",
+            I::CircleArrowDown,
+            cx,
+        ),
     ]
+}
+
+fn navigation(bots: bool) -> impl Iterator<Item = (super::Command, &'static str, I)> {
+    let history = [
+        (Back, "Back", I::ChevronLeft),
+        (Forward, "Forward", I::ChevronRight),
+    ];
+    let mode = if bots {
+        [
+            (Code, "Switch to Code", I::Code),
+            (PreviousItem, "Previous Bot", I::ArrowUp),
+            (NextItem, "Next Bot", I::ArrowDown),
+        ]
+    } else {
+        [
+            (Bots, "Switch to Bots", I::Bot),
+            (PreviousWorkspace, "Previous Workspace", I::ArrowUp),
+            (NextWorkspace, "Next Workspace", I::ArrowDown),
+        ]
+    };
+    history.into_iter().chain(mode)
 }
 
 fn inspector_tabs(harness: Option<&str>) -> impl Iterator<Item = Entry> {
@@ -169,4 +210,27 @@ fn layout_commands(cx: &App) -> Vec<Entry> {
             .map(|(cmd, title, icon)| command(cmd, title, icon, cx)),
     );
     entries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigation_entries_follow_the_visible_mode() {
+        let commands = |bots| {
+            navigation(bots)
+                .map(|(command, _, _)| command)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            commands(false),
+            [Back, Forward, Bots, PreviousWorkspace, NextWorkspace]
+        );
+        assert_eq!(
+            commands(true),
+            [Back, Forward, Code, PreviousItem, NextItem]
+        );
+        assert!(!Bots.supported_on_runner());
+    }
 }

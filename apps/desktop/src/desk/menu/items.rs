@@ -4,6 +4,7 @@ use super::{
 };
 use desktop_browser::BrowserCommand as Page;
 use desktop_inspector::Document;
+use desktop_settings::SettingsTab;
 use gpui_kit_assets::IconName as Icon;
 
 pub(in crate::desk) const BROWSER: &[(&str, Icon, Page)] = &[
@@ -31,9 +32,11 @@ impl State {
             menus.push(menu);
         }
         menus.push(self.window());
+        let mut help = vec![self.item("Keyboard Shortcuts…", ShowSettings(SettingsTab::Shortcuts))];
         if !detached {
-            menus.push(Menu::new("Help").items([Item::action("Show Setup…", ShowSetup)]));
+            help.push(Item::action("Show Setup…", ShowSetup));
         }
+        menus.push(Menu::new("Help").items(help));
         menus
     }
 
@@ -43,7 +46,7 @@ impl State {
             items.push(Item::action("About Codevisor Rust Alpha", About));
         }
         items.extend([
-            self.item("Check for Updates…", Updates),
+            self.item("Check for Updates…", ShowSettings(SettingsTab::Updates)),
             Item::separator(),
             self.item("Settings…", Settings),
             self.item("Codevisor Account…", Account),

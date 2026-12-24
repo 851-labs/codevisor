@@ -91,21 +91,25 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
             }
         } else if matches!(action, PreviousWorkspace | NextWorkspace) {
             "Desktop || (Desktop > (Input && mode != editor))"
-        } else if !mac && reserved_for_terminal(action) {
+        } else if reserved_for_terminal(action, mac) {
             "Desktop && !Terminal"
         } else {
             "Desktop"
         };
         KeyBinding::new(if mac { apple } else { other }, action, Some(context))
     }));
+    if mac {
+        keys.push(KeyBinding::new("cmd-shift-k", Palette, Some("Desktop")));
+    }
     keys
 }
 
-fn reserved_for_terminal(command: Command) -> bool {
-    matches!(
-        command,
-        NewChat | NewTab | Close | ToggleSidebar | Find | Palette | Back | Forward | Split(Right)
-    )
+fn reserved_for_terminal(command: Command, mac: bool) -> bool {
+    match command {
+        Palette => true,
+        NewChat | NewTab | Close | ToggleSidebar | Find | Back | Forward | Split(Right) => !mac,
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -173,7 +177,10 @@ mod tests {
     #[test]
     fn command_palette_and_editor_preview_use_distinct_shortcuts_in_the_combined_keymap() {
         use gpui::{KeyContext, Keymap, Keystroke};
-        for mac in [true, false] {
+        for (mac, palette, preview, find) in [
+            (true, ["cmd-k", "cmd-shift-k"], "cmd-shift-p", "cmd-f"),
+            (false, ["ctrl-k", "ctrl-shift-p"], "ctrl-shift-m", "ctrl-f"),
+        ] {
             let mut map = Keymap::new(bindings(mac));
             map.add_bindings(desktop_inspector::keyboard::bindings(mac));
             let contexts = [
@@ -188,25 +195,48 @@ mod tests {
                     map.bindings_for_input(&[Keystroke::parse(chord).unwrap()], &contexts[..depth])
                         .0
                 };
-                let palette = if mac { "cmd-k" } else { "ctrl-shift-p" };
-                let preview = if mac { "cmd-shift-p" } else { "ctrl-shift-m" };
-                let command = resolve(palette);
-                assert!(command[0].action().partial_eq(&Palette));
-                assert!(!command.iter().any(|b| {
-                    b.action()
-                        .partial_eq(&desktop_inspector::Document::TogglePreview)
-                }));
+                for chord in palette {
+                    let command = resolve(chord);
+                    assert!(command[0].action().partial_eq(&Palette), "{chord}");
+                    assert!(!command.iter().any(|b| {
+                        b.action()
+                            .partial_eq(&desktop_inspector::Document::TogglePreview)
+                    }));
+                }
                 assert!(
                     resolve(preview)[0]
                         .action()
                         .partial_eq(&desktop_inspector::Document::TogglePreview)
                 );
+                assert!(resolve(find)[0].action().partial_eq(&input::Search));
             }
         }
     }
 
     #[test]
-    fn terminal_control_chords_belong_to_the_shell_and_shift_shortcuts_reach_the_window() {
+    fn terminal_focus_leaves_only_the_alternate_palette_shortcut_on_the_desktop() {
+        use gpui::{KeyContext, Keymap, Keystroke};
+        let layers = ["Root", "Desktop", "Terminal"].map(|name| KeyContext::parse(name).unwrap());
+        for (mac, primary, alternate) in [
+            (true, "cmd-k", "cmd-shift-k"),
+            (false, "ctrl-k", "ctrl-shift-p"),
+        ] {
+            let map = Keymap::new(bindings(mac));
+            let resolve = |chord, depth| {
+                map.bindings_for_input(&[Keystroke::parse(chord).unwrap()], &layers[..depth])
+                    .0
+            };
+            assert!(resolve(primary, 2)[0].action().partial_eq(&Palette));
+            assert!(resolve(primary, 3).is_empty(), "{primary}");
+            assert!(resolve(alternate, 1).is_empty(), "{alternate}");
+            for depth in [2, 3] {
+                assert!(resolve(alternate, depth)[0].action().partial_eq(&Palette));
+            }
+        }
+    }
+
+    #[test]
+    fn terminal_control_chords_belong_to_the_shell_and_modified_shortcuts_reach_the_window() {
         use gpui::{KeyContext, Keymap, Keystroke};
         let map = Keymap::new(bindings(false));
         let layers = ["Root", "Desktop", "Terminal"].map(|name| KeyContext::parse(name).unwrap());
@@ -215,8 +245,8 @@ mod tests {
                 .0
         };
         for chord in [
-            "ctrl-k", "ctrl-w", "ctrl-d", "ctrl-q", "ctrl-t", "ctrl-b", "ctrl-f", "ctrl-n",
-            "ctrl-[", "ctrl-]", "f11",
+            "ctrl-w", "ctrl-d", "ctrl-q", "ctrl-t", "ctrl-b", "ctrl-f", "ctrl-n", "ctrl-[",
+            "ctrl-]", "f11",
         ] {
             assert!(!resolve(chord, 2).is_empty(), "{chord} needed on desktop");
             assert!(
@@ -224,7 +254,12 @@ mod tests {
                 "{chord} intercepted inside terminal"
             );
         }
-        for (chord, command) in [("ctrl-shift-p", Palette), ("ctrl-shift-w", Close)] {
+        for (chord, command) in [
+            ("ctrl-shift-w", Close),
+            ("ctrl-2", SelectTab(1)),
+            ("ctrl-shift-d", Split(Down)),
+            ("ctrl-alt-b", ToggleInspector),
+        ] {
             for depth in [2, 3] {
                 assert!(resolve(chord, depth)[0].action().partial_eq(&command));
             }
@@ -277,24 +312,6 @@ mod tests {
                     .is_empty()
                 );
             }
-        }
-    }
-
-    #[test]
-    fn command_bindings_preserve_shell_controls_on_non_apple_platforms() {
-        for command in [
-            NewTab,
-            Close,
-            ToggleSidebar,
-            Find,
-            Palette,
-            Back,
-            Split(Right),
-        ] {
-            assert!(reserved_for_terminal(command));
-        }
-        for command in [SelectTab(1), Split(Down), ToggleInspector] {
-            assert!(!reserved_for_terminal(command));
         }
     }
 }

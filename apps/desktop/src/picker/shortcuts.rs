@@ -33,12 +33,7 @@ impl Key {
                 _ => None,
             };
         }
-        let primary = if mac {
-            Modifiers::command()
-        } else {
-            Modifiers::control()
-        };
-        if key == "k" && modifiers == primary {
+        if toggles_palette(key, modifiers, mac) {
             return Some(Self::Cancel);
         }
         for (index, shortcut) in shortcuts {
@@ -65,6 +60,15 @@ impl Key {
             Self::Last => last,
             _ => current,
         }
+    }
+}
+
+fn toggles_palette(key: &str, modifiers: Modifiers, mac: bool) -> bool {
+    if mac {
+        key == "k" && (modifiers == Modifiers::command() || modifiers == Modifiers::command_shift())
+    } else {
+        (key == "k" && modifiers == Modifiers::control())
+            || (key == "p" && modifiers == Modifiers::control_shift())
     }
 }
 
@@ -115,11 +119,55 @@ mod tests {
     }
 
     #[test]
-    fn displayed_shortcuts_select_visible_actions_and_the_palette_chord_dismisses() {
-        for (mac, keys, title, toggle) in [
-            (true, "cmd-shift-t", "⇧⌘T", "cmd-k"),
-            (true, "cmd-alt-[", "⌥⌘[", "cmd-k"),
-            (false, "ctrl-shift-t", "Ctrl+Shift+T", "ctrl-k"),
+    fn palette_shortcuts_dismiss_even_when_a_result_has_the_same_shortcut() {
+        for (mac, chord) in [
+            (true, "cmd-k"),
+            (true, "cmd-shift-k"),
+            (false, "ctrl-k"),
+            (false, "ctrl-shift-p"),
+        ] {
+            let key = stroke(chord);
+            let binding = KeybindingKeystroke::from_keystroke(key.clone());
+            for result in [None, Some((7, &binding))] {
+                assert_eq!(
+                    Key::resolve(&key, result.into_iter(), mac),
+                    Some(Key::Cancel),
+                    "{chord}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn typing_and_unrelated_modified_keys_do_not_dismiss_the_palette() {
+        for (mac, other, extra) in [
+            (true, "ctrl-shift-p", "cmd-alt-shift-k"),
+            (false, "cmd-shift-k", "ctrl-alt-shift-p"),
+        ] {
+            for key in ["k", "p", "shift-k", "shift-p", "ctrl-shift-k", other, extra] {
+                assert_eq!(
+                    Key::resolve(&stroke(key), std::iter::empty(), mac),
+                    None,
+                    "{key}"
+                );
+            }
+            assert_eq!(
+                Key::resolve(&stroke("ctrl-p"), std::iter::empty(), mac),
+                Some(Key::Up)
+            );
+        }
+    }
+
+    #[test]
+    fn displayed_shortcuts_select_visible_actions() {
+        for (mac, keys, title) in [
+            (true, "cmd-shift-t", "⇧⌘T"),
+            (true, "cmd-alt-[", "⌥⌘["),
+            (false, "ctrl-shift-t", "Ctrl+Shift+T"),
+            (true, "cmd-f", "⌘F"),
+            (false, "ctrl-f", "Ctrl+F"),
+            (true, "cmd-shift-p", "⇧⌘P"),
+            (false, "ctrl-shift-m", "Ctrl+Shift+M"),
         ] {
             let key = stroke(keys);
             let binding = KeybindingKeystroke::from_keystroke(key.clone());
@@ -129,10 +177,6 @@ mod tests {
                 Some(Key::Select(7))
             );
             assert_eq!(Key::resolve(&key, std::iter::empty(), mac), None);
-            assert_eq!(
-                Key::resolve(&stroke(toggle), std::iter::empty(), mac),
-                Some(Key::Cancel)
-            );
         }
     }
 }

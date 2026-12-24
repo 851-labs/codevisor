@@ -193,7 +193,7 @@ impl Desk {
                 let (desk, index) = &indices[workspace.server_id.as_str()];
                 let connection = desk.client.connection_id();
                 let mut tabs = index.tabs(workspace, desk.state.layouts.get(&workspace.id));
-                tabs.apply_visibility(workspace.is_archived, closed, focused);
+                tabs.apply_visibility(closed, focused);
                 let selected = tabs.main_selected(focused);
                 if reveal && selected {
                     self.sections.scroll.scroll_to_item(offset + elements.len());
