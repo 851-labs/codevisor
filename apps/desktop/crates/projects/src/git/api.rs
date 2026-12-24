@@ -77,6 +77,7 @@ pub(super) struct AuthStatus {
 pub(super) struct Check {
     pub access: Access,
     pub status: Option<AuthStatus>,
+    pub source: Option<Box<super::source::Review>>,
 }
 
 #[derive(Deserialize)]
@@ -162,13 +163,18 @@ pub(super) async fn check(client: &Client, url: &str) -> Result<Check> {
         return Ok(Check {
             access,
             status: None,
+            source: None,
         });
     };
     let status = auth_status(client, &host)
         .await
         .ok()
         .filter(|s| s.host.eq_ignore_ascii_case(&host));
-    Ok(Check { access, status })
+    Ok(Check {
+        access,
+        status,
+        source: None,
+    })
 }
 
 pub(super) async fn auth_status(client: &Client, host: &str) -> Result<AuthStatus> {

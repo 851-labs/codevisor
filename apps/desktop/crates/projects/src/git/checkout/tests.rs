@@ -60,6 +60,7 @@ fn a_missing_checkout_needs_an_access_check_on_the_still_connected_destination()
         Phase::Checked(api::Check {
             access: api::Access { ok, code: None },
             status: None,
+            source: None,
         })
     };
     assert!(!Phase::Editing.allows_clone(&destination));
@@ -165,6 +166,18 @@ fn unsafe_or_mismatched_remotes_never_become_a_cross_machine_clone_request() {
         Checkout::resolve(&pending(), &catalog, &routes),
         Ok(Checkout::Clone(_))
     ));
+}
+
+#[test]
+fn moving_the_source_folder_requires_fresh_project_setup() {
+    let routes = routes();
+    let plan = checkout(&routes).plan.unwrap();
+    let moved = serde_json::from_value(json!({
+        "id":"source", "name":"Site", "createdAt":"2026-02-01", "repoKey":KEY, "repoUrl":REMOTE,
+        "locations":[{"serverId":"from","folderPath":"/other/source","isGitRepository":true}]
+    }))
+    .unwrap();
+    assert!(!plan.matches_source(&moved));
 }
 
 #[test]

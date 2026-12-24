@@ -3,6 +3,7 @@ mod checkout;
 mod job;
 mod progress;
 mod sandbox;
+mod source;
 mod view;
 
 use std::collections::VecDeque;
@@ -216,7 +217,14 @@ impl CloneSheet {
         self.error = None;
         let task = run(
             cx,
-            async move { api::check(target.verified().await?, &url).await },
+            async move {
+                let mut check = api::check(target.verified().await?, &url).await?;
+                if check.access.ok && target.plan.is_some() {
+                    check.source = source::review(&target).await;
+                    target.checked()?;
+                }
+                Ok(check)
+            },
             |this, result, _| match result {
                 Ok(check) => this.phase = Phase::Checked(check),
                 Err(err) => {
@@ -263,7 +271,11 @@ impl CloneSheet {
             lines: VecDeque::new(),
             scroll: ScrollHandle::new(),
         };
-        self.start(Job::Clone(request), activity, window, cx);
+        let source = match &mut self.phase {
+            Phase::Checked(check) if check.access.ok => check.source.take(),
+            _ => None,
+        };
+        self.start(Job::Clone(request, source), activity, window, cx);
     }
 
     fn start(&mut self, job: Job, activity: Activity, window: &mut Window, cx: &mut Context<Self>) {
