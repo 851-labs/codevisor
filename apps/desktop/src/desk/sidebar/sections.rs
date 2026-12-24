@@ -22,7 +22,7 @@ pub(in crate::desk) struct SectionState {
     writing: bool,
     ready: bool,
     pub(super) limit: usize,
-    pub(in crate::desk) reveal: std::cell::Cell<bool>,
+    pub(in crate::desk) reveal: super::reveal::Reveal,
     pub(super) scroll: gpui::ScrollHandle,
     pub(super) drop_target: Option<(Target, bool)>,
 }
@@ -38,7 +38,7 @@ impl Default for SectionState {
             writing: false,
             ready: false,
             limit: PAGE,
-            reveal: true.into(),
+            reveal: Default::default(),
             scroll: gpui::ScrollHandle::new(),
             drop_target: None,
         }

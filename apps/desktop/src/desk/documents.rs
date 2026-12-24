@@ -325,7 +325,7 @@ impl Desk {
             .entry(ws.to_owned())
             .or_default()
             .select(id);
-        self.sections.reveal.set(true);
+        self.sections.reveal.request();
         if mode != Mode::Preview {
             self.panels.drawer = None;
         }
