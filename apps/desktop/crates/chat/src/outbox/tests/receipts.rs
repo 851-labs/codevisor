@@ -213,14 +213,14 @@ fn concurrent_bot_receipts_keep_the_original_send_time_until_each_conversation_e
     assert!(chat.entries.awaiting_echo("a"));
     let row = only(&chat.entries);
     let at = row.attempted_at.unwrap();
-    assert_eq!(row.bot_pending(at).unwrap().sent_at, Some(sent_at));
+    assert_eq!(row.bot_pending(at, false).unwrap().sent_at, Some(sent_at));
     assert!(chat.entries.confirm_bot(|id| id == "a"));
     assert!(!chat.entries.awaiting_echo("a"));
     chat.entries
         .insert(bot_prompt("old"), vec![], Some("interrupted".into()));
     assert!(
         only(&chat.entries)
-            .bot_pending(at)
+            .bot_pending(at, false)
             .unwrap()
             .sent_at
             .is_none()

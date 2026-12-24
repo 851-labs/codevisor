@@ -221,6 +221,7 @@ struct Created {
 }
 
 pub(super) struct Prepared {
+    pub harness: String,
     pub ids: Identity,
     pub pane: Pane,
     pub delivery: super::delivery::Delivery,
@@ -366,6 +367,7 @@ impl Start {
             files,
         };
         Prepared {
+            harness: self.chat.harness,
             ids: self.chat.ids,
             pane,
             delivery,

@@ -10,6 +10,7 @@ pub(super) struct Events<'a> {
     server_id: &'a str,
     cursor: u64,
     mcp: Option<McpChange>,
+    pub(super) pause: Option<crate::UpdatePause>,
 }
 
 struct McpChange {
@@ -23,6 +24,7 @@ impl<'a> Events<'a> {
             server_id,
             cursor,
             mcp: None,
+            pause: None,
         }
     }
 
@@ -54,6 +56,10 @@ impl<'a> Events<'a> {
             "bot.updated" => Some(Update::Bots),
             "harness.auth.updated" | "harness.lifecycle.updated" => Some(Update::Catalog),
             "firstRun.updated" => Some(Update::FirstRun),
+            "restart.drain.updated" => {
+                self.pause = payload(bytes).ok();
+                None
+            }
             "update.run.updated" => Some(Update::UpdateRun),
             "update.changed" => availability(bytes),
             "sync.changed" => Some(settings(bytes)),

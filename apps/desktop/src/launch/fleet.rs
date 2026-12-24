@@ -161,6 +161,7 @@ impl Launcher {
         let revoked = self.fleet.cloud.is_some() && changed_cloud;
         let changed_routes = !routes::same(&self.fleet.routes, &routes);
         self.fleet.routes = routes;
+        self.check_wait_route(cx);
         self.fleet.channel = if alpha { "alpha" } else { "stable" }.into();
         self.fleet.cloud = cloud;
         self.fleet.account = account;
@@ -227,7 +228,7 @@ impl Launcher {
         {
             self.draft.target = Target::Pending(project.clone());
         }
-        self.sending = None;
+        self.stop_sending();
         self.worktree = None;
         self.menu = None;
         self.catalog = Catalog::default();

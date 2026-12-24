@@ -11,6 +11,7 @@ pub enum BotAction {
     Retry(String),
     SendNow(String),
     Discard(String),
+    CancelWaiting(String),
 }
 
 impl EventEmitter<BotAction> for TranscriptPane {}
@@ -18,6 +19,7 @@ impl EventEmitter<BotAction> for TranscriptPane {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BotDelivery {
     Sending,
+    WaitingForUpdate,
     AwaitingStep,
     Failed(String),
 }

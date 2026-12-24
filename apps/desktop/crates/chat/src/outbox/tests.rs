@@ -64,7 +64,7 @@ fn bot_bubbles_keep_their_anchor_and_upload_until_confirmed_by_the_conversation(
     let start = only(&entries).attempted_at.unwrap();
     let pending = |entries: &Deliveries, ms| {
         only(entries)
-            .bot_pending(start + Duration::from_millis(ms))
+            .bot_pending(start + Duration::from_millis(ms), false)
             .unwrap()
     };
     assert_eq!(pending(&entries, 999).delivery, None);
@@ -496,4 +496,51 @@ fn retry_needs_a_successful_lookup_and_reuses_the_original_action_and_upload() {
     entries.finish("id", Err("failed".into()));
     entries.discard("id");
     assert!(entries.is_empty());
+}
+
+#[test]
+fn cancelled_update_waits_cannot_touch_in_flight_or_failed_requests() {
+    let mut entries = Deliveries::default();
+    let sent = start(&mut entries, "sending");
+    entries.push(prompt("cancel"), vec![]);
+    let queued = prompt("next");
+    entries.push(queued.clone(), vec![]);
+    entries.cancel_waiting("cancel");
+    entries.cancel_waiting(&sent.message_id);
+    assert_eq!(
+        entries.messages().map(|item| item.id).collect::<Vec<_>>(),
+        ["sending", "next"]
+    );
+    assert!(entries.ready().is_none());
+    entries.finish(&sent.message_id, Err("offline".into()));
+    entries.cancel_waiting(&sent.message_id);
+    assert!(matches!(
+        entries.messages().next().unwrap().notice,
+        Notice::Failed(_)
+    ));
+    assert_eq!(
+        entries.ready().unwrap().start(vec![]).client_action_id,
+        queued.client_action_id
+    );
+    entries.cancel_waiting("next");
+    assert_eq!(entries.messages().count(), 2);
+}
+
+#[test]
+fn bot_update_waits_are_cancellable_until_the_request_starts() {
+    use desktop_transcript::BotDelivery;
+    let mut entries = Deliveries::default();
+    entries.push(bot_prompt("wait"), vec![]);
+    let now = only(&entries).attempted_at.unwrap();
+    assert_eq!(
+        only(&entries).bot_pending(now, true).unwrap().delivery,
+        Some(BotDelivery::WaitingForUpdate)
+    );
+    entries.ready().unwrap().start(vec![]);
+    assert_ne!(
+        only(&entries).bot_pending(now, true).unwrap().delivery,
+        Some(BotDelivery::WaitingForUpdate)
+    );
+    entries.cancel_waiting("wait");
+    assert_eq!(only(&entries).id, "wait");
 }

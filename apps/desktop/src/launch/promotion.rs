@@ -143,7 +143,7 @@ impl Launcher {
 
     pub(super) fn lock_pane(&mut self, cx: &mut Context<Self>) {
         self.promotion = Promotion::Locked;
-        self.sending = None;
+        self.stop_sending();
         self.menu = None;
         cx.notify();
     }

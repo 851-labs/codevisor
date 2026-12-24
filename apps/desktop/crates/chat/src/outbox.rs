@@ -7,6 +7,7 @@ mod retry;
 mod snapshot;
 #[cfg(test)]
 mod tests;
+mod updates;
 
 use crate::{
     BotState, ChatPane,
@@ -68,7 +69,9 @@ pub(crate) struct Outbox {
     pub entries: Deliveries,
     pub scroll: ScrollHandle,
     pub steer_task: Option<Task<()>>,
-    paused: bool,
+    harness: String,
+    gate: Option<String>,
+    update_task: Option<Task<()>>,
     pub(super) reads: SessionReads,
     next_sequence: u64,
     queue_task: Option<Task<()>>,
@@ -96,7 +99,9 @@ impl Outbox {
             bot: BotState::Loading,
             scroll: ScrollHandle::new(),
             steer_task: None,
-            paused: false,
+            harness: String::new(),
+            gate: None,
+            update_task: None,
             next_sequence: 0,
             queue_task: None,
             earlier_task: None,
@@ -121,7 +126,11 @@ impl Outbox {
             .get(&key)
             .and_then(WeakEntity::upgrade);
         let outbox = existing.unwrap_or_else(|| {
-            let entity = cx.new(|_| Self::new(api.clone()));
+            let entity = cx.new(|cx| {
+                let mut outbox = Self::new(api.clone());
+                outbox.watch_updates(cx);
+                outbox
+            });
             let pending = cx.default_global::<Pending>();
             pending.open.retain(|_, old| old.upgrade().is_some());
             pending.open.insert(key, entity.downgrade());
@@ -217,7 +226,7 @@ impl Outbox {
             self.entries.forget_confirmations();
             self.persistence.rewind();
         }
-        self.paused = detail.update_gate.is_some();
+        self.install_gate(detail);
         true
     }
 
@@ -252,7 +261,7 @@ impl Outbox {
             && self.api.session == api.session
             && detail.session.id == api.session
             && self.bound_to(&detail.session.server_id, &api.session)
-            && !self.paused
+            && !self.paused()
             && self.queue_task.is_none()
             && self.delivery_idle()
             && self.empty_queue_at == Some(detail.event_cursor)
@@ -261,7 +270,10 @@ impl Outbox {
     }
 
     pub fn steer(&mut self, id: &str, action: SteerAction, cx: &mut Context<Self>) {
-        if self.steer_task.is_some() || self.bot != BotState::Ordinary {
+        if self.steer_task.is_some()
+            || self.bot != BotState::Ordinary
+            || (matches!(action, SteerAction::SendNow) && self.paused())
+        {
             return;
         }
         let Some(id) = self.entries.waiting_on_tool(id) else {
@@ -313,7 +325,7 @@ impl Outbox {
         }
         let entity = cx.entity();
         cx.default_global::<Pending>().retained.insert(key, entity);
-        if self.paused || !self.bot.writable() {
+        if self.paused() || !self.bot.writable() {
             return;
         }
         while let Some(prompt) = self.next_prompt(cx) {

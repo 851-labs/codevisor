@@ -197,11 +197,12 @@ fn replacement() -> Value {
 enum Step {
     Info(Value),
     Snapshot(u64),
+    Pause(Value),
     Data(Value),
     Open(u64, Vec<Value>),
 }
 
-struct Script(VecDeque<Step>);
+struct Script(VecDeque<Step>, watch::Sender<UpdatePause>);
 
 fn script<const N: usize>(expected: Value, steps: [Step; N]) -> (Feed, impl Future<Output = ()>) {
     let expected: Machine = serde_json::from_value(expected).unwrap();
@@ -214,12 +215,31 @@ fn script_with_identity<const N: usize>(
 ) -> (Feed, impl Future<Output = ()>) {
     let (tx, updates) = mpsc::channel(4);
     let (reload, reloads) = mpsc::channel(1);
-    let task = run(Script(steps.into()), expected, tx, reloads);
+    let task = run(
+        Script(steps.into(), watch::Sender::default()),
+        expected,
+        tx,
+        reloads,
+    );
     (Feed { updates, reload }, task)
 }
 
 impl Source for Script {
     type Socket = BoxStream<'static, Frame>;
+
+    fn pauses(&self) -> &watch::Sender<UpdatePause> {
+        &self.1
+    }
+
+    async fn read_pause(&mut self) -> Option<UpdatePause> {
+        if !matches!(self.0.front(), Some(Pause(_))) {
+            return None;
+        }
+        let Some(Pause(value)) = self.0.pop_front() else {
+            unreachable!()
+        };
+        serde_json::from_value(value).ok()
+    }
 
     async fn info(&mut self) -> Result<Value> {
         let Some(Info(value)) = self.0.pop_front() else {
@@ -249,4 +269,67 @@ impl Source for Script {
             .map(|frame| Ok(Message::Text(frame.to_string().into())));
         Ok(stream::iter(frames).chain(stream::pending()).boxed())
     }
+}
+
+#[tokio::test]
+async fn only_verified_snapshots_can_release_a_missed_pause_event() {
+    for (status, actual, retry, held) in [
+        (json!({"state":"idle","remaining":0}), info(), false, false),
+        (json!(null), info(), true, true),
+        (
+            json!({"state":"idle","remaining":0}),
+            replacement(),
+            false,
+            true,
+        ),
+    ] {
+        let machine = serde_json::from_value(info()).unwrap();
+        let expected = Identity::server(&machine, None).unwrap();
+        let mut source = Script(
+            [Info(info()), Snapshot(6), Pause(status), Info(actual)].into(),
+            watch::Sender::default(),
+        );
+        serde_json::from_value::<UpdatePause>(json!({"state":"drained","remaining":0}))
+            .unwrap()
+            .publish(source.pauses());
+        let (tx, _rx) = mpsc::channel(4);
+        let result = publish_snapshot(&mut source, &expected, &tx).await;
+        if held && !retry {
+            assert!(result.unwrap_err().is::<IdentityMismatch>());
+        } else {
+            assert_eq!(result.unwrap(), (6, retry));
+        }
+        assert_eq!(source.pauses().borrow().active(), held);
+    }
+}
+
+#[tokio::test]
+async fn a_live_resume_supersedes_recovery_and_ignores_late_and_foreign_frames() {
+    let machine = serde_json::from_value(info()).unwrap();
+    let expected = Identity::server(&machine, None).unwrap();
+    let scope = json!({"state":"drained","remaining":0});
+    let frames = vec![
+        json!({"id":7,"kind":"restart.drain.updated","serverId":"server","payload":{"state":"idle","remaining":0}}),
+        json!({"id":6,"kind":"restart.drain.updated","serverId":"server","payload":scope}),
+        json!({"id":8,"kind":"restart.drain.updated","serverId":"other","payload":scope}),
+    ];
+    let mut source = Script(
+        [
+            Info(info()),
+            Snapshot(6),
+            Pause(json!(null)),
+            Info(info()),
+            Open(6, frames),
+            Info(info()),
+        ]
+        .into(),
+        watch::Sender::default(),
+    );
+    serde_json::from_value::<UpdatePause>(scope)
+        .unwrap()
+        .publish(source.pauses());
+    let (tx, _rx) = mpsc::channel(4);
+    let result = follow(&mut source, &expected, &tx).await.unwrap_err();
+    assert!(result.is::<IdentityMismatch>());
+    assert!(!source.pauses().borrow().active());
 }

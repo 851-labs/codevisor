@@ -142,7 +142,7 @@ impl Launcher {
             cx,
             check.run(),
             |this, result, window, cx| {
-                this.sending = None;
+                this.stop_sending();
                 this.sandbox.message = None;
                 if !this.git_review_current() {
                     this.stop_git_review(Some(CHANGED), cx);
@@ -175,7 +175,7 @@ impl Launcher {
 
     pub(super) fn stop_git_review(&mut self, message: Option<&str>, cx: &mut Context<Self>) {
         if self.sandbox.git.take().is_some() {
-            self.sending = None;
+            self.stop_sending();
             self.sandbox.message = None;
             self.send_error = message.map(str::to_owned);
             cx.emit(LaunchEvent::Failed);

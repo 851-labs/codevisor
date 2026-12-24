@@ -61,10 +61,12 @@ fn process_ticks(stat: &[u8]) -> Option<u64> {
 fn clock_ticks(auxv: &[u8]) -> Option<usize> {
     const AT_CLKTCK: usize = 17;
     const WORD: usize = size_of::<usize>();
-    for entry in auxv.chunks_exact(WORD * 2) {
-        let (key, value) = entry.split_at(WORD);
-        if usize::from_ne_bytes(key.try_into().ok()?) == AT_CLKTCK {
-            return Some(usize::from_ne_bytes(value.try_into().ok()?));
+    let (words, _) = auxv.as_chunks::<WORD>();
+    for [key, value] in words.as_chunks::<2>().0 {
+        match usize::from_ne_bytes(*key) {
+            0 => break,
+            AT_CLKTCK => return Some(usize::from_ne_bytes(*value)),
+            _ => {}
         }
     }
     None
@@ -73,6 +75,16 @@ fn clock_ticks(auxv: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignores_partial_entries_and_data_after_the_auxiliary_vector() {
+        let auxv = [6_usize, 4096, 17, 250].map(usize::to_ne_bytes).concat();
+        for end in 0..auxv.len() {
+            assert_eq!(clock_ticks(&auxv[..end]), None);
+        }
+        let terminated = [0_usize, 0, 17, 250].map(usize::to_ne_bytes).concat();
+        assert_eq!(clock_ticks(&terminated), None);
+    }
 
     #[test]
     fn counts_only_own_user_and_system_ticks_at_the_kernel_clock_rate() {

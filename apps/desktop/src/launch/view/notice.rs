@@ -7,6 +7,7 @@ use gpui_kit_assets::IconName;
 
 #[derive(Clone, Copy)]
 enum Notice {
+    Updating,
     Info,
     Sandbox,
     Unavailable,
@@ -19,7 +20,11 @@ enum Notice {
 
 impl Launcher {
     pub(super) fn notice(&self, cx: &Context<Self>) -> Option<Div> {
+        let update = self
+            .updating()
+            .map(|name| format!("Waiting for {name} to finish updating…"));
         let (error, kind) = match &self.promotion {
+            _ if self.waiting.is_some() => (update.as_deref()?, Notice::Updating),
             Promotion::Failed(message) => (*message, Notice::Promotion),
             Promotion::Locked => ("This pane has changed. Your draft was kept.", Notice::Info),
             _ if self.attachments.error.is_some() => {
@@ -69,6 +74,7 @@ impl Launcher {
                 "You’ll be asked to set up this project before the first message is sent.",
                 Notice::Info,
             ),
+            _ if update.is_some() => (update.as_deref()?, Notice::Updating),
             _ if self.draft.slot.is_some()
                 && self.draft.sandbox.is_none()
                 && self
@@ -115,14 +121,37 @@ impl Launcher {
                 .text_color(
                     if matches!(
                         kind,
-                        Notice::Info | Notice::Sandbox | Notice::Unavailable | Notice::Resume
+                        Notice::Info
+                            | Notice::Sandbox
+                            | Notice::Unavailable
+                            | Notice::Resume
+                            | Notice::Updating
                     ) {
                         cx.theme().muted_foreground
                     } else {
                         cx.theme().danger
                     },
                 )
-                .child(div().flex_1().min_w_0().child(error.to_owned()))
+                .child(
+                    div()
+                        .id("launch-notice")
+                        .flex_1()
+                        .min_w_0()
+                        .when(matches!(kind, Notice::Updating), |status| {
+                            status.role(gpui::Role::Status).aria_label(error.to_owned())
+                        })
+                        .child(error.to_owned()),
+                )
+                .when_some(self.waiting.as_ref(), |d, hold| {
+                    let id = hold.id();
+                    d.child(
+                        tool("cancel-update-wait", "Cancel Send", IconName::X, cx).on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.cancel_wait(id, window, cx)
+                            }),
+                        ),
+                    )
+                })
                 .when(matches!(kind, Notice::Unavailable), |d| {
                     d.children(self.sandbox_recovery(cx))
                 })

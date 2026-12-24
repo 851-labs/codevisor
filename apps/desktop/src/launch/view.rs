@@ -70,6 +70,7 @@ impl ModelSelection {
 
 impl Render for Launcher {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.observe_updates(cx);
         self.load_pending_machines(cx);
         if let Some(view) = self.git_prompt() {
             return column()
