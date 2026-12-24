@@ -1,7 +1,9 @@
 mod events;
 mod feed;
+#[cfg(test)]
+mod merge_tests;
 
-use crate::navigation::{Machine, Navigation};
+use crate::navigation::{Machine, Navigation, Pane};
 use serde::Deserialize;
 use std::{collections::HashSet, fmt};
 
@@ -77,6 +79,7 @@ impl Navigation {
             Table::Projects,
             |p| &p.id,
         );
+        let reorder = !changes.workspaces.is_empty();
         merge(
             &mut self.workspaces,
             changes.workspaces,
@@ -84,13 +87,21 @@ impl Navigation {
             Table::Workspaces,
             |w| &w.id,
         );
-        merge(
+        if reorder {
+            self.normalize_workspaces();
+        }
+        discard_replaced(
             &mut self.panes,
-            changes.panes,
+            &changes.panes,
             &deleted,
             Table::WorkspacePanes,
-            |p| &p.id,
+            |pane| &pane.id,
         );
+        if !changes.panes.is_empty() {
+            self.panes
+                .extend(changes.panes.into_iter().filter(Pane::visible_in_workspace));
+            self.sort_panes();
+        }
         merge(
             &mut self.sessions,
             changes.sessions,
@@ -105,7 +116,6 @@ impl Navigation {
             Table::Checkouts,
             |c| &c.id,
         );
-        self.normalize();
     }
 }
 
@@ -116,19 +126,54 @@ fn merge<T>(
     table: Table,
     id: impl Fn(&T) -> &str,
 ) {
-    let mut replaced: HashSet<&str> = deleted
+    discard_replaced(rows, &changes, deleted, table, id);
+    rows.extend(changes);
+}
+
+fn discard_replaced<T>(
+    rows: &mut Vec<T>,
+    changes: &[T],
+    deleted: &[Deletion],
+    table: Table,
+    id: impl Fn(&T) -> &str,
+) {
+    let mut keys = deleted
         .iter()
         .filter(|item| item.table == table)
         .map(|item| item.id.as_str())
-        .collect();
-    replaced.extend(changes.iter().map(&id));
-    if !replaced.is_empty() {
-        rows.retain(|row| !replaced.contains(id(row)));
-        rows.extend(changes);
-    }
+        .chain(changes.iter().map(&id));
+    let Some(first) = keys.next() else {
+        return;
+    };
+    let Some(second) = keys.next() else {
+        rows.retain(|row| id(row) != first);
+        return;
+    };
+    let replaced: HashSet<_> = [first, second].into_iter().chain(keys).collect();
+    rows.retain(|row| !replaced.contains(id(row)));
 }
 
 impl Delta {
+    pub fn sessions_only(&self) -> bool {
+        !self.complete
+            && self.changes.projects.is_empty()
+            && self.changes.workspaces.is_empty()
+            && self.changes.panes.is_empty()
+            && self.changes.checkouts.is_empty()
+            && self.deleted.iter().all(|row| row.table == Table::Sessions)
+    }
+
+    pub fn single_session_update(&self) -> Option<&crate::navigation::Session> {
+        let [row] = self.sessions() else {
+            return None;
+        };
+        (self.sessions_only() && self.deleted.is_empty()).then_some(row)
+    }
+
+    pub fn cursor(&self) -> u64 {
+        self.changes.event_cursor
+    }
+
     pub fn archives_workspace(&self, id: &str) -> bool {
         self.changes
             .workspaces

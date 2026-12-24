@@ -208,6 +208,16 @@ pub struct Pane {
 }
 
 impl Pane {
+    pub(crate) fn visible_in_workspace(&self) -> bool {
+        self.provider_id != "codevisor"
+            || self.pane_type != "terminal"
+            || !self
+                .metadata
+                .as_deref()
+                .and_then(|data| serde_json::from_str::<serde_json::Value>(data).ok())
+                .is_some_and(|v| v["attachOnly"] == true)
+    }
+
     pub fn session_id(&self) -> Option<&str> {
         if self.pane_type != "chat" || self.provider_id != "codevisor" {
             return None;
@@ -232,15 +242,12 @@ impl Pane {
 
 impl Navigation {
     pub fn normalize(&mut self) {
-        self.panes.retain(|p| {
-            p.provider_id != "codevisor"
-                || p.pane_type != "terminal"
-                || !p
-                    .metadata
-                    .as_deref()
-                    .and_then(|data| serde_json::from_str::<serde_json::Value>(data).ok())
-                    .is_some_and(|v| v["attachOnly"] == true)
-        });
+        self.panes.retain(Pane::visible_in_workspace);
+        self.sort_panes();
+        self.normalize_workspaces();
+    }
+
+    pub(crate) fn normalize_workspaces(&mut self) {
         for ws in &mut self.workspaces {
             if !ws
                 .sidebar_position
@@ -252,6 +259,9 @@ impl Navigation {
             }
         }
         self.workspaces.sort_by(Workspace::sidebar_order);
+    }
+
+    pub(crate) fn sort_panes(&mut self) {
         self.panes.sort_by(|a, b| {
             ordered(&a.position, &b.position)
                 .then_with(|| a.created_at.cmp(&b.created_at))

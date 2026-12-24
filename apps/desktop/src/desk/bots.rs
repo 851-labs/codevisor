@@ -93,6 +93,10 @@ impl Desk {
             &self.machine,
             &self.nav,
         );
+        self.apply_bot_navigation(cx);
+    }
+
+    pub(super) fn apply_bot_navigation(&self, cx: &mut Context<Self>) {
         if let Some(update) = &self.bot_navigation {
             self.bot_sidebar
                 .update(cx, |sidebar, cx| sidebar.apply_navigation(update, cx));
