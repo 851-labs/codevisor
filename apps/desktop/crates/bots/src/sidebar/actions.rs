@@ -6,8 +6,17 @@ use crate::{
 };
 use anyhow::Result;
 use chrono::Utc;
+use desktop_core::{ConnectionId, navigation::AttentionMark};
 use desktop_ui::run;
-use gpui::{Context, Task};
+use gpui::{Context, EventEmitter, Task};
+
+pub struct BotAttentionChange {
+    pub connection: ConnectionId,
+    pub session_id: String,
+    pub mark: AttentionMark,
+}
+
+impl EventEmitter<BotAttentionChange> for BotSidebar {}
 
 pub(super) struct Operation {
     pub origin: Origin,
@@ -31,6 +40,7 @@ impl BotSidebar {
         };
         self.write(
             origin,
+            None,
             move |route| async move {
                 route.verify_bot(&bot).await?;
                 let updated = bot.archive(archived, &route.client).await?;
@@ -54,6 +64,7 @@ impl BotSidebar {
         self.stamp(&mut cleanup);
         self.write(
             origin,
+            None,
             move |route| async move {
                 route.verify_bot(&bot).await?;
                 route.client.delete::<()>(&bot.path()).await?;
@@ -86,6 +97,7 @@ impl BotSidebar {
         };
         self.write(
             origin,
+            Some((bot.session_id.clone(), attention)),
             move |route| async move {
                 route.verify_bot(&bot).await?;
                 attention.toggle(&bot.session_id, &route.client).await?;
@@ -158,6 +170,7 @@ impl BotSidebar {
         self.stamp(&mut placement.changes);
         self.write(
             origin,
+            None,
             move |route| async move {
                 match bot {
                     Some(bot) => route.verify_bot(&bot).await?,
@@ -183,17 +196,33 @@ impl BotSidebar {
             .stamp(changes, Utc::now().timestamp_millis(), self.device);
     }
 
-    fn write<F>(&mut self, origin: Origin, work: impl FnOnce(Origin) -> F, cx: &mut Context<Self>)
-    where
+    fn write<F>(
+        &mut self,
+        origin: Origin,
+        mark: Option<(String, Attention)>,
+        work: impl FnOnce(Origin) -> F,
+        cx: &mut Context<Self>,
+    ) where
         F: Future<Output = Result<Completion>> + Send + 'static,
     {
         if self.writing.is_some() || !origin.current() {
             return;
         }
         self.write_error = None;
+        if let Some((session, previous)) = &mark
+            && let Some(mark) = previous.begin_mark()
+        {
+            cx.emit(BotAttentionChange {
+                connection: origin.connection(),
+                session_id: session.clone(),
+                mark,
+            });
+        }
         for server in &mut self.servers {
-            if server.client.connection_id() == origin.connection() {
-                server.loading = None;
+            if server.client.connection_id() == origin.connection()
+                && let Some(load) = server.loading.take()
+            {
+                load.refresh.enqueue(&mut server.queued);
             }
         }
         let route = origin.clone();
@@ -208,14 +237,31 @@ impl BotSidebar {
             },
             move |sidebar, result, cx| {
                 sidebar.writing = None;
+                if let Some((session_id, previous)) = mark
+                    && let Some(mark) = previous.finish_mark(result.is_ok() && route.current())
+                {
+                    cx.emit(BotAttentionChange {
+                        connection: route.connection(),
+                        session_id,
+                        mark,
+                    });
+                }
                 if !route.current() {
                     return;
                 }
                 match result {
                     Ok(completion) => {
+                        let roster = matches!(
+                            completion,
+                            Completion::Archive(_) | Completion::Delete { .. }
+                        );
                         sidebar.complete(&route, completion, cx);
-                        cx.emit(BotEvent::Changed);
-                        sidebar.reload_machine_after_write(route.connection(), cx);
+                        if !sidebar.uses_navigation_feed || roster {
+                            cx.emit(BotEvent::Changed(route.connection()));
+                            sidebar.reload_machine_after_write(route.connection(), cx);
+                        } else {
+                            sidebar.finish_local_write(route.connection(), cx);
+                        }
                     }
                     Err(error) => {
                         sidebar.write_error = Some(error.to_string());

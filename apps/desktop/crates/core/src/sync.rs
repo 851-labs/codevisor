@@ -20,7 +20,11 @@ pub enum Update {
     Mcp { id: Option<String> },
     PluginSubscriptions { session_id: Option<String> },
     Bots,
+    BotSections,
+    WorkspaceSections,
+    Preferences,
     Settings,
+    LegacySettings,
     Offline(String),
     IdentityMismatch,
 }
@@ -130,6 +134,19 @@ impl Delta {
             .workspaces
             .iter()
             .any(|ws| ws.id.eq_ignore_ascii_case(id) && ws.is_archived)
+    }
+
+    pub fn affects_bot_navigation(&self) -> bool {
+        self.complete
+            || !self.changes.projects.is_empty()
+            || !self.changes.sessions.is_empty()
+            || !self.changes.workspaces.is_empty()
+            || self.deleted.iter().any(|row| {
+                matches!(
+                    row.table,
+                    Table::Sessions | Table::Workspaces | Table::Projects
+                )
+            })
     }
 
     pub fn sessions(&self) -> &[crate::navigation::Session] {

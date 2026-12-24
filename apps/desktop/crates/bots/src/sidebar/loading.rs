@@ -108,7 +108,7 @@ impl BotSidebar {
             || self
                 .servers
                 .iter()
-                .any(|s| !s.available() && s.loading.is_some());
+                .any(|s| s.status.roster_pending() || !s.available() && s.loading.is_some());
         let error = if self.route_error.is_some()
             || self.initial.is_some()
             || self.servers.iter().any(|s| !s.available())

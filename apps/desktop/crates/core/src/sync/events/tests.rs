@@ -130,7 +130,7 @@ fn voice_gating_follows_feature_flag_changes_without_reloading_on_every_sync() {
     let legacy = br#"{"serverId":"server","id":3,"kind":"sync.changed"}"#;
     assert!(matches!(
         events.decode(prefs).unwrap(),
-        Some(Update::Settings)
+        Some(Update::Preferences)
     ));
     assert!(matches!(
         events.decode(flags).unwrap(),
@@ -138,7 +138,7 @@ fn voice_gating_follows_feature_flag_changes_without_reloading_on_every_sync() {
     ));
     assert!(matches!(
         events.decode(legacy).unwrap(),
-        Some(Update::Settings)
+        Some(Update::LegacySettings)
     ));
     assert_eq!(events.cursor, 3);
 }
@@ -178,4 +178,54 @@ fn apply_navigation_stream_in_order_and_reject_gaps_before_mutating() {
             .decode(br#"{"serverId":"server","kind":"keepalive","id":12}"#)
             .is_err()
     );
+}
+
+#[test]
+fn messages_and_unrelated_sync_events_leave_the_roster_alone() {
+    let mut events = Events::new("machine", 0);
+    let mut apply = |kind: &str, namespace: &str| {
+        let message = serde_json::to_vec(&serde_json::json!({
+            "serverId":"machine", "id":events.cursor+1,"previousEventId":events.cursor,
+            "kind":kind,"payload":{"namespace":namespace}
+        }))
+        .unwrap();
+        events.decode(&message).unwrap()
+    };
+    assert!(apply("bot.message", "").is_none());
+    assert!(matches!(
+        apply("sync.changed", "voice"),
+        Some(Update::Settings)
+    ));
+    assert!(matches!(
+        apply("sync.changed", "workspace-sections"),
+        Some(Update::WorkspaceSections)
+    ));
+    assert!(matches!(
+        apply("sync.changed", "bot-sections"),
+        Some(Update::BotSections)
+    ));
+    assert!(matches!(apply("bot.updated", ""), Some(Update::Bots)));
+    assert_eq!(events.cursor, 5);
+}
+
+#[test]
+fn pane_and_checkout_only_deltas_leave_bot_previews_intact() {
+    for (table, expected) in [
+        ("workspace_panes", false),
+        ("checkouts", false),
+        ("sessions", true),
+        ("workspaces", true),
+    ] {
+        let mut events = Events::new("server", 1);
+        let message = serde_json::to_vec(&serde_json::json!({
+            "serverId":"server","id":2,"previousEventId":1,"kind":"navigation.changed",
+            "payload":{"eventCursor":2,"projects":[],"sessions":[],"workspaces":[],"panes":[],
+            "checkouts":[],"deleted":[{"table":table,"id":"one"}]}
+        }))
+        .unwrap();
+        let Some(Update::Delta(delta)) = events.decode(&message).unwrap() else {
+            panic!("Expected a delta")
+        };
+        assert_eq!(delta.affects_bot_navigation(), expected);
+    }
 }

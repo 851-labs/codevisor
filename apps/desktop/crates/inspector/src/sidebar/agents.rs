@@ -1,6 +1,7 @@
 mod actions;
 mod chat;
 mod children;
+mod index;
 mod pill;
 mod sources;
 #[cfg(test)]
@@ -36,6 +37,7 @@ struct Agent {
     attention: Option<Attention>,
 }
 
+#[derive(Clone)]
 struct Route {
     server: String,
     client: Client,
@@ -57,7 +59,7 @@ struct Inspected {
     created_at: String,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Assignment {
     id: String,
     created_at: String,
@@ -109,6 +111,69 @@ enum Target {
     Chat { can_archive: bool },
 }
 
+#[derive(Clone, Default)]
+pub struct AgentFamilies(Rc<HashMap<ConnectionId, HashMap<String, Family>>>);
+
+struct Family {
+    owner: Rc<Inspected>,
+    parent: Option<Agent>,
+    children: Vec<Agent>,
+}
+
+impl AgentFamilies {
+    pub fn new(
+        sources: &[(&str, &Client, &Navigation)],
+        bots: &[(ConnectionId, &str)],
+        targets: &[(ConnectionId, &str)],
+    ) -> Self {
+        if targets.is_empty() {
+            return Self::default();
+        }
+        let mut roster = Bots::default();
+        roster.set(bots);
+        let fleet = sources::Sources::new(sources, &roster);
+        let mut families = HashMap::new();
+        for &(connection, id) in targets {
+            let Some(target) = fleet.target(connection, id) else {
+                continue;
+            };
+            families
+                .entry(connection)
+                .or_insert_with(HashMap::new)
+                .entry(id.to_ascii_lowercase())
+                .or_insert_with(|| fleet.family(target, true));
+        }
+        Self(Rc::new(families))
+    }
+
+    fn get(&self, server: &str, connection: ConnectionId, id: &str) -> Option<&Family> {
+        self.0
+            .get(&connection)?
+            .get(index::folded(id).as_ref())
+            .filter(|family| family.owner.server == server)
+    }
+}
+
+impl Inspected {
+    fn matches(&self, nav: &Navigation) -> bool {
+        let mut sessions = nav
+            .sessions
+            .iter()
+            .filter(|s| s.id.eq_ignore_ascii_case(&self.id));
+        let Some(session) = sessions.next() else {
+            return false;
+        };
+        !session.is_archived
+            && session.id == self.id
+            && session.created_at == self.created_at
+            && session
+                .server_id
+                .as_deref()
+                .is_none_or(|server| server == self.server)
+            && sessions.next().is_none()
+    }
+}
+
 impl Inspector {
     pub fn set_agent_bots(&mut self, bots: &[(ConnectionId, &str)]) {
         self.agents.bots.set(bots);
@@ -153,6 +218,23 @@ impl Inspector {
         self.agents.replace(next) || debug_changed
     }
 
+    pub fn update_agent_families(
+        &mut self,
+        server: &str,
+        nav: Option<&Navigation>,
+        families: &AgentFamilies,
+    ) -> bool {
+        let connection = self.clients.chat.connection_id();
+        let family = self
+            .session_id
+            .as_deref()
+            .and_then(|id| families.get(server, connection, id));
+        let inspected = nav.filter(|nav| family.is_some_and(|family| family.owner.matches(nav)));
+        let debug_changed =
+            self.set_debug_source(server, inspected.unwrap_or(&Navigation::default()));
+        self.agents.apply(family, true) || debug_changed
+    }
+
     pub fn agents_changed(&mut self, cx: &mut Context<Self>) {
         if self.debug.transcript().is_none() {
             self.load_debug(cx);
@@ -162,10 +244,31 @@ impl Inspector {
 }
 
 impl Agents {
-    fn replace(&mut self, mut next: Self) -> bool {
+    fn apply(&mut self, family: Option<&Family>, include_parent: bool) -> bool {
+        let parent = family
+            .filter(|_| include_parent)
+            .and_then(|family| family.parent.as_ref());
+        let children = family.map_or(&[][..], |family| family.children.as_slice());
+        if self.parent.as_ref() == parent && self.children == children {
+            return false;
+        }
+        self.install(Self {
+            parent: parent.cloned(),
+            children: children.to_vec(),
+            ..Default::default()
+        });
+        true
+    }
+
+    fn replace(&mut self, next: Self) -> bool {
         if self.parent == next.parent && self.children == next.children {
             return false;
         }
+        self.install(next);
+        true
+    }
+
+    fn install(&mut self, mut next: Self) {
         let previous: HashMap<_, _> = self
             .parent
             .iter()
@@ -177,6 +280,8 @@ impl Agents {
                 && current == &agent.route
             {
                 agent.route = current.clone();
+            } else {
+                Rc::make_mut(&mut agent.route);
             }
         }
         if self
@@ -188,7 +293,6 @@ impl Agents {
         }
         self.parent = next.parent;
         self.children = next.children;
-        true
     }
 
     fn current(&self, route: &Rc<Route>) -> Option<&Agent> {

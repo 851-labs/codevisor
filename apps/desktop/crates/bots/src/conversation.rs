@@ -1,7 +1,13 @@
-use crate::{mascot::Mascot, models::Selections, sections::position};
+mod navigation;
+#[cfg(test)]
+mod tests;
+
+use crate::{mascot::Mascot, sections::position};
 use anyhow::{Result, ensure};
 use chrono::DateTime;
-use desktop_core::{Client, segment};
+use desktop_core::{Client, navigation::ConfigSelections, segment};
+pub(crate) use navigation::Navigation;
+use navigation::{Session, Workspace};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -22,7 +28,7 @@ pub(crate) struct Bot {
     pub workspace_id: String,
     pub harness_id: String,
     #[serde(default)]
-    pub config_selections: Selections,
+    pub config_selections: ConfigSelections,
     #[serde(default)]
     pub projects: Vec<Checkout>,
     #[serde(default)]
@@ -194,83 +200,10 @@ pub(crate) struct Snapshot {
 #[derive(Clone, Default)]
 pub(crate) struct AgentActivity(HashMap<String, Agents>);
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq)]
 struct Agents {
     working: bool,
     waiting: bool,
-}
-
-impl AgentActivity {
-    fn record(&mut self, source: &str, session: &Session) {
-        let Some(owner) = &session.created_by_agent_id else {
-            return;
-        };
-        if session.is_archived
-            || session.is_detached
-            || session.server_id.as_deref().is_some_and(|id| id != source)
-        {
-            return;
-        }
-        let machine = match session.created_by_agent_machine_id.as_deref() {
-            Some(machine) if valid_id(machine) => machine,
-            Some(_) => return,
-            None => source,
-        };
-        if !valid_id(owner) {
-            return;
-        }
-        let key = qualified(machine, &owner.to_ascii_lowercase());
-        let state = self.0.entry(key).or_default();
-        state.working |= session.sidebar_state == "inProgress";
-        state.waiting |= session.sidebar_state == "waitingForUser";
-    }
-}
-
-#[derive(Clone, Deserialize)]
-pub(crate) struct Navigation {
-    sessions: Vec<Session>,
-    workspaces: Vec<Workspace>,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Workspace {
-    id: String,
-    server_id: Option<String>,
-    main_session_id: Option<String>,
-    sidebar_position: Option<String>,
-    #[serde(default)]
-    sidebar_order_revision: u64,
-    created_at: String,
-}
-
-#[derive(Clone, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct Session {
-    id: String,
-    server_id: Option<String>,
-    workspace_id: Option<String>,
-    created_by_agent_machine_id: Option<String>,
-    is_archived: bool,
-    is_detached: bool,
-    created_by_agent_id: Option<String>,
-    sidebar_state: String,
-    action_required: bool,
-    pending_plan_approval: bool,
-    has_unread_error: bool,
-    unread_count: u64,
-    latest_attention_sequence: u64,
-    latest_bot_message: Option<Preview>,
-    talking_to_agent: bool,
-    config_selections: Option<Selections>,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Preview {
-    text: String,
-    #[serde(default)]
-    attachment_names: Vec<String>,
 }
 
 pub(crate) fn verify_bots(machine: &str, bots: &[Bot]) -> Result<()> {
@@ -289,81 +222,6 @@ pub(crate) fn verify_bots(machine: &str, bots: &[Bot]) -> Result<()> {
     Ok(())
 }
 
-impl Navigation {
-    pub fn verify(&self, machine: &str, bots: &[Bot]) -> Result<()> {
-        let mut sessions = HashMap::new();
-        let mut homes = HashMap::new();
-        for bot in bots {
-            sessions.insert(bot.session_id.to_ascii_lowercase(), bot);
-            homes.insert(bot.workspace_id.to_ascii_lowercase(), bot);
-        }
-        let mut seen = HashSet::new();
-        for session in &self.sessions {
-            if let Some(bot) = sessions.get(&session.id.to_ascii_lowercase()) {
-                ensure!(
-                    seen.insert(&bot.session_id)
-                        && session.server_id.as_deref().is_none_or(|id| id == machine)
-                        && session
-                            .workspace_id
-                            .as_deref()
-                            .is_none_or(|id| id.eq_ignore_ascii_case(&bot.workspace_id)),
-                    "The bot session no longer matches this machine."
-                );
-            }
-        }
-        seen.clear();
-        for home in &self.workspaces {
-            if let Some(main) = &home.main_session_id
-                && let Some(bot) = sessions.get(&main.to_ascii_lowercase())
-            {
-                ensure!(
-                    home.id.eq_ignore_ascii_case(&bot.workspace_id),
-                    "A different workspace claimed this bot session."
-                );
-            }
-            if let Some(bot) = homes.get(&home.id.to_ascii_lowercase()) {
-                ensure!(
-                    seen.insert(&bot.workspace_id)
-                        && home.server_id.as_deref().is_none_or(|id| id == machine)
-                        && home
-                            .main_session_id
-                            .as_deref()
-                            .is_none_or(|id| id.eq_ignore_ascii_case(&bot.session_id)),
-                    "The bot workspace no longer matches this machine."
-                );
-            }
-        }
-        Ok(())
-    }
-
-    pub fn snapshot(self, machine: &str, bots: Vec<Bot>) -> Snapshot {
-        let mut agents = AgentActivity::default();
-        let mut sessions = HashMap::new();
-        for session in self.sessions {
-            agents.record(machine, &session);
-            sessions.insert(session.id.to_ascii_lowercase(), session);
-        }
-        let mut homes: HashMap<_, _> = self
-            .workspaces
-            .into_iter()
-            .map(|home| (home.id.to_ascii_lowercase(), home))
-            .collect();
-
-        let conversations = bots
-            .into_iter()
-            .map(|bot| {
-                let id = bot.session_id.to_ascii_lowercase();
-                let home = homes.remove(&bot.workspace_id.to_ascii_lowercase());
-                Conversation::new(bot, sessions.remove(&id), home)
-            })
-            .collect();
-        Snapshot {
-            conversations,
-            agents: Some(agents),
-        }
-    }
-}
-
 impl Conversation {
     pub fn update_bot(&mut self, bot: Bot) {
         self.archived_at = bot.archive_time();
@@ -380,24 +238,14 @@ impl Conversation {
             .then_with(|| a.bot.id.cmp(&b.bot.id))
     }
 
-    fn new(mut bot: Bot, session: Option<Session>, home: Option<Workspace>) -> Self {
-        let attention = session.as_ref().map(|session| Attention {
-            unread: session.has_unread_error || session.unread_count > 0,
-            sequence: session.latest_attention_sequence,
-        });
-        let mut session = session.unwrap_or_default();
-        if let Some(selections) = session.config_selections.take() {
-            bot.config_selections = selections;
+    fn new(mut bot: Bot, session: Option<&Session>, home: Option<&Workspace>) -> Self {
+        if let Some(selections) = session.and_then(|s| s.config_selections.as_ref()) {
+            bot.config_selections = selections.clone();
         }
         let archived_at = bot.archive_time();
-        let revision = home
-            .as_ref()
-            .map_or(1, |home| home.sidebar_order_revision.max(1));
-        let created_at = home
-            .as_ref()
-            .map_or(&bot.created_at, |home| &home.created_at);
+        let revision = home.map_or(1, |home| home.sidebar_order_revision.max(1));
+        let created_at = home.map_or(&bot.created_at, |home| &home.created_at);
         let position = home
-            .as_ref()
             .and_then(|w| w.sidebar_position.as_ref())
             .filter(|p| position::valid(p))
             .cloned()
@@ -408,16 +256,15 @@ impl Conversation {
             position,
             revision,
             archived_at,
-            attention,
+            attention: session.map(|s| s.attention),
             preview: session
-                .latest_bot_message
-                .as_ref()
-                .and_then(Preview::summary)
-                .unwrap_or_else(|| "No messages yet".into()),
-            activity: session.activity(),
-            in_turn: session.sidebar_state == "inProgress",
-            talking_to_agent: session.talking_to_agent,
-            has_messages: attention.is_none() || session.latest_bot_message.is_some(),
+                .and_then(|s| s.preview.as_deref())
+                .unwrap_or("No messages yet")
+                .to_owned(),
+            activity: session.map_or(Activity::Idle, |s| s.activity),
+            in_turn: session.is_some_and(|s| s.in_turn),
+            talking_to_agent: session.is_some_and(|s| s.talking_to_agent),
+            has_messages: session.is_none_or(|s| s.has_messages),
         }
     }
 
@@ -452,33 +299,6 @@ impl Conversation {
         } else {
             Motion::Sleeping
         }
-    }
-}
-
-impl Session {
-    fn activity(&self) -> Activity {
-        if self.has_unread_error {
-            Activity::Failed
-        } else if self.action_required || self.pending_plan_approval {
-            Activity::NeedsInput
-        } else if self.sidebar_state == "inProgress" {
-            Activity::Working
-        } else {
-            Activity::Idle
-        }
-    }
-}
-
-impl Preview {
-    fn summary(&self) -> Option<String> {
-        let text = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if text.is_empty() {
-            return self
-                .attachment_names
-                .first()
-                .map(|name| format!("Attachment: {name}"));
-        }
-        Some(text)
     }
 }
 

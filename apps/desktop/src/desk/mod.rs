@@ -1,6 +1,7 @@
 use desktop_notifications::{ChatAttentionEvent, ChatAttentionKind, ChatNotificationManager};
 mod archive_selection;
 mod archived;
+mod attention;
 mod blank;
 mod bots;
 mod browser;
@@ -102,7 +103,7 @@ pub struct Desk {
     panels: panels::Panels,
     sections: sidebar::SectionState,
     sidebar_git: sidebar::GitState,
-    manual_unread: Option<(desktop_core::ConnectionId, String, u64)>,
+    manual_unread: Option<attention::ManualUnread>,
     focus: FocusHandle,
     home: Entity<Launcher>,
     launches: pending::Launches,
@@ -141,6 +142,7 @@ pub struct Desk {
     selection: selection::Selection,
     bots: Option<bots::Bots>,
     bot_sidebar: Entity<desktop_bots::BotSidebar>,
+    bot_navigation: Option<desktop_bots::BotNavigation>,
     bot_sandboxes: bots::SandboxService,
     bot_pages: bots::Pages,
     inspector: Option<inspect::Details>,
@@ -328,6 +330,7 @@ impl Desk {
             selection: Default::default(),
             bots: None,
             bot_sidebar,
+            bot_navigation: None,
             bot_sandboxes: bots::SandboxService::new(window, cx),
             bot_pages: Default::default(),
             inspector: None,
@@ -381,6 +384,7 @@ impl Desk {
                 return;
             }
             Update::Offline(error) => {
+                self.bot_navigation = None;
                 self.offline = Some(error);
                 cx.emit(fleet::PeerUpdate::Sidebar);
                 self.refresh_agent_sources(window, cx);
@@ -420,6 +424,7 @@ impl Desk {
                 self.loading = false;
                 selection = self.archive_selection(cx);
                 self.nav = *nav;
+                self.publish_bot_navigation(cx);
                 self.inspector_activity(cx);
                 self.refresh_sections(cx);
                 self.refresh_preferences(cx);
@@ -495,7 +500,11 @@ impl Desk {
                 {
                     self.inspector_activity(cx);
                 }
+                let refresh_bots = delta.affects_bot_navigation();
                 self.nav.apply(*delta);
+                if refresh_bots {
+                    self.publish_bot_navigation(cx);
+                }
             }
             Update::Availability { channel, available } => {
                 let alpha = self
@@ -556,13 +565,30 @@ impl Desk {
                 cx.emit(fleet::PeerUpdate::Subscriptions(session_id));
                 return;
             }
-            Update::Settings => {
+            Update::BotSections => {
+                self.bot_sidebar.update(cx, |sidebar, cx| {
+                    sidebar.refresh_sections(self.client.connection_id(), cx)
+                });
+                cx.emit(fleet::PeerUpdate::BotSections);
+                return;
+            }
+            Update::WorkspaceSections => {
+                self.refresh_sections(cx);
+                return;
+            }
+            Update::Preferences => {
+                self.refresh_preferences(cx);
+                return;
+            }
+            Update::Settings | Update::LegacySettings => {
                 if !self.client.is_remote() {
                     cx.emit(fleet::PeerUpdate::LocalSettings);
                 }
-                self.refresh_bots(cx);
-                self.refresh_sections(cx);
-                self.refresh_preferences(cx);
+                if matches!(update, Update::LegacySettings) {
+                    self.refresh_bots(cx);
+                    self.refresh_sections(cx);
+                    self.refresh_preferences(cx);
+                }
                 if let Some(view) = self.settings_pane() {
                     view.update(cx, |pane, cx| pane.refresh(cx));
                 }
@@ -574,9 +600,6 @@ impl Desk {
             }
         }
         self.reconcile(window, cx);
-        self.bot_sidebar.update(cx, |sidebar, cx| {
-            sidebar.refresh_navigation(self.client.connection_id(), cx)
-        });
         self.sync_bot_outboxes(cx);
         let moved = self.reconcile_archive(selection, cx);
         cx.emit(fleet::PeerUpdate::Navigation);
@@ -951,6 +974,7 @@ impl Desk {
         self.sync_sidebar_git(cx);
         self.configure_bots(cx);
         if !visible {
+            self.manual_unread = None;
             self.cancel_selection();
             self.plugin_sign_in = None;
             self.control_task = None;

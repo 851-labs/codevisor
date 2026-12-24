@@ -1,8 +1,8 @@
-use super::{BotSidebar, documents::Document, requests::Refresh};
+use super::{BotNavigation, BotSidebar, documents::Document, requests::Refresh};
 use crate::{
     BotEvent,
     art::Artwork,
-    conversation::{Bot, Navigation, Snapshot, valid_id, verify_bots},
+    conversation::{Bot, Navigation, valid_id, verify_bots},
 };
 use anyhow::{Result, ensure};
 use desktop_core::{Client, ConnectionId, navigation::Machine, sync::verify_machine};
@@ -66,6 +66,7 @@ pub(super) struct Server {
     pub loading: Option<super::requests::Load>,
     pub queued: Option<Refresh>,
     pub preview_error: bool,
+    pub navigation: Option<BotNavigation>,
     pub sections: Document,
     registration: Arc<()>,
 }
@@ -112,10 +113,12 @@ pub(super) struct Origin {
 #[derive(Clone)]
 pub(super) enum Loaded {
     Roster {
-        snapshot: Snapshot,
+        bots: Vec<Bot>,
+        navigation: Option<Navigation>,
         sections: Option<Document>,
     },
     Navigation(Option<Navigation>),
+    Sections(Option<Document>),
 }
 
 impl Server {
@@ -129,6 +132,7 @@ impl Server {
             loading: None,
             queued: None,
             preview_error: false,
+            navigation: None,
             sections: Document::default(),
             registration: Arc::new(()),
         }
@@ -214,32 +218,36 @@ impl Origin {
         self.verify().await
     }
 
-    pub async fn load(&self, refresh: Refresh) -> Result<Loaded> {
+    pub async fn load(&self, refresh: Refresh, uses_navigation_feed: bool) -> Result<Loaded> {
         self.verify().await?;
+        if refresh == Refresh::Sections {
+            let sections = Document::load(&self.client).await.ok();
+            self.verify().await?;
+            return Ok(Loaded::Sections(sections));
+        }
         if refresh == Refresh::Navigation {
             let navigation = self.client.get("/v1/navigation").await.ok();
             self.verify().await?;
             return Ok(Loaded::Navigation(navigation));
         }
-        let (snapshot, sections) = tokio::join!(self.conversations(), Document::load(&self.client));
-        let snapshot = snapshot?;
+        let (bots, sections) = tokio::join!(
+            self.client.get::<Vec<Bot>>("/v1/bots"),
+            Document::load(&self.client)
+        );
+        let bots = bots?;
+        verify_bots(&self.machine.id, &bots)?;
+        let navigation = if !uses_navigation_feed && !bots.is_empty() {
+            self.check()?;
+            Some(self.client.get("/v1/navigation").await?)
+        } else {
+            None
+        };
         self.verify().await?;
         Ok(Loaded::Roster {
-            snapshot,
+            bots,
+            navigation,
             sections: sections.ok(),
         })
-    }
-
-    async fn conversations(&self) -> Result<Snapshot> {
-        let bots = self.client.get::<Vec<Bot>>("/v1/bots").await?;
-        verify_bots(&self.machine.id, &bots)?;
-        if bots.is_empty() {
-            return Ok(Snapshot::default());
-        }
-        self.check()?;
-        let navigation: Navigation = self.client.get("/v1/navigation").await?;
-        navigation.verify(&self.machine.id, &bots)?;
-        Ok(navigation.snapshot(&self.machine.id, bots))
     }
 }
 

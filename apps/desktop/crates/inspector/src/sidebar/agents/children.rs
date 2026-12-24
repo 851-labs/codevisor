@@ -1,4 +1,7 @@
-use super::{AgentHost, Agents, Client, ConnectionId, InspectorEvent, Navigation, Route, sources};
+use super::{
+    AgentFamilies, AgentHost, Agents, Client, ConnectionId, InspectorEvent, Navigation, Route,
+    sources,
+};
 use gpui::{Context, EventEmitter};
 
 pub struct ChildAgents {
@@ -40,14 +43,22 @@ impl ChildAgents {
             sources,
             &self.agents.bots,
         );
-        if !self.agents.replace(next) {
-            return false;
-        }
-        if self.is_empty() {
+        let changed = self.agents.replace(next);
+        self.updated(changed)
+    }
+
+    pub fn set_families(&mut self, connection: ConnectionId, families: &AgentFamilies) -> bool {
+        let family = families.get(&self.server, connection, &self.session);
+        let changed = self.agents.apply(family, false);
+        self.updated(changed)
+    }
+
+    fn updated(&mut self, changed: bool) -> bool {
+        if changed && self.is_empty() {
             self.open = false;
             self.error = None;
         }
-        true
+        changed
     }
 
     pub fn is_empty(&self) -> bool {
@@ -76,7 +87,7 @@ impl AgentHost for ChildAgents {
 
 #[cfg(test)]
 mod tests {
-    use super::{Agents, ChildAgents, Navigation};
+    use super::{AgentFamilies, Agents, ChildAgents, Navigation};
     use crate::sidebar::agents::{
         Target,
         tests::{chat, client},
@@ -91,6 +102,51 @@ mod tests {
             open: false,
             error: None,
         }
+    }
+
+    #[test]
+    fn shared_families_keep_live_actions_local_and_never_reactivate_withdrawn_routes() {
+        let desk = client();
+        let connection = desk.connection_id();
+        let mut root = chat("root", "first");
+        root.created_by_agent_id = Some("parent".into());
+        let mut parent = chat("parent", "");
+        parent.created_by_agent_id = None;
+        let mut nav = Navigation {
+            sessions: vec![root, parent, chat("child", "")],
+            ..Default::default()
+        };
+        let load = |nav: &Navigation| {
+            AgentFamilies::new(&[("desk", &desk, nav)], &[], &[(connection, "ROOT")])
+        };
+        let families = load(&nav);
+        let mut first = pill();
+        let mut second = pill();
+        assert!(first.set_families(connection, &families));
+        assert!(second.set_families(connection, &families.clone()));
+        assert!(first.agents.parent.is_none());
+        let original = first.agents.children[0].route.clone();
+        assert!(second.agents.current(&original).is_none());
+        first.open = true;
+        first.agents.pending = Some(original.clone());
+        assert!(!first.set_families(connection, &families));
+        nav.sessions[2].title = "renamed".into();
+        assert!(first.set_families(connection, &load(&nav)));
+        assert!(first.agents.pending.is_some());
+        assert_eq!(first.agents.current(&original).unwrap().title, "renamed");
+        assert!(first.open);
+        first.error = Some("expired".into());
+        assert!(first.set_families(client().connection_id(), &families));
+        assert!(first.is_empty() && !first.open && first.error.is_none());
+        assert!(first.agents.pending.is_none());
+        assert!(first.set_families(connection, &families));
+        assert!(first.agents.current(&original).is_none());
+        let route = first.agents.children[0].route.clone();
+        first.agents.pending = Some(route.clone());
+        nav.sessions[0].created_at = "recreated".into();
+        assert!(first.set_families(connection, &load(&nav)));
+        assert!(first.agents.current(&route).is_none());
+        assert!(first.agents.pending.is_none());
     }
 
     #[test]

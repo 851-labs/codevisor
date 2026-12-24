@@ -16,6 +16,7 @@ use tokio::sync::OnceCell;
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) enum Refresh {
     Navigation,
+    Sections,
     Roster,
 }
 
@@ -39,6 +40,7 @@ struct Batch {
 
 #[derive(Eq, Hash, PartialEq)]
 struct Key {
+    uses_navigation_feed: bool,
     refresh: Refresh,
     profile: Option<PathBuf>,
     connection: ConnectionId,
@@ -54,11 +56,13 @@ impl Global for Requests {}
 impl Load {
     pub fn start(
         origin: Origin,
+        uses_navigation_feed: bool,
         directory: Option<&Path>,
         refresh: Refresh,
         cx: &mut Context<BotSidebar>,
     ) -> Self {
         let key = Key {
+            uses_navigation_feed,
             refresh,
             profile: directory.map(Path::to_owned),
             connection: origin.connection(),
@@ -70,7 +74,7 @@ impl Load {
         let source = origin.clone();
         let task = run(
             cx,
-            async move { request.fetch(source, refresh).await },
+            async move { request.fetch(source, refresh, uses_navigation_feed).await },
             move |sidebar, result, cx| {
                 if origin.current() {
                     sidebar.receive(origin, result, cx);
@@ -113,12 +117,17 @@ impl Requests {
 }
 
 impl Batch {
-    async fn fetch(&self, source: Origin, refresh: Refresh) -> Result<Loaded> {
+    async fn fetch(
+        &self,
+        source: Origin,
+        refresh: Refresh,
+        uses_navigation_feed: bool,
+    ) -> Result<Loaded> {
         let response = self
             .result
             .get_or_try_init(|| async {
                 self.started.store(true, Ordering::Release);
-                let response = source.load(refresh).await;
+                let response = source.load(refresh, uses_navigation_feed).await;
                 source.check()?;
                 Ok::<_, Error>(response.map_err(|error| error.to_string()))
             })
@@ -138,7 +147,10 @@ mod tests {
         Refresh::Navigation.enqueue(&mut queued);
         Refresh::Navigation.enqueue(&mut queued);
         assert_eq!(queued, Some(Refresh::Navigation));
+        Refresh::Sections.enqueue(&mut queued);
+        assert_eq!(queued, Some(Refresh::Sections));
         Refresh::Roster.enqueue(&mut queued);
+        Refresh::Sections.enqueue(&mut queued);
         Refresh::Navigation.enqueue(&mut queued);
         assert_eq!(queued.take(), Some(Refresh::Roster));
         assert!(queued.is_none());
@@ -154,6 +166,7 @@ mod tests {
         let connection = client();
         let key = |profile: &str, connection| Key {
             refresh: Refresh::Roster,
+            uses_navigation_feed: true,
             profile: Some(profile.into()),
             connection,
             server: "studio".into(),
@@ -168,6 +181,11 @@ mod tests {
             refresh: Refresh::Navigation,
             ..key("one", connection)
         });
+        let standalone = requests.share(Key {
+            uses_navigation_feed: false,
+            ..key("one", connection)
+        });
+        assert!(!Arc::ptr_eq(&desk, &standalone));
         assert!(!Arc::ptr_eq(&desk, &preview));
         assert!(Arc::ptr_eq(&desk, &peer));
         assert!(!Arc::ptr_eq(&desk, &other));

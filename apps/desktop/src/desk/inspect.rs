@@ -68,6 +68,7 @@ impl Desk {
                     .visible(super::panels::Side::Inspector, &self.state)
         }) else {
             self.release_inspector(w, cx);
+            self.sync_child_agents(None, w, cx);
             return;
         };
         let workspace = ws.id.clone();
@@ -93,6 +94,7 @@ impl Desk {
             .and_then(|p| p.resource_id.clone());
         let chat_active = self.current().and_then(Pane::session_id).is_some();
         let task_source = self.task_source(ws);
+        let families = self.sync_child_agents(session.as_deref().map(|id| (connection, id)), w, cx);
         let update = |inspector: &mut Inspector, w: &mut Window, cx: &mut Context<Inspector>| {
             if agent {
                 let source = self
@@ -112,8 +114,11 @@ impl Desk {
             );
             inspector.set_developer_mode(self.features.read(cx).developer_mode(), cx);
             let server = self.machine_for(connection).map_or("", |m| m.id.as_str());
-            inspector.set_agent_bots(&self.bot_sidebar.read(cx).bot_sessions().collect::<Vec<_>>());
-            if inspector.update_agent_sources(server, &self.agent_sources(cx)) {
+            let nav = self
+                .sidebar_desk(connection, cx)
+                .filter(|host| !host.loading && host.offline.is_none())
+                .map(|host| &host.nav);
+            if inspector.update_agent_families(server, nav, &families) {
                 inspector.agents_changed(cx);
             }
             inspector.set_chat_active(chat_active, self.state.inspector_tab, w, cx);

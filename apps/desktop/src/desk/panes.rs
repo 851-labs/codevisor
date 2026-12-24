@@ -149,20 +149,7 @@ impl Desk {
         if focus {
             self.sections.reveal.set(true);
         }
-        if self
-            .manual_unread
-            .as_ref()
-            .is_some_and(|(connection, id, _)| {
-                self.current().is_none_or(|pane| {
-                    pane.session_id() != Some(id.as_str())
-                        || self
-                            .session_client(pane.resource_server_id.as_deref())
-                            .is_none_or(|client| client.connection_id() != *connection)
-                })
-            })
-        {
-            self.manual_unread = None;
-        }
+        self.release_unfocused_mark();
         self.prune_previews();
         self.sync_bot_workspace(window, cx);
         self.present_bot_page(cx);
@@ -171,8 +158,8 @@ impl Desk {
             self.visit_selection();
             self.remember_selection(cx);
         }
-        self.update_inspector(window, cx);
         if self.archived() {
+            self.update_inspector(window, cx);
             self.show_archive(focus, window, cx);
             return;
         }
@@ -219,7 +206,7 @@ impl Desk {
                 }
             }
         }
-        self.sync_child_agents(window, cx);
+        self.update_inspector(window, cx);
         self.reveal_task(window, cx);
         self.sync_plugin_apps(&visible, window, cx);
         self.sync_file_recents(cx);
@@ -444,15 +431,13 @@ impl Desk {
         else {
             return;
         };
-        if self
-            .manual_unread
-            .as_ref()
-            .is_some_and(|(connection, id, sequence)| {
-                client.connection_id() == *connection
-                    && id == &session.id
-                    && session.latest_attention_sequence == Some(*sequence)
-            })
-        {
+        if self.manual_unread.as_ref().is_some_and(|mark| {
+            mark.matches(
+                client.connection_id(),
+                &session.id,
+                session.latest_attention_sequence,
+            )
+        }) {
             return;
         }
         if let Some(owner) = self.machine_for(client.connection_id()) {

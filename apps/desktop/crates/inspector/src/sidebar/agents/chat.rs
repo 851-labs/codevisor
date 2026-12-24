@@ -1,12 +1,13 @@
 use super::{
     ConnectionId, Session, Target, Workspace,
+    index::folded,
     sources::{Source, Sources},
 };
 use desktop_core::navigation::Project;
 use std::collections::HashMap;
 
 #[derive(Default)]
-pub(super) struct Bots(HashMap<ConnectionId, Vec<String>>);
+pub(super) struct Bots(HashMap<ConnectionId, HashMap<String, bool>>);
 
 impl Bots {
     pub(super) fn set(&mut self, sessions: &[(ConnectionId, &str)]) {
@@ -15,12 +16,14 @@ impl Bots {
             self.0
                 .entry(connection)
                 .or_default()
-                .push(id.to_ascii_lowercase());
+                .entry(id.to_ascii_lowercase())
+                .and_modify(|unique| *unique = false)
+                .or_insert(true);
         }
     }
 
-    fn on(&self, connection: ConnectionId) -> &[String] {
-        self.0.get(&connection).map_or(&[], Vec::as_slice)
+    pub(super) fn unique(&self, connection: ConnectionId, id: &str) -> Option<bool> {
+        self.0.get(&connection)?.get(folded(id).as_ref()).copied()
     }
 }
 
@@ -29,58 +32,23 @@ pub(super) struct Chat<'a> {
     pub(super) source: Source<'a>,
     pub(super) session: &'a Session,
     pub(super) workspace: Option<&'a Workspace>,
+    pub(super) first_pane: Option<&'a str>,
     pub(super) project: Option<&'a Project>,
 }
 
-impl<'a> Chat<'a> {
-    pub(super) fn new(source: Source<'a>, session: &'a Session) -> Option<Self> {
-        let (server, _, nav) = source;
-        if session.is_archived
-            || session.id.trim().is_empty()
-            || session.server_id.as_deref().is_some_and(|id| id != server)
-        {
-            return None;
-        }
-        let mut projects = nav
-            .projects
-            .iter()
-            .filter(|p| p.id.eq_ignore_ascii_case(&session.project_id));
-        let project = projects.next();
-        if projects.next().is_some() {
-            return None;
-        }
-        let workspace = assignment(source, session)?;
-        Some(Self {
-            source,
-            session,
-            workspace,
-            project,
-        })
-    }
-
+impl Chat<'_> {
     pub(super) fn target(&self, sources: &Sources<'_, '_>) -> (Target, Option<String>) {
-        let (server, client, nav) = self.source;
-        let bots = sources.bots.on(client.connection_id());
-        let confirmed = |id: &str| bots.iter().any(|bot| bot.eq_ignore_ascii_case(id));
+        let (_, client, _) = self.source;
+        let confirmed = |id: &str| sources.bots.unique(client.connection_id(), id).is_some();
         if confirmed(&self.session.id) {
             return (Target::Unmanaged, None);
         }
         let main = self.workspace.and_then(|ws| ws.main_session_id.as_deref());
-        let mut candidates = bots
-            .iter()
-            .filter_map(|id| sources.record(server, id))
-            .filter(|(_, bot)| {
-                bot.project_id
-                    .eq_ignore_ascii_case(&self.session.project_id)
-            });
-        if let Some((source, bot)) = candidates.next() {
-            let Some(owner) = Chat::new(source, bot) else {
+        if let Some(candidate) = sources.bot(*self) {
+            let Some(owner) = candidate else {
                 return (Target::Unmanaged, None);
             };
-            if candidates.next().is_some() {
-                return (Target::Unmanaged, None);
-            }
-            return (self.helper_target(owner), Some(bot.id.clone()));
+            return (self.helper_target(owner), Some(owner.session.id.clone()));
         }
         if self.project.is_some_and(|p| p.is_bot) {
             return (Target::Unmanaged, None);
@@ -92,7 +60,7 @@ impl<'a> Chat<'a> {
             if main.is_some_and(confirmed) {
                 return (Target::Unmanaged, None);
             }
-            let first = main.or_else(|| nav.panes_for(&ws.id).find_map(|p| p.session_id()));
+            let first = main.or(self.first_pane);
             if first.is_some_and(|id| id.eq_ignore_ascii_case(&self.session.id)) {
                 return (Target::Workspace(ws.id.clone()), None);
             }
@@ -104,14 +72,37 @@ impl<'a> Chat<'a> {
         let Some(ws) = self.workspace.filter(|ws| is_main(ws, self.session)) else {
             return self.chat_target();
         };
-        let (server, _, nav) = self.source;
-        if nav
-            .bot_helper_home(server, ws, [bot.session.id.as_str()])
-            .is_none()
+        let distinct_home = bot.workspace.is_some_and(|home| {
+            bot.session.workspace_id.is_some()
+                && is_main(home, bot.session)
+                && !home.id.eq_ignore_ascii_case(&ws.id)
+        });
+        if !self.project.is_some_and(|project| project.is_bot)
+            || self.session.workspace_id.is_none()
+            || self.session.is_detached
+            || !self.attached()
+            || !distinct_home
         {
             return Target::Unmanaged;
         }
         Target::Workspace(ws.id.clone())
+    }
+
+    fn attached(&self) -> bool {
+        let chat = self.session;
+        chat.created_by_agent_machine_id
+            .as_deref()
+            .zip(chat.created_by_agent_id.as_deref())
+            .or_else(|| {
+                chat.forked_from_agent_machine_id
+                    .as_deref()
+                    .zip(chat.forked_from_agent_id.as_deref())
+            })
+            .is_some_and(|(machine, id)| {
+                !machine.trim().is_empty()
+                    && !id.trim().is_empty()
+                    && (machine != self.source.0 || !id.eq_ignore_ascii_case(&chat.id))
+            })
     }
 
     fn chat_target(&self) -> Target {
@@ -130,50 +121,4 @@ fn is_main(workspace: &Workspace, session: &Session) -> bool {
         .main_session_id
         .as_deref()
         .is_some_and(|id| id.eq_ignore_ascii_case(&session.id))
-}
-
-fn assignment<'a>(source: Source<'a>, session: &Session) -> Option<Option<&'a Workspace>> {
-    let (server, _, nav) = source;
-    let mut panes = nav.panes.iter().filter(|p| {
-        p.session_id()
-            .is_some_and(|id| id.eq_ignore_ascii_case(&session.id))
-    });
-    let pane = panes.next();
-    if panes.next().is_some()
-        || pane
-            .and_then(|p| p.resource_server_id.as_deref())
-            .is_some_and(|id| id != server)
-    {
-        return None;
-    }
-    let mut homes = nav.workspaces.iter().filter(|ws| is_main(ws, session));
-    let main = homes.next();
-    if homes.next().is_some() {
-        return None;
-    }
-    let assignments = [
-        session.workspace_id.as_deref(),
-        pane.map(|p| p.workspace_id.as_str()),
-        main.map(|ws| ws.id.as_str()),
-    ];
-    let mut ids = assignments.into_iter().flatten();
-    let Some(id) = ids.next() else {
-        return Some(None);
-    };
-    if id.trim().is_empty() || ids.any(|other| !other.eq_ignore_ascii_case(id)) {
-        return None;
-    }
-    let mut workspaces = nav
-        .workspaces
-        .iter()
-        .filter(|ws| ws.id.eq_ignore_ascii_case(id));
-    let ws = workspaces.next()?;
-    if workspaces.next().is_some() || ws.server_id != server || ws.is_archived {
-        return None;
-    }
-    let assigned = session.workspace_id.is_some() || main.is_some();
-    if assigned && !ws.project_id.eq_ignore_ascii_case(&session.project_id) {
-        return None;
-    }
-    Some(Some(ws))
 }

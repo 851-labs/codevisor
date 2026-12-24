@@ -3,7 +3,7 @@ use super::{
     requests::{Load, Refresh},
     routes::Loaded,
 };
-use crate::conversation::Navigation;
+use crate::conversation::{Navigation, Snapshot};
 use anyhow::Result;
 use desktop_core::ConnectionId;
 use gpui::Context;
@@ -27,6 +27,19 @@ impl BotSidebar {
         Load::invalidate(connection, cx);
         self.load(index, Refresh::Roster, cx);
         cx.notify();
+    }
+
+    pub fn refresh_sections(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
+        let Some(index) = self.index(connection) else {
+            return;
+        };
+        let server = &self.servers[index];
+        let refresh = if self.uses_navigation_feed && server.available() {
+            Refresh::Sections
+        } else {
+            Refresh::Roster
+        };
+        self.load(index, refresh, cx);
     }
 
     pub fn refresh_navigation(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
@@ -61,18 +74,25 @@ impl BotSidebar {
         }
     }
 
-    pub(super) fn reload_after_write(&mut self, cx: &mut Context<Self>) {
-        for server in &mut self.servers {
-            server.loading = None;
-            Load::invalidate(server.client.connection_id(), cx);
+    pub(super) fn finish_local_write(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
+        if let Some(index) = self.index(connection)
+            && let Some(refresh) = self.servers[index].queued.take()
+        {
+            Load::invalidate(connection, cx);
+            self.load(index, refresh, cx);
         }
-        self.refresh(cx);
+        cx.notify();
     }
 
     pub(super) fn load(&mut self, index: usize, refresh: Refresh, cx: &mut Context<Self>) {
         let server = &mut self.servers[index];
+        if self.uses_navigation_feed
+            && (server.navigation.is_none() || refresh == Refresh::Navigation)
+        {
+            return;
+        }
         if let Some(active) = &server.loading {
-            if refresh == Refresh::Roster && active.refresh == Refresh::Navigation {
+            if refresh == Refresh::Roster && active.refresh != Refresh::Roster {
                 server.loading = None;
             } else {
                 if active.started() {
@@ -92,6 +112,7 @@ impl BotSidebar {
         server.queued = None;
         server.loading = Some(Load::start(
             server.origin(),
+            self.uses_navigation_feed,
             self.directory.as_deref(),
             refresh,
             cx,
@@ -122,20 +143,16 @@ impl BotSidebar {
         let preview_error = server.preview_error;
         let reveal = self.selected().is_none();
         if let Err(error) = result.and_then(|loaded| self.accept(index, loaded)) {
-            self.roster.remove(&origin.machine.id);
-            if let Some(profile) = &self.profile {
-                profile.invalidate_menus(cx);
-            }
-            self.servers[index].failed(error);
-            self.invalidate_actions();
-        }
-        if registered != self.servers[index].status.registered() {
+            self.retire_mismatched_roster(index, error, cx);
+        } else if registered != self.servers[index].status.registered() {
             self.configure_editors();
         }
-        if queued == Some(Refresh::Navigation) && self.servers[index].available() {
-            self.refresh_navigation(origin.connection(), cx);
+        if let Some(refresh) = queued
+            && self.servers[index].available()
+        {
+            self.load(index, refresh, cx);
         }
-        if !preview {
+        if !preview && !self.uses_navigation_feed {
             self.load_missing_activity(cx);
         }
         let server = &self.servers[index];
@@ -145,6 +162,24 @@ impl BotSidebar {
         } else {
             self.publish(reveal, cx);
         }
+    }
+
+    pub(super) fn retire_mismatched_roster(
+        &mut self,
+        index: usize,
+        error: anyhow::Error,
+        cx: &mut Context<Self>,
+    ) {
+        let server = &mut self.servers[index];
+        self.roster.remove(&server.machine.id);
+        if let Some(profile) = &self.profile {
+            profile.invalidate_menus(cx);
+        }
+        server.loading = None;
+        server.queued = None;
+        server.failed(error);
+        self.invalidate_actions();
+        self.configure_editors();
     }
 
     fn load_missing_activity(&mut self, cx: &mut Context<Self>) {
@@ -164,7 +199,24 @@ impl BotSidebar {
         let server = &mut self.servers[index];
         let machine = &server.machine.id;
         match loaded {
-            Loaded::Roster { snapshot, sections } => {
+            Loaded::Roster {
+                bots,
+                navigation,
+                sections,
+            } => {
+                let projection = server
+                    .navigation
+                    .as_ref()
+                    .map(|view| view.projection())
+                    .or(navigation.as_ref());
+                let snapshot = if let Some(nav) = projection {
+                    nav.verify(machine, &bots)?;
+                    nav.snapshot(machine, bots)
+                } else if bots.is_empty() && !self.uses_navigation_feed {
+                    Snapshot::default()
+                } else {
+                    anyhow::bail!("The machine is missing its navigation snapshot.");
+                };
                 self.roster.replace(machine, snapshot);
                 server.preview_error = false;
                 server.status = match sections {
@@ -175,19 +227,27 @@ impl BotSidebar {
                     None => Status::SectionsUnavailable,
                 };
             }
+            Loaded::Sections(sections) => {
+                if let Some(document) = sections {
+                    server.sections = document;
+                    server.status = Status::Ready;
+                } else {
+                    server.status = Status::SectionsUnavailable;
+                }
+            }
             Loaded::Navigation(navigation) => {
                 server.preview_error = navigation.is_none();
                 if let Some(nav) = navigation
                     && server.available()
                 {
-                    self.update_previews(index, nav)?;
+                    self.update_previews(index, &nav)?;
                 }
             }
         }
         Ok(())
     }
 
-    fn update_previews(&mut self, index: usize, nav: Navigation) -> Result<()> {
+    pub(super) fn update_previews(&mut self, index: usize, nav: &Navigation) -> Result<()> {
         let machine = &self.servers[index].machine.id;
         let bots = self
             .roster

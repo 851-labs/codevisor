@@ -5,6 +5,7 @@ mod documents;
 mod drag;
 mod loading;
 mod menu;
+mod navigation;
 mod profile;
 mod refresh;
 mod requests;
@@ -18,6 +19,7 @@ use crate::{
     editor::{Editor, EditorHost, Target},
     search::SearchMenu,
 };
+pub use actions::BotAttentionChange;
 use desktop_core::Client;
 use desktop_ui::run_in;
 pub use destinations::BotDestination;
@@ -25,6 +27,7 @@ use gpui::{
     App, Context, EventEmitter, FocusHandle, ListAlignment, ListOffset, ListState, Task, Window, px,
 };
 pub(crate) use loading::Availability;
+pub use navigation::BotNavigation;
 pub use profile::MachineFavorites;
 use profile::Profile;
 use roster::{Display, Roster, Row};
@@ -40,6 +43,7 @@ pub struct BotSidebar {
     initial: Option<Client>,
     discovery: Option<Task<()>>,
     routed: bool,
+    uses_navigation_feed: bool,
     routes: routes::Routes,
     servers: Vec<Server>,
     route_error: Option<String>,
@@ -87,6 +91,18 @@ impl BotSidebar {
         Self::start(client, Some(profile_dir.to_owned()), machine_id, cx)
     }
 
+    pub fn new_in_desk(
+        client: Client,
+        profile_dir: &Path,
+        machine_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut sidebar = Self::start(client, Some(profile_dir.to_owned()), machine_id, cx);
+        sidebar.uses_navigation_feed = true;
+        sidebar.display.window_selection = true;
+        sidebar
+    }
+
     pub fn reset_local(profile_dir: &Path, cx: &mut App) -> Task<io::Result<()>> {
         Profile::reset(profile_dir, None, cx)
     }
@@ -113,6 +129,7 @@ impl BotSidebar {
             initial: Some(client),
             discovery: None,
             routed: false,
+            uses_navigation_feed: false,
             routes: routes::Routes::default(),
             servers: Vec::new(),
             generation: Rc::default(),
@@ -319,9 +336,15 @@ impl BotSidebar {
                 return;
             }
             match event {
-                BotEvent::Changed => {
-                    sidebar.reload_after_write(cx);
-                    cx.emit(BotEvent::Changed);
+                BotEvent::Changed(connection) => {
+                    if sidebar
+                        .servers
+                        .iter()
+                        .any(|s| s.client.connection_id() == *connection)
+                    {
+                        sidebar.reload_machine_after_write(*connection, cx);
+                        cx.emit(event.clone());
+                    }
                 }
                 BotEvent::OpenSession(id) => sidebar.emit_session(&origin, id.clone(), cx),
                 BotEvent::Home => sidebar.open(None, cx),

@@ -1,8 +1,9 @@
 use std::time::Duration;
 
 use desktop_core::segment;
+use desktop_transcript::{SessionSummaryUpdate, TranscriptPane};
 use desktop_ui::{run, run_in};
-use gpui::{Context, Window};
+use gpui::{Context, Entity, Window};
 
 use crate::{
     ChatPane,
@@ -12,7 +13,37 @@ use crate::{
 };
 
 impl ChatPane {
+    pub(super) fn session_summary(
+        &mut self,
+        source: &Entity<TranscriptPane>,
+        update: &SessionSummaryUpdate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if source == &self.transcript
+            && self.bot == crate::BotState::Ordinary
+            && self.session_id == self.api.session
+            && self.refresh_task.is_none()
+            && !self.reload
+            && self.load_error.is_none()
+            && self.busy.is_none()
+            && self.question.is_none()
+            && source.read(cx).pending_question().is_none()
+            && let Some(detail) = &mut self.detail
+            && self
+                .outbox
+                .read(cx)
+                .accept_rename(&self.api, detail, update)
+        {
+            return;
+        }
+        self.refresh(window, cx);
+    }
+
     pub(crate) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(detail) = &mut self.detail {
+            detail.invalidate_summary();
+        }
         if self.refresh_task.is_some() {
             self.reload = true;
             return;

@@ -267,7 +267,7 @@ impl Editor {
                             catalog.accept(capability);
                         }
                         if editor.target.edited().is_some() {
-                            cx.emit(BotEvent::Changed);
+                            cx.emit(BotEvent::Changed(editor.client.connection_id()));
                         }
                     }
                     Err(err) => editor.fail(err),
@@ -299,9 +299,9 @@ impl Editor {
             Ok(saved) => saved,
             Err(error) => return self.fail(error),
         };
-        cx.emit(BotEvent::Changed);
         match saved {
             Saved::Current(bot) => {
+                cx.emit(BotEvent::Changed(self.client.connection_id()));
                 if self.target.edited().is_none()
                     && self
                         .machine
@@ -316,6 +316,12 @@ impl Editor {
                 machine,
                 route,
             } => {
+                if let Some(destination) = route.as_ref().filter(|r| r.check().is_ok()) {
+                    cx.emit(BotEvent::Changed(destination.client().connection_id()));
+                }
+                if matches!(self.target, Target::Fork(_)) {
+                    cx.emit(BotEvent::Changed(self.client.connection_id()));
+                }
                 let open = self.config.open_remote.clone();
                 let verb = if matches!(self.target, Target::Fork(_)) {
                     "Forked"

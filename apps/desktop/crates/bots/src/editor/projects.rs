@@ -276,7 +276,7 @@ impl Editor {
     }
 
     fn local_project(&mut self, project: &Project, window: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(BotEvent::Changed);
+        cx.emit(BotEvent::Changed(self.client.connection_id()));
         sources::record(&mut self.projects, project);
         if project.eligible() {
             self.review_project(project.clone(), true, window, cx);
@@ -330,7 +330,7 @@ impl Editor {
                 match result {
                     Ok(bot) => {
                         editor.target = Target::Edit(bot);
-                        cx.emit(BotEvent::Changed);
+                        cx.emit(BotEvent::Changed(editor.client.connection_id()));
                     }
                     Err(err) => editor.fail(err),
                 }
