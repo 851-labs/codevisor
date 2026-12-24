@@ -3,7 +3,11 @@ mod peer;
 pub(super) use peer::PreviewTarget;
 mod rename;
 
-use super::{Desk, Destination, panes::Content, workspace::Tab};
+use super::{
+    Desk, Destination,
+    panes::Content,
+    workspace::{Checkout, Tab},
+};
 use crate::profile::Preview;
 use desktop_core::{navigation::Pane, segment};
 use desktop_inspector::{FilePane, FileRoute};
@@ -88,7 +92,7 @@ impl Desk {
             return;
         };
         let view = view.clone();
-        let Some(root) = self.file_root().map(str::to_owned) else {
+        let Some(Checkout { root, .. }) = self.file_checkout() else {
             return;
         };
         if view.update(cx, |file, cx| {
@@ -130,14 +134,16 @@ impl Desk {
         }) else {
             return;
         };
-        let root = self.nav.directory(ws, Some(chat)).unwrap_or_default();
+        let Some(checkout) = Checkout::at(&self.nav, ws, Some(chat)) else {
+            return;
+        };
         if let Some(FileRoute::Reveal {
             path,
             line,
             rendered,
-        }) = FileRoute::from_document(root, &target.path, target.line)
+        }) = FileRoute::from_document(&checkout.root, &target.path, target.line)
         {
-            self.open_path(&path, Mode::Reveal { line, rendered }, window, cx);
+            self.open_in_checkout(checkout, &path, Mode::Reveal { line, rendered }, window, cx);
         }
     }
 
@@ -150,12 +156,34 @@ impl Desk {
         self.open_path(&path, Mode::Keep, window, cx);
     }
 
+    pub(super) fn edit_change(
+        &mut self,
+        checkout: Checkout,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_in_checkout(checkout, path, Mode::Keep, window, cx);
+    }
+
     fn open_path(&mut self, path: &str, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(checkout) = self.file_checkout() {
+            self.open_in_checkout(checkout, path, mode, window, cx);
+        }
+    }
+
+    fn open_in_checkout(
+        &mut self,
+        checkout: Checkout,
+        path: &str,
+        mode: Mode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(ws) = self.workspace().filter(|ws| !ws.is_archived) else {
             return;
         };
-        let root = self.file_root().unwrap_or_default();
-        let path = FilePane::resolve_path(root, path);
+        let path = FilePane::resolve_path(&checkout.root, path);
         if path.is_empty() {
             return;
         }
@@ -165,7 +193,7 @@ impl Desk {
                 _ => (None, false),
             };
             self.preview_document(
-                root.to_owned(),
+                checkout.root,
                 PreviewTarget::Document {
                     path,
                     line,
@@ -177,7 +205,16 @@ impl Desk {
             return;
         }
         let ws = ws.id.clone();
-        self.request_file(&ws, Request::Open { path, mode }, window, cx);
+        self.request_file(
+            &ws,
+            Request::Open {
+                path,
+                mode,
+                checkout,
+            },
+            window,
+            cx,
+        );
     }
 
     fn request_file(
@@ -200,8 +237,24 @@ impl Desk {
                         return;
                     }
                 }
-                Request::Open { path, mode } if self.state.selected.as_deref() == Some(ws) => {
-                    let plan = model::plan(&self.nav, &self.state, ws, &path, &mode);
+                Request::Open {
+                    path,
+                    mode,
+                    checkout,
+                } if self.state.selected.as_deref() == Some(ws)
+                    && self
+                        .nav
+                        .workspace(ws)
+                        .is_some_and(|workspace| checkout.current(&self.nav, workspace)) =>
+                {
+                    let plan = model::plan(
+                        &self.nav,
+                        &self.state,
+                        ws,
+                        &path,
+                        &mode,
+                        checkout.id.as_deref(),
+                    );
                     let target = match plan {
                         Plan::Select(id) => {
                             let id = id.to_owned();
@@ -221,6 +274,7 @@ impl Desk {
                             ws: ws.into(),
                             id,
                             original,
+                            checkout,
                             path,
                             mode,
                             previous: self.destination(),
@@ -271,6 +325,7 @@ impl Desk {
             .entry(ws.to_owned())
             .or_default()
             .select(id);
+        self.sections.reveal.set(true);
         if mode != Mode::Preview {
             self.panels.drawer = None;
         }
@@ -286,10 +341,12 @@ impl Desk {
     fn write_document(&self, write: Write, window: &mut Window, cx: &mut Context<Self>) {
         let client = self.client.clone();
         let endpoint = pane_endpoint(&write.ws, &write.id);
-        let body = Tab::new("file", &FilePane::file_name(&write.path))
-            .file(&write.path)
-            .body();
         let replace = write.original.is_some();
+        let mut tab = Tab::new("file", &FilePane::file_name(&write.path)).file(&write.path);
+        if !replace {
+            tab = tab.checkout(write.checkout.id.as_deref());
+        }
+        let body = tab.body();
         run_in(
             window,
             cx,
@@ -325,6 +382,11 @@ impl Desk {
         if pane.id != write.id
             || pane.workspace_id != write.ws
             || document(&pane) != Some(write.path.as_str())
+            || pane.checkout_id != write.checkout.id
+            || self
+                .nav
+                .workspace(&write.ws)
+                .is_none_or(|ws| !write.checkout.current(&self.nav, ws))
             || !model::apply_write(&mut self.nav, write.original.as_ref(), pane)
         {
             self.refresh();
@@ -358,6 +420,7 @@ struct Write {
     ws: String,
     id: String,
     original: Option<Pane>,
+    checkout: Checkout,
     previous: Option<Destination>,
     path: String,
     mode: Mode,

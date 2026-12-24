@@ -1,4 +1,7 @@
+mod checkout;
 mod closing;
+mod review;
+pub(super) use checkout::Checkout;
 mod reopen;
 mod runner;
 mod selection;
@@ -56,6 +59,11 @@ impl Tab {
             );
         }
         Self::new("file", "Open File").file(&path)
+    }
+
+    pub(super) fn checkout(mut self, id: Option<&str>) -> Self {
+        self.checkout_id = id.map(str::to_owned);
+        self
     }
 
     pub(super) fn file(mut self, path: &str) -> Self {
@@ -125,21 +133,17 @@ impl Tab {
         tab.metadata = Some(json!({"schemaVersion":1}).to_string());
         tab
     }
-    pub(super) fn review_path(metadata: Option<&str>) -> Option<String> {
-        let data: Value = serde_json::from_str(metadata?).ok()?;
-        data.get("path")?.as_str().map(str::to_owned)
-    }
-
-    fn matches_file(&self, pane: &Pane) -> bool {
+    fn matches_file(&self, pane: &Pane, root: &str) -> bool {
         if pane.pane_type != self.kind
             || pane.provider_id != self.provider
             || pane.resource_id != self.resource
+            || pane.checkout_id != self.checkout_id
+            || pane.resource_server_id != self.resource_server_id
         {
             return false;
         }
         if self.kind == "review" {
-            return Self::review_path(pane.metadata.as_deref()).unwrap_or_default()
-                == Self::review_path(self.metadata.as_deref()).unwrap_or_default();
+            return self.same_review(pane, root);
         }
         pane.metadata == self.metadata
     }
@@ -177,44 +181,6 @@ impl Tab {
 }
 
 impl Desk {
-    pub(super) fn open_file(
-        &mut self,
-        path: String,
-        diff: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(workspace) = self.workspace().filter(|ws| !ws.is_archived) else {
-            return;
-        };
-        if !diff {
-            self.open_document(path, window, cx);
-            return;
-        }
-        if self.bots.is_some() {
-            let root = self.file_root().unwrap_or_default().to_owned();
-            self.preview_document(
-                root,
-                super::documents::PreviewTarget::Diff(path),
-                window,
-                cx,
-            );
-            return;
-        }
-        let mut tab = Tab::new("review", "Changes");
-        tab.metadata = Some(json!({"schemaVersion":1,"path":path}).to_string());
-        let found = self
-            .nav
-            .panes_for(&workspace.id)
-            .find(|p| tab.matches_file(p))
-            .cloned();
-        if let Some(pane) = found {
-            self.reveal_pane(&pane, None, window, cx);
-        } else {
-            self.create(tab, None, window, cx);
-        }
-    }
-
     pub(super) fn create(
         &mut self,
         tab: Tab,
@@ -478,11 +444,11 @@ mod tests {
             "metadata":json!({"schemaVersion":1, "path":"foo", "viewed":["bar"]}).to_string(),
         }))
         .unwrap();
-        assert!(!tab.matches_file(&pane));
+        assert!(!tab.matches_file(&pane, "/repo"));
         tab.metadata = Some(json!({"path":"foo"}).to_string());
-        assert!(tab.matches_file(&pane));
+        assert!(tab.matches_file(&pane, "/repo"));
         pane.provider_id = "other".into();
-        assert!(!tab.matches_file(&pane));
+        assert!(!tab.matches_file(&pane, "/repo"));
     }
 
     #[test]

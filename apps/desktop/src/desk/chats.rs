@@ -213,7 +213,7 @@ impl Desk {
             match event {
                 ChatEvent::Changed => this.refresh(),
                 ChatEvent::OpenSession(id) => this.pick_session(id, window, cx),
-                ChatEvent::OpenFile(path) => this.open_file(path.clone(), false, window, cx),
+                ChatEvent::OpenFile(path) => this.open_document(path.clone(), window, cx),
                 ChatEvent::OpenDocument(target) => this.open_chat_document(&session_key, target, window, cx),
                 ChatEvent::ThreadChanged => cx.notify(),
                 ChatEvent::DraftChanged(_) => {}

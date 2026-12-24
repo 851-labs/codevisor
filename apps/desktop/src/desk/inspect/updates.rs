@@ -29,7 +29,7 @@ impl Desk {
         Some((self.session_client(server)?, session.to_owned()))
     }
 
-    pub(in crate::desk) fn refresh_gallery(&self, cx: &mut Context<Self>) {
+    pub(in crate::desk) fn inspector_activity(&self, cx: &mut Context<Self>) {
         if self.visible
             && let Some(details) = &self.inspector
         {

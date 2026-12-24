@@ -34,6 +34,15 @@ impl Page {
         })
     }
 
+    pub fn same_files(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+            || (self.data.repository_root == other.data.repository_root
+                && self.data.files.len() == other.data.files.len()
+                && self.data.files.iter().zip(&other.data.files).all(|(a, b)| {
+                    a.path == b.path && a.old_path == b.old_path && a.status == b.status
+                }))
+    }
+
     pub fn selected(&self) -> Option<&Change> {
         let path = self.target.as_deref()?;
         resolve(&self.data, path)
@@ -94,21 +103,11 @@ fn validate(data: &Snapshot) -> Result<()> {
     for file in &data.files {
         ensure!(seen.insert(&file.path), "Duplicate path in Git changes");
         for path in std::iter::once(&file.path).chain(&file.old_path) {
-            ensure!(valid_file(path, windows), "Invalid path in Git changes");
+            ensure!(
+                paths::valid_git_path(path, windows),
+                "Invalid path in Git changes"
+            );
         }
     }
     Ok(())
-}
-
-fn valid_file(path: &str, windows: bool) -> bool {
-    if paths::windows(path) || path.starts_with("~/") || path.contains('\0') {
-        return false;
-    }
-    if windows && path.contains(['\\', ':']) {
-        return false;
-    }
-    path.split('/').all(|part| {
-        !matches!(part, "" | "." | ".." | ".git")
-            && !(windows && (part.eq_ignore_ascii_case(".git") || part.ends_with([' ', '.'])))
-    })
 }

@@ -9,6 +9,7 @@ mod disclosure;
 mod fetch;
 mod info;
 mod meters;
+mod place;
 mod refresh;
 mod runner;
 mod tabs;
@@ -44,6 +45,13 @@ pub enum InspectorTab {
 }
 use InspectorTab as Tab;
 
+pub struct InspectorTarget {
+    pub workspace_id: String,
+    pub session_id: Option<String>,
+    pub cwd: String,
+    pub tab: InspectorTab,
+}
+
 pub struct Inspector {
     clients: InspectorClients,
     workspace_id: String,
@@ -64,6 +72,7 @@ pub struct Inspector {
     loading: HashMap<&'static str, Task<()>>,
     errors: BTreeMap<&'static str, String>,
     tree: Option<Entity<Tree>>,
+    files_changed: bool,
     routes: Routes,
     active_file: Option<String>,
     galleries: HashMap<Tab, refresh::GalleryPanel>,
@@ -92,21 +101,46 @@ impl Inspector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_with_tab(client, workspace_id, session_id, cwd, Tab::Info, window, cx)
+        Self::open(
+            client,
+            InspectorTarget {
+                workspace_id,
+                session_id,
+                cwd,
+                tab: Tab::Info,
+            },
+            None,
+            window,
+            cx,
+        )
     }
 
-    pub fn new_with_tab(
+    pub fn open(
         clients: impl Into<InspectorClients>,
-        workspace_id: String,
-        session_id: Option<String>,
-        cwd: String,
-        tab: Tab,
+        target: InspectorTarget,
+        previous: Option<&Entity<Self>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         crate::keyboard::install(cx);
+        let clients = clients.into();
+        let InspectorTarget {
+            workspace_id,
+            session_id,
+            cwd,
+            tab,
+        } = target;
+        let existing = previous
+            .map(|view| view.read(cx))
+            .filter(|old| {
+                old.clients.workspace.connection_id() == clients.workspace.connection_id()
+                    && old.workspace_id == workspace_id
+                    && old.cwd == cwd
+                    && !cwd.is_empty()
+            })
+            .and_then(|old| old.tree.clone());
         let mut inspector = Self {
-            clients: clients.into(),
+            clients,
             workspace_id,
             session_id: session_id.filter(|s| !s.is_empty()),
             cwd,
@@ -125,6 +159,7 @@ impl Inspector {
             loading: HashMap::new(),
             errors: BTreeMap::new(),
             tree: None,
+            files_changed: false,
             routes: Routes::default(),
             active_file: None,
             galleries: HashMap::new(),
@@ -135,6 +170,9 @@ impl Inspector {
             visible_changes: 12,
             tick: 0,
         };
+        if let Some(tree) = existing {
+            inspector.bind_tree(tree, window, cx);
+        }
         if tab == Tab::Info || !inspector.available().contains(&tab) {
             inspector.refresh(cx);
         } else {
@@ -231,7 +269,8 @@ impl Inspector {
         self.errors.clear();
         self.tick = 0;
         match tab {
-            Tab::Files if self.tree.is_none() => {
+            Tab::Files if self.tree.is_some() => self.files_changed = true,
+            Tab::Files => {
                 let tree = cx.new(|cx| {
                     Tree::new(self.clients.workspace.clone(), self.cwd.clone(), window, cx)
                         .compact()
@@ -239,12 +278,7 @@ impl Inspector {
                 if let Some(path) = &self.active_file {
                     tree.update(cx, |tree, cx| tree.select_file(path, cx));
                 }
-                cx.subscribe_in(&tree, window, |this, _, route: &FileRoute, win, cx| {
-                    this.routes.dispatch(route, win, cx)
-                })
-                .detach();
-                self.forward(&tree, cx);
-                self.tree = Some(tree);
+                self.bind_tree(tree, window, cx);
             }
             Tab::Media | Tab::Links if !self.galleries.contains_key(&tab) => {
                 self.create_gallery(tab, window, cx);
@@ -252,6 +286,15 @@ impl Inspector {
             _ => self.refresh(cx),
         }
         cx.notify();
+    }
+
+    fn bind_tree(&mut self, tree: Entity<Tree>, window: &mut Window, cx: &mut Context<Self>) {
+        cx.subscribe_in(&tree, window, |this, _, route: &FileRoute, win, cx| {
+            this.routes.dispatch(route, win, cx)
+        })
+        .detach();
+        self.forward(&tree, cx);
+        self.tree = Some(tree);
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -265,6 +308,7 @@ impl Inspector {
             Tab::Media | Tab::Links => self.refresh_gallery(cx),
             Tab::Files => {
                 if let Some(tree) = &self.tree {
+                    self.files_changed = false;
                     tree.update(cx, |v, cx| v.refresh(cx));
                 }
             }
@@ -293,6 +337,13 @@ impl Inspector {
     fn poll(&mut self, cx: &mut Context<Self>) {
         self.tick = self.tick.wrapping_add(1);
         match self.tab {
+            Tab::Files if self.files_changed => {
+                if let Some(tree) = &self.tree
+                    && tree.update(cx, Tree::refresh_when_idle)
+                {
+                    self.files_changed = false;
+                }
+            }
             Tab::Machine if self.tick.is_multiple_of(3) => {
                 self.load_stats(cx);
                 self.load_desktop(cx);

@@ -1,7 +1,9 @@
 mod activity;
+mod git;
 mod runner;
 
 pub use activity::{AgentPaneStatus, TerminalActivity};
+pub use git::{Git, PullRequest, PullRequestChecks, PullRequestState};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -182,24 +184,27 @@ impl Workspace {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Git {
-    pub branch: Option<String>,
-    pub pull_request: Option<PullRequest>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct PullRequest {
-    pub number: u64,
-    pub url: String,
-    pub state: String,
-}
-
-#[derive(Clone, Debug, Deserialize)]
 pub struct Checkout {
     pub id: String,
     pub path: String,
+    pub project_id: Option<String>,
+    pub server_id: Option<String>,
+    pub retired_at: Option<String>,
+    pub worktree_name: Option<String>,
+    pub git: Option<Git>,
+}
+
+impl Checkout {
+    pub fn belongs_to(&self, server: &str, project: &str) -> bool {
+        self.retired_at.is_none()
+            && self
+                .project_id
+                .as_deref()
+                .is_none_or(|id| id.eq_ignore_ascii_case(project))
+            && self.server_id.as_deref().is_none_or(|id| id == server)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]

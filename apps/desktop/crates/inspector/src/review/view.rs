@@ -1,7 +1,8 @@
 use super::*;
 impl Review {
     fn scope_picker(&self, cx: &App, weak: WeakEntity<Self>) -> impl IntoElement + use<> {
-        let current = self.preferences.mode;
+        let focus = self.focus.clone();
+        let current = self.changes.preferences.mode;
         let runner = self.client.is_runner();
         Button::new("scope")
             .small()
@@ -23,7 +24,7 @@ impl Review {
                             }),
                     );
                 }
-                menu
+                menu.action_context(focus.clone())
             })
     }
 
@@ -39,6 +40,7 @@ impl Review {
         .on_click(cx.listener(|this, _, win, cx| {
             if this.picking {
                 this.picking = false;
+                this.focus.focus(win, cx);
                 cx.notify();
             } else {
                 this.choose_branch(win, cx);
@@ -111,11 +113,11 @@ impl Review {
             let text = if page.data.truncated {
                 "This file is outside the returned change list."
             } else {
-                "This file is unchanged. Choose another changed file above."
+                "This file isn’t in the comparison. Choose another changed file above."
             };
             return Some(hint("Changes", text, I::GitCompare, cx));
         }
-        let scope = self.preferences.mode;
+        let scope = self.changes.preferences.mode;
         let summary = match scope {
             Scope::Branch => {
                 let base = self.base_name().unwrap_or("the base branch");
@@ -170,8 +172,9 @@ impl Review {
                 button(("ref", i), title, i == 0, cx)
                     .justify_start()
                     .truncate()
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.change_base(name.clone(), cx);
+                        this.focus.focus(window, cx);
                     }))
             }))
     }
@@ -202,6 +205,7 @@ impl Review {
             ));
         }
         let selected = page.target.clone();
+        let focus = self.focus.clone();
         let picker = Button::new("changes")
             .small()
             .ghost()
@@ -232,7 +236,10 @@ impl Review {
                             }),
                     );
                 }
-                menu.scrollable(true).max_h(px(380.)).max_w(px(500.))
+                menu.action_context(focus.clone())
+                    .scrollable(true)
+                    .max_h(px(380.))
+                    .max_w(px(500.))
             });
         let title = if let Some(target) = &page.target {
             paths::relative(&self.cwd, target)
@@ -241,7 +248,7 @@ impl Review {
                 .prepared
                 .files
                 .iter()
-                .filter(|file| self.preferences.viewed.has(file))
+                .filter(|file| self.changes.preferences.viewed.has(file))
                 .count();
             format!("{n} viewed")
         };
@@ -275,7 +282,7 @@ impl Review {
             .p(px(6.))
             .flex_shrink_0()
             .child(self.scope_picker(cx, cx.weak_entity()))
-            .when(self.preferences.mode == Scope::Branch, |bar| {
+            .when(self.changes.preferences.mode == Scope::Branch, |bar| {
                 bar.child(self.base_picker(cx))
             })
             .child(div().flex_1())
@@ -343,7 +350,18 @@ impl Render for Review {
             .text_size(px(12.))
             .overflow_hidden()
             .child(self.controls(cx))
-            .when(self.picking, |v| v.child(self.choices(cx)))
+            .when(self.picking, |v| {
+                v.child(self.choices(cx).capture_action(cx.listener(
+                    |this, _: &gpui_component::input::Escape, window, cx| {
+                        if !this.branch.read(cx).is_composing() {
+                            this.picking = false;
+                            this.focus.focus(window, cx);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    },
+                )))
+            })
             .child(
                 self.file_picker(cx)
                     .border_b_1()
@@ -387,8 +405,12 @@ fn viewed_button(weak: WeakEntity<Review>, path: SharedString, cx: &App) -> AnyE
         .read_with(cx, |review, _| {
             let prepared = &review.changes.page()?.prepared;
             let file = prepared.find(&path)?;
-            file.can_mark()
-                .then(|| (review.preferences.viewed.has(file), prepared.clone()))
+            file.can_mark().then(|| {
+                (
+                    review.changes.preferences.viewed.has(file),
+                    prepared.clone(),
+                )
+            })
         })
         .ok()
         .flatten();

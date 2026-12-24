@@ -114,6 +114,19 @@ pub fn extension(path: &str) -> String {
         .unwrap_or_default()
 }
 
+pub fn valid_git_path(path: &str, windows: bool) -> bool {
+    if self::windows(path) || path.starts_with("~/") || path.contains('\0') {
+        return false;
+    }
+    if windows && path.contains(['\\', ':']) {
+        return false;
+    }
+    path.split('/').all(|part| {
+        !matches!(part, "" | "." | ".." | ".git")
+            && !(windows && (part.eq_ignore_ascii_case(".git") || part.ends_with([' ', '.'])))
+    })
+}
+
 pub fn valid_leaf(name: &str) -> bool {
     !matches!(name.trim(), "" | "." | "..") && !name.contains(['/', '\\', '\0'])
 }

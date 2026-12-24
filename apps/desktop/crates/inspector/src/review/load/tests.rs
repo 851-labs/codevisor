@@ -24,22 +24,42 @@ fn files(revision: &str, paths: &[&str]) -> Arc<Snapshot> {
     comparison("/repo", revision, Value::Array(files))
 }
 
-fn complete(changes: &mut Changes, request: Request, data: Arc<Snapshot>) {
+fn complete(changes: &mut Changes, request: Request, data: Arc<Snapshot>) -> bool {
     let ticket = request.ticket;
     let prepared = request.prepare(data).unwrap();
-    assert!(changes.finish(ticket, Ok(prepared)));
+    changes.finish(ticket, Ok(prepared)).expect("current load")
 }
 
-fn refresh(changes: &mut Changes, data: Arc<Snapshot>) {
+fn refresh(changes: &mut Changes, data: Arc<Snapshot>) -> bool {
     let request = changes.begin(Load::Refresh).unwrap();
     assert_eq!(request.revision(), None);
-    complete(changes, request, data);
+    complete(changes, request, data)
 }
 
 fn select(changes: &mut Changes, target: Option<String>) {
     let request = changes.begin(Load::Select(target)).unwrap();
     let data = request.local.clone().unwrap();
-    complete(changes, request, data);
+    assert!(complete(changes, request, data));
+}
+
+#[test]
+fn only_listing_changes_in_a_new_comparison_require_a_tree_refresh() {
+    let prepare = |data| Page::prepare(data, None, &Prepared::default()).unwrap();
+    let a = prepare(files("a", &["one", "two"]));
+    let different_contents = prepare(files("b", &["one", "two"]));
+    let moved = prepare(files("c", &["one", "renamed"]));
+    let removed = prepare(files("d", &["one"]));
+    let deleted = prepare(comparison(
+        "/repo",
+        "e",
+        json!([{
+            "path":"one","status":"deleted","oldText":"before"
+        }]),
+    ));
+    assert!(a.same_files(&different_contents));
+    assert!(!a.same_files(&moved));
+    assert!(!moved.same_files(&removed));
+    assert!(!removed.same_files(&deleted));
 }
 
 #[test]
@@ -65,6 +85,56 @@ fn menu_choices_follow_paths_across_reordering_and_ignore_removed_files() {
 }
 
 #[test]
+fn only_an_accepted_pick_changes_the_review_snapshot() {
+    let mut changes = Changes::new(Some("/repo/a".into()));
+    let data = files("one", &["a", "b"]);
+    assert!(!refresh(&mut changes, data.clone()));
+    assert!(changes.begin(Load::Select(Some("b".into()))).is_none());
+    let pick = Load::Select(Some("/repo/b".into()));
+    let request = changes.begin(pick).unwrap();
+    assert_eq!(changes.preferences.path.as_deref(), Some("/repo/a"));
+    let ticket = request.ticket;
+    let invalid = request.prepare(files("bad", &["../outside"]));
+    assert!(invalid.is_err());
+    assert_eq!(changes.finish(ticket, invalid), Some(false));
+    assert_eq!(changes.page().unwrap().open_path(), Some("/repo/a"));
+    assert_eq!(changes.preferences.path.as_deref(), Some("/repo/a"));
+    select(&mut changes, Some("/repo/b".into()));
+    assert_eq!(changes.preferences.path.as_deref(), Some("/repo/b"));
+    let all = changes.begin(Load::Select(None)).unwrap();
+    assert_eq!(changes.preferences.path.as_deref(), Some("/repo/b"));
+    assert!(complete(&mut changes, all, data));
+    assert_eq!(
+        serde_json::from_str::<Value>(&changes.preferences.metadata()).unwrap(),
+        json!({"schemaVersion":1,"mode":"uncommitted","viewed":{}})
+    );
+}
+
+#[test]
+fn a_new_comparison_keeps_only_picks_that_still_resolve() {
+    for (pick, expected) in [
+        (Some("/repo/b"), Some("/repo/b")),
+        (Some("/repo/gone"), Some("/repo/c")),
+        (None, None),
+    ] {
+        let mut changes = Changes::new(Some("/repo/a".into()));
+        refresh(&mut changes, files("one", &["a", "b", "gone"]));
+        let older = changes
+            .begin(Load::Select(pick.map(str::to_owned)))
+            .unwrap();
+        let ticket = older.ticket;
+        let result = older.prepare(files("one", &["a", "b", "gone"]));
+        changes.preferences.path = Some("/repo/c".into());
+        changes.preferences.mode = Scope::Staged;
+        let changed = refresh(&mut changes, files("two", &["b", "c"]));
+        assert_eq!(changed, expected != Some("/repo/c"));
+        assert_eq!(changes.finish(ticket, result), None);
+        assert_eq!(changes.page().unwrap().target.as_deref(), expected);
+        assert_eq!(changes.preferences.path.as_deref(), expected);
+    }
+}
+
+#[test]
 fn a_late_poll_cannot_overwrite_a_newer_selection_or_its_revision() {
     let mut changes = Changes::new(None);
     refresh(&mut changes, files("one", &["a", "b"]));
@@ -72,7 +142,7 @@ fn a_late_poll_cannot_overwrite_a_newer_selection_or_its_revision() {
     let ticket = older.ticket;
     let result = older.prepare(files("late", &["c"]));
     select(&mut changes, Some("/repo/b".into()));
-    assert!(!changes.finish(ticket, result));
+    assert_eq!(changes.finish(ticket, result), None);
     assert_eq!(changes.page().unwrap().open_path(), Some("/repo/b"));
     assert_eq!(changes.begin(Load::Poll).unwrap().revision(), Some("one"));
 }
@@ -95,7 +165,7 @@ fn a_missing_target_never_falls_back_to_an_unrelated_basename_or_all_files() {
 fn opening_a_rename_uses_the_current_machine_path_and_survives_the_next_revision() {
     let mut changes = Changes::new(Some("c:/repo/SRC/old.rs".into()));
     let root = r"C:\Repo";
-    refresh(
+    assert!(refresh(
         &mut changes,
         comparison(
             root,
@@ -104,10 +174,19 @@ fn opening_a_rename_uses_the_current_machine_path_and_survives_the_next_revision
                 {"path":"src/new.rs","oldPath":"src/old.rs","status":"renamed","omitted":"binary"}
             ]),
         ),
+    ));
+    assert_eq!(
+        changes.preferences.path.as_deref(),
+        Some(r"C:\Repo\src\new.rs")
     );
     assert_eq!(
         changes.page().unwrap().open_path(),
         Some(r"C:\Repo\src\new.rs")
+    );
+    assert!(
+        changes
+            .begin(Load::Select(Some(r"C:\Repo\src\old.rs".into())))
+            .is_none()
     );
     refresh(
         &mut changes,
@@ -135,7 +214,7 @@ fn first_load_failure_polls_without_a_revision_and_recovers_after_the_first_turn
         br#"{"code":"no_turn_snapshot","error":"No turn yet"}"#,
     );
     let result = failure.and_then(|data| first.prepare(Arc::new(data)));
-    assert!(changes.finish(ticket, result));
+    assert_eq!(changes.finish(ticket, result), Some(false));
     let Display::Failed(error) = &changes.display else {
         panic!("expected a review failure")
     };
@@ -154,7 +233,7 @@ fn a_failed_poll_preserves_the_display_and_retries_the_unprepared_revision() {
     let ticket = poll.ticket;
     let result = poll.prepare(files("bad", &["../outside"]));
     assert!(result.is_err());
-    assert!(changes.finish(ticket, result));
+    assert_eq!(changes.finish(ticket, result), Some(false));
     assert!(changes.page().unwrap().prepared.find("a").is_some());
     let retry = changes.begin(Load::Poll).unwrap();
     assert_eq!(retry.revision(), Some("good"));

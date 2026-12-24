@@ -1,3 +1,4 @@
+use super::Checkout;
 use crate::{
     layout::{Layout, LocalTab, Tree},
     profile::{Preview, ServerState},
@@ -59,8 +60,15 @@ pub(super) enum Mode {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Request {
-    Open { path: String, mode: Mode },
-    Rename { from: String, to: String },
+    Open {
+        path: String,
+        mode: Mode,
+        checkout: Checkout,
+    },
+    Rename {
+        from: String,
+        to: String,
+    },
 }
 
 #[derive(Default)]
@@ -122,9 +130,17 @@ pub(super) fn plan<'a>(
     ws: &str,
     target: &str,
     mode: &Mode,
+    checkout: Option<&str>,
 ) -> Plan<'a> {
     let Some(workspace) = nav.workspace(ws).filter(|w| !w.is_archived) else {
         return Plan::Ignore;
+    };
+    let matches = |p: &Pane| {
+        p.workspace_id == ws
+            && p.checkout_id.as_deref() == checkout
+            && p.resource_server_id
+                .as_deref()
+                .is_none_or(|id| id == workspace.server_id)
     };
     let current = state
         .layouts
@@ -134,7 +150,7 @@ pub(super) fn plan<'a>(
     let picker = if let Mode::Navigate(origin) = mode {
         let Some(pane) = nav
             .pane(origin)
-            .filter(|p| p.workspace_id == ws && document(p).is_some())
+            .filter(|p| matches(p) && document(p).is_some())
         else {
             return Plan::Ignore;
         };
@@ -143,6 +159,9 @@ pub(super) fn plan<'a>(
         None
     };
     if let Some(existing) = nav.panes_for(&workspace.id).find(|p| {
+        if !matches(p) {
+            return false;
+        }
         let Some(path) = document(p) else {
             return false;
         };
@@ -164,6 +183,7 @@ pub(super) fn plan<'a>(
             .preview(ws)
             .filter(|slot| slot.matches(nav, ws))
             .and_then(|slot| nav.pane(&slot.pane))
+            .filter(|p| matches(p))
             .map_or(Plan::Create(None), Plan::Retarget);
     }
     Plan::Create(
@@ -184,6 +204,8 @@ pub(super) fn apply_write(nav: &mut Navigation, original: Option<&Pane>, updated
                 p.resource_id != current.resource_id
                     || p.provider_id != current.provider_id
                     || p.pane_type != current.pane_type
+                    || p.checkout_id != current.checkout_id
+                    || p.resource_server_id != current.resource_server_id
             })
         {
             return document(current) == document(&updated);

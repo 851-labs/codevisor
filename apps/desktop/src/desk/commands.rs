@@ -341,12 +341,12 @@ impl Desk {
             SideChat => Tab::new("chat", "Side Chat"),
             Changes => Tab::new("review", "Changes"),
             File => {
-                let Some(root) = self.file_root().filter(|root| !root.is_empty()) else {
+                let Some(checkout) = self.file_checkout() else {
                     self.notice = Some("This workspace has no file directory.".into());
                     cx.notify();
                     return;
                 };
-                Tab::file_picker(root)
+                Tab::file_picker(&checkout.root).checkout(checkout.id.as_deref())
             }
             _ => return,
         };

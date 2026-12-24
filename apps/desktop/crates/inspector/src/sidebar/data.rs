@@ -33,15 +33,10 @@ pub struct Workspace {
     pub id: String,
     pub project_id: String,
     pub default_checkout_id: Option<String>,
+    pub root_directory: Option<String>,
+    #[serde(default)]
+    pub server_id: String,
     pub name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Checkout {
-    pub id: String,
-    pub path: String,
-    pub worktree_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -60,30 +55,7 @@ pub struct Session {
     pub usage: Option<Usage>,
 }
 
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct Git {
-    pub branch: Option<String>,
-    pub detached_head: Option<String>,
-    pub pull_request: Option<PullRequest>,
-}
-
-impl Git {
-    pub fn head(&self) -> Option<&str> {
-        self.branch.as_deref().or(self.detached_head.as_deref())
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PullRequest {
-    pub number: u64,
-    pub title: String,
-    pub url: String,
-    pub state: String,
-    pub checks: String,
-    pub is_draft: bool,
-}
+pub(super) use desktop_core::navigation::{Checkout, Git, PullRequest};
 
 #[derive(Deserialize)]
 pub struct Size {

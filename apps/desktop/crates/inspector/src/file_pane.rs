@@ -3,7 +3,7 @@ use crate::{
     editor::{Documents, Sessions, Source},
     location::Location,
     paths,
-    review::Review,
+    review::{self, Review},
     routes::Routes,
     tree::Tree,
     widgets::*,
@@ -21,6 +21,11 @@ use gpui_kit_assets::IconName as I;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileDeleted {
     pub path: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReviewChanged {
+    pub metadata: String,
 }
 
 pub struct FilePane {
@@ -63,7 +68,24 @@ impl Content {
                 });
                 vec![routes(source, window, cx), forward(source, cx), deleted]
             }
-            Self::Review(review) => vec![forward(review, cx)],
+            Self::Review(review) => {
+                let changed = cx.subscribe(review, |pane, review, _: &review::Changed, cx| {
+                    let review = review.read(cx);
+                    let location = Location::new(&pane.cwd, review.path().unwrap_or_default());
+                    let metadata = review.metadata();
+                    if pane.location.path != location.path {
+                        pane.location = location;
+                        if pane.show_explorer
+                            && let Some(tree) = &pane.explorer
+                        {
+                            tree.update(cx, |tree, cx| tree.select_file(&pane.location.path, cx));
+                        }
+                    }
+                    cx.emit(ReviewChanged { metadata });
+                    cx.notify();
+                });
+                vec![forward(review, cx), changed]
+            }
             Self::Directory(tree) => vec![routes(tree, window, cx), forward(tree, cx)],
             Self::UnavailableAttachment => Vec::new(),
         }
@@ -86,6 +108,7 @@ impl Content {
 }
 
 impl EventEmitter<FileDeleted> for FilePane {}
+impl EventEmitter<ReviewChanged> for FilePane {}
 impl EventEmitter<InspectorEvent> for FilePane {}
 
 impl FilePane {
@@ -110,7 +133,7 @@ impl FilePane {
         cx: &mut Context<Self>,
     ) -> Self {
         crate::keyboard::install(cx);
-        let location = Location::new(&cwd, &path);
+        let mut location = Location::new(&cwd, &path);
         let directory = path.is_empty() || path == cwd || path.ends_with(['/', '\\']);
         let mut sessions = Sessions::default();
         let content = if !location.available_on(&client) {
@@ -126,6 +149,9 @@ impl FilePane {
                     cx,
                 )
             });
+            if review.read(cx).path().is_none() {
+                location.path.clone_from(&cwd);
+            }
             Content::Review(review)
         } else if directory && !location.saved() {
             let tree =
@@ -255,6 +281,8 @@ impl FilePane {
             tree.update(cx, |tree, cx| tree.focus_search(window, cx));
         } else if let Content::File(source) = &self.content {
             source.update(cx, |source, cx| source.focus(window, cx));
+        } else if let Content::Review(review) = &self.content {
+            review.focus_handle(cx).focus(window, cx);
         }
     }
 
@@ -296,6 +324,19 @@ impl FilePane {
         }
     }
 
+    pub fn review_metadata(&self, cx: &App) -> Option<String> {
+        let Content::Review(review) = &self.content else {
+            return None;
+        };
+        Some(review.read(cx).metadata())
+    }
+
+    pub fn set_uncommitted(&mut self, cx: &mut Context<Self>) {
+        if let Content::Review(review) = &self.content {
+            review.update(cx, |model, cx| model.set_uncommitted(cx));
+        }
+    }
+
     pub fn set_project_base(&mut self, base: Option<String>, cx: &mut Context<Self>) {
         if let Content::Review(review) = &self.content {
             review.update(cx, |model, cx| model.set_project_base(base, cx));
@@ -322,6 +363,9 @@ impl FilePane {
                     cx.emit(InspectorEvent::OpenDiff(this.location.path.clone()));
                 }));
             }
+        }
+        if let Content::Review(review) = &pane.content {
+            menu = menu.action_context(review.focus_handle(cx));
         }
         menu = menu.item(
             item("Open File…", I::FolderOpen, Self::toggle_explorer).checked(pane.show_explorer),

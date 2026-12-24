@@ -1,4 +1,4 @@
-use super::{failure::Failure, files::Prepared, snapshot::Page};
+use super::{Preferences, failure::Failure, files::Prepared, snapshot::Page};
 use crate::git::{Scope, Snapshot};
 use anyhow::{Result, ensure};
 use desktop_core::Client;
@@ -18,7 +18,8 @@ pub(super) enum Display {
 
 pub(super) struct Changes {
     pub display: Display,
-    target: Option<String>,
+    pub preferences: Preferences,
+    pending_pick: Option<Option<String>>,
     generation: u64,
 }
 
@@ -31,6 +32,7 @@ pub(super) struct Ticket {
 pub(super) struct Request {
     pub ticket: Ticket,
     target: Option<String>,
+    pending_pick: Option<Option<String>>,
     previous: Arc<Prepared>,
     known: Option<Arc<Snapshot>>,
     local: Option<Arc<Snapshot>>,
@@ -40,7 +42,8 @@ impl Changes {
     pub fn new(target: Option<String>) -> Self {
         Self {
             display: Display::Loading,
-            target,
+            preferences: Preferences::new(target),
+            pending_pick: None,
             generation: 0,
         }
     }
@@ -59,11 +62,12 @@ impl Changes {
         let quiet = matches!(load, Load::Poll);
         let local = if let Load::Select(target) = load {
             let page = self.page()?;
-            if target == self.target || target.as_deref().is_some_and(|path| !page.contains(path)) {
+            let current = self.pending_pick.as_ref().unwrap_or(&self.preferences.path);
+            if &target == current || target.as_deref().is_some_and(|path| !page.contains(path)) {
                 return None;
             }
             let data = page.data.clone();
-            self.target = target;
+            self.pending_pick = Some(target);
             Some(data)
         } else {
             None
@@ -75,27 +79,31 @@ impl Changes {
                 generation: self.generation,
                 quiet,
             },
-            target: self.target.clone(),
+            target: self.preferences.path.clone(),
+            pending_pick: self.pending_pick.clone(),
             previous: page.map(|page| page.prepared.clone()).unwrap_or_default(),
             known: page.filter(|_| quiet).map(|page| page.data.clone()),
             local,
         })
     }
 
-    pub fn finish(&mut self, ticket: Ticket, result: Result<Option<Page>>) -> bool {
+    pub fn finish(&mut self, ticket: Ticket, result: Result<Option<Page>>) -> Option<bool> {
         if ticket.generation != self.generation {
-            return false;
+            return None;
         }
+        let picking = self.pending_pick.take().is_some();
         match result {
             Ok(Some(page)) => {
-                self.target.clone_from(&page.target);
+                let changed = self.preferences.path != page.target;
+                self.preferences.path.clone_from(&page.target);
                 self.display = Display::Ready(page);
+                return Some(changed);
             }
             Ok(None) => {}
-            Err(_) if ticket.quiet && self.page().is_some() => {}
+            Err(_) if (ticket.quiet || picking) && self.page().is_some() => {}
             Err(error) => self.display = Display::Failed(Failure::from(error)),
         }
-        true
+        Some(false)
     }
 }
 
@@ -152,6 +160,12 @@ impl Request {
                 "Missing Git comparison for this revision"
             );
             return Ok(None);
+        }
+        if let Some(pick) = self.pending_pick {
+            let page = Page::prepare(data.clone(), pick, &self.previous)?;
+            if page.target.is_none() || page.selected().is_some() {
+                return Ok(Some(page));
+            }
         }
         Page::prepare(data, self.target, &self.previous).map(Some)
     }
