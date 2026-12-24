@@ -1,4 +1,5 @@
 mod failures;
+mod receipts;
 
 use super::{Deliveries, Message, Notice, QueueSnapshot};
 use crate::{

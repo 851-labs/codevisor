@@ -27,7 +27,7 @@ pub struct BotPending {
     pub id: String,
     pub text: String,
     pub attachments: Vec<Attachment>,
-    pub sent_at: Option<String>,
+    pub sent_at: Option<std::time::SystemTime>,
     pub after_sequence: Option<u64>,
     pub delivery: Option<BotDelivery>,
 }
@@ -124,7 +124,9 @@ impl BotPending {
             session_id: session.into(),
             text: self.text.clone(),
             attachments: self.attachments.clone(),
-            started_at: self.sent_at.clone(),
+            started_at: self
+                .sent_at
+                .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()),
             ..Item::default()
         };
         let mut turn = Turn::bot_message(item, None);

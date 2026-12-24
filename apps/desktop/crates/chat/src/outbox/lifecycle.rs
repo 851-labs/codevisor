@@ -89,6 +89,7 @@ impl Outbox {
         self.entries = Default::default();
         self.requests.clear();
         self.progress.clear();
+        self.echo_checks.clear();
         self.queue_task = None;
         self.steer_task = None;
     }

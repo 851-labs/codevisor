@@ -1,6 +1,7 @@
 mod bot;
 mod delivery;
 mod lifecycle;
+mod receipt;
 mod retry;
 mod snapshot;
 #[cfg(test)]
@@ -72,6 +73,7 @@ pub(crate) struct Outbox {
     empty_queue_at: Option<u64>,
     requests: HashMap<String, Task<()>>,
     progress: Vec<Task<()>>,
+    echo_checks: HashMap<String, Task<()>>,
     persistence: Persistence,
 }
 
@@ -104,6 +106,7 @@ impl Outbox {
             empty_queue_at: None,
             requests: HashMap::new(),
             progress: Vec::new(),
+            echo_checks: HashMap::new(),
             persistence: Persistence::default(),
         }
     }
@@ -174,6 +177,7 @@ impl Outbox {
             },
         )
         .detach();
+        Self::watch_receipts(&outbox, window, cx);
         let mut empty = outbox.read(cx).entries.is_empty();
         cx.observe_in(&outbox, window, move |pane, outbox, window, cx| {
             pane.sync_bot_state(window, cx);
@@ -244,6 +248,7 @@ impl Outbox {
         if rollback {
             self.queue_task = None;
             self.next_sequence = 0;
+            self.echo_checks.clear();
             self.entries.forget_confirmations();
             self.persistence.rewind();
         }
@@ -401,6 +406,8 @@ impl Outbox {
         if self.bot == BotState::Archived {
             self.entries.archived();
         }
+        self.echo_checks
+            .retain(|id, _| self.entries.awaiting_echo(id));
         self.persist(cx);
         let key = SessionKey::new(&self.api);
         if !self.entries.needs_retention() && self.steer_task.is_none() {
@@ -415,28 +422,6 @@ impl Outbox {
         while let Some(prompt) = self.next_prompt(cx) {
             self.send(prompt, cx);
         }
-    }
-
-    fn send(&mut self, prompt: Prompt, cx: &mut Context<Self>) {
-        let api = self.api.clone();
-        let id = prompt.message_id.clone();
-        let key = id.clone();
-        let task = run(
-            cx,
-            async move { api.send(&prompt).await },
-            move |this, result, cx| {
-                if !this.active() {
-                    return;
-                }
-                this.requests.remove(&id);
-                let steer_declined = this.entries.finish(&id, result.map_err(|e| e.to_string()));
-                let error =
-                    steer_declined.then(|| "Couldn’t steer this turn. Message queued.".into());
-                cx.emit(Finished { error });
-                this.drain(cx);
-            },
-        );
-        self.requests.insert(key, task);
     }
 
     fn next_prompt(&mut self, cx: &App) -> Option<Prompt> {

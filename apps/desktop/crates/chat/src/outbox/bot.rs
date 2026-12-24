@@ -82,7 +82,7 @@ impl Message<'_> {
             id: self.id.into(),
             text: self.text.into(),
             attachments: self.attachments.iter().map(Into::into).collect(),
-            sent_at: None,
+            sent_at: self.submitted_at,
             after_sequence,
             delivery,
         })
