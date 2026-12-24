@@ -39,6 +39,14 @@ impl Desk {
         {
             self.pending_tool = None;
         }
+        if let Some((owner, launch)) = self
+            .nav
+            .session(id)
+            .and_then(|session| self.pending_at(session.workspace_id.as_deref()?, Some(id), cx))
+        {
+            self.open_pending(owner, launch, window, cx);
+            return;
+        }
         if self.route_bot_page(self.client.connection_id(), id, window, cx) {
             return;
         }

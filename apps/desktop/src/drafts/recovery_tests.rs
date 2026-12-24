@@ -1,8 +1,9 @@
-use super::{Drafts, clear_backups};
+use super::{Drafts, LaunchDraft, clear_backups};
 use anyhow::Result;
 use desktop_chat::ComposerDraft;
 use serde_json::json;
 use std::{fs, path::Path};
+use uuid::Uuid;
 
 const GENERATION: &str = "11111111-1111-4111-8111-111111111111";
 const FIRST: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -161,6 +162,58 @@ async fn a_preexisting_database_backup_cannot_be_overwritten_on_resume() -> Resu
     assert_eq!(fs::read(&unreadable)?, b"older backup");
     assert_eq!(fs::read(live.join(FIRST).join("note"))?, b"keep");
     assert!(marker.is_file());
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_and_orphan_cleanup_keep_files_until_the_last_pending_reference_is_gone()
+-> Result<()> {
+    const SHARED: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const OTHER: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let live = root.join("attachments");
+    let (drafts, writer) = Drafts::load(root)?;
+    for file in [FIRST, SECOND, SHARED, OTHER, GENERATION] {
+        stage(&live, file, file.as_bytes())?;
+    }
+    for (storage, scope, id, files) in [
+        ("host", "owner", 1, vec![FIRST, SHARED]),
+        ("host", "owner", 2, vec![SECOND]),
+        ("host", "replacement", 1, vec![SHARED]),
+        ("other", "owner", 1, vec![OTHER]),
+    ] {
+        let files: Vec<_> = files
+            .iter()
+            .map(|id| json!({"id": id, "name": "note"}))
+            .collect();
+        let draft: LaunchDraft = serde_json::from_value(json!({"files": files}))?;
+        drafts.save_launcher(storage, None, Some(draft.clone()));
+        assert!(drafts.begin_pending(storage, scope, Uuid::from_u128(id), &draft));
+    }
+    drafts.checkpoint().await?;
+    drop(drafts);
+    writer.await?;
+
+    fs::write(root.join(format!("drafts.{GENERATION}.recovering")), b"")?;
+    let backup = root.join(format!("drafts.{GENERATION}.attachments"));
+    let (drafts, writer) = Drafts::load(root)?;
+    assert_eq!(
+        fs::read(backup.join(GENERATION).join("note"))?,
+        GENERATION.as_bytes()
+    );
+    for file in [FIRST, SECOND, SHARED, OTHER] {
+        assert_eq!(fs::read(live.join(file).join("note"))?, file.as_bytes());
+    }
+    assert!(drafts.save_pending("host", "owner", Uuid::from_u128(1), None));
+    drop(drafts);
+    writer.await?;
+
+    reopen(root).await?;
+    assert!(!live.join(FIRST).exists());
+    for file in [SECOND, SHARED, OTHER] {
+        assert_eq!(fs::read(live.join(file).join("note"))?, file.as_bytes());
+    }
     Ok(())
 }
 

@@ -11,8 +11,12 @@ const MAX_BYTES: u64 = 500 * 1024 * 1024;
 pub(crate) const MAX_FILES: usize = 10;
 pub(crate) const RUNNER_ATTACHMENTS_UNAVAILABLE: &str = "This runner can’t send attachments.";
 
-pub async fn upload(client: &Client, path: &Path) -> Result<serde_json::Value> {
-    Ok(serde_json::to_value(upload_file(client, path).await?)?)
+pub async fn upload_staged(client: &Client, name: &str, file: File) -> Result<serde_json::Value> {
+    ensure!(
+        desktop_core::download_name::is_portable_component(name),
+        "Choose a file with a valid name."
+    );
+    Ok(serde_json::to_value(send_file(client, name, file).await?)?)
 }
 
 pub(crate) async fn upload_file(client: &Client, path: &Path) -> Result<Attachment> {
@@ -23,10 +27,16 @@ pub(crate) async fn upload_file(client: &Client, path: &Path) -> Result<Attachme
         .to_string_lossy();
     let metadata = tokio::fs::metadata(path).await?;
     ensure!(metadata.is_file(), "Choose a regular file to attach.");
+    send_file(client, &name, File::open(path).await?).await
+}
+
+async fn send_file(client: &Client, name: &str, file: File) -> Result<Attachment> {
+    ensure!(!client.is_runner(), RUNNER_ATTACHMENTS_UNAVAILABLE);
+    let metadata = file.metadata().await?;
+    ensure!(metadata.is_file(), "Choose a regular file to attach.");
     validate_size(metadata.len())?;
-    let mime = mime_guess::from_path(path).first_or_octet_stream();
-    let file = File::open(path).await?;
-    send(client, &name, mime.as_ref(), metadata.len(), file.into()).await
+    let mime = mime_guess::from_path(name).first_or_octet_stream();
+    send(client, name, mime.as_ref(), metadata.len(), file.into()).await
 }
 
 pub(crate) async fn upload_image(

@@ -9,6 +9,7 @@ use gpui::{App, Context, Entity, WeakEntity, Window};
 #[derive(Clone)]
 pub(crate) enum PeerAction {
     Workspace(String),
+    Pending(uuid::Uuid),
     RunnerChat(String),
     Sidebar(Box<super::sidebar::Request>),
     History(usize, super::history::Selection),
@@ -40,6 +41,7 @@ impl PeerAction {
     pub(crate) fn available(&self, desk: &Desk) -> bool {
         match self {
             Self::Sidebar(request) => request.available(desk),
+            Self::Pending(id) => desk.has_launch(*id) && !desk.loading && desk.offline.is_none(),
             Self::Workspace(id) => {
                 !desk.loading
                     && desk.offline.is_none()
@@ -64,6 +66,7 @@ pub(crate) struct PeerTarget {
 pub(super) struct Peer {
     pub connection: ConnectionId,
     pub machine: Machine,
+    pub scope: String,
     pub desk: WeakEntity<Desk>,
     _updates: gpui::Subscription,
 }
@@ -172,6 +175,7 @@ impl Peer {
         Some(Self {
             connection,
             machine: machine.clone(),
+            scope: active.read(cx).owner.pending_scope(),
             desk: desk.clone(),
             _updates: updates,
         })
@@ -264,6 +268,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         match action {
+            PeerAction::Pending(id) => self.select_launch(*id, window, cx),
             PeerAction::Workspace(id)
                 if self.nav.workspace(id).is_some_and(|ws| !ws.is_archived) =>
             {

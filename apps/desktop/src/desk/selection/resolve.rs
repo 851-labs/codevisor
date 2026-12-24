@@ -1,7 +1,8 @@
-use super::{Desk, Destination, Memory, Mode, Owner, Restore, Workspace};
+use super::{Code, Desk, Destination, Memory, Mode, Owner, Restore, Target, Workspace};
 use desktop_bots::BotDestination;
 use desktop_core::navigation::Navigation;
 use gpui::App;
+use uuid::Uuid;
 
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,14 @@ enum Candidate<T> {
 }
 
 impl<T> Candidate<T> {
+    fn map<U>(self, f: impl FnOnce(T) -> U) -> Candidate<U> {
+        match self {
+            Self::Ready(value) => Candidate::Ready(f(value)),
+            Self::Pending => Candidate::Pending,
+            Self::Gone => Candidate::Gone,
+        }
+    }
+
     fn next(self, fallback: impl FnOnce() -> Self) -> Self {
         match self {
             Self::Gone => fallback(),
@@ -63,7 +72,7 @@ impl Desk {
             Candidate::Gone => Some(Restore {
                 connection: self.client.connection_id(),
                 mode,
-                destination: None,
+                target: Target::Destination(None),
                 fallback: saved.code.is_some(),
                 missing_bot: false,
             }),
@@ -121,36 +130,44 @@ impl Desk {
         let Some(code) = &saved.code else {
             return Candidate::Gone;
         };
-        let destination = if let Some(ws) = &code.workspace {
-            let resource = match ws
-                .chat
-                .as_ref()
-                .map(|chat| self.candidate(&chat.owner, connecting, cx))
-            {
-                Some(Candidate::Ready(desk)) => Some(&desk.owner),
-                Some(Candidate::Pending) => return Candidate::Pending,
-                _ => None,
-            };
-            let focus = self
-                .state
-                .layouts
-                .get(&ws.id)
-                .map(|layout| layout.focus.as_str());
-            let Some(destination) = workspace(&self.nav, &self.machine.id, ws, resource, focus)
-            else {
-                return Candidate::Gone;
-            };
-            Some(destination)
-        } else {
-            None
-        };
-        Candidate::Ready(Restore {
+        code_target(
+            code,
+            |id| self.has_launch(id),
+            |ws| self.workspace_candidate(ws, connecting, cx),
+        )
+        .map(|target| Restore {
             connection: self.client.connection_id(),
             mode: Mode::Code,
-            destination,
+            target,
             fallback: false,
             missing_bot: false,
         })
+    }
+
+    fn workspace_candidate(
+        &self,
+        ws: &Workspace,
+        connecting: impl Fn(&str) -> bool,
+        cx: &App,
+    ) -> Candidate<Destination> {
+        let resource = match ws
+            .chat
+            .as_ref()
+            .map(|chat| self.candidate(&chat.owner, connecting, cx))
+        {
+            Some(Candidate::Ready(desk)) => Some(&desk.owner),
+            Some(Candidate::Pending) => return Candidate::Pending,
+            _ => None,
+        };
+        let focus = self
+            .state
+            .layouts
+            .get(&ws.id)
+            .map(|layout| layout.focus.as_str());
+        match workspace(&self.nav, &self.machine.id, ws, resource, focus) {
+            Some(destination) => Candidate::Ready(destination),
+            None => Candidate::Gone,
+        }
     }
 
     fn bot_candidate(&self, owner: &Self, saved: &Memory, cx: &App) -> Candidate<Restore> {
@@ -226,9 +243,22 @@ impl Desk {
             connection: bot.connection,
             mode: Mode::Bots,
             missing_bot: destination.is_none(),
-            destination,
+            target: Target::Destination(destination),
             fallback: false,
         })
+    }
+}
+
+fn code_target(
+    code: &Code,
+    has_launch: impl FnOnce(Uuid) -> bool,
+    resolve_workspace: impl FnOnce(&Workspace) -> Candidate<Destination>,
+) -> Candidate<Target> {
+    match (&code.workspace, code.launch) {
+        (None, Some(id)) if has_launch(id) => Candidate::Ready(Target::Launch(id)),
+        (_, Some(_)) => Candidate::Gone,
+        (Some(ws), None) => resolve_workspace(ws).map(|dest| Target::Destination(Some(dest))),
+        (None, None) => Candidate::Ready(Target::Destination(None)),
     }
 }
 

@@ -4,6 +4,7 @@ use super::{Desk, Destination};
 use crate::profile::sidebar::{Bot, Chat, Code, Memory, Mode, Owner, Workspace};
 use desktop_core::ConnectionId;
 use gpui::{App, Context, Window};
+use uuid::Uuid;
 
 #[derive(Default)]
 pub(super) struct Selection {
@@ -20,9 +21,15 @@ impl Selection {
 pub(crate) struct Restore {
     pub connection: ConnectionId,
     mode: Mode,
-    destination: Option<Destination>,
+    target: Target,
     fallback: bool,
     missing_bot: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    Destination(Option<Destination>),
+    Launch(Uuid),
 }
 
 impl Desk {
@@ -71,16 +78,22 @@ impl Desk {
         Some(Chat { session, owner })
     }
 
-    fn code_selection(&self, cx: &App) -> Code {
-        Code {
+    fn code_selection(&self, cx: &App) -> Option<Code> {
+        let workspace = self.workspace();
+        let launch = self.selected_launch();
+        if self.selection.keep_code && workspace.is_none() && launch.is_none() {
+            return None;
+        }
+        Some(Code {
             owner: self.owner.clone(),
-            workspace: self.workspace().map(|ws| Workspace {
+            workspace: workspace.map(|ws| Workspace {
                 id: ws.id.clone(),
                 project: ws.project_id.clone(),
                 archived: ws.is_archived,
                 chat: self.chat_selection(cx),
             }),
-        }
+            launch,
+        })
     }
 
     fn bot_selection(&self, cx: &App) -> Option<Bot> {
@@ -108,13 +121,9 @@ impl Desk {
             return;
         }
         let mode = self.mode();
-        let code = (mode == Mode::Code
-            && (!self.selection.keep_code || self.workspace().is_some()))
-        .then(|| self.code_selection(cx));
-        let bot = if mode == Mode::Bots {
-            self.bot_selection(cx)
-        } else {
-            None
+        let (code, bot) = match mode {
+            Mode::Code => (self.code_selection(cx), None),
+            Mode::Bots => (None, self.bot_selection(cx)),
         };
         self.write_selection(mode, code, bot, cx);
     }
@@ -156,6 +165,7 @@ impl Desk {
     }
 
     fn request_mode(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
+        self.clear_launch_selection();
         self.selection.pending = Some(mode);
         self.state.selected = None;
         self.pending = None;
@@ -199,7 +209,16 @@ impl Desk {
         self.configure_mode(restore.mode == Mode::Bots, w, cx);
         self.cancel_selection();
         self.selection.keep_code = restore.fallback;
-        self.select_destination(restore.destination, w, cx);
+        match restore.target {
+            Target::Destination(destination) => self.select_destination(destination, w, cx),
+            Target::Launch(id) => {
+                self.select_launch(id, w, cx);
+                if self.selected_launch() != Some(id) {
+                    self.selection.keep_code = true;
+                    self.select_destination(None, w, cx);
+                }
+            }
+        }
         if restore.missing_bot {
             self.notice = Some("This bot’s conversation is unavailable on its machine.".into());
             cx.notify();

@@ -1,5 +1,5 @@
 use super::{
-    Database,
+    Database, Drafts,
     paths::{Kind, canonical_id, check_parent, move_to_backup, sync_directory},
 };
 use anyhow::{Context, Result, ensure};
@@ -9,6 +9,29 @@ use std::{
     path::{Path, PathBuf},
 };
 use uuid::Uuid;
+
+fn referenced_ids(data: &Database) -> impl Iterator<Item = Uuid> + '_ {
+    data.values()
+        .flat_map(|machine| {
+            let pending = machine.pending.values().flatten().map(|slot| &slot.draft);
+            machine
+                .home
+                .iter()
+                .chain(machine.panes.values())
+                .chain(pending)
+        })
+        .flat_map(|draft| draft.files.iter().map(|file| file.id))
+}
+
+impl Drafts {
+    pub(crate) fn may_discard_attachment(&self, id: Uuid) -> bool {
+        if self.profile.checked().is_err() {
+            return false;
+        }
+        let state = self.pending.borrow();
+        state.generation == self.generation && !referenced_ids(&state.data).any(|other| other == id)
+    }
+}
 
 pub(super) struct Attachments {
     directory: PathBuf,
@@ -21,11 +44,7 @@ impl Attachments {
     }
 
     pub fn unreferenced(directory: PathBuf, data: &Database) -> Result<Self> {
-        let referenced = data
-            .values()
-            .flat_map(|machine| machine.home.iter().chain(machine.panes.values()))
-            .flat_map(|draft| draft.files.iter().map(|file| file.id))
-            .collect();
+        let referenced = referenced_ids(data).collect();
         Self::scan(directory, &referenced)
     }
 

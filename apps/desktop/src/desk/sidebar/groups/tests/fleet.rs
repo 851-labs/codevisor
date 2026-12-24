@@ -31,8 +31,122 @@ impl Host {
         }
     }
     fn list<'a>(&'a self, other: &'a Self) -> Listing<'a> {
-        Listing::fleet(&[self.source(), other.source()], &self.state, Some(PAGE))
+        self.with_pending(other, Vec::new())
     }
+    fn with_pending<'a>(&'a self, other: &'a Self, pending: Vec<PendingRow>) -> Listing<'a> {
+        Listing::fleet(
+            &[self.source(), other.source()],
+            &self.state,
+            Some(PAGE),
+            pending,
+        )
+    }
+}
+
+fn titles(list: &Listing<'_>, group: &Group<'_>) -> Vec<String> {
+    list.visible_rows(group)
+        .map(|row| match row.entry {
+            Entry::Pending(draft) => draft.title.clone(),
+            Entry::Workspace(ws) => ws.name.clone(),
+        })
+        .collect()
+}
+
+#[test]
+fn drafts_follow_the_destination_machine_and_keep_newest_first_in_flat_mode() {
+    let mut home = Host::new("mac", 1);
+    let peer = Host::new("linux", 0);
+    home.state.group_order = vec![Id::Machine("mac".into()).key()];
+    let drafts = vec![pending("linux", 3), pending("mac", 2), pending("linux", 1)];
+    let list = home.with_pending(&peer, drafts.clone());
+    assert_eq!(list.groups.len(), 3);
+    assert_eq!(list.groups[1].title, "mac machine");
+    assert_eq!(titles(&list, &list.groups[1]), ["Draft 2", "Workspace 0"]);
+    assert_eq!(list.groups[2].title, "linux machine");
+    assert_eq!(titles(&list, &list.groups[2]), ["Draft 3", "Draft 1"]);
+
+    home.state.grouping_explicit = true;
+    let list = home.with_pending(&peer, drafts);
+    assert_eq!(list.groups.len(), 1);
+    assert_eq!(
+        titles(&list, &list.groups[0]),
+        ["Draft 3", "Draft 2", "Draft 1", "Workspace 0"]
+    );
+}
+
+#[test]
+fn draft_projects_use_the_primary_repository_heading_or_the_known_destination_folder() {
+    let mut home = Host::new("mac", 1);
+    let mut peer = Host::new("linux", 0);
+    home.state.grouping = Grouping::Project;
+    home.nav.projects[0].repo_key = Some("org/app".into());
+    home.nav.projects[0].name = "App".into();
+    peer.nav.projects[0].repo_key = Some("org/app".into());
+    peer.nav.projects[0].created_at = "2026-01-01".into();
+    let mut checkout = pending("linux", 3);
+    checkout.project = Some("P".into());
+    let mut missing = pending("linux", 2);
+    missing.project = Some("new".into());
+    missing.project_name = Some("New folder".into());
+    let mut setup = pending("mac", 1);
+    setup.project = None;
+    let list = home.with_pending(&peer, vec![checkout, missing, setup]);
+    assert_eq!(list.groups.len(), 3);
+    assert_eq!(titles(&list, &list.groups[0]), ["Draft 1"]);
+    assert_eq!(list.groups[1].id, Id::Project("repo|org/app".into()));
+    assert_eq!(list.groups[1].title, "App");
+    assert_eq!(titles(&list, &list.groups[1]), ["Draft 3", "Workspace 0"]);
+    assert_eq!(list.groups[2].id, Id::Project("project|linux|new".into()));
+    assert_eq!(list.groups[2].title, "New folder");
+    assert_eq!(titles(&list, &list.groups[2]), ["Draft 2"]);
+}
+
+#[test]
+fn an_unfinished_send_replaces_only_its_matching_row_and_keeps_the_subtree_in_place() {
+    let mut home = Host::new("mac", 2);
+    let mut peer = Host::new("linux", 3);
+    home.state.grouping_explicit = true;
+    for (parent, session) in peer.nav.sessions.iter_mut().skip(1).enumerate() {
+        session.forked_from_agent_id = Some(format!("s{parent}"));
+        session.forked_from_agent_machine_id = Some("linux".into());
+    }
+    let mut draft = pending("linux", 7);
+    draft.workspace = Some("1".into());
+    let list = home.with_pending(&peer, vec![draft]);
+    let visible = list
+        .visible_rows(&list.groups[0])
+        .map(|row| {
+            let label = match row.entry {
+                Entry::Workspace(ws) => (ws.server_id.as_str(), ws.id.as_str()),
+                Entry::Pending(draft) => (draft.server.as_str(), draft.title.as_str()),
+            };
+            (label, row.depth)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        visible,
+        [
+            (("linux", "0"), 0),
+            (("linux", "Draft 7"), 1),
+            (("linux", "2"), 2),
+            (("mac", "0"), 0),
+            (("mac", "1"), 0),
+        ]
+    );
+    let neighbors = list
+        .sections()
+        .into_iter()
+        .flatten()
+        .map(tree::key)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        neighbors,
+        [("linux", "0"), ("linux", "2"), ("mac", "0"), ("mac", "1")]
+    );
+    assert_eq!(list.destinations().len(), 5);
+    let finished = home.list(&peer);
+    let restored = finished.visible_rows(&finished.groups[0]).nth(1).unwrap();
+    assert!(matches!(restored.entry, Entry::Workspace(ws) if tree::key(ws) == ("linux", "1")));
 }
 
 #[test]
@@ -73,9 +187,11 @@ fn colliding_workspace_ids_keep_their_own_pin_and_selection_and_do_not_share_mem
     assert_eq!(tree::key(list.groups[0].roots[0]), ("linux", "1"));
     assert!(list.groups[1].roots.is_empty());
     let main = list.groups.last().unwrap();
-    let visible = list.visible_rows(main, home.state.selected.as_deref());
-    assert_eq!(visible.len(), 1);
-    assert_eq!(tree::key(visible[0].0), ("mac", "1"));
+    let mut visible = list.visible_rows(main);
+    assert!(
+        matches!(visible.next().unwrap().entry, Entry::Workspace(ws) if tree::key(ws) == ("mac", "1"))
+    );
+    assert!(visible.next().is_none());
     assert_eq!(list.destinations().len(), 6);
 }
 
@@ -185,7 +301,12 @@ fn archive_pagination_uses_only_the_selection_on_the_active_machine() {
     peer.nav.workspaces[0].is_archived = true;
     peer.nav.workspaces[0].archived_at = Some("2026-10-22T00:00:00Z".into());
     host.nav.workspaces[0].archived_at = Some("2026-10-21T00:00:00Z".into());
-    let list = Listing::fleet(&[host.source(), peer.source()], &host.state, Some(1));
+    let list = Listing::fleet(
+        &[host.source(), peer.source()],
+        &host.state,
+        Some(1),
+        Vec::new(),
+    );
     assert_eq!(list.groups.last().unwrap().roots.len(), 2);
     assert!(list.destinations().is_empty());
 }

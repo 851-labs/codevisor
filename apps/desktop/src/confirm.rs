@@ -1,3 +1,6 @@
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod prompt;
+
 use gpui::{App, Context, Global, PromptButton, PromptLevel, Window, prelude::*};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

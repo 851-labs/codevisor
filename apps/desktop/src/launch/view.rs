@@ -20,6 +20,7 @@ enum Notice {
     Promotion,
     Attachment,
     Send,
+    Resume,
     Setup,
 }
 
@@ -260,11 +261,22 @@ impl Launcher {
                 "You’ll be asked to set up this project before the first message is sent.",
                 Notice::Info,
             ),
+            _ if self.draft.slot.is_some()
+                && self.draft.identity.created()
+                && self.sending.is_none()
+                && !self.sandbox.busy()
+                && !self.draft.goal =>
+            {
+                (
+                    "Delivery wasn’t confirmed. Retry checks the chat before sending.",
+                    Notice::Resume,
+                )
+            }
             _ => return None,
         };
         let retry = match kind {
             Notice::Promotion => Some("Retry preparing chat"),
-            Notice::Send if self.can_submit(cx) => Some("Retry send"),
+            Notice::Send | Notice::Resume if self.can_submit(cx) => Some("Retry send"),
             Notice::Setup if self.draft.target.pending() || !self.runner_ready() => {
                 Some("Retry loading project")
             }
@@ -275,11 +287,13 @@ impl Launcher {
             row()
                 .gap_2()
                 .px_2()
-                .text_color(if matches!(kind, Notice::Info | Notice::Sandbox) {
-                    cx.theme().muted_foreground
-                } else {
-                    cx.theme().danger
-                })
+                .text_color(
+                    if matches!(kind, Notice::Info | Notice::Sandbox | Notice::Resume) {
+                        cx.theme().muted_foreground
+                    } else {
+                        cx.theme().danger
+                    },
+                )
                 .child(div().flex_1().min_w_0().child(error.to_owned()))
                 .when(matches!(kind, Notice::Sandbox), |d| {
                     d.child(
@@ -297,7 +311,7 @@ impl Launcher {
                         tool("retry", label, IconName::RefreshCw, cx).on_click(cx.listener(
                             move |this, _, window, cx| match kind {
                                 Notice::Promotion => this.retry_promotion(cx),
-                                Notice::Send => this.submit(window, cx),
+                                Notice::Send | Notice::Resume => this.submit(window, cx),
                                 Notice::Setup => this.reload(cx),
                                 _ => {}
                             },

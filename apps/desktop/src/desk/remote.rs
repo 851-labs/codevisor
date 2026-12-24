@@ -44,17 +44,9 @@ impl Desk {
             });
         }
         self.update_plugin_routes(routes, w, cx);
-        let endpoints = self.launch_routes();
-        let alpha = self
-            .profile
-            .read(cx)
-            .preferences
-            .settings
-            .alpha_updates_enabled;
-        let cloud = self.cloud.clone().filter(|_| self.can_connect_draft());
-        self.home.update(cx, |home, cx| {
-            home.set_routes(endpoints, cloud, alpha, w, cx)
-        });
+        for view in self.launchers() {
+            self.configure_launcher(view, w, cx);
+        }
         if let Some(view) = self.project_picker.as_ref().and_then(|weak| weak.upgrade())
             && self
                 .overlay
@@ -79,6 +71,25 @@ impl Desk {
         }
     }
 
+    pub(super) fn configure_launcher(
+        &self,
+        view: &Entity<crate::launch::Launcher>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let endpoints = self.launch_routes();
+        let alpha = self
+            .profile
+            .read(cx)
+            .preferences
+            .settings
+            .alpha_updates_enabled;
+        let cloud = self.cloud.clone().filter(|_| self.can_connect_draft());
+        view.update(cx, |view, cx| {
+            view.set_routes(endpoints, cloud, alpha, w, cx)
+        });
+    }
+
     pub(crate) fn can_connect_draft(&self) -> bool {
         cfg!(feature = "relay")
             && self.routes.access.is_some()
@@ -91,7 +102,17 @@ impl Desk {
             .filter_map(|machine| {
                 let client = self.session_client(Some(&machine.id))?;
                 let device = self.routes.devices.get(&client.connection_id()).cloned();
+                let scope = if client.connection_id() == self.client.connection_id() {
+                    self.owner.pending_scope()
+                } else {
+                    self.peers
+                        .iter()
+                        .find(|peer| peer.connection == client.connection_id())?
+                        .scope
+                        .clone()
+                };
                 Some(crate::launch::Route {
+                    scope,
                     machine: machine.clone(),
                     client,
                     device,

@@ -411,6 +411,7 @@ async fn changing_the_run_machine_does_not_replace_its_existing_draft_even_after
     home.destination = Some(draft::Destination {
         server: "other".into(),
         instance: "key".into(),
+        scope: None,
         runner: false,
         name: "Linux".into(),
     });

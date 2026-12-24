@@ -98,10 +98,8 @@ impl Launcher {
             self.apply_target(target, cx);
             return;
         }
-        self.draft.retarget(
-            target,
-            &desktop_chat::composer::prompt(self.editor.read(cx)),
-        );
+        self.draft.target = target;
+        self.save_draft(cx);
         self.reset_skills(cx);
         self.submit(w, cx);
     }

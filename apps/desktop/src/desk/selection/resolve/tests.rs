@@ -60,6 +60,62 @@ fn an_unresolved_preferred_selection_blocks_later_fallbacks() {
 }
 
 #[test]
+fn restoring_a_launch_requires_its_exact_id_and_never_looks_for_a_workspace() {
+    let id = Uuid::from_u128(7);
+    let mut saved = Code {
+        owner: guest("account", "device"),
+        workspace: None,
+        launch: Some(id),
+    };
+    let restore = |code: &Code, available| {
+        code_target(code, |requested| requested == available, |_| panic!())
+    };
+    assert_eq!(restore(&saved, id), Candidate::Ready(Target::Launch(id)));
+    assert_eq!(restore(&saved, Uuid::from_u128(8)), Candidate::Gone);
+
+    saved.workspace = Some(selection());
+    assert_eq!(
+        code_target(&saved, |_| panic!(), |_| panic!()),
+        Candidate::Gone
+    );
+}
+
+#[test]
+fn home_and_workspace_restoration_ignore_unselected_pending_launches() {
+    let mut saved = Code {
+        owner: serde_json::from_value(json!({"server":"home","route":"development"})).unwrap(),
+        workspace: None,
+        launch: None,
+    };
+    assert_eq!(
+        code_target(&saved, |_| panic!(), |_| panic!()),
+        Candidate::Ready(Target::Destination(None))
+    );
+    saved.workspace = Some(selection());
+    assert_eq!(
+        code_target(&saved, |_| panic!(), |_| Candidate::Pending),
+        Candidate::Pending
+    );
+    let nav = navigation();
+    let resolved = code_target(
+        &saved,
+        |_| panic!(),
+        |ws| {
+            Candidate::Ready(
+                workspace(&nav, &saved.owner.server, ws, Some(&guest("a", "b")), None).unwrap(),
+            )
+        },
+    );
+    assert_eq!(
+        resolved,
+        Candidate::Ready(Target::Destination(Some(Destination {
+            workspace: "workspace".into(),
+            pane: "guest".into(),
+        })))
+    );
+}
+
+#[test]
 fn guest_chat_matches_its_resource_machine_even_when_the_main_session_has_the_same_id() {
     let mut nav = navigation();
     let saved = selection();

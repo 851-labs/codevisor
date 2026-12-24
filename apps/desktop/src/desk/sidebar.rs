@@ -132,7 +132,7 @@ impl Desk {
     }
 
     fn new_chat(&self, cx: &Context<Self>) -> impl IntoElement {
-        let selected = self.workspace().is_none();
+        let selected = self.workspace().is_none() && self.selected_launch().is_none();
         let hover = cx.theme().foreground.opacity(0.06);
         row()
             .id("new")

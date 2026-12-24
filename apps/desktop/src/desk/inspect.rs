@@ -361,7 +361,9 @@ impl Desk {
                         v.update(cx, |v, cx| v.insert(text.clone(), w, cx))
                     }
                     Some(Content::New(v)) => v.update(cx, |v, cx| v.insert(text.clone(), w, cx)),
-                    _ => self.home.update(cx, |v, cx| v.insert(text.clone(), w, cx)),
+                    _ => self
+                        .active_launcher()
+                        .update(cx, |v, cx| v.insert(text.clone(), w, cx)),
                 }
             }
         }

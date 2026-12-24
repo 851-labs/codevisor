@@ -37,6 +37,7 @@ fn draft() -> Start {
                 message: MESSAGE.into(),
                 action: ACTION.into(),
                 mode_action: Uuid::nil(),
+                execution: None,
                 progress: Progress::Starting,
             },
             text: "Fix the build\nDetails".into(),

@@ -42,6 +42,13 @@ impl Identity {
         self.runner_config().is_some()
     }
 
+    pub(super) fn runner_workspace(&self) -> Option<&str> {
+        match &self.progress {
+            Progress::Runner(binding) => Some(&binding.workspace),
+            _ => None,
+        }
+    }
+
     pub(super) fn runner_opened(&self) -> bool {
         matches!(&self.progress, Progress::Runner(binding) if binding.opened)
     }

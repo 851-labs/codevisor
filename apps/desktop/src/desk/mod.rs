@@ -13,10 +13,12 @@ mod fleet;
 mod floating;
 pub(crate) mod history;
 mod inspect;
+mod launch;
 pub(crate) mod menu;
 mod metadata;
 mod panels;
 mod panes;
+mod pending;
 mod popup;
 mod preferences;
 mod remote;
@@ -33,7 +35,7 @@ mod view;
 mod workspace;
 
 use crate::{
-    launch::{Existing, LaunchEvent, Launcher},
+    launch::{LaunchEvent, Launcher},
     layout::{Direction, Layout},
     overlay::Overlay,
     profile::{Profile, ServerState},
@@ -99,6 +101,7 @@ pub struct Desk {
     manual_unread: Option<(desktop_core::ConnectionId, String, u64)>,
     focus: FocusHandle,
     home: Entity<Launcher>,
+    launches: pending::Launches,
     project_picker: Option<gpui::WeakEntity<desktop_projects::ProjectPicker>>,
     archived_chat: Option<archived::Archive>,
     views: HashMap<String, Content>,
@@ -254,6 +257,7 @@ impl Desk {
             features,
             debug_visible: false,
             project_picker: None,
+            launches: pending::Launches::restore(&owner, &profile.read(cx).drafts),
             home: Self::launcher(client.clone(), &owner, &profile, &state, None, window, cx),
             owner,
             replica: preferences::Replica::start(&client, &state, &profile, cx),
@@ -314,82 +318,6 @@ impl Desk {
             cloud: None,
             account_session: None,
         }
-    }
-
-    fn launcher(
-        client: Client,
-        owner: &crate::profile::sidebar::Owner,
-        profile: &Entity<Profile>,
-        state: &ServerState,
-        existing: Option<Existing>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<Launcher> {
-        let drafts = profile.read(cx).drafts.clone();
-        let launcher =
-            cx.new(|cx| Launcher::new(client, owner, drafts, state, existing, window, cx));
-        Self::connect_harness_settings(&launcher, Launcher::connection, window, cx);
-        cx.subscribe(
-            &launcher,
-            |desk, launcher, event: &crate::launch::Promoted, cx| {
-                let pane = &event.0;
-                if matches!(desk.views.get(&pane.id), Some(Content::New(view)) if view == &launcher)
-                    && launcher.read(cx).pending_session() == pane.session_id()
-                {
-                    desk.refresh();
-                }
-            },
-        )
-        .detach();
-        cx.subscribe_in(
-            &launcher,
-            window,
-            |this, launcher, event: &LaunchEvent, window, cx| match event {
-                LaunchEvent::Edited => {
-                    if launcher == &this.home {
-                        this.home_edited(cx);
-                    }
-                }
-                LaunchEvent::Sent(pane, connection) => {
-                    if *connection != this.client.connection_id() {
-                        if launcher == &this.home {
-                            this.send_to_peer(fleet::PeerTarget {connection:*connection,action:fleet::PeerAction::Sent(pane.clone())},cx);
-                        }
-                        return;
-                    }
-                    if launcher != &this.home {
-                        if !matches!(this.views.get(&pane.id), Some(Content::New(view)) if view == launcher) {
-                            return;
-                        }
-                        this.views.remove(&pane.id);
-                    }
-                    this.reveal_sent(pane,window,cx);
-                }
-                LaunchEvent::Preferred(key) => {
-                    if let Some(connection) = launcher.read(cx).connection()
-                        && connection != this.client.connection_id() {
-                        if let Some(peer) = this.peer(connection) {
-                            peer.update(cx, |peer,cx| peer.remember_model(key.clone(),cx));
-                        }
-                    } else {
-                        this.remember_model(key.clone(),cx);
-                    }
-                }
-                LaunchEvent::Settings => this.manage_harnesses(launcher.read(cx).connection(), None, window, cx),
-                LaunchEvent::ManageProjects(project) => {
-                    if let Some(connection) = launcher.read(cx).connection()
-                        && connection != this.client.connection_id() {
-                        this.send_to_peer(fleet::PeerTarget {connection,action:fleet::PeerAction::Projects(project.clone())},cx);
-                    } else {this.manage_projects(project.as_deref(), window, cx);}
-                }
-                LaunchEvent::Machines{sandboxes} => this.machines(*sandboxes,window,cx),
-                LaunchEvent::Connect {device,sandbox} => cx.emit(DeskEvent::LaunchConnection {device:device.clone(),sandbox:sandbox.clone()}),
-                LaunchEvent::Checkout(missing) => this.setup_checkout(missing.clone(),window,cx),
-                LaunchEvent::AddProject(machine) => this.add_project_on(machine,window,cx),
-            },
-        )
-        .detach();
-        launcher
     }
 
     fn save(&self, cx: &mut Context<Self>) {
@@ -564,7 +492,9 @@ impl Desk {
             }
             Update::Catalog => {
                 self.refresh_updates(cx);
-                self.home.update(cx, |home, cx| home.reload(cx));
+                for launcher in self.launchers() {
+                    launcher.update(cx, |view, cx| view.reload(cx));
+                }
                 return;
             }
             Update::FeatureFlags => {
@@ -807,6 +737,7 @@ impl Desk {
                 && size.is_some_and(|size| direction.can_split(size))
         });
         self.cancel_selection();
+        self.clear_launch_selection();
         self.state.selected = Some(expected.workspace_id.clone());
         let layout = self.state.layouts.entry(expected.workspace_id).or_default();
         if let Some((anchor, direction)) = split {
@@ -886,6 +817,30 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(ref dest) = target
+            && self.visible
+            && let Some((owner, id)) = self.pending_at(&dest.workspace, None, cx)
+            && (dest.pane.is_empty()
+                || self.nav.pane(&dest.pane).is_some_and(|pane| {
+                    self.nav
+                        .workspace(&dest.workspace)
+                        .is_some_and(|ws| workspace::is_primary(ws, pane))
+                }))
+        {
+            self.open_pending(owner, id, window, cx);
+            return;
+        }
+        self.set_navigation(target, None, window, cx);
+    }
+
+    fn set_navigation(
+        &mut self,
+        target: Option<Destination>,
+        launch: Option<uuid::Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.launches.selected = launch;
         self.pending = None;
         self.pending_session = None;
         self.pending_tool = None;

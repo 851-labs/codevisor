@@ -23,6 +23,7 @@ use gpui::{
 use lifecycle::retire_replaced;
 pub(crate) use lifecycle::track_upload;
 pub use lifecycle::{disconnect_outboxes, reset_outboxes};
+pub use retry::first_prompt_received;
 pub use snapshot::OutboxSnapshot;
 use snapshot::Persistence;
 use std::collections::HashMap;

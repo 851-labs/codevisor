@@ -79,6 +79,8 @@ pub(super) fn run() -> Option<Writer> {
     });
     app.run(move |cx| {
         gpui_component::init(cx);
+        #[cfg(target_os = "linux")]
+        crate::confirm::prompt::install(cx);
         desk::menu::install(cx);
         let theme = loaded
             .as_ref()

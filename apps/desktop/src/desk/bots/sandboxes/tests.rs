@@ -4,6 +4,7 @@ use desktop_machines::{ChatAvailability, CloudSession, ReadySandbox, SandboxProf
 
 fn route(id: &str, device: &str) -> Route {
     Route {
+        scope: id.into(),
         client: Client::remote("http://127.0.0.1:1234", "test".into()).unwrap(),
         device: Some(device.into()),
         machine: Machine {

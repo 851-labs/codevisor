@@ -56,14 +56,15 @@ impl Desk {
             .on_click(cx.listener(|this, _, w, cx| this.perform(Command::NewTab, w, cx)))
     }
 
-    fn present_panes(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn present_panes(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if self.archived() {
             return None;
         }
         let layout = self.layout()?;
         let mut ids = Vec::new();
         layout.active()?.leaves(&mut ids);
-        let obscured = self.modal_open()
+        let obscured = window.has_active_prompt()
+            || self.modal_open()
             || self.panels.drawer.is_some()
             || self.context_menu.is_some()
             || (self.split_drop.is_some() && cx.has_active_drag());
@@ -123,7 +124,7 @@ impl Desk {
                 _ => (self.pane_title(p).to_owned(), None),
             },
             _ if self.bots.is_some() => ("Bots".into(), None),
-            _ => ("New chat".into(), None),
+            _ => (self.launcher_title().into(), None),
         };
         row()
             .w_full()
@@ -189,7 +190,7 @@ impl Render for Desk {
             self.split_drop = None;
         }
         self.finish_interrupted_drag(cx);
-        let browser_bar = self.present_panes(cx);
+        let browser_bar = self.present_panes(window, cx);
         let integrated = browser_bar.is_some();
         let body = if self.archived() {
             self.archive_view(cx)
@@ -198,7 +199,7 @@ impl Render for Desk {
         } else if let Some(bots) = &self.bots {
             bots.home.clone().into_any_element()
         } else {
-            self.home.clone().into_any_element()
+            self.active_launcher().clone().into_any_element()
         };
         let content = row()
             .id("desktop")

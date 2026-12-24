@@ -206,7 +206,9 @@ impl Desk {
             return pane.resource_id.is_none() && pane.resource_kind.is_none();
         };
         let store = &self.profile.read(cx).drafts;
-        if store.has_outbox(&self.machine.id, self.machine.machine_id.as_deref(), id) {
+        if self.pending_at(&workspace.id, Some(id), cx).is_some()
+            || store.has_outbox(&self.machine.id, self.machine.machine_id.as_deref(), id)
+        {
             return false;
         }
         if let Some(saved) = store.launcher(&self.machine.id, Some(&pane.id))
