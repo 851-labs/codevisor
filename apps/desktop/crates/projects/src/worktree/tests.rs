@@ -9,6 +9,14 @@ async fn directory_sends_do_not_require_a_server_or_worktree_id() {
         new_worktree: false,
     };
     assert_eq!(prepare(&client, &project, "").await.unwrap(), None);
+    assert!(
+        prepare_worktree_with_log(&client, &project, "", WorktreeAttempt::New, |_| panic!(
+            "Unexpected setup output"
+        ))
+        .await
+        .unwrap()
+        .is_none()
+    );
 }
 
 #[test]
@@ -22,7 +30,12 @@ fn setup_only_yields_the_servers_final_worktree_name() {
     assert_eq!(result(running).unwrap(), None);
 
     let failed = json!({ "worktreeId": "wt", "state": "failed", "message": "Base missing" });
-    assert_eq!(result(failed).unwrap_err().to_string(), "Base missing");
+    let failure = result(failed).unwrap_err();
+    assert_eq!(failure.to_string(), "Base missing");
+    assert!(failure.is::<WorktreeSetupFailure>());
+
+    let unrelated = json!({"worktreeId":"other","state":"failed","message":"Base missing"});
+    assert!(!result(unrelated).unwrap_err().is::<WorktreeSetupFailure>());
 
     let completed = json!({
         "worktreeId": "WT", "state": "completed",
@@ -49,19 +62,20 @@ fn setup_only_yields_the_servers_final_worktree_name() {
     }
 }
 
-const JOB: Job<'static> = Job {
+pub(super) const JOB: Job<'static> = Job {
+    attempt: WorktreeAttempt::New,
     project: "p",
     id: "wt",
 };
 
-fn running() -> Setup {
+pub(super) fn running() -> Setup {
     serde_json::from_value(json!({"worktreeId":"wt", "state":"running"})).unwrap()
 }
 
-fn completed() -> Setup {
+pub(super) fn completed() -> Setup {
     serde_json::from_value(json!({
         "worktreeId":"wt", "state":"completed",
-        "worktree":{"id":"wt","projectId":"P","name":"lagoon","path":"/srv/wt/lagoon"}
+        "worktree":{"id":"wt","projectId":"P","serverId":"server","name":"lagoon","path":"/srv/wt/lagoon"}
     }))
     .unwrap()
 }
@@ -115,8 +129,69 @@ async fn a_lost_synchronous_create_response_never_reissues_the_creation_request(
             &mut rx,
         )
         .await;
-    assert!(result.unwrap_err().is::<std::io::Error>());
+    let error = result.unwrap_err();
+    assert!(error.is::<std::io::Error>());
+    assert!(!error.is::<WorktreeSetupFailure>());
     assert_eq!(operations, [Operation::Start, Operation::Create]);
+}
+
+#[tokio::test]
+async fn resuming_a_known_worktree_never_restarts_a_running_or_failed_setup() {
+    let job = Job {
+        attempt: WorktreeAttempt::Resume,
+        ..JOB
+    };
+    let failure = serde_json::from_value(json!({
+        "worktreeId":"wt","state":"failed","message":"Invalid upstream"
+    }))
+    .unwrap();
+    for (replies, success) in [(vec![running(), completed()], true), (vec![failure], false)] {
+        let (tx, mut rx) = mpsc::channel(1);
+        tx.try_send(()).unwrap();
+        let mut replies = replies.into_iter();
+        let result = job
+            .follow(
+                |request| {
+                    assert_eq!(request.operation, Operation::Status);
+                    assert_eq!(request.id, "wt");
+                    std::future::ready(Ok(replies.next().unwrap()))
+                },
+                &mut rx,
+            )
+            .await;
+        if success {
+            assert_eq!(result.unwrap().name, "lagoon");
+        } else {
+            assert!(result.unwrap_err().is::<WorktreeSetupFailure>());
+        }
+        assert!(replies.next().is_none());
+    }
+}
+
+#[tokio::test]
+async fn resuming_an_unsent_checkpoint_starts_only_the_saved_job() {
+    let job = Job {
+        attempt: WorktreeAttempt::Resume,
+        ..JOB
+    };
+    let (_tx, mut rx) = mpsc::channel(1);
+    let mut calls = Vec::new();
+    let tree = job
+        .follow(
+            |request| {
+                calls.push((request.operation, request.id));
+                std::future::ready(match calls.len() {
+                    1 => Err(server_error(StatusCode::NOT_FOUND)),
+                    2 => Ok(completed()),
+                    _ => panic!("Duplicate setup request"),
+                })
+            },
+            &mut rx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(tree.name, "lagoon");
+    assert_eq!(calls, [(Operation::Status, "wt"), (Operation::Start, "wt")]);
 }
 
 #[tokio::test]
@@ -131,7 +206,7 @@ async fn missing_status_after_connection_loss_restarts_with_the_same_id() {
     .into_iter();
     let (tx, mut rx) = mpsc::channel(3);
     for _ in 0..3 {
-        tx.try_send(Signal::Recheck).unwrap();
+        tx.try_send(()).unwrap();
     }
     let mut requests = Vec::new();
     let tree = JOB
@@ -198,55 +273,4 @@ async fn only_a_missing_start_route_falls_back_to_synchronous_creation() {
             assert_eq!(calls.len(), 1);
         }
     }
-}
-
-#[tokio::test]
-async fn the_final_event_supplies_the_checkout_or_git_failure_without_polling() {
-    for event in [
-        json!({"kind":"worktree.created", "subjectId":"WT", "payload":{
-            "id":"wt","projectId":"P","name":"lagoon-2","path":r"\\files\share\build #2"}}),
-        json!({"kind":"worktree.setup", "subjectId":"wt", "payload":{
-            "state":"failed", "worktreeId":"WT","projectId":"p","message":"Base unavailable"}}),
-    ] {
-        let signal = events::decode(&serde_json::to_vec(&event).unwrap(), JOB).unwrap();
-        let (tx, mut rx) = mpsc::channel(1);
-        tx.try_send(signal).unwrap();
-        let result = JOB
-            .follow(
-                |request| {
-                    assert_eq!(request.operation, Operation::Start);
-                    std::future::ready(Ok(running()))
-                },
-                &mut rx,
-            )
-            .await;
-        if event["kind"] == "worktree.created" {
-            let tree = result.unwrap();
-            assert_eq!(tree.name, "lagoon-2");
-            assert_eq!(tree.path, r"\\files\share\build #2");
-        } else {
-            assert_eq!(result.unwrap_err().to_string(), "Base unavailable");
-        }
-    }
-}
-
-#[test]
-fn progress_and_events_from_other_checkouts_cannot_complete_a_send() {
-    for event in [
-        json!({"kind":"worktree.setup","subjectId":"wt","payload":{"state":"completed"}}),
-        json!({"kind":"worktree.setup","subjectId":"other","payload":{"state":"failed"}}),
-        json!({"kind":"worktree.setup","subjectId":"wt","payload":{"state":"failed","projectId":"other"}}),
-        json!({"kind":"worktree.created","subjectId":"wt","payload":{"id":"other","projectId":"p","name":"lagoon","path":"/src"}}),
-        json!({"kind":"worktree.created","subjectId":"wt","payload":{"id":"wt","projectId":"another","name":"lagoon","path":"/src"}}),
-        json!({"kind":"project.setup","subjectId":"wt","payload":{"state":"failed"}}),
-    ] {
-        assert!(
-            events::decode(&serde_json::to_vec(&event).unwrap(), JOB).is_none(),
-            "{event}"
-        );
-    }
-    assert!(matches!(
-        events::decode(br#"{"kind":"snapshot_required"}"#, JOB),
-        Some(Signal::Recheck)
-    ));
 }

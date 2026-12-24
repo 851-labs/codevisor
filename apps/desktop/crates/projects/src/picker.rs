@@ -71,6 +71,7 @@ impl Entry {
 
 enum Page {
     Opening,
+    Preparing(Box<crate::setup::Draft>),
     Projects,
     Add(Entity<AddProject>),
     Checkout(Entity<CloneSheet>),
@@ -191,7 +192,6 @@ impl ProjectPicker {
                     add.update(cx, |add, cx| add.set_targets(self.routes.choices(), cx));
                     return;
                 }
-                Page::Location(_) => return,
                 Page::Checkout(sheet) if sheet.read(cx).connected() => return,
                 Page::Checkout(_) => return self.unavailable(window, cx),
                 _ => {}
@@ -286,8 +286,7 @@ impl ProjectPicker {
     pub fn machine_id(&self) -> &str {
         let target = &self.routes.current;
         target
-            .id
-            .as_deref()
+            .server_id()
             .or_else(|| self.catalog.projects.first().and_then(Project::machine))
             .unwrap_or_else(|| target.client.base_url())
     }
@@ -323,7 +322,7 @@ impl ProjectPicker {
 impl Focusable for ProjectPicker {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match &self.page {
-            Page::Opening => self.opening_focus.clone(),
+            Page::Opening | Page::Preparing(_) => self.opening_focus.clone(),
             Page::Projects => self.search.focus_handle(cx),
             Page::Add(add) => add.focus_handle(cx),
             Page::Checkout(sheet) => sheet.focus_handle(cx),

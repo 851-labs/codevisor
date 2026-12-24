@@ -7,6 +7,7 @@ use desktop_core::{
     navigation::{Pane, Project},
 };
 use desktop_projects::PreparedWorktree;
+use desktop_transcript::WorktreeProgress;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -17,6 +18,8 @@ use uuid::Uuid;
 pub(super) struct Identity {
     project: String,
     workspace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worktree_retry: Option<Uuid>,
     session: String,
     message: String,
     action: String,
@@ -51,6 +54,33 @@ impl Identity {
         if self.progress == Progress::Draft {
             self.progress = Progress::Reserved;
         }
+    }
+
+    pub(super) fn worktree_attempt(&self) -> desktop_projects::WorktreeAttempt {
+        if self.execution.is_some() {
+            desktop_projects::WorktreeAttempt::Resume
+        } else {
+            desktop_projects::WorktreeAttempt::New
+        }
+    }
+
+    pub(super) fn resumes_worktree(&self, project: Option<&desktop_projects::Selection>) -> bool {
+        self.progress == Progress::Starting
+            && self.execution.is_some()
+            && project.is_some_and(|p| p.new_worktree)
+    }
+
+    fn worktree_id(&self) -> String {
+        self.worktree_retry
+            .map_or_else(|| self.workspace.clone(), |id| id.to_string())
+    }
+
+    pub(super) fn retry_failed_worktree(&mut self) -> bool {
+        if self.progress != Progress::Starting {
+            return false;
+        }
+        self.worktree_retry = Some(Uuid::new_v4());
+        true
     }
 
     pub(super) fn workspace(&self) -> &str {
@@ -145,6 +175,7 @@ impl Default for Identity {
         Self {
             project: id(),
             workspace: id(),
+            worktree_retry: None,
             session: id(),
             message: id(),
             action: id(),
@@ -165,6 +196,7 @@ pub struct Existing {
 
 pub(super) struct Start {
     pub client: Client,
+    pub worktree_attempt: desktop_projects::WorktreeAttempt,
     pub guest: Option<super::sandbox::Guest>,
     pub chat: Chat,
     pub files: Vec<super::files::StagedFile>,
@@ -194,10 +226,25 @@ pub(super) struct Prepared {
     pub delivery: super::delivery::Delivery,
 }
 
+fn setup_rejected(error: &anyhow::Error) -> bool {
+    error.is::<desktop_projects::WorktreeSetupFailure>()
+        || error
+            .downcast_ref::<desktop_core::ServerError>()
+            .is_some_and(|error| matches!(error.status.as_u16(), 400 | 401 | 403 | 404 | 422))
+}
+
 impl Start {
+    pub(super) fn new_worktree(&self) -> bool {
+        !self.client.is_runner()
+            && self.guest.is_none()
+            && !self.chat.ids.created()
+            && matches!(&self.target, Target::Project(selection, _) if selection.new_worktree)
+    }
+
     pub async fn prepare(
         mut self,
         cloud: Option<desktop_machines::CloudSession>,
+        progress: Option<WorktreeProgress>,
     ) -> anyhow::Result<Prepared> {
         if self.client.is_runner() {
             return self
@@ -275,7 +322,7 @@ impl Start {
                     .await?
             }
             (Progress::Created { pane, .. }, _) => pane.clone(),
-            _ => self.create_pane().await?,
+            _ => self.create_pane(progress).await?,
         };
         let pane = self.chat.ids.checkpoint(pane, uploads)?;
         let workspace = match &self.target {
@@ -325,7 +372,45 @@ impl Start {
         }
     }
 
-    async fn create_pane(&self) -> anyhow::Result<Value> {
+    async fn worktree(
+        &self,
+        selection: &desktop_projects::Selection,
+        progress: Option<WorktreeProgress>,
+    ) -> anyhow::Result<Option<PreparedWorktree>> {
+        if !selection.new_worktree {
+            return Ok(None);
+        }
+        if let Some(live) = &progress {
+            live.start();
+        }
+        let result = desktop_projects::prepare_worktree_with_log(
+            &self.client,
+            selection,
+            &self.chat.ids.worktree_id(),
+            self.worktree_attempt,
+            |entry| {
+                if let Some(live) = &progress {
+                    live.append(&entry.line);
+                }
+            },
+        )
+        .await;
+        if let Some(live) = progress {
+            match result {
+                Ok(_) => live.succeeded(),
+                Err(e) if setup_rejected(&e) => {
+                    let display = live.failed(&e.to_string());
+                    return Err(e.context(display));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let tree = result?;
+        self.client.verify_connection().await?;
+        Ok(tree)
+    }
+
+    async fn create_pane(&self, progress: Option<WorktreeProgress>) -> anyhow::Result<Value> {
         let body = match &self.target {
             Target::Pane(tab) => {
                 return tab
@@ -342,12 +427,7 @@ impl Start {
             }
             Target::Pending(_) => anyhow::bail!("The project folder is still loading."),
             Target::Project(selection, directory) => {
-                let tree = desktop_projects::prepare_worktree(
-                    &self.client,
-                    selection,
-                    &self.chat.ids.workspace,
-                )
-                .await?;
+                let tree = self.worktree(selection, progress).await?;
                 self.chat.workspace_body(
                     &selection.id,
                     &selection.name,
@@ -491,6 +571,7 @@ mod tests {
         ids.checkpoint(pane.clone(), BTreeMap::new())?;
         let prepared = Start {
             client,
+            worktree_attempt: ids.worktree_attempt(),
             machine: machine.id,
             guest: None,
             target: Target::Scratch,
@@ -506,13 +587,36 @@ mod tests {
                 settings: BTreeMap::new(),
             },
         }
-        .prepare(None)
+        .prepare(None, None)
         .await?;
         ensure!(matches!(
             prepared.delivery.destination,
             Destination::Received
         ));
         Ok(())
+    }
+
+    #[test]
+    fn terminal_setup_retry_separates_logs_without_changing_the_chat_or_delivery() {
+        let mut ids = Identity::default();
+        assert!(!ids.retry_failed_worktree());
+        ids.begin();
+        assert_eq!(ids.worktree_id(), ids.workspace());
+        let mut legacy = serde_json::to_value(&ids).unwrap();
+        assert!(legacy.get("worktree_retry").is_none());
+        assert!(ids.retry_failed_worktree());
+        assert_ne!(ids.worktree_id(), ids.workspace());
+        legacy["worktree_retry"] = json!(ids.worktree_id());
+        assert_eq!(serde_json::to_value(&ids).unwrap(), legacy);
+        let mut resumed: Identity = serde_json::from_value(legacy).unwrap();
+        resumed.begin();
+        assert_eq!(resumed.worktree_id(), ids.worktree_id());
+        assert!(resumed.retry_failed_worktree());
+        assert_ne!(resumed.worktree_id(), ids.worktree_id());
+        assert_eq!(resumed.session, ids.session);
+        assert_eq!(resumed.workspace(), ids.workspace());
+        assert_eq!(resumed.message, ids.message);
+        assert_eq!(resumed.action, ids.action);
     }
 
     #[test]
@@ -533,6 +637,7 @@ mod tests {
         let mut retry: Identity = serde_json::from_str(&saved).unwrap();
         retry.begin();
         assert!(retry.created());
+        assert!(!retry.retry_failed_worktree());
         assert_eq!(retry.pending_session(), Some(ids.session.as_str()));
         assert_eq!(retry.uploaded(&file), Some(&json!({"fileId":"uploaded"})));
         assert_eq!(retry.action, ids.action);

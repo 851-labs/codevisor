@@ -5,6 +5,7 @@ use serde::{Deserialize, Deserializer};
 use super::{date, remote};
 use crate::{
     paths,
+    routes::valid_id,
     setup::{Base, Location},
 };
 
@@ -31,10 +32,13 @@ pub(crate) struct Project {
     is_bot: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Folder {
+    id: Option<String>,
+    project_id: Option<String>,
     server_id: Option<String>,
+    created_at: Option<String>,
     folder_path: String,
     is_git_repository: Option<bool>,
 }
@@ -73,6 +77,44 @@ impl Project {
         self.machine().is_none_or(|id| id == machine)
     }
 
+    pub fn same_checkout(&self, other: &Self) -> bool {
+        self.machine() == other.machine() && self.id.eq_ignore_ascii_case(&other.id)
+    }
+
+    pub fn verified_checkout(&self) -> bool {
+        let [folder] = self.locations.as_slice() else {
+            return false;
+        };
+        self.available()
+            && self.is_git()
+            && valid_id(&self.id)
+            && self.created_at.is_some()
+            && folder.server_id.as_deref().is_some_and(valid_id)
+            && folder.id.as_deref().is_some_and(valid_id)
+            && folder
+                .project_id
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(&self.id))
+            && !folder.folder_path.contains(char::is_control)
+            && self
+                .repo_url
+                .as_ref()
+                .zip(self.repository())
+                .is_none_or(|(url, key)| url.key == key)
+    }
+
+    pub fn same_project(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.name == other.name
+            && self.created_at == other.created_at
+            && self.origin == other.origin
+            && self.locations == other.locations
+            && self.repo_key == other.repo_key
+            && self.repo_url == other.repo_url
+            && self.is_scratch == other.is_scratch
+            && self.is_bot == other.is_bot
+    }
+
     pub fn member_order(&self, other: &Self) -> std::cmp::Ordering {
         self.created_at
             .cmp(&other.created_at)
@@ -93,6 +135,15 @@ impl Project {
     }
 
     pub fn on_machine(&mut self, machine: &str) {
+        if self.locations.iter().any(|folder| {
+            folder
+                .server_id
+                .as_deref()
+                .is_some_and(|id| id != machine && id.eq_ignore_ascii_case(machine))
+        }) {
+            self.locations.clear();
+            return;
+        }
         if self
             .locations
             .iter()

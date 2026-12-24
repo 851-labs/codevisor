@@ -4,15 +4,18 @@ use anyhow::{Context as _, Result, ensure};
 use desktop_core::{Client, ConnectionId, navigation, sync};
 use serde::Deserialize;
 
+mod projects;
+pub(crate) use projects::ProjectRoutes;
+
 #[cfg(test)]
 mod tests;
 
 const CHANGED: &str = "The machine connection changed. Reopen the project picker.";
 
-type Instance = OnceLock<Option<String>>;
+type Instance = OnceLock<Identity>;
 type Machine = (String, String, Client);
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Identity {
     id: String,
@@ -204,6 +207,12 @@ impl Route {
         Ok(&self.client)
     }
 
+    pub fn server_id(&self) -> Option<&str> {
+        self.id
+            .as_deref()
+            .or_else(|| self.instance.get().map(|info| info.id.as_str()))
+    }
+
     pub async fn verified(&self) -> Result<&Client> {
         if let Some(expected) = &self.expected {
             sync::verify_machine(self.checked()?.clone(), expected).await?;
@@ -217,10 +226,10 @@ impl Route {
     fn identify(&self, identity: Identity) -> Result<()> {
         self.checked()?;
         ensure!(
-            self.id.as_ref() == Some(&identity.id)
+            valid_id(&identity.id)
+                && self.id.as_ref().is_none_or(|id| *id == identity.id)
                 && identity.machine_id.as_deref().is_none_or(valid_id)
-                && self.instance.get_or_init(|| identity.machine_id.clone())
-                    == &identity.machine_id,
+                && self.instance.get_or_init(|| identity.clone()) == &identity,
             "{CHANGED}"
         );
         Ok(())
@@ -276,7 +285,7 @@ fn unique(routes: &[Machine], id: &str, client: &Client) -> bool {
             == 1
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !matches!(id, "" | "." | "..")
         && !id.to_ascii_lowercase().starts_with("cloud:")
         && !id.contains(['|', '/', '\\'])

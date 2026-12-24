@@ -165,7 +165,7 @@ impl Desk {
         if view != &self.home || self.has_launch(id) {
             return;
         }
-        let Some(data) = view.read(cx).pending_snapshot() else {
+        let Some(data) = view.read(cx).pending_snapshot(cx) else {
             return;
         };
         let foreground = self.visible
@@ -202,7 +202,7 @@ impl Desk {
 
     pub(super) fn update_launch(&mut self, view: &Entity<Launcher>, cx: &mut Context<Self>) {
         if let Some(index) = self.launches.position(view)
-            && let Some(snapshot) = view.read(cx).pending_snapshot()
+            && let Some(snapshot) = view.read(cx).pending_snapshot(cx)
             && self.launches.entries[index].data != snapshot
         {
             self.launches.entries[index].data = snapshot;

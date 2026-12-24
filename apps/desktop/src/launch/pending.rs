@@ -95,6 +95,8 @@ impl LaunchDraft {
             session: self.identity.pending_session().map(str::to_owned),
             status: if self.missing.is_some() {
                 "Set up project"
+            } else if self.identity.resumes_worktree(self.project.as_ref()) {
+                "Resume setup"
             } else {
                 "Resume draft"
             },
@@ -170,7 +172,7 @@ impl Launcher {
         true
     }
 
-    pub(crate) fn pending_snapshot(&self) -> Option<PendingSnapshot> {
+    pub(crate) fn pending_snapshot(&self, cx: &gpui::App) -> Option<PendingSnapshot> {
         let slot = self.draft.slot.as_ref()?;
         let mut info =
             self.draft
@@ -187,6 +189,12 @@ impl Launcher {
             "Waiting for Git sign-in"
         } else if self.sandbox.busy() {
             "Setting up sandbox…"
+        } else if self
+            .worktree
+            .as_ref()
+            .is_some_and(|view| view.read(cx).running())
+        {
+            "Setting up worktree…"
         } else if self.sending.is_some() {
             if self.draft.identity.created() {
                 "Sending…"

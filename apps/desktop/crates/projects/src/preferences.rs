@@ -3,7 +3,11 @@ use std::collections::BTreeMap;
 use gpui::Global;
 use serde::{Deserialize, Serialize};
 
-use crate::{Selection, catalog::Project};
+use crate::{
+    Selection,
+    catalog::{Catalog, Project},
+    setup::Location,
+};
 
 pub(crate) const NO_PROJECT: &str = "no-project";
 
@@ -31,29 +35,54 @@ impl ProjectPreferences {
         }
     }
 
-    pub(crate) fn remember(
+    pub(crate) fn remember_selection(
         &mut self,
         machine: &str,
         selection: Option<&Selection>,
-        remember_location: bool,
+        catalog: &Catalog,
     ) {
-        let Some(selection) = selection else {
+        let Some(mut selection) = selection.cloned() else {
             self.last.remove(machine);
             return;
         };
-        if remember_location {
-            self.worktrees
-                .insert(checkout_key(machine, &selection.id), selection.new_worktree);
+        let Some(project) = catalog
+            .project(&selection.id)
+            .filter(|p| p.belongs_to(machine))
+        else {
+            return;
+        };
+        selection.new_worktree = project.is_git()
+            && catalog.shared_location(project).map_or_else(
+                || self.prefers_worktree(machine, project),
+                |location| location == Location::NewWorktree,
+            );
+        self.last.insert(machine.to_owned(), selection);
+    }
+
+    pub(crate) fn remember_default(&mut self, project: &Project) {
+        if !project.is_git() {
+            return;
         }
-        self.last.insert(machine.to_owned(), selection.clone());
+        let (Some(machine), Some(location)) = (project.machine(), project.default_run_location)
+        else {
+            return;
+        };
+        let worktree = location == Location::NewWorktree;
+        self.worktrees
+            .insert(checkout_key(machine, &project.id), worktree);
+        if let Some(previous) = self.last.get_mut(machine)
+            && previous.id.eq_ignore_ascii_case(&project.id)
+        {
+            previous.new_worktree = worktree;
+        }
     }
 
     pub(crate) fn prefers_worktree(&self, machine: &str, project: &Project) -> bool {
-        if !project.is_git() {
+        if !project.is_git() || !project.belongs_to(machine) {
             return false;
         }
         if let Some(location) = project.default_run_location {
-            return location == crate::setup::Location::NewWorktree;
+            return location == Location::NewWorktree;
         }
         self.saved_worktree(machine, &project.id, None)
     }

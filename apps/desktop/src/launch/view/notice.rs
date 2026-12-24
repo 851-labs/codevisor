@@ -70,6 +70,20 @@ impl Launcher {
                 Notice::Info,
             ),
             _ if self.draft.slot.is_some()
+                && self.draft.sandbox.is_none()
+                && self
+                    .draft
+                    .identity
+                    .resumes_worktree(self.draft.target.selection())
+                && self.sending.is_none()
+                && self.worktree.is_none() =>
+            {
+                (
+                    "Retry checks the existing worktree setup before sending.",
+                    Notice::Resume,
+                )
+            }
+            _ if self.draft.slot.is_some()
                 && self.draft.identity.created()
                 && self.sending.is_none()
                 && !self.sandbox.busy()
@@ -144,7 +158,10 @@ impl Launcher {
                                 move |this, _, _, cx| {
                                     match kind {
                                         Notice::Attachment => this.attachments.error = None,
-                                        Notice::Send => this.send_error = None,
+                                        Notice::Send => {
+                                            this.send_error = None;
+                                            this.worktree = None;
+                                        }
                                         Notice::Setup => this.error = None,
                                         _ => {}
                                     }

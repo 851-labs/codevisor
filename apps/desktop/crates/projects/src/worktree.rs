@@ -2,7 +2,7 @@ mod events;
 #[cfg(test)]
 mod tests;
 
-use std::time::Duration;
+use std::{fmt, sync::OnceLock, time::Duration};
 
 use anyhow::{Result, bail, ensure};
 use desktop_core::{Client, ServerError, segment};
@@ -25,10 +25,48 @@ pub struct PreparedWorktree {
     pub path: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct WorktreeLog {
+    pub stream: String,
+    pub line: String,
+}
+
+pub struct WorktreeSetupFailure(String);
+
+impl fmt::Debug for WorktreeSetupFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("WorktreeSetupFailure")
+    }
+}
+
+impl fmt::Display for WorktreeSetupFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for WorktreeSetupFailure {}
+
 pub async fn prepare_worktree(
     client: &Client,
     selection: &Selection,
     id: &str,
+) -> Result<Option<PreparedWorktree>> {
+    prepare_worktree_with_log(client, selection, id, WorktreeAttempt::New, |_| {}).await
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorktreeAttempt {
+    New,
+    Resume,
+}
+
+pub async fn prepare_worktree_with_log(
+    client: &Client,
+    selection: &Selection,
+    id: &str,
+    attempt: WorktreeAttempt,
+    on_log: impl FnMut(WorktreeLog) + Send,
 ) -> Result<Option<PreparedWorktree>> {
     if !selection.new_worktree {
         return Ok(None);
@@ -39,23 +77,18 @@ pub async fn prepare_worktree(
     );
 
     let job = Job {
+        attempt,
         project: &selection.id,
         id,
     };
-    let (tx, mut rx) = mpsc::channel(1);
-    let result = job.follow(|request| request.send(client), &mut rx);
-    tokio::pin!(result);
-    let checkout = tokio::select! {
-        result = &mut result => result,
-        _ = events::watch(client, job, tx) => result.await,
-    };
-    checkout.map(Some)
+    events::follow(client, job, on_log).await.map(Some)
 }
 
 const RECHECK: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy)]
 struct Job<'a> {
+    attempt: WorktreeAttempt,
     project: &'a str,
     id: &'a str,
 }
@@ -73,18 +106,16 @@ struct Request<'a> {
     id: &'a str,
 }
 
-enum Signal {
-    Update(Setup),
-    Recheck,
-}
-
 impl<'a> Job<'a> {
     async fn follow<F: Future<Output = Result<Setup>>>(
         self,
         mut request: impl FnMut(Request<'a>) -> F,
-        updates: &mut mpsc::Receiver<Signal>,
+        rechecks: &mut mpsc::Receiver<()>,
     ) -> Result<PreparedWorktree> {
-        let mut operation = Operation::Start;
+        let mut operation = match self.attempt {
+            WorktreeAttempt::New => Operation::Start,
+            WorktreeAttempt::Resume => Operation::Status,
+        };
         loop {
             match request(self.request(operation)).await {
                 Ok(setup) => {
@@ -104,14 +135,9 @@ impl<'a> Job<'a> {
                 Err(error) => return Err(error),
             }
 
-            let signal = tokio::select! {
-                Some(signal) = updates.recv() => signal,
-                _ = sleep(RECHECK) => Signal::Recheck,
-            };
-            if let Signal::Update(setup) = signal
-                && let Some(checkout) = setup.outcome(self.project, self.id)?
-            {
-                return Ok(checkout);
+            tokio::select! {
+                Some(()) = rechecks.recv() => (),
+                _ = sleep(RECHECK) => (),
             }
             operation = Operation::Status;
         }
@@ -136,18 +162,22 @@ impl<'a> Job<'a> {
 }
 
 impl Request<'_> {
-    async fn send(self, client: &Client) -> Result<Setup> {
-        match self.operation {
-            Operation::Status => client.get(&self.path).await,
-            Operation::Start => client.post(&self.path, &json!({"id":self.id})).await,
+    async fn send(self, client: &Client, origin: &OnceLock<events::Origin>) -> Result<Setup> {
+        let setup = match self.operation {
+            Operation::Status => client.get(&self.path).await?,
+            Operation::Start => client.post(&self.path, &json!({"id":self.id})).await?,
             Operation::Create => {
                 let worktree = client.post(&self.path, &json!({"id":self.id})).await?;
-                Ok(Setup {
+                Setup {
                     worktree_id: self.id.into(),
                     state: State::Completed { worktree },
-                })
+                }
             }
+        };
+        if let Some(origin) = origin.get() {
+            origin.validate(client, &setup)?;
         }
+        Ok(setup)
     }
 }
 
@@ -177,7 +207,7 @@ fn valid_id(id: &str) -> bool {
     !matches!(id.trim(), "" | "." | "..") && !id.chars().any(char::is_control)
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Setup {
     worktree_id: String,
@@ -185,7 +215,7 @@ struct Setup {
     state: State,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 enum State {
     Running,
@@ -193,11 +223,12 @@ enum State {
     Completed { worktree: Worktree },
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Worktree {
     id: String,
     project_id: String,
+    server_id: Option<String>,
     #[serde(flatten)]
     checkout: PreparedWorktree,
 }
@@ -211,13 +242,11 @@ impl Setup {
         match self.state {
             State::Running => Ok(None),
             State::Failed { message } => {
-                bail!(
-                    "{}",
+                bail!(WorktreeSetupFailure(
                     message
-                        .as_deref()
                         .filter(|m| !m.trim().is_empty())
-                        .unwrap_or("Could not create the worktree.")
-                )
+                        .unwrap_or_else(|| "Could not create the worktree.".into())
+                ))
             }
             State::Completed { worktree } => {
                 ensure!(

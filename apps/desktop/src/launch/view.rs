@@ -109,6 +109,7 @@ impl Render for Launcher {
                     .mb(px(14.))
                     .child("What should we build?"),
             )
+            .when_some(self.worktree.clone(), |d, view| d.flex_none().child(view))
             .when_some(self.notice(cx), |d, notice| d.child(notice))
             .when_some(self.runner_help(cx), |d, help| d.child(help))
             .when(self.can_recover(cx), |form| {
@@ -164,6 +165,8 @@ impl Render for Launcher {
                             });
                         }
                     })
+                    .id("launch-form")
+                    .when(self.worktree.is_some(), |d| d.overflow_y_scroll())
                     .child(div().flex_grow(2.))
                     .child(form)
                     .child(div().flex_grow(3.)),

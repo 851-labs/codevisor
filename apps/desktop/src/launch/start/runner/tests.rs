@@ -15,6 +15,7 @@ const CREATED: &str = "2026-12-23T12:00:00Z";
 
 fn draft() -> Start {
     Start {
+        worktree_attempt: desktop_projects::WorktreeAttempt::New,
         client: Client::new("http://localhost", None).unwrap(),
         guest: None,
         target: Target::Project(
@@ -33,6 +34,7 @@ fn draft() -> Start {
             ids: Identity {
                 project: PROJECT.into(),
                 workspace: CLAIM.into(),
+                worktree_retry: None,
                 session: SESSION.into(),
                 message: MESSAGE.into(),
                 action: ACTION.into(),
