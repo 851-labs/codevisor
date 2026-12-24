@@ -61,6 +61,10 @@ impl Task {
 }
 
 impl ActiveAgents {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.tasks.is_empty()
+    }
+
     pub fn contains(&self, call: &str) -> bool {
         self.0.calls.contains(call)
     }

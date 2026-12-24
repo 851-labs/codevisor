@@ -47,7 +47,9 @@ impl ChatPane {
             view.update(cx, |preview, cx| {
                 preview.set_turn_running(running, cx);
                 preview.set_visible(
-                    self.bot.writable() && !self.previews.hidden && !self.previews.thread,
+                    self.bot.writable()
+                        && self.previews.hidden_since.is_none()
+                        && !self.previews.thread,
                     cx,
                 );
             });

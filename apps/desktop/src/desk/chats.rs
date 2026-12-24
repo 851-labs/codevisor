@@ -1,5 +1,7 @@
 mod host;
+mod idle;
 mod restore;
+pub(super) use idle::schedule as trim_idle;
 
 use super::fleet::{PeerAction, PeerTarget};
 use super::{Content, Desk, Pane, Workspace};
@@ -223,6 +225,7 @@ impl Desk {
                 ChatEvent::DraftChanged(_) => {}
             }
         }).detach();
+        idle::watch(&pane.id, &chat, cx);
         Some(Content::Chat(session.into(), chat))
     }
 

@@ -129,6 +129,19 @@ impl EventEmitter<RetryTurn> for TranscriptPane {}
 impl EventEmitter<OpenSubagent> for TranscriptPane {}
 
 impl TranscriptPane {
+    pub fn can_release(&self) -> bool {
+        self.ready
+            && self.connection.is_none()
+            && self.pending.is_empty()
+            && self.ticker.is_none()
+            && self.history.active_agents.is_empty()
+            && self.pending_question().is_none()
+            && !self.has_open_bot_thread()
+            && !self.search.open
+            && self.tool_reveal.is_none()
+            && self.media.idle()
+    }
+
     pub fn new(
         client: Client,
         session_id: String,
