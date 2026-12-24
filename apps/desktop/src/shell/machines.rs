@@ -1,3 +1,4 @@
+mod bots;
 mod reconnect;
 mod recovery;
 mod sandboxes;
@@ -127,6 +128,8 @@ impl Shell {
                 pane.reject_relay_identity(device, connection, cx)
             })
         }) {
+            self.forget_bot_lists(|owner| owner.device() == Some(device), cx);
+            self.publish_saved_bots(cx);
             self.machines.reconnect.reject_identity(device);
             self.machines.recovery.forget(device);
         }
@@ -200,6 +203,7 @@ impl Shell {
                 desk.set_routes(routes.clone(), &candidates, w, cx)
             });
         }
+        self.publish_saved_bots(cx);
     }
 
     pub(super) fn machine_access(
@@ -274,6 +278,7 @@ impl Shell {
                 }
             }
             MachineRequest::Disconnected { device_id } => {
+                self.forget_bot_lists(|owner| owner.device() == Some(device_id), cx);
                 account.update(cx, |pane, cx| pane.forget_machine(device_id, cx));
                 self.machines.recovery.forget(device_id);
                 self.remote_disconnected(device_id, w, cx);

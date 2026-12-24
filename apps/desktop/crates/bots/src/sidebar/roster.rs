@@ -28,6 +28,7 @@ pub(super) struct Display {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Row {
     Bot(usize),
+    Saved(usize, usize),
     Section(Uuid),
     Archived,
 }
@@ -307,7 +308,7 @@ impl Display {
                     self.preferences.collapsed.insert(id);
                 }
             }
-            Row::Bot(_) => {}
+            Row::Bot(_) | Row::Saved(..) => {}
         }
     }
 }

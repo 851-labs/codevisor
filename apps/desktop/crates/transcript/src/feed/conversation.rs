@@ -11,6 +11,9 @@ impl Session {
         {
             return Update::ForgetSnapshot(scope);
         }
+        if error.is::<reqwest::Error>() {
+            return Update::Connection(Some("Reconnecting to conversation…".to_owned()));
+        }
         Update::Connection(Some(format!("Couldn’t load conversation · {error}")))
     }
 

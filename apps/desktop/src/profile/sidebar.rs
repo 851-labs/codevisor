@@ -1,3 +1,5 @@
+mod bots;
+pub(crate) use bots::BotAccess;
 use desktop_core::navigation::Machine;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
@@ -233,6 +235,8 @@ impl Memory {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Selections {
+    #[serde(default, deserialize_with = "preference")]
+    pub bot_lists_v1: bots::BotLists,
     #[serde(deserialize_with = "preference")]
     fleet: Memory,
     #[serde(deserialize_with = "preference")]
@@ -249,9 +253,12 @@ impl Selections {
 
     pub fn forget_direct(&mut self, origin: &str) {
         self.direct.remove(origin);
+        self.bot_lists_v1
+            .remove(|owner| owner.direct_origin() == Some(origin));
     }
 
     pub fn signed_out(&mut self) {
+        self.bot_lists_v1.remove(|owner| owner.device().is_some());
         if let Some(workspace) = self
             .fleet
             .code

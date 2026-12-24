@@ -43,6 +43,7 @@ pub(crate) enum Availability {
     Loading,
     Empty,
     Unselected,
+    Offline,
     Failed(String),
 }
 
@@ -71,8 +72,13 @@ impl BotSidebar {
     }
 
     pub fn roster_pending(&self, machine_id: &str) -> bool {
-        self.server(machine_id)
-            .is_some_and(|server| server.status.roster_pending())
+        self.server(machine_id).is_some_and(|server| {
+            server.status.roster_pending()
+                || self
+                    .saved
+                    .iter()
+                    .any(|list| list.waiting(&server.machine, &server.status))
+        })
     }
 
     pub(crate) fn mount(
@@ -117,6 +123,9 @@ impl BotSidebar {
         } else {
             None
         };
+        if self.roster.conversations.is_empty() && !self.rows.is_empty() && !pending {
+            return Availability::Offline;
+        }
         Availability::resolve(!self.roster.conversations.is_empty(), pending, error)
     }
 

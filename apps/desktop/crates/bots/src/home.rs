@@ -132,6 +132,29 @@ impl Render for BotsHome {
             .bg(cx.theme().background);
         let sidebar = self.sidebar.read(cx);
         match sidebar.availability() {
+            Availability::Offline => pane
+                .gap(px(10.))
+                .child(icon(IconName::MessagesSquare, 38.).text_color(cx.theme().muted_foreground))
+                .child(
+                    div()
+                        .text_size(px(17.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Bots Unavailable"),
+                )
+                .child(muted(
+                    "Reconnect to a bot’s machine to open its conversation.",
+                    cx,
+                ))
+                .when(sidebar.can_retry(), |pane| {
+                    pane.child(
+                        Button::new("retry-bots")
+                            .label("Try Again")
+                            .on_click(cx.listener(|home, _, _, cx| home.refresh(cx))),
+                    )
+                })
+                .when(sidebar.can_create_bot(), |pane| {
+                    pane.child(self.new_button(cx))
+                }),
             Availability::Loading => pane.child(Spinner::new()),
             Availability::Empty => pane.child(self.empty(cx)),
             Availability::Unselected => pane.child(self.unselected(cx)),

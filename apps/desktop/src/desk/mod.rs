@@ -384,9 +384,17 @@ impl Desk {
                 cx.emit(DeskEvent::IdentityMismatch);
                 return;
             }
-            Update::Offline(error) => {
+            Update::Offline(_) => {
+                if self.offline.is_some() {
+                    return;
+                }
                 self.bot_navigation = None;
-                self.offline = Some(error);
+                let name = self.machine.name.trim();
+                self.offline = Some(if name.is_empty() || name.contains(char::is_control) {
+                    "Reconnecting to the machine…".to_owned()
+                } else {
+                    format!("Reconnecting to {name}…")
+                });
                 cx.emit(fleet::PeerUpdate::Sidebar);
                 self.refresh_agent_sources(window, cx);
                 self.configure_bots(cx);

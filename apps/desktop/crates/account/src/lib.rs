@@ -56,6 +56,7 @@ pub fn persistent_origin(address: &str) -> bool {
 pub struct MachineAccess {
     pub local_device_id: Option<String>,
     pub changed_keys: std::collections::BTreeSet<String>,
+    pub verified_keys: std::collections::BTreeMap<String, String>,
     pub sandboxes: std::collections::BTreeMap<String, SandboxDevice>,
 }
 

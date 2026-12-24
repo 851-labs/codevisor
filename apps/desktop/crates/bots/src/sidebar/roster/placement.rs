@@ -29,7 +29,7 @@ impl Roster {
             {
                 return Ok(None);
             }
-            Some(Row::Archived) | None => return Ok(None),
+            Some(Row::Archived | Row::Saved(..)) | None => return Ok(None),
             _ => {}
         }
 

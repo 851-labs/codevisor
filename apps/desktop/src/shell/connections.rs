@@ -264,6 +264,7 @@ impl Shell {
             }
         })
         .detach();
+        self.watch_bot_lists(&desk, cx);
         cx.subscribe_in(&desk, w, Self::chat_notification).detach();
         cx.subscribe_in(&desk, w, |this, desk, event: &DeskEvent, w, cx| {
             if matches!(event, DeskEvent::IdentityMismatch) {
@@ -432,6 +433,8 @@ impl Shell {
         let Some(server) = self.desks.iter().find(|server| &server.desk == desk) else {
             return;
         };
+        let owner = desk.read(cx).owner().clone();
+        self.forget_bot_lists(|saved| saved == &owner, cx);
         let origin = server.origin.clone();
         let title = server.title.clone();
         if let Some(device) = server.device.clone() {

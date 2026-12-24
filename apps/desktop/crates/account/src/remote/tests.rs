@@ -382,11 +382,18 @@ async fn access_tracks_verified_changes_including_hidden_sandboxes_and_excludes_
     let access = |f: &Fixture| f.remotes.access(&f.roster, Some("local")).unwrap();
     assert_eq!(access(&f).local_device_id.as_deref(), Some("local"));
     assert!(access(&f).changed_keys.is_empty());
+    let keys = access(&f).verified_keys;
+    assert_eq!(
+        keys.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["box", "remote"]
+    );
+    assert_ne!(keys["box"], keys["remote"]);
 
     f.change(machine("local", 4));
     f.change(machine("remote", 5));
     f.change(sandbox("box", 6, "local"));
     assert!(access(&f).changed_keys.is_empty());
+    assert!(access(&f).verified_keys.is_empty());
     f.reject("box", Some("sandbox"));
     f.remotes.pins = f.store.clone().reconcile(&f.roster, None).await;
     assert_eq!(
@@ -398,6 +405,8 @@ async fn access_tracks_verified_changes_including_hidden_sandboxes_and_excludes_
     let review = f.remotes.review(box_device).unwrap();
     f.remotes.pins = f.remotes.pins.as_ref().unwrap().confirm(review).await;
     assert_eq!(access(&f).changed_keys, ["remote".to_owned()].into());
+    assert_ne!(access(&f).verified_keys["box"], keys["box"]);
+    assert!(!access(&f).verified_keys.contains_key("remote"));
     f.reject("box", None);
     assert_eq!(
         f.start_route("box", Some("sandbox")).pin,
