@@ -156,8 +156,12 @@ impl Server {
         matches!(self.status, Status::Ready | Status::SectionsUnavailable)
     }
 
-    pub fn failed(&mut self, error: anyhow::Error) {
-        self.status = Status::Failed(error.to_string());
+    pub fn failed(&mut self, error: &anyhow::Error) {
+        self.status = Status::Failed(if error.is::<reqwest::Error>() {
+            "Couldn’t refresh bots. Check the connection and try again.".to_owned()
+        } else {
+            error.to_string()
+        });
         self.registration = Arc::new(());
     }
 

@@ -24,6 +24,8 @@ pub(crate) struct Bot {
     pub name: String,
     pub symbol_name: Option<String>,
     pub mascot: Option<Mascot>,
+    #[serde(default)]
+    pub project_id: String,
     pub session_id: String,
     pub workspace_id: String,
     pub harness_id: String,

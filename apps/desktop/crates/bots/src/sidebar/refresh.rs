@@ -139,13 +139,19 @@ impl BotSidebar {
             return;
         }
         let registered = server.status.registered();
+        let metadata = matches!(&result, Ok(Loaded::Roster { .. }));
         let preview = matches!(&result, Ok(Loaded::Navigation(_)));
         let preview_error = server.preview_error;
         let reveal = self.selected().is_none();
         if let Err(error) = result.and_then(|loaded| self.accept(index, loaded)) {
             self.retire_mismatched_roster(index, error, cx);
-        } else if registered != self.servers[index].status.registered() {
-            self.configure_editors();
+        } else {
+            if metadata && self.display.home == origin.machine.id {
+                self.save_list(&origin, cx);
+            }
+            if registered != self.servers[index].status.registered() {
+                self.configure_editors();
+            }
         }
         if let Some(refresh) = queued
             && self.servers[index].available()
@@ -170,8 +176,13 @@ impl BotSidebar {
         error: anyhow::Error,
         cx: &mut Context<Self>,
     ) {
-        let server = &mut self.servers[index];
+        let server = &self.servers[index];
         self.roster.remove(&server.machine.id);
+        let error = super::requests::original_error(&error);
+        if super::saved::revoked(error) {
+            self.save_list(&server.origin(), cx);
+        }
+        let server = &mut self.servers[index];
         if let Some(profile) = &self.profile {
             profile.invalidate_menus(cx);
         }

@@ -27,6 +27,22 @@ impl Desk {
         self.client.clone()
     }
 
+    pub(crate) fn bot_list(&self) -> Entity<BotSidebar> {
+        self.bot_sidebar.clone()
+    }
+
+    pub(crate) fn includes_peer_bots(&self) -> bool {
+        self.owner.direct_origin().is_none()
+            && self.routes.approved(self.machine_id(), &self.client)
+    }
+
+    pub(crate) fn accepts_bot_list(&self, connection: ConnectionId) -> bool {
+        self.client.connection_id() == connection
+            && !self.client.is_runner()
+            && self.offline.is_none()
+            && (!self.client.is_relayed() || self.includes_peer_bots())
+    }
+
     pub(super) fn bot_sidebar(
         client: &Client,
         machine: &Machine,

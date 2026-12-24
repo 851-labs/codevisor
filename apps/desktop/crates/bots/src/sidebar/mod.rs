@@ -11,6 +11,8 @@ mod refresh;
 mod requests;
 mod roster;
 mod routes;
+mod saved;
+pub use saved::{BotListUpdate, SavedBots};
 mod view;
 
 use crate::{
@@ -57,6 +59,7 @@ pub struct BotSidebar {
     mount: Option<gpui::WeakEntity<crate::BotsHome>>,
     restore: loading::Restore,
     roster: Roster,
+    saved: Vec<SavedBots>,
     display: Display,
     rows: Vec<Row>,
     list: ListState,
@@ -143,6 +146,7 @@ impl BotSidebar {
             mount: None,
             restore: loading::Restore::Idle,
             roster: Roster::default(),
+            saved: Vec::new(),
             display: Display::new(machine),
             rows: vec![],
             list: ListState::new(0, ListAlignment::Top, px(48.)),
@@ -201,6 +205,11 @@ impl BotSidebar {
             }
         }
         self.editors.set(options);
+    }
+
+    pub(crate) fn can_create_bot(&self) -> bool {
+        self.server(&self.display.home)
+            .is_some_and(|server| server.status.registered())
     }
 
     pub fn new_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -412,7 +421,8 @@ impl BotSidebar {
     }
 
     fn rebuild(&mut self, reveal: bool, cx: &mut Context<Self>) {
-        let rows = self.roster.rows(&self.display);
+        let mut rows = self.roster.rows(&self.display);
+        self.include_saved(&mut rows);
         if rows != self.rows {
             let prefix = self
                 .rows

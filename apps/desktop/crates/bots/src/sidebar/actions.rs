@@ -291,6 +291,7 @@ impl BotSidebar {
                 {
                     conversation.update_bot(*bot);
                     self.roster.sort();
+                    self.save_list(origin, cx);
                 }
                 if replace {
                     self.open(replacement, cx);
@@ -301,6 +302,7 @@ impl BotSidebar {
                 self.write_error = warning;
                 let key = bot.key();
                 self.roster.conversations.retain(|c| !c.bot.matches(&key));
+                self.save_list(origin, cx);
                 self.publish(false, cx);
                 if self.display.should_replace(&bot) {
                     self.open(None, cx);

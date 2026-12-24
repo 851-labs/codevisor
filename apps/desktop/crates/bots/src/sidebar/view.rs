@@ -10,7 +10,7 @@ use gpui::{
     list, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme, Sizable,
+    ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
     menu::ContextMenuExt,
     spinner::Spinner,
@@ -56,6 +56,7 @@ impl Render for BotSidebar {
                     })
                     .child(
                         Button::new("compose-bot")
+                            .disabled(!self.can_create_bot())
                             .ghost()
                             .small()
                             .icon(IconName::MessageSquarePlus)
@@ -75,7 +76,11 @@ impl Render for BotSidebar {
                     .child(Spinner::new().small()),
             );
         }
-        if let Some(error) = self.write_error.as_ref().or(self.load_error.as_ref()) {
+        let load_error = self
+            .load_error
+            .as_ref()
+            .filter(|_| !self.servers.is_empty() || self.rows.is_empty());
+        if let Some(error) = self.write_error.as_ref().or(load_error) {
             pane = pane.child(
                 column()
                     .p(px(10.))
@@ -122,6 +127,7 @@ impl BotSidebar {
             return div().into_any_element();
         };
         let item = match kind {
+            Row::Saved(server, i) => self.saved_row(server, i, cx),
             Row::Bot(i) => self.conversation(&self.roster.conversations[i], index, cx),
             Row::Archived => self.header(
                 kind,

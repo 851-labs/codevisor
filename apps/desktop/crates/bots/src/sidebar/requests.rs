@@ -35,7 +35,7 @@ pub(super) struct Load {
 #[derive(Default)]
 struct Batch {
     started: AtomicBool,
-    result: OnceCell<Result<Loaded, String>>,
+    result: OnceCell<Result<Loaded, Arc<Error>>>,
 }
 
 #[derive(Eq, Hash, PartialEq)]
@@ -129,17 +129,54 @@ impl Batch {
                 self.started.store(true, Ordering::Release);
                 let response = source.load(refresh, uses_navigation_feed).await;
                 source.check()?;
-                Ok::<_, Error>(response.map_err(|error| error.to_string()))
+                Ok::<_, Error>(response.map_err(Arc::new))
             })
             .await?;
+        Self::shared_result(response)
+    }
+
+    fn shared_result(response: &Result<Loaded, Arc<Error>>) -> Result<Loaded> {
         response.clone().map_err(Error::msg)
     }
+}
+
+pub(super) fn original_error(error: &Error) -> &Error {
+    error
+        .downcast_ref::<Arc<Error>>()
+        .map_or(error, Arc::as_ref)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use desktop_core::Client;
+
+    #[test]
+    fn sharing_a_roster_read_preserves_the_server_status_for_every_recipient() {
+        for code in [401, 403, 404, 410, 429, 503] {
+            let failure = desktop_core::ServerError {
+                status: reqwest::StatusCode::from_u16(code).unwrap(),
+                message: "server response".into(),
+            };
+            let response = Err(Arc::new(Error::new(failure).context("loading bots")));
+            for _ in 0..2 {
+                let error = Batch::shared_result(&response).err().unwrap();
+                let source = original_error(&error);
+                assert_eq!(
+                    source
+                        .downcast_ref::<desktop_core::ServerError>()
+                        .unwrap()
+                        .status
+                        .as_u16(),
+                    code
+                );
+                assert_eq!(
+                    super::super::saved::revoked(source),
+                    matches!(code, 401 | 403 | 404 | 410)
+                );
+            }
+        }
+    }
 
     #[test]
     fn bursts_queue_one_refresh_and_preview_changes_never_supersede_bot_metadata() {
@@ -190,7 +227,11 @@ mod tests {
         assert!(Arc::ptr_eq(&desk, &peer));
         assert!(!Arc::ptr_eq(&desk, &other));
         assert!(!Arc::ptr_eq(&desk, &reconnected));
-        assert!(desk.result.set(Err("offline".into())).is_ok());
+        assert!(
+            desk.result
+                .set(Err(Arc::new(Error::msg("offline"))))
+                .is_ok()
+        );
         let retry = requests.share(key("one", connection));
         assert!(!Arc::ptr_eq(&desk, &retry));
     }

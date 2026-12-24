@@ -115,6 +115,18 @@ impl Remotes {
         Some(MachineAccess {
             local_device_id: local.map(str::to_owned),
             changed_keys,
+            verified_keys: roster
+                .registrations()
+                .filter(|machine| Some(machine.id()) != local)
+                .filter_map(|machine| {
+                    let Trust::Verified(pin) = pins.trust(machine) else {
+                        return None;
+                    };
+                    use aws_lc_rs::digest;
+                    let key = hex::encode(digest::digest(&digest::SHA256, pin.as_bytes()));
+                    Some((machine.id().to_owned(), key))
+                })
+                .collect(),
             sandboxes: roster
                 .registrations()
                 .filter_map(|machine| Some((machine.id().to_owned(), machine.ephemeral.clone()?)))
