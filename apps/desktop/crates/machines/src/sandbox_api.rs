@@ -130,7 +130,12 @@ impl Source {
     }
 
     pub(super) async fn list(self, api: &Api) -> Result<Vec<Sandbox>> {
-        let mut list: Vec<Sandbox> = self.get(api, "sandboxes").await?;
+        self.load_list(self.request(api, Method::GET, "sandboxes")?)
+            .await
+    }
+
+    async fn load_list(self, request: RequestBuilder) -> Result<Vec<Sandbox>> {
+        let mut list: Vec<Sandbox> = checked(request.send().await?).await?.json().await?;
         for sandbox in &mut list {
             sandbox.source = self;
         }
@@ -143,6 +148,14 @@ impl Source {
             profile.source = self;
         }
         Ok(list.profiles)
+    }
+}
+
+impl crate::CloudSession {
+    pub(crate) async fn sandboxes(&self) -> Result<Vec<Sandbox>> {
+        Source::Cloud
+            .load_list(self.request(Method::GET, "sandboxes"))
+            .await
     }
 }
 

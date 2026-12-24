@@ -141,7 +141,7 @@ impl AccountPane {
             }
             Effect::CloseRemotes => {
                 #[cfg(feature = "relay")]
-                self.close_remotes(cx);
+                self.close_remotes(true, cx);
             }
             Effect::Reconcile { refresh } => {
                 #[cfg(feature = "relay")]
@@ -164,6 +164,16 @@ impl AccountPane {
                 }
             });
         })
+    }
+
+    pub fn refresh_roster(&mut self, cx: &mut Context<Self>) {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.refresh.is_none())
+        {
+            self.refresh_machines(Duration::ZERO, cx);
+        }
     }
 
     pub(super) fn refresh_machines(&mut self, delay: Duration, cx: &mut Context<Self>) {

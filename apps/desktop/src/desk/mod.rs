@@ -28,6 +28,7 @@ mod reconcile;
 mod remote;
 mod rename;
 mod runner;
+pub(crate) use runner::{RunnerChat, RunnerChatState};
 pub(crate) mod settings;
 pub(crate) use commands::Command;
 #[cfg(feature = "screen")]

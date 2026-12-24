@@ -14,6 +14,7 @@ use anyhow::{Result, anyhow, bail, ensure};
 use desktop_core::ServerError;
 use identity::Confirmed;
 pub(crate) use identity::unclaimed;
+pub(crate) use registration::Registration;
 use service::Service;
 use std::sync::{
     Arc,

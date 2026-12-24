@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Registration {
+pub(crate) enum Registration {
     Missing,
     Offline,
     Online,
@@ -43,7 +43,7 @@ impl Creator {
 }
 
 impl Registration {
-    pub(super) fn in_cloud(record: &Sandbox, presence: &Presence, owner: &str) -> Result<Self> {
+    pub(crate) fn in_cloud(record: &Sandbox, presence: &Presence, owner: &str) -> Result<Self> {
         let Some(device) = presence
             .machines
             .iter()

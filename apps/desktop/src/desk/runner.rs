@@ -1,3 +1,6 @@
+mod recovery;
+pub(crate) use recovery::{RunnerChat, RunnerChatState};
+
 use super::{Content, Desk};
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::{

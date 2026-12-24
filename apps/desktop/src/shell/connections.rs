@@ -327,7 +327,7 @@ impl Shell {
                     refresh,
                 } => {
                     if desk.read(cx).can_connect_draft() {
-                        this.connect_bot_guest(device, sandbox, *refresh, cx);
+                        this.connect_sandbox_guest(device, sandbox, *refresh, cx);
                     }
                 }
                 DeskEvent::IdentityMismatch

@@ -239,6 +239,7 @@ impl Shell {
                 self.remote_connected(machine_id, client.clone(), w, cx)
             }
             AccountEvent::DisconnectRemote(device) => self.remote_disconnected(device, w, cx),
+            AccountEvent::SandboxInterrupted(lost) => self.sandbox_interrupted(lost, w, cx),
         }
         cx.notify();
     }
@@ -253,6 +254,7 @@ impl Shell {
             access.as_ref().map(|access| &access.settings),
             cx,
         );
+        self.machines.cancel_runner_return();
         self.cloud = access;
         if let Some(scene) = self.settings() {
             scene.update(cx, |scene, cx| {

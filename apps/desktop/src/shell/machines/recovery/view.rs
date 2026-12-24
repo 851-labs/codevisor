@@ -5,6 +5,15 @@ use gpui_component::{ActiveTheme, button::Button, spinner::Spinner};
 
 impl Shell {
     pub(in crate::shell) fn reconnecting(&self, title: &str, cx: &Context<Self>) -> Div {
+        self.recovery_panel(format!("Reconnecting to {title}…"), None, cx)
+    }
+
+    pub(in crate::shell) fn recovery_panel(
+        &self,
+        status: String,
+        action: Option<Button>,
+        cx: &Context<Self>,
+    ) -> Div {
         column()
             .track_focus(&self.recovery_focus)
             .on_key_down(cx.listener(|shell, event: &KeyDownEvent, w, cx| {
@@ -28,16 +37,18 @@ impl Shell {
                     .h(px(52.))
                     .window_control_area(WindowControlArea::Drag),
             )
-            .child(Spinner::new())
+            .when(action.is_none(), |panel| panel.child(Spinner::new()))
             .child(
                 div()
                     .id("reconnecting")
                     .role(Role::Status)
                     .max_w_full()
                     .px_4()
-                    .truncate()
-                    .child(format!("Reconnecting to {title}…")),
+                    .max_w(px(460.))
+                    .text_center()
+                    .child(status),
             )
+            .children(action)
             .child(
                 Button::new("choose-connection")
                     .label("Choose another connection")

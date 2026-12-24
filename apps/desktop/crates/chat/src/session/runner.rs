@@ -8,7 +8,11 @@ use crate::{
     submission::validate_runner_message,
 };
 use anyhow::{Context, Result, ensure};
-use desktop_core::navigation::Project;
+use desktop_core::{
+    Client,
+    navigation::{Project, Session},
+    segment,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::OnceCell;
@@ -73,6 +77,38 @@ struct RunnerPrompt<'a> {
     client_action_id: Uuid,
     text: &'a str,
     delivery: Delivery,
+}
+
+pub async fn reopen_runner_chat(client: &Client, project: &str, id: &str) -> Result<Session> {
+    #[derive(Deserialize)]
+    struct Reopened {
+        session: Session,
+    }
+
+    let device = client
+        .runner_device()
+        .context("This isn’t a verified runner.")?;
+    let projects: Vec<Project> = client.get("/v1/projects").await?;
+    let mut request = OpenRequest::existing(&projects, id, device)?;
+    ensure!(
+        request.session.project_id == project,
+        "The sandbox checkout changed."
+    );
+    request.transcript_limit = 1;
+    client.verify_runner().await?;
+    let Reopened { session } = client
+        .post(&format!("/v1/sessions/{}/open", segment(id)), &request)
+        .await?;
+    ensure!(
+        session.id == id
+            && session.project_id == project
+            && session.server_id.as_deref() == Some(device)
+            && session.cwd.as_deref() == Some(request.directory.as_str())
+            && session.harness_id == request.session.harness_id
+            && !session.is_archived,
+        "The runner opened a different chat."
+    );
+    Ok(session)
 }
 
 impl Runner {

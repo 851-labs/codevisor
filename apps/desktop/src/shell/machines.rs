@@ -1,6 +1,7 @@
 mod bots;
 mod reconnect;
 mod recovery;
+mod runner;
 mod sandboxes;
 use super::{Shell, remember::Persistence};
 use desktop_account::MachineAccess;
@@ -15,6 +16,7 @@ pub(super) struct Machines {
     opening: Option<Opening>,
     reconnect: reconnect::Reconnect,
     recovery: recovery::Recovery,
+    runner: Option<runner::Recovery>,
     groups: sandboxes::Catalog,
     bot_guests: bots::Catalog,
     refresh: Option<gpui::Task<()>>,

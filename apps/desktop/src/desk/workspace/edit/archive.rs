@@ -22,6 +22,13 @@ mod tests;
 pub(in crate::desk) struct Archives(RefCell<HashMap<String, Weak<()>>>);
 
 impl Archives {
+    pub(in crate::desk) fn active(&self, id: &str) -> bool {
+        self.0
+            .borrow()
+            .get(id)
+            .is_some_and(|lease| lease.strong_count() > 0)
+    }
+
     fn begin(&self, id: &str) -> Result<Rc<()>> {
         let mut active = self.0.borrow_mut();
         active.retain(|_, lease| lease.strong_count() > 0);

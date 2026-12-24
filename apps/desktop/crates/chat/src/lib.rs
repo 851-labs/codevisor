@@ -63,6 +63,7 @@ pub use outbox::{
 pub use plugin::PluginCloudSignInRequested;
 pub use preview::ChatPreview;
 pub use retention::clear_retained_drafts;
+pub use session::reopen_runner_chat;
 pub use submission::validate_runner_message;
 pub use upload::upload_staged;
 

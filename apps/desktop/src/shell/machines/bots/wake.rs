@@ -165,7 +165,7 @@ impl Shell {
         if authorized {
             let device = target.guest().device.clone();
             let id = target.id().to_owned();
-            self.connect_bot_guest(&device, &id, attempt.is_multiple_of(3), cx);
+            self.connect_sandbox_guest(&device, &id, attempt.is_multiple_of(3), cx);
             if self.machines.connecting(&device) {
                 desk.update(cx, |desk, cx| desk.guest_dialing(cx));
                 return false;

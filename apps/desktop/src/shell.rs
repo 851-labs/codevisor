@@ -410,6 +410,8 @@ impl Render for Shell {
             guide.clone().into_any_element()
         } else if let Some(index) = self.current {
             self.desks[index].desk.clone().into_any_element()
+        } else if let Some(panel) = self.runner_return_panel(cx) {
+            panel.into_any_element()
         } else if let Some(title) = self.machines.interrupted_machine() {
             self.reconnecting(title, cx).into_any_element()
         } else {

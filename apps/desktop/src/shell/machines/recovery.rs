@@ -82,6 +82,7 @@ impl Machines {
 
     pub(in crate::shell) fn cancel_return(&mut self) {
         self.recovery.selected = None;
+        self.runner = None;
     }
 }
 

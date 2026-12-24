@@ -110,6 +110,15 @@ impl AccountPane {
 }
 
 #[derive(Clone)]
+pub struct SandboxInterruption {
+    pub connection: desktop_core::ConnectionId,
+    pub device: String,
+    pub sandbox: String,
+    pub provider: String,
+    pub public_key: String,
+}
+
+#[derive(Clone)]
 pub enum AccountEvent {
     SignedIn {
         origin: String,
@@ -124,6 +133,7 @@ pub enum AccountEvent {
         client: desktop_core::Client,
     },
     DisconnectRemote(String),
+    SandboxInterrupted(SandboxInterruption),
     SignedOut,
     Close,
 }
@@ -134,6 +144,7 @@ impl std::fmt::Debug for AccountEvent {
             Self::Restored { .. } => "Restored [redacted]",
             Self::ConnectRemote { .. } => "ConnectRemote [redacted]",
             Self::DisconnectRemote(_) => "DisconnectRemote [redacted]",
+            Self::SandboxInterrupted(_) => "SandboxInterrupted [redacted]",
             Self::SignedOut => "SignedOut",
             Self::Close => "Close",
         })
