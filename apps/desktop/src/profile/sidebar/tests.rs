@@ -11,7 +11,7 @@ fn owner() -> Owner {
 }
 
 #[test]
-fn runner_drafts_follow_the_verified_account_and_sandbox_across_device_replacements() {
+fn runner_drafts_and_launch_storage_follow_the_verified_account_and_sandbox_across_devices() {
     let runner = |account: &str, sandbox: &str, device: &str| Owner {
         server: device.into(),
         instance: None,
@@ -24,15 +24,14 @@ fn runner_drafts_follow_the_verified_account_and_sandbox_across_device_replaceme
     let original = runner("alice", "box", "old");
     let replacement = runner("alice", "box", "new");
     assert_eq!(original.draft_key(), replacement.draft_key());
+    assert_eq!(original.pending_scope(), original.draft_key());
+    assert_eq!(original.pending_scope(), replacement.pending_scope());
+    assert_ne!(original, replacement);
     assert_ne!(original.state_key(), replacement.state_key());
-    assert_ne!(
-        original.draft_key(),
-        runner("bob", "box", "old").draft_key()
-    );
-    assert_ne!(
-        original.draft_key(),
-        runner("alice", "other", "old").draft_key()
-    );
+    for other in [runner("bob", "box", "old"), runner("alice", "other", "old")] {
+        assert_ne!(original.draft_key(), other.draft_key());
+        assert_ne!(original.pending_scope(), other.pending_scope());
+    }
     assert_ne!(original.draft_key(), "old");
     assert_eq!(owner().draft_key(), "server");
 }
@@ -48,7 +47,75 @@ fn draft() -> Code {
     Code {
         owner: owner(),
         workspace: None,
+        launch: None,
     }
+}
+
+fn pending(owner: Owner, id: u128) -> Code {
+    Code {
+        owner,
+        workspace: None,
+        launch: Some(Uuid::from_u128(id)),
+    }
+}
+
+#[test]
+fn legacy_home_and_workspace_chat_load_without_inventing_a_launch() {
+    let home =
+        json!({"owner": {"server":"server","instance":"installation","route":"development"}});
+    let workspace = json!({
+        "owner": home["owner"],
+        "workspace": {
+            "id":"parent","project":"project","archived":false,
+            "chat":{"session":"selected","owner":home["owner"]}
+        }
+    });
+    let loaded: Code = serde_json::from_value(home).unwrap();
+    assert_eq!(loaded, draft());
+    let loaded: Code = serde_json::from_value(workspace.clone()).unwrap();
+    assert_eq!(loaded.launch, None);
+    let saved = loaded.workspace.as_ref().unwrap();
+    assert_eq!(saved.id, "parent");
+    assert_eq!(saved.chat.as_ref().unwrap().session, "selected");
+    assert_eq!(serde_json::to_value(loaded).unwrap(), workspace);
+}
+
+#[test]
+fn switching_launches_and_reopening_bots_preserves_the_last_choice_in_each_mode() {
+    let mut memory = Memory::default();
+    assert!(memory.remember(Mode::Code, Some(pending(owner(), 1)), None));
+    assert!(memory.remember(Mode::Code, Some(pending(owner(), 2)), None));
+    assert!(!memory.remember(Mode::Code, Some(pending(owner(), 2)), None));
+    assert!(memory.remember(Mode::Bots, None, Some(bot())));
+
+    let wire = serde_json::to_value(memory).unwrap();
+    assert_eq!(
+        wire["code"]["launch"],
+        "00000000-0000-0000-0000-000000000002"
+    );
+    assert!(wire["code"].get("workspace").is_none());
+    let mut restored: Memory = serde_json::from_value(wire).unwrap();
+    assert_eq!(restored.mode, Some(Mode::Bots));
+    assert!(restored.remember(Mode::Code, None, None));
+    assert_eq!(restored.code, Some(pending(owner(), 2)));
+    assert!(restored.remember(Mode::Code, Some(draft()), None));
+    assert_eq!(restored.chat, Some(bot()));
+    assert!(
+        serde_json::to_value(restored).unwrap()["code"]
+            .get("launch")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_malformed_launch_does_not_discard_the_active_bot() {
+    let loaded: Memory = serde_json::from_value(json!({
+        "mode":"chat","chat":bot(),"code":{"owner":owner(),"launch":"bad-id"}
+    }))
+    .unwrap();
+    assert_eq!(loaded.mode, Some(Mode::Bots));
+    assert_eq!(loaded.chat, Some(bot()));
+    assert_eq!(loaded.code, None);
 }
 
 #[test]
@@ -119,6 +186,8 @@ fn a_server_id_without_matching_installation_and_device_cannot_restore_another_m
         device: device.into(),
     };
     let saved = Owner::new(&machine, relay("account-1", "peer"));
+    assert_eq!(saved.pending_scope(), saved.state_key());
+    assert_ne!(saved.pending_scope(), owner().pending_scope());
     assert_ne!(owner(), saved);
     assert_eq!(saved, Owner::new(&machine, relay("account-1", "peer")));
     assert_ne!(
@@ -146,9 +215,12 @@ fn layouts_restore_only_from_the_exact_connection_and_server_identity() {
     let mut next = a.clone();
     next.instance = Some("replacement".into());
     assert!(next.server_state(&prefs).selected.is_none());
+    assert_eq!(a.pending_scope(), a.state_key());
+    assert_ne!(next.pending_scope(), a.pending_scope());
     let mut other = a.clone();
     other.route = Route::Direct("https://two.test".into());
     assert!(other.server_state(&prefs).selected.is_none());
+    assert_ne!(other.pending_scope(), a.pending_scope());
     prefs.servers.entry("server".into()).or_default().selected = Some("legacy".into());
     assert!(!other.adopt_legacy(&mut prefs));
     assert!(owner().adopt_legacy(&mut prefs));
@@ -184,7 +256,7 @@ fn signing_out_clears_only_relay_destinations_and_forgetting_clears_only_one_ori
     let mut selections = Selections::default();
     selections
         .edit(None)
-        .remember(Mode::Code, Some(draft()), None);
+        .remember(Mode::Code, Some(pending(owner(), 1)), None);
     selections
         .edit(None)
         .remember(Mode::Bots, None, Some(remote));
@@ -196,11 +268,61 @@ fn signing_out_clears_only_relay_destinations_and_forgetting_clears_only_one_ori
         .remember(Mode::Code, Some(draft()), None);
     selections.signed_out();
     assert!(selections.get(None).unwrap().chat.is_none());
-    assert_eq!(selections.get(None).unwrap().code, Some(draft()));
+    assert_eq!(
+        selections.get(None).unwrap().code,
+        Some(pending(owner(), 1))
+    );
     assert_eq!(selections.get(Some("one")).unwrap().chat, Some(bot()));
     selections.forget_direct("one");
     assert!(selections.get(Some("one")).is_none());
     assert_eq!(selections.get(Some("two")).unwrap().code, Some(draft()));
+}
+
+#[test]
+fn relay_launches_are_forgotten_on_sign_out_and_direct_launches_only_on_forgetting_their_origin() {
+    let relay = Owner {
+        route: Route::Relay {
+            account: "account".into(),
+            device: "peer".into(),
+        },
+        ..owner()
+    };
+    let direct = |origin: &str| Owner {
+        route: Route::Direct(origin.into()),
+        ..owner()
+    };
+    let one = "https://one.test";
+    let two = "https://two.test";
+    let mut selections = Selections::default();
+    selections
+        .edit(None)
+        .remember(Mode::Bots, None, Some(bot()));
+    for code in [
+        pending(relay.clone(), 1),
+        pending(direct(one), 2),
+        pending(direct(two), 3),
+    ] {
+        selections
+            .edit(code.owner.direct_origin())
+            .remember(Mode::Code, Some(code), None);
+    }
+
+    let mut loaded: Selections =
+        serde_json::from_value(serde_json::to_value(selections).unwrap()).unwrap();
+    assert_eq!(loaded.get(None).unwrap().code, Some(pending(relay, 1)));
+    loaded.signed_out();
+    assert_eq!(loaded.get(None).unwrap().code, None);
+    assert_eq!(loaded.get(None).unwrap().chat, Some(bot()));
+    assert_eq!(
+        loaded.get(Some(one)).unwrap().code,
+        Some(pending(direct(one), 2))
+    );
+    loaded.forget_direct(one);
+    assert!(loaded.get(Some(one)).is_none());
+    assert_eq!(
+        loaded.get(Some(two)).unwrap().code,
+        Some(pending(direct(two), 3))
+    );
 }
 
 #[test]

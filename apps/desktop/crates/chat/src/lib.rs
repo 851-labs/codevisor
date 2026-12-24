@@ -52,12 +52,14 @@ pub use controls::surface as composer_surface;
 pub use desktop_transcript::OpenDocument;
 pub use draft::ComposerDraft;
 pub use model_picker::ManageHarnesses;
-pub use outbox::{OutboxSnapshot, disconnect_outboxes, reset_outboxes, sync_bot_states};
+pub use outbox::{
+    OutboxSnapshot, disconnect_outboxes, first_prompt_received, reset_outboxes, sync_bot_states,
+};
 pub use plugin::PluginCloudSignInRequested;
 pub use preview::ChatPreview;
 pub use retention::clear_retained_drafts;
 pub use submission::validate_runner_message;
-pub use upload::upload;
+pub use upload::upload_staged;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatEvent {

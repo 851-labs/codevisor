@@ -9,6 +9,7 @@ use desktop_projects::{MissingCheckout, Selection};
 #[derive(Clone)]
 pub(crate) struct Route {
     pub machine: Machine,
+    pub scope: String,
     pub client: Client,
     pub device: Option<String>,
 }
@@ -17,6 +18,7 @@ impl Route {
     pub(super) fn identity(&self) -> Option<Destination> {
         Some(Destination {
             server: self.machine.id.clone(),
+            scope: Some(self.scope.clone()),
             instance: self.client.machine_scope(&self.machine)?,
             runner: self.client.is_runner(),
             name: self.machine.name.clone(),
@@ -26,6 +28,7 @@ impl Route {
     pub(super) fn matches(&self, destination: &Destination) -> bool {
         self.machine.id == destination.server
             && self.client.is_runner() == destination.runner
+            && destination.scope.as_ref().is_none_or(|s| s == &self.scope)
             && !destination.instance.trim().is_empty()
             && self.client.machine_scope(&self.machine).as_ref() == Some(&destination.instance)
     }
@@ -136,6 +139,7 @@ pub(super) fn same(a: &[Route], b: &[Route]) -> bool {
         && a.iter().zip(b).all(|(a, b)| {
             a.client.connection_id() == b.client.connection_id()
                 && a.device == b.device
+                && a.scope == b.scope
                 && a.machine.id == b.machine.id
                 && a.machine.machine_id == b.machine.machine_id
                 && a.machine.name == b.machine.name
@@ -217,6 +221,7 @@ mod tests {
     fn route(server: &str, instance: &str) -> Route {
         Route {
             machine: serde_json::from_value(json!({"id":server,"machineId":instance,"name":"Mac","version":"1","platform":"darwin"})).unwrap(),
+            scope: format!("{server}/{instance}"),
             client:Client::new("http://127.0.0.1:22345",None).unwrap(), device:None,
         }
     }
@@ -228,6 +233,13 @@ mod tests {
         let replacement = route("a", "new");
         assert!(!replacement.matches(&saved));
         assert!(route("a", "old").matches(&saved));
+        let mut other_account = a.clone();
+        other_account.scope = "another account".into();
+        assert!(!other_account.matches(&saved));
+        let mut legacy = saved.clone();
+        legacy.scope = None;
+        assert!(a.matches(&legacy));
+        assert!(!replacement.matches(&legacy));
         assert!(unique(&[a.clone(), replacement], "a").is_none());
         let mut alias = a.clone();
         alias.machine.id = "b".into();

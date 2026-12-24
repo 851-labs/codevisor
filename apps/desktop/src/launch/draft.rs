@@ -1,4 +1,4 @@
-use super::{Existing, Identity, Target, files::StagedFile};
+use super::{Identity, Origin, Target, files::StagedFile, pending::Slot};
 use crate::{drafts::Drafts, profile::ServerState};
 use desktop_projects::{MissingCheckout, ProjectPreferences, Selection};
 use serde::{Deserialize, Serialize};
@@ -9,13 +9,13 @@ use std::collections::BTreeMap;
 pub struct LaunchDraft {
     pub text: String,
     pub files: Vec<StagedFile>,
-    project: Option<Selection>,
-    missing: Option<MissingCheckout>,
-    destination: Option<Destination>,
+    pub(super) project: Option<Selection>,
+    pub(super) missing: Option<MissingCheckout>,
+    pub(super) destination: Option<Destination>,
     sandbox: Option<super::sandbox::Plan>,
     model: Option<(String, String)>,
     parameters: BTreeMap<String, String>,
-    identity: Identity,
+    pub(super) identity: Identity,
     goal: bool,
     mode: Option<String>,
     efforts: BTreeMap<String, BTreeMap<String, String>>,
@@ -32,12 +32,15 @@ pub(super) struct Destination {
     pub server: String,
     pub instance: String,
     #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
     pub runner: bool,
     pub name: String,
 }
 
 pub(super) struct ActiveDraft {
     pub owner: String,
+    pub slot: Option<Slot>,
     pub storage: String,
     pub machine: String,
     pub destination: Option<Destination>,
@@ -59,11 +62,17 @@ impl ActiveDraft {
         storage: String,
         store: Drafts,
         state: &ServerState,
-        existing: Option<Existing>,
+        source: impl Into<Origin>,
         preferences: Option<&ProjectPreferences>,
     ) -> (Self, String) {
-        let pane = existing.as_ref().map(|tab| tab.pane.as_str());
-        let mut saved = store.launcher(&storage, pane);
+        let (existing, slot, mut saved) = match source.into() {
+            Origin::Normal(existing) => {
+                let pane = existing.as_ref().map(|tab| tab.pane.as_str());
+                let saved = store.launcher(&storage, pane);
+                (existing, None, saved)
+            }
+            Origin::Pending(slot, saved) => (None, Some(slot), Some(*saved)),
+        };
         let target = match (existing, saved.as_mut()) {
             (Some(tab), _) => Target::Pane(tab),
             (None, Some(draft)) => draft
@@ -84,6 +93,7 @@ impl ActiveDraft {
                 .as_ref()
                 .map_or_else(|| machine.clone(), |dest| dest.server.clone()),
             owner: machine,
+            slot,
             storage,
             destination,
             sandbox: saved.sandbox.filter(|_| home),
@@ -129,14 +139,15 @@ impl ActiveDraft {
 
     pub fn save(&mut self, text: &str) {
         if self.identity.created()
-            && let Some(saved) = self.store.launcher(&self.storage, self.target.pane())
+            && let Some(saved) = self.saved()
             && (saved.goal != self.goal
                 || saved.text.trim() != text.trim()
                 || (!self.goal && saved.files != self.files))
         {
             self.identity.edited();
         }
-        let draft = (!text.is_empty()
+        let draft = (self.slot.is_some()
+            || !text.is_empty()
             || !self.files.is_empty()
             || self.target.selection().is_some()
             || self.target.missing().is_some()
@@ -160,7 +171,12 @@ impl ActiveDraft {
             mode: self.mode.clone(),
             efforts: self.efforts.clone(),
         });
-        self.store
-            .save_launcher(&self.storage, self.target.pane(), draft);
+        if let Some(slot) = &self.slot {
+            self.store
+                .save_pending(&self.storage, &slot.scope, slot.id, draft);
+        } else {
+            self.store
+                .save_launcher(&self.storage, self.target.pane(), draft);
+        }
     }
 }

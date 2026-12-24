@@ -1,46 +1,94 @@
+mod access;
+mod staging;
+mod storage;
+#[cfg(test)]
+mod tests;
+
+use crate::drafts::Drafts;
 use anyhow::{Context, Result, ensure};
+use desktop_core::download_name::is_portable_component;
 use gpui::{Image, ImageFormat};
 use serde::{Deserialize, Serialize};
+pub(super) use staging::{PendingFiles, prepare};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use storage::Attachment;
 use tokio::fs;
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StagedFile {
     pub id: Uuid,
     pub name: String,
 }
 
+pub(crate) fn discard_staged(store: &Drafts, files: Vec<StagedFile>) {
+    if files.is_empty() {
+        return;
+    }
+    let saved = store.checkpoint();
+    let store = store.clone();
+    desktop_core::spawn(async move {
+        if saved.await.is_err() {
+            return;
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            for file in files {
+                let id = file.id;
+                if let Ok(attachment) = Attachment::open(&store.attachments, file)
+                    && store.may_discard_attachment(id)
+                {
+                    let _ = attachment.remove();
+                }
+            }
+        })
+        .await;
+    });
+}
+
 impl StagedFile {
+    #[cfg(test)]
     pub async fn path(&self, directory: &Path) -> Result<PathBuf> {
-        ensure!(
-            Path::new(&self.name)
-                .file_name()
-                .is_some_and(|name| name == self.name.as_str())
-                && !self.name.contains(['/', '\\']),
-            "Invalid attachment name."
-        );
-        let parent = directory.join(self.id.to_string());
-        let file = parent.join(&self.name);
-        ensure!(
-            fs::symlink_metadata(&parent)
-                .await
-                .is_ok_and(|m| m.is_dir())
-                && fs::symlink_metadata(&file).await.is_ok_and(|m| m.is_file()),
-            "Reattach {} before sending.",
-            self.name
-        );
-        Ok(file)
+        Ok(self.open(directory).await?.path())
     }
 
-    pub fn discard(&self, directory: &Path) {
-        let parent = directory.join(self.id.to_string());
-        desktop_core::spawn(async move {
-            let _ = fs::remove_dir_all(parent).await;
-        });
+    pub(super) async fn open_for_upload(&self, directory: &Path) -> Result<fs::File> {
+        Ok(fs::File::from_std(self.open(directory).await?.file))
     }
+
+    async fn open(&self, directory: &Path) -> Result<Attachment> {
+        validate_name(&self.name)?;
+        let directory = directory.to_owned();
+        let staged = self.clone();
+        tokio::task::spawn_blocking(move || Attachment::open(&directory, staged))
+            .await?
+            .with_context(|| self.reattach_message())
+    }
+
+    pub(super) fn reattach_message(&self) -> String {
+        format!("Reattach {} before sending.", self.label())
+    }
+
+    #[cfg(test)]
+    pub fn discard(&self, directory: &Path) {
+        if let Ok(attachment) = Attachment::open(directory, self.clone()) {
+            let _ = attachment.remove();
+        }
+    }
+
+    pub(super) fn label(&self) -> &str {
+        if is_portable_component(&self.name) {
+            &self.name
+        } else {
+            "Unavailable attachment"
+        }
+    }
+}
+
+fn validate_name(name: &str) -> Result<()> {
+    ensure!(is_portable_component(name), "Invalid attachment name.");
+    Ok(())
 }
 
 const MAX_BYTES: u64 = 500 * 1024 * 1024;
@@ -58,6 +106,17 @@ impl From<PathBuf> for Source {
     }
 }
 
+#[cfg(test)]
+pub(super) async fn stage(
+    directory: PathBuf,
+    sources: Vec<impl Into<Source>>,
+) -> Result<Vec<StagedFile>> {
+    let pending = prepare(directory, sources.into_iter().map(Into::into).collect()).await?;
+    let files = pending.files()?;
+    pending.keep();
+    Ok(files)
+}
+
 pub(super) enum Preview {
     Picture(Arc<Image>),
     Text(String),
@@ -67,11 +126,10 @@ pub(super) enum Preview {
 
 impl StagedFile {
     pub(super) async fn preview(&self, directory: &Path) -> Result<Preview> {
-        let path = self.path(directory).await?;
-        let file = fs::File::open(&path).await?;
+        let file = self.open_for_upload(directory).await?;
         let size = file.metadata().await?.len();
         let mut bytes = Vec::new();
-        if let Some(format) = image_format(&path) {
+        if let Some(format) = image_format(Path::new(&self.name)) {
             if size > MAX_PREVIEW_BYTES {
                 return Ok(Preview::File(size));
             }
@@ -105,103 +163,4 @@ pub(super) fn image_format(path: &Path) -> Option<ImageFormat> {
         "svg" => ImageFormat::Svg,
         _ => return None,
     })
-}
-
-pub(super) async fn stage(
-    directory: PathBuf,
-    sources: Vec<impl Into<Source>>,
-) -> Result<Vec<StagedFile>> {
-    fs::create_dir_all(&directory).await?;
-    let mut staged = Vec::new();
-    for source in sources {
-        match copy(source.into(), &directory).await {
-            Ok(file) => staged.push(file),
-            Err(error) => {
-                for file in staged {
-                    file.discard(&directory);
-                }
-                return Err(error);
-            }
-        }
-    }
-    Ok(staged)
-}
-
-async fn copy(source: Source, directory: &Path) -> Result<StagedFile> {
-    let (name, size) = match &source {
-        Source::File(path) => {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .context("Choose a file to attach.")?;
-            ensure!(!name.contains(['/', '\\']), "Invalid attachment name.");
-            let metadata = fs::metadata(path).await?;
-            ensure!(metadata.is_file(), "Choose a regular file.");
-            (name.to_owned(), metadata.len())
-        }
-        Source::Image(image) => (
-            format!("Pasted Image.{}", image.format.extension()),
-            image.bytes.len() as u64,
-        ),
-    };
-    ensure!(size <= MAX_BYTES, "Choose a file smaller than 500 MB.");
-    let id = Uuid::new_v4();
-    let dest = directory.join(id.to_string());
-    fs::create_dir(&dest).await?;
-    let file = dest.join(&name);
-    let result = match source {
-        Source::File(path) => fs::copy(path, file).await.map(|_| ()),
-        Source::Image(image) => fs::write(file, image.bytes).await,
-    };
-    if let Err(error) = result {
-        let _ = fs::remove_dir_all(dest).await;
-        return Err(error.into());
-    }
-    Ok(StagedFile { id, name })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn mixed_pastes_keep_the_image_format_and_preview_the_staged_snapshot() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path().join("attachments");
-        let path = temp.path().join("note.txt");
-        fs::write(&path, "draft note").await?;
-        let image = Image::from_bytes(ImageFormat::Svg, br#"<svg width="1" height="1"/>"#.to_vec());
-        let files = stage(
-            root.clone(),
-            vec![Source::Image(image.clone()), Source::File(path.clone())],
-        )
-        .await?;
-        fs::remove_file(path).await?;
-        assert_eq!(files[0].name, "Pasted Image.svg");
-        let Preview::Picture(preview) = files[0].preview(&root).await? else {
-            panic!("Missing image preview")
-        };
-        assert_eq!(preview.format, image.format);
-        assert_eq!(preview.bytes, image.bytes);
-        assert!(
-            matches!(files[1].preview(&root).await?,Preview::Text(text) if text == "draft note")
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn staging_survives_source_changes_and_rejects_escaping_names() -> Result<()> {
-        let temp = tempfile::tempdir()?;
-        let source = temp.path().join("notes.txt");
-        fs::write(&source, "before").await?;
-        let root = temp.path().join("attachments");
-        let mut file = stage(root.clone(), vec![source.clone()]).await?.remove(0);
-        fs::write(&source, "after").await?;
-        assert_eq!(fs::read_to_string(file.path(&root).await?).await?, "before");
-        for invalid in ["../../notes.txt", "..\\notes.txt", "/tmp/notes.txt", ".."] {
-            file.name = invalid.into();
-            assert!(file.path(&root).await.is_err());
-        }
-        Ok(())
-    }
 }

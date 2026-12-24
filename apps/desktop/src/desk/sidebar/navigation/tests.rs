@@ -1,5 +1,10 @@
 use super::*;
-use desktop_core::Client;
+use crate::{
+    desk::sidebar::groups::{PAGE, tests::pending},
+    layout::Layout,
+    profile::ServerState,
+};
+use desktop_core::{Client, sections::Sections};
 use serde_json::json;
 
 fn fixture() -> (Row, Navigation) {
@@ -81,4 +86,51 @@ fn background_edits_preserve_the_active_machine() {
     assert!(!activates(Action::Close));
     assert!(!activates(Action::ChangeArchive));
     assert!(!activates(Action::CreateSection("Notes".into())));
+}
+
+#[test]
+fn stepping_opens_the_launch_owner_and_skips_replaced_tabs_until_delivery() {
+    let (workspace, mut nav) = fixture();
+    let mut side = nav.panes[0].clone();
+    side.id = "side".into();
+    side.resource_id = Some("other".into());
+    nav.panes.push(side);
+    let mut layout = Layout::default();
+    layout.reconcile(["tab", "side"]);
+    layout.select("side");
+    let index = TabIndex::new(&nav);
+    let machine = serde_json::from_value(json!({
+        "id":"linux", "name":"Linux", "platform":"linux", "version":"1"
+    }))
+    .unwrap();
+    let sections = Sections::default();
+    let state = ServerState::default();
+    let destination = |drafts, next| {
+        let listing = Listing::build(&nav, &state, &sections, &machine, Some(PAGE), drafts);
+        step(&listing, next, |ws| {
+            (workspace.at.connection, index.tabs(ws, Some(&layout)))
+        })
+    };
+
+    let starting = pending("linux", 2);
+    let mut interrupted = pending("linux", 1);
+    interrupted.workspace = Some("w".into());
+    interrupted.busy = false;
+    interrupted.status = "Resume draft";
+    let drafts = vec![starting.clone(), interrupted.clone()];
+    assert!(matches!(destination(drafts.clone(), true),
+        Some(Stop::Pending { owner, id }) if owner == starting.owner && id == starting.id));
+    assert!(matches!(destination(drafts, false),
+        Some(Stop::Pending { owner, id }) if owner == interrupted.owner && id == interrupted.id));
+
+    interrupted.selected = true;
+    let drafts = vec![starting.clone(), interrupted];
+    assert!(matches!(
+        destination(drafts.clone(), true),
+        Some(Stop::NewChat)
+    ));
+    assert!(matches!(destination(drafts, false),
+        Some(Stop::Pending { owner, id }) if owner == starting.owner && id == starting.id));
+    assert!(matches!(destination(vec![starting], false),
+        Some(Stop::Workspace(row)) if row.at == workspace.at && row.pane_id() == Some("side")));
 }

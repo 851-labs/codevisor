@@ -1,0 +1,146 @@
+use super::{Content, Desk, DeskEvent, LaunchEvent, Launcher, Profile, ServerState, fleet};
+use crate::launch::Origin;
+use desktop_core::Client;
+use gpui::{AppContext, Context, Entity, Window};
+
+impl Desk {
+    pub(super) fn launcher(
+        client: Client,
+        owner: &crate::profile::sidebar::Owner,
+        profile: &Entity<Profile>,
+        state: &ServerState,
+        source: impl Into<Origin>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Launcher> {
+        let drafts = profile.read(cx).drafts.clone();
+        let launcher =
+            cx.new(|cx| Launcher::new(client, owner, drafts, state, source.into(), window, cx));
+        cx.observe(&launcher, |desk, view, cx| desk.update_launch(&view, cx))
+            .detach();
+        Self::connect_harness_settings(&launcher, Launcher::connection, window, cx);
+        cx.subscribe(
+            &launcher,
+            |desk, launcher, event: &crate::launch::Promoted, cx| {
+                let pane = &event.0;
+                if matches!(desk.views.get(&pane.id), Some(Content::New(view)) if view == &launcher)
+                    && launcher.read(cx).pending_session() == pane.session_id()
+                {
+                    desk.refresh();
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(&launcher, window, Self::launcher_event)
+            .detach();
+        launcher
+    }
+
+    fn launcher_event(
+        &mut self,
+        launcher: &Entity<Launcher>,
+        event: &LaunchEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            LaunchEvent::Started(id) => self.started_launch(launcher, *id, window, cx),
+            LaunchEvent::Failed => {
+                if self.visible && !self.modal_open() && self.active_launcher() == launcher {
+                    self.focus_current(window, cx);
+                }
+            }
+            LaunchEvent::Edited => {
+                if launcher == &self.home
+                    && self.visible
+                    && self.selected_launch().is_none()
+                    && self.workspace().is_none()
+                    && self.bots.is_none()
+                {
+                    self.pending = None;
+                    self.home_edited(cx);
+                }
+            }
+            LaunchEvent::Sent(pane, connection) => {
+                if self.completed_launch(launcher, pane, *connection, window, cx) {
+                    return;
+                }
+                if *connection != self.client.connection_id() {
+                    if launcher == &self.home {
+                        self.send_to_peer(
+                            fleet::PeerTarget {
+                                connection: *connection,
+                                action: fleet::PeerAction::Sent(pane.clone()),
+                            },
+                            cx,
+                        );
+                    }
+                    return;
+                }
+                if launcher != &self.home {
+                    if !matches!(self.views.get(&pane.id), Some(Content::New(view)) if view == launcher)
+                    {
+                        return;
+                    }
+                    self.views.remove(&pane.id);
+                    if !self.visible
+                        || self.pending.is_some()
+                        || self.current().is_none_or(|active| active.id != pane.id)
+                    {
+                        self.accept_background_chat(pane);
+                        return;
+                    }
+                }
+                self.reveal_sent(pane, window, cx);
+            }
+            LaunchEvent::Preferred(key) => {
+                if let Some(connection) = launcher.read(cx).connection()
+                    && connection != self.client.connection_id()
+                {
+                    if let Some(peer) = self.peer(connection) {
+                        peer.update(cx, |peer, cx| peer.remember_model(key.clone(), cx));
+                    }
+                } else {
+                    self.remember_model(key.clone(), cx);
+                }
+            }
+            LaunchEvent::Settings => {
+                self.manage_harnesses(launcher.read(cx).connection(), None, window, cx)
+            }
+            LaunchEvent::ManageProjects(project) => {
+                if let Some(connection) = launcher.read(cx).connection()
+                    && connection != self.client.connection_id()
+                {
+                    self.send_to_peer(
+                        fleet::PeerTarget {
+                            connection,
+                            action: fleet::PeerAction::Projects(project.clone()),
+                        },
+                        cx,
+                    );
+                } else {
+                    self.manage_projects(project.as_deref(), window, cx);
+                }
+            }
+            LaunchEvent::Machines { sandboxes } => self.machines(*sandboxes, window, cx),
+            LaunchEvent::Connect { device, .. } if !self.visible => {
+                launcher.update(cx, |view, cx| {
+                    view.connection_failed(
+                        device,
+                        "Return to this draft and retry to connect the sandbox.",
+                        cx,
+                    )
+                });
+            }
+            LaunchEvent::Connect { device, sandbox } => cx.emit(DeskEvent::LaunchConnection {
+                device: device.clone(),
+                sandbox: sandbox.clone(),
+            }),
+            LaunchEvent::Checkout(missing) if self.active_launcher() == launcher => {
+                self.setup_checkout(missing.clone(), window, cx)
+            }
+            LaunchEvent::Checkout(_) => {}
+            LaunchEvent::AddProject(machine) => self.add_project_on(machine, window, cx),
+        }
+    }
+}

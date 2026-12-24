@@ -1,6 +1,7 @@
 use desktop_core::navigation::Machine;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
+use uuid::Uuid;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Mode {
@@ -75,6 +76,14 @@ impl Owner {
         serde_json::to_string(self).expect("Serializing a machine identity with string fields")
     }
 
+    pub fn pending_scope(&self) -> String {
+        if self.runner.is_some() {
+            self.draft_key()
+        } else {
+            self.state_key()
+        }
+    }
+
     pub fn adopt_legacy(&self, prefs: &mut super::Preferences) -> bool {
         let eligible = match &self.route {
             Route::Development => true,
@@ -130,6 +139,8 @@ pub(crate) struct Code {
     pub owner: Owner,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workspace: Option<Workspace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,4 +1,8 @@
-use super::{Desk, Id, TabIndex, tabs};
+use super::{
+    Desk, Id, Listing, TabIndex,
+    groups::{Entry, pending_workspace},
+    tabs::{self, WorkspaceTabs},
+};
 use crate::desk::fleet::{PeerAction, PeerTarget};
 use desktop_core::{
     ConnectionId,
@@ -8,6 +12,7 @@ use desktop_core::{
 use gpui::{App, Context, Window};
 use std::collections::HashMap;
 use std::sync::Arc;
+use uuid::Uuid;
 
 #[cfg(test)]
 mod tests;
@@ -59,6 +64,12 @@ pub(crate) struct Request {
     action: Action,
 }
 
+enum Stop {
+    NewChat,
+    Pending { owner: ConnectionId, id: Uuid },
+    Workspace(Row),
+}
+
 impl Location {
     pub fn new(connection: ConnectionId, workspace: &str) -> Self {
         Self {
@@ -99,7 +110,15 @@ impl Row {
 
     pub fn owner<'a>(&self, source: &'a Desk, cx: &'a App) -> Option<&'a Desk> {
         let desk = source.sidebar_desk(self.at.connection, cx)?;
-        self.available(desk).then_some(desk)
+        if !self.available(desk) {
+            return None;
+        }
+        let key = (desk.machine.id.as_str(), self.at.workspace.as_str());
+        let replaced = source
+            .pending_rows(cx)
+            .iter()
+            .any(|row| pending_workspace(row) == Some(key));
+        (!replaced).then_some(desk)
     }
 
     fn available(&self, owner: &Desk) -> bool {
@@ -242,9 +261,23 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match self.sidebar_step(next, cx) {
-            Some(Some(row)) => row.perform(Action::Select { keep: false }, self, window, cx),
-            Some(None) => self.navigate(None, window, cx),
+        let destination = {
+            let listing = self.listing(cx);
+            let indices = self.sidebar_indices(cx);
+            step(&listing, next, |ws| {
+                let (desk, index) = &indices[ws.server_id.as_str()];
+                (
+                    desk.client.connection_id(),
+                    index.tabs(ws, desk.state.layouts.get(&ws.id)),
+                )
+            })
+        };
+        match destination {
+            Some(Stop::Workspace(row)) => {
+                row.perform(Action::Select { keep: false }, self, window, cx)
+            }
+            Some(Stop::Pending { owner, id }) => self.open_pending(owner, id, window, cx),
+            Some(Stop::NewChat) => self.navigate(None, window, cx),
             None => {}
         }
     }
@@ -257,33 +290,41 @@ impl Desk {
             .map(|desk| (desk.machine.id.as_str(), (desk, TabIndex::new(&desk.nav))))
             .collect()
     }
+}
 
-    fn sidebar_step(&self, next: bool, cx: &App) -> Option<Option<Row>> {
-        let indices = self.sidebar_indices(cx);
-        let mut stops = vec![None];
-        let mut selected = self.state.selected.is_none().then_some(0);
-        let listing = self.listing(cx);
-        for group in &listing.groups {
-            for (ws, _) in listing.visible_rows(group, self.state.selected.as_deref()) {
-                let (desk, index) = &indices[ws.server_id.as_str()];
-                let connection = desk.client.connection_id();
-                let mut tabs = index.tabs(ws, desk.state.layouts.get(&ws.id));
-                let current = connection == self.client.connection_id()
-                    && self.state.selected.as_ref() == Some(&ws.id);
-                if current {
+fn step<'a>(
+    listing: &Listing<'a>,
+    next: bool,
+    workspace_tabs: impl Fn(&Workspace) -> (ConnectionId, WorkspaceTabs<'a>),
+) -> Option<Stop> {
+    let mut stops = vec![Stop::NewChat];
+    let mut selected = listing.new_chat_selected.then_some(0);
+    for group in &listing.groups {
+        for row in listing.visible_rows(group) {
+            if row.selected {
+                selected = Some(stops.len());
+            }
+            let ws = match row.entry {
+                Entry::Pending(pending) => {
+                    stops.push(Stop::Pending {
+                        owner: pending.owner,
+                        id: pending.id,
+                    });
+                    continue;
+                }
+                Entry::Workspace(ws) => ws,
+            };
+            let (connection, mut tabs) = workspace_tabs(ws);
+            stops.push(Stop::Workspace(Row::new(connection, ws, tabs.main)));
+            tabs.apply_visibility(ws.is_archived, group.closed, row.selected);
+            for tab in tabs.side {
+                if row.selected && tab.selected {
                     selected = Some(stops.len());
                 }
-                stops.push(Some(Row::new(connection, ws, tabs.main)));
-                tabs.apply_visibility(ws.is_archived, group.closed, current);
-                for tab in tabs.side {
-                    if current && tab.selected {
-                        selected = Some(stops.len());
-                    }
-                    stops.push(Some(Row::new(connection, ws, Some(tab.pane))));
-                }
+                stops.push(Stop::Workspace(Row::new(connection, ws, Some(tab.pane))));
             }
         }
-        let destination = tabs::step(stops.len(), selected, next)?;
-        Some(stops.swap_remove(destination))
     }
+    let destination = tabs::step(stops.len(), selected, next)?;
+    Some(stops.swap_remove(destination))
 }

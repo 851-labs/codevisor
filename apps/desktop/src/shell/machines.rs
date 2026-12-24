@@ -300,6 +300,11 @@ impl Shell {
             );
             return;
         };
+        if self.machines.opening.as_ref().is_some_and(|opening| {
+            opening.target.source() == Some(source) && opening.device == device
+        }) {
+            return;
+        }
         if self.machines.opening.is_some() || self.machines.reconnect.explicit_pending() {
             self.draft_connection_error(
                 source,
@@ -361,8 +366,9 @@ impl Shell {
             .iter()
             .find(|s| s.desk.read(cx).connected_client().connection_id() == source)
         {
-            let home = owner.desk.read(cx).setup_launcher();
-            home.update(cx, |home, cx| home.connection_failed(device, message, cx));
+            owner
+                .desk
+                .update(cx, |desk, cx| desk.connection_failed(device, message, cx));
         }
     }
 

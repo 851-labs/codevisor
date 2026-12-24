@@ -7,6 +7,7 @@ mod files;
 mod fleet;
 mod machine_picker;
 mod menus;
+mod pending;
 mod popup;
 mod projects;
 mod promotion;
@@ -31,10 +32,12 @@ use desktop_core::{Client, navigation::Pane};
 use desktop_projects::ProjectPreferences;
 use draft::ActiveDraft;
 pub use draft::LaunchDraft;
+pub(crate) use files::discard_staged;
 pub(crate) use fleet::Route;
 use gpui::{Context, Entity, EventEmitter, FocusHandle, Focusable, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, TextareaState};
 use menus::Menu;
+pub(crate) use pending::{Origin, PendingSnapshot};
 pub use promotion::Promoted;
 use promotion::Promotion;
 pub use start::Existing;
@@ -43,6 +46,8 @@ use target::{Control, Target};
 
 pub enum LaunchEvent {
     Edited,
+    Started(uuid::Uuid),
+    Failed,
     Sent(Box<Pane>, desktop_core::ConnectionId),
     Machines {
         sandboxes: bool,
@@ -60,6 +65,7 @@ pub enum LaunchEvent {
 
 pub struct Launcher {
     draft: ActiveDraft,
+    scope: String,
     fleet: fleet::Fleet,
     sandbox: sandbox::Setup,
     attachments: attachments::Attachments,
@@ -89,7 +95,7 @@ impl Launcher {
         owner: &crate::profile::sidebar::Owner,
         drafts: Drafts,
         state: &ServerState,
-        existing: Option<Existing>,
+        source: Origin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -101,7 +107,7 @@ impl Launcher {
             owner.draft_key(),
             drafts,
             state,
-            existing,
+            source,
             cx.try_global::<ProjectPreferences>(),
         );
         let editor = cx.new(|cx| {
@@ -144,6 +150,7 @@ impl Launcher {
             client,
             focus: cx.focus_handle(),
             editor,
+            scope: owner.pending_scope(),
             draft,
             fleet: Default::default(),
             sandbox: Default::default(),

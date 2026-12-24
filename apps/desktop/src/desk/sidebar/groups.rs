@@ -1,14 +1,20 @@
+mod placement;
+
 use super::{
     Desk,
     tree::{self, Tree},
 };
-use crate::profile::{Grouping, RowDetail, ServerState};
+use crate::{
+    desk::pending::PendingRow,
+    profile::{RowDetail, ServerState},
+};
 use anyhow::{Context, Result};
 use desktop_core::{
     navigation::{Machine, Navigation, Session, Workspace},
     sections::{Order, Sections, position},
 };
 use gpui::App;
+use placement::MainGroups;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -75,9 +81,23 @@ impl<'a> Group<'a> {
 }
 
 pub(super) struct Listing<'a> {
-    pub selected_server: &'a str,
     pub tree: Tree<'a>,
     pub groups: Vec<Group<'a>>,
+    pub new_chat_selected: bool,
+    selected: Option<tree::Key<'a>>,
+    pending: HashMap<Id, Vec<PendingRow>>,
+    replacements: HashMap<tree::Key<'a>, PendingRow>,
+}
+
+pub(super) enum Entry<'a, 'p> {
+    Workspace(&'a Workspace),
+    Pending(&'p PendingRow),
+}
+
+pub(super) struct VisibleRow<'a, 'p> {
+    pub entry: Entry<'a, 'p>,
+    pub depth: usize,
+    pub selected: bool,
 }
 
 pub(super) struct Source<'a> {
@@ -85,6 +105,27 @@ pub(super) struct Source<'a> {
     pub state: &'a ServerState,
     pub nav: &'a Navigation,
     pub sections: &'a Sections,
+}
+
+pub(super) fn pending_workspace(row: &PendingRow) -> Option<tree::Key<'_>> {
+    Some((&row.server, row.workspace.as_deref()?))
+}
+
+fn replacement_targets<'a>(
+    tree: &Tree<'a>,
+    pending: &[PendingRow],
+) -> HashMap<tree::Key<'a>, &'a Workspace> {
+    let keys: HashSet<_> = pending.iter().filter_map(pending_workspace).collect();
+    if keys.is_empty() {
+        return HashMap::new();
+    }
+    tree.rows(&tree.roots)
+        .into_iter()
+        .filter_map(|(ws, _)| {
+            let key = tree::key(ws);
+            keys.contains(&key).then_some((key, ws))
+        })
+        .collect()
 }
 
 pub(super) fn repo(project: &desktop_core::navigation::Project) -> Option<&str> {
@@ -119,7 +160,12 @@ impl Desk {
     ) -> Listing<'a> {
         let sources = self.sidebar_sources(cx);
         let state = &self.sidebar_host(cx).state;
-        Listing::fleet(&sources, state, limit)
+        let pending = if limit.is_some() {
+            self.pending_rows(cx)
+        } else {
+            Vec::new()
+        };
+        Listing::fleet(&sources, state, limit, pending)
     }
 }
 
@@ -132,16 +178,17 @@ impl<'a> Listing<'a> {
         machine: &'a Machine,
         limit: usize,
     ) -> Self {
-        Self::build(nav, state, sections, machine, Some(limit))
+        Self::build(nav, state, sections, machine, Some(limit), Vec::new())
     }
 
     #[cfg(test)]
-    fn build(
+    pub(super) fn build(
         nav: &'a Navigation,
         state: &'a ServerState,
         sections: &'a Sections,
         machine: &'a Machine,
         archive_limit: Option<usize>,
+        pending: Vec<PendingRow>,
     ) -> Self {
         Self::fleet(
             &[Source {
@@ -152,41 +199,34 @@ impl<'a> Listing<'a> {
             }],
             state,
             archive_limit,
+            pending,
         )
     }
 
-    fn fleet(sources: &[Source<'a>], state: &ServerState, archive_limit: Option<usize>) -> Self {
+    fn fleet(
+        sources: &[Source<'a>],
+        state: &'a ServerState,
+        archive_limit: Option<usize>,
+        pending: Vec<PendingRow>,
+    ) -> Self {
         let active = &sources[0];
-        let selected_server = active.machine.id.as_str();
+        let pending_selection = pending.iter().find(|row| row.selected);
+        let new_chat_selected = pending_selection.is_none() && active.state.selected.is_none();
         let selected = active
             .state
             .selected
             .as_deref()
-            .map(|id| (selected_server, id));
+            .filter(|_| pending_selection.is_none())
+            .map(|id| (active.machine.id.as_str(), id));
+        let revealed = selected.or_else(|| pending_selection.and_then(pending_workspace));
         let mut machines = HashMap::new();
-        let mut projects = HashMap::new();
-        let mut primary = HashMap::new();
         let mut rows = Vec::new();
         for source in sources {
             let server = source.machine.id.as_str();
             machines.insert(server, source);
-            for project in &source.nav.projects {
-                projects.insert((server, project.id.as_str()), project);
-                if let Some(key) = repo(project) {
-                    let candidate = (
-                        (&project.created_at, server, &project.id),
-                        project.name.as_str(),
-                    );
-                    let current = primary.entry(key).or_insert(candidate);
-                    if candidate.0 < current.0 {
-                        *current = candidate;
-                    }
-                }
-            }
             rows.push((server, source.nav, source.state));
         }
-        let tree = Tree::build(&rows, selected);
-        let grouping = state.effective_grouping(sources.len());
+        let tree = Tree::build(&rows, revealed);
         let merged;
         let sections = if sources.len() > 1 {
             merged = Sections::merged(sources.iter().map(|source| source.sections));
@@ -200,12 +240,7 @@ impl<'a> Listing<'a> {
             HashSet::new()
         };
         let mut pinned = Group::new(Id::Pinned, "Pinned", state);
-        let list_title = match grouping {
-            Grouping::Flat => "Workspaces",
-            Grouping::Project => "Projects",
-            Grouping::Machine => "Machines",
-        };
-        let mut list = Group::new(Id::List, list_title, state);
+        let mut main = MainGroups::new(sources, state, archive_limit.is_none());
         let mut groups = Vec::new();
         let mut custom: Vec<_> = sections
             .items
@@ -218,80 +253,50 @@ impl<'a> Listing<'a> {
             .enumerate()
             .map(|(i, s)| (s.id, i))
             .collect();
-        let mut nested: Vec<Group<'a>> = Vec::new();
-        let mut index = HashMap::new();
+        let mut by_group = HashMap::<Id, Vec<PendingRow>>::new();
+        let mut replacements = HashMap::new();
+        let targets = replacement_targets(&tree, &pending);
+        for row in pending {
+            let Some(source) = machines.get(row.server.as_str()) else {
+                continue;
+            };
+            if let Some(&ws) = pending_workspace(&row).and_then(|key| targets.get(&key)) {
+                let key = tree::key(ws);
+                if row.selected || !replacements.contains_key(&key) {
+                    replacements.insert(key, row);
+                }
+                continue;
+            }
+            let group = main.pending_group(source, &row);
+            by_group.entry(group).or_default().push(row);
+        }
         for &ws in &tree.roots {
             let source = machines[ws.server_id.as_str()];
-            let machine = source.machine;
             if tree.can_pin(&ws.server_id, &ws.id) && source.state.pinned.contains(&ws.id) {
                 pinned.roots.push(ws);
             } else if let Some(i) = sections.membership(&ws.id).and_then(|id| by_id.get(&id))
                 && !ambiguous.contains(&ws.id.to_ascii_lowercase())
             {
                 custom[*i].roots.push(ws);
-            } else if grouping == Grouping::Flat || (list.closed && archive_limit.is_some()) {
-                list.roots.push(ws);
             } else {
-                let project = projects
-                    .get(&(ws.server_id.as_str(), ws.project_id.as_str()))
-                    .copied();
-                let key = if grouping == Grouping::Machine {
-                    Id::Machine(ws.server_id.clone())
-                } else {
-                    let repository = project.and_then(repo);
-                    Id::Project(repository.map_or_else(
-                        || format!("project|{}|{}", ws.server_id, ws.project_id),
-                        |repo| format!("repo|{repo}"),
-                    ))
-                };
-                let i = *index.entry(key.clone()).or_insert_with(|| {
-                    let title = if grouping == Grouping::Machine {
-                        machine.name.as_str()
-                    } else {
-                        project.map_or("Unknown Project", |p| {
-                            repo(p)
-                                .and_then(|key| primary.get(key))
-                                .map_or(p.name.as_str(), |(_, title)| *title)
-                        })
-                    };
-                    let mut group = Group::new(key, title, state);
-                    if sources.len() == 1 && state.collapsed.contains(&group.id.order_key()) {
-                        group.closed = true;
-                    }
-                    nested.push(group);
-                    nested.len() - 1
-                });
-                nested[i].roots.push(ws);
+                main.group(source.machine, Some(&ws.project_id), None)
+                    .roots
+                    .push(ws);
             }
         }
         if !pinned.roots.is_empty() {
             groups.push(pinned);
         }
         groups.extend(custom);
-        if !list.roots.is_empty() || !nested.is_empty() || list.closed || !sections.items.is_empty()
-        {
-            groups.push(list);
-        }
-        if !state.group_order.is_empty() {
-            let rank: HashMap<_, _> = state
-                .group_order
-                .iter()
-                .enumerate()
-                .map(|(i, g)| (g, i))
-                .collect();
-            nested.sort_by_cached_key(|g| {
-                rank.get(&g.id.key())
-                    .or_else(|| rank.get(&g.id.order_key()))
-                    .copied()
-                    .unwrap_or(usize::MAX)
-            });
-        }
-        groups.extend(nested);
+        main.append(
+            &mut groups,
+            !sections.items.is_empty() || by_group.contains_key(&Id::List),
+        );
         if let Some(limit) = archive_limit.filter(|_| !tree.archived.is_empty()) {
             let mut archive = Group::new(Id::Archive, "Archived", state);
-            let selected =
+            let archive_selection =
                 selected.and_then(|id| tree.archived.iter().position(|w| tree::key(w) == id));
-            let count = limit.max(selected.map_or(0, |i| i + 1));
+            let count = limit.max(archive_selection.map_or(0, |i| i + 1));
             archive.roots.extend(tree.archived.iter().take(count));
             archive.more = tree.archived.len() > count;
             groups.push(archive);
@@ -299,7 +304,10 @@ impl<'a> Listing<'a> {
         Self {
             tree,
             groups,
-            selected_server,
+            new_chat_selected,
+            selected,
+            pending: by_group,
+            replacements,
         }
     }
 
@@ -316,33 +324,51 @@ impl<'a> Listing<'a> {
             .collect()
     }
 
-    pub(super) fn visible_rows(
-        &self,
+    pub(super) fn visible_rows<'p>(
+        &'p self,
         group: &Group<'a>,
-        selected: Option<&str>,
-    ) -> Vec<(&'a Workspace, usize)> {
-        if !group.closed {
-            return self.tree.rows(&group.roots);
-        }
-        let Some(selected) = selected else {
-            return Vec::new();
-        };
-        self.tree
-            .rows(&group.roots)
+    ) -> impl Iterator<Item = VisibleRow<'a, 'p>> {
+        let pending = self
+            .pending
+            .get(&group.id)
             .into_iter()
-            .filter(|(ws, _)| ws.server_id == self.selected_server && ws.id == selected)
-            .map(|(ws, _)| (ws, 0))
-            .collect()
+            .flatten()
+            .map(|row| (Entry::Pending(row), 0));
+        let roots = if group.closed && self.new_chat_selected {
+            &[][..]
+        } else {
+            group.roots.as_slice()
+        };
+        let workspaces = self.tree.rows(roots).into_iter().map(|(ws, depth)| {
+            let entry = self
+                .replacements
+                .get(&tree::key(ws))
+                .map_or(Entry::Workspace(ws), Entry::Pending);
+            (entry, depth)
+        });
+        pending.chain(workspaces).filter_map(move |(entry, depth)| {
+            let selected = match &entry {
+                Entry::Workspace(ws) => self.selected == Some(tree::key(ws)),
+                Entry::Pending(row) => row.selected,
+            };
+            (!group.closed || selected).then_some(VisibleRow {
+                entry,
+                depth: if group.closed { 0 } else { depth },
+                selected,
+            })
+        })
     }
 
-    fn sections(&self, selected: Option<&str>) -> Vec<Vec<&'a Workspace>> {
+    fn sections(&self) -> Vec<Vec<&'a Workspace>> {
         self.groups
             .iter()
             .filter(|group| group.id != Id::Archive)
             .map(|group| {
-                self.visible_rows(group, selected)
-                    .into_iter()
-                    .map(|(ws, _)| ws)
+                self.visible_rows(group)
+                    .filter_map(|row| match row.entry {
+                        Entry::Workspace(ws) => Some(ws),
+                        Entry::Pending(_) => None,
+                    })
                     .collect::<Vec<_>>()
             })
             .filter(|rows| !rows.is_empty())
@@ -360,7 +386,7 @@ impl Desk {
             .map(|desk| (desk.machine.id.as_str(), desk.client.connection_id()))
             .collect();
         self.listing(cx)
-            .sections(self.state.selected.as_deref())
+            .sections()
             .into_iter()
             .map(|group| {
                 group
@@ -448,4 +474,4 @@ pub(super) fn subtitle(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

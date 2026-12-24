@@ -72,12 +72,13 @@ impl Launcher {
         if !self.promotion.ready() {
             return;
         }
+        if !self.begin_send(cx) {
+            return;
+        }
         if let Some(missing) = self.draft.target.missing() {
             cx.emit(LaunchEvent::Checkout(missing.clone()));
             return;
         }
-        self.draft.identity.begin();
-        self.save_draft(cx);
         let text = composer::prompt(self.editor.read(cx)).trim().to_owned();
         let model = self.selection.model();
         let (harness, settings) = if let Some(saved) = self.draft.identity.runner_config() {
@@ -117,7 +118,31 @@ impl Launcher {
         }
     }
 
-    pub(super) fn send_on(&mut self, request: Start, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send_on(
+        &mut self,
+        mut request: Start,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.draft.slot.is_some() {
+            let Some(route) = self
+                .fleet
+                .route(&request.machine)
+                .filter(|route| route.client.connection_id() == request.client.connection_id())
+            else {
+                self.failed(
+                    anyhow::anyhow!("The machine disconnected before setup. Reconnect to retry."),
+                    window,
+                    cx,
+                );
+                return;
+            };
+            let destination = super::pending::Execution::new(route, &request);
+            if !request.chat.ids.bind_execution(destination) {
+                self.failed(anyhow::anyhow!("The destination changed. Reconnect to the original machine and project to retry."), window, cx);
+                return;
+            }
+        }
         if !request.client.is_runner() {
             self.prepare_send(request, None, window, cx);
             return;
@@ -253,10 +278,14 @@ impl Launcher {
 
     fn failed(&mut self, error: anyhow::Error, window: &mut Window, cx: &mut Context<Self>) {
         self.sending = None;
-        self.send_error = Some(format!("{error:#}"));
+        self.send_error = Some(error.to_string());
         self.refresh_commands(cx);
         self.dismiss_commands(cx);
-        self.focus(window, cx);
+        if self.draft.slot.is_some() {
+            cx.emit(LaunchEvent::Failed);
+        } else {
+            self.focus(window, cx);
+        }
     }
 
     fn sent(
@@ -279,7 +308,9 @@ impl Launcher {
         self.draft.identity = Identity::default();
         self.draft.goal = false;
         let files = std::mem::take(&mut self.draft.files);
-        if let Some(id) = self.draft.target.pane() {
+        if self.draft.slot.is_some() {
+            self.draft.finish();
+        } else if let Some(id) = self.draft.target.pane() {
             self.draft
                 .store
                 .save_launcher(&self.draft.storage, Some(id), None);
@@ -290,9 +321,7 @@ impl Launcher {
                 self.reload(cx);
             }
         }
-        for file in files {
-            file.discard(&self.draft.store.attachments);
-        }
+        super::discard_staged(&self.draft.store, files);
         cx.emit(LaunchEvent::Sent(Box::new(pane), connection));
     }
 }

@@ -3,13 +3,16 @@ use super::{
     palette::{Catalog, Entry, Target},
 };
 use crate::{
-    desk::fleet::{PeerAction, PeerTarget},
+    desk::{
+        fleet::{PeerAction, PeerTarget},
+        pending::PendingRow,
+    },
     picker::{Choice, Glyph},
 };
 use desktop_core::navigation::{Session, Workspace};
 use gpui::App;
 use gpui_kit_assets::IconName;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 impl Desk {
     pub(super) fn palette_destinations(&self, catalog: &mut Catalog, cx: &App) {
@@ -50,16 +53,27 @@ impl Desk {
                     .map(|s| ((server, s.id.to_ascii_lowercase()), s)),
             );
         }
-        self.palette_workspaces(cx)
+        let machine_name = |server: &str| {
+            let desk = machines.get(server)?;
+            (machines.len() > 1 || desk.client.is_remote()).then_some(desk.machine.name.as_str())
+        };
+        let project_name =
+            |server: &str, id: &str| projects.get(&(server, id.to_ascii_lowercase())).copied();
+        let pending = self.pending_rows(cx);
+        let launches = pending.iter().map(|row| {
+            let project = row
+                .project_name
+                .as_deref()
+                .or_else(|| project_name(&row.server, row.project.as_deref()?));
+            pending_entry(row, project, machine_name(&row.server))
+        });
+        let workspaces = uncovered_workspaces(self.palette_workspaces(cx), &pending)
             .into_iter()
             .map(|ws| {
                 let server = ws.server_id.as_str();
                 let desk = machines[server];
-                let machine = (machines.len() > 1 || desk.client.is_remote())
-                    .then_some(desk.machine.name.as_str());
-                let project = projects
-                    .get(&(server, ws.project_id.to_ascii_lowercase()))
-                    .copied();
+                let machine = machine_name(server);
+                let project = project_name(server, &ws.project_id);
                 let session = ws
                     .main_session_id
                     .as_ref()
@@ -80,9 +94,46 @@ impl Desk {
                     })
                 };
                 (choice, target)
-            })
-            .collect()
+            });
+        launches.chain(workspaces).collect()
     }
+}
+
+fn pending_entry(row: &PendingRow, project: Option<&str>, machine: Option<&str>) -> Entry {
+    let glyph = if row.busy {
+        Glyph::Working
+    } else {
+        IconName::RefreshCw.into()
+    };
+    let choice = Choice::new(&row.title, glyph)
+        .details([project, machine, Some(row.status)].into_iter().flatten());
+    (
+        choice,
+        Target::Pending {
+            owner: row.owner,
+            id: row.id,
+        },
+    )
+}
+
+fn uncovered_workspaces<'a>(
+    mut workspaces: Vec<&'a Workspace>,
+    pending: &[PendingRow],
+) -> Vec<&'a Workspace> {
+    let covered: HashSet<_> = pending
+        .iter()
+        .filter_map(|row| {
+            Some((
+                row.server.as_str(),
+                row.workspace.as_ref()?.to_ascii_lowercase(),
+            ))
+        })
+        .collect();
+    if !covered.is_empty() {
+        workspaces
+            .retain(|ws| !covered.contains(&(ws.server_id.as_str(), ws.id.to_ascii_lowercase())));
+    }
+    workspaces
 }
 
 pub(super) fn workspace_title(ws: &Workspace) -> &str {
@@ -117,6 +168,55 @@ fn workspace_glyph(session: Option<&Session>) -> Glyph {
 mod tests {
     use super::*;
     use serde_json::json;
+    use uuid::Uuid;
+
+    fn workspace(server: &str, id: &str) -> Workspace {
+        serde_json::from_value(json!({
+            "id":id, "serverId":server, "name":"Same title", "projectId":"app",
+            "handle":"app", "isArchived":false, "createdAt":"2026-01-01"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_pending_launch_only_replaces_its_confirmed_workspace_on_the_destination_server() {
+        let owner = desktop_core::Client::new("http://127.0.0.1", None)
+            .unwrap()
+            .connection_id();
+        let id = Uuid::from_u128(7);
+        let mut pending = PendingRow {
+            id,
+            owner,
+            server: "runner".into(),
+            workspace: None,
+            project: Some("app".into()),
+            project_name: Some("App".into()),
+            title: "Same title".into(),
+            status: "Starting chat…",
+            busy: true,
+            selected: false,
+        };
+        let local = workspace("source", "chat");
+        let remote = workspace("runner", "CHAT");
+        let other = workspace("runner", &id.to_string());
+        let workspaces = vec![&local, &remote, &other];
+        let all = uncovered_workspaces(workspaces.clone(), std::slice::from_ref(&pending));
+        assert_eq!(all.len(), 3);
+
+        pending.workspace = Some("chat".into());
+        let (_, target) = pending_entry(&pending, Some("App"), Some("Runner"));
+        assert!(
+            matches!(target, Target::Pending { owner: connection, id: launch } if connection == owner && launch == id)
+        );
+        let remaining = uncovered_workspaces(workspaces, &[pending]);
+        assert_eq!(
+            remaining
+                .iter()
+                .map(|ws| (ws.server_id.as_str(), ws.id.as_str()))
+                .collect::<Vec<_>>(),
+            [("source", "chat"), ("runner", other.id.as_str())]
+        );
+    }
 
     fn session(id: &str, state: &str) -> Session {
         serde_json::from_value(json!({

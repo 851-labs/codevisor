@@ -4,9 +4,11 @@ use crate::{
     overlay::Overlay,
     picker::{Choice, Palette, Pick, Section},
 };
+use desktop_core::ConnectionId;
 use desktop_inspector::InspectorTab;
 use gpui::{Action, App, Context, FocusHandle, Window, prelude::*};
 use gpui_kit_assets::IconName;
+use uuid::Uuid;
 
 pub(super) enum Target {
     Command(Command),
@@ -16,9 +18,13 @@ pub(super) enum Target {
     Document(desktop_inspector::Document),
     Pane(FocusHandle, Box<dyn Action>),
     Workspace(String),
+    Pending {
+        owner: ConnectionId,
+        id: Uuid,
+    },
     Bot {
         machine: String,
-        connection: desktop_core::ConnectionId,
+        connection: ConnectionId,
         session: String,
     },
     Peer(crate::desk::fleet::PeerTarget),
@@ -30,7 +36,11 @@ impl Target {
             Self::Command(command) => command.supported_on_runner(),
             Self::Rename(_) | Self::RenameChat(_) | Self::Pane(..) => false,
             Self::Inspector(tab) => tab.supported_on_runner(),
-            Self::Document(_) | Self::Workspace(_) | Self::Bot { .. } | Self::Peer(_) => true,
+            Self::Document(_)
+            | Self::Workspace(_)
+            | Self::Pending { .. }
+            | Self::Bot { .. }
+            | Self::Peer(_) => true,
         }
     }
 
@@ -49,6 +59,7 @@ impl Target {
             self,
             Self::Command(NewChat | NewBot | NewProject | Settings | ToggleSidebar | Updates)
                 | Self::Workspace(_)
+                | Self::Pending { .. }
                 | Self::Bot { .. }
                 | Self::Peer(_)
         )
@@ -125,6 +136,7 @@ impl Desk {
         let focus = window.focused(cx);
         let workspace = self.state.selected.clone();
         let pane = self.layout().map(|layout| layout.focus.clone());
+        let launch = self.selected_launch();
         let Catalog {
             sections, targets, ..
         } = self.palette_catalog(window, cx);
@@ -137,7 +149,12 @@ impl Desk {
                     return;
                 }
                 this.overlay = None;
+                cx.notify();
+                if !this.visible || this.modal_open() {
+                    return;
+                }
                 let same_pane = this.state.selected == workspace
+                    && this.selected_launch() == launch
                     && this.layout().map(|layout| layout.focus.as_str()) == pane.as_deref();
                 if let Some(previous) = focus
                     .as_ref()
@@ -147,7 +164,6 @@ impl Desk {
                 } else {
                     this.focus_current(window, cx);
                 }
-                cx.notify();
                 if let Some(target) = Target::selected(&targets, event, same_pane) {
                     this.run_palette_target(target, window, cx);
                 }
@@ -182,17 +198,35 @@ impl Desk {
                 self.dispatch_document(*action, window, cx);
             }
             Target::Pane(focus, action) => {
+                let source = cx.weak_entity();
+                let destination = self.destination();
                 let focus = focus.clone();
                 let action = action.boxed_clone();
                 window.defer(cx, move |window, cx| {
-                    focus.dispatch_action(action.as_ref(), window, cx)
+                    let Some(source) = source.upgrade() else {
+                        return;
+                    };
+                    let desk = source.read(cx);
+                    if desk.visible
+                        && !desk.modal_open()
+                        && desk.selected_launch().is_none()
+                        && desk.destination() == destination
+                        && focus.is_rendered(window)
+                    {
+                        focus.dispatch_action(action.as_ref(), window, cx);
+                    }
                 });
             }
             Target::Workspace(id) => {
-                if self.nav.workspace(id).is_some_and(|ws| !ws.is_archived) {
+                if self
+                    .nav
+                    .workspace(id)
+                    .is_some_and(|ws| !ws.is_archived && ws.server_id == self.machine.id)
+                {
                     self.pick_workspace(id, window, cx);
                 }
             }
+            Target::Pending { owner, id } => self.open_pending(*owner, *id, window, cx),
             Target::Bot {
                 machine,
                 connection,
@@ -222,6 +256,7 @@ mod tests {
         let connection = desktop_core::Client::new("http://127.0.0.1", None)
             .unwrap()
             .connection_id();
+        let launch = Uuid::from_u128(7);
         let item = |target| (Choice::new("item", IconName::Search), target);
         let mut catalog = Catalog::new(true);
         catalog.section("Chat", [item(Target::RenameChat("chat".into()))]);
@@ -244,10 +279,16 @@ mod tests {
         );
         catalog.section(
             "Go to Workspace",
-            [item(Target::Peer(PeerTarget {
-                connection,
-                action: PeerAction::Workspace("docs".into()),
-            }))],
+            [
+                item(Target::Pending {
+                    owner: connection,
+                    id: launch,
+                }),
+                item(Target::Peer(PeerTarget {
+                    connection,
+                    action: PeerAction::Workspace("docs".into()),
+                })),
+            ],
         );
         catalog.section(
             "Go to Bot",
@@ -264,9 +305,13 @@ mod tests {
         assert!(matches!(pick(0), Some(Target::Command(Command::Pin))));
         assert!(matches!(pick(1), Some(Target::Command(Command::NewChat))));
         assert!(matches!(pick(2), Some(Target::Command(Command::Settings))));
-        assert!(matches!(pick(3), Some(Target::Peer(peer)) if peer.connection == connection));
-        assert!(matches!(pick(4), Some(Target::Bot { session, .. }) if session == "bot"));
-        assert!(pick(5).is_none());
+        assert!(matches!(
+            Target::selected(&catalog.targets, &Pick::Selected(3), false),
+            Some(Target::Pending { owner, id }) if *owner == connection && *id == launch
+        ));
+        assert!(matches!(pick(4), Some(Target::Peer(peer)) if peer.connection == connection));
+        assert!(matches!(pick(5), Some(Target::Bot { session, .. }) if session == "bot"));
+        assert!(pick(6).is_none());
     }
 
     #[test]

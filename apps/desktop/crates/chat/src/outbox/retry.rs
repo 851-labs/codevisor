@@ -11,6 +11,30 @@ use gpui::{App, Context, PathPromptOptions};
 use serde::Deserialize;
 use std::path::PathBuf;
 
+pub async fn first_prompt_received(
+    client: &Client,
+    server: &str,
+    session: &str,
+    message: &str,
+) -> Result<bool> {
+    ensure!(
+        !client.is_runner() && !server.is_empty() && !session.is_empty() && !message.is_empty(),
+        "Reconnect to the original chat before retrying."
+    );
+    let detail = SessionApi::new(client.clone(), session)
+        .delivery_snapshot(message, Some(0), None)
+        .await?;
+    verified_delivery(&detail, server, session, message)
+}
+
+fn verified_delivery(detail: &Detail, server: &str, session: &str, message: &str) -> Result<bool> {
+    ensure!(
+        detail.session.server_id == server && detail.belongs_to(session),
+        "The chat belongs to another session or machine."
+    );
+    Ok(detail.received(message))
+}
+
 struct Check {
     detail: Detail,
     bot_echo: bool,
@@ -290,6 +314,37 @@ impl BotPage {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn first_send_recovery_needs_the_same_machine_chat_and_user_message() {
+        let decode = |item: serde_json::Value| {
+            serde_json::from_value::<Detail>(json!({
+                "session":{"id":"chat","serverId":"original"},"eventCursor":3,
+                "promptQueue":[{"text":"message","sessionId":"chat","id":"queued"}],
+                "items":[item]
+            }))
+            .unwrap()
+        };
+        let receipt = json!({"id":"row","sessionId":"chat","role":"user","text":"sent","messageId":"first","isGenerating":false});
+        let detail = decode(receipt.clone());
+        let check = |id| verified_delivery(&detail, "original", "chat", id).unwrap();
+        assert!(check("first"));
+        assert!(check("queued"));
+        assert!(!check("row"));
+        assert!(!check("another"));
+        assert!(verified_delivery(&detail, "another", "chat", "first").is_err());
+        assert!(verified_delivery(&detail, "original", "another", "first").is_err());
+        for (field, value) in [
+            ("sessionId", "other"),
+            ("role", "assistant"),
+            ("origin", "system"),
+            ("origin", "fork"),
+        ] {
+            let mut other = receipt.clone();
+            other[field] = json!(value);
+            assert!(!verified_delivery(&decode(other), "original", "chat", "first").unwrap());
+        }
+    }
 
     #[test]
     fn a_bot_retry_checks_user_messages_back_to_the_anchor_and_rejects_bad_pages() {

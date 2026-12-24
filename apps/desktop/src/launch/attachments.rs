@@ -1,6 +1,6 @@
 use super::{
-    Launcher,
-    files::{self, Preview, Source, StagedFile},
+    ActiveDraft, Launcher, Promotion,
+    files::{self, PendingFiles, Preview, Source, StagedFile},
 };
 use crate::controls::tool;
 use desktop_ui::{column, icon, row, run};
@@ -15,7 +15,7 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
-use std::{collections::HashMap, path::PathBuf};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc};
 use uuid::Uuid;
 
 const LIMIT: usize = 10;
@@ -24,11 +24,19 @@ const RUNNER_ATTACHMENTS_UNAVAILABLE: &str =
 
 #[derive(Default)]
 pub(super) struct Attachments {
+    session: Arc<()>,
     staging: Option<Batch>,
     pub error: Option<String>,
     queued: Vec<Source>,
-    previews: HashMap<Uuid, Preview>,
+    loading: RefCell<HashMap<StagedFile, Task<()>>>,
+    previews: HashMap<StagedFile, (PathBuf, Preview)>,
     pub preview: Option<Uuid>,
+}
+
+#[derive(Clone)]
+struct Owner {
+    session: Arc<()>,
+    directory: PathBuf,
 }
 
 struct Batch {
@@ -39,6 +47,48 @@ struct Batch {
 impl Attachments {
     pub fn staging(&self) -> bool {
         self.staging.is_some()
+    }
+
+    fn owner(&self, draft: &ActiveDraft) -> Owner {
+        Owner {
+            session: self.session.clone(),
+            directory: draft.store.attachments.clone(),
+        }
+    }
+
+    fn current(&self, owner: &Owner, draft: &ActiveDraft) -> bool {
+        Arc::ptr_eq(&self.session, &owner.session)
+            && owner.directory == draft.store.attachments
+            && draft.owns_attachments()
+    }
+
+    fn finish_preview(
+        &mut self,
+        owner: &Owner,
+        draft: &ActiveDraft,
+        file: StagedFile,
+        preview: Preview,
+    ) {
+        if !self.current(owner, draft) || !draft.files.contains(&file) {
+            return;
+        }
+        self.loading.get_mut().remove(&file);
+        self.previews
+            .insert(file, (owner.directory.clone(), preview));
+    }
+
+    fn preview_for(&self, draft: &ActiveDraft, file: &StagedFile) -> Option<&Preview> {
+        let (directory, preview) = self.previews.get(file)?;
+        (directory == &draft.store.attachments).then_some(preview)
+    }
+}
+
+impl ActiveDraft {
+    fn owns_attachments(&self) -> bool {
+        match self.saved() {
+            Some(saved) => saved.files == self.files,
+            None => self.slot.is_none() && self.files.is_empty(),
+        }
     }
 }
 
@@ -92,6 +142,8 @@ impl Launcher {
         if self.readonly() || self.runner_destination() {
             return;
         }
+        let owner = self.attachments.owner(&self.draft);
+        let slot = self.draft.slot.as_ref().map(|slot| slot.id);
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -107,22 +159,30 @@ impl Launcher {
         });
         cx.spawn_in(window, async move |weak, cx| {
             let Ok(result) = paths.await else { return };
-            let _ = weak.update_in(cx, |this, window, cx| match result {
-                Ok(Some(paths)) => {
-                    let (valid, rejected): (Vec<_>, Vec<_>) = paths
-                        .into_iter()
-                        .partition(|path| !photos || files::image_format(path).is_some());
-                    this.add_files(valid, window, cx);
-                    if !rejected.is_empty() && !this.runner_destination() {
-                        this.attachments.error =
-                            Some("Choose an image or use Files to attach other items.".into());
+            let _ = weak.update_in(cx, |this, window, cx| {
+                if !this.attachments.current(&owner, &this.draft)
+                    || slot != this.draft.slot.as_ref().map(|slot| slot.id)
+                    || this.readonly()
+                {
+                    return;
+                }
+                match result {
+                    Ok(Some(paths)) => {
+                        let (valid, rejected): (Vec<_>, Vec<_>) = paths
+                            .into_iter()
+                            .partition(|path| !photos || files::image_format(path).is_some());
+                        this.add_files(valid, window, cx);
+                        if !rejected.is_empty() && !this.runner_destination() {
+                            this.attachments.error =
+                                Some("Choose an image or use Files to attach other items.".into());
+                            cx.notify();
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        this.attachments.error = Some(error.to_string());
                         cx.notify();
                     }
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    this.attachments.error = Some(error.to_string());
-                    cx.notify();
                 }
             });
         })
@@ -157,7 +217,7 @@ impl Launcher {
             cx.notify();
             return;
         }
-        if self.readonly() || sources.is_empty() {
+        if self.readonly() || sources.is_empty() || !self.draft.owns_attachments() {
             return;
         }
         let mut seen = std::collections::HashSet::new();
@@ -188,18 +248,23 @@ impl Launcher {
         }
         let sources = std::mem::take(&mut self.attachments.queued);
         let count = sources.len();
+        let owner = self.attachments.owner(&self.draft);
         let task = run(
             cx,
-            files::stage(self.draft.store.attachments.clone(), sources),
-            |this, result, cx| {
+            files::prepare(owner.directory.clone(), sources),
+            move |this, result, cx| {
+                if !Arc::ptr_eq(&this.attachments.session, &owner.session) {
+                    return;
+                }
                 this.attachments.staging = None;
-                match result {
-                    Ok(files) => {
-                        this.load_previews(&files, cx);
-                        this.draft.files.extend(files);
-                        this.save_draft(cx);
-                    }
-                    Err(error) => this.attachments.error = Some(error.to_string()),
+                if !this.attachments.current(&owner, &this.draft)
+                    || matches!(this.promotion, Promotion::Locked)
+                {
+                    this.attachments.queued.clear();
+                    return;
+                }
+                if let Err(error) = result.and_then(|pending| this.accept_files(pending, cx)) {
+                    this.attachments.error = Some(error.to_string());
                 }
                 this.stage_next(cx);
             },
@@ -208,38 +273,72 @@ impl Launcher {
         cx.notify();
     }
 
+    fn accept_files(
+        &mut self,
+        pending: PendingFiles,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        let files = pending.files()?;
+        let count = self.draft.files.len();
+        self.draft.files.extend_from_slice(&files);
+        self.save_draft(cx);
+        if !self.draft.owns_attachments() {
+            self.draft.files.truncate(count);
+            anyhow::bail!("This draft has changed.");
+        }
+        pending.keep();
+        self.load_previews(&files, cx);
+        Ok(())
+    }
+
     pub(super) fn load_previews(&self, files: &[StagedFile], cx: &mut Context<Self>) {
-        for file in files.iter().cloned() {
-            let directory = self.draft.store.attachments.clone();
-            let id = file.id;
-            run(
+        if files.is_empty() || !self.draft.owns_attachments() {
+            return;
+        }
+        for file in files {
+            let owner = self.attachments.owner(&self.draft);
+            let directory = owner.directory.clone();
+            let source = file.clone();
+            let expected = file.clone();
+            let task = run(
                 cx,
-                async move { file.preview(&directory).await },
+                async move { source.preview(&directory).await },
                 move |this, result, _| {
-                    if this.draft.files.iter().any(|file| file.id == id) {
-                        this.attachments
-                            .previews
-                            .insert(id, result.unwrap_or(Preview::Unavailable));
+                    if !matches!(this.promotion, Promotion::Locked) {
+                        this.attachments.finish_preview(
+                            &owner,
+                            &this.draft,
+                            expected,
+                            result.unwrap_or(Preview::Unavailable),
+                        );
                     }
                 },
-            )
-            .detach();
+            );
+            self.attachments
+                .loading
+                .borrow_mut()
+                .insert(file.clone(), task);
         }
     }
 
-    fn remove(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        if self.readonly() {
+    fn remove(&mut self, owner: &Owner, file: &StagedFile, cx: &mut Context<Self>) {
+        if self.readonly() || !self.attachments.current(owner, &self.draft) {
             return;
         }
-        let Some(index) = self.draft.files.iter().position(|file| file.id == id) else {
+        let Some(index) = self.draft.files.iter().position(|current| current == file) else {
             return;
         };
-        self.draft
-            .files
-            .remove(index)
-            .discard(&self.draft.store.attachments);
-        self.attachments.previews.remove(&id);
+        self.draft.files.remove(index);
+        if !self.draft.files.contains(file) {
+            self.attachments.loading.get_mut().remove(file);
+            self.attachments.previews.remove(file);
+        }
         self.save_draft(cx);
+        if !self.draft.files.iter().any(|current| current.id == file.id) {
+            self.send_error
+                .take_if(|error| *error == file.reattach_message());
+            files::discard_staged(&self.draft.store, vec![file.clone()]);
+        }
         cx.notify();
     }
 
@@ -260,8 +359,11 @@ impl Launcher {
 
     fn thumbnail(&self, index: usize, file: &StagedFile, cx: &Context<Self>) -> Stateful<Div> {
         let id = file.id;
-        let name = file.name.clone();
-        let preview = self.attachments.previews.get(&id);
+        let name = file.label().to_owned();
+        let preview = self.attachments.preview_for(&self.draft, file);
+        let owner = self.attachments.owner(&self.draft);
+        let preview_owner = owner.clone();
+        let expected = file.clone();
         let cell = column()
             .id(("attachment", index))
             .relative()
@@ -279,6 +381,13 @@ impl Launcher {
             .when(preview.is_some() && !self.readonly(), |d| {
                 d.cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.readonly()
+                            || !this.attachments.current(&preview_owner, &this.draft)
+                            || this.draft.files.iter().find(|current| current.id == id)
+                                != Some(&expected)
+                        {
+                            return;
+                        }
                         this.dismiss_commands(cx);
                         this.attachments.preview = Some(id);
                         this.focus(window, cx);
@@ -296,9 +405,10 @@ impl Launcher {
                     .text_center()
                     .text_size(px(11.))
                     .truncate()
-                    .child(file.name.clone()),
+                    .child(file.label().to_owned()),
             ),
         };
+        let file = file.clone();
         cell.when(!self.readonly(), |cell| {
             cell.child(
                 tool(("remove", index), "Remove attachment", IconName::X, cx)
@@ -309,7 +419,7 @@ impl Launcher {
                     .bg(cx.theme().background.opacity(0.92))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.remove(id, cx);
+                        this.remove(&owner, &file, cx);
                     })),
             )
         })
@@ -318,7 +428,7 @@ impl Launcher {
     pub(super) fn preview(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let id = self.attachments.preview?;
         let file = self.draft.files.iter().find(|f| f.id == id)?;
-        let body = match self.attachments.previews.get(&id)? {
+        let body = match self.attachments.preview_for(&self.draft, file)? {
             Preview::Picture(image) => img(image.clone())
                 .flex_1()
                 .w_full()
@@ -353,7 +463,7 @@ impl Launcher {
                     row()
                         .min_w_0()
                         .gap(px(8.))
-                        .child(div().flex_1().truncate().child(file.name.clone()))
+                        .child(div().flex_1().truncate().child(file.label().to_owned()))
                         .child(tool("close-preview", "Close preview", IconName::X, cx)),
                 )
                 .child(body)
@@ -369,33 +479,4 @@ impl Launcher {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::{ExternalPaths, Image};
-
-    #[test]
-    fn runner_pastes_leave_text_to_the_editor_and_reject_files_and_images() {
-        let text = ClipboardItem::new_string("Keep this prompt".into());
-        assert!(clipboard_files(&text, true).unwrap().is_empty());
-
-        let path = PathBuf::from("draft.txt");
-        let files = ClipboardItem {
-            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
-                vec![path.clone()].into(),
-            ))],
-        };
-        assert!(clipboard_files(&files, true).is_err());
-        assert!(matches!(
-            clipboard_files(&files, false).unwrap().as_slice(),
-            [Source::File(file)] if file == &path
-        ));
-
-        let mut mixed = text;
-        mixed.entries.push(ClipboardEntry::Image(Image::empty()));
-        assert!(clipboard_files(&mixed, true).is_err());
-        assert!(matches!(
-            clipboard_files(&mixed, false).unwrap().as_slice(),
-            [Source::Image(_)]
-        ));
-    }
-}
+mod tests;

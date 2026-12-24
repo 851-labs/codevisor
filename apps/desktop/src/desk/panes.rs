@@ -227,7 +227,7 @@ impl Desk {
             window.set_window_title(if self.bots.is_some() {
                 "Bots"
             } else {
-                "New chat"
+                self.launcher_title()
             });
         }
         if focus && !self.modal_open() {
@@ -415,7 +415,8 @@ impl Desk {
         } else if let Some(view) = self.current().and_then(|pane| self.views.get(&pane.id)) {
             view.focus(window, cx);
         } else if self.current().is_none() && self.bots.is_none() {
-            self.home.update(cx, |view, cx| view.focus(window, cx));
+            self.active_launcher()
+                .update(cx, |view, cx| view.focus(window, cx));
         } else {
             self.focus.focus(window, cx);
         }

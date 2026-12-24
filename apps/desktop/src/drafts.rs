@@ -1,6 +1,9 @@
 mod attachments;
 mod outbox;
 mod paths;
+mod pending;
+#[cfg(test)]
+mod pending_tests;
 mod recovery;
 #[cfg(test)]
 mod recovery_tests;
@@ -19,6 +22,8 @@ use tokio::{sync::watch, task::JoinHandle};
 #[serde(default)]
 struct MachineDrafts {
     home: Option<LaunchDraft>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pending: BTreeMap<String, Vec<pending::Submission>>,
     panes: BTreeMap<String, LaunchDraft>,
     chats: BTreeMap<String, ComposerDraft>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]

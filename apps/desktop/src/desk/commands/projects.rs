@@ -36,19 +36,19 @@ impl Desk {
             return;
         };
         let picker = cx.new(|cx| ProjectPicker::checkout(client, missing.clone(), w, cx));
-        self.show_project_picker(picker, Some(missing), w, cx);
+        let owner = self.active_launcher().clone();
+        self.show_project_picker(picker, Some((owner, missing)), w, cx);
     }
 
     fn show_project_picker(
         &mut self,
         picker: Entity<ProjectPicker>,
-        checkout: Option<MissingCheckout>,
+        checkout: Option<(Entity<crate::launch::Launcher>, MissingCheckout)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let routes = self.project_routes();
         picker.update(cx, |picker, cx| {
-            picker.set_routes(routes.clone(), window, cx)
+            picker.set_routes(self.project_routes(), window, cx)
         });
         cx.subscribe_in(
             &picker,
@@ -63,9 +63,7 @@ impl Desk {
                 }
                 let target = picker.read(cx).machine_id().to_owned();
                 let Some(client) = desk.project_client(&target).filter(|client| {
-                    routes.iter().any(|(id, _, prior)| {
-                        id == &target && prior.connection_id() == client.connection_id()
-                    })
+                    picker.read(cx).connection_id() == Some(client.connection_id())
                 }) else {
                     desk.notice = Some(
                         "The project’s machine disconnected. Reopen the picker to continue.".into(),
@@ -80,30 +78,31 @@ impl Desk {
                     desk.refresh();
                 }
                 if let ProjectEvent::Selected(project) = event {
-                    if let Some(missing) = &checkout {
+                    if let Some((owner, missing)) = &checkout {
                         desk.dismiss(w, cx);
                         if target == missing.machine_id
                             && desk.state.selected.is_none()
-                            && desk.home.read(cx).connection() == Some(connection)
+                            && desk.visible
+                            && desk.bots.is_none()
+                            && desk.active_launcher() == owner
+                            && owner.read(cx).connection() == Some(connection)
                             && let Some(project) = project
                         {
                             let directory = picker.read(cx).directory(project);
-                            desk.home.update(cx, |home, cx| {
+                            owner.update(cx, |home, cx| {
                                 home.finish_checkout(missing, project.clone(), directory, w, cx)
                             });
                         }
                         return;
                     }
+                    desk.dismiss(w, cx);
+                    if let Some(project) = project
+                        && desk.bots.is_none()
                     {
-                        desk.dismiss(w, cx);
-                        if let Some(project) = project
-                            && desk.bots.is_none()
-                        {
-                            desk.navigate(None, w, cx);
-                            desk.home.update(cx, |launcher, cx| {
-                                launcher.choose_project(&target, project.clone(), cx)
-                            });
-                        }
+                        desk.navigate(None, w, cx);
+                        desk.home.update(cx, |launcher, cx| {
+                            launcher.choose_project(&target, project.clone(), cx)
+                        });
                     }
                     if let Some(id) = picker.read(cx).added_project_id().map(str::to_owned) {
                         desktop_projects::offer_session_import(client, id, w, cx);

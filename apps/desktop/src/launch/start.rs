@@ -22,6 +22,8 @@ pub(super) struct Identity {
     action: String,
     #[serde(default = "Uuid::new_v4")]
     mode_action: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) execution: Option<super::pending::Execution>,
     #[serde(default)]
     progress: Progress,
 }
@@ -47,8 +49,20 @@ impl Identity {
     pub(super) fn workspace(&self) -> &str {
         &self.workspace
     }
+    pub(super) fn pending_workspace(&self) -> &str {
+        self.runner_workspace().unwrap_or(&self.workspace)
+    }
+
     pub(super) fn project(&self) -> &str {
         &self.project
+    }
+
+    pub(super) fn bind_execution(&mut self, target: super::pending::Execution) -> bool {
+        if let Some(current) = &self.execution {
+            return current == &target;
+        }
+        self.execution = Some(target);
+        true
     }
 
     pub fn begin(&mut self) {
@@ -101,6 +115,7 @@ impl Default for Identity {
             message: id(),
             action: id(),
             mode_action: Uuid::new_v4(),
+            execution: None,
             progress: Progress::Draft,
         }
     }
@@ -174,14 +189,15 @@ impl Start {
                 "This project’s checkout changed. Select the project again."
             );
         }
+        let check_delivery = self.chat.ids.created() && !self.goal && self.target.pane().is_none();
         let mut uploads = BTreeMap::new();
         let mut files = Vec::new();
         for file in &self.files {
             let reference = match self.chat.ids.uploaded(&file.id) {
                 Some(value) => value.clone(),
                 None => {
-                    let path = file.path(&self.attachment_directory).await?;
-                    desktop_chat::upload(&self.client, &path).await?
+                    let stream = file.open_for_upload(&self.attachment_directory).await?;
+                    desktop_chat::upload_staged(&self.client, &file.name, stream).await?
                 }
             };
             uploads.insert(file.id, reference.clone());
@@ -209,7 +225,20 @@ impl Start {
                     .is_none_or(|server| *server == self.machine),
             "The server returned a chat from another workspace or machine."
         );
-        Ok(self.prepared(pane, files, Destination::Server))
+        let destination = if check_delivery
+            && desktop_chat::first_prompt_received(
+                &self.client,
+                &self.machine,
+                &self.chat.ids.session,
+                &self.chat.ids.message,
+            )
+            .await?
+        {
+            Destination::Received
+        } else {
+            Destination::Server
+        };
+        Ok(self.prepared(pane, files, destination))
     }
 
     fn prepared(self, pane: Pane, files: Vec<Value>, destination: Destination) -> Prepared {
@@ -356,6 +385,70 @@ mod tests {
         launch::{ActiveDraft, files::StagedFile},
         profile::ServerState,
     };
+
+    #[tokio::test]
+    #[ignore = "requires a delivered worktree chat and explicit test session and message IDs"]
+    async fn a_lost_first_send_receipt_recognizes_the_live_message_without_posting()
+    -> anyhow::Result<()> {
+        let id = |key| -> anyhow::Result<String> {
+            Ok(std::env::var(key)?.parse::<Uuid>()?.to_string())
+        };
+        let session = id("CODEVISOR_DESKTOP_TEST_SESSION")?;
+        let message = id("CODEVISOR_DESKTOP_TEST_MESSAGE")?;
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/.codevisor/data/server-port.json");
+        let record: Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        let port = u16::try_from(record["port"].as_u64().context("Missing port")?)?;
+        let client = Client::new(&format!("http://127.0.0.1:{port}"), None)?;
+        let health: Value = client.get("/v1/health").await?;
+        ensure!(
+            record["bootId"].is_string()
+                && health["bootId"] == record["bootId"]
+                && health["processId"] == record["pid"]
+        );
+        let machine: desktop_core::navigation::Machine = client.get("/v1/info").await?;
+        let nav: Value = client.get("/v1/navigation").await?;
+        let pane = nav["panes"]
+            .as_array()
+            .context("Missing panes")?
+            .iter()
+            .find(|p| p["resourceId"] == session && p["resourceKind"] == "session")
+            .context("No pane for development chat")?;
+        let mut ids = Identity {
+            session,
+            message,
+            workspace: pane["workspaceId"]
+                .as_str()
+                .context("Missing workspace")?
+                .to_owned(),
+            ..Default::default()
+        };
+        ids.checkpoint(pane.clone(), BTreeMap::new())?;
+        let prepared = Start {
+            client,
+            machine: machine.id,
+            guest: None,
+            target: Target::Scratch,
+            files: Vec::new(),
+            attachment_directory: PathBuf::new(),
+            goal: false,
+            mode: None,
+            model_field: None,
+            chat: Chat {
+                ids,
+                text: String::new(),
+                harness: String::new(),
+                settings: BTreeMap::new(),
+            },
+        }
+        .prepare(None)
+        .await?;
+        ensure!(matches!(
+            prepared.delivery.destination,
+            Destination::Received
+        ));
+        Ok(())
+    }
 
     #[test]
     fn failed_delivery_restores_the_same_chat_action_and_uploads_even_after_restart() {

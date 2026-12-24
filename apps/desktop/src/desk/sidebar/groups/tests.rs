@@ -1,7 +1,25 @@
 use super::*;
+use crate::profile::Grouping;
 use serde_json::json;
 
 const SECTION: Uuid = Uuid::from_u128(82);
+
+pub(in crate::desk::sidebar) fn pending(server: &str, id: u128) -> PendingRow {
+    PendingRow {
+        id: Uuid::from_u128(id),
+        owner: desktop_core::Client::new("http://127.0.0.1:3000", None)
+            .unwrap()
+            .connection_id(),
+        server: server.into(),
+        workspace: None,
+        project: Some("p".into()),
+        project_name: Some("Project".into()),
+        title: format!("Draft {id}"),
+        status: "Starting chat…",
+        busy: true,
+        selected: false,
+    }
+}
 
 fn fixture(n: usize) -> (Navigation, ServerState, Sections, Machine) {
     let machine = serde_json::from_value(
@@ -35,8 +53,8 @@ fn fixture(n: usize) -> (Navigation, ServerState, Sections, Machine) {
 }
 
 impl<'a> Listing<'a> {
-    fn active_sections(&self, selected: Option<&str>) -> Vec<Vec<&'a str>> {
-        self.sections(selected)
+    fn active_sections(&self) -> Vec<Vec<&'a str>> {
+        self.sections()
             .into_iter()
             .map(|group| group.into_iter().map(|w| w.id.as_str()).collect())
             .collect()
@@ -85,7 +103,7 @@ fn palette_searches_every_active_group_once_in_expanded_sidebar_order() {
     nav.workspaces[6].project_id = "bot".into();
     nav.workspaces[7].id = "Ada".into();
     nav.workspaces[8].id = "ADA".into();
-    let list = Listing::build(&nav, &state, &sections, &machine, None);
+    let list = Listing::build(&nav, &state, &sections, &machine, None, Vec::new());
     assert_eq!(
         list.destinations()
             .iter()
@@ -135,9 +153,9 @@ fn archived_page_includes_the_selected_workspace_even_if_it_is_older() {
     let archive = list.groups.last().unwrap();
     assert!(!archive.more);
     assert_eq!(archive.roots.last().unwrap().id, "14");
-    let shown = list.visible_rows(archive, state.selected.as_deref());
-    assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].0.id, "14");
+    let mut shown = list.visible_rows(archive);
+    assert!(matches!(shown.next().unwrap().entry, Entry::Workspace(ws) if ws.id == "14"));
+    assert!(shown.next().is_none());
 }
 
 #[test]
@@ -156,7 +174,7 @@ fn archive_neighbors_follow_visible_sections_and_include_nested_forks_but_skip_q
 
     let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
     assert_eq!(
-        list.active_sections(None),
+        list.active_sections(),
         [vec!["1", "5"], vec!["2"], vec!["9"], vec!["0", "4", "6"]]
     );
 }
@@ -172,13 +190,12 @@ fn a_collapsed_list_keeps_the_selected_child_in_its_place_without_exposing_other
     nav.sessions[3].created_by_agent_machine_id = Some("host".into());
 
     let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
-    let selected = state.selected.as_deref();
     assert_eq!(
-        list.active_sections(selected),
+        list.active_sections(),
         [vec!["4"], vec!["1", "2"], vec!["3"]]
     );
-    let rows = list.visible_rows(list.groups.last().unwrap(), selected);
-    assert_eq!(rows[0].1, 0);
+    let mut rows = list.visible_rows(list.groups.last().unwrap());
+    assert_eq!(rows.next().unwrap().depth, 0);
 }
 
 #[test]
@@ -278,6 +295,84 @@ fn project_copies_share_the_same_repository_heading_and_order_key() {
     assert_eq!(nested.len(), 1);
     assert_eq!(nested[0].id.key(), "project:repo|github.com/owner/repo");
     assert_eq!(ids(nested[0]), ["0", "3", "4", "5"]);
+}
+
+#[test]
+fn a_draft_alone_keeps_the_list_and_new_chat_available() {
+    let (nav, state, _, machine) = fixture(0);
+    let sections = Sections::default();
+    let list = Listing::build(
+        &nav,
+        &state,
+        &sections,
+        &machine,
+        Some(PAGE),
+        vec![pending("host", 1)],
+    );
+    assert!(list.new_chat_selected);
+    assert_eq!(list.groups.len(), 1);
+    let group = &list.groups[0];
+    assert_eq!(group.id, Id::List);
+    assert!(group.roots.is_empty());
+    let mut rows = list.visible_rows(group);
+    assert!(matches!(rows.next().unwrap().entry, Entry::Pending(row) if row.title == "Draft 1"));
+    assert!(rows.next().is_none());
+    assert!(list.destinations().is_empty());
+    assert!(list.sections().is_empty());
+}
+
+#[test]
+fn a_draft_without_a_confirmed_workspace_cannot_replace_a_matching_title_or_uuid() {
+    let (mut nav, mut state, _, machine) = fixture(1);
+    let draft = pending("host", 7);
+    let id = draft.id.to_string();
+    nav.workspaces[0].id = id.clone();
+    nav.workspaces[0].name = draft.title.clone();
+    state.selected = Some(id.clone());
+    let sections = Sections::default();
+    let list = Listing::build(&nav, &state, &sections, &machine, Some(PAGE), vec![draft]);
+    let mut rows = list.visible_rows(&list.groups[0]);
+    assert!(matches!(rows.next().unwrap().entry, Entry::Pending(_)));
+    let selected = rows.next().unwrap();
+    assert!(selected.selected);
+    assert!(matches!(selected.entry, Entry::Workspace(ws) if ws.id == id));
+    assert!(rows.next().is_none());
+}
+
+#[test]
+fn a_collapsed_group_or_list_keeps_only_the_selected_draft() {
+    let (nav, mut state, _, machine) = fixture(1);
+    let sections = Sections::default();
+    for (grouping, closed) in [
+        (Grouping::Machine, Id::Machine("host".into())),
+        (Grouping::Project, Id::Project("project|host|p".into())),
+        (Grouping::Project, Id::List),
+    ] {
+        state.grouping = grouping;
+        state.collapsed = [closed.key()].into();
+        for workspace in [None, Some("0".to_owned())] {
+            let mut selected = pending("host", 1);
+            selected.selected = true;
+            selected.workspace = workspace;
+            let list = Listing::build(
+                &nav,
+                &state,
+                &sections,
+                &machine,
+                Some(PAGE),
+                vec![pending("host", 2), selected],
+            );
+            assert!(!list.new_chat_selected);
+            let group = list.groups.last().unwrap();
+            assert_eq!(group.id, closed);
+            let mut rows = list.visible_rows(group);
+            let kept = rows.next().unwrap();
+            assert!(kept.selected);
+            assert_eq!(kept.depth, 0);
+            assert!(matches!(kept.entry, Entry::Pending(row) if row.id == Uuid::from_u128(1)));
+            assert!(rows.next().is_none());
+        }
+    }
 }
 
 mod fleet;
