@@ -42,6 +42,12 @@ fn sandbox_id(destination: &RemoteDestination) -> Option<&str> {
 }
 
 impl Machines {
+    pub(super) fn connecting(&self, device: &str) -> bool {
+        self.reconnect.dialing.contains(device)
+            || self.reconnect.verifying.contains_key(device)
+            || self.opening.as_ref().is_some_and(|o| o.device == device)
+    }
+
     fn take(&mut self, device: &str) -> Option<Opening> {
         self.opening.take_if(|request| request.device == device)
     }

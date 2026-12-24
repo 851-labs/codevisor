@@ -1,6 +1,10 @@
 use super::*;
 
 impl Fixture {
+    fn pending(&self, id: &str) -> bool {
+        self.remotes.destination_pending(&self.roster, id)
+    }
+
     fn candidates(&self) -> Vec<String> {
         self.remotes.reconnect_candidates(&self.roster, None)
     }
@@ -35,6 +39,8 @@ async fn only_previously_connected_desktops_reconnect_after_a_hub_outage() {
     let _b = f.connected("B");
     let _a = f.connected("A");
     let failed = f.start("failed");
+    assert!(!f.pending("failed"));
+    assert!(!f.pending("A"));
     assert!(
         matches!(f.remotes.finish(&failed, Err(anyhow::anyhow!("unreachable"))),
         Some(AccountEvent::DisconnectRemote(id)) if id == "failed")
@@ -55,7 +61,11 @@ async fn only_previously_connected_desktops_reconnect_after_a_hub_outage() {
         f.reject_reconnect(id, None);
     }
 
+    assert!(!f.pending("A"));
     let dial = f.reconnect("A");
+    assert!(f.pending("A"));
+    assert!(!f.pending("B"));
+    assert!(!f.pending("missing"));
     assert_eq!(f.candidates(), ["B"]);
     f.reject_reconnect("A", None);
     assert!(
@@ -63,6 +73,7 @@ async fn only_previously_connected_desktops_reconnect_after_a_hub_outage() {
         Some(AccountEvent::DisconnectRemote(id)) if id == "A")
     );
     assert_eq!(f.candidates(), ["A", "B"]);
+    assert!(!f.pending("A"));
 
     let mut next = Remotes::new(Arc::new(identity()), false, f.remotes.pins.clone());
     next.configure(config("on", 7842));
@@ -119,10 +130,17 @@ async fn reconnect_rechecks_presence_routes_and_trust_when_a_dial_is_requested()
     f.remotes.pins = saved;
 
     let pending = f.reconnect("A");
+    assert!(f.pending("A"));
+    f.roster.apply(Change::Offline("A".into()));
+    assert!(!f.pending("A"));
+    f.change(a.clone());
+    assert!(f.pending("A"));
     disconnected(f.change(machine("A", 2)), &["A"]);
+    assert!(!f.pending("A"));
     assert!(f.remotes.finish(&pending, Ok(connection().0)).is_none());
     f.reject_reconnect("A", None);
     f.remotes.pins = f.store.clone().reconcile(&f.roster, None).await;
+    assert!(!f.pending("A"));
     f.reject_reconnect("A", None);
     f.change(a);
     f.remotes.pins = f.store.clone().reconcile(&f.roster, None).await;

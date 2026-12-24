@@ -65,7 +65,10 @@ impl BotSidebar {
             .is_some_and(|bot| bot.matches(&pending.key) && bot.is_archived == pending.archived)
         {
             self.open(Some(pending.session), cx);
-        } else if self.selected().is_some_and(|bot| bot.is_archived) {
+        } else if self
+            .selected()
+            .is_some_and(|bot| self.display.should_replace(bot))
+        {
             self.open(None, cx);
         }
     }

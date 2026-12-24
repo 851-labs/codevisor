@@ -59,6 +59,10 @@ impl Selection {
 pub(crate) struct WindowHistory(Rc<RefCell<History>>);
 
 impl WindowHistory {
+    pub(super) fn is_switching(&self) -> bool {
+        self.0.borrow().switching
+    }
+
     pub(crate) fn switching(&self, switching: bool) {
         self.0.borrow_mut().switching = switching;
     }

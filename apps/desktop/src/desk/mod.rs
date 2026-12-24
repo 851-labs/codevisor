@@ -26,6 +26,7 @@ pub(crate) use commands::Command;
 #[cfg(feature = "screen")]
 mod screen;
 mod secondary;
+mod selection;
 mod sidebar;
 mod subagents;
 mod view;
@@ -69,7 +70,14 @@ pub enum DeskEvent {
     SetupChanged,
 }
 
+pub(crate) struct Connection {
+    pub client: Client,
+    pub machine: Machine,
+    pub route: crate::profile::sidebar::Route,
+}
+
 pub struct Desk {
+    owner: crate::profile::sidebar::Owner,
     #[cfg(feature = "voice")]
     calls: Entity<desktop_voice::VoiceCallCenter>,
     features: Entity<desktop_settings::FeatureFlags>,
@@ -121,6 +129,7 @@ pub struct Desk {
     pending_tool: Option<(String, String)>,
     pending: Option<Open>,
     loading: bool,
+    selection: selection::Selection,
     bots: Option<bots::Bots>,
     bot_sidebar: Entity<desktop_bots::BotSidebar>,
     bot_sandboxes: bots::SandboxService,
@@ -164,8 +173,7 @@ impl EventEmitter<DeskEvent> for Desk {}
 
 impl Desk {
     pub fn new(
-        client: Client,
-        machine: Machine,
+        connection: Connection,
         profile: Entity<Profile>,
         notifications: ChatNotificationManager,
         #[cfg(feature = "voice")] calls: Entity<desktop_voice::VoiceCallCenter>,
@@ -174,6 +182,12 @@ impl Desk {
     ) -> Self {
         #[cfg(feature = "voice")]
         cx.observe(&calls, |_, _, cx| cx.notify()).detach();
+        let Connection {
+            client,
+            machine,
+            route,
+        } = connection;
+        let owner = crate::profile::sidebar::Owner::new(&machine, route);
         let dir = &profile.read(cx).dir;
         let directory = profile.read(cx).directory.clone();
         let files = desktop_inspector::InspectorProfile::guarded(dir, &machine.id, move || {
@@ -189,13 +203,7 @@ impl Desk {
             }
         })
         .detach();
-        let state = profile
-            .read(cx)
-            .preferences
-            .servers
-            .get(&machine.id)
-            .cloned()
-            .unwrap_or_default();
+        let state = owner.server_state(&profile.read(cx).preferences);
         cx.observe_window_bounds(window, Self::resize_window)
             .detach();
         cx.observe_window_activation(window, |desk, w, cx| {
@@ -239,6 +247,7 @@ impl Desk {
         .detach();
         let bot_sidebar = Self::bot_sidebar(&client, &machine, &profile, window, cx);
         Self {
+            owner,
             notifications,
             #[cfg(feature = "voice")]
             calls,
@@ -298,6 +307,7 @@ impl Desk {
             pending_tool: None,
             pending: None,
             loading: true,
+            selection: Default::default(),
             bots: None,
             bot_sidebar,
             bot_sandboxes: bots::SandboxService::new(window, cx),
@@ -351,6 +361,11 @@ impl Desk {
             &launcher,
             window,
             |this, launcher, event: &LaunchEvent, window, cx| match event {
+                LaunchEvent::Edited => {
+                    if launcher == &this.home {
+                        this.home_edited(cx);
+                    }
+                }
                 LaunchEvent::Sent(pane, connection) => {
                     if *connection != this.client.connection_id() {
                         if launcher == &this.home {
@@ -398,7 +413,7 @@ impl Desk {
             profile
                 .preferences
                 .servers
-                .insert(self.machine.id.clone(), self.state.clone());
+                .insert(self.owner.state_key(), self.state.clone());
             profile.save();
         });
     }
@@ -806,6 +821,7 @@ impl Desk {
                 && self.state.selected.as_ref() == Some(&expected.workspace_id)
                 && size.is_some_and(|size| direction.can_split(size))
         });
+        self.cancel_selection();
         self.state.selected = Some(expected.workspace_id.clone());
         let layout = self.state.layouts.entry(expected.workspace_id).or_default();
         if let Some((anchor, direction)) = split {
@@ -870,6 +886,16 @@ impl Desk {
     }
 
     fn navigate(
+        &mut self,
+        target: Option<Destination>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_selection();
+        self.select_destination(target, window, cx);
+    }
+
+    fn select_destination(
         &mut self,
         target: Option<Destination>,
         window: &mut Window,
@@ -941,6 +967,7 @@ impl Desk {
         self.visible = visible;
         self.configure_bots(cx);
         if !visible {
+            self.cancel_selection();
             self.plugin_sign_in = None;
             self.control_task = None;
             self.pending_session = None;

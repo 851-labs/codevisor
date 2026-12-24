@@ -79,6 +79,10 @@ pub(super) enum Status {
 }
 
 impl Status {
+    pub fn roster_pending(&self) -> bool {
+        matches!(self, Self::Pending | Self::Checking)
+    }
+
     pub fn registered(&self) -> bool {
         !matches!(self, Self::Failed(_))
     }
@@ -283,6 +287,17 @@ mod tests {
             features: vec![],
         };
         (machine, Client::new(url, None).unwrap())
+    }
+
+    #[test]
+    fn only_initial_load_and_revalidation_suspend_roster_selection() {
+        assert!(Status::Pending.roster_pending());
+        for mut status in [Status::Ready, Status::SectionsUnavailable] {
+            assert!(!status.roster_pending());
+            status.recheck();
+            assert!(status.roster_pending());
+        }
+        assert!(!Status::Failed("offline".into()).roster_pending());
     }
 
     #[test]

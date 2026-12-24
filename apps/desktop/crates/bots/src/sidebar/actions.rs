@@ -235,7 +235,7 @@ impl BotSidebar {
         match completion {
             Completion::Archive(bot) => {
                 let key = bot.key();
-                let replace = bot.is_archived && self.display.selected(&bot);
+                let replace = self.display.should_replace(&bot);
                 let replacement = self.roster.replacement(&self.rows, &key);
                 if let Some(conversation) = self
                     .roster
@@ -256,7 +256,7 @@ impl BotSidebar {
                 let key = bot.key();
                 self.roster.conversations.retain(|c| !c.bot.matches(&key));
                 self.publish(false, cx);
-                if self.display.selected(&bot) {
+                if self.display.should_replace(&bot) {
                     self.open(None, cx);
                 }
             }

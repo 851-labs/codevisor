@@ -66,6 +66,9 @@ impl Desk {
             });
         }
         self.configure_bots(cx);
+        if self.restoring_selection() {
+            cx.notify();
+        }
         self.close_unavailable_preview(w, cx);
         if self.sync_agent_pages(cx) && self.visible {
             self.show(false, w, cx);
@@ -146,6 +149,7 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.cancel_selection();
         if self.loading {
             self.pending_destination = Some(destination);
             return;

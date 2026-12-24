@@ -77,6 +77,7 @@ impl Shell {
                 if shell.account.as_ref() == Some(&account) {
                     shell.machine_access(account.read(cx).machine_access(), w, cx);
                     shell.reconnect_available(cx);
+                    shell.restore_selection(w, cx);
                 }
             })
             .detach();
@@ -197,6 +198,16 @@ impl Shell {
                 }
             }
             AccountEvent::SignedOut => {
+                self.profile.update(cx, |profile, _| {
+                    profile.preferences.sidebar.signed_out();
+                    profile.save();
+                });
+                if let Some(index) = self.current {
+                    self.desks[index]
+                        .desk
+                        .update(cx, |desk, _| desk.cancel_selection());
+                }
+
                 self.machines = Default::default();
                 self.forget_cloud(cx);
                 self.drop_relays(None, w, cx);

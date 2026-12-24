@@ -1,0 +1,148 @@
+use super::*;
+use crate::profile::sidebar::{Chat, Route};
+use serde_json::json;
+
+fn navigation() -> Navigation {
+    serde_json::from_value(json!({
+        "eventCursor":12,
+        "projects":[{"id":"project","name":"My project","locations":[]}],
+        "workspaces":[{"id":"workspace","serverId":"home","projectId":"project","name":"Notes",
+          "mainSessionId":"session","handle":"notes","createdAt":"now","isArchived":false}],
+        "panes":[{"id":"main","workspaceId":"workspace","providerId":"codevisor","paneType":"chat","title":"Notes",
+          "resourceKind":"session","resourceId":"session","revision":1,"createdAt":"now"},
+          {"id":"guest","workspaceId":"workspace","providerId":"codevisor","paneType":"chat",
+           "resourceServerId":"peer","resourceKind":"session","resourceId":"session","title":"Other","revision":1,"createdAt":"now"}],
+        "sessions":[],"checkouts":[]
+    })).unwrap()
+}
+
+fn guest(account: &str, device: &str) -> Owner {
+    let machine = desktop_core::navigation::Machine {
+        id: "peer".into(),
+        machine_id: Some("instance".into()),
+        name: String::new(),
+        platform: String::new(),
+        version: String::new(),
+        features: vec![],
+    };
+    Owner::new(
+        &machine,
+        Route::Relay {
+            account: account.into(),
+            device: device.into(),
+        },
+    )
+}
+
+fn selection() -> Workspace {
+    Workspace {
+        id: "workspace".into(),
+        project: "project".into(),
+        archived: false,
+        chat: Some(Chat {
+            session: "session".into(),
+            owner: guest("a", "b"),
+        }),
+    }
+}
+
+#[test]
+fn an_unresolved_preferred_selection_blocks_later_fallbacks() {
+    assert_eq!(
+        Candidate::<u8>::Pending.next(|| panic!()),
+        Candidate::Pending
+    );
+    assert_eq!(Candidate::Ready(1).next(|| panic!()), Candidate::Ready(1));
+    assert_eq!(
+        Candidate::Gone.next(|| Candidate::Ready(1)),
+        Candidate::Ready(1)
+    );
+}
+
+#[test]
+fn guest_chat_matches_its_resource_machine_even_when_the_main_session_has_the_same_id() {
+    let mut nav = navigation();
+    let saved = selection();
+    assert_eq!(
+        workspace(&nav, "home", &saved, Some(&guest("a", "b")), None)
+            .unwrap()
+            .pane,
+        "guest"
+    );
+    nav.panes[1].resource_server_id = None;
+    let fallback = workspace(&nav, "home", &saved, Some(&guest("a", "b")), None).unwrap();
+    assert_eq!(fallback.workspace, "workspace");
+    assert_eq!(fallback.pane, "main");
+}
+
+#[test]
+fn reopening_a_missing_chat_only_restores_its_original_parent() {
+    let mut nav = navigation();
+    let saved = selection();
+    nav.panes[1].workspace_id = "other".into();
+    assert_eq!(
+        workspace(&nav, "home", &saved, Some(&guest("a", "b")), None)
+            .unwrap()
+            .pane,
+        "main"
+    );
+    nav.workspaces[0].project_id = "another".into();
+    assert!(workspace(&nav, "home", &saved, Some(&guest("a", "b")), None).is_none());
+    nav.workspaces.clear();
+    assert!(workspace(&nav, "home", &saved, Some(&guest("a", "b")), None).is_none());
+}
+
+#[test]
+fn archive_and_active_choices_are_distinct_and_validate_the_workspace_server() {
+    let mut nav = navigation();
+    let mut saved = selection();
+    assert!(workspace(&nav, "peer", &saved, None, None).is_none());
+    saved.archived = true;
+    assert!(workspace(&nav, "home", &saved, Some(&guest("a", "b")), None).is_none());
+    nav.workspaces[0].is_archived = true;
+    assert!(workspace(&nav, "home", &saved, Some(&guest("a", "b")), None).is_some());
+    saved.archived = false;
+    assert!(workspace(&nav, "home", &saved, Some(&guest("a", "b")), None).is_none());
+}
+
+#[test]
+fn bots_require_a_unique_live_home_and_a_local_primary_pane() {
+    let mut nav = navigation();
+    assert!(bot_workspace(&nav, "home", "session").is_none());
+    nav.projects[0].is_bot = true;
+    assert!(workspace(&nav, "home", &selection(), None, None).is_none());
+    assert_eq!(bot_workspace(&nav, "home", "session").unwrap().pane, "main");
+    nav.workspaces.push(nav.workspaces[0].clone());
+    assert!(bot_workspace(&nav, "home", "session").is_none());
+    nav.workspaces.pop();
+    nav.workspaces[0].is_archived = true;
+    assert!(bot_workspace(&nav, "home", "session").is_none());
+    nav.workspaces[0].is_archived = false;
+    nav.panes.remove(0);
+    assert!(bot_workspace(&nav, "home", "session").is_none());
+}
+
+#[test]
+fn a_replacement_guest_or_stale_layout_cannot_focus_a_foreign_chat() {
+    let mut nav = navigation();
+    let mut saved = selection();
+    for replacement in [None, Some(guest("a", "new")), Some(guest("new", "b"))] {
+        let result = workspace(&nav, "home", &saved, replacement.as_ref(), Some("guest")).unwrap();
+        assert_eq!(result.pane, "main");
+    }
+    saved.chat = None;
+    assert_eq!(
+        workspace(&nav, "home", &saved, None, Some("file"))
+            .unwrap()
+            .pane,
+        ""
+    );
+    assert_eq!(
+        workspace(&nav, "home", &saved, None, Some("guest"))
+            .unwrap()
+            .pane,
+        "main"
+    );
+    nav.panes.remove(0);
+    assert!(workspace(&nav, "home", &saved, None, Some("guest")).is_none());
+}

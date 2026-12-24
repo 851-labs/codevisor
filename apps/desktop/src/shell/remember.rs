@@ -68,7 +68,15 @@ impl Shell {
             Persistence::Temporary => return Ok(()),
             Persistence::Resume(saved) => {
                 verify_server(&machine.id, machine.machine_id.as_deref(), &saved)?;
-                if saved.instance_id.is_none() {
+                if saved.instance_id.is_some() {
+                    use crate::profile::sidebar::{Owner, Route};
+                    let owner = Owner::new(machine, Route::Direct(client.base_url().to_owned()));
+                    self.profile.update(cx, |profile, _| {
+                        if owner.adopt_legacy(&mut profile.preferences) {
+                            profile.save();
+                        }
+                    });
+                } else {
                     self.profile.update(cx, |profile, _| {
                         if let Some(record) =
                             profile.preferences.remembered.get_mut(client.base_url())
@@ -238,6 +246,7 @@ impl Shell {
             if p.preferences.last_server.as_deref() == Some(origin) {
                 p.preferences.last_server = None;
             }
+            p.preferences.sidebar.forget_direct(origin);
             let saved = p.preferences.forget_direct(origin);
             p.save();
             saved
@@ -358,6 +367,7 @@ impl Shell {
                         .into(),
                 ),
             }
+            this.restore_selection(w, cx);
         }));
     }
 

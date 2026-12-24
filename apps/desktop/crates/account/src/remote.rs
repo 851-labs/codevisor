@@ -180,6 +180,14 @@ impl Remotes {
                 .is_some_and(|machine| link.attempt.matches(machine, &self.pins))
     }
 
+    pub fn destination_pending(&self, roster: &Roster, device: &str) -> bool {
+        let Some(machine) = roster.get(device) else {
+            return false;
+        };
+        self.approved_keys.get(device).map(String::as_str) == Some(machine.target.public_key())
+            && self.status(machine) == Status::Connecting
+    }
+
     pub fn reconnect_candidates(&self, roster: &Roster, local: Option<&str>) -> Vec<String> {
         self.approved_keys
             .keys()

@@ -40,6 +40,7 @@ use start::{Chat, Identity};
 use target::{Control, Target};
 
 pub enum LaunchEvent {
+    Edited,
     Sent(Box<Pane>, desktop_core::ConnectionId),
     Machines {
         sandboxes: bool,
@@ -120,6 +121,11 @@ impl Launcher {
                 InputEvent::Change => {
                     if !this.readonly() {
                         this.save_draft(cx);
+                        if this.draft.target.pane().is_none()
+                            && this.editor.focus_handle(cx).is_focused(window)
+                        {
+                            cx.emit(LaunchEvent::Edited);
+                        }
                         this.sync_commands(cx);
                         cx.notify();
                     }

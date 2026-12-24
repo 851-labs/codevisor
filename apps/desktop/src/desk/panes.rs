@@ -163,7 +163,10 @@ impl Desk {
         }
         self.prune_previews();
         self.sync_bot_workspace(window, cx);
-        self.visit_selection();
+        if !self.restoring_selection() {
+            self.visit_selection();
+            self.remember_selection(cx);
+        }
         self.update_inspector(window, cx);
         if self.archived() {
             self.show_archive(focus, window, cx);

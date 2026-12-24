@@ -19,8 +19,16 @@ impl Restore {
         !matches!(self, Self::Idle)
     }
 
-    fn take_ready(&mut self, visible: bool, settled: bool) -> Option<Preferences> {
-        if !visible || !settled || !matches!(self, Self::Waiting(_)) {
+    fn take_ready(
+        &mut self,
+        display: &Display,
+        visible: bool,
+        settled: bool,
+    ) -> Option<Preferences> {
+        if !(display.window_selection || visible && settled) {
+            return None;
+        }
+        if !matches!(self, Self::Waiting(_)) {
             return None;
         }
         match mem::replace(self, Self::Idle) {
@@ -53,6 +61,20 @@ impl Availability {
 }
 
 impl BotSidebar {
+    pub fn use_window_selection(&mut self, cx: &mut Context<Self>) {
+        self.display.window_selection = true;
+        cx.notify();
+    }
+
+    fn discovering(&self) -> bool {
+        self.discovery.is_some() || self.initial.is_some() && self.load_error.is_none()
+    }
+
+    pub fn roster_pending(&self, machine_id: &str) -> bool {
+        self.server(machine_id)
+            .is_some_and(|server| server.status.roster_pending())
+    }
+
     pub(crate) fn mount(
         &mut self,
         mount: gpui::WeakEntity<crate::BotsHome>,
@@ -61,7 +83,7 @@ impl BotSidebar {
         self.pending_open = None;
         if self.mount.replace(mount.clone()).is_some() {
             self.display.begin_mode();
-            if self.profile.is_some() && !self.restore.pending() {
+            if !self.display.window_selection && self.profile.is_some() && !self.restore.pending() {
                 self.restore = Restore::Waiting(self.display.preferences.clone());
             }
         }
@@ -82,8 +104,7 @@ impl BotSidebar {
     }
 
     pub(crate) fn availability(&self) -> Availability {
-        let pending = self.discovery.is_some()
-            || self.initial.is_some() && self.load_error.is_none()
+        let pending = self.discovering()
             || self
                 .servers
                 .iter()
@@ -236,7 +257,7 @@ impl BotSidebar {
                 }
                 self.display.home = home.to_owned();
             } else {
-                self.display = Display::new(home);
+                self.display.reset_home(home);
             }
             self.profile = None;
             self.restore = Restore::Idle;
@@ -292,17 +313,14 @@ impl BotSidebar {
     }
 
     fn finish_loading(&mut self, reveal: bool, cx: &mut Context<Self>) {
-        let settled = self
-            .servers
-            .iter()
-            .all(|s| !matches!(s.status, Status::Pending | Status::Checking));
+        let settled = self.servers.iter().all(|s| !s.status.roster_pending());
         let mut restored = None;
         let visible = !self.routed
             || self
                 .mount
                 .as_ref()
                 .is_some_and(|mount| mount.upgrade().is_some());
-        if let Some(prefs) = self.restore.take_ready(visible, settled)
+        if let Some(prefs) = self.restore.take_ready(&self.display, visible, settled)
             && self.profile.as_ref().is_some_and(Profile::is_current)
         {
             if self.pending_open.is_some() {
@@ -326,7 +344,7 @@ impl BotSidebar {
 
 #[cfg(test)]
 mod tests {
-    use super::{Availability, Preferences, Restore};
+    use super::{Availability, Display, Preferences, Restore};
 
     #[test]
     fn hidden_desks_wait_for_bots_mode_and_the_complete_roster_before_restoring_once() {
@@ -334,11 +352,26 @@ mod tests {
             last_bot_id: Some("peer|bot".into()),
             ..Preferences::default()
         });
-        assert!(restore.take_ready(false, true).is_none());
-        assert!(restore.take_ready(true, false).is_none());
-        let prefs = restore.take_ready(true, true).unwrap();
+        let display = Display::default();
+        assert!(restore.take_ready(&display, false, true).is_none());
+        assert!(restore.take_ready(&display, true, false).is_none());
+        let prefs = restore.take_ready(&display, true, true).unwrap();
         assert_eq!(prefs.last_bot_id.as_deref(), Some("peer|bot"));
-        assert!(restore.take_ready(true, true).is_none());
+        assert!(restore.take_ready(&display, true, true).is_none());
+    }
+
+    #[test]
+    fn window_preferences_are_available_before_mount_or_rosters_finish() {
+        let mut display = Display::new("home");
+        display.window_selection = true;
+        let mut restore = Restore::Waiting(Preferences {
+            archived_expanded: true,
+            ..Preferences::default()
+        });
+        let prefs = restore.take_ready(&display, false, false).unwrap();
+        assert!(prefs.archived_expanded);
+        assert!(!restore.pending());
+        assert!(restore.take_ready(&display, true, true).is_none());
     }
 
     #[test]

@@ -1,0 +1,208 @@
+use desktop_core::navigation::Machine;
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Mode {
+    #[default]
+    #[serde(rename = "code")]
+    Code,
+    #[serde(rename = "chat")]
+    Bots,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Owner {
+    pub server: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance: Option<String>,
+    route: Route,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Route {
+    Development,
+    Direct(String),
+    Relay { account: String, device: String },
+}
+
+impl Owner {
+    pub fn new(machine: &Machine, route: Route) -> Self {
+        Self {
+            server: machine.id.clone(),
+            instance: machine.machine_id.clone(),
+            route,
+        }
+    }
+
+    pub fn device(&self) -> Option<&str> {
+        if let Route::Relay { device, .. } = &self.route {
+            Some(device)
+        } else {
+            None
+        }
+    }
+
+    pub fn direct_origin(&self) -> Option<&str> {
+        if let Route::Direct(origin) = &self.route {
+            Some(origin)
+        } else {
+            None
+        }
+    }
+
+    pub fn state_key(&self) -> String {
+        serde_json::to_string(self).expect("Serializing a machine identity with string fields")
+    }
+
+    pub fn adopt_legacy(&self, prefs: &mut super::Preferences) -> bool {
+        let eligible = match &self.route {
+            Route::Development => true,
+            Route::Direct(origin) => prefs.remembered.get(origin).is_some_and(|saved| {
+                saved.machine_id == self.server
+                    && self.instance.is_some()
+                    && saved.instance_id == self.instance
+            }),
+            Route::Relay { .. } => false,
+        };
+        if !eligible
+            || prefs.servers.contains_key(&self.state_key())
+            || prefs
+                .sidebar
+                .get(self.direct_origin())
+                .is_some_and(|m| m.mode.is_some())
+        {
+            return false;
+        }
+        let Some(legacy) = prefs.servers.remove(&self.server) else {
+            return false;
+        };
+        prefs.servers.insert(self.state_key(), legacy);
+        true
+    }
+
+    pub fn server_state(&self, prefs: &super::Preferences) -> super::ServerState {
+        prefs
+            .servers
+            .get(&self.state_key())
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Chat {
+    pub session: String,
+    pub owner: Owner,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Workspace {
+    pub id: String,
+    pub project: String,
+    pub archived: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Chat>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Code {
+    pub owner: Owner,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<Workspace>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Bot {
+    pub owner: Owner,
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Memory {
+    #[serde(
+        deserialize_with = "preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mode: Option<Mode>,
+    #[serde(
+        deserialize_with = "preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub code: Option<Code>,
+    #[serde(
+        deserialize_with = "preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub chat: Option<Bot>,
+}
+
+pub(super) fn preference<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(deserializer)?).unwrap_or_default())
+}
+
+impl Memory {
+    pub fn remember(&mut self, mode: Mode, code: Option<Code>, chat: Option<Bot>) -> bool {
+        let change = self.mode != Some(mode);
+        self.mode = Some(mode);
+        match mode {
+            Mode::Bots if chat.is_some() && self.chat != chat => self.chat = chat,
+            Mode::Code if code.is_some() && self.code != code => self.code = code,
+            _ => return change,
+        }
+        true
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Selections {
+    #[serde(deserialize_with = "preference")]
+    fleet: Memory,
+    #[serde(deserialize_with = "preference")]
+    direct: BTreeMap<String, Memory>,
+}
+
+impl Selections {
+    pub fn get(&self, direct: Option<&str>) -> Option<&Memory> {
+        match direct {
+            Some(server) => self.direct.get(server),
+            None => Some(&self.fleet),
+        }
+    }
+
+    pub fn forget_direct(&mut self, origin: &str) {
+        self.direct.remove(origin);
+    }
+
+    pub fn signed_out(&mut self) {
+        if let Some(workspace) = self
+            .fleet
+            .code
+            .as_mut()
+            .and_then(|code| code.workspace.as_mut())
+        {
+            workspace.chat.take_if(|chat| chat.owner.device().is_some());
+        }
+        self.fleet
+            .code
+            .take_if(|saved| saved.owner.device().is_some());
+        self.fleet
+            .chat
+            .take_if(|saved| saved.owner.device().is_some());
+    }
+
+    pub fn edit(&mut self, direct: Option<&str>) -> &mut Memory {
+        match direct {
+            Some(server) => self.direct.entry(server.to_owned()).or_default(),
+            None => &mut self.fleet,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
