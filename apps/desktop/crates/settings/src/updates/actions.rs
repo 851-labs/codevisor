@@ -7,6 +7,7 @@ use std::time::Instant;
 pub(super) struct Job {
     host: Host,
     items: Vec<Component>,
+    runner: Option<runner::Route>,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +41,7 @@ impl Job {
         (!items.is_empty()).then(|| Self {
             host: machine.host.clone(),
             items,
+            runner: machine.state.runner.clone(),
         })
     }
 
@@ -47,6 +49,7 @@ impl Job {
         Self {
             host: host.clone(),
             items: vec![item.clone()],
+            runner: None,
         }
     }
 
@@ -65,13 +68,13 @@ impl Job {
     }
 
     pub fn request(&self, current: &State) -> Option<Call> {
+        if self.runner.is_some() || current.runner.is_some() || self.host.peer.is_runner() {
+            return None;
+        }
         let unchanged = self.items.iter().all(|selected| {
-            current.components().any(|item| {
-                item.available()
-                    && item.subject == selected.subject
-                    && item.title == selected.title
-                    && item.version == selected.version
-            })
+            current
+                .components()
+                .any(|item| item.matches_review(selected))
         });
         if !current.can_install() || !unchanged {
             return None;
@@ -104,10 +107,23 @@ impl Job {
             .map(|item| format!("{} · {}", item.title, item.version.detail()))
             .collect::<Vec<_>>()
             .join("\n");
-        format!("{}\n{changes}", self.host.name)
+        if self.runner.is_some() {
+            format!("{} · {}\n{changes}", self.host.name, self.host.peer.id)
+        } else {
+            format!("{}\n{changes}", self.host.name)
+        }
     }
 
     async fn start(&self, channel: Channel) -> Result<(), String> {
+        if let Some(route) = &self.runner {
+            let [selected] = self.items.as_slice() else {
+                return Err(STALE.into());
+            };
+            return route
+                .start(&self.host, selected, channel)
+                .await
+                .map_err(String::from);
+        }
         let client = self.host.recheck().await.map_err(|_| STALE)?;
         let current = api::read(&client, channel, Some(&self.host), false).await;
         let request = self.request(&current).ok_or(STALE)?;
@@ -174,7 +190,10 @@ impl Job {
 }
 
 pub(super) fn check() -> Action {
-    Action::with_client(|pane, client, cx| {
+    Action::new(|pane, cx| {
+        let Some(client) = pane.machine.as_ref().map(|m| m.client.clone()) else {
+            return;
+        };
         if pane.loading.is_some() || pane.current_tab() != SettingsTab::Updates {
             return;
         }
@@ -269,13 +288,19 @@ pub(super) fn batch(mut jobs: Vec<Job>, sandbox: Option<&str>) -> Action {
         .map(Job::description)
         .collect::<Vec<_>>()
         .join("\n\n");
-    let detail = format!("{changes}\n\nChats may pause and updated servers will restart.");
+    let warning = if jobs.iter().any(|job| job.runner.is_some()) {
+        "Cloud runners will restart. Busy runners may need another attempt after their chats finish. Other updates may pause chats."
+    } else {
+        "Chats may pause and updated servers will restart."
+    };
+    let detail = format!("{changes}\n\n{warning}");
     start(jobs).review(title, detail, submit)
 }
 
 fn start(jobs: Vec<Job>) -> Action {
     Action::new(move |pane, cx| {
         let jobs = jobs.clone();
+        let access = pane.update_routes.cloud.clone();
         let channel = Channel::from(pane.preferences.alpha_updates_enabled);
         pane.run(
             cx,
@@ -288,7 +313,13 @@ fn start(jobs: Vec<Job>) -> Action {
                 }
                 Ok(problems)
             },
-            finish,
+            move |pane, problems, cx| {
+                if pane.update_routes.cloud.same(&access) {
+                    finish(pane, problems, cx);
+                } else {
+                    pane.reload(cx);
+                }
+            },
         );
     })
 }

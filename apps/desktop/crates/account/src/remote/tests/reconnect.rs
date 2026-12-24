@@ -26,6 +26,69 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn identity_rejection_releases_only_the_exact_bridge_and_requires_an_explicit_redial() {
+    let mut f = Fixture::new(json!([machine("A", 1), machine("B", 2)])).await;
+    let attempt = f.start("A");
+    let (ready, mut closed) = connection();
+    let original = ready.client.connection_id();
+    f.remotes.finish(&attempt, Ok(ready)).unwrap();
+    let mut other = f.connected("B");
+
+    assert!(!f.remotes.reject_identity("B", original));
+    assert!(f.remotes.reject_identity("A", original));
+    assert_eq!(closed.try_recv(), Err(TryRecvError::Closed));
+    assert_eq!(other.try_recv(), Err(TryRecvError::Empty));
+    assert!(!f.remotes.owns_connection(&f.roster, "A", original));
+    assert_eq!(
+        f.remotes.status(f.roster.get("A").unwrap()),
+        Status::Connect
+    );
+    assert_eq!(
+        f.remotes.status(f.roster.get("B").unwrap()),
+        Status::Connected
+    );
+    f.reject_reconnect("A", None);
+
+    disconnected(f.remotes.close(), &["B"]);
+    f.remotes.configure(config("on", 7842));
+    assert_eq!(f.candidates(), ["B"]);
+    let retry = f.start("A");
+    assert!(!f.remotes.reject_identity("A", original));
+    let (replacement, mut lease) = connection();
+    let current = replacement.client.connection_id();
+    f.remotes.finish(&retry, Ok(replacement)).unwrap();
+    assert!(!f.remotes.reject_identity("A", original));
+    assert!(f.remotes.owns_connection(&f.roster, "A", current));
+    assert_eq!(lease.try_recv(), Err(TryRecvError::Empty));
+    disconnected(f.remotes.close(), &["A"]);
+    f.remotes.configure(config("on", 7842));
+    assert_eq!(f.candidates(), ["A", "B"]);
+}
+
+#[tokio::test]
+async fn rejecting_a_runner_releases_the_sandbox_mapping_without_approving_a_changed_key() {
+    let mut f = Fixture::new(json!([
+        sandbox("old", 1, "codevisor-cloud"),
+        sandbox("new", 2, "codevisor-cloud")
+    ]))
+    .await;
+    let attempt = f.start_route("old", Some("box"));
+    let (ready, mut closed) = connection();
+    let id = ready.client.connection_id();
+    f.remotes.finish(&attempt, Ok(ready)).unwrap();
+    f.reject("new", Some("box"));
+    assert!(f.remotes.reject_identity("old", id));
+    assert_eq!(closed.try_recv(), Err(TryRecvError::Closed));
+    assert!(f.change(sandbox("old", 3, "codevisor-cloud")).is_empty());
+    f.remotes.pins = f.store.clone().reconcile(&f.roster, None).await;
+    let old = f.roster.registration("old").unwrap();
+    assert_eq!(f.remotes.status(old), Status::KeyChanged);
+    assert!(f.remotes.review(old).is_some());
+    f.reject("old", Some("box"));
+    f.start_route("new", Some("box"));
+}
+
+#[tokio::test]
 async fn only_previously_connected_desktops_reconnect_after_a_hub_outage() {
     let mut f = Fixture::new(json!([
         machine("B", 1),

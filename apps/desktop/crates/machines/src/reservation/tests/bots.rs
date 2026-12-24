@@ -212,7 +212,8 @@ async fn unconfirmed_bot_projects_cannot_authorize_a_handoff_or_deletion() {
 #[tokio::test]
 async fn chat_only_runners_are_rejected_before_bot_delivery_and_remain_cancellable() {
     let reservation = ready_reservation();
-    reservation.service.current.borrow_mut().runner = Some(serde::de::IgnoredAny);
+    reservation.service.current.borrow_mut().runner =
+        Some(from_value(json!({"projectId":"remote"})).unwrap());
     assert!(reservation.wait(None).await.is_err());
     reservation.cancel().await.unwrap();
     assert_eq!(reservation.service.deletes.get(), 1);

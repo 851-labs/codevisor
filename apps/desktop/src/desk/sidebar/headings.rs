@@ -3,7 +3,10 @@ use super::{
     drag::Target,
     groups::{Group, Id},
 };
-use crate::desk::popup::Menu;
+use crate::desk::{
+    fleet::{PeerAction, PeerTarget},
+    popup::Menu,
+};
 use desktop_core::{
     ConnectionId,
     navigation::{Navigation, Project, Workspace},
@@ -145,6 +148,28 @@ impl Desk {
         let Some(chat) = expected.revalidate(self.group_chat(&group, cx)) else {
             return;
         };
+        let connection = chat.connection;
+        if let Some(peer) = self.peer(connection)
+            && peer.read(cx).client.is_runner()
+        {
+            let Some(project) = peer.read(cx).runner_project() else {
+                return;
+            };
+            if chat
+                .project
+                .as_ref()
+                .is_none_or(|selected| selected.id == project)
+            {
+                self.send_to_peer(
+                    PeerTarget {
+                        connection,
+                        action: PeerAction::RunnerChat(project.to_owned()),
+                    },
+                    cx,
+                );
+            }
+            return;
+        }
         if let Some(project) = &chat.project
             && chat.machine == self.machine.id
         {

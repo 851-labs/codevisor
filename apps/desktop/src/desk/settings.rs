@@ -125,6 +125,9 @@ impl Desk {
     }
 
     pub(super) fn refresh_features(&self, cx: &mut Context<Self>) {
+        if self.client.is_runner() {
+            return;
+        }
         self.features
             .update(cx, |features, cx| features.refresh(cx));
     }
@@ -134,6 +137,9 @@ impl Desk {
     }
 
     pub(crate) fn refresh_updates(&mut self, cx: &mut Context<Self>) {
+        if self.client.is_runner() {
+            return;
+        }
         let client = self.client.clone();
         let alpha = self
             .profile

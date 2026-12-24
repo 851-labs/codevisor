@@ -10,6 +10,7 @@ mod fetch;
 mod info;
 mod meters;
 mod refresh;
+mod runner;
 mod tabs;
 mod view;
 
@@ -283,7 +284,10 @@ impl Inspector {
     }
 
     fn available(&self) -> tabs::Available {
-        tabs::Available::new(self.show_harness && self.session_id.is_some())
+        tabs::Available::new(
+            self.show_harness && self.session_id.is_some(),
+            self.clients.workspace.is_runner(),
+        )
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) {

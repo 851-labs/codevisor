@@ -110,7 +110,7 @@ impl Desk {
         let id = pane.session_id()?;
         let owner = host.session_client(pane.resource_server_id.as_deref())?;
         self.session_on(owner.connection_id(), id, cx)
-            .filter(|(_, session)| !session.is_archived)
+            .filter(|(client, session)| !client.is_runner() && !session.is_archived)
     }
 
     pub(super) fn rename_chat(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -203,7 +203,7 @@ impl Desk {
     ) {
         let Some(workspace) = self
             .sidebar_desk(owner, cx)
-            .filter(|host| host.offline.is_none())
+            .filter(|host| host.offline.is_none() && !host.client.is_runner())
             .and_then(|host| rename_workspace(&host.nav, &host.machine.id, id))
             .cloned()
         else {
@@ -219,6 +219,7 @@ impl Desk {
             move |this, name, window, cx| {
                 let Some(host) = this.sidebar_desk(owner, cx).filter(|host| {
                     host.offline.is_none()
+                        && !host.client.is_runner()
                         && rename_workspace(&host.nav, &host.machine.id, &workspace.id)
                             .is_some_and(|ws| same_workspace(&workspace, ws))
                 }) else {

@@ -22,6 +22,9 @@ pub(crate) struct Sandbox {
     pub provider_machine_id: Option<String>,
     pub machine_id: Option<String>,
     pub device_id: Option<String>,
+    pub replacing_device: Option<String>,
+    #[serde(default)]
+    pub previous_device_ids: Vec<String>,
     pub remote_project_id: Option<String>,
     pub platform: Option<String>,
     pub release_channel: Option<String>,
@@ -30,7 +33,7 @@ pub(crate) struct Sandbox {
     pub workspace_id: Option<String>,
     pub workspace_name: Option<String>,
     pub workspace_opened_at: Option<String>,
-    pub runner: Option<serde::de::IgnoredAny>,
+    pub runner: Option<Runner>,
     pub agent: Option<serde::de::IgnoredAny>,
     pub agent_id: Option<String>,
     pub state: State,
@@ -64,6 +67,20 @@ pub(crate) struct Sandbox {
     pub chats_lost: Option<String>,
     #[serde(default)]
     pub restores_workspace: bool,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Runner {
+    pub project_id: String,
+    pub account_id: Option<String>,
+}
+
+pub(crate) fn valid_id(id: &str) -> bool {
+    !matches!(id, "" | "." | "..")
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
@@ -240,6 +257,22 @@ impl Lifecycle {
 }
 
 impl Sandbox {
+    pub fn guest_project_id(&self) -> Option<&str> {
+        let Some(runner) = &self.runner else {
+            return self
+                .remote_project_id
+                .as_deref()
+                .filter(|id| !id.is_empty());
+        };
+        let id = runner.project_id.as_str();
+        (valid_id(id)
+            && self
+                .remote_project_id
+                .as_deref()
+                .is_none_or(|other| other == id))
+        .then_some(id)
+    }
+
     pub fn uses(&self, account_id: &str) -> bool {
         self.account_id.as_deref() == Some(account_id)
             && !matches!(self.state, State::Archived | State::Failed)

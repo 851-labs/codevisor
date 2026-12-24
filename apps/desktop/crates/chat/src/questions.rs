@@ -1,3 +1,7 @@
+mod runner;
+
+pub(crate) use runner::runner_answer_receipt;
+
 use gpui::{Context, Focusable, KeyDownEvent, Window};
 use gpui_component::input::InputEvent;
 use std::time::Duration;
@@ -64,7 +68,12 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !Draft::sync(&mut self.question, request) {
+        let reset = if self.api.client.is_runner() {
+            runner::sync(&mut self.question, request, &mut self.busy, &mut self.error)
+        } else {
+            Draft::sync(&mut self.question, request)
+        };
+        if !reset {
             self.invalidate_question(false, cx);
             cx.notify();
             return;
@@ -204,12 +213,21 @@ impl ChatPane {
             return;
         };
         self.advance = None;
-        let plan = if self.bot.conversation() {
-            None
+        let action = if self.api.client.is_runner() {
+            let pending = self.transcript.read(cx).pending_question();
+            let Some(action) = runner::response(&draft.request, pending, answers) else {
+                self.sync_active_question(window, cx);
+                return;
+            };
+            action
         } else {
-            self.configuration.plan()
+            let plan = if self.bot.conversation() {
+                None
+            } else {
+                self.configuration.plan()
+            };
+            crate::question::response(&draft.request, answers, plan)
         };
-        let action = crate::question::response(&draft.request, answers, plan);
         self.execute(action, window, cx);
     }
 

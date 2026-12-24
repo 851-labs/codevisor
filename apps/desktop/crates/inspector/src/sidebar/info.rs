@@ -12,7 +12,8 @@ impl Inspector {
         if let Some(debug) = self.debug_card(cx) {
             cards.push(debug);
         }
-        if let Some(pr) = &self.data.git.pull_request
+        let git = self.data.git.as_ref();
+        if let Some(pr) = git.and_then(|git| git.pull_request.as_ref())
             && paths::web_url(&pr.url)
         {
             let title = format!("PR #{}: {}", pr.number, pr.title);
@@ -39,11 +40,12 @@ impl Inspector {
         self.automations(&mut cards, cx);
         self.activities(&mut cards, cx);
         self.agents(&mut cards, cx);
-        if !self.cwd.is_empty()
-            && (self.data.git.branch.is_some()
-                || self.data.git.detached_head.is_some()
-                || !self.data.changes.files.is_empty())
-        {
+        let repository = self
+            .data
+            .git
+            .as_ref()
+            .is_some_and(|git| git.head().is_some() || self.clients.workspace.is_runner());
+        if !self.cwd.is_empty() && (repository || !self.data.changes.files.is_empty()) {
             cards.push(self.changes(cx));
         }
         cards
@@ -133,7 +135,7 @@ impl Inspector {
         } else {
             detail("Folder", I::Folder, &self.cwd);
         }
-        if let Some(branch) = data.git.branch.as_ref().or(data.git.detached_head.as_ref()) {
+        if let Some(branch) = data.git.as_ref().and_then(|git| git.head()) {
             detail("Branch", I::GitBranch, branch);
         }
         if let Some(name) = checkout
@@ -158,10 +160,12 @@ impl Inspector {
             self.event("review", InspectorEvent::OpenDiff(self.cwd.clone()), cx)
                 .child(icon(I::GitCompare, 15.))
                 .child(label("Review changes"))
-                .child(muted(
-                    format!("{count}{}", if changes.truncated { "+" } else { "" }),
-                    cx,
-                ))
+                .when(!self.clients.workspace.is_runner(), |row| {
+                    row.child(muted(
+                        format!("{count}{}", if changes.truncated { "+" } else { "" }),
+                        cx,
+                    ))
+                })
                 .child(icon(I::ChevronRight, 12.))
                 .into_any_element(),
         ];

@@ -117,10 +117,26 @@ impl Launcher {
         self.promote_if_ready(cx);
         let preferred = self.selection.preferred(&self.draft);
         let retry = matches!(self.selection, ModelSelection::Retry { .. });
-        if let Some(model) = preferred.and_then(|key| self.catalog.find(key)) {
+        let model = preferred
+            .and_then(|key| self.catalog.find(key))
+            .or_else(|| {
+                if self.client.is_runner() && !self.draft.identity.runner_staged() && !retry {
+                    self.catalog.current_model("codex")
+                } else {
+                    None
+                }
+            });
+        if let Some(model) = model {
             self.resolve_model(model, retry, cx);
         } else {
-            self.error = preferred.map(|(_, value)| unavailable(value));
+            self.error = if self.client.is_runner() && !self.catalog.has_models() {
+                Some(
+                    "Codex isn’t ready on this sandbox. Check the sandbox sign-in and retry."
+                        .into(),
+                )
+            } else {
+                preferred.map(|(_, value)| unavailable(value))
+            };
             if !retry {
                 self.selection = ModelSelection::Empty;
             }
@@ -201,7 +217,7 @@ impl Launcher {
         }
         let key = model.key();
         let same_harness = self.draft.preferred.as_ref().is_some_and(|k| k.0 == key.0);
-        if self.draft.identity.created() {
+        if self.draft.identity.configuration_bound() {
             if let Some(mode) = &self.draft.mode {
                 config.set_mode(mode);
             }
@@ -213,12 +229,14 @@ impl Launcher {
             self.merge_commands(cx);
             return;
         }
-        if !same_harness
-            || self
-                .draft
-                .mode
-                .as_deref()
-                .is_some_and(|mode| !config.set_mode(mode))
+        let runner = self.runner_destination();
+        if !runner
+            && (!same_harness
+                || self
+                    .draft
+                    .mode
+                    .as_deref()
+                    .is_some_and(|mode| !config.set_mode(mode)))
         {
             self.draft.mode = None;
         }
@@ -230,7 +248,8 @@ impl Launcher {
             config,
             scoped,
         };
-        if self.draft.goal
+        if !runner
+            && self.draft.goal
             && let Some((true, exit)) = self.plan()
         {
             self.configure(&exit, cx);
@@ -248,6 +267,7 @@ impl Launcher {
         if self.configuration_locked() {
             return;
         }
+        let runner = self.runner_destination();
         let ModelSelection::Ready { model, config, .. } = &mut self.selection else {
             return;
         };
@@ -256,7 +276,10 @@ impl Launcher {
                 let Some(setting) = config.setting_mut(id) else {
                     return;
                 };
-                if setting.current_value == *value || !setting.offers(value) {
+                if (runner && setting.mode())
+                    || setting.current_value == *value
+                    || !setting.offers(value)
+                {
                     return;
                 }
                 if setting.category == "thought_level" && value == "persistent" {
@@ -266,10 +289,12 @@ impl Launcher {
                 self.draft.parameters.insert(id.clone(), value.clone());
                 ModelPreferences::remember_setting(model, setting, cx);
             }
-            PickerEvent::Mode(id) if config.set_mode(id) => self.draft.mode = Some(id.clone()),
+            PickerEvent::Mode(id) if !runner && config.set_mode(id) => {
+                self.draft.mode = Some(id.clone())
+            }
             _ => return,
         }
-        if matches!(self.plan(), Some((true, _))) {
+        if !runner && matches!(self.plan(), Some((true, _))) {
             self.draft.goal = false;
         }
         self.save_draft(cx);

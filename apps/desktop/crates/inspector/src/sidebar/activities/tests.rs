@@ -59,30 +59,40 @@ fn task_output_and_controls_follow_the_origin_even_with_identical_ids() {
 }
 
 #[test]
-fn only_linked_background_tasks_reveal_their_own_tool_call() {
-    let transcript: Transcript = from_value(json!({
+fn runner_tasks_keep_tool_links_but_cannot_fetch_output_or_stop_work() {
+    let transcript = || {
+        from_value::<Transcript>(json!({
         "backgroundTasks": [
             {"id":"job", "description":"Build", "status":"running", "toolUseId":"call-1","hasOutput":true,"canStop":false},
             {"id":"unlinked", "description":"Watch", "status":"running","hasOutput":null,"canStop":true}
         ]
     }))
-    .unwrap();
+    .unwrap()
+    };
     let client = Client::new("http://127.0.0.1:9101", None).unwrap();
     let mut clients = InspectorClients::from(client.clone());
     clients.replace_tasks(Some((client, "main".into())));
     let route = clients.task_route().unwrap();
-    assert_eq!(
-        transcript.background_tasks[0].destination(route),
-        Some(InspectorEvent::ShowInChat {
-            session_id: "main".into(),
-            tool_use_id: "call-1".into()
-        })
-    );
-    assert_eq!(transcript.background_tasks[1].destination(route), None);
-    let linked = transcript.background_tasks[0].controls();
-    let unlinked = transcript.background_tasks[1].controls();
+    let server = transcript().tasks(false);
+    let linked = server[0].controls();
+    let unlinked = server[1].controls();
     assert!(linked.output && !linked.stop);
     assert!(!unlinked.output && unlinked.stop);
+    let runner = transcript().tasks(true);
+    for tasks in [&server, &runner] {
+        assert_eq!(
+            tasks[0].destination(route),
+            Some(InspectorEvent::ShowInChat {
+                session_id: "main".into(),
+                tool_use_id: "call-1".into()
+            })
+        );
+        assert_eq!(tasks[1].destination(route), None);
+    }
+    for task in runner {
+        let controls = task.controls();
+        assert!(!controls.output && !controls.stop);
+    }
 }
 
 #[test]

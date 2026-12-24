@@ -1,4 +1,6 @@
-use super::Target;
+mod runner;
+
+use super::{Target, delivery::Destination};
 use anyhow::{Context as _, ensure};
 use desktop_core::{
     Client,
@@ -33,6 +35,7 @@ enum Progress {
         pane: Value,
         uploads: BTreeMap<Uuid, Value>,
     },
+    Runner(runner::Binding),
 }
 
 impl Identity {
@@ -59,7 +62,7 @@ impl Identity {
     }
 
     pub fn created(&self) -> bool {
-        matches!(self.progress, Progress::Created { .. })
+        matches!(self.progress, Progress::Created { .. }) || self.runner_opened()
     }
 
     pub fn edited(&mut self) {
@@ -143,10 +146,24 @@ pub(super) struct Prepared {
 }
 
 impl Start {
-    pub async fn prepare(mut self) -> anyhow::Result<Prepared> {
+    pub async fn prepare(
+        mut self,
+        cloud: Option<desktop_machines::CloudSession>,
+    ) -> anyhow::Result<Prepared> {
+        if self.client.is_runner() {
+            return self
+                .open_runner(cloud.context("Reconnect to Cloud to send this chat.")?)
+                .await;
+        }
+        ensure!(
+            !self.chat.ids.runner_staged(),
+            "Reconnect the original runner to send this chat."
+        );
         if let Some(guest) = &self.guest {
             self.target = guest.destination(&self).await?;
-        } else if !self.chat.ids.created()
+        }
+        if self.guest.is_none()
+            && !self.chat.ids.created()
             && let Target::Project(selection, directory) = &self.target
         {
             let current =
@@ -192,7 +209,12 @@ impl Start {
                     .is_none_or(|server| *server == self.machine),
             "The server returned a chat from another workspace or machine."
         );
+        Ok(self.prepared(pane, files, Destination::Server))
+    }
+
+    fn prepared(self, pane: Pane, files: Vec<Value>, destination: Destination) -> Prepared {
         let delivery = super::delivery::Delivery {
+            destination,
             session: self.chat.ids.session.clone(),
             action: self.chat.ids.action.clone(),
             mode_action: self.chat.ids.mode_action,
@@ -202,11 +224,11 @@ impl Start {
             mode: self.mode,
             files,
         };
-        Ok(Prepared {
+        Prepared {
             ids: self.chat.ids,
             pane,
             delivery,
-        })
+        }
     }
 
     async fn create_pane(&self) -> anyhow::Result<Value> {
@@ -371,8 +393,14 @@ mod tests {
     -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let (store, writer) = Drafts::load(temp.path())?;
-        let (mut draft, _) =
-            ActiveDraft::restore("host".into(), store, &ServerState::default(), None, None);
+        let (mut draft, _) = ActiveDraft::restore(
+            "host".into(),
+            "host".into(),
+            store,
+            &ServerState::default(),
+            None,
+            None,
+        );
         draft.goal = true;
         draft.identity.adopt("session");
         draft.identity.action = "goal-attempt".into();

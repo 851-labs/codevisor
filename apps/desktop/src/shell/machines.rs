@@ -95,10 +95,10 @@ impl Routes {
         (client.connection_id() != source.connection_id()).then_some(client)
     }
 
-    pub async fn hosts(self, current: &str) -> Vec<SandboxHost> {
+    pub async fn hosts(self, current: desktop_core::ConnectionId) -> Vec<SandboxHost> {
         let mut hosts = Vec::new();
-        for (id, peer) in self.peers {
-            if id != current
+        for (_, peer) in self.peers {
+            if peer.connection_id() != current
                 && let Ok(host) = SandboxHost::load(&peer).await
             {
                 hosts.push(host);
@@ -109,6 +109,21 @@ impl Routes {
 }
 
 impl Shell {
+    pub(super) fn reject_relay_identity(
+        &mut self,
+        device: &str,
+        connection: desktop_core::ConnectionId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.account.as_ref().is_some_and(|account| {
+            account.update(cx, |pane, cx| {
+                pane.reject_relay_identity(device, connection, cx)
+            })
+        }) {
+            self.machines.reconnect.reject_identity(device);
+        }
+    }
+
     pub(super) fn dev_client(&self, cx: &App) -> Option<Client> {
         let origin = std::env::var("CODEVISOR_DESKTOP_DEVELOPMENT_ORIGIN").ok()?;
         self.desks
@@ -388,9 +403,10 @@ impl Shell {
             self.verify_background(opening, client, w, cx);
             return;
         }
+        let connection = client.connection_id();
         self.start_connection(
             async move { Ok(client) },
-            Some(opening),
+            Some((opening, connection)),
             Persistence::Temporary,
             w,
             cx,

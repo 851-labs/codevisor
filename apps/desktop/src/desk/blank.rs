@@ -81,7 +81,9 @@ impl Blank {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let actions: Vec<_> = tab_actions(machine, client.is_remote()).copied().collect();
+        let actions: Vec<_> = tab_actions(machine, client.is_remote(), client.is_runner())
+            .copied()
+            .collect();
         let items = actions
             .iter()
             .map(|(command, title, icon)| {
@@ -121,6 +123,9 @@ impl Blank {
     }
 
     pub(super) fn refresh_plugins(&mut self, client: Client, cx: &mut Context<Self>) {
+        if client.is_runner() {
+            return;
+        }
         self.loading = Some(run(
             cx,
             async move { client.get::<Vec<Plugin>>("/v1/mcps").await },
@@ -190,7 +195,10 @@ impl Desk {
                 }
                 match choice {
                     Choice::BuiltIn(command) => this.tab(*command, window, cx),
-                    Choice::Plugin(tab) => this.create((**tab).clone(), None, window, cx),
+                    Choice::Plugin(tab) if !this.client.is_runner() => {
+                        this.create((**tab).clone(), None, window, cx)
+                    }
+                    Choice::Plugin(_) => {}
                 }
             },
         )
@@ -208,7 +216,10 @@ impl Desk {
             self.navigate(None, w, cx);
             return;
         };
-        if direction.is_none() && self.current().is_some_and(|p| p.pane_type == "browser") {
+        if !self.client.is_runner()
+            && direction.is_none()
+            && self.current().is_some_and(|p| p.pane_type == "browser")
+        {
             self.create(Tab::browser(None), None, w, cx);
             return;
         }
@@ -235,6 +246,27 @@ impl Desk {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn runner_blank_tabs_offer_machine_tools_even_on_a_display_capable_linux_host() {
+        use Command::*;
+        let machine = serde_json::from_value(json!({
+            "id":"host","name":"Linux","version":"1","platform":"linux",
+            "features":["canonical-chat-v1","screen-sharing-v1","simulator-v1"]
+        }))
+        .unwrap();
+        let choices = |runner| {
+            tab_actions(&machine, true, runner)
+                .map(|(action, _, _)| *action)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(choices(true), [Terminal, File, Changes]);
+        let server = choices(false);
+        assert!(server.contains(&SideChat));
+        assert!(server.contains(&Browser));
+        #[cfg(feature = "screen")]
+        assert!(server.contains(&Screen) && server.contains(&Simulator));
+    }
 
     #[test]
     fn tab_offers_require_enabled_plugins_and_unique_pane_types() {

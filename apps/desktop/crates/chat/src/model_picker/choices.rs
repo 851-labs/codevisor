@@ -26,6 +26,7 @@ pub enum PickerEvent {
 #[derive(PartialEq, Eq)]
 pub struct PickerMenu {
     pub(super) kind: PickerKind,
+    pub(super) manage_harnesses: bool,
     pub(super) rows: Vec<Row>,
 }
 
@@ -131,6 +132,14 @@ impl PickerMenu {
         }
     }
 
+    pub fn for_managed_harness(mut self, harness: &str) -> Self {
+        self.manage_harnesses = false;
+        self.rows.retain(
+            |row| matches!(&row.action, PickerEvent::Model(model) if model.harness == harness),
+        );
+        self
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
@@ -190,6 +199,7 @@ impl PickerMenu {
     fn empty(kind: PickerKind) -> Self {
         Self {
             kind,
+            manage_harnesses: kind == PickerKind::Models,
             rows: Vec::new(),
         }
     }

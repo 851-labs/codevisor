@@ -146,6 +146,9 @@ impl Menu {
                     .icon(IconName::Pin),
             );
         }
+        if desk.client.is_runner() && pane.session_id().is_some() {
+            return menu;
+        }
         menu.item(
             self.row_item("Close Tab", row, Action::Close)
                 .icon(IconName::X),
@@ -172,6 +175,7 @@ impl Menu {
             return menu;
         };
         let archived = ws.is_archived;
+        let runner = desk.client.is_runner();
         if !archived {
             menu = menu
                 .item(
@@ -180,7 +184,9 @@ impl Menu {
                 )
                 .separator();
             if let Some(session) = desk.nav.main_session(ws)
-                && let Some(attention) = session.attention()
+                && let Some(attention) = session
+                    .attention()
+                    .filter(|a| !desk.client.is_runner() || a.unread)
             {
                 menu = menu.item(self.mark(
                     desk.client.connection_id(),
@@ -230,6 +236,9 @@ impl Menu {
                     },
                 );
             }
+        }
+        if runner {
+            return menu;
         }
         let archive = if archived {
             self.row_item("Restore", row, Action::ChangeArchive)

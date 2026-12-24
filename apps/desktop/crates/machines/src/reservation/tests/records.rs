@@ -56,6 +56,33 @@ fn invalid_ready_identifiers_never_reach_the_shell() {
 }
 
 #[test]
+fn a_reservation_pins_the_runner_project_once_cloud_selects_it() {
+    let mut request = request();
+    request.sandbox_id.make_ascii_lowercase();
+    let mut proof = confirm(record(json!({})), &request, ProjectSource::Composer).unwrap();
+    let selected = record(json!({
+        "state":"bootstrapping", "runner":{"projectId":"managed"}
+    }));
+    proof.observe(selected).unwrap();
+    let guest = record(json!({
+        "state":"ready", "deviceId":"guest", "machineId":"cloud:guest",
+        "runner":{"projectId":"managed"}
+    }));
+    let ready = ReadySandbox::verified(proof.observe(guest.clone()).unwrap()).unwrap();
+    assert_eq!(ready.remote_project_id, "managed");
+    let mut changed = guest.clone();
+    changed.runner.as_mut().unwrap().project_id = "other".into();
+    assert!(proof.observe(changed).is_err());
+    let mut changed = guest.clone();
+    changed.runner = None;
+    changed.remote_project_id = Some("managed".into());
+    assert!(proof.observe(changed).is_err());
+    let mut inconsistent = guest;
+    inconsistent.remote_project_id = Some("local".into());
+    assert!(ReadySandbox::verified(&inconsistent).is_err());
+}
+
+#[test]
 fn final_cleanup_check_rejects_a_late_claim_new_device_or_replacement() {
     let mut request = request();
     request.sandbox_id.make_ascii_lowercase();

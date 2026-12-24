@@ -1,4 +1,4 @@
-use super::{Detail, HistoryPage};
+use super::{Detail, HistoryPage, same_message_id};
 use crate::action::SessionApi;
 use anyhow::{Result, ensure};
 use desktop_transcript::AppAttribution;
@@ -15,6 +15,7 @@ struct Echo {
 pub(crate) struct Gap {
     from: u64,
     before: u64,
+    cursor: u64,
 }
 
 impl Detail {
@@ -32,7 +33,11 @@ impl Detail {
             return Ok(None);
         };
         let before = cursor.parse()?;
-        Ok((before > from).then_some(Gap { from, before }))
+        Ok((before > from).then_some(Gap {
+            from,
+            before,
+            cursor: self.event_cursor,
+        }))
     }
 }
 
@@ -41,7 +46,14 @@ impl Gap {
         let mut echoes = Echoes::default();
         while self.before > self.from {
             let path = format!("{}/transcript?before={}&limit=64", api.path, self.before);
-            let page = api.client.get(&path).await?;
+            let page = if api.client.is_runner() {
+                api.client
+                    .get::<super::runner::Page>(&path)
+                    .await?
+                    .earlier(&api.session, self.before, &mut self.cursor)?
+            } else {
+                api.client.get(&path).await?
+            };
             self.collect(&api.session, page, &mut echoes)?;
         }
         Ok(echoes)
@@ -78,10 +90,10 @@ impl Gap {
 }
 
 impl Echoes {
-    pub(super) fn contains(&self, id: &str, source: Option<&AppAttribution>) -> bool {
-        self.0
-            .iter()
-            .any(|echo| echo.id.eq_ignore_ascii_case(id) && echo.attribution.as_ref() == source)
+    pub(super) fn contains(&self, id: &str, source: Option<&AppAttribution>, runner: bool) -> bool {
+        self.0.iter().any(|echo| {
+            same_message_id(&echo.id, id, runner) && echo.attribution.as_ref() == source
+        })
     }
 }
 
@@ -89,6 +101,35 @@ impl Echoes {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn runner_queue_and_both_transcript_pages_use_exact_opaque_ids() {
+        let mut detail: Detail = serde_json::from_value(json!({
+            "session":{"id":"chat"}, "eventCursor":8, "nextBefore":"7",
+            "items":[{"sessionId":"chat","role":"user","sequence":7,"messageId":"a"}],
+            "promptQueue":[{"sessionId":"chat","id":"A","text":"separate"}]
+        }))
+        .unwrap();
+        detail.runner = true;
+        assert!(detail.echoed("a", None));
+        assert!(!detail.echoed("A", None));
+        assert_eq!(detail.queue().next().unwrap().id, "A");
+        assert!(detail.received("A"));
+        detail.prompt_queue.clear();
+        assert!(!detail.received("A"));
+        let mut gap = detail.gap(0).unwrap().unwrap();
+        let page = serde_json::from_value(json!({
+            "items":[{"sessionId":"chat","role":"user","sequence":5,"messageId":"b"}]
+        }))
+        .unwrap();
+        gap.collect("chat", page, &mut detail.earlier_echoes)
+            .unwrap();
+        assert!(detail.received("b"));
+        assert!(!detail.received("B"));
+        detail.runner = false;
+        assert!(detail.received("A"));
+        assert!(detail.received("B"));
+    }
 
     #[test]
     fn only_matching_user_echoes_since_the_previous_tail_bridge_a_reconnect_gap() {
@@ -136,13 +177,14 @@ mod tests {
             let mut gap = Gap {
                 from: 5,
                 before: 12,
+                cursor: 10,
             };
             let mut echoes = Echoes::default();
             assert!(
                 gap.collect("chat", serde_json::from_value(page).unwrap(), &mut echoes)
                     .is_err()
             );
-            assert!(!echoes.contains("id", None));
+            assert!(!echoes.contains("id", None, false));
         }
     }
 }

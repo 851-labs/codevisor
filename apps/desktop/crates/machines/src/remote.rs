@@ -2,9 +2,9 @@ use crate::{
     Lan, MachineEvent, MachinesPane, Page,
     cloud::{Device, Presence},
     machine::{Machine, ServerInfo},
-    sandbox::Sandbox,
+    sandbox::{Sandbox, valid_id},
 };
-use anyhow::ensure;
+use anyhow::{Context as _, Result, ensure};
 use gpui::{Context, EventEmitter};
 use std::collections::BTreeSet;
 
@@ -54,6 +54,12 @@ impl Sandbox {
         if !self.active() {
             return None;
         }
+        if self.runner.is_some() {
+            self.guest_project_id()?;
+            if self.workspace_id.as_deref().is_some_and(|id| !valid_id(id)) {
+                return None;
+            }
+        }
         let sandbox_id = self.id.clone();
         if let Some(workspace_id) = self.workspace_id.as_ref().filter(|id| !id.is_empty()) {
             Some(RemoteDestination::Workspace {
@@ -61,14 +67,9 @@ impl Sandbox {
                 workspace_id: workspace_id.clone(),
             })
         } else {
-            let project_id = self
-                .remote_project_id
-                .as_ref()
-                .filter(|id| !id.is_empty())?
-                .clone();
             Some(RemoteDestination::Project {
                 sandbox_id,
-                project_id,
+                project_id: self.guest_project_id()?.to_owned(),
             })
         }
     }
@@ -80,6 +81,11 @@ impl Sandbox {
     ) -> Option<&'a Device> {
         if !self.active() || !presence.matches(info) {
             return None;
+        }
+        if self.runner.is_some() {
+            return self
+                .runner_registration(info, presence)
+                .filter(|device| device.online && device.tunnel.is_some());
         }
         let machine = self.machine_id.as_deref();
         let id = self
@@ -98,6 +104,43 @@ impl Sandbox {
                 && machine.is_none_or(|mid| device.identifies(mid))
                 && (id.is_some() || machine.is_some())
         })
+    }
+
+    pub(super) fn verified_open(
+        &self,
+        current: &Self,
+        info: &ServerInfo,
+        presence: &Presence,
+        destination: &RemoteDestination,
+    ) -> Result<String> {
+        let device = current
+            .verified_device(info, presence)
+            .context("Sandbox offline.")?;
+        let reviewed = self.verified_device(info, presence);
+        ensure!(
+            self.id == current.id
+                && self.source == current.source
+                && self.runner == current.runner
+                && Some(&device.device_id) == reviewed.map(|d| &d.device_id),
+            "The sandbox machine changed."
+        );
+        if self.runner.is_some() {
+            ensure!(
+                self.created_at == current.created_at
+                    && self.project_id == current.project_id
+                    && self.workspace_id == current.workspace_id,
+                "The sandbox workspace changed."
+            );
+        }
+        let desktop = current.runner.is_none()
+            && matches!(destination, RemoteDestination::SandboxDesktop { sandbox_id } if *sandbox_id == current.id);
+        ensure!(
+            desktop
+                || (self.project_destination().as_ref() == Some(destination)
+                    && current.project_destination().as_ref() == Some(destination)),
+            "The sandbox workspace changed."
+        );
+        Ok(device.device_id.clone())
     }
 }
 
@@ -133,12 +176,25 @@ impl RemoteAccess {
 }
 
 impl MachinesPane {
+    pub fn settings_connection(&self) -> desktop_core::ConnectionId {
+        self.api.server.connection_id()
+    }
+
     pub fn set_local_client(
         &mut self,
         client: Option<desktop_core::Client>,
         cx: &mut Context<Self>,
     ) {
         self.api.local = client.filter(|c| !c.is_remote());
+        let source = settings_source(&self.primary, self.api.local.as_ref(), self.sandboxes);
+        if self.settings_connection() != source.connection_id() {
+            self.api.server = source.clone();
+            self.write = None;
+            self.data = Default::default();
+            self.loaded = false;
+            self.show(Page::Main, cx);
+            self.refresh(cx);
+        }
         cx.notify();
     }
 
@@ -241,38 +297,51 @@ impl MachinesPane {
         let Some(sandbox) = self.data.sandbox(id).filter(|s| s.active()) else {
             return;
         };
-        if self.remote.is_none() || self.write.is_some() {
+        if self.remote.is_none()
+            || self.write.is_some()
+            || self.confirmation.is_some()
+            || !self.data.cloud_connected()
+            || (sandbox.runner.is_some() && !self.data.runner_access())
+        {
             return;
         }
+        let Some(origin) = self.data.info.clone() else {
+            return;
+        };
         let api = self.api.clone();
         let expected = sandbox.clone();
         self.error = None;
         self.read = Some(desktop_ui::run(
             cx,
             async move {
-                let (current, (info, presence)) = tokio::try_join!(
+                let (current, (info, presence), ()) = tokio::try_join!(
                     expected.source.sandbox(&api, &expected.id),
-                    api.cloud_identity()
+                    api.cloud_identity(),
+                    async {
+                        if expected.runner.is_some() {
+                            ensure!(
+                                api.session()?.consent(None).await?.agreed,
+                                "Enable Sandboxes in Settings."
+                            );
+                        }
+                        Ok(())
+                    }
                 )?;
-                let device = current
-                    .verified_device(&info, &presence)
-                    .ok_or_else(|| anyhow::anyhow!("Sandbox offline."))?;
-                let reviewed = expected.verified_device(&info, &presence);
                 ensure!(
-                    Some(&device.device_id) == reviewed.map(|d| &d.device_id),
-                    "The sandbox machine changed."
+                    info.id == origin.id
+                        && info.cloud_device_id == origin.cloud_device_id
+                        && info.machine_id == origin.machine_id
+                        && info.runner_sandbox == origin.runner_sandbox,
+                    "The connected machine changed."
                 );
-                ensure!(
-                    current.project_destination().as_ref() == Some(&destination)
-                        || matches!(&destination, RemoteDestination::SandboxDesktop { sandbox_id } if *sandbox_id == current.id),
-                    "The sandbox workspace changed."
-                );
-                Ok((device.device_id.clone(), destination))
+                let device = expected.verified_open(&current, &info, &presence, &destination)?;
+                Ok((device, destination))
             },
             |pane, result, cx| {
                 pane.read = None;
                 if let Ok((device_id, destination)) = result
                     && let Some(access) = &pane.remote
+                    && access.local_device_id.as_ref() != Some(&device_id)
                 {
                     cx.emit(access.request(&device_id, destination));
                 } else {
@@ -281,5 +350,45 @@ impl MachinesPane {
             },
         ));
         cx.notify();
+    }
+}
+
+fn settings_source<'a>(
+    primary: &'a desktop_core::Client,
+    local: Option<&'a desktop_core::Client>,
+    sandboxes: bool,
+) -> &'a desktop_core::Client {
+    if sandboxes
+        && primary.is_relayed()
+        && let Some(local) = local.filter(|c| !c.is_remote())
+    {
+        return local;
+    }
+    primary
+}
+
+#[cfg(test)]
+mod settings_sources {
+    use super::settings_source;
+    use desktop_core::Client;
+
+    #[test]
+    fn only_relay_sandbox_settings_follow_an_available_local_server() {
+        let local = Client::new("http://127.0.0.1:3054", None).unwrap();
+        let remote = Client::remote("http://127.0.0.1:3055", "test".into()).unwrap();
+        let direct = Client::new("https://server.example.test", None).unwrap();
+        for (primary, candidate, sandboxes, expected) in [
+            (&remote, Some(&local), true, &local),
+            (&remote, Some(&local), false, &remote),
+            (&remote, None, true, &remote),
+            (&remote, Some(&direct), true, &remote),
+            (&direct, Some(&local), true, &direct),
+            (&local, Some(&direct), true, &local),
+        ] {
+            assert_eq!(
+                settings_source(primary, candidate, sandboxes).connection_id(),
+                expected.connection_id()
+            );
+        }
     }
 }

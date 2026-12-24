@@ -55,6 +55,11 @@ impl Desk {
         working_chat(&session).then_some(client)
     }
 
+    fn local_pane(&self, pane: &Pane) -> bool {
+        crate::layout::LocalTab::matches(pane)
+            || self.client.is_runner() && self.state.runner_tabs.owns(pane)
+    }
+
     pub(in crate::desk) fn request_close(
         &mut self,
         panes: Vec<Pane>,
@@ -68,9 +73,8 @@ impl Desk {
         else {
             return;
         };
-        if panes.len() == self.nav.panes_for(&ws.id).count()
-            && !panes.iter().all(crate::layout::LocalTab::matches)
-        {
+        let all_local = panes.iter().all(|pane| self.local_pane(pane));
+        if panes.len() == self.nav.panes_for(&ws.id).count() && !all_local {
             crate::confirm::ask(
                 crate::confirm::Question::CloseWindow,
                 window,
@@ -85,6 +89,11 @@ impl Desk {
         }
         if panes.iter().any(|pane| is_primary(ws, pane)) {
             self.notice = Some("The main chat stays open with its workspace.".into());
+            cx.notify();
+            return;
+        }
+        if self.client.is_runner() && !all_local {
+            self.notice = Some("Only tabs opened on this device can be closed here.".into());
             cx.notify();
             return;
         }
@@ -139,7 +148,7 @@ impl Desk {
                 let pane = self.nav.pane(&target.pane.id)?;
                 let ws = self.nav.workspace(&pane.workspace_id)?;
                 let stop = self.working_owner(pane, cx);
-                ((self.offline.is_none() || crate::layout::LocalTab::matches(pane))
+                ((self.local_pane(pane) || !self.client.is_runner() && self.offline.is_none())
                     && ws.server_id == self.machine.id
                     && can_close(ws, &target.pane, pane)
                     && target.matches(stop.as_ref()))
@@ -159,14 +168,41 @@ impl Desk {
                 local_change = true;
             } else {
                 let closed = ClosedPane::capture(self, &pane);
-                self.close_server_pane(pane, stop, closed, window, cx);
+                if self.client.is_runner() {
+                    local_change |= self.close_runner_pane(&pane, closed, cx);
+                } else {
+                    self.close_server_pane(pane, stop, closed, window, cx);
+                }
             }
         }
         if local_change {
-            self.reconcile(window, cx);
-            self.show(true, window, cx);
-            self.save(cx);
+            self.finish_close(window, cx);
         }
+    }
+
+    fn close_runner_pane(
+        &mut self,
+        pane: &Pane,
+        closed: Option<ClosedPane>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.client.is_runner()
+            || self.client.runner_device() != Some(self.machine.id.as_str())
+            || !self.state.runner_tabs.remove(&mut self.nav, pane)
+        {
+            return false;
+        }
+        self.close_terminal(pane, None, cx);
+        if let Some(closed) = closed {
+            self.remember_closed(closed);
+        }
+        true
+    }
+
+    fn finish_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reconcile(window, cx);
+        self.show(true, window, cx);
+        self.save(cx);
     }
 
     pub(in crate::desk) fn close_deleted_file(
@@ -186,7 +222,14 @@ impl Desk {
         {
             return;
         }
-        self.close_server_pane(pane.clone(), None, None, window, cx);
+        let pane = pane.clone();
+        if self.client.is_runner() {
+            if ws.server_id == self.machine.id && self.close_runner_pane(&pane, None, cx) {
+                self.finish_close(window, cx);
+            }
+            return;
+        }
+        self.close_server_pane(pane, None, None, window, cx);
     }
 
     pub(super) fn close_server_pane(
@@ -197,6 +240,9 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.client.is_runner() {
+            return;
+        }
         let client = self.client.clone();
         let path = format!(
             "/v1/workspaces/{}/panes/{}/close",
@@ -244,9 +290,7 @@ impl Desk {
                 if let Some(closed) = closed {
                     this.remember_closed(closed);
                 }
-                this.reconcile(window, cx);
-                this.show(true, window, cx);
-                this.save(cx);
+                this.finish_close(window, cx);
             },
         )
         .detach();

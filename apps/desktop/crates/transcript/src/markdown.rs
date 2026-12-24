@@ -443,7 +443,8 @@ impl TranscriptPane {
                     && let Some(target) = doc.links.hovered.as_deref()
                     && let Some(url) = menu::web_address(target)
                 {
-                    return menu::web_links(menu, &weak, url);
+                    let in_app = (!pane.read(cx).client.is_runner()).then_some(&weak);
+                    return menu::web_links(menu, in_app, url);
                 }
                 let Ok(target) = weak.update(cx, |pane, cx| {
                     pane.action_target(index, &message, window, cx)

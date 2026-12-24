@@ -4,6 +4,7 @@ pub mod floating;
 mod focus;
 mod geometry;
 mod local;
+pub(crate) mod runner;
 pub use local::{LocalTab, Subagent};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

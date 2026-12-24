@@ -104,7 +104,7 @@ impl Screen for General {
                 .child(retention(ui, settings))
                 .child(permissions(ui))
                 .child(privacy(ui, settings));
-        } else if ui.pane.machine.is_none() {
+        } else if ui.pane.client().is_none() {
             view = view.child(permissions(ui)).child(ui.section(
                 "Synced Settings",
                 vec![ui.connect("Manage privacy and chat retention across your machines.")],

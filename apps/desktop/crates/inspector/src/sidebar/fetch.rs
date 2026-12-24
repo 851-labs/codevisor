@@ -22,7 +22,7 @@ impl Inspector {
             key,
             cx,
             move |client| async move { client.get::<T>(&url).await },
-            move |this, result| {
+            move |this, result, _| {
                 apply(&mut this.data, result);
                 this.reconcile_activity();
             },
@@ -38,7 +38,7 @@ impl Inspector {
         key: &'static str,
         cx: &mut Context<Self>,
         work: impl FnOnce(Client) -> F,
-        apply: impl FnOnce(&mut Self, T) + 'static,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
         if self.loading.contains_key(key) {
             return;
@@ -47,14 +47,14 @@ impl Inspector {
             return;
         };
         let tab = self.tab;
-        let task = run(cx, work(client), move |this, result, _| {
+        let task = run(cx, work(client), move |this, result, cx| {
             if this.tab != tab || this.clients.client(&scope).is_none() {
                 return;
             }
             this.loading.remove(key);
             this.errors.remove(key);
             match result {
-                Ok(value) => apply(this, value),
+                Ok(value) => apply(this, value, cx),
                 Err(err)
                     if err
                         .downcast_ref::<ServerError>()
@@ -68,6 +68,29 @@ impl Inspector {
     }
 
     pub(super) fn load_info(&mut self, cx: &mut Context<Self>) {
+        let runner = self.clients.workspace.is_runner();
+        let shared_navigation = runner && !self.clients.split();
+        if runner {
+            self.load_runner_workspace(shared_navigation, cx);
+        } else {
+            self.load_server_workspace(cx);
+        }
+        if self.session_id.is_some() {
+            self.load_subscriptions(cx);
+            if !shared_navigation {
+                self.fetch(
+                    Scope::Chat,
+                    "Sessions",
+                    "/v1/sessions",
+                    cx,
+                    |data, value| data.sessions = value,
+                );
+            }
+        }
+        self.load_tasks(cx);
+    }
+
+    fn load_server_workspace(&mut self, cx: &mut Context<Self>) {
         self.load_debug(cx);
         self.fetch(
             Scope::Workspace,
@@ -103,25 +126,14 @@ impl Inspector {
                 "Git",
                 workspace(&self.workspace_id, "git?pullRequest=true"),
                 cx,
-                |data, value| data.git = value,
+                |data, value| data.git = Some(value),
             );
             self.load_changes(cx);
         }
-        if self.session_id.is_some() {
-            self.load_subscriptions(cx);
-            self.fetch(
-                Scope::Chat,
-                "Sessions",
-                "/v1/sessions",
-                cx,
-                |data, value| data.sessions = value,
-            );
-        }
-        self.load_tasks(cx);
     }
 
     pub(super) fn load_changes(&mut self, cx: &mut Context<Self>) {
-        if self.workspace_id.is_empty() {
+        if self.clients.workspace.is_runner() || self.workspace_id.is_empty() {
             return;
         }
         self.fetch(
@@ -146,7 +158,7 @@ impl Inspector {
     }
 
     pub(super) fn load_commands(&mut self, cx: &mut Context<Self>) {
-        if !self.workspace_id.is_empty() {
+        if !self.clients.workspace.is_runner() && !self.workspace_id.is_empty() {
             self.fetch(
                 Scope::Workspace,
                 "Commands",
@@ -158,7 +170,9 @@ impl Inspector {
     }
 
     pub(super) fn load_session_activity(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.session_id.clone() {
+        if !self.clients.chat.is_runner()
+            && let Some(id) = self.session_id.clone()
+        {
             self.fetch(
                 Scope::Chat,
                 "Jobs",
@@ -175,12 +189,18 @@ impl Inspector {
             return;
         };
         let url = session(&route.session, "transcript?limit=1");
-        self.fetch(
+        self.request(
             Scope::Tasks(route),
             "Tasks",
-            url,
             cx,
-            |data, transcript: Transcript| data.tasks = transcript.background_tasks,
+            move |client| async move {
+                let transcript = client.get::<Transcript>(&url).await?;
+                Ok(transcript.tasks(client.is_runner()))
+            },
+            |this, tasks, _| {
+                this.data.tasks = tasks;
+                this.reconcile_activity();
+            },
         );
     }
 
@@ -188,20 +208,22 @@ impl Inspector {
         let Some(id) = self.session_id.clone() else {
             return;
         };
-        self.fetch(
-            Scope::Chat,
-            "Usage",
-            session(&id, "usage-limits"),
-            cx,
-            |data, value| data.limits = value,
-        );
-        self.fetch(
-            Scope::Chat,
-            "Context",
-            session(&id, "context"),
-            cx,
-            |data, value: Option<SessionContext>| data.context = value,
-        );
+        if !self.clients.chat.is_runner() {
+            self.fetch(
+                Scope::Chat,
+                "Usage",
+                session(&id, "usage-limits"),
+                cx,
+                |data, value| data.limits = value,
+            );
+            self.fetch(
+                Scope::Chat,
+                "Context",
+                session(&id, "context"),
+                cx,
+                |data, value: Option<SessionContext>| data.context = value,
+            );
+        }
         self.fetch(
             Scope::Chat,
             "Transcript",
@@ -226,7 +248,7 @@ impl Inspector {
                 let stats = client.get::<Stats>("/v1/machine/stats").await?;
                 Ok((latency, stats))
             },
-            |this, (latency, stats)| {
+            |this, (latency, stats), _| {
                 this.data.latency = latency.or(this.data.latency);
                 this.data.stats = Some(stats);
             },
@@ -240,7 +262,7 @@ impl Inspector {
             "Output",
             cx,
             move |client| async move { client.get::<Lines>(&url).await },
-            move |this, result| {
+            move |this, result, _| {
                 if this.detail.as_ref() == Some(&key) {
                     this.output = Some(result.lines.join("\n"));
                 }

@@ -118,6 +118,7 @@ impl Operation {
                 tokio::task::spawn_blocking(move || local::recycle(&root, entries)).await?
             }
             Self::DeletePermanently => {
+                crate::document::verify_write(&client).await?;
                 let paths: Vec<_> = entries.iter().map(|entry| &entry.path).collect();
                 client
                     .post::<IgnoredAny>("/v1/fs/delete", &json!({"paths": paths}))

@@ -93,7 +93,10 @@ impl ChatPane {
             if self.has_open_bot_thread(cx) {
                 return;
             }
-            self.transcript.read(cx).pending_question()
+            self.transcript
+                .read(cx)
+                .pending_question()
+                .filter(|request| !request.approval || !self.api.client.is_runner())
         } else {
             None
         };

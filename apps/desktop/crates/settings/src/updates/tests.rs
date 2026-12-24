@@ -161,6 +161,28 @@ fn only_a_temporarily_unavailable_server_gets_a_boot_health_probe() {
 }
 
 #[test]
+fn development_builds_report_installed_versions_without_offering_server_updates() {
+    for update in [false, true] {
+        let (_routes, mut machine) = machine();
+        decode::<Server>(json!({
+            "currentVersion":"0.1.0", "latestVersion":"0.1.0", "updateAvailable":update,
+            "channel":"development", "migrationState":"idle"
+        }))
+        .apply(&mut machine.state, None);
+        let component = machine.state.server.as_ref().unwrap();
+        assert_eq!(
+            component.version.installed_version.as_deref(),
+            Some("0.1.0")
+        );
+        assert!(!component.available());
+        assert!(Job::all(&machine).is_none());
+        machine.state.harnesses.push(harness_item("codex", None));
+        let call = Job::all(&machine).unwrap().request(&machine.state).unwrap();
+        assert!(matches!(call, Call::Post(path, _) if path == "/v1/harnesses/codex/update"));
+    }
+}
+
+#[test]
 fn server_updates_require_an_explicitly_independent_ready_host() {
     for (ownership, managed, expected) in [
         (Some(false), false, true),

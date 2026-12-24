@@ -1,6 +1,9 @@
 use super::{Desk, Pane, commands::Command};
 use crate::layout::Direction;
-use desktop_core::{ConnectionId, navigation::Attention};
+use desktop_core::{
+    Client, ConnectionId,
+    navigation::{Attention, Session},
+};
 use gpui::{Anchor, Context, IntoElement, WeakEntity, Window};
 use gpui_component::{
     Sizable,
@@ -11,6 +14,12 @@ use gpui_kit_assets::IconName;
 
 #[derive(Clone)]
 pub(super) struct Menu(pub(super) WeakEntity<Desk>);
+
+fn mark_action(client: &Client, session: &Session) -> Option<Attention> {
+    session
+        .attention()
+        .filter(|a| a.unread || !client.is_runner())
+}
 
 impl Menu {
     pub fn new(cx: &Context<Desk>) -> Self {
@@ -73,7 +82,7 @@ impl Menu {
         pane: &Pane,
         cx: &gpui::App,
     ) -> Option<PopupMenuItem> {
-        if !desk.can_rename_chat(pane, cx) {
+        if desk.client.is_runner() || !desk.can_rename_chat(pane, cx) {
             return None;
         }
         let id = pane.id.clone();
@@ -92,11 +101,8 @@ impl Menu {
         cx: &gpui::App,
     ) -> Option<PopupMenuItem> {
         let (client, session) = desk.chat_owner(pane, cx)?;
-        Some(self.mark(
-            client.connection_id(),
-            session.id.clone(),
-            session.attention()?,
-        ))
+        let attention = mark_action(&client, &session)?;
+        Some(self.mark(client.connection_id(), session.id, attention))
     }
 
     fn pane(&self, id: &str, mut menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
@@ -112,7 +118,8 @@ impl Menu {
             return menu;
         };
         let floating = layout.is_floating(id);
-        let primary = desk.main_pane().is_some_and(|chat| chat.id == id);
+        let fixed = desk.client.is_runner() && pane.session_id().is_some();
+        let protected = fixed || desk.main_pane().is_some_and(|chat| chat.id == id);
         let action = |label: &'static str, command| {
             let id = id.to_owned();
             self.item(label, move |desk, window, cx| {
@@ -133,10 +140,10 @@ impl Menu {
                 }
             })
         };
-        if floating {
+        if floating && !fixed {
             menu = menu
                 .item(action("Return to Workspace", Command::Dock).icon(IconName::PanelsTopLeft));
-        } else {
+        } else if !floating {
             for (label, direction) in [
                 ("Split Right", Direction::Right),
                 ("Split Left", Direction::Left),
@@ -148,7 +155,7 @@ impl Menu {
                     .is_some_and(|size| direction.can_split(size));
                 menu = menu.item(action(label, Command::Split(direction)).disabled(!fits));
             }
-            if !primary && layout.can_float(id) {
+            if !protected && layout.can_float(id) {
                 menu = menu.separator().item(action("Float", Command::Float));
                 if desk.bots.is_none() {
                     menu = menu.item(action("Move Split to Tab", Command::DetachSplit));
@@ -161,7 +168,7 @@ impl Menu {
         if let Some(item) = self.pane_mark(desk, pane, cx) {
             menu = menu.item(item);
         }
-        if primary {
+        if protected {
             return menu;
         }
         menu.separator()
@@ -198,7 +205,7 @@ impl Desk {
         let Some((client, session)) = self.session_on(connection, id, cx) else {
             return;
         };
-        if session.attention() != Some(attention) {
+        if mark_action(&client, &session) != Some(attention) {
             return;
         }
         let id = id.to_owned();

@@ -79,7 +79,9 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
         ]);
     }
     keys.extend(pairs.into_iter().map(|(apple, other, action)| {
-        let context = if matches!(action, FindNext | FindPrevious) {
+        let context = if !action.supported_on_runner() {
+            "Desktop && !Runner"
+        } else if matches!(action, FindNext | FindPrevious) {
             "ChatSearch"
         } else if matches!(action, Back | Forward) {
             if mac {
@@ -110,6 +112,45 @@ fn reserved_for_terminal(command: Command) -> bool {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn runner_shortcuts_preserve_chat_search_navigation_and_local_tabs() {
+        use super::context::{Pane, Surface};
+        use gpui::{KeyContext, Keymap, Keystroke};
+        for mac in [true, false] {
+            let map = Keymap::new(bindings(mac));
+            let bound = |runner, key: &'static str, action: Command| {
+                let state = State {
+                    surface: Surface::Desk,
+                    runner,
+                    pane: Pane::Chat,
+                    ..State::default()
+                };
+                let context = KeyContext::parse(state.key_context()).unwrap();
+                let chord = Keystroke::parse(key).unwrap();
+                map.bindings_for_input(&[chord], &[context])
+                    .0
+                    .iter()
+                    .any(|binding| binding.action().partial_eq(&action))
+            };
+            for (apple, other, action) in [
+                ("cmd-shift-a", "ctrl-shift-a", Archive),
+                ("cmd-alt-left", "ctrl-alt-left", Bots),
+            ] {
+                let key = if mac { apple } else { other };
+                assert!(bound(false, key, action));
+                assert!(!bound(true, key, action));
+            }
+            for (apple, other, action) in [
+                ("cmd-n", "ctrl-n", NewChat),
+                ("cmd-t", "ctrl-t", NewTab),
+                ("cmd-g", "ctrl-g", FindNext),
+                ("cmd-alt-down", "ctrl-alt-down", NextWorkspace),
+            ] {
+                assert!(bound(true, if mac { apple } else { other }, action));
+            }
+        }
+    }
 
     #[test]
     fn every_desktop_shortcut_parses_and_has_a_unique_chord_on_both_platforms() {

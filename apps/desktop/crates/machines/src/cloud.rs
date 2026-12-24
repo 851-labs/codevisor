@@ -160,9 +160,11 @@ impl Presence {
         let Some(id) = &info.cloud_device_id else {
             return false;
         };
-        self.machines
-            .iter()
-            .any(|d| &d.device_id == id && d.server_id.as_ref().is_none_or(|s| s == &info.id))
+        self.machines.iter().any(|device| {
+            &device.device_id == id
+                && device.server_id.as_ref().is_none_or(|s| s == &info.id)
+                && (info.runner_sandbox.is_none() || device.cloud_sandbox())
+        })
     }
 
     pub fn for_machine(&self, machine: &Machine, info: Option<&ServerInfo>) -> Option<&Device> {
@@ -242,6 +244,13 @@ struct Inviter {
 }
 
 impl Device {
+    pub fn cloud_sandbox(&self) -> bool {
+        self.ephemeral
+            .as_ref()
+            .and_then(|origin| origin.owner_device_id.as_deref())
+            == Some("codevisor-cloud")
+    }
+
     pub fn identifies(&self, id: &str) -> bool {
         self.server_id.as_deref() == Some(id) || id.strip_prefix("cloud:") == Some(&self.device_id)
     }

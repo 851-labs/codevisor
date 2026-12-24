@@ -3,6 +3,7 @@ use crate::{
     action::{Delivery, SteerAction},
     outbox::{Message, Notice},
     session::Attachment,
+    upload::RUNNER_ATTACHMENTS_UNAVAILABLE,
 };
 use desktop_transcript::ComposerFile;
 use desktop_ui::{column, icon, muted, row};
@@ -54,6 +55,7 @@ impl ChatPane {
     }
 
     fn pending_bubble(&self, message: Message<'_>, cx: &Context<Self>) -> AnyElement {
+        let blocked = self.api.client.is_runner() && message.file_count > 0;
         let mut stack = column()
             .id(format!("pending-message-{}", message.id))
             .items_end()
@@ -67,16 +69,19 @@ impl ChatPane {
             .min_w_0()
             .max_w_full()
             .gap(px(8.))
-            .children(
-                message
-                    .attachments
-                    .iter()
-                    .enumerate()
-                    .map(|(index, file)| attachment(message.id, index, file, cx)),
-            )
-            .when(message.file_count > message.attachments.len(), |body| {
-                body.child(attachment_count(message.file_count, cx))
+            .when(!blocked, |body| {
+                body.children(
+                    message
+                        .attachments
+                        .iter()
+                        .enumerate()
+                        .map(|(index, file)| attachment(message.id, index, file, cx)),
+                )
             })
+            .when(
+                blocked || message.file_count > message.attachments.len(),
+                |body| body.child(attachment_count(message.file_count, cx)),
+            )
             .when(!message.text.is_empty(), |body| {
                 body.child(bubble(message.text, cx))
             });
@@ -98,15 +103,23 @@ impl ChatPane {
             }
             Notice::Sending(start) => stack = stack.child(send_progress(start, cx)),
             Notice::Failed(reason) => {
-                stack = stack.child(self.delivery_menu(message.id, Some(reason), cx))
+                stack = stack.child(self.delivery_menu(message.id, Some(reason), blocked, cx))
             }
-            Notice::WaitingOnTool => stack = stack.child(self.delivery_menu(message.id, None, cx)),
+            Notice::WaitingOnTool => {
+                stack = stack.child(self.delivery_menu(message.id, None, blocked, cx))
+            }
             Notice::Accepted => {}
         }
         stack.into_any_element()
     }
 
-    fn delivery_menu(&self, id: &str, error: Option<&str>, cx: &Context<Self>) -> AnyElement {
+    fn delivery_menu(
+        &self,
+        id: &str,
+        error: Option<&str>,
+        blocked: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let owner = cx.weak_entity();
         let id = id.to_owned();
         let theme = cx.theme();
@@ -132,6 +145,11 @@ impl ChatPane {
             }
         };
         let failed = error.is_some();
+        let help = if blocked {
+            Some(RUNNER_ATTACHMENTS_UNAVAILABLE)
+        } else {
+            error
+        };
         Button::new("delivery-menu")
             .ghost()
             .xsmall()
@@ -148,7 +166,7 @@ impl ChatPane {
             )
             .accessibility_label(label)
             .disabled(self.busy.is_some() || self.outbox.read(cx).steer_task.is_some())
-            .when_some(error, |button, reason| button.tooltip(reason.to_owned()))
+            .when_some(help, |button, reason| button.tooltip(reason.to_owned()))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let item = |label: &'static str, icon: IconName, action| {
                     let owner = owner.clone();
@@ -175,7 +193,7 @@ impl ChatPane {
                         DeliveryAction::Steer(SteerAction::Delete),
                     )
                 };
-                menu.item(primary)
+                menu.when(!blocked, |menu| menu.item(primary))
                     .item(item("Delete", IconName::Trash, delete).danger())
             })
             .into_any_element()

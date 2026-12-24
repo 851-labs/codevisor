@@ -192,6 +192,8 @@ impl Request {
                 }
             }
             _ if desk.offline.is_some() => {}
+            Action::ChangeArchive | Action::Move(..) | Action::CreateSection(_)
+                if desk.client.is_runner() => {}
             Action::ChangeArchive => {
                 if desk.visible && !self.row.archived {
                     desk.will_archive(id, window, cx);

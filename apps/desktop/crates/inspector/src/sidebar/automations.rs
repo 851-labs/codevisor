@@ -164,6 +164,9 @@ impl Inspector {
     }
 
     pub(super) fn load_subscriptions(&mut self, cx: &mut Context<Self>) {
+        if self.clients.chat.is_runner() {
+            return;
+        }
         let Some(id) = self.session_id.clone() else {
             return;
         };
@@ -173,7 +176,7 @@ impl Inspector {
             REQUEST,
             cx,
             move |client| async move { client.get::<Subscriptions>(&query).await },
-            move |this, events| this.automations.replace(&id, events),
+            move |this, events, _| this.automations.replace(&id, events),
         );
     }
 

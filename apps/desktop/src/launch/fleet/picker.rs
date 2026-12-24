@@ -65,7 +65,7 @@ impl Launcher {
     fn can_open_machines(&self) -> bool {
         self.draft.target.pane().is_none()
             && !self.readonly()
-            && (!self.draft.identity.created() || !self.routed())
+            && (!self.draft.identity.configuration_bound() || !self.routed())
     }
 
     fn open_machines(&mut self, window: &mut Window, cx: &mut Context<Self>) {

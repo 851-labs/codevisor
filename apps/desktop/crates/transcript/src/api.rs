@@ -53,6 +53,16 @@ impl Page {
         );
         Ok(())
     }
+
+    pub(crate) fn inline_only(mut self) -> Self {
+        for item in &mut self.items {
+            item.has_details = false;
+        }
+        for setup in &mut self.setup_activities {
+            setup.resource = None;
+        }
+        self
+    }
 }
 
 #[derive(Clone, Default, Deserialize)]
@@ -175,11 +185,15 @@ pub(crate) struct Resource {
 
 impl Resource {
     pub fn contains_text(&self, item: &Item) -> bool {
-        self.item_id == item.id
+        self.contains_units(&item.id, item.text.encode_utf16().count() as u64)
+    }
+
+    pub fn contains_units(&self, item_id: &str, units: u64) -> bool {
+        self.item_id == item_id
             && self.fields.iter().any(|field| {
                 field.name == "text"
                     && field.encoding == "text"
-                    && item.text.encode_utf16().count() * 2 == field.size_bytes
+                    && units * 2 == field.size_bytes as u64
             })
     }
 }
@@ -232,6 +246,14 @@ impl Api {
         tokio::time::timeout(Duration::from_secs(30), self.client.get(&path)).await?
     }
 
+    async fn deferred<T: serde::de::DeserializeOwned>(&self, suffix: &str) -> Result<T> {
+        ensure!(
+            !self.client.is_runner(),
+            "This runner only provides inline transcript content"
+        );
+        self.get(suffix).await
+    }
+
     async fn snapshot(&self, before: Option<&str>) -> Result<Page> {
         let query = match before {
             Some(cursor) => format!("?limit=32&before={}", segment(cursor)),
@@ -256,6 +278,9 @@ impl Api {
 
     pub async fn page(&self, before: Option<&str>) -> Result<Page> {
         let mut page = self.snapshot(before).await?;
+        if self.client.is_runner() {
+            return Ok(page.inline_only());
+        }
         if self.subagent {
             return Ok(page);
         }
@@ -277,7 +302,7 @@ impl Api {
 
     pub async fn details(&self, id: &str, cursor: &str) -> Result<Details> {
         let path = format!("/{}/details?after={}", segment(id), segment(cursor));
-        let mut page: Details = self.get(&path).await?;
+        let mut page: Details = self.deferred(&path).await?;
         ensure!(
             page.item_id == id && page.previous_before.as_deref() != Some(cursor),
             "Invalid detail cursor"
@@ -362,7 +387,7 @@ impl Api {
         let block = |position: usize| {
             let path = format!("{base}{position}");
             async move {
-                let body: Body = self.get(&path).await?;
+                let body: Body = self.deferred(&path).await?;
                 field.validate(position, &body)?;
                 Ok::<_, anyhow::Error>(body)
             }

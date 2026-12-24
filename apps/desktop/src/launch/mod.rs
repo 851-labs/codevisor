@@ -10,7 +10,9 @@ mod menus;
 mod popup;
 mod projects;
 mod promotion;
+mod restart;
 mod run_controls;
+mod runner;
 mod sandbox;
 mod start;
 mod submission;
@@ -84,7 +86,7 @@ impl EventEmitter<desktop_chat::ManageHarnesses> for Launcher {}
 impl Launcher {
     pub fn new(
         client: Client,
-        machine: String,
+        owner: &crate::profile::sidebar::Owner,
         drafts: Drafts,
         state: &ServerState,
         existing: Option<Existing>,
@@ -95,7 +97,8 @@ impl Launcher {
             ModelPreferences::install(profile, cx);
         }
         let (draft, text) = ActiveDraft::restore(
-            machine,
+            owner.server.clone(),
+            owner.draft_key(),
             drafts,
             state,
             existing,
@@ -204,11 +207,13 @@ impl Launcher {
     }
 
     pub fn retry_models(&mut self, cx: &mut Context<Self>) {
-        self.load_models(cx);
+        self.reload(cx);
     }
 
     fn models_ready(&self) -> bool {
-        self.loading.is_none() && (!self.draft.target.pending() || self.draft.identity.created())
+        self.loading.is_none()
+            && (!self.draft.target.pending() || self.draft.identity.created())
+            && self.runner_ready()
     }
 
     fn readonly(&self) -> bool {
@@ -220,6 +225,6 @@ impl Launcher {
     }
 
     fn configuration_locked(&self) -> bool {
-        self.readonly() || self.draft.identity.created()
+        self.readonly() || self.draft.identity.configuration_bound()
     }
 }

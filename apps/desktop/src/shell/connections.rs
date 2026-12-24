@@ -22,42 +22,12 @@ pub(super) struct Server {
     pub(super) device: Option<String>,
 }
 
-#[derive(serde::Deserialize)]
-struct ServerInfo {
-    #[serde(flatten)]
-    machine: Machine,
-    #[serde(rename = "cloudDeviceId")]
-    device: Option<String>,
-}
-
-impl ServerInfo {
-    fn verified(self, expected_device: Option<&str>) -> anyhow::Result<Machine> {
-        anyhow::ensure!(
-            !self.machine.id.trim().is_empty()
-                && self
-                    .machine
-                    .machine_id
-                    .as_ref()
-                    .is_some_and(|id| !id.trim().is_empty()),
-            "Server did not supply an identity."
-        );
-        if let Some(expected) = expected_device {
-            anyhow::ensure!(
-                !expected.trim().is_empty() && self.device.as_deref() == Some(expected),
-                "The destination device changed."
-            );
-        }
-        Ok(self.machine)
-    }
-}
-
 pub(super) async fn identify(
     client: Client,
     expected_device: Option<&str>,
 ) -> anyhow::Result<(Client, Machine)> {
-    client.verify_development_server().await?;
-    let info: ServerInfo = client.get("/v1/info").await?;
-    Ok((client, info.verified(expected_device)?))
+    let machine = client.identify(expected_device).await?;
+    Ok((client, machine))
 }
 
 fn matches_relay(device: Option<&str>, disconnect: Option<&str>) -> bool {
@@ -84,7 +54,7 @@ impl Shell {
     pub(super) fn start_connection(
         &mut self,
         client: impl Future<Output = anyhow::Result<Client>> + Send + 'static,
-        opening: Option<machines::Opening>,
+        relay: Option<(machines::Opening, desktop_core::ConnectionId)>,
         persistence: Persistence,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -92,7 +62,7 @@ impl Shell {
         self.select(None, w, cx);
         self.error = None;
         self.connecting_setup(w, cx);
-        let device = opening.as_ref().map(|opening| opening.device.clone());
+        let device = relay.as_ref().map(|(opening, _)| opening.device.clone());
         let expected_device = device.clone();
         let wake = std::sync::Arc::new(tokio::sync::Notify::new());
         let retry = wake.clone();
@@ -127,9 +97,22 @@ impl Shell {
                             this.connection_failed(error.to_string(), window, cx);
                             return;
                         }
-                        this.connected(client, machine, opening, window, cx);
+                        this.connected(
+                            client,
+                            machine,
+                            relay.map(|(opening, _)| opening),
+                            window,
+                            cx,
+                        );
                     }
-                    Err(e) => this.connection_failed(format!("{e:#}"), window, cx),
+                    Err(e) => {
+                        if let Some((opening, connection)) = relay
+                            && desktop_core::sync::is_identity_mismatch(&e)
+                        {
+                            this.reject_relay_identity(&opening.device, connection, cx);
+                        }
+                        this.connection_failed(format!("{e:#}"), window, cx);
+                    }
                 }
             },
         );
@@ -150,25 +133,30 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(request) = &opening
-            && (!self.owns_relay(&request.device, &client, cx)
-                || self.desks.iter().any(|entry| {
-                    entry.device.as_ref() != Some(&request.device)
-                        && entry
-                            .desk
-                            .read(cx)
-                            .machine_id()
-                            .eq_ignore_ascii_case(&machine.id)
-                }))
-        {
-            if matches!(request.target, machines::OpenTarget::Show(_)) {
-                self.connection_failed(
-                    "This machine’s identity changed. Refresh Machines to verify it.".into(),
-                    w,
-                    cx,
-                );
+        if let Some(request) = &opening {
+            let owned = self.owns_relay(&request.device, &client, cx);
+            let conflict = self.desks.iter().any(|entry| {
+                entry.device.as_ref() != Some(&request.device)
+                    && entry
+                        .desk
+                        .read(cx)
+                        .machine_id()
+                        .eq_ignore_ascii_case(&machine.id)
+            });
+            if owned && conflict {
+                self.reject_relay_identity(&request.device, client.connection_id(), cx);
             }
-            return;
+            if !owned || conflict {
+                let message = "This machine’s identity changed. Refresh Machines to verify it.";
+                match request.target {
+                    machines::OpenTarget::Show(_) => self.connection_failed(message.into(), w, cx),
+                    machines::OpenTarget::Draft(source) => {
+                        self.draft_connection_error(source, &request.device, message, cx);
+                    }
+                    machines::OpenTarget::Restore => {}
+                }
+                return;
+            }
         }
         use crate::profile::sidebar::Route;
         let route = if let Some(request) = &opening {
@@ -428,6 +416,10 @@ impl Shell {
         };
         let origin = server.origin.clone();
         let title = server.title.clone();
+        if let Some(device) = server.device.clone() {
+            let connection = desk.read(cx).connected_client().connection_id();
+            self.reject_relay_identity(&device, connection, cx);
+        }
         if let Some(origin) = origin {
             self.profile.update(cx, |profile, _| {
                 if profile.preferences.last_server.as_ref() == Some(&origin) {
@@ -488,23 +480,6 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn both_draft_and_foreground_connections_check_the_live_device() {
-        let info = |device: Option<&str>, instance: &str| {
-            serde_json::from_value::<ServerInfo>(serde_json::json!({
-                "id":"server","name":"Work","platform":"linux","version":"1",
-                "cloudDeviceId":device,"machineId":instance
-            }))
-            .unwrap()
-        };
-        assert!(info(None, "instance").verified(None).is_ok());
-        assert!(info(Some("one"), "instance").verified(Some("one")).is_ok());
-        assert!(info(Some("two"), "instance").verified(Some("one")).is_err());
-        assert!(info(None, "instance").verified(Some("one")).is_err());
-        assert!(info(Some("one"), "").verified(Some("one")).is_err());
-        assert!(info(Some(""), "instance").verified(Some("")).is_err());
-    }
 
     #[test]
     fn revocation_only_removes_matching_cloud_routes_and_signout_preserves_direct_servers() {

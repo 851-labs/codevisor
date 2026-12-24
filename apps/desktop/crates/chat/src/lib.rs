@@ -56,6 +56,7 @@ pub use outbox::{OutboxSnapshot, disconnect_outboxes, reset_outboxes, sync_bot_s
 pub use plugin::PluginCloudSignInRequested;
 pub use preview::ChatPreview;
 pub use retention::clear_retained_drafts;
+pub use submission::validate_runner_message;
 pub use upload::upload;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -155,7 +156,21 @@ impl ChatPane {
         let add_image = cx.weak_entity();
         let connect = cx.listener(Self::connect_plugin);
         let transcript = cx.new(|cx| {
-            TranscriptPane::new_pending(client.clone(), session_id.clone(), window, cx)
+            let transcript =
+                TranscriptPane::new_pending(client.clone(), session_id.clone(), window, cx)
+                    .with_interactions(
+                        question_focus.clone(),
+                        move |request, w, cx| {
+                            chat.update(cx, |pane, cx| pane.inline_question(request, w, cx))
+                                .ok()
+                                .flatten()
+                        },
+                        connect,
+                    );
+            if client.is_runner() {
+                return transcript;
+            }
+            transcript
                 .with_plugin_apps(
                     move |resource, window, cx| {
                         let Some(chat) = app_host.upgrade() else {
@@ -169,15 +184,6 @@ impl ChatPane {
                             pane.post_plugin_message(resource, text, window, cx)
                         });
                     },
-                )
-                .with_interactions(
-                    question_focus.clone(),
-                    move |request, w, cx| {
-                        chat.update(cx, |pane, cx| pane.inline_question(request, w, cx))
-                            .ok()
-                            .flatten()
-                    },
-                    connect,
                 )
                 .with_add_image(move |file, window, cx| {
                     let _ = add_image
@@ -198,7 +204,8 @@ impl ChatPane {
         cx.subscribe(
             &transcript,
             |this, _, event: &desktop_transcript::OpenHarnessAccounts, cx| {
-                if this.can_compose(cx)
+                if !this.api.client.is_runner()
+                    && this.can_compose(cx)
                     && event.session_id == this.session_id
                     && event.connection_id == this.connection_id()
                 {
@@ -237,9 +244,11 @@ impl ChatPane {
         cx.observe_in(&transcript, window, |this, transcript, window, cx| {
             this.sync_thread(transcript.read(cx).has_open_bot_thread(), cx);
             this.confirm_bot_messages(cx);
-            this.sync_previews(window, cx);
-            this.restore_plugin_tabs(window, cx);
-            this.reconcile_plugin(window, cx);
+            if !this.api.client.is_runner() {
+                this.sync_previews(window, cx);
+                this.restore_plugin_tabs(window, cx);
+                this.reconcile_plugin(window, cx);
+            }
             this.sync_active_question(window, cx);
         })
         .detach();

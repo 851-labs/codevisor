@@ -63,6 +63,35 @@ async fn restore_rechecks_the_connected_client_until_info_recovers_with_capped_b
 }
 
 #[tokio::test]
+async fn a_contextual_identity_mismatch_stops_restore_backoff_and_draft_verification() {
+    let client = relay();
+    for opening in [
+        restore(),
+        Opening {
+            target: OpenTarget::Draft(relay().connection_id()),
+            ..restore()
+        },
+    ] {
+        let mut missing = machine();
+        missing.machine_id = None;
+        let mismatch = desktop_core::sync::verify_machine(client.clone(), &missing)
+            .await
+            .unwrap_err()
+            .context("checking relay");
+        let mut error = Some(mismatch);
+        let result = verify_connected(
+            &opening,
+            &client,
+            || true,
+            async |_, _| Err(error.take().expect("retried a rejected identity")),
+            async |_| panic!("identity mismatch entered backoff"),
+        )
+        .await;
+        assert!(matches!(result, Some(Err(error)) if is_identity_mismatch(&error)));
+    }
+}
+
+#[tokio::test]
 async fn identity_failures_and_denied_access_end_even_an_active_retry() {
     let malformed = serde_json::from_str::<Machine>("{}").unwrap_err();
     for error in [
@@ -86,6 +115,61 @@ async fn identity_failures_and_denied_access_end_even_an_active_retry() {
         assert!(matches!(result, Some(Err(_))));
         assert_eq!(waits, 1);
     }
+}
+
+#[test]
+fn rejection_cancels_only_the_failed_devices_automatic_work() {
+    let mut reconnect = Reconnect::default();
+    for device in ["retrying", "independent"] {
+        reconnect.retries.insert(
+            device.into(),
+            Retry {
+                failures: 2,
+                waiting: Some(Task::ready(())),
+            },
+        );
+    }
+    reconnect.dialing.insert("dialing".into());
+    reconnect.verifying.insert(
+        "verifying".into(),
+        Verification {
+            source: Some(relay().connection_id()),
+            connection: relay().connection_id(),
+            _task: Task::ready(()),
+        },
+    );
+    assert!(reconnect.explicit_pending());
+    for device in ["retrying", "dialing", "verifying"] {
+        assert!(!reconnect.available(device));
+        reconnect.reject_identity(device);
+        assert!(!reconnect.available(device));
+        assert!(!reconnect.dialing.contains(device));
+        assert!(!reconnect.verifying.contains_key(device));
+        assert!(!reconnect.retries.contains_key(device));
+        assert!(!reconnect.take(device));
+        assert!(reconnect.available(device));
+    }
+    assert!(!reconnect.explicit_pending());
+    assert!(reconnect.retries["independent"].waiting.is_some());
+}
+
+#[test]
+fn a_late_verification_cannot_cancel_the_replacement_check() {
+    let mut reconnect = Reconnect::default();
+    let old = relay().connection_id();
+    let current = relay().connection_id();
+    reconnect.verifying.insert(
+        "remote".into(),
+        Verification {
+            source: Some(relay().connection_id()),
+            connection: current,
+            _task: Task::ready(()),
+        },
+    );
+    assert!(!reconnect.finish_check("remote", old));
+    assert!(reconnect.explicit_pending());
+    assert!(reconnect.finish_check("remote", current));
+    assert!(reconnect.available("remote"));
 }
 
 #[test]

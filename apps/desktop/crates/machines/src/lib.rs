@@ -15,6 +15,7 @@ mod poll;
 mod remote;
 mod removal;
 mod reservation;
+mod runner;
 mod sandbox;
 mod sandbox_api;
 mod setup;
@@ -70,6 +71,7 @@ impl fmt::Debug for MachineEvent {
 impl EventEmitter<MachineEvent> for MachinesPane {}
 
 pub struct MachinesPane {
+    primary: Client,
     api: Api,
     history: Option<(bool, bool)>,
     sandboxes: bool,
@@ -123,6 +125,7 @@ impl MachinesPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut pane = Self {
+            primary: client.clone(),
             api: Api::new(client),
             history: None,
             sandboxes,
@@ -164,8 +167,15 @@ impl MachinesPane {
     }
 
     pub fn set_cloud_session(&mut self, session: Option<CloudSession>, cx: &mut Context<Self>) {
+        if let (Some(current), Some(next)) = (&self.api.cloud, &session)
+            && current.same_session(next)
+        {
+            return;
+        }
+        if self.api.cloud.is_some() || session.is_none() {
+            self.remote = None;
+        }
         self.api.cloud = session;
-        self.remote = None;
         self.write = None;
         self.data = Data::default();
         self.loaded = false;

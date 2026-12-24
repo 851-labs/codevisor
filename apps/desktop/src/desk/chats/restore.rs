@@ -136,6 +136,10 @@ async fn restore(endpoints: Vec<Endpoint>, id: &str) -> Result<(ConnectionId, Pa
             Destination::Workspace(server, ws) => (endpoint(server)?, Some(ws.id.clone())),
             Destination::New => (&endpoints[0], None),
         };
+        ensure!(
+            !target.client.is_runner() && !endpoints[0].client.is_runner(),
+            "This chat isn’t listed by the sandbox. Refresh the workspace and try again."
+        );
         let nav = &snapshots[0].1;
         let chat = nav.session(id).context("Chat is no longer available.")?;
         let destination = snapshots

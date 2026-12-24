@@ -1,5 +1,6 @@
 mod closing;
 mod reopen;
+mod runner;
 mod selection;
 mod terminal;
 use super::{Desk, Direction, browser::Opening, panes::Content};
@@ -243,6 +244,10 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.client.is_runner() {
+            self.open_runner_tab(&workspace, &id, tab, placement, window, cx);
+            return;
+        }
         let link = tab.link.take();
         let body = tab.body();
         let client = self.client.clone();
@@ -302,30 +307,7 @@ impl Desk {
                                     .insert(pane.id.clone(), Content::Browser(pane.clone(), view));
                             }
                         }
-                        match placement {
-                            Placement::Focus(split)
-                                if this.state.selected.as_ref() == Some(&workspace) =>
-                            {
-                                this.reveal_pane(&pane, split, window, cx);
-                            }
-                            Placement::Reopen(closed) => {
-                                closed.restore(this, &pane);
-                                if this.state.selected.as_ref() == Some(&workspace) {
-                                    this.reveal_pane(&pane, None, window, cx);
-                                } else {
-                                    this.save(cx);
-                                }
-                            }
-                            Placement::Window => this.show_browser_window(&id, window, cx),
-                            #[cfg(feature = "screen")]
-                            Placement::Setup { key, command } => {
-                                this.finish_setup_terminal(&pane, &key, command, window, cx)
-                            }
-                            _ => {
-                                this.save(cx);
-                                cx.notify();
-                            }
-                        }
+                        this.place_pane(&pane, placement, window, cx);
                     }
                     Ok(_) => this.refresh(),
                     Err(error) => {
@@ -340,6 +322,36 @@ impl Desk {
         .detach();
     }
 
+    fn place_pane(
+        &mut self,
+        pane: &Pane,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = self.state.selected.as_ref() == Some(&pane.workspace_id);
+        match placement {
+            Placement::Focus(split) if selected => self.reveal_pane(pane, split, window, cx),
+            Placement::Reopen(closed) => {
+                closed.restore(self, pane);
+                if selected {
+                    self.reveal_pane(pane, None, window, cx);
+                } else {
+                    self.save(cx);
+                }
+            }
+            Placement::Window => self.show_browser_window(&pane.id, window, cx),
+            #[cfg(feature = "screen")]
+            Placement::Setup { key, command } => {
+                self.finish_setup_terminal(pane, &key, command, window, cx)
+            }
+            _ => {
+                self.save(cx);
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn change_archive(
         &mut self,
         id: String,
@@ -347,6 +359,9 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.client.is_runner() {
+            return;
+        }
         if !archive {
             self.set_archived(id, false, window, cx);
             return;
@@ -392,6 +407,9 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.client.is_runner() {
+            return;
+        }
         let path = format!("/v1/workspaces/{}", segment(&id));
         let client = self.client.clone();
         run_in(

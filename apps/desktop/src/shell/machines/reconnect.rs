@@ -1,5 +1,7 @@
 use super::{OpenTarget, Opening, Shell};
-use desktop_core::{Client, ConnectionId, ServerError, navigation::Machine};
+use desktop_core::{
+    Client, ConnectionId, ServerError, navigation::Machine, sync::is_identity_mismatch,
+};
 use desktop_machines::CloudSession;
 use gpui::{App, Context, Task, Window};
 use std::{
@@ -15,10 +17,12 @@ pub(super) struct Reconnect {
     pub dialing: HashSet<String>,
     pub verifying: HashMap<String, Verification>,
     retries: HashMap<String, Retry>,
+    rejected: HashSet<String>,
 }
 
 pub(super) struct Verification {
     pub source: Option<ConnectionId>,
+    connection: ConnectionId,
     _task: Task<()>,
 }
 
@@ -43,13 +47,36 @@ impl Reconnect {
     }
 
     pub fn take(&mut self, device: &str) -> bool {
+        self.rejected.remove(device);
+        self.cancel_pending(device)
+    }
+
+    fn cancel_pending(&mut self, device: &str) -> bool {
         self.retries.remove(device);
         self.verifying.remove(device);
         self.dialing.remove(device)
     }
 
+    pub fn reject_identity(&mut self, device: &str) {
+        self.cancel_pending(device);
+        self.rejected.insert(device.to_owned());
+    }
+
+    fn finish_check(&mut self, device: &str, connection: ConnectionId) -> bool {
+        if self
+            .verifying
+            .get(device)
+            .is_none_or(|check| check.connection != connection)
+        {
+            return false;
+        }
+        self.verifying.remove(device);
+        true
+    }
+
     fn available(&self, device: &str) -> bool {
-        !self.dialing.contains(device)
+        !self.rejected.contains(device)
+            && !self.dialing.contains(device)
             && !self.verifying.contains_key(device)
             && self
                 .retries
@@ -169,6 +196,7 @@ impl Shell {
         };
         let source = opening.target.source();
         let device = opening.device.clone();
+        let connection = client.connection_id();
         let task = cx.spawn_in(w, async move |weak, cx| {
             let result = verify_connected(
                 &opening,
@@ -185,9 +213,15 @@ impl Shell {
             .await;
             let _ = cx.update(|w, cx| {
                 let _ = weak.update(cx, |shell, cx| {
-                    shell.machines.reconnect.verifying.remove(&opening.device);
+                    if !shell
+                        .machines
+                        .reconnect
+                        .finish_check(&opening.device, connection)
+                    {
+                        return;
+                    }
                     if let Some(result) = result {
-                        shell.finish_verification(opening, result, w, cx);
+                        shell.finish_verification(opening, connection, result, w, cx);
                     }
                     cx.notify();
                 });
@@ -197,6 +231,7 @@ impl Shell {
             device,
             Verification {
                 source,
+                connection,
                 _task: task,
             },
         );
@@ -244,19 +279,17 @@ impl Shell {
     fn finish_verification(
         &mut self,
         opening: Opening,
+        connection: ConnectionId,
         result: VerificationResult,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let failure = match result {
             Ok((client, machine))
-                if !self.desks.iter().any(|s| {
-                    s.desk
-                        .read(cx)
-                        .machine_id()
-                        .eq_ignore_ascii_case(&machine.id)
-                        || s.device.as_ref() == Some(&opening.device)
-                }) =>
+                if !self
+                    .desks
+                    .iter()
+                    .any(|s| s.device.as_ref() == Some(&opening.device)) =>
             {
                 self.connected(client, machine, Some(opening), w, cx);
                 return;
@@ -264,7 +297,12 @@ impl Shell {
             Ok(_) => {
                 "This device has another connection. Refresh Machines to review it.".to_owned()
             }
-            Err(error) => error.to_string(),
+            Err(error) => {
+                if is_identity_mismatch(&error) {
+                    self.reject_relay_identity(&opening.device, connection, cx);
+                }
+                error.to_string()
+            }
         };
         if let Some(source) = opening.target.source() {
             self.draft_connection_error(source, &opening.device, &failure, cx);
@@ -304,6 +342,9 @@ async fn verify_connected(
 }
 
 fn transient_info_failure(error: &anyhow::Error) -> bool {
+    if is_identity_mismatch(error) {
+        return false;
+    }
     if let Some(server) = error.downcast_ref::<ServerError>() {
         return matches!(server.status.as_u16(), 408 | 429 | 500..=599);
     }

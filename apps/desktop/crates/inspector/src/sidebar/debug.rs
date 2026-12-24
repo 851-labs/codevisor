@@ -46,7 +46,10 @@ impl Inspector {
     }
 
     pub(super) fn set_debug_source(&mut self, server: &str, nav: &Navigation) -> bool {
-        let session = self.session_id.as_deref().filter(|_| !self.clients.split());
+        let session = self
+            .session_id
+            .as_deref()
+            .filter(|_| !self.clients.split() && !self.clients.workspace.is_runner());
         let candidate = BotTranscriptEvent::candidate(server, nav, &self.workspace_id, session);
         if !self.debug.set_candidate(candidate) {
             return false;

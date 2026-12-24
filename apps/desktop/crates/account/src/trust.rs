@@ -35,6 +35,22 @@ impl AccountPane {
         })
     }
 
+    pub fn reject_relay_identity(
+        &mut self,
+        device: &str,
+        connection: desktop_core::ConnectionId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let rejected = self
+            .session
+            .as_mut()
+            .is_some_and(|session| session.remotes.reject_identity(device, connection));
+        if rejected {
+            cx.notify();
+        }
+        rejected
+    }
+
     pub fn reconnect_candidates(&self) -> Vec<String> {
         let Some(session) = self.reconnect_session() else {
             return Vec::new();

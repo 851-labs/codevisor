@@ -119,6 +119,27 @@ fn searches_all_groups_by_model_id_provider_harness_and_account_with_sign_in_and
 }
 
 #[test]
+fn managed_models_keep_search_and_selection_but_no_sign_in_or_manage_action() {
+    let menu = catalog().model_menu(None).for_managed_harness("agent");
+    let mut results = Results::new(menu, &Saved::default());
+    assert!(!results.has_footer());
+    results.search("family/b");
+    assert!(matches!(results.action(0), Some(PickerEvent::Model(..))));
+    results.search("family/a");
+    assert_eq!(results.visible.len(), 1);
+    assert!(
+        matches!(results.action(0), Some(PickerEvent::Model(model)) if model.harness == "agent")
+    );
+    results.search("family/c");
+    assert!(results.visible.is_empty());
+    results.search("Remote");
+    assert!(results.visible.is_empty());
+    assert_eq!(results.action(0), None);
+    results.navigate(Move::Down);
+    assert!(results.index().is_none());
+}
+
+#[test]
 fn existing_chat_limits_harness_and_uses_the_sessions_account_and_live_offerings() {
     let mut catalog = catalog();
     let detail: Detail = serde_json::from_value(json!({

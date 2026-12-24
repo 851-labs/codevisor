@@ -135,7 +135,7 @@ fn bot_parent_can_open_but_does_not_expose_workspace_mutations() {
         .parent
         .unwrap();
     assert_eq!(parent.route.id, "root");
-    assert_eq!(parent.route.target, Target::Bot);
+    assert_eq!(parent.route.target, Target::Unmanaged);
     assert_eq!(parent.title, "root");
 }
 

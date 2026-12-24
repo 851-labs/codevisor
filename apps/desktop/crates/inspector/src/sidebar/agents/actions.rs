@@ -48,11 +48,11 @@ impl Agent {
                 "Mark as Unread"
             };
             menu = menu.item(item(title, Action::Toggle(attention)));
-            if self.route.target != Target::Bot {
+            if self.route.target != Target::Unmanaged {
                 menu = menu.separator();
             }
         }
-        if self.route.target == Target::Bot {
+        if self.route.target == Target::Unmanaged {
             return menu;
         }
         let menu = menu.item(item("Rename", Action::Rename).icon(I::Pencil));
@@ -96,7 +96,7 @@ impl Agent {
             (Action::Archive, Target::Chat { can_archive: true }) => {
                 self.change(host, Change::Archive, cx)
             }
-            (Action::Archive, Target::Chat { can_archive: false }) | (_, Target::Bot) => {}
+            (Action::Archive, Target::Chat { can_archive: false }) | (_, Target::Unmanaged) => {}
         }
     }
 

@@ -29,36 +29,38 @@ pub(super) fn web_address(target: &str) -> Option<String> {
 
 pub(super) fn web_links(
     mut menu: PopupMenu,
-    owner: &WeakEntity<TranscriptPane>,
+    in_app: Option<&WeakEntity<TranscriptPane>>,
     url: String,
 ) -> PopupMenu {
-    for (label, icon, destination) in DESTINATIONS {
-        let owner = owner.clone();
-        let event = OpenMarkdownLink {
-            url: url.clone(),
-            destination,
-        };
-        menu = menu.item(
-            PopupMenuItem::new(label)
-                .icon(icon)
-                .on_click(move |_, _, cx| {
-                    let _ = owner.update(cx, |_, cx| cx.emit(event.clone()));
-                }),
-        );
+    if let Some(owner) = in_app {
+        for (label, icon, destination) in DESTINATIONS {
+            let owner = owner.clone();
+            let event = OpenMarkdownLink {
+                url: url.clone(),
+                destination,
+            };
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .icon(icon)
+                    .on_click(move |_, _, cx| {
+                        let _ = owner.update(cx, |_, cx| cx.emit(event.clone()));
+                    }),
+            );
+        }
+        menu = menu.separator();
     }
     let address = url.clone();
-    menu.separator()
-        .item(
-            PopupMenuItem::new("Open Link in Default Browser")
-                .icon(IconName::Globe)
-                .on_click(move |_, _, cx| cx.open_url(&url)),
-        )
-        .separator()
-        .item(
-            PopupMenuItem::new("Copy Link Address")
-                .icon(IconName::Link)
-                .on_click(move |_, _, cx| media::copy_text(address.clone(), cx)),
-        )
+    menu.item(
+        PopupMenuItem::new("Open Link in Default Browser")
+            .icon(IconName::Globe)
+            .on_click(move |_, _, cx| cx.open_url(&url)),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new("Copy Link Address")
+            .icon(IconName::Link)
+            .on_click(move |_, _, cx| media::copy_text(address.clone(), cx)),
+    )
 }
 
 #[cfg(test)]

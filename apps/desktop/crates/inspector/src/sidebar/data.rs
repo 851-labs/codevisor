@@ -7,7 +7,7 @@ pub(super) struct WorkspaceData {
     pub projects: Vec<Project>,
     pub sessions: Vec<Session>,
     pub machine: Option<Machine>,
-    pub git: Git,
+    pub git: Option<Git>,
     pub size: Option<u64>,
     pub changes: Changes,
     pub mirrors: Vec<Mirror>,
@@ -68,6 +68,12 @@ pub struct Git {
     pub pull_request: Option<PullRequest>,
 }
 
+impl Git {
+    pub fn head(&self) -> Option<&str> {
+        self.branch.as_deref().or(self.detached_head.as_deref())
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequest {
@@ -125,6 +131,18 @@ pub struct Mirror {
 pub struct Transcript {
     #[serde(default)]
     pub background_tasks: Vec<Background>,
+}
+
+impl Transcript {
+    pub fn tasks(mut self, runner: bool) -> Vec<Background> {
+        if runner {
+            for task in &mut self.background_tasks {
+                task.has_output = None;
+                task.can_stop = None;
+            }
+        }
+        self.background_tasks
+    }
 }
 
 #[derive(Deserialize)]

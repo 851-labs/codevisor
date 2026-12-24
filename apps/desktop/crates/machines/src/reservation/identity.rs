@@ -1,7 +1,7 @@
 use super::{ProjectSource, ReadySandbox, SandboxRequest};
 use crate::{
     SandboxProfile,
-    sandbox::{Sandbox, State},
+    sandbox::{Sandbox, State, valid_id},
     sandbox_api::Source,
 };
 use anyhow::{Context, Result, ensure};
@@ -159,6 +159,13 @@ impl Confirmed {
         &self.record
     }
 
+    pub fn claimed_runner(&self) -> Option<Box<Sandbox>> {
+        (self.record.is_cloud_runner()
+            && self.record.workspace_id.is_some()
+            && !matches!(self.ownership, Ownership::Created(ProjectSource::Bot(_))))
+        .then(|| self.record.clone())
+    }
+
     pub fn removal_candidate(&self) -> Option<Removal<'_>> {
         (self.created_here() && removable(self.record())).then_some(Removal(self))
     }
@@ -175,19 +182,12 @@ impl Confirmed {
         }
         let prior = self.record();
         ensure!(
-            next.id == prior.id
-                && next.source == prior.source
+            prior.same_reservation(next)
                 && next.created_at == prior.created_at
-                && next.created_on == prior.created_on
-                && next.profile_id == prior.profile_id
-                && next.provider == prior.provider
-                && next.account_id == prior.account_id
-                && next.release_channel == prior.release_channel
-                && next.project_id.eq_ignore_ascii_case(&prior.project_id)
-                && next.repo_url == prior.repo_url
                 && unchanged(&prior.provider_machine_id, &next.provider_machine_id)
                 && unchanged(&prior.device_id, &next.device_id)
                 && unchanged(&prior.machine_id, &next.machine_id)
+                && (prior.runner == next.runner || (prior.runner.is_none() && prior.setting_up()))
                 && unchanged(&prior.remote_project_id, &next.remote_project_id)
                 && unchanged(&prior.workspace_id, &next.workspace_id),
             "The sandbox identity changed."
@@ -196,7 +196,7 @@ impl Confirmed {
     }
 }
 
-pub(super) fn unclaimed(record: &Sandbox) -> bool {
+pub(crate) fn unclaimed(record: &Sandbox) -> bool {
     record.defers_workspace
         && record.workspace_id.is_none()
         && record.workspace_name.is_none()
@@ -218,6 +218,54 @@ fn removable(record: &Sandbox) -> bool {
 }
 
 impl Sandbox {
+    fn same_reservation(&self, next: &Self) -> bool {
+        next.id == self.id
+            && next.source == self.source
+            && next.created_on == self.created_on
+            && next.profile_id == self.profile_id
+            && next.provider == self.provider
+            && next.account_id == self.account_id
+            && next.release_channel == self.release_channel
+            && next.project_id.eq_ignore_ascii_case(&self.project_id)
+            && next.repo_url == self.repo_url
+    }
+
+    pub(super) fn runner_successor(&self, next: &Self) -> Result<ReadySandbox> {
+        let ready = ReadySandbox::verified(next)?;
+        ensure!(
+            self.is_cloud_runner()
+                && next.is_cloud_runner()
+                && self.same_reservation(next)
+                && self.workspace_id.is_some()
+                && self.workspace_id == next.workspace_id
+                && self.runner == next.runner
+                && !next.created_at.trim().is_empty(),
+            "The claimed sandbox runner changed."
+        );
+        let previous = self.guest_id()?;
+        if previous == ready.device_id {
+            ensure!(
+                self.created_at == next.created_at
+                    && self.machine_id == next.machine_id
+                    && self.provider_machine_id == next.provider_machine_id
+                    && self.previous_device_ids == next.previous_device_ids,
+                "The sandbox machine changed."
+            );
+        } else {
+            ensure!(
+                next.previous_device_ids
+                    .starts_with(&self.previous_device_ids)
+                    && next
+                        .previous_device_ids
+                        .get(self.previous_device_ids.len())
+                        .map(String::as_str)
+                        == Some(previous),
+                "Cloud didn’t confirm the replacement runner."
+            );
+        }
+        Ok(ready)
+    }
+
     pub(super) fn guest_id(&self) -> Result<&str> {
         let device_id = self
             .device_id
@@ -248,9 +296,16 @@ impl ReadySandbox {
             "The sandbox isn’t ready for this chat."
         );
         let device_id = record.guest_id()?;
+        if record.runner.is_some() {
+            ensure!(
+                record.is_cloud_runner()
+                    && record.replacing_device.is_none()
+                    && !record.previous_device_ids.iter().any(|id| id == device_id),
+                "Cloud hasn’t confirmed this runner device."
+            );
+        }
         let remote_project_id = record
-            .remote_project_id
-            .as_deref()
+            .guest_project_id()
             .filter(|id| valid_id(id))
             .context("The sandbox didn’t report its project.")?;
         Ok(Self {
@@ -259,13 +314,6 @@ impl ReadySandbox {
             remote_project_id: remote_project_id.to_owned(),
         })
     }
-}
-
-pub(super) fn valid_id(id: &str) -> bool {
-    !matches!(id, "" | "." | "..")
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
 fn unchanged(previous: &Option<String>, current: &Option<String>) -> bool {

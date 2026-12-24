@@ -7,6 +7,7 @@ use crate::{
     model_picker::ModelPicker,
     navigation::{Cursor, Navigation},
     slash::{Availability, Command, Token},
+    submission::PromptSource,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,7 +63,7 @@ impl Menu {
 
 impl ChatPane {
     pub(crate) fn open(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.api.client.is_runner() || self.busy.is_some() {
             return;
         }
         if self.menu.kind == Some(kind) {
@@ -87,7 +88,8 @@ impl ChatPane {
             return;
         }
         let editor = self.editor.read(cx);
-        let token = if self.bot != crate::BotState::Ordinary
+        let token = if self.api.client.is_runner()
+            || self.bot != crate::BotState::Ordinary
             || self.draft.queue_attribution().is_some()
             || editor.is_composing()
         {
@@ -175,7 +177,7 @@ impl ChatPane {
     }
 
     pub(crate) fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_compose(cx) || self.busy.is_some() {
+        if self.api.client.is_runner() || !self.can_compose(cx) || self.busy.is_some() {
             return;
         }
         if self.loading_commands() {
@@ -222,7 +224,12 @@ impl ChatPane {
                         }
                     }
                     Command::Compact => {
-                        self.enqueue("/compact".into(), Vec::new(), Delivery::Queue, cx)
+                        self.enqueue(
+                            "/compact".into(),
+                            PromptSource::Command,
+                            Delivery::Queue,
+                            cx,
+                        );
                     }
                     Command::Fork => self.execute(Action::Fork, window, cx),
                     Command::Configure(pick) => self.pick(pick, window, cx),

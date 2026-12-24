@@ -71,8 +71,18 @@ pub struct Save {
     version: Option<String>,
 }
 
+pub(crate) async fn verify_write(client: &Client) -> anyhow::Result<()> {
+    if client.is_runner() {
+        client.verify_runner().await?;
+    }
+    Ok(())
+}
+
 impl Save {
     pub async fn send(self, client: Client, path: String) -> Result<Snapshot, Issue> {
+        verify_write(&client)
+            .await
+            .map_err(|error| Issue::Failure(error.to_string()))?;
         let url = paths::fs("document", &path);
         let content = self.text.to_string();
         let result = match self.version {

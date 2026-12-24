@@ -3,7 +3,7 @@ use desktop_core::navigation::Pane;
 
 impl Review {
     pub fn apply(&mut self, pane: &Pane, cx: &mut Context<Self>) {
-        if !self.active() {
+        if !self.active() || self.client.is_runner() {
             return;
         }
         let next = if let Some(binding) = &mut self.binding {

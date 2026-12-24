@@ -10,7 +10,7 @@ use crate::{
     config::Pick,
     model_change::{AppliedModel, ModelChange},
     question::Answers,
-    session::{Attachment, Detail, Goal, Queued},
+    session::{Attachment, Detail, Goal, Queued, Runner, RunnerRead},
 };
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -98,6 +98,20 @@ impl Receipt {
         Ok(())
     }
 
+    fn runner(mut self, session: &str, message: &str, priority: bool) -> Result<Self> {
+        let valid = match (self.delivered.as_deref(), self.queue_item_id.as_deref()) {
+            (Some("sent"), None) => !priority,
+            (Some("sent" | "queued"), Some(id)) => id == message,
+            _ => false,
+        };
+        ensure!(
+            self.accepted && self.session_id.as_deref() == Some(session) && valid,
+            "Couldn’t verify delivery on this runner."
+        );
+        self.steer_declined = false;
+        Ok(self)
+    }
+
     pub fn placement(&self, requested: Delivery) -> Placement {
         match self.delivered.as_deref() {
             Some("sent") => Placement::Sent,
@@ -150,6 +164,7 @@ pub(crate) enum Effect {
     Open(String),
     Goal(Option<Goal>),
     Answered(Option<String>),
+    AnswerQueued(String),
     Configured(Pick, Vec<Setting>),
     ModelChanged(AppliedModel),
 }
@@ -159,11 +174,13 @@ pub(crate) struct SessionApi {
     pub client: Client,
     pub path: String,
     pub session: String,
+    runner: Option<Runner>,
 }
 
 impl SessionApi {
     pub fn new(client: Client, id: &str) -> Self {
         Self {
+            runner: client.is_runner().then(Runner::default),
             client,
             path: format!("/v1/sessions/{}", segment(id)),
             session: id.to_owned(),
@@ -173,42 +190,39 @@ impl SessionApi {
         format!("{}/{suffix}", self.path)
     }
 
-    pub async fn visible_queue(&self) -> Result<Vec<Queued>> {
-        let items: Vec<Queued> = self.client.get(&self.route("queue")).await?;
-        ensure!(
-            items.iter().all(|item| item.belongs_to(&self.session)),
-            "Queue does not belong to this chat."
-        );
-        Ok(items)
-    }
-
-    pub async fn delivery_snapshot(&self, message: &str, from: Option<u64>) -> Result<Detail> {
-        let queue = self.visible_queue().await?;
-        let mut detail: Detail = self.client.get(&self.path).await?;
-        ensure!(
-            detail.session.id.eq_ignore_ascii_case(&self.session),
-            "Session does not belong to this chat."
-        );
-        detail.prompt_queue.extend(queue);
-        if let Some(from) = from
-            && !detail.received(message)
-            && let Some(gap) = detail.gap(from)?
-        {
-            detail.earlier_echoes = gap.read(self).await?;
-        }
+    pub async fn detail(&self, read: Option<RunnerRead>) -> Result<Detail> {
+        let mut detail = match &self.runner {
+            Some(runner) => runner.detail(self).await,
+            None => self.client.get(&self.path).await,
+        }?;
+        detail.read = read;
         Ok(detail)
     }
 
+    pub async fn visible_queue(&self) -> Result<Vec<Queued>> {
+        let items: Vec<Queued> = self.client.get(&self.route("queue")).await?;
+        Queued::validate(&items, &self.session, self.runner.is_some())?;
+        Ok(items)
+    }
+
     pub async fn send(&self, prompt: &Prompt) -> Result<Receipt> {
-        let receipt: Receipt = self
-            .client
-            .post_prompt(&self.route("prompt"), prompt)
-            .await?;
+        let path = self.route("prompt");
+        if self.runner.is_some() {
+            let body = Runner::prompt(prompt)?;
+            self.client.verify_runner().await?;
+            let receipt: Receipt = self.client.post_prompt(&path, &body).await?;
+            return receipt.runner(&self.session, &prompt.message_id, false);
+        }
+        let receipt: Receipt = self.client.post_prompt(&path, prompt).await?;
         receipt.validate(&self.session, &prompt.message_id)?;
         Ok(receipt)
     }
 
     pub async fn send_app(&self, prompt: &crate::plugin_app::AppPrompt) -> Result<()> {
+        ensure!(
+            self.runner.is_none(),
+            "Runner chats don’t support app messages."
+        );
         let receipt: Receipt = self.client.post(&self.route("prompt"), prompt).await?;
         ensure!(
             receipt.accepted,
@@ -219,6 +233,16 @@ impl SessionApi {
 
     pub async fn execute(&self, action: Action) -> Result<Effect> {
         let client = &self.client;
+        let action = if self.runner.is_some() {
+            let action = Runner::action(action)?;
+            if let Action::SendNow(id) = &action {
+                Queued::runner_priority(&self.visible_queue().await?, id)?;
+            }
+            client.verify_runner().await?;
+            action
+        } else {
+            action
+        };
         let action_id = Uuid::new_v4();
         match action {
             Action::Stop => {
@@ -270,7 +294,10 @@ impl SessionApi {
                     None => json!({"outcome":"cancelled","clientActionId":action_id}),
                 };
                 let route = self.route(&format!("questions/{}/answer", segment(&id)));
-                client.post::<Value>(&route, &body).await?;
+                let result = client.post::<Value>(&route, &body).await?;
+                if self.runner.is_some() {
+                    return Runner::answer(id, result);
+                }
                 return Ok(Effect::Answered(None));
             }
             Action::Plan { exit, follow_up } => {
@@ -297,6 +324,11 @@ impl SessionApi {
                 client.delete::<Value>(&self.queue(&id)).await?;
                 return Ok(Effect::Removed(id));
             }
+            Action::SendNow(id) if self.runner.is_some() => {
+                let path = format!("{}/send-now", self.queue(&id));
+                let receipt: Receipt = client.post(&path, &json!({})).await?;
+                receipt.runner(&self.session, &id, true)?;
+            }
             Action::SendNow(id) => return self.steer(id, SteerAction::SendNow).await,
             Action::Reorder(ids) => {
                 client
@@ -312,6 +344,10 @@ impl SessionApi {
     }
 
     pub async fn steer(&self, id: String, action: SteerAction) -> Result<Effect> {
+        ensure!(
+            self.runner.is_none(),
+            "This runner doesn’t support steering."
+        );
         let path = self.queue(&id);
         let response = match action {
             SteerAction::SendNow => {
@@ -401,6 +437,32 @@ mod tests {
                 .validate("chat", "sent")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_runner_reports_actual_placement_without_warning_about_steering() {
+        let receipt = |delivery: &str, item: Option<&str>, priority: bool| {
+            serde_json::from_value::<Receipt>(json!({
+                "sessionId":"chat","accepted":true,"delivered":delivery,
+                "steerDeclined":true,"queueItemId":item
+            }))
+            .unwrap()
+            .runner("chat", "a", priority)
+        };
+        let sent = receipt("sent", None, false).unwrap();
+        assert!(sent.placement(Delivery::Queue) == Placement::Sent);
+        assert!(!sent.steer_declined);
+        let queued = receipt("queued", Some("a"), true).unwrap();
+        assert!(queued.placement(Delivery::Steer) == Placement::Queued);
+        assert!(!queued.steer_declined);
+        assert!(receipt("sent", Some("a"), true).is_ok());
+        assert!(receipt("sent", None, true).is_err());
+        for priority in [false, true] {
+            assert!(receipt("sent", Some("A"), priority).is_err());
+            assert!(receipt("queued", Some("A"), priority).is_err());
+            assert!(receipt("queued", None, priority).is_err());
+            assert!(receipt("steered", None, priority).is_err());
+        }
     }
 
     #[test]

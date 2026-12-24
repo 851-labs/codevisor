@@ -9,12 +9,14 @@ use crate::session::Attachment;
 
 const MAX_BYTES: u64 = 500 * 1024 * 1024;
 pub(crate) const MAX_FILES: usize = 10;
+pub(crate) const RUNNER_ATTACHMENTS_UNAVAILABLE: &str = "This runner can’t send attachments.";
 
 pub async fn upload(client: &Client, path: &Path) -> Result<serde_json::Value> {
     Ok(serde_json::to_value(upload_file(client, path).await?)?)
 }
 
 pub(crate) async fn upload_file(client: &Client, path: &Path) -> Result<Attachment> {
+    ensure!(!client.is_runner(), RUNNER_ATTACHMENTS_UNAVAILABLE);
     let name = path
         .file_name()
         .context("Choose a file to attach.")?
@@ -32,6 +34,7 @@ pub(crate) async fn upload_image(
     name: &str,
     image: &gpui::Image,
 ) -> Result<Attachment> {
+    ensure!(!client.is_runner(), RUNNER_ATTACHMENTS_UNAVAILABLE);
     let size = image.bytes.len() as u64;
     validate_size(size)?;
     send(

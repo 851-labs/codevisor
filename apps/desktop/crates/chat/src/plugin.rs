@@ -73,7 +73,7 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_compose(cx) || self.plugin.is_some() {
+        if self.api.client.is_runner() || !self.can_compose(cx) || self.plugin.is_some() {
             return;
         }
         let view = cx.new(|cx| {

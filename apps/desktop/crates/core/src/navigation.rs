@@ -1,4 +1,5 @@
 mod activity;
+mod runner;
 
 pub use activity::{AgentPaneStatus, TerminalActivity};
 use serde::Deserialize;
@@ -67,6 +68,7 @@ pub struct Location {
 #[serde(rename_all = "camelCase")]
 pub struct Session {
     pub id: String,
+    pub server_id: Option<String>,
     pub project_id: String,
     pub title: String,
     pub workspace_id: Option<String>,
@@ -116,6 +118,10 @@ impl Session {
 impl Attention {
     pub async fn toggle(self, session_id: &str, client: &crate::Client) -> anyhow::Result<()> {
         let path = format!("/v1/sessions/{}", crate::segment(session_id));
+        anyhow::ensure!(
+            self.unread || !client.is_runner(),
+            "This sandbox doesn’t support marking chats unread."
+        );
         let (action, body) = if self.unread {
             ("read", serde_json::json!({"throughSequence":self.sequence}))
         } else {

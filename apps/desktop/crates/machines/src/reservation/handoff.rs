@@ -1,6 +1,6 @@
 use super::{
-    Confirmed, Phase, Progress, ProjectSource, ReadySandbox, Reservation, Service, Workspace,
-    workspace::Next, workspace_id,
+    Confirmed, Phase, Progress, ProjectSource, ReadySandbox, Reservation, Sandbox, Service,
+    Workspace, workspace::Next, workspace_id,
 };
 use anyhow::{Result, bail, ensure};
 use std::time::Duration;
@@ -33,6 +33,12 @@ impl<S: Service> Reservation<S> {
         }
         self.prepare_handoff(&mut progress, workspace.as_deref())
             .await?;
+        if let Phase::ClaimedRunner(record) = &mut progress.phase {
+            return self
+                .refresh_runner(record, workspace.as_deref())
+                .await
+                .map(Some);
+        }
         let Phase::Reserved(proof, assignment) = &mut progress.phase else {
             bail!("This reservation is no longer available.");
         };
@@ -52,12 +58,45 @@ impl<S: Service> Reservation<S> {
         };
         if let Some(workspace) = workspace {
             self.link(proof, assignment, &workspace, &ready).await?;
-            progress.phase = Phase::Claimed(workspace, ready.clone());
+            progress.phase = match proof.claimed_runner() {
+                Some(record) => Phase::ClaimedRunner(record),
+                None => Phase::Claimed(workspace, ready.clone()),
+            };
         } else {
             *assignment = Workspace::HandedOff(None);
         }
         self.check_active()?;
         Ok(Some(ready))
+    }
+
+    pub(super) async fn refresh_runner(
+        &self,
+        previous: &mut Sandbox,
+        workspace: Option<&str>,
+    ) -> Result<ReadySandbox> {
+        ensure!(
+            matches!(self.project, ProjectSource::Composer)
+                && workspace.is_some()
+                && workspace == previous.workspace_id.as_deref(),
+            "The sandbox belongs to another workspace."
+        );
+        let id = &self.request.sandbox_id;
+        let candidate = self.service.read(id).await?;
+        self.check_active()?;
+        let ready = previous.runner_successor(&candidate)?;
+        ensure!(
+            self.service.registered(&candidate).await?,
+            "The sandbox runner is offline."
+        );
+        self.check_active()?;
+        let confirmed = self.service.read(id).await?;
+        self.check_active()?;
+        ensure!(
+            candidate.runner_successor(&confirmed)? == ready,
+            "The sandbox runner changed while checking its connection."
+        );
+        *previous = confirmed;
+        Ok(ready)
     }
 
     async fn prepare_handoff(

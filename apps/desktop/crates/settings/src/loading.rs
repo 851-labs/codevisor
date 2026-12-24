@@ -10,7 +10,12 @@ impl SettingsPane {
             self.refresh_notification_authorization(cx);
         }
 
-        match (page, self.client().cloned()) {
+        let client = if matches!(&page, Page::Tab(Updates)) {
+            self.machine.as_ref().map(|machine| machine.client.clone())
+        } else {
+            self.client().cloned()
+        };
+        match (page, client) {
             (Page::Tab(General), client) => {
                 self.screen.get_or_insert_with(general::local);
                 if let Some(client) = client {
@@ -21,12 +26,14 @@ impl SettingsPane {
             (Page::Tab(Shortcuts), _) => self.screen = Some(Box::new(shortcuts::ShortcutsPage)),
             (Page::Tab(Developer), _) => self.screen = Some(Box::new(features::Developer)),
             (Page::Tab(Account), None) => self.screen = Some(account::local()),
-            (_, None) => self.screen = Some(Box::new(Connect)),
-            (Page::Tab(tab @ (Machines | Sandboxes)), Some(_)) => {
-                if let Some(event) = self.machine_page.request(tab) {
+            (Page::Tab(tab @ (Machines | Sandboxes)), _) => {
+                if self.machine.is_none() {
+                    self.screen = Some(Box::new(Connect));
+                } else if let Some(event) = self.machine_page.request(tab) {
                     cx.emit(event);
                 }
             }
+            (_, None) => self.screen = Some(Box::new(Connect)),
             (Page::Tab(Voice), Some(_)) => self.reload_voice(cx),
             (Page::Tab(Account), Some(client)) => {
                 let cloud = self.cloud.clone();
@@ -111,9 +118,11 @@ struct Connect;
 
 impl Screen for Connect {
     fn body(&self, ui: &Ui) -> Div {
-        ui.section(
-            "",
-            vec![ui.connect("These settings apply to a connected machine.")],
-        )
+        let detail = if ui.pane.machine.is_some() {
+            "This sandbox runs chats and workspace tools. Choose a machine to manage these settings."
+        } else {
+            "These settings apply to a connected machine."
+        };
+        ui.section("", vec![ui.connect(detail)])
     }
 }

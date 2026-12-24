@@ -225,8 +225,23 @@ impl Desk {
                             mode,
                             previous: self.destination(),
                         };
-                        self.write_document(write, window, cx);
-                        return;
+                        if self.client.is_runner() {
+                            if let Some(pane) = self.write_runner_file(
+                                &write.ws,
+                                &write.id,
+                                &write.path,
+                                write.original.as_ref(),
+                            ) {
+                                self.accept_document(&write, pane, window, cx);
+                            } else {
+                                self.notice =
+                                    Some("Could not open this file in the sandbox.".into());
+                                cx.notify();
+                            }
+                        } else {
+                            self.write_document(write, window, cx);
+                            return;
+                        }
                     }
                 }
                 _ => {}

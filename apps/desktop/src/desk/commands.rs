@@ -65,6 +65,15 @@ pub(crate) enum Command {
 use Command::*;
 
 impl Command {
+    pub(super) fn supported_on_runner(self) -> bool {
+        match self {
+            NewBot | NewProject | SideChat | Browser | Archive | Bots => false,
+            #[cfg(feature = "screen")]
+            Screen | Simulator => false,
+            _ => true,
+        }
+    }
+
     pub(super) fn tab_only(self) -> bool {
         matches!(
             self,
@@ -78,6 +87,7 @@ type TabAction = (Command, &'static str, IconName);
 pub(super) fn tab_actions(
     machine: &desktop_core::navigation::Machine,
     remote: bool,
+    runner: bool,
 ) -> impl Iterator<Item = &'static TabAction> {
     #[cfg(feature = "screen")]
     let supported = move |(command, _, _): &&TabAction| match command {
@@ -90,7 +100,10 @@ pub(super) fn tab_actions(
         let _ = (machine, remote);
         |_: &&TabAction| true
     };
-    TAB_ACTIONS.iter().filter(supported)
+    TAB_ACTIONS
+        .iter()
+        .filter(move |(command, _, _)| !runner || command.supported_on_runner())
+        .filter(supported)
 }
 
 const TAB_ACTIONS: &[TabAction] = &[
@@ -152,6 +165,9 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.client.is_runner() && !command.supported_on_runner() {
+            return;
+        }
         if self.bots.is_some() && command.tab_only() {
             return;
         }
@@ -312,8 +328,12 @@ impl Desk {
     }
 
     pub(super) fn tab(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
-        if !tab_actions(&self.machine, self.client.is_remote())
-            .any(|(action, _, _)| *action == command)
+        if !tab_actions(
+            &self.machine,
+            self.client.is_remote(),
+            self.client.is_runner(),
+        )
+        .any(|(action, _, _)| *action == command)
         {
             self.notice = Some("This machine does not support the selected pane.".into());
             cx.notify();
@@ -448,7 +468,7 @@ mod tests {
             let machine: desktop_core::navigation::Machine = serde_json::from_value(serde_json::json!({
                 "id":"test", "name":"Development", "version":"1", "platform":platform, "features":features
             })).unwrap();
-            tab_actions(&machine, remote)
+            tab_actions(&machine, remote, false)
                 .map(|(action, _, _)| *action)
                 .filter(|action| matches!(action, Screen | Simulator))
                 .collect::<Vec<_>>()

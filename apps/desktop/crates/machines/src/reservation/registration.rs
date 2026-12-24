@@ -58,7 +58,18 @@ impl Registration {
                 .is_none_or(|id| device.identifies(id)),
             "The sandbox machine doesn’t match its device."
         );
-        Self::verified(record, device.ephemeral.as_ref(), owner, device.online)
+        let runner = record.is_cloud_runner();
+        if runner {
+            ensure!(
+                device
+                    .server_id
+                    .as_ref()
+                    .is_none_or(|id| id == &device.device_id),
+                "The runner’s server identity changed."
+            );
+        }
+        let online = device.online && (!runner || device.tunnel.is_some());
+        Self::verified(record, device.ephemeral.as_ref(), owner, online)
     }
 
     pub(super) fn in_roster(record: &Sandbox, roster: &Roster, owner: &str) -> Result<Self> {

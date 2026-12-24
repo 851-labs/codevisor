@@ -150,7 +150,12 @@ impl Review {
     }
 
     fn load(&mut self, load: Load, cx: &mut Context<Self>) {
-        if !self.active() || (matches!(load, Load::Poll) && self.work.is_some()) {
+        if !self.active() {
+            return;
+        }
+        if matches!(load, Load::Poll)
+            && (self.work.is_some() || (self.client.is_runner() && self.changes.page().is_none()))
+        {
             return;
         }
         let Some(request) = self.changes.begin(load) else {

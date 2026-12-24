@@ -64,6 +64,17 @@ impl Catalog {
         }
     }
 
+    pub fn current_model(&self, harness: &str) -> Option<Model> {
+        let cap = self.capability(harness)?;
+        if !cap.offers_models() {
+            return None;
+        }
+        match cap.model() {
+            Some(field) => Model::from_setting(harness, field, &field.current_value),
+            None => Some(cap.harness_default()),
+        }
+    }
+
     pub fn default_settings(&self, model: &Model) -> Option<&[Setting]> {
         let capability = self.capability(&model.harness)?;
         if !capability.offers_models() {
@@ -201,6 +212,23 @@ pub(crate) fn capability_path(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn current_model_uses_the_offered_value_on_the_matching_harness_only() {
+        let catalog: Catalog = serde_json::from_value(json!({"harnesses":[
+            {"harness":{"id":"codex","enabled":true},"configOptions":[
+                {"id":"model","name":"Model","category":"model","currentValue":"second",
+                 "options":[{"name":"First","value":"first"},{"name":"Second","value":"second"}]}]},
+            {"harness":{"id":"other","enabled":true},"configOptions":[]}
+        ]}))
+        .unwrap();
+        assert_eq!(catalog.current_model("codex").unwrap().value, "second");
+        assert!(catalog.current_model("absent").is_none());
+        assert!(catalog.current_model("other").unwrap().field.is_none());
+        let mut changed = catalog;
+        changed.harnesses[0].config_options[0].current_value = "gone".into();
+        assert!(changed.current_model("codex").is_none());
+    }
 
     #[test]
     fn scoped_settings_require_the_requested_harness_account_field_and_applied_model() {

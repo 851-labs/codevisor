@@ -197,7 +197,8 @@ impl SettingsPane {
     }
 
     fn client(&self) -> Option<&Client> {
-        Some(&self.machine.as_ref()?.client)
+        let client = &self.machine.as_ref()?.client;
+        (!client.is_runner()).then_some(client)
     }
 
     pub fn saving(&self) -> bool {
@@ -212,10 +213,11 @@ impl SettingsPane {
         self.form.is_some() || self.confirmation.is_some()
     }
 
-    pub fn set_machine_routes(&mut self, peers: Vec<(String, Client)>, cx: &mut Context<Self>) {
+    pub fn set_machine_routes(&mut self, mut peers: Vec<(String, Client)>, cx: &mut Context<Self>) {
+        self.set_update_routes(peers.clone(), cx);
+        peers.retain(|(_, client)| !client.is_runner());
         self.set_harness_routes(peers.clone(), cx);
-        self.set_project_routes(peers.clone(), cx);
-        self.set_update_routes(peers, cx);
+        self.set_project_routes(peers, cx);
     }
 
     pub fn set_preferences(

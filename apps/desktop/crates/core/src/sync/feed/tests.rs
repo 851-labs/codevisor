@@ -1,3 +1,5 @@
+mod runner;
+
 use super::*;
 use Step::*;
 use futures_util::stream::{self, BoxStream};
@@ -195,6 +197,7 @@ fn replacement() -> Value {
 enum Step {
     Info(Value),
     Snapshot(u64),
+    Data(Value),
     Open(u64, Vec<Value>),
 }
 
@@ -202,9 +205,16 @@ struct Script(VecDeque<Step>);
 
 fn script<const N: usize>(expected: Value, steps: [Step; N]) -> (Feed, impl Future<Output = ()>) {
     let expected: Machine = serde_json::from_value(expected).unwrap();
+    script_with_identity(Identity::server(&expected, None), steps)
+}
+
+fn script_with_identity<const N: usize>(
+    expected: Option<Identity>,
+    steps: [Step; N],
+) -> (Feed, impl Future<Output = ()>) {
     let (tx, updates) = mpsc::channel(4);
     let (reload, reloads) = mpsc::channel(1);
-    let task = run(Script(steps.into()), Identity::pin(&expected), tx, reloads);
+    let task = run(Script(steps.into()), expected, tx, reloads);
     (Feed { updates, reload }, task)
 }
 
@@ -219,13 +229,14 @@ impl Source for Script {
     }
 
     async fn navigation(&mut self) -> Result<Navigation> {
-        let Some(Snapshot(event_cursor)) = self.0.pop_front() else {
-            panic!("Unexpected navigation request")
-        };
-        Ok(Navigation {
-            event_cursor,
-            ..Navigation::default()
-        })
+        match self.0.pop_front() {
+            Some(Data(data)) => Ok(serde_json::from_value(data)?),
+            Some(Snapshot(event_cursor)) => Ok(Navigation {
+                event_cursor,
+                ..Navigation::default()
+            }),
+            _ => panic!("Unexpected navigation request"),
+        }
     }
 
     async fn events(&mut self, cursor: u64) -> Result<Self::Socket> {

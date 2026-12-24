@@ -13,6 +13,7 @@ use gpui_kit_assets::IconName;
 
 impl ChatPane {
     pub(crate) fn thumbnails(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let runner = self.api.client.is_runner();
         row()
             .id("attachments")
             .w_full()
@@ -22,21 +23,25 @@ impl ChatPane {
                 self.files
                     .iter()
                     .enumerate()
-                    .map(|(index, file)| thumbnail(index, file, cx)),
+                    .map(|(index, file)| thumbnail(index, file, runner, cx)),
             )
     }
 }
 
-fn thumbnail(index: usize, file: &Entity<Chip>, cx: &Context<ChatPane>) -> Stateful<Div> {
+fn thumbnail(
+    index: usize,
+    file: &Entity<Chip>,
+    runner: bool,
+    cx: &Context<ChatPane>,
+) -> Stateful<Div> {
     let chip = file.read(cx);
     let id = file.entity_id();
     let face = match chip.visual() {
-        Some(kind) => visual(chip, kind, cx),
-        None => document(&chip.name, cx),
+        Some(kind) if !runner => visual(chip, kind, cx),
+        _ => document(&chip.name, cx),
     };
     let face = face
         .relative()
-        .cursor_pointer()
         .overflow_hidden()
         .border_1()
         .border_color(cx.theme().border)
@@ -46,8 +51,12 @@ fn thumbnail(index: usize, file: &Entity<Chip>, cx: &Context<ChatPane>) -> State
         .group("composer-attachment")
         .relative()
         .flex_none()
-        .child(activate(face, index, id, chip, cx))
-        .child(remove_button(index, id, &chip.name, cx))
+        .child(if runner {
+            face.id(("unavailable-file", index))
+        } else {
+            activate(face.cursor_pointer(), index, id, chip, cx)
+        })
+        .child(remove_button(index, id, &chip.name, cx).when(runner, |button| button.visible()))
 }
 
 fn activate(

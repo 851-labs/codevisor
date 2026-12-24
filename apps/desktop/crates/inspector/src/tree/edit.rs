@@ -1,5 +1,5 @@
 use super::*;
-use crate::{clipboard, transfer};
+use crate::{clipboard, document::verify_write, transfer};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -129,7 +129,10 @@ impl Tree {
         let client = self.client.clone();
         run(
             cx,
-            async move { client.post::<Value>(&url, &body).await },
+            async move {
+                verify_write(&client).await?;
+                client.post::<Value>(&url, &body).await
+            },
             move |this, result, cx| {
                 this.busy = false;
                 match result {
@@ -178,9 +181,14 @@ impl Tree {
         }
         self.busy = true;
         self.message = None;
+        let client = self.client.clone();
+        let destination = folder.clone();
         run(
             cx,
-            transfer::upload(self.client.clone(), folder.clone(), files),
+            async move {
+                verify_write(&client).await?;
+                transfer::upload(client, destination, files).await
+            },
             move |this, result, cx| {
                 this.busy = false;
                 if result.is_ok() {

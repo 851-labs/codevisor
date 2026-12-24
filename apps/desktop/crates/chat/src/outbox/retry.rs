@@ -1,7 +1,7 @@
 use super::{Attempt, Finished, Outbox, delivery::Outgoing};
 use crate::{
     action::{Delivery, SessionApi},
-    session::Detail,
+    session::{Detail, RunnerRead},
 };
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::Client;
@@ -26,7 +26,8 @@ impl Outbox {
             return;
         };
         let delivery = entry.delivery();
-        if delivery.is_bot() != self.bot.conversation() {
+        let runner = self.api.client.is_runner();
+        if delivery.is_bot() != self.bot.conversation() || (runner && delivery.is_bot()) {
             entry.state = Attempt::Failed("The chat changed before delivery.".into());
             cx.notify();
             return;
@@ -41,6 +42,7 @@ impl Outbox {
             })
         });
         let api = self.api.clone();
+        let read = self.reads.begin();
         let from = (!delivery.is_bot()).then(|| self.retry_from());
         let message = id.to_owned();
         let key = message.clone();
@@ -56,7 +58,7 @@ impl Outbox {
                     }
                     None => Vec::new(),
                 };
-                let detail = api.delivery_snapshot(&message, from).await?;
+                let detail = api.delivery_snapshot(&message, from, read).await?;
                 let bot_echo = match delivery {
                     Delivery::Bot { after_sequence } if !detail.received(&message) => {
                         api.bot_delivered(&message, after_sequence).await?
@@ -83,12 +85,22 @@ impl Outbox {
             return;
         }
         self.requests.remove(id);
+        let result = result.and_then(|check| {
+            if check.detail.runner {
+                ensure!(
+                    self.install(&check.detail),
+                    "The chat changed while checking delivery. Try again."
+                );
+            }
+            Ok(check)
+        });
         if let Ok(check) = &result {
             if check.bot_echo {
                 self.entries.confirm_bot(|message| message == id);
             }
             if self
-                .cursor
+                .reads
+                .cursor()
                 .is_none_or(|cursor| cursor <= check.detail.event_cursor)
             {
                 self.paused = check.detail.update_gate.is_some();
@@ -96,7 +108,7 @@ impl Outbox {
         }
         self.entries.checked(
             id,
-            self.cursor,
+            self.reads.cursor(),
             result
                 .as_ref()
                 .map(|check| &check.detail)
@@ -184,6 +196,37 @@ enum BotLookup {
 }
 
 impl SessionApi {
+    async fn delivery_snapshot(
+        &self,
+        message: &str,
+        from: Option<u64>,
+        read: Option<RunnerRead>,
+    ) -> Result<Detail> {
+        let queue = if self.client.is_runner() {
+            Vec::new()
+        } else {
+            self.visible_queue().await?
+        };
+        let mut detail = self.detail(read).await?;
+        ensure!(
+            detail.belongs_to(&self.session),
+            "Session does not belong to this chat."
+        );
+        detail.prompt_queue.extend(queue);
+        let from = if read.is_some_and(|read| read.rolled_back(detail.event_cursor)) {
+            Some(0)
+        } else {
+            from
+        };
+        if let Some(from) = from
+            && !detail.received(message)
+            && let Some(gap) = detail.gap(from)?
+        {
+            detail.earlier_echoes = gap.read(self).await?;
+        }
+        Ok(detail)
+    }
+
     async fn bot_delivered(&self, id: &str, after: Option<u64>) -> Result<bool> {
         let mut before = None;
         loop {

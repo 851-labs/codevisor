@@ -59,6 +59,16 @@ impl Desk {
         if writes.is_empty() {
             return false;
         }
+        if self.client.is_runner() {
+            let mut failed = false;
+            for (before, next) in writes {
+                let updated = self.write_runner_file(ws, &before.id, &next, Some(&before));
+                failed |= !updated
+                    .is_some_and(|pane| model::apply_write(&mut self.nav, Some(&before), pane));
+            }
+            self.finish_rename(failed, w, cx);
+            return false;
+        }
         let client = self.client.clone();
         let workspace = ws.to_string();
         run_in(
@@ -92,21 +102,24 @@ impl Desk {
                     });
                     failed |= !applied;
                 }
-                if failed {
-                    desk.notice = Some(
-                        "File renamed, but some tabs could not be updated. Reopen it from Files."
-                            .into(),
-                    );
-                    desk.refresh();
-                }
-                desk.reconcile(w, cx);
-                desk.show(false, w, cx);
-                desk.save(cx);
+                desk.finish_rename(failed, w, cx);
                 desk.documents.finish(&workspace);
                 desk.next_file(&workspace, w, cx);
             },
         )
         .detach();
         true
+    }
+
+    fn finish_rename(&mut self, failed: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if failed {
+            self.notice = Some(
+                "File renamed, but some tabs could not be updated. Reopen it from Files.".into(),
+            );
+            self.refresh();
+        }
+        self.reconcile(w, cx);
+        self.show(false, w, cx);
+        self.save(cx);
     }
 }

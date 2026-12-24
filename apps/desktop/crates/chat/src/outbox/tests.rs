@@ -1,7 +1,7 @@
 use super::{Deliveries, Message, Notice, QueueSnapshot};
 use crate::{
     action::{Delivery, Prompt, Receipt},
-    session::{Attachment, Detail},
+    session::{Attachment, Detail, Runner},
 };
 use serde_json::{Value, json};
 
@@ -331,6 +331,91 @@ fn queued_fallback_has_one_row_and_the_authoritative_queue_takes_over() {
     entries.reconcile(&queue, QueueSnapshot::Ordinary);
     assert!(entries.is_empty());
     assert_eq!(queue.queue().count(), 1);
+}
+
+fn runner_prompt() -> Prompt {
+    Prompt {
+        message_id: "id".into(),
+        client_action_id: uuid::Uuid::from_u128(15),
+        text: "same text".into(),
+        attachments: Vec::new(),
+        delivery: Delivery::Steer,
+    }
+}
+
+#[test]
+fn a_runner_queue_wins_over_a_misleading_or_late_sent_receipt() {
+    let mut queued = snapshot(
+        json!([{"id":"id","sessionId":"chat","text":"server edit"}]),
+        json!([]),
+    );
+    queued.runner = true;
+    for receipt_first in [true, false] {
+        let mut entries = Deliveries::new(true);
+        entries.push(runner_prompt(), vec![]);
+        entries.ready().unwrap().start(vec![]);
+        if receipt_first {
+            entries.finish("id", Ok(receipt("sent")));
+        }
+        entries.reconcile(&queued, QueueSnapshot::Ordinary);
+        if !receipt_first {
+            entries.finish("id", Ok(receipt("sent")));
+        }
+        assert!(entries.is_empty());
+        assert!(!entries.shows_in_transcript(queued.queue().next().unwrap()));
+        assert!(entries.retry("id").is_none());
+    }
+}
+
+#[test]
+fn a_withdrawn_runner_message_does_not_leave_a_permanent_local_queue_row() {
+    let mut empty = snapshot(json!([]), json!([]));
+    empty.runner = true;
+    let mut entries = Deliveries::new(true);
+    entries.push(runner_prompt(), vec![]);
+    entries.ready().unwrap().start(vec![]);
+    entries.finish("id", Ok(receipt("queued")));
+    assert_eq!(only(&entries).delivery, Delivery::Queue);
+    entries.reconcile(&empty, QueueSnapshot::Ordinary);
+    assert!(entries.is_empty());
+}
+
+#[test]
+fn runner_retries_preserve_wire_ids_and_stop_when_either_snapshot_confirms_the_send() {
+    let mut empty = snapshot(json!([]), json!([]));
+    empty.runner = true;
+    for mut confirmed in [
+        snapshot(
+            json!([{"id":"id","sessionId":"chat","text":"edited"}]),
+            json!([]),
+        ),
+        snapshot(json!([]), json!([{"messageId":"id","role":"user"}])),
+    ] {
+        confirmed.runner = true;
+        let mut entries = Deliveries::new(true);
+        entries.push(runner_prompt(), vec![]);
+        let send = |entries: &mut Deliveries| {
+            let request = entries.ready().unwrap().start(vec![]);
+            serde_json::to_value(Runner::prompt(&request).unwrap()).unwrap()
+        };
+        let original = send(&mut entries);
+        assert_eq!(
+            original,
+            json!({
+                "messageId":"id", "clientActionId":"00000000-0000-0000-0000-00000000000f",
+                "text":"same text", "delivery":"queue"
+            })
+        );
+        entries.finish("id", Err("offline".into()));
+        entries.retry("id").unwrap();
+        entries.checked("id", Some(10), Ok(&empty));
+        assert_eq!(send(&mut entries), original);
+        entries.finish("id", Err("lost receipt".into()));
+        entries.retry("id").unwrap();
+        entries.checked("id", Some(10), Ok(&confirmed));
+        assert!(entries.is_empty());
+        assert!(entries.ready().is_none());
+    }
 }
 
 #[test]

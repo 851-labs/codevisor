@@ -42,6 +42,25 @@ impl CloudSession {
             .header(AUTHORIZATION, self.authorization.clone())
     }
 
+    pub(super) fn runner_update_request(
+        &self,
+        sandbox: &str,
+        apply: bool,
+    ) -> Result<reqwest::RequestBuilder> {
+        ensure!(
+            !matches!(sandbox, "" | "." | "..")
+                && sandbox
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')),
+            "Invalid sandbox identifier."
+        );
+        let suffix = if apply { "/apply" } else { "" };
+        Ok(self.request(
+            Method::POST,
+            &format!("sandboxes/{}/update{suffix}", segment(sandbox)),
+        ))
+    }
+
     pub(super) fn plugin_consent_request(&self) -> reqwest::RequestBuilder {
         self.request(Method::POST, "plugins/consent")
     }
@@ -62,7 +81,17 @@ impl CloudSession {
 
 impl SettingsPane {
     pub fn set_cloud_session(&mut self, session: Option<CloudSession>, cx: &mut Context<Self>) {
+        let changed = match (&self.cloud, &session) {
+            (Some(old), Some(new)) => {
+                old.origin != new.origin || old.authorization != new.authorization
+            }
+            (None, None) => false,
+            _ => true,
+        };
         self.cloud = session;
+        if changed {
+            self.set_update_cloud(self.cloud.clone(), cx);
+        }
         if self.machine.is_none() {
             cx.notify();
             return;

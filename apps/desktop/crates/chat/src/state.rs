@@ -18,25 +18,46 @@ impl ChatPane {
             return;
         }
         let api = self.api.clone();
+        let connection = api.client.connection_id();
+        let read = self.outbox.read(cx).reads.begin();
         self.refresh_task = Some(run_in(
             window,
             cx,
-            async move { api.client.get::<Detail>(&api.path).await },
-            |this, result, window, cx| {
+            async move { api.detail(read).await },
+            move |this, result, window, cx| {
+                if read.is_some() && this.connection_id() != connection {
+                    return;
+                }
                 this.refresh_task = None;
+                if read.is_some() {
+                    let outbox = this.outbox.read(cx);
+                    if !outbox.active() {
+                        return;
+                    }
+                    let cursor = result.as_ref().ok().map(|detail| detail.event_cursor);
+                    if !outbox.reads.accepts(read, cursor) {
+                        this.reload = false;
+                        this.refresh(window, cx);
+                        return;
+                    }
+                }
                 match result {
-                    Ok(detail) if detail.session.id.eq_ignore_ascii_case(&this.session_id) => {
+                    Ok(detail) if detail.belongs_to(&this.session_id) => {
                         this.load_error = None;
-                        if this
+                        let runner = detail.runner && read.is_some();
+                        let rollback = this
                             .detail
                             .as_ref()
-                            .is_none_or(|prior| prior.event_cursor <= detail.event_cursor)
-                        {
+                            .is_some_and(|prior| detail.event_cursor < prior.event_cursor);
+                        if runner || !rollback {
                             this.apply_detail(detail, cx);
                         }
                     }
                     Ok(_) => this.load_error = Some("Session does not belong to this chat.".into()),
                     Err(err) => this.load_error = Some(err.to_string()),
+                }
+                if this.api.client.is_runner() && this.load_error.is_some() {
+                    this.scope = None;
                 }
                 if std::mem::take(&mut this.reload) {
                     this.refresh(window, cx);
@@ -46,6 +67,16 @@ impl ChatPane {
     }
 
     fn apply_detail(&mut self, detail: Detail, cx: &mut Context<Self>) {
+        if detail.runner
+            && self.detail.as_ref().is_some_and(|prior| {
+                detail.event_cursor < prior.event_cursor
+                    || self.outbox.read(cx).reads.reset_since(prior.read)
+            })
+        {
+            self.recall_task = None;
+            self.history = Default::default();
+            self.retried = None;
+        }
         let scope = Scope::new(&detail);
         let first = self.detail.is_none();
         if self
@@ -87,6 +118,9 @@ impl ChatPane {
     }
 
     pub(crate) fn inspect(&mut self, cx: &mut Context<Self>) {
+        if self.api.client.is_runner() {
+            return;
+        }
         let Some(scope) = self.scope.clone() else {
             return;
         };
@@ -140,7 +174,11 @@ impl ChatPane {
         let Some(detail) = &self.detail else {
             return;
         };
-        let config = Configuration::resolve(detail, self.catalog.capability(self.harness()));
+        let config = if detail.runner {
+            Configuration::default()
+        } else {
+            Configuration::resolve(detail, self.catalog.capability(self.harness()))
+        };
         let refresh_picker = self.menu.picker.is_some()
             && (catalog_changed
                 || config.options != self.configuration.options
@@ -154,7 +192,10 @@ impl ChatPane {
     }
 
     pub(crate) fn refresh_skills(&mut self, cx: &mut Context<Self>) {
-        if self.skills_task.is_some() || self.bot != crate::BotState::Ordinary {
+        if self.api.client.is_runner()
+            || self.skills_task.is_some()
+            || self.bot != crate::BotState::Ordinary
+        {
             return;
         }
         let Some(detail) = &self.detail else {

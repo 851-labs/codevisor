@@ -50,6 +50,8 @@ impl Machine {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ServerInfo {
+    #[serde(skip)]
+    pub runner_sandbox: Option<String>,
     pub id: String,
     pub machine_id: Option<String>,
     pub name: String,
@@ -63,6 +65,30 @@ pub(crate) struct ServerInfo {
 }
 
 impl ServerInfo {
+    pub async fn load(client: &desktop_core::Client) -> anyhow::Result<Self> {
+        let Some(device) = client.runner_device() else {
+            return client.get("/v1/info").await;
+        };
+        let machine = client.identify(Some(device)).await?;
+        let sandbox_id = client
+            .runner_sandbox_id()
+            .filter(|id| crate::sandbox::valid_id(id))
+            .map(str::to_owned)
+            .ok_or_else(|| anyhow::anyhow!("The sandbox connection changed."))?;
+        Ok(Self {
+            runner_sandbox: Some(sandbox_id),
+            id: machine.id,
+            machine_id: machine.machine_id,
+            name: machine.name,
+            version: machine.version,
+            platform: machine.platform,
+            arch: None,
+            icon: None,
+            cloud_device_id: Some(device.to_owned()),
+            features: machine.features,
+        })
+    }
+
     pub fn current(&self) -> Machine {
         Machine {
             id: self.id.clone(),

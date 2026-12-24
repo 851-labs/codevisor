@@ -229,17 +229,37 @@ impl View<'_, '_> {
             ))
     }
 
+    pub(super) fn runner_row(&self, sandbox: &Sandbox) -> Div {
+        row()
+            .gap(px(8.))
+            .child(self.sandbox_row(sandbox).min_w_0().flex_1())
+            .when_some(self.runner_button(sandbox), |row, button| row.child(button))
+    }
+
     fn sandbox_row(&self, sandbox: &Sandbox) -> Div {
         let id = sandbox.id.clone();
         let detail = sandbox.profile_name.as_ref().unwrap_or(&sandbox.provider);
+        let data = &self.pane.data;
+        let offline = sandbox.active()
+            && sandbox.runner.is_some()
+            && data
+                .info
+                .as_ref()
+                .and_then(|info| sandbox.runner_registration(info, &data.presence))
+                .is_some_and(|device| !device.online);
+        let status = if offline { "Offline" } else { sandbox.status() };
         let label = row()
             .gap(px(10.))
             .child(icon(vendor_icon(&sandbox.provider), 16.))
             .child(self.pair(sandbox.name.clone(), detail.clone()))
-            .child(self.badge(sandbox.status(), sandbox.active(), sandbox.transitioning()));
+            .child(self.badge(
+                status,
+                sandbox.active() && !offline,
+                sandbox.transitioning(),
+            ));
         self.link(
             format!("sandbox-{id}"),
-            format!("{}, {detail}, {}", sandbox.name, sandbox.status()),
+            format!("{}, {detail}, {status}", sandbox.name),
             label,
             move |pane, cx| pane.open_sandbox(id.clone(), cx),
         )

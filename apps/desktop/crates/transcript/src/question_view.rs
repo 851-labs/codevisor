@@ -225,7 +225,9 @@ impl TranscriptPane {
                     .child(icon(IconName::Check, 13.))
                     .child("Connected"),
             );
-        } else if request.server_id.is_none() && request.catalog_id.is_none() {
+        } else if self.client.is_runner()
+            || (request.server_id.is_none() && request.catalog_id.is_none())
+        {
             body = body.child(muted("Unavailable", cx));
         } else if let Some(host) = self.host.as_ref().filter(|_| !self.bot_archived()) {
             let connect = host.connect.clone();

@@ -46,6 +46,11 @@ impl Mirror {
         self.queued = None;
     }
 
+    pub fn reset(&mut self) {
+        self.waiting = None;
+        self.finished_at = None;
+    }
+
     pub fn finished(&mut self, request: &Request) -> bool {
         if self.waiting.as_ref() != Some(request) {
             return false;

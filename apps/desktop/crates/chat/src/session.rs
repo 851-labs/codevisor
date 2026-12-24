@@ -1,10 +1,18 @@
 mod echoes;
+mod reads;
+mod runner;
 
 use crate::{config::Setting, question::Request, slash::NativeSkills};
 use desktop_transcript::AppAttribution;
 pub(crate) use echoes::Echoes;
+pub(crate) use reads::{RunnerRead, SessionReads};
+pub(crate) use runner::Runner;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+
+pub(crate) fn same_message_id(left: &str, right: &str, runner: bool) -> bool {
+    left == right || (!runner && left.eq_ignore_ascii_case(right))
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -46,16 +54,53 @@ impl Queued {
         self.origin != "system" && self.steered
     }
 
-    pub fn matches_message(&self, id: &str, source: Option<&AppAttribution>) -> bool {
-        self.id.eq_ignore_ascii_case(id) && self.attribution.as_ref() == source
+    pub fn matches_message(&self, id: &str, source: Option<&AppAttribution>, runner: bool) -> bool {
+        same_message_id(&self.id, id, runner) && self.attribution.as_ref() == source
     }
 
-    pub fn belongs_to(&self, session: &str) -> bool {
+    fn belongs_to(&self, session: &str, runner: bool) -> bool {
+        if runner {
+            return self.session_id.as_deref() == Some(session) && !self.id.is_empty();
+        }
         !self.id.trim().is_empty()
             && self
                 .session_id
                 .as_ref()
                 .is_none_or(|id| id.eq_ignore_ascii_case(session))
+    }
+
+    pub fn validate(items: &[Self], session: &str, runner: bool) -> anyhow::Result<()> {
+        let mut ids = HashSet::new();
+        anyhow::ensure!(
+            items.iter().all(|item| item.belongs_to(session, runner)
+                && (!runner
+                    || (!item.steered
+                        && Runner::valid_message_id(&item.id)
+                        && ids.insert(item.id.as_str())))),
+            "Queue does not belong to this chat."
+        );
+        Ok(())
+    }
+
+    pub fn can_prioritize(&self, runner: bool, steering: bool) -> bool {
+        self.visible()
+            && if runner {
+                self.attachments.is_empty()
+            } else {
+                steering
+            }
+    }
+
+    pub fn runner_priority(items: &[Self], id: &str) -> anyhow::Result<()> {
+        let item = items
+            .iter()
+            .find(|item| item.id == id && item.visible())
+            .ok_or_else(|| anyhow::anyhow!("This message is no longer queued."))?;
+        anyhow::ensure!(
+            item.can_prioritize(true, false),
+            crate::upload::RUNNER_ATTACHMENTS_UNAVAILABLE
+        );
+        Ok(())
     }
 }
 
@@ -164,6 +209,10 @@ enum StateUpdate {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Detail {
     pub session: Summary,
+    #[serde(skip)]
+    pub runner: bool,
+    #[serde(skip)]
+    pub read: Option<RunnerRead>,
     pub prompt_queue: Vec<Queued>,
     pub event_cursor: u64,
     next_before: Option<String>,
@@ -186,6 +235,11 @@ pub(crate) struct Detail {
 }
 
 impl Detail {
+    pub fn belongs_to(&self, session: &str) -> bool {
+        self.session.id == session
+            || (!self.runner && self.session.id.eq_ignore_ascii_case(session))
+    }
+
     pub fn has_agent(&self) -> bool {
         !self.session.agent_session_id.is_empty()
     }
@@ -197,14 +251,30 @@ impl Detail {
     }
 
     pub fn fresh(&self) -> bool {
-        !self.has_agent()
+        !self.runner
+            && !self.has_agent()
             && self.messages().is_empty()
             && self.prompt_queue.is_empty()
             && !self.running()
     }
+    pub fn waiting_for_user(&self) -> bool {
+        self.session.sidebar_state == "waitingForUser"
+            || self.pending_question.is_some()
+            || self.pending_plan_approval
+            || self.session.pending_plan_approval
+    }
     pub fn running(&self) -> bool {
+        if self.runner && self.waiting_for_user() {
+            return false;
+        }
         self.session.sidebar_state == "inProgress"
-            || self.messages().last().is_some_and(|m| m.is_generating)
+            || if self.runner {
+                self.items
+                    .iter()
+                    .any(|m| m.role == "assistant" && m.is_generating)
+            } else {
+                self.messages().last().is_some_and(|m| m.is_generating)
+            }
     }
     pub fn last_assistant(&self) -> Option<&str> {
         let last = self.messages().last()?;
@@ -250,7 +320,8 @@ impl Detail {
     }
     fn unsettled_queue(&self) -> impl Iterator<Item = &Queued> + Clone {
         self.prompt_queue.iter().filter(|q| {
-            q.belongs_to(&self.session.id) && !self.echoed(&q.id, q.attribution.as_ref())
+            q.belongs_to(&self.session.id, self.runner)
+                && !self.echoed(&q.id, q.attribution.as_ref())
         })
     }
     pub fn reorder(&self, from: &str, to: &str) -> Option<Vec<String>> {
@@ -262,25 +333,38 @@ impl Detail {
         }
         let moved = ids.remove(source);
         ids.insert(target, moved);
+        if self.runner {
+            let mut reordered = ids.into_iter();
+            return self
+                .unsettled_queue()
+                .map(|item| {
+                    if item.visible() {
+                        reordered.next()
+                    } else {
+                        Some(item.id.clone())
+                    }
+                })
+                .collect();
+        }
         Some(ids)
     }
     pub fn echoed(&self, id: &str, source: Option<&AppAttribution>) -> bool {
-        self.earlier_echoes.contains(id, source)
+        self.earlier_echoes.contains(id, source, self.runner)
             || self.messages().iter().any(|m| {
                 m.is_prompt()
                     && m.attribution.as_ref() == source
                     && m.belongs_to(&self.session.id)
                     && m.message_id
                         .as_deref()
-                        .is_some_and(|v| v.eq_ignore_ascii_case(id))
+                        .is_some_and(|v| same_message_id(v, id, self.runner))
             })
     }
     pub fn received(&self, id: &str) -> bool {
         self.echoed(id, None)
             || self.prompt_queue.iter().any(|q| {
                 q.origin != "system"
-                    && q.belongs_to(&self.session.id)
-                    && q.matches_message(id, None)
+                    && q.belongs_to(&self.session.id, self.runner)
+                    && q.matches_message(id, None, self.runner)
             })
     }
 }

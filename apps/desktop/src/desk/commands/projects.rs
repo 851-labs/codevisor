@@ -4,6 +4,11 @@ use desktop_projects::{ManageProjects, MissingCheckout, ProjectEvent, ProjectPic
 use gpui::{Context, Entity, Focusable, Window, prelude::*};
 
 impl Desk {
+    fn project_client(&self, machine: &str) -> Option<desktop_core::Client> {
+        self.session_client(Some(machine))
+            .filter(|client| !client.is_runner())
+    }
+
     pub(in crate::desk) fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_project_on(&self.machine.id.clone(), window, cx)
     }
@@ -14,7 +19,7 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(client) = self.session_client(Some(machine)) else {
+        let Some(client) = self.project_client(machine) else {
             return;
         };
         let picker = cx.new(|cx| ProjectPicker::add_project(client, machine, window, cx));
@@ -27,7 +32,7 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(client) = self.session_client(Some(&missing.machine_id)) else {
+        let Some(client) = self.project_client(&missing.machine_id) else {
             return;
         };
         let picker = cx.new(|cx| ProjectPicker::checkout(client, missing.clone(), w, cx));
@@ -57,7 +62,7 @@ impl Desk {
                     return;
                 }
                 let target = picker.read(cx).machine_id().to_owned();
-                let Some(client) = desk.session_client(Some(&target)).filter(|client| {
+                let Some(client) = desk.project_client(&target).filter(|client| {
                     routes.iter().any(|(id, _, prior)| {
                         id == &target && prior.connection_id() == client.connection_id()
                     })
@@ -133,7 +138,7 @@ impl Desk {
     ) {
         if machine == self.machine.id {
             self.manage_projects(project.as_deref(), w, cx);
-        } else if let Some(client) = self.session_client(Some(machine)) {
+        } else if let Some(client) = self.project_client(machine) {
             self.dismiss(w, cx);
             self.send_to_peer(
                 PeerTarget {
@@ -152,6 +157,9 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         use crate::desk::settings::Request;
+        if self.client.is_runner() {
+            return;
+        }
         self.show_settings(
             project.map_or(
                 Request::Tab(desktop_settings::SettingsTab::Projects),

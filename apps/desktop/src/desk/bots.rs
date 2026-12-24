@@ -39,7 +39,11 @@ impl Desk {
             cx.new(|cx| BotSidebar::new_with_profile(client.clone(), &dir, &machine.id, w, cx));
         sidebar.update(cx, |sidebar, cx| {
             sidebar.use_window_selection(cx);
-            sidebar.set_routes(vec![(machine.clone(), client.clone())], cx)
+            let routes = (!client.is_runner())
+                .then(|| (machine.clone(), client.clone()))
+                .into_iter()
+                .collect();
+            sidebar.set_routes(routes, cx)
         });
         cx.subscribe_in(&sidebar, w, |this, _, event, w, cx| {
             this.bot_event(event, w, cx)
@@ -59,12 +63,15 @@ impl Desk {
     pub(super) fn configure_bots(&self, cx: &mut Context<Self>) {
         let mut routes = Vec::new();
         if self.offline.is_none() {
-            routes.push((self.machine.clone(), self.client.clone()));
+            if !self.client.is_runner() {
+                routes.push((self.machine.clone(), self.client.clone()));
+            }
             if self.visible {
                 for peer in &self.peers {
                     if let Some(desk) = peer.desk.upgrade()
                         && desk.read(cx).offline.is_none()
                         && let Some(client) = self.session_client(Some(&peer.machine.id))
+                        && !client.is_runner()
                         && client.connection_id() == peer.connection
                     {
                         routes.push((peer.machine.clone(), client));

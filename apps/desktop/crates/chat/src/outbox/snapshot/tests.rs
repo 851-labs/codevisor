@@ -151,7 +151,7 @@ fn partial_uploads_keep_their_slots_but_lose_all_local_sources_and_bot_placehold
     assert!(!data.contains("pending-"));
     let restored = serde_json::from_str::<SavedPrompt>(&data)
         .unwrap()
-        .restore()
+        .restore(false)
         .unwrap();
     assert_eq!(restored.files[0].attachment(), Some(&file("first")));
     assert_eq!(restored.files[2].attachment(), Some(&file("third")));
@@ -161,7 +161,7 @@ fn partial_uploads_keep_their_slots_but_lose_all_local_sources_and_bot_placehold
     assert!(restored.files[1].error().is_some());
     files[1] = Chip::uploaded(file("second"));
     let complete = SavedPrompt::capture(&message, files.iter().map(Upload::capture))
-        .restore()
+        .restore(false)
         .unwrap();
     assert!(complete.files.is_empty());
     assert_eq!(
@@ -200,6 +200,100 @@ fn rehydration_is_scoped_deduplicated_and_cannot_resurrect_a_discarded_send() {
     assert!(writes.borrow().last().unwrap().is_empty());
     let _ = bind(&mut current, "first", Some(snapshot));
     assert!(current.entries.is_empty());
+}
+
+#[test]
+fn runner_restart_and_rollback_preserve_distinct_messages_and_recheck_all_history() {
+    let mut inbox = outbox("chat");
+    inbox.entries = Deliveries::new(true);
+    let saved = |id: &str| {
+        let mut message = prompt(3, Delivery::Queue);
+        message.message_id = id.into();
+        SavedPrompt::capture(&message, std::iter::empty())
+    };
+    let snapshot = OutboxSnapshot {
+        machine: "sandbox".into(),
+        session: "chat".into(),
+        from_sequence: 500,
+        messages: vec![saved("a"), saved("A"), saved("a")],
+    };
+    let writes = bind(&mut inbox, "sandbox", Some(snapshot));
+    assert_eq!(inbox.entries.messages().count(), 2);
+    inbox.persistence.rewind();
+    inbox.persistence.rewind();
+    assert_eq!(writes.borrow().len(), 1);
+    assert_eq!(inbox.retry_from(), 0);
+    assert_eq!(writes.borrow()[0].from_sequence, 0);
+    let mut queue = detail(
+        json!([{"sessionId":"chat","text":"edited","id":"A"}]),
+        json!([]),
+    );
+    queue.runner = true;
+    inbox.entries.reconcile(&queue, QueueSnapshot::Ordinary);
+    let mut messages = inbox.entries.messages();
+    assert_eq!(messages.next().unwrap().id, "a");
+    assert!(messages.next().is_none());
+}
+
+#[test]
+fn runner_rollback_retires_old_confirmations_but_keeps_unsent_work() {
+    let mut entries = Deliveries::new(true);
+    let sent = prompt(1, Delivery::Steer);
+    let failed = prompt(2, Delivery::Queue);
+    let waiting = prompt(3, Delivery::Queue);
+    let failed_id = failed.message_id.clone();
+    let waiting_id = waiting.message_id.clone();
+    entries.push(sent, vec![]);
+    entries.push(failed, vec![]);
+    entries.push(waiting, vec![]);
+    let first = entries.ready().unwrap().start(vec![]);
+    entries.finish(&first.message_id, Ok(accepted()));
+    entries.ready().unwrap().start(vec![]);
+    entries.finish(&failed_id, Err("offline".into()));
+    entries.forget_confirmations();
+    assert_eq!(
+        entries
+            .messages()
+            .map(|entry| (entry.id, entry.notice))
+            .collect::<Vec<_>>(),
+        [
+            (failed_id.as_str(), Notice::Failed("offline")),
+            (waiting_id.as_str(), Notice::Waiting)
+        ]
+    );
+    assert!(entries.ready().is_none());
+}
+
+#[test]
+fn restored_runner_attachments_can_only_be_discarded() {
+    let mut entries = Deliveries::new(true);
+    let mut message = prompt(9, Delivery::Queue);
+    message.attachments.push(file("photo"));
+    assert!(Runner::prompt(&message).is_err());
+    let id = message.message_id.clone();
+    entries.insert(message, Vec::new(), Some("unconfirmed".into()));
+    assert!(!entries.messages().next().unwrap().can_retry(true));
+    assert!(entries.retry(&id).is_none());
+    assert!(entries.ready().is_none());
+    entries.discard(&id);
+    assert!(entries.is_empty());
+}
+
+#[test]
+fn a_runner_rejects_invalid_ids_without_normalizing_valid_ones() {
+    let mut message = prompt(1, Delivery::Steer);
+    for id in [String::new(), "🦐".repeat(101)] {
+        message.message_id = id;
+        assert!(Runner::prompt(&message).is_err());
+        assert!(
+            SavedPrompt::capture(&message, std::iter::empty())
+                .restore(true)
+                .is_none()
+        );
+    }
+    message.message_id = " A ".into();
+    let saved = SavedPrompt::capture(&message, std::iter::empty());
+    assert_eq!(saved.restore(true).unwrap().prompt.message_id, " A ");
 }
 
 #[test]

@@ -31,7 +31,8 @@ impl TranscriptPane {
     }
 
     fn account_target(&self) -> Option<Target> {
-        if !self.interactive()
+        if self.client.is_runner()
+            || !self.interactive()
             || self.connection.is_some()
             || self.subagent.is_some()
             || self.bot_thread.is_reader()

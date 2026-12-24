@@ -135,6 +135,9 @@ impl TranscriptPane {
             Phase::Loading { .. } => Spinner::new().into_any_element(),
             Phase::Media(view) => view.clone().into_any_element(),
             Phase::Text(document) => self.document_preview(viewer, document, cx),
+            Phase::AttachmentUnavailable => {
+                muted("This attachment isn’t available on this runner.", cx).into_any_element()
+            }
             Phase::Failed(error) => column()
                 .items_center()
                 .gap(px(8.))

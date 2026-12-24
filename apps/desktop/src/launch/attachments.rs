@@ -19,6 +19,8 @@ use std::{collections::HashMap, path::PathBuf};
 use uuid::Uuid;
 
 const LIMIT: usize = 10;
+const RUNNER_ATTACHMENTS_UNAVAILABLE: &str =
+    "This sandbox accepts text only. Paste text without files or images.";
 
 #[derive(Default)]
 pub(super) struct Attachments {
@@ -38,6 +40,21 @@ impl Attachments {
     pub fn staging(&self) -> bool {
         self.staging.is_some()
     }
+}
+
+fn clipboard_files(item: &ClipboardItem, runner: bool) -> Result<Vec<Source>, &'static str> {
+    let mut sources = Vec::new();
+    for entry in item.entries() {
+        match entry {
+            ClipboardEntry::String(_) => {}
+            _ if runner => return Err(RUNNER_ATTACHMENTS_UNAVAILABLE),
+            ClipboardEntry::Image(image) => sources.push(Source::Image(image.clone())),
+            ClipboardEntry::ExternalPaths(paths) => {
+                sources.extend(paths.paths().iter().cloned().map(Source::File))
+            }
+        }
+    }
+    Ok(sources)
 }
 
 impl Launcher {
@@ -72,7 +89,7 @@ impl Launcher {
     }
 
     fn attach(&mut self, photos: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.readonly() {
+        if self.readonly() || self.runner_destination() {
             return;
         }
         let paths = cx.prompt_for_paths(PathPromptOptions {
@@ -96,7 +113,7 @@ impl Launcher {
                         .into_iter()
                         .partition(|path| !photos || files::image_format(path).is_some());
                     this.add_files(valid, window, cx);
-                    if !rejected.is_empty() {
+                    if !rejected.is_empty() && !this.runner_destination() {
                         this.attachments.error =
                             Some("Choose an image or use Files to attach other items.".into());
                         cx.notify();
@@ -113,20 +130,14 @@ impl Launcher {
     }
 
     pub(super) fn paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
-        let mut sources = Vec::new();
-        for entry in item.entries() {
-            match entry {
-                ClipboardEntry::Image(image) => sources.push(Source::Image(image.clone())),
-                ClipboardEntry::ExternalPaths(paths) => {
-                    sources.extend(paths.paths().iter().cloned().map(Source::File))
-                }
-                _ => {}
+        match clipboard_files(item, self.runner_destination()) {
+            Ok(sources) if sources.is_empty() => return false,
+            Ok(sources) => self.queue_files(sources, cx),
+            Err(message) => {
+                self.attachments.error = Some(message.into());
+                cx.notify();
             }
         }
-        if sources.is_empty() {
-            return false;
-        }
-        self.queue_files(sources, cx);
         true
     }
 
@@ -141,6 +152,11 @@ impl Launcher {
     }
 
     fn queue_files(&mut self, mut sources: Vec<Source>, cx: &mut Context<Self>) {
+        if self.runner_destination() {
+            self.attachments.error = Some(RUNNER_ATTACHMENTS_UNAVAILABLE.into());
+            cx.notify();
+            return;
+        }
         if self.readonly() || sources.is_empty() {
             return;
         }
@@ -317,6 +333,9 @@ impl Launcher {
                 .child(text.clone())
                 .into_any_element(),
             Preview::File(size) => div().child(format!("{size} bytes")).into_any_element(),
+            Preview::Unavailable if self.runner_destination() => div()
+                .child("This file is unavailable. Remove it before sending.")
+                .into_any_element(),
             Preview::Unavailable => div()
                 .child("This file is unavailable. Reattach it before sending.")
                 .into_any_element(),
@@ -346,5 +365,37 @@ impl Launcher {
         self.attachments.preview = None;
         self.focus(window, cx);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{ExternalPaths, Image};
+
+    #[test]
+    fn runner_pastes_leave_text_to_the_editor_and_reject_files_and_images() {
+        let text = ClipboardItem::new_string("Keep this prompt".into());
+        assert!(clipboard_files(&text, true).unwrap().is_empty());
+
+        let path = PathBuf::from("draft.txt");
+        let files = ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                vec![path.clone()].into(),
+            ))],
+        };
+        assert!(clipboard_files(&files, true).is_err());
+        assert!(matches!(
+            clipboard_files(&files, false).unwrap().as_slice(),
+            [Source::File(file)] if file == &path
+        ));
+
+        let mut mixed = text;
+        mixed.entries.push(ClipboardEntry::Image(Image::empty()));
+        assert!(clipboard_files(&mixed, true).is_err());
+        assert!(matches!(
+            clipboard_files(&mixed, false).unwrap().as_slice(),
+            [Source::Image(_)]
+        ));
     }
 }

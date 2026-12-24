@@ -215,6 +215,14 @@ impl<'a, 'b> Ui<'a, 'b> {
     }
 
     pub fn connect(&self, detail: &'static str) -> Div {
+        if self.pane.machine.is_some() && self.pane.client().is_none() {
+            return self.link(
+                "open-machines",
+                "Choose a machine",
+                detail,
+                Action::go(Page::Tab(SettingsTab::Machines)),
+            );
+        }
         self.link(
             "connect-server",
             "Connect to a server",

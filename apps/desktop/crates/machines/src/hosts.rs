@@ -21,6 +21,7 @@ pub struct SandboxHost {
 
 impl SandboxHost {
     pub async fn load(client: &Client) -> Result<Self> {
+        ensure!(!client.is_runner(), "A chat runner can’t host sandboxes.");
         let (info, vendors) = tokio::try_join!(
             client.get::<ServerInfo>("/v1/info"),
             client.get::<Vendors>("/v1/sandbox-providers"),

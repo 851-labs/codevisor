@@ -29,6 +29,8 @@ pub struct Delta {
     #[serde(flatten)]
     changes: Navigation,
     deleted: Vec<Deletion>,
+    #[serde(skip)]
+    complete: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -49,8 +51,17 @@ enum Table {
 
 impl Navigation {
     pub fn apply(&mut self, delta: Delta) {
-        let Delta { changes, deleted } = delta;
+        let Delta {
+            changes,
+            deleted,
+            complete,
+        } = delta;
         if changes.event_cursor <= self.event_cursor {
+            return;
+        }
+        if complete {
+            *self = changes;
+            self.normalize();
             return;
         }
         self.event_cursor = changes.event_cursor;
@@ -125,7 +136,7 @@ impl Delta {
     }
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.trim() == id && !id.contains(char::is_control)
 }
 
@@ -139,3 +150,22 @@ impl fmt::Display for IdentityMismatch {
 }
 
 impl std::error::Error for IdentityMismatch {}
+
+pub fn is_identity_mismatch(error: &anyhow::Error) -> bool {
+    error.is::<IdentityMismatch>()
+}
+
+#[cfg(test)]
+mod mismatch_tests {
+    use super::*;
+
+    #[test]
+    fn mismatch_keeps_its_type_through_context_and_excludes_transport_errors() {
+        assert!(is_identity_mismatch(
+            &anyhow::Error::new(IdentityMismatch).context("identifying server")
+        ));
+        assert!(!is_identity_mismatch(&anyhow::anyhow!(
+            IdentityMismatch.to_string()
+        )));
+    }
+}
