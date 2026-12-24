@@ -9,12 +9,16 @@ use std::collections::BTreeMap;
 
 use super::{ActiveDraft, LaunchEvent, Launcher};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 pub(super) enum ModelSelection {
     #[default]
     Empty,
     Resolving {
         model: Model,
+        retry: Option<BTreeMap<String, String>>,
         _task: Task<()>,
     },
     Retry {
@@ -29,6 +33,21 @@ pub(super) enum ModelSelection {
 }
 
 impl ModelSelection {
+    fn reset(&mut self) {
+        *self = match std::mem::take(self) {
+            Self::Resolving {
+                model,
+                retry: Some(parameters),
+                ..
+            } => Self::Retry {
+                key: model.key(),
+                parameters,
+            },
+            pending @ Self::Retry { .. } => pending,
+            _ => Self::Empty,
+        };
+    }
+
     pub fn model(&self) -> Option<&Model> {
         match self {
             Self::Empty | Self::Retry { .. } => None,
@@ -86,17 +105,30 @@ impl ModelSelection {
 }
 
 impl Launcher {
+    pub(crate) fn harnesses_changed(&mut self, cx: &mut Context<Self>) {
+        if self.sending.is_some() {
+            self.catalog.invalidate();
+            return;
+        }
+        self.loading = None;
+        if !self.draft.identity.configuration_bound() || self.selection.pending() {
+            self.selection.reset();
+        }
+        self.catalog = Catalog::default();
+        self.reload(cx);
+        self.refresh_picker(cx);
+    }
+
     pub(super) fn load_models(&mut self, cx: &mut Context<Self>) {
         if !self.routed() || self.selection.pending() || self.loading.is_some() {
             return;
         }
         let ready = ModelPreferences::ready(cx);
-        let client = self.client.clone();
-        let cwd = self.cwd().map(str::to_owned);
+        let query = Catalog::directory(&self.client, self.cwd(), cx);
         self.loading = Some(run(
             cx,
             async move {
-                let catalog = Catalog::load(&client, cwd.as_deref()).await?;
+                let catalog = query.await?;
                 ready.await;
                 Ok(catalog)
             },
@@ -104,6 +136,7 @@ impl Launcher {
                 this.loading = None;
                 match result {
                     Err(e) => this.error = Some(format!("{e:#}")),
+                    Ok(catalog) if !catalog.current() => this.catalog.invalidate(),
                     Ok(catalog) => this.catalog_loaded(catalog, cx),
                 }
                 this.merge_commands(cx);
@@ -158,14 +191,7 @@ impl Launcher {
         let client = self.client.clone();
         let cwd = self.cwd().map(str::to_owned);
         let target = model.clone();
-        let fallback = if explicit {
-            ModelSelection::Retry {
-                key: model.key(),
-                parameters: values.clone(),
-            }
-        } else {
-            ModelSelection::Empty
-        };
+        let retry = explicit.then(|| values.clone());
         let task = run(
             cx,
             async move {
@@ -174,7 +200,7 @@ impl Launcher {
                 Ok((target, scoped, values))
             },
             move |this, result, cx| {
-                this.selection = fallback;
+                this.selection.reset();
                 match result {
                     Ok((target, scoped, values)) => {
                         this.accept_model(target, Some(scoped), values, explicit, cx);
@@ -185,7 +211,11 @@ impl Launcher {
                 this.refresh_picker(cx);
             },
         );
-        self.selection = ModelSelection::Resolving { model, _task: task };
+        self.selection = ModelSelection::Resolving {
+            model,
+            retry,
+            _task: task,
+        };
         cx.notify();
     }
 

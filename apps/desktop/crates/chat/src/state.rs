@@ -111,20 +111,44 @@ impl ChatPane {
                 self.catalog = Catalog::default();
             }
             self.scope = Some(scope);
-            self.inspect(cx);
+            self.load_capabilities(cx);
         }
         self.rebuild_configuration(changed, cx);
     }
 
     pub(crate) fn inspect(&mut self, cx: &mut Context<Self>) {
+        if let Some(scope) = self.scope.as_ref().filter(|s| s.fresh) {
+            Catalog::forget_directory(&self.api.client, Some(&scope.cwd), cx);
+        }
+        self.load_capabilities(cx);
+    }
+
+    pub fn harnesses_changed(&mut self, cx: &mut Context<Self>) {
+        self.capabilities = None;
+        self.catalog = Catalog::default();
+        self.capability_error = None;
+        if self.previews.hidden_since.is_none() {
+            self.load_capabilities(cx);
+        }
+        self.rebuild_configuration(true, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn load_capabilities(&mut self, cx: &mut Context<Self>) {
         let Some(scope) = self.scope.clone() else {
             return;
         };
         let client = self.api.client.clone();
+        let shared = Catalog::for_chat(&client, &scope, cx);
         self.capability_error = None;
         self.capabilities = Some(run(
             cx,
             async move {
+                if scope.selections.is_empty()
+                    && let Some(query) = shared
+                {
+                    return query.await;
+                }
                 let mut catalog: Catalog = client.get(&scope.path()).await?;
                 if client.is_runner() {
                     anyhow::ensure!(
@@ -134,22 +158,20 @@ impl ChatPane {
                         "Couldn’t load Codex settings from this sandbox."
                     );
                 }
-                if scope.fresh && !scope.selections.is_empty() {
-                    let mut query = scope.clone();
-                    query.selections.clear();
-                    if let Ok(all) = client.get::<Catalog>(&query.path()).await {
-                        catalog.harnesses.extend(
-                            all.harnesses
-                                .into_iter()
-                                .filter(|c| c.harness.id != scope.harness),
-                        );
-                    }
+                if let Some(query) = shared
+                    && let Ok(all) = query.await
+                {
+                    catalog.include_other_harnesses(all, &scope.harness);
                 }
                 Ok(catalog)
             },
             |this, result, cx| {
                 this.capabilities = None;
                 match result {
+                    Ok(catalog) if !catalog.current() => {
+                        this.catalog.invalidate();
+                        return;
+                    }
                     Ok(catalog) => {
                         let active = catalog
                             .harnesses

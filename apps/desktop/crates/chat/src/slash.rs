@@ -14,7 +14,7 @@ pub(crate) struct Skill {
     source: String,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NativeSkills {
     skills: Vec<Skill>,

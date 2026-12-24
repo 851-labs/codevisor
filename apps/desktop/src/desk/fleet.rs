@@ -81,6 +81,7 @@ pub(super) enum PeerUpdate {
     Bots,
     BotSections,
     LocalSettings,
+    Harnesses,
     Subscriptions(Option<String>),
 }
 
@@ -148,6 +149,7 @@ impl Peer {
                                 .update(cx, |sidebar, cx| sidebar.refresh_sections(connection, cx));
                         }
                     }
+                    PeerUpdate::Harnesses => this.refresh_models_on(connection, cx),
                     PeerUpdate::LocalSettings => {
                         if this
                             .routes

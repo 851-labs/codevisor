@@ -208,6 +208,7 @@ impl Desk {
         let scope = client.machine_scope(&machine);
         if scope.is_some() {
             desktop_transcript::register_verified_connection(&client, cx);
+            desktop_chat::model_picker::Catalog::register(&client, cx);
         }
         let dir = &profile.read(cx).dir;
         let directory = profile.read(cx).directory.clone();
@@ -381,9 +382,13 @@ impl Desk {
         let selection;
         let refresh_layouts = self.client.is_runner()
             || !matches!(&update,Update::Delta(delta) if delta.sessions_only());
+        if matches!(update, Update::Catalog | Update::HarnessSettings) {
+            self.harnesses_changed(cx);
+        }
         match update {
             Update::IdentityMismatch => {
                 desktop_transcript::retire_transcripts(Some(self.client.connection_id()), cx);
+                desktop_chat::model_picker::Catalog::retire(Some(self.client.connection_id()), cx);
                 self.transcripts.clear();
                 #[cfg(feature = "screen")]
                 {
@@ -397,6 +402,7 @@ impl Desk {
                     return;
                 }
                 self.bot_navigation = None;
+                desktop_chat::model_picker::Catalog::expire(Some(self.client.connection_id()), cx);
                 let name = self.machine.name.trim();
                 self.offline = Some(if name.is_empty() || name.contains(char::is_control) {
                     "Reconnecting to the machine…".to_owned()
@@ -433,6 +439,7 @@ impl Desk {
                     self.refresh_features(cx);
                 }
                 if self.offline.take().is_some() {
+                    self.harnesses_changed(cx);
                     cx.emit(DeskEvent::SandboxProfilesChanged);
                     self.configure_bots(cx);
                     cx.emit(fleet::PeerUpdate::Bots);
@@ -524,9 +531,6 @@ impl Desk {
             }
             Update::Catalog => {
                 self.refresh_updates(cx);
-                for launcher in self.launchers() {
-                    launcher.update(cx, |view, cx| view.reload(cx));
-                }
                 return;
             }
             Update::SandboxProfiles => {
@@ -579,7 +583,7 @@ impl Desk {
                 self.refresh_preferences(cx);
                 return;
             }
-            Update::Settings | Update::LegacySettings => {
+            Update::Settings | Update::LegacySettings | Update::HarnessSettings => {
                 if !self.client.is_remote() {
                     cx.emit(fleet::PeerUpdate::LocalSettings);
                 }

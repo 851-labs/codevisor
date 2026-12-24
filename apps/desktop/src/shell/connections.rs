@@ -483,6 +483,7 @@ impl Shell {
                 }
                 let connection = entry.desk.read(cx).connected_client().connection_id();
                 desktop_transcript::retire_transcripts(Some(connection), cx);
+                desktop_chat::model_picker::Catalog::retire(Some(connection), cx);
                 desktop_chat::disconnect_outboxes(connection, cx);
                 #[cfg(feature = "voice")]
                 if self

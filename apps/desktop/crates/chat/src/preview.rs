@@ -93,6 +93,13 @@ impl ChatPane {
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.previews.hidden_since.is_some() == visible {
             self.previews.hidden_since = (!visible).then(std::time::Instant::now);
+            if visible
+                && self.catalog.stale()
+                && self.capabilities.is_none()
+                && self.capability_error.is_none()
+            {
+                self.load_capabilities(cx);
+            }
             #[cfg(feature = "screen")]
             self.update_computer_preview(cx);
             self.cover_transcript(cx);

@@ -1,4 +1,4 @@
-use super::{Desk, DeskEvent};
+use super::{Content, Desk, DeskEvent, fleet::PeerUpdate};
 mod scene;
 use crate::shell::Routes;
 use desktop_chat::ManageHarnesses;
@@ -139,6 +139,35 @@ impl Desk {
 
     pub(crate) fn connected_agents(&self, cx: &gpui::App) -> bool {
         self.features.read(cx).connected_agents()
+    }
+
+    pub(super) fn harnesses_changed(&self, cx: &mut Context<Self>) {
+        if self.client.is_runner() {
+            return;
+        }
+        let id = self.client.connection_id();
+        desktop_chat::model_picker::Catalog::expire(Some(id), cx);
+        self.refresh_models_on(id, cx);
+        cx.emit(PeerUpdate::Harnesses);
+    }
+
+    pub(super) fn refresh_models_on(&self, connection: ConnectionId, cx: &mut Context<Self>) {
+        let side = self.views.values().filter_map(|view| match view {
+            Content::New(launcher) => Some(launcher),
+            _ => None,
+        });
+        for launcher in self.launchers().chain(side) {
+            if launcher.read(cx).connection() == Some(connection) {
+                launcher.update(cx, |launcher, cx| launcher.harnesses_changed(cx));
+            }
+        }
+        for view in self.views.values() {
+            if let Content::Chat(_, chat) = view
+                && chat.read(cx).connection_id() == connection
+            {
+                chat.update(cx, |chat, cx| chat.harnesses_changed(cx));
+            }
+        }
     }
 
     pub(crate) fn refresh_updates(&mut self, cx: &mut Context<Self>) {

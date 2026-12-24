@@ -60,6 +60,7 @@ impl Shell {
 
     fn reset_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         desktop_transcript::retire_transcripts(None, cx);
+        desktop_chat::model_picker::Catalog::retire(None, cx);
         desktop_chat::reset_outboxes(cx);
         self.history = Default::default();
         self.metrics = None;
