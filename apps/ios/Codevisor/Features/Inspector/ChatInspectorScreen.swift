@@ -3,30 +3,30 @@ import CodevisorUI
 import ScreenSharingPane
 import SwiftUI
 
-struct BotInspectorScreen: View {
-  let serverId: String
-  let botId: UUID
+struct ChatInspectorScreen: View {
+  let target: ChatInspectorTarget
   let onArchive: (Bot) -> Void
 
   @Environment(AppEnvironment.self) private var environment
   @Environment(\.dismiss) private var dismiss
   @State private var editing: BotEditorTarget?
-  @State private var desktop: BotInspectorDesktop.Session?
+  @State private var desktop: ChatInspectorDesktop.Session?
   @State private var tab = WorkspaceInspectorTab.info
   @State private var media = WorkspaceInspectorMediaModel()
   @State private var menu = FileMenuPrompt()
   @State private var lightbox = FileLightbox()
   @State private var compact = false
 
-  private var bot: Bot? { environment.bots.bot(serverId: serverId, id: botId) }
-
   var body: some View {
+    let subject = ChatInspectorSubject(target: target, environment: environment)
     NavigationStack {
       Group {
-        if let bot {
-          inspector(bot)
-        } else {
+        if let subject {
+          inspector(subject)
+        } else if case .bot = target {
           ContentUnavailableView("Bot Unavailable", systemImage: "sparkles")
+        } else {
+          ContentUnavailableView("Chat Unavailable", systemImage: "bubble.left.and.exclamationmark.bubble.right")
         }
       }
       .navigationBarTitleDisplayMode(.inline)
@@ -34,12 +34,11 @@ struct BotInspectorScreen: View {
         ToolbarItem(placement: .topBarLeading) {
           Button("Back to Chat", systemImage: "chevron.backward") { dismiss() }
         }
-        if let bot {
+        if let subject {
           ToolbarItem(placement: .principal) {
-            BotAvatar(bot: bot, size: compact ? 36 : 60)
-              .accessibilityHidden(true)
+            avatar(for: subject).accessibilityHidden(true)
           }
-          if !bot.isArchived {
+          if let bot = subject.bot, !bot.isArchived {
             ToolbarItem(placement: .topBarTrailing) {
               Button("Edit") { editing = .edit(bot) }
             }
@@ -50,15 +49,28 @@ struct BotInspectorScreen: View {
     .sheet(item: $editing) { target in
       BotEditorView(target: target, environment: environment, onCreated: { _ in }, onArchive: onArchive)
     }
-    .fullScreenCover(item: $desktop) { BotInspectorDesktop(session: $0) }
+    .fullScreenCover(item: $desktop) { ChatInspectorDesktop(session: $0) }
     .fileLightboxSheet(lightbox)
     .fileMenuPrompt(menu, share: IOSFileTransfers.transfers.share)
   }
 
-  private func inspector(_ bot: Bot) -> some View {
-    let subject = BotInspectorSubject(bot: bot, environment: environment)
-    return VStack(spacing: 0) {
-      BotInspectorHeader(name: bot.name, selection: $tab, compact: compact)
+  @ViewBuilder
+  private func avatar(for subject: ChatInspectorSubject) -> some View {
+    let size: CGFloat = compact ? 36 : 60
+    if let bot = subject.bot {
+      BotAvatar(bot: bot, size: size)
+    } else {
+      HarnessGlyph(
+        harnessId: subject.harnessId, fallbackSymbolName: subject.harnessSymbol, size: compact ? 26 : 40
+      )
+      .foregroundStyle(.primary)
+      .frame(width: size, height: size)
+    }
+  }
+
+  private func inspector(_ subject: ChatInspectorSubject) -> some View {
+    VStack(spacing: 0) {
+      ChatInspectorHeader(name: subject.name, selection: $tab, compact: compact)
       page(subject)
         .listStyle(.insetGrouped)
         .contentMargins(.top, 8, for: .scrollContent)
@@ -77,28 +89,28 @@ struct BotInspectorScreen: View {
     .environment(\.fileOpener, subject.fileOpener(lightbox: lightbox, media: media, menu: menu))
     .task(id: tab) {
       guard tab == .media || tab == .links else { return }
-      await media.reload(tab, workspaceId: bot.workspaceId, client: subject.client)
+      await media.reload(tab, workspaceId: subject.workspaceId, client: subject.client)
     }
   }
 
   @ViewBuilder
-  private func page(_ subject: BotInspectorSubject) -> some View {
+  private func page(_ subject: ChatInspectorSubject) -> some View {
     switch tab {
     case .info:
-      BotInspectorInfo(subject: subject, select: { tab = $0 })
+      ChatInspectorInfo(subject: subject, select: { tab = $0 })
     case .harness:
-      BotInspectorHarness(subject: subject)
+      ChatInspectorHarness(subject: subject)
     case .machine:
-      BotInspectorMachine(subject: subject, openDesktop: openDesktop)
+      ChatInspectorMachine(subject: subject, openDesktop: openDesktop)
     case .media, .links:
-      List { BotInspectorAttachments(subject: subject, tab: tab, model: media) }
+      List { ChatInspectorAttachments(subject: subject, tab: tab, model: media) }
     case .files:
-      BotInspectorFiles(directory: subject.bot.rootPath, client: subject.client)
+      ChatInspectorFiles(directory: subject.rootPath, client: subject.client)
     }
   }
 
   private func openDesktop(_ model: ScreenSharingPaneModel) {
-    let viewer = BotInspectorDesktop.Session(model: model)
+    let viewer = ChatInspectorDesktop.Session(model: model)
     model.openedByUser(pane: viewer.id)
     desktop = viewer
   }

@@ -2,8 +2,8 @@ import CodevisorCore
 import CodevisorUI
 import SwiftUI
 
-struct BotInspectorAttachments: View {
-  let subject: BotInspectorSubject
+struct ChatInspectorAttachments: View {
+  let subject: ChatInspectorSubject
   let tab: WorkspaceInspectorTab
   let model: WorkspaceInspectorMediaModel
 
@@ -41,12 +41,19 @@ struct BotInspectorAttachments: View {
   private var gallery: some View {
     LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 3)], spacing: 3) {
       ForEach(model.media) { item in
-        BotInspectorMediaTile(file: BotInspectorSubject.preview(item))
+        ChatInspectorMediaTile(file: ChatInspectorSubject.preview(item))
       }
     }
     .environment(\.attachmentImages, subject.controller.map(SessionAttachmentImages.store(for:)))
     .listRowInsets(EdgeInsets())
     .listRowBackground(Color.clear)
+  }
+
+  private var emptyDescription: String {
+    if subject.bot != nil {
+      return isMedia ? "Images and videos from this bot appear here." : "Links from this bot appear here."
+    }
+    return isMedia ? "Images and videos from this workspace appear here." : "Links from this workspace appear here."
   }
 
   @ViewBuilder private var status: some View {
@@ -60,15 +67,14 @@ struct BotInspectorAttachments: View {
         Text(message)
       } actions: {
         Button("Try Again") {
-          Task { await model.reload(tab, workspaceId: subject.bot.workspaceId, client: subject.client) }
+          Task { await model.reload(tab, workspaceId: subject.workspaceId, client: subject.client) }
         }
       }
     case .loaded:
       if isEmpty {
         ContentUnavailableView(
           "No \(tab.title)", systemImage: tab.systemImage,
-          description: Text(
-            isMedia ? "Images and videos from this bot appear here." : "Links from this bot appear here."))
+          description: Text(emptyDescription))
       } else if hasMore {
         Button("Load More") {
           Task {
@@ -81,7 +87,7 @@ struct BotInspectorAttachments: View {
   }
 }
 
-private struct BotInspectorMediaTile: View {
+private struct ChatInspectorMediaTile: View {
   let file: PreviewFile
   @Environment(\.attachmentImages) private var images
   @Environment(\.fileOpener) private var opener

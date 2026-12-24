@@ -25,8 +25,7 @@ struct AgentChatScreen: View {
   private var titled: some View {
     if setsTitle {
       ZStack { content }
-        .navigationTitle(session?.title ?? "Agent")
-        .navigationBarTitleDisplayMode(.inline)
+        .modifier(AgentChatTitle(title: session?.title ?? "Agent", session: session, workspaceId: workspaceId))
     } else {
       content
     }

@@ -2,7 +2,7 @@ import CodevisorCore
 import ScreenSharingPane
 import SwiftUI
 
-struct BotInspectorDesktop: View {
+struct ChatInspectorDesktop: View {
   struct Session: Identifiable {
     let id = UUID()
     let model: ScreenSharingPaneModel

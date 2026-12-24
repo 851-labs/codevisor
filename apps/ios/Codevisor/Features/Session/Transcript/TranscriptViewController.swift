@@ -29,8 +29,9 @@ final class TranscriptViewController: UIViewController {
     ])
   }
 
-  func configure(_ input: TranscriptSurfaceInput, callbacks: TranscriptSurfaceCallbacks) {
+  func configure(_ input: TranscriptSurfaceInput, callbacks: TranscriptSurfaceCallbacks, hidesTopEdgeEffect: Bool) {
     loadViewIfNeeded()
+    transcriptScrollView.topEdgeEffect.isHidden = hidesTopEdgeEffect
     transcriptScrollView.configure(input, callbacks: callbacks)
   }
 

@@ -74,7 +74,7 @@ extension HomeView {
   func detailScreen(for route: HomeRoute) -> some View {
     if case let .bot(serverId, botId) = route {
       BotConversationScreen(
-        serverId: serverId, botId: botId, onOpenDetails: { inspectedBot = $0 })
+        serverId: serverId, botId: botId, onOpenDetails: { inspectedChat = .bot($0) })
     } else if case let .agent(serverId, sessionId, workspaceId) = route {
       AgentChatScreen(serverId: serverId, sessionId: sessionId, workspaceId: workspaceId)
     } else {
