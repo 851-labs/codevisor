@@ -70,7 +70,11 @@ impl Layout {
         let Some(index) = self.tabs.iter().position(|tree| tree.contains(child)) else {
             return;
         };
-        if index == source || index == source + 1 {
+        if index == source {
+            return;
+        }
+        self.remember_popup(child, opener);
+        if index == source + 1 {
             return;
         }
         let mut ids: Vec<_> = self
@@ -88,6 +92,27 @@ impl Layout {
 mod tests {
     use super::*;
     use crate::layout::Direction;
+
+    #[test]
+    fn closing_a_focused_popup_returns_to_its_opener_in_a_split() {
+        let mut layout = Layout::default();
+        layout.reconcile(["left", "opener", "child", "tail"]);
+        layout.group("opener", "left", Direction::Right);
+        layout.place_child_after("opener", "child");
+        layout.select("child");
+        layout.reconcile(["left", "opener", "tail"]);
+        assert_eq!(layout.focus, "opener");
+    }
+
+    #[test]
+    fn closing_a_background_popup_keeps_the_selected_tab() {
+        let mut layout = Layout::default();
+        layout.reconcile(["opener", "child", "tail"]);
+        layout.place_child_after("opener", "child");
+        layout.select("tail");
+        layout.reconcile(["opener", "tail"]);
+        assert_eq!(layout.focus, "tail");
+    }
 
     #[test]
     fn the_child_follows_the_whole_opener_split_without_stealing_focus() {

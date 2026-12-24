@@ -131,6 +131,8 @@ pub struct Layout {
     last_active: std::collections::BTreeSet<String>,
     tab_ids: std::collections::BTreeMap<String, String>,
     order: Vec<String>,
+    #[serde(skip)]
+    popup_openers: HashMap<String, String>,
 }
 
 enum TabMode<'a> {
@@ -139,6 +141,10 @@ enum TabMode<'a> {
 }
 
 impl Layout {
+    pub(crate) fn remember_popup(&mut self, child: &str, opener: &str) {
+        self.popup_openers.insert(child.into(), opener.into());
+    }
+
     pub fn reconcile<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
         self.reconcile_tabs(ids, TabMode::Separate);
     }
@@ -175,6 +181,14 @@ impl Layout {
 
         self.tabs = tabs;
         self.repair_floating();
+        if self.active().is_none()
+            && let Some(opener) = self.popup_openers.remove(&self.focus)
+        {
+            self.select(&opener);
+        }
+        self.popup_openers.retain(|child, opener| {
+            positions.contains_key(child.as_str()) && positions.contains_key(opener.as_str())
+        });
         if self.active().is_none() {
             self.focus = self
                 .tabs
