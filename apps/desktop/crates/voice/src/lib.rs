@@ -9,7 +9,7 @@ mod view;
 pub use levels::{Level, Status};
 pub use view::{banner, banner_for, toolbar, toolbar_with_avatar};
 
-use desktop_core::Client;
+use desktop_core::{Client, ConnectionId};
 use gpui::{AnyElement, AnyWindowHandle, App, Context, EventEmitter, Pixels, Point, Task};
 use levels::Meter;
 use session::Session;
@@ -22,6 +22,20 @@ pub struct CallTarget {
     pub session_id: String,
     pub name: String,
     pub is_archived: bool,
+}
+
+#[derive(Clone)]
+pub struct CallLauncher {
+    client: Client,
+    origin: CallOrigin,
+    enabled: bool,
+}
+
+#[derive(Clone)]
+struct CallOrigin {
+    connection: ConnectionId,
+    bot_id: Option<String>,
+    target: CallTarget,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
@@ -50,12 +64,15 @@ pub struct VoiceCallCenter {
 enum State {
     Idle,
     Calling(Call),
-    Failed { target: CallTarget, message: String },
+    Failed {
+        origin: CallOrigin,
+        message: Arc<str>,
+    },
 }
 
 struct Call {
     portrait: Option<gpui::AnyView>,
-    target: CallTarget,
+    origin: CallOrigin,
     session: Session,
     meter: Meter,
     mute: watch::Sender<bool>,
@@ -99,7 +116,7 @@ impl VoiceCallCenter {
     }
 
     pub fn active(&self) -> Option<&CallTarget> {
-        self.call().map(|call| &call.target)
+        self.call().map(|call| &call.origin.target)
     }
 
     pub fn status(&self) -> Option<Status> {
@@ -111,14 +128,12 @@ impl VoiceCallCenter {
     }
 
     pub fn failure(&self, session_id: &str) -> Option<&str> {
-        match &self.state {
-            State::Failed { target, message }
-                if target.session_id.eq_ignore_ascii_case(session_id) =>
-            {
-                Some(message)
-            }
-            _ => None,
-        }
+        let (origin, message) = self.failed_call()?;
+        origin
+            .target
+            .session_id
+            .eq_ignore_ascii_case(session_id)
+            .then_some(message.as_ref())
     }
 
     pub fn is_reconnecting(&self) -> bool {
@@ -127,12 +142,23 @@ impl VoiceCallCenter {
     }
 
     pub fn failure_for(&self, server_id: &str, session_id: &str) -> Option<&str> {
+        let (origin, message) = self.failed_call()?;
+        origin
+            .target
+            .matches(server_id, session_id)
+            .then_some(message.as_ref())
+    }
+
+    fn failed_call(&self) -> Option<(&CallOrigin, &Arc<str>)> {
         match &self.state {
-            State::Failed { target, message } if target.matches(server_id, session_id) => {
-                Some(message)
-            }
+            State::Failed { origin, message } => Some((origin, message)),
             _ => None,
         }
+    }
+
+    fn is_current_failure(&self, failure: &Arc<str>) -> bool {
+        self.failed_call()
+            .is_some_and(|(_, message)| Arc::ptr_eq(message, failure))
     }
 
     pub fn can_start(&self, target: &CallTarget, voice_enabled: bool) -> bool {
@@ -150,18 +176,17 @@ impl VoiceCallCenter {
         voice_enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        self.start_with_avatar(client, target, voice_enabled, None, cx);
+        let launcher = CallLauncher::new(client, target, voice_enabled, None);
+        self.start_with_avatar(launcher, None, cx);
     }
 
     fn start_with_avatar(
         &mut self,
-        client: Client,
-        target: CallTarget,
-        voice_enabled: bool,
+        launcher: CallLauncher,
         portrait: Option<gpui::AnyView>,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_start(&target, voice_enabled) {
+        if !launcher.can_start(self) {
             return;
         }
         self.drag = None;
@@ -170,8 +195,8 @@ impl VoiceCallCenter {
         let (tx, mut rx) = watch::channel(Session::Connecting);
         let identity = control.clone();
         let worker = desktop_core::spawn(peer::run(
-            client,
-            target.session_id.clone(),
+            launcher.client,
+            launcher.origin.target.session_id.clone(),
             control,
             self.audio.clone(),
             tx,
@@ -199,7 +224,7 @@ impl VoiceCallCenter {
         });
         self.state = State::Calling(Call {
             portrait,
-            target,
+            origin: launcher.origin,
             session: Session::Connecting,
             meter: Meter::default(),
             mute,
@@ -275,15 +300,61 @@ impl VoiceCallCenter {
     }
 
     fn disconnect(&mut self, failure: Option<String>) {
-        let Some(target) = self.active() else { return };
+        let Some(call) = self.call() else { return };
         self.state = match failure {
             Some(message) => State::Failed {
-                target: target.clone(),
-                message,
+                origin: call.origin.clone(),
+                message: message.into(),
             },
             None => State::Idle,
         };
         self.drag = None;
+    }
+}
+
+impl CallLauncher {
+    pub fn for_bot(client: Client, bot_id: &str, target: CallTarget, enabled: bool) -> Self {
+        Self::new(client, target, enabled, Some(bot_id.to_ascii_lowercase()))
+    }
+
+    fn new(client: Client, target: CallTarget, enabled: bool, bot_id: Option<String>) -> Self {
+        let origin = CallOrigin {
+            connection: client.connection_id(),
+            bot_id,
+            target,
+        };
+        Self {
+            client,
+            origin,
+            enabled,
+        }
+    }
+
+    fn can_start(&self, center: &VoiceCallCenter) -> bool {
+        center.can_start(&self.origin.target, self.enabled)
+    }
+}
+
+impl CallOrigin {
+    fn revalidate(
+        &self,
+        center: &VoiceCallCenter,
+        current: Option<CallLauncher>,
+    ) -> Option<CallLauncher> {
+        current.filter(|next| self.matches(&next.origin) && next.can_start(center))
+    }
+
+    fn failure<'a>(&self, center: &'a VoiceCallCenter) -> Option<&'a Arc<str>> {
+        let (origin, message) = center.failed_call()?;
+        self.matches(origin).then_some(message)
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        self.connection == other.connection
+            && self.bot_id == other.bot_id
+            && self
+                .target
+                .matches(&other.target.server_id, &other.target.session_id)
     }
 }
 
@@ -314,29 +385,79 @@ impl Call {
 mod tests {
     use super::*;
 
-    #[test]
-    fn calls_are_gated_and_failures_follow_only_the_called_chat() {
-        let mut center = VoiceCallCenter::idle();
-        let mut target = CallTarget {
+    fn client() -> Client {
+        Client::new("http://127.0.0.1", None).unwrap()
+    }
+
+    fn target() -> CallTarget {
+        CallTarget {
             server_id: "local".into(),
             session_id: "ABC".into(),
             name: "Bot".into(),
-            is_archived: true,
+            is_archived: false,
+        }
+    }
+
+    #[test]
+    fn a_click_requires_the_same_bot_and_connection_but_uses_the_current_roster_name() {
+        let center = VoiceCallCenter::idle();
+        let original = client();
+        let origin = CallLauncher::for_bot(original.clone(), "bot", target(), true).origin;
+        let resolve = |client: Client, id: &str, target: CallTarget, enabled| {
+            origin.revalidate(
+                &center,
+                Some(CallLauncher::for_bot(client, id, target, enabled)),
+            )
         };
+        let mut renamed = target();
+        renamed.name = "Renamed".into();
+        renamed.session_id = "abc".into();
+        let current = resolve(original.clone(), "BOT", renamed, true).unwrap();
+        assert_eq!(current.origin.target.name, "Renamed");
+        assert!(origin.revalidate(&center, None).is_none());
+        assert!(resolve(client(), "bot", target(), true).is_none());
+        assert!(resolve(original.clone(), "replacement", target(), true).is_none());
+        assert!(resolve(original.clone(), "bot", target(), false).is_none());
+        for unavailable in [
+            CallTarget {
+                server_id: "other".into(),
+                ..target()
+            },
+            CallTarget {
+                session_id: "other".into(),
+                ..target()
+            },
+            CallTarget {
+                is_archived: true,
+                ..target()
+            },
+        ] {
+            assert!(resolve(original.clone(), "bot", unavailable, true).is_none());
+        }
+    }
+
+    #[test]
+    fn calls_are_gated_and_failures_follow_only_the_called_chat() {
+        let mut center = VoiceCallCenter::idle();
+        let mut target = target();
+        target.is_archived = true;
         assert!(!center.can_start(&target, true));
         target.is_archived = false;
         assert!(!center.can_start(&target, false));
         assert!(center.can_start(&target, true));
         let (mute, control) = watch::channel(false);
+        let launcher = CallLauncher::for_bot(client(), "bot", target.clone(), true);
         center.state = State::Calling(Call {
             portrait: None,
-            target: target.clone(),
+            origin: launcher.origin.clone(),
             session: Session::Connecting,
             meter: Meter::default(),
             mute,
             _watch: Task::ready(()),
         });
         assert_eq!(center.status(), Some(Status::Connecting));
+        let repeated = launcher.origin.revalidate(&center, Some(launcher.clone()));
+        assert!(repeated.is_none());
         target.session_id = "abc".into();
         assert!(!center.can_start(&target, true));
         target.server_id = "another".into();
@@ -350,5 +471,28 @@ mod tests {
         assert_eq!(center.failure("DEF"), None);
         assert_eq!(center.failure_for("local", "abc"), Some("refused"));
         assert_eq!(center.failure_for("another", "abc"), None);
+        assert_eq!(
+            launcher.origin.failure(&center).unwrap().as_ref(),
+            "refused"
+        );
+    }
+
+    #[test]
+    fn the_banner_and_its_dismissal_are_scoped_to_the_failed_attempt() {
+        let mut center = VoiceCallCenter::idle();
+        let original = CallLauncher::for_bot(client(), "bot", target(), true);
+        let failed = || State::Failed {
+            origin: original.origin.clone(),
+            message: "refused".into(),
+        };
+        center.state = failed();
+        let message = original.origin.failure(&center).unwrap().clone();
+        assert!(center.is_current_failure(&message));
+        let replacement = CallLauncher::for_bot(original.client.clone(), "other", target(), true);
+        let reconnected = CallLauncher::for_bot(client(), "bot", target(), true);
+        assert!(replacement.origin.failure(&center).is_none());
+        assert!(reconnected.origin.failure(&center).is_none());
+        center.state = failed();
+        assert!(!center.is_current_failure(&message));
     }
 }

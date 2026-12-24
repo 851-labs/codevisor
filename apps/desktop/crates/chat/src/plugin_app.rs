@@ -104,7 +104,7 @@ impl ChatPane {
             return;
         };
         let api = self.api.clone();
-        desktop_ui::run_in(
+        let task = desktop_ui::run_in(
             window,
             cx,
             async move { api.send_app(&prompt).await },
@@ -112,8 +112,8 @@ impl ChatPane {
                 Ok(()) => pane.changed(window, cx),
                 Err(_) => pane.error = Some("Couldn’t send the app’s message to this chat.".into()),
             },
-        )
-        .detach();
+        );
+        self.track_action(task, cx);
     }
 }
 

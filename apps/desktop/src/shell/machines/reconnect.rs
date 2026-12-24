@@ -1,10 +1,14 @@
 use super::{OpenTarget, Opening, Shell};
-use desktop_core::{Client, ConnectionId};
+use desktop_core::{Client, ConnectionId, ServerError, navigation::Machine};
+use desktop_machines::CloudSession;
 use gpui::{App, Context, Task, Window};
 use std::{
     collections::{HashMap, HashSet},
     time::Duration,
 };
+
+const INITIAL_VERIFY_DELAY: Duration = Duration::from_secs(1);
+const MAX_VERIFY_DELAY: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
 pub(super) struct Reconnect {
@@ -17,6 +21,8 @@ pub(super) struct Verification {
     pub source: Option<ConnectionId>,
     _task: Task<()>,
 }
+
+type VerificationResult = anyhow::Result<(Client, Machine)>;
 
 #[derive(Default)]
 struct Retry {
@@ -158,58 +164,156 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(session) = self.cloud.as_ref().map(|cloud| cloud.machines.clone()) else {
+            return;
+        };
         let source = opening.target.source();
         let device = opening.device.clone();
-        let device_for_check = device.clone();
-        let task = desktop_ui::run_in(
-            w,
-            cx,
-            async move { super::super::connections::identify(client, Some(&device)).await },
-            move |shell, result, w, cx| {
-                shell.machines.reconnect.verifying.remove(&opening.device);
-                if shell.cloud.is_none() || shell.resetting {
-                    return;
-                }
-                if let Some(source) = source
-                    && !shell.desks.iter().any(|s| {
-                        let desk = s.desk.read(cx);
-                        desk.connected_client().connection_id() == source
-                            && desk.can_connect_draft()
+        let task = cx.spawn_in(w, async move |weak, cx| {
+            let result = verify_connected(
+                &opening,
+                &client,
+                || {
+                    weak.read_with(cx, |shell, cx| {
+                        shell.can_verify(&opening, &client, &session, cx)
                     })
-                {
-                    return;
-                }
-                let failure = match result {
-                    Ok((client, _)) if !shell.owns_relay(&opening.device, &client, cx) => return,
-                    Ok((client, machine))
-                        if !shell.desks.iter().any(|s| {
-                            s.desk
-                                .read(cx)
-                                .machine_id()
-                                .eq_ignore_ascii_case(&machine.id)
-                                || s.device.as_ref() == Some(&opening.device)
-                        }) =>
-                    {
-                        shell.connected(client, machine, Some(opening), w, cx);
-                        return;
+                    .unwrap_or(false)
+                },
+                identify_relay,
+                async |delay| cx.background_executor().timer(delay).await,
+            )
+            .await;
+            let _ = cx.update(|w, cx| {
+                let _ = weak.update(cx, |shell, cx| {
+                    shell.machines.reconnect.verifying.remove(&opening.device);
+                    if let Some(result) = result {
+                        shell.finish_verification(opening, result, w, cx);
                     }
-                    Ok(_) => "This device has another connection. Refresh Machines to review it."
-                        .to_owned(),
-                    Err(error) => error.to_string(),
-                };
-                if let Some(source) = source {
-                    shell.draft_connection_error(source, &opening.device, &failure, cx);
-                }
-            },
-        );
+                    cx.notify();
+                });
+            });
+        });
         self.machines.reconnect.verifying.insert(
-            device_for_check,
+            device,
             Verification {
                 source,
                 _task: task,
             },
         );
     }
+
+    fn can_verify(
+        &self,
+        opening: &Opening,
+        client: &Client,
+        session: &CloudSession,
+        cx: &App,
+    ) -> bool {
+        if self.resetting
+            || !self
+                .cloud
+                .as_ref()
+                .is_some_and(|cloud| cloud.machines.same_session(session))
+            || !self.owns_relay(&opening.device, client, cx)
+            || self
+                .machines
+                .opening
+                .as_ref()
+                .is_some_and(|request| request.device == opening.device)
+        {
+            return false;
+        }
+        match opening.target {
+            OpenTarget::Restore => {
+                self.machines.access.as_ref().is_some_and(|access| {
+                    access.local_device_id.as_ref() != Some(&opening.device)
+                        && !access.changed_keys.contains(&opening.device)
+                }) && !self
+                    .desks
+                    .iter()
+                    .any(|s| s.device.as_ref() == Some(&opening.device))
+            }
+            OpenTarget::Draft(source) => self.desks.iter().any(|s| {
+                let desk = s.desk.read(cx);
+                desk.connected_client().connection_id() == source && desk.can_connect_draft()
+            }),
+            OpenTarget::Show(_) => false,
+        }
+    }
+
+    fn finish_verification(
+        &mut self,
+        opening: Opening,
+        result: VerificationResult,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let failure = match result {
+            Ok((client, machine))
+                if !self.desks.iter().any(|s| {
+                    s.desk
+                        .read(cx)
+                        .machine_id()
+                        .eq_ignore_ascii_case(&machine.id)
+                        || s.device.as_ref() == Some(&opening.device)
+                }) =>
+            {
+                self.connected(client, machine, Some(opening), w, cx);
+                return;
+            }
+            Ok(_) => {
+                "This device has another connection. Refresh Machines to review it.".to_owned()
+            }
+            Err(error) => error.to_string(),
+        };
+        if let Some(source) = opening.target.source() {
+            self.draft_connection_error(source, &opening.device, &failure, cx);
+        }
+    }
+}
+
+async fn identify_relay(client: Client, device: String) -> VerificationResult {
+    desktop_core::background(async move {
+        super::super::connections::identify(client, Some(&device)).await
+    })
+    .await
+}
+
+async fn verify_connected(
+    opening: &Opening,
+    client: &Client,
+    current: impl Fn() -> bool,
+    mut identify: impl AsyncFnMut(Client, String) -> VerificationResult,
+    mut wait: impl AsyncFnMut(Duration),
+) -> Option<VerificationResult> {
+    let mut delay = INITIAL_VERIFY_DELAY;
+    while current() {
+        let result = identify(client.clone(), opening.device.clone()).await;
+        if !current() {
+            return None;
+        }
+        if !matches!(opening.target, OpenTarget::Restore)
+            || !result.as_ref().is_err_and(transient_info_failure)
+        {
+            return Some(result);
+        }
+        wait(delay).await;
+        delay = (delay * 2).min(MAX_VERIFY_DELAY);
+    }
+    None
+}
+
+fn transient_info_failure(error: &anyhow::Error) -> bool {
+    if let Some(server) = error.downcast_ref::<ServerError>() {
+        return matches!(server.status.as_u16(), 408 | 429 | 500..=599);
+    }
+    if error.is::<std::io::Error>() || error.is::<tokio::time::error::Elapsed>() {
+        return true;
+    }
+    error.source().is_some()
+        && !error.is::<serde_json::Error>()
+        && !error.is::<&'static str>()
+        && !error.is::<String>()
 }
 
 impl OpenTarget {
@@ -221,6 +325,9 @@ impl OpenTarget {
         }
     }
 }
+
+#[cfg(test)]
+mod verification_tests;
 
 #[cfg(test)]
 mod tests {

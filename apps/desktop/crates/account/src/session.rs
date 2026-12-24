@@ -8,6 +8,12 @@ use tokio::sync::mpsc;
 
 const SETTLE: Duration = Duration::from_millis(300);
 
+pub(super) struct RosterRetry {
+    next: Duration,
+    owner: Arc<()>,
+    timer: Option<Task<()>>,
+}
+
 struct Snapshot {
     machines: Roster,
     #[cfg(feature = "relay")]
@@ -23,6 +29,7 @@ enum Effect {
     None,
     Expired,
     CloseRemotes,
+    RetryRoster(Duration),
     Reconcile { refresh: bool },
 }
 
@@ -82,6 +89,7 @@ impl AccountPane {
         match session.apply(owner, update) {
             Effect::None => {}
             Effect::Expired => self.fail(Problem::Expired, cx),
+            Effect::RetryRoster(delay) => self.retry_initial_roster(delay, cx),
             Effect::CloseRemotes => {
                 #[cfg(feature = "relay")]
                 self.close_remotes(cx);
@@ -96,6 +104,24 @@ impl AccountPane {
         }
     }
 
+    fn retry_initial_roster(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        session.schedule_roster_retry(delay, |owner| {
+            cx.spawn(async move |weak, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = weak.update(cx, |pane, cx| {
+                    if let Some(session) = &mut pane.session
+                        && session.take_roster_timer(&owner)
+                    {
+                        pane.refresh_machines(Duration::ZERO, cx);
+                    }
+                });
+            })
+        });
+    }
+
     pub(super) fn refresh_machines(&mut self, delay: Duration, cx: &mut Context<Self>) {
         let Some((cloud, token)) = self.credentials() else {
             return;
@@ -103,6 +129,7 @@ impl AccountPane {
         let Some(session) = &mut self.session else {
             return;
         };
+        session.interrupt_roster_retry(delay);
         #[cfg(feature = "relay")]
         let user = session.user.id.clone();
         #[cfg(feature = "relay")]
@@ -134,6 +161,7 @@ impl AccountPane {
 
     pub fn network_changed(&mut self, cx: &mut Context<Self>) {
         let Some((cloud, token)) = self.credentials() else {
+            self.resume_restore(crate::restore::Retry::NetworkChanged, cx);
             return;
         };
         let Some(identity) = self.identity.clone() else {
@@ -171,6 +199,43 @@ impl Session {
         self.protected_local_id() == Some(id) && self.roster.get(id).is_some()
     }
 
+    fn schedule_roster_retry(
+        &mut self,
+        delay: Duration,
+        schedule: impl FnOnce(Arc<()>) -> Task<()>,
+    ) {
+        if self.refresh_error.is_some_and(Problem::retryable) {
+            let owner = Arc::new(());
+            self.roster_retry = Some(RosterRetry {
+                next: restore::next_delay(delay),
+                timer: Some(schedule(owner.clone())),
+                owner,
+            });
+        }
+    }
+
+    fn waiting_for_roster(&self) -> bool {
+        self.roster_retry
+            .as_ref()
+            .is_some_and(|retry| retry.timer.is_some())
+    }
+
+    fn take_roster_timer(&mut self, owner: &Arc<()>) -> bool {
+        self.roster_retry
+            .as_mut()
+            .is_some_and(|retry| Arc::ptr_eq(&retry.owner, owner) && retry.timer.take().is_some())
+    }
+
+    fn interrupt_roster_retry(&mut self, delay: Duration) {
+        let Some(retry) = &mut self.roster_retry else {
+            return;
+        };
+        let waiting = retry.timer.take().is_some();
+        if waiting && delay.is_zero() {
+            retry.next = restore::INITIAL_DELAY;
+        }
+    }
+
     fn apply(&mut self, owner: &Token, update: SessionUpdate) -> Effect {
         if !self.token.same_instance(owner) {
             return Effect::None;
@@ -180,18 +245,24 @@ impl Session {
             | SessionUpdate::Refresh(Err(Problem::Expired)) => Effect::Expired,
             SessionUpdate::Hub(Err(problem)) => {
                 self.hub_error = Some(problem);
-                self.refresh = None;
+                if self.roster_retry.is_none() {
+                    self.refresh = None;
+                }
                 Effect::CloseRemotes
             }
-            SessionUpdate::Hub(Ok(update)) => Effect::Reconcile {
-                refresh: self.receive(update),
-            },
+            SessionUpdate::Hub(Ok(update)) => {
+                let changed = self.receive(update);
+                Effect::Reconcile {
+                    refresh: changed && !self.waiting_for_roster(),
+                }
+            }
             SessionUpdate::Refresh(result) => self.refreshed(result),
         }
     }
 
     fn refreshed(&mut self, result: Result<Snapshot>) -> Effect {
         self.refresh = None;
+        let retry = self.roster_retry.take();
         match result {
             Ok(snapshot) => {
                 self.refresh_error = None;
@@ -204,6 +275,11 @@ impl Session {
             }
             Err(problem) => {
                 self.refresh_error = Some(problem);
+                if let Some(retry) = retry
+                    && problem.retryable()
+                {
+                    return Effect::RetryRoster(retry.next);
+                }
                 Effect::None
             }
         }

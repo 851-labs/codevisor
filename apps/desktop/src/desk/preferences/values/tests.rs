@@ -22,6 +22,24 @@ fn merge(state: &mut ServerState, values: Value) {
 }
 
 #[test]
+fn sync_keeps_local_project_order_without_publishing_machine_specific_keys() {
+    let project = "ef11ada6-72e3-4f47-ae4d-93d145a86d93";
+    let order = vec![
+        format!("project:project|mac|{project}"),
+        "project:repo|team/app".to_owned(),
+        format!("project:project|linux|{project}"),
+    ];
+    let mut state = ServerState {
+        group_order: order.clone(),
+        ..Default::default()
+    };
+    let expected = json!([project.to_ascii_uppercase(), "repo|team/app"]);
+    assert_eq!(capture(&state).0["sidebar.projectOrder"], expected);
+    merge(&mut state, json!({"sidebar.projectOrder": expected}));
+    assert_eq!(state.group_order, order);
+}
+
+#[test]
 fn swift_workspace_and_project_ids_round_trip_without_changing_machine_ids() {
     let workspace = "FF0F08D5-C9D9-4C82-A79D-DC93036801AC";
     let project = "EF11ADA6-72E3-4F47-AE4D-93D145A86D93";
@@ -173,4 +191,21 @@ fn loading_model_history_is_not_a_favorite_edit_and_peer_reset_clears_only_favor
     };
     assert_eq!(refresh.models(), Some(json!([])));
     assert_eq!(refresh.list(PROJECTS), Some(vec![]));
+}
+
+#[test]
+fn explicitly_choosing_flat_is_synced_even_if_the_previous_default_was_flat() {
+    let mut state = ServerState::default();
+    let mut before = capture(&state);
+    let mut edits = Changes::default();
+    state.grouping_explicit = true;
+    before
+        .record(capture(&state), &Preferences::default(), &mut edits)
+        .unwrap();
+    assert!(edits.pending(GROUPING));
+    assert_eq!(before.0[GROUPING], "flat");
+    merge(&mut state, json!({"sidebar.grouping":null}));
+    assert!(!state.grouping_explicit);
+    merge(&mut state, json!({"sidebar.grouping":"flat"}));
+    assert!(state.grouping_explicit);
 }

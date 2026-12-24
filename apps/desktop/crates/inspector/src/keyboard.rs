@@ -26,7 +26,7 @@ pub fn install(cx: &mut App) {
     }
 }
 
-fn bindings(mac: bool) -> Vec<KeyBinding> {
+pub fn bindings(mac: bool) -> Vec<KeyBinding> {
     let find = if mac { "cmd-f" } else { "ctrl-f" };
     vec![
         KeyBinding::new(find, Search, Some(TEXT)),
@@ -49,7 +49,7 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
             Some("InspectorText || ActiveFile"),
         ),
         KeyBinding::new(
-            if mac { "cmd-shift-p" } else { "ctrl-shift-p" },
+            if mac { "cmd-shift-p" } else { "ctrl-shift-m" },
             Document::TogglePreview,
             Some(TEXT),
         ),

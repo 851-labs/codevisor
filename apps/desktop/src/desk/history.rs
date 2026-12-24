@@ -22,14 +22,16 @@ impl Selection {
             && self.archived == other.archived
     }
 
-    fn available(&self, desk: &Desk) -> bool {
+    pub(super) fn available(&self, desk: &Desk) -> bool {
         desk.client.connection_id() == self.connection
             && !desk.loading
             && desk.offline.is_none()
             && desk
                 .nav
                 .workspace(&self.target.workspace)
-                .is_some_and(|ws| ws.is_archived == self.archived)
+                .is_some_and(|ws| {
+                    ws.server_id == desk.machine.id && ws.is_archived == self.archived
+                })
     }
 
     fn reopen(&self, desk: &Desk) -> Option<Destination> {

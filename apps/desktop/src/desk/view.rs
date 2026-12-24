@@ -1,3 +1,6 @@
+#[cfg(feature = "voice")]
+mod calls;
+
 use super::{Desk, commands::Command, panels::Side};
 use crate::controls::{panel_toggle, tool};
 use desktop_ui::{column, row};
@@ -150,41 +153,7 @@ impl Desk {
             .children(controls)
             .map(|d| {
                 #[cfg(feature = "voice")]
-                if let Some(bots) = &self.bots
-                    && let Some(ws) = self.workspace()
-                    && let Some(session) = self.nav.main_session(ws)
-                    && self.nav.project(&ws.project_id).is_some_and(|p| p.is_bot)
-                {
-                    let target = desktop_voice::CallTarget {
-                        server_id: self.machine.id.clone(),
-                        session_id: session.id.clone(),
-                        name: ws.name.clone(),
-                        is_archived: ws.is_archived
-                            || self.bot_state_on(self.client.connection_id(), &session.id, cx)
-                                != desktop_chat::BotState::Active,
-                    };
-                    let sidebar = bots.sidebar.downgrade();
-                    let session_id = target.session_id.clone();
-                    return d
-                        .children(desktop_voice::toolbar_with_avatar(
-                            &self.calls,
-                            self.client.clone(),
-                            target,
-                            self.features.read(cx).voice(),
-                            move |cx| {
-                                sidebar.upgrade()?.update(cx, |sidebar, cx| {
-                                    sidebar.call_portrait(&session_id, cx)
-                                })
-                            },
-                            cx,
-                        ))
-                        .children(desktop_voice::banner_for(
-                            &self.calls,
-                            &self.machine.id,
-                            &session.id,
-                            cx,
-                        ));
-                }
+                let d = d.children(self.bot_call_controls(cx));
                 d
             })
             .when(
@@ -253,7 +222,7 @@ impl Render for Desk {
                     .on_action(cx.listener(|this, action: &Command, window, cx| {
                         if this.menu_state(cx).allows(*action) {
                             this.perform(*action, window, cx);
-                        } else {
+                        } else if !matches!(action, Command::Back | Command::Forward) {
                             cx.propagate();
                         }
                     }))

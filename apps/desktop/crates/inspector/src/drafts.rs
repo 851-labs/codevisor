@@ -2,6 +2,7 @@ use crate::{
     document::{Buffer, Snapshot},
     editor::Documents,
 };
+use desktop_core::profile_path::Kind;
 use gpui_component::input::Rope;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -27,6 +28,14 @@ pub struct InspectorProfile {
 
 impl InspectorProfile {
     pub fn new(profile_dir: impl AsRef<Path>, machine_id: &str) -> io::Result<Self> {
+        Self::guarded(profile_dir, machine_id, || true)
+    }
+
+    pub fn guarded(
+        profile_dir: impl AsRef<Path>,
+        machine_id: &str,
+        verify: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> io::Result<Self> {
         if machine_id.trim().is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -35,7 +44,7 @@ impl InspectorProfile {
         }
         let root = DraftRoot::for_profile(profile_dir.as_ref())?;
         Ok(Self {
-            store: root.open(machine_id),
+            store: root.open(machine_id, Box::new(verify))?,
             documents: Documents::default(),
         })
     }
@@ -48,12 +57,15 @@ impl InspectorProfile {
     pub fn shutdown(&self) -> io::Result<()> {
         self.store.active.store(false, Ordering::Release);
         self.documents.clear();
-        self.flush()
+        self.flush()?;
+        self.store.root.close(&self.store);
+        Ok(())
     }
 
     pub fn reset_local(&self) -> io::Result<()> {
+        self.store.root.reset_machine(&self.store)?;
         self.documents.clear();
-        self.store.root.reset_machine(&self.store)
+        Ok(())
     }
 
     pub fn reset_profile(profile_dir: impl AsRef<Path>) -> io::Result<()> {
@@ -72,8 +84,11 @@ impl InspectorProfile {
     }
 }
 
+type Verifier = Box<dyn Fn() -> bool + Send + Sync>;
+
 struct Store {
     root: Arc<DraftRoot>,
+    verifier: Mutex<Option<Verifier>>,
     directory: PathBuf,
     active: AtomicBool,
     pending: Mutex<HashMap<PathBuf, Arc<Change>>>,
@@ -110,12 +125,12 @@ impl DraftFile {
         if !self.active() || self.file == next.file {
             return Ok(());
         }
-        self.store.check_directory()?;
-        validate_path(&self.file, fs::Metadata::is_file)?;
-        validate_path(&next.file, fs::Metadata::is_file)?;
+        self.store.check_file(&self.file)?;
+        validate_path(&next.file, Kind::File)?;
         let change = self.store.pending.lock().unwrap().get(&self.file).cloned();
         if let Some(change) = change {
             self.store.commit(&self.file, change)?;
+            self.store.check_file(&next.file)?;
         }
         if self.store.pending.lock().unwrap().contains_key(&next.file) || next.file.try_exists()? {
             return Err(io::Error::new(
@@ -124,7 +139,9 @@ impl DraftFile {
             ));
         }
         if self.file.try_exists()? {
+            self.store.check_file(&self.file)?;
             fs::hard_link(&self.file, &next.file)?;
+            self.store.check_file(&self.file)?;
             fs::remove_file(&self.file)?;
         }
         Ok(())
@@ -135,16 +152,18 @@ impl DraftFile {
         if !self.active() {
             return Ok(None);
         }
-        if let Some(change) = self.store.pending.lock().unwrap().get(&self.file) {
+        let change = self.store.pending.lock().unwrap().get(&self.file).cloned();
+        if let Some(change) = change {
+            self.store.check_profile()?;
             return Ok(change.0.clone());
         }
 
-        self.store.check_directory()?;
-        validate_path(&self.file, fs::Metadata::is_file)?;
+        self.store.check_file(&self.file)?;
         let bytes = match fs::read(&self.file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             result => result?,
         };
+        self.store.check_profile()?;
         #[derive(Deserialize)]
         struct Backup {
             text: String,
@@ -206,16 +225,40 @@ impl Store {
         result
     }
 
+    fn check_guard(&self) -> io::Result<()> {
+        let verifier = self.verifier.lock().unwrap();
+        if !verifier.as_ref().is_some_and(|verify| verify()) {
+            return Err(profile_changed());
+        }
+        Ok(())
+    }
+
+    fn release_guard(&self) {
+        self.verifier.lock().unwrap().take();
+    }
+
+    fn check_profile(&self) -> io::Result<()> {
+        self.check_guard()?;
+        self.root.check_profile()
+    }
+
     fn check_directory(&self) -> io::Result<()> {
+        self.check_guard()?;
         self.root.check_directory()?;
-        validate_path(&self.directory, fs::Metadata::is_dir)
+        validate_path(&self.directory, Kind::Directory)?;
+        Ok(())
+    }
+
+    fn check_file(&self, path: &Path) -> io::Result<()> {
+        self.check_directory()?;
+        validate_path(path, Kind::File)?;
+        Ok(())
     }
 
     fn commit(&self, path: &Path, change: Arc<Change>) -> io::Result<()> {
-        self.check_directory()?;
+        self.check_file(path)?;
         if let Some(draft) = &change.0 {
-            fs::create_dir_all(&self.directory)?;
-            write_backup(path, draft)?;
+            self.save(path, draft)?;
         } else {
             ignore_missing(fs::remove_file(path))?;
         }
@@ -228,9 +271,26 @@ impl Store {
         }
         Ok(())
     }
+
+    fn save(&self, path: &Path, draft: &Draft) -> io::Result<()> {
+        fs::create_dir_all(&self.directory)?;
+        self.check_directory()?;
+        let mut temp = NamedTempFile::new_in(&self.directory)?;
+        temp.disable_cleanup(true);
+        self.check_directory()?;
+        let written = write_backup(temp.as_file(), draft);
+        self.check_file(path)?;
+        temp.disable_cleanup(false);
+        written?;
+        if let Err(mut error) = temp.persist(path) {
+            error.file.disable_cleanup(self.check_directory().is_err());
+            return Err(error.error);
+        }
+        Ok(())
+    }
 }
 
-fn write_backup(path: &Path, draft: &Draft) -> io::Result<()> {
+fn write_backup(file: &fs::File, draft: &Draft) -> io::Result<()> {
     #[derive(Serialize)]
     struct Backup<'a> {
         text: String,
@@ -240,15 +300,10 @@ fn write_backup(path: &Path, draft: &Draft) -> io::Result<()> {
         text: draft.text.to_string(),
         base: &draft.base,
     };
-    let mut temp = NamedTempFile::new_in(path.parent().unwrap())?;
-    {
-        let mut writer = io::BufWriter::new(&mut temp);
-        serde_json::to_writer(&mut writer, &backup)?;
-        io::Write::flush(&mut writer)?;
-    }
-    temp.as_file().sync_all()?;
-    temp.persist(path)?;
-    Ok(())
+    let mut writer = io::BufWriter::new(file);
+    serde_json::to_writer(&mut writer, &backup)?;
+    io::Write::flush(&mut writer)?;
+    file.sync_all()
 }
 
 fn digest(key: &str) -> String {
@@ -260,26 +315,25 @@ fn digest(key: &str) -> String {
     hex
 }
 
-fn validate_path(path: &Path, expected: fn(&fs::Metadata) -> bool) -> io::Result<()> {
+fn profile_changed() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "The draft profile has changed",
+    )
+}
+
+fn validate_path(path: &Path, expected: Kind) -> io::Result<Option<fs::Metadata>> {
     let metadata = match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         result => result?,
     };
-    #[cfg(windows)]
-    let redirected = {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    };
-    #[cfg(not(windows))]
-    let redirected = metadata.is_symlink();
-    if redirected || !expected(&metadata) {
+    if Kind::of(&metadata) != expected {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Unsafe draft path",
         ));
     }
-    Ok(())
+    Ok(Some(metadata))
 }
 
 fn ignore_missing(result: io::Result<()>) -> io::Result<()> {

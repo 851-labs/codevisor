@@ -1,4 +1,5 @@
 use super::*;
+use crate::restore::{Attempt, Retry};
 
 enum Source {
     Interactive,
@@ -90,12 +91,10 @@ impl Validated {
 
 impl AccountPane {
     pub fn restore_token(&mut self, token: String, cx: &mut Context<Self>) -> bool {
-        let Ok(token) = Token::new(token) else {
+        let (Ok(origin), Ok(token)) = (&self.origin, Token::new(token)) else {
             return false;
         };
-        if !self.can_persist()
-            || self.session.is_some()
-            || self.pending_restore.is_some()
+        if self.session.is_some()
             || self.browser.is_some()
             || self.committing
             || !matches!(self.page, Page::Home)
@@ -103,43 +102,139 @@ impl AccountPane {
         {
             return false;
         }
-        if let Some(cloud) = self.cloud.clone() {
-            self.validate(cloud, token, Source::Remembered, cx);
-        } else {
-            self.pending_restore = Some(token);
-            if self.job.is_none() {
-                self.discover(cx);
-            }
+        if !self.restore.begin(origin, token) {
+            return false;
         }
+        self.check_restore(cx);
+        true
+    }
+
+    pub fn cancel_restore(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = &mut self.session
+            && session.roster_retry.take().is_some()
+        {
+            session.refresh = None;
+            cx.notify();
+        }
+        if self.restore.cancel() {
+            if self.cloud.is_none() {
+                self.job = None;
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn retry_restore(&mut self, cx: &mut Context<Self>) -> bool {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(Session::waiting_for_roster)
+        {
+            self.refresh_machines(Duration::ZERO, cx);
+            return true;
+        }
+        self.resume_restore(Retry::Manual, cx)
+    }
+
+    pub(super) fn resume_restore(&mut self, retry: Retry, cx: &mut Context<Self>) -> bool {
+        if !self.restore.retry(retry) {
+            return false;
+        }
+        self.check_restore(cx);
         true
     }
 
     pub(crate) fn discover(&mut self, cx: &mut Context<Self>) {
+        if self.busy() || self.cloud.is_some() {
+            return;
+        }
         let origin = self.origin.clone();
         self.run(
             cx,
             async move { Cloud::discover(origin?).await },
             |pane, result, cx| match result {
                 Ok(cloud) => {
-                    pane.cloud = Some(cloud.clone());
-                    if let Some(token) = pane.pending_restore.take() {
-                        pane.validate(cloud, token, Source::Remembered, cx);
+                    pane.cloud = Some(cloud);
+                    pane.check_restore(cx);
+                }
+                Err(error) => {
+                    if !pane
+                        .restore
+                        .discovery_failed(error, |delay, owner| Self::retry_timer(delay, owner, cx))
+                    {
+                        pane.error = Some(error);
                     }
                 }
-                Err(e) => pane.error = Some(e),
             },
         );
     }
 
-    pub(crate) fn adopt(&mut self, result: Result<Token>, cx: &mut Context<Self>) {
-        match (self.cloud.clone(), result) {
-            (Some(cloud), Ok(token)) => self.validate(cloud, token, Source::Interactive, cx),
-            (_, Err(e)) => self.error = Some(e),
-            _ => {}
+    fn check_restore(&mut self, cx: &mut Context<Self>) {
+        let Some(cloud) = &self.cloud else {
+            self.discover(cx);
+            cx.notify();
+            return;
+        };
+        let started = self
+            .restore
+            .check(&cloud.origin, &cloud.api, |token, owner| {
+                let validation = Validated::load(
+                    cloud.clone(),
+                    token,
+                    self.identity.clone(),
+                    self.load_identity.clone(),
+                    self.local.clone(),
+                );
+                desktop_ui::run(
+                    cx,
+                    async move { Ok(validation.await) },
+                    move |pane, result, cx| {
+                        pane.restored(&owner, result.unwrap_or(Err(Problem::Network)), cx);
+                    },
+                )
+            });
+        if let Err(error) = started {
+            self.error = Some(error);
         }
+        cx.notify();
     }
 
-    fn validate(&mut self, cloud: Cloud, token: Token, source: Source, cx: &mut Context<Self>) {
+    fn restored(
+        &mut self,
+        owner: &Arc<Attempt>,
+        result: Result<Validated>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(result) = self.restore.complete(owner, result, |delay, owner| {
+            Self::retry_timer(delay, owner, cx)
+        }) else {
+            return;
+        };
+        self.finish_login(result, Source::Remembered, cx);
+        self.retry_initial_roster(owner.delay, cx);
+    }
+
+    fn retry_timer(delay: Duration, owner: Arc<Attempt>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = weak.update(cx, |pane, cx| {
+                pane.resume_restore(Retry::Timer(owner), cx);
+            });
+        })
+    }
+
+    pub(crate) fn adopt(&mut self, result: Result<Token>, cx: &mut Context<Self>) {
+        self.cancel_restore(cx);
+        let token = match result {
+            Ok(token) => token,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
+        let Some(cloud) = self.cloud.clone() else {
+            return;
+        };
         self.page = Page::Home;
         self.committing = true;
         let validation = Validated::load(
@@ -149,15 +244,21 @@ impl AccountPane {
             self.load_identity.clone(),
             self.local.clone(),
         );
-        self.run(cx, validation, move |pane, result, cx| match result {
-            Ok(login) => pane.signed_in(login, source, cx),
+        self.run(cx, validation, |pane, result, cx| {
+            pane.finish_login(result, Source::Interactive, cx)
+        });
+    }
+
+    fn finish_login(&mut self, result: Result<Validated>, source: Source, cx: &mut Context<Self>) {
+        match result {
+            Ok(login) => self.signed_in(login, source, cx),
             Err(e) => {
-                pane.error = Some(e);
+                self.error = Some(e);
                 if let Some(event) = source.failure_event(e) {
                     cx.emit(event);
                 }
             }
-        });
+        }
     }
 
     fn signed_in(&mut self, login: Validated, source: Source, cx: &mut Context<Self>) {
@@ -190,6 +291,7 @@ impl AccountPane {
             hub_error: None,
             refresh: None,
             refresh_error,
+            roster_retry: None,
         });
         cx.emit(source.success_event(&cloud.api, &token));
     }

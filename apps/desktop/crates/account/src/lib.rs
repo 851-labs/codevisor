@@ -15,6 +15,7 @@ mod pins;
 mod realtime;
 #[cfg(feature = "relay")]
 mod remote;
+mod restore;
 mod roster;
 mod session;
 #[cfg(test)]
@@ -34,6 +35,7 @@ use identity::Identity;
 pub use identity::Identity as DeviceIdentity;
 use links::{Callback, DeviceLink, Origin};
 use local::Local;
+use restore::Restore;
 use std::{pin::Pin, sync::Arc};
 use url::Url;
 
@@ -122,7 +124,7 @@ pub struct AccountPane {
     origin: Result<Origin>,
     scheme: Option<String>,
     cloud: Option<Cloud>,
-    pending_restore: Option<Token>,
+    restore: Restore,
     local: Option<Local>,
     identity: Option<Arc<Identity>>,
     load_identity: Option<LoadIdentity>,
@@ -149,6 +151,7 @@ struct Session {
     hub_error: Option<Problem>,
     refresh: Option<Task<()>>,
     refresh_error: Option<Problem>,
+    roster_retry: Option<session::RosterRetry>,
 }
 enum Page {
     Home,
@@ -168,7 +171,7 @@ impl AccountPane {
             origin: Origin::parse(&origin),
             scheme: None,
             cloud: None,
-            pending_restore: None,
+            restore: Restore::default(),
             local: None,
             identity: None,
             load_identity: None,
@@ -286,6 +289,9 @@ impl AccountPane {
         };
         if !cloud.providers.contains(&provider) {
             return;
+        }
+        if self.session.is_none() {
+            self.cancel_restore(cx);
         }
         self.error = None;
         match provider {

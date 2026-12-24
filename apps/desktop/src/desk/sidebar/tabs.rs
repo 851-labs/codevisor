@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 pub(super) struct TabIndex<'a> {
     panes: HashMap<&'a str, &'a Pane>,
+    projects: HashMap<&'a str, &'a str>,
     chats: HashMap<(&'a str, &'a str), &'a Pane>,
     sessions: HashMap<&'a str, &'a Session>,
 }
@@ -16,12 +17,30 @@ pub(super) struct SidebarTab<'a> {
 
 pub(super) struct WorkspaceTabs<'a> {
     pub main: Option<&'a Pane>,
+    pub project: &'a str,
+    pub session: Option<&'a Session>,
     pub side: Vec<SidebarTab<'a>>,
+}
+
+impl WorkspaceTabs<'_> {
+    pub fn apply_visibility(&mut self, archived: bool, closed: bool, focused: bool) {
+        self.side
+            .retain(|tab| !archived && (!closed || focused && tab.selected));
+    }
+
+    pub fn main_selected(&self, focused: bool) -> bool {
+        focused && !self.side.iter().any(|tab| tab.selected)
+    }
 }
 
 impl<'a> TabIndex<'a> {
     pub fn new(nav: &'a Navigation) -> Self {
         Self {
+            projects: nav
+                .projects
+                .iter()
+                .map(|p| (p.id.as_str(), p.name.as_str()))
+                .collect(),
             panes: nav.panes.iter().map(|p| (p.id.as_str(), p)).collect(),
             chats: nav
                 .panes
@@ -43,6 +62,15 @@ impl<'a> TabIndex<'a> {
     pub fn tabs(&self, ws: &Workspace, layout: Option<&Layout>) -> WorkspaceTabs<'a> {
         let mut result = WorkspaceTabs {
             main: None,
+            project: self
+                .projects
+                .get(ws.project_id.as_str())
+                .copied()
+                .unwrap_or_default(),
+            session: ws
+                .main_session_id
+                .as_deref()
+                .and_then(|id| self.sessions.get(id).copied()),
             side: Vec::new(),
         };
         let Some(layout) = layout else {
@@ -58,7 +86,11 @@ impl<'a> TabIndex<'a> {
             .enumerate()
         {
             if index == 0 {
-                result.main = self.panes.get(layout.tab_focus(tab)).copied();
+                result.main = self
+                    .panes
+                    .get(layout.tab_focus(tab))
+                    .copied()
+                    .filter(|p| p.workspace_id == ws.id);
                 continue;
             }
             let selected = tab.contains(&layout.focus);
@@ -69,7 +101,9 @@ impl<'a> TabIndex<'a> {
                     continue;
                 }
             }
-            if let Some(&pane) = self.panes.get(layout.tab_focus(tab)) {
+            if let Some(&pane) = self.panes.get(layout.tab_focus(tab))
+                && pane.workspace_id == ws.id
+            {
                 result.side.push(SidebarTab {
                     pane,
                     selected,

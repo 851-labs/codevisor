@@ -1,4 +1,4 @@
-use super::groups::Id;
+use super::{Action, Row, groups::Id};
 use crate::profile::{Grouping, RowDetail};
 use gpui::{Context, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -8,9 +8,9 @@ use uuid::Uuid;
 use crate::desk::popup::Menu;
 
 impl Menu {
-    fn create(&self, moving: Option<String>) -> PopupMenuItem {
+    fn create(&self) -> PopupMenuItem {
         self.item("New Section…", move |desk, window, cx| {
-            desk.section_prompt(None, moving.clone(), window, cx)
+            desk.section_prompt(None, None, window, cx)
         })
         .icon(IconName::FolderPlus)
     }
@@ -26,11 +26,11 @@ impl Menu {
         };
         self.cover_browser(cx);
         let desk = owner.read(cx);
-        let selected = desk.state.grouping;
-        let details = desk.state.row_details.clone();
+        let selected = desk.sidebar_grouping(cx);
+        let details = desk.sidebar_host(cx).state.row_details.clone();
         let grouping = self.clone();
         let rows = self.clone();
-        menu.item(self.create(None).disabled(!desk.editable()))
+        menu.item(self.create().disabled(!desk.editable()))
             .separator()
             .submenu("Grouping", w, cx, move |mut menu, _, _| {
                 for (option, title) in [
@@ -41,10 +41,11 @@ impl Menu {
                     menu = menu.item(
                         grouping
                             .item(title, move |desk, _, cx| {
-                                desk.state.grouping = option;
-                                desk.state.collapsed.remove(&Id::List.key());
-                                desk.save_sidebar(cx);
-                                cx.notify();
+                                desk.edit_sidebar(cx, |state| {
+                                    state.grouping = option;
+                                    state.grouping_explicit = true;
+                                    state.collapsed.remove(&Id::List.key());
+                                });
                             })
                             .checked(selected == option),
                     );
@@ -66,11 +67,11 @@ impl Menu {
                     }
                     menu = menu.item(
                         rows.item(label, move |desk, _, cx| {
-                            if !desk.state.row_details.remove(&detail) {
-                                desk.state.row_details.insert(detail);
-                            }
-                            desk.save_sidebar(cx);
-                            cx.notify();
+                            desk.edit_sidebar(cx, |state| {
+                                if !state.row_details.remove(&detail) {
+                                    state.row_details.insert(detail);
+                                }
+                            });
                         })
                         .checked(details.contains(&detail)),
                     );
@@ -79,17 +80,58 @@ impl Menu {
             })
     }
 
-    pub fn tab(&self, id: &str, mut menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
+    fn row_item(
+        &self,
+        label: impl Into<gpui::SharedString>,
+        row: &Row,
+        action: Action,
+    ) -> PopupMenuItem {
+        let target = row.clone();
+        self.item(label, move |desk, window, cx| {
+            target.perform(action.clone(), desk, window, cx)
+        })
+    }
+
+    fn rename_item(&self, row: &Row) -> PopupMenuItem {
+        let target = row.clone();
+        self.item(
+            if row.pane_id().is_some() {
+                "Rename Chat…"
+            } else {
+                "Rename…"
+            },
+            move |desk, w, cx| {
+                if target.owner(desk, cx).is_none() {
+                    return;
+                }
+                if let Some(pane) = target.pane_id() {
+                    desk.rename_chat_on(target.at.connection, pane, w, cx);
+                } else {
+                    desk.rename_workspace_on(target.at.connection, &target.at.workspace, w, cx);
+                }
+            },
+        )
+        .icon(IconName::Pencil)
+    }
+
+    pub(super) fn tab(
+        &self,
+        row: &Row,
+        mut menu: PopupMenu,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
         let Some(owner) = self.0.upgrade() else {
             return menu;
         };
         self.cover_browser(cx);
-        let desk = owner.read(cx);
-        let Some(pane) = desk.nav.pane(id) else {
+        let Some(desk) = row.owner(owner.read(cx), cx) else {
             return menu;
         };
-        if let Some(item) = self.chat_rename(desk, pane, cx) {
-            menu = menu.item(item);
+        let Some(pane) = row.pane_id().and_then(|id| desk.nav.pane(id)) else {
+            return menu;
+        };
+        if desk.can_rename_chat(pane, cx) {
+            menu = menu.item(self.rename_item(row));
         }
         if let Some(item) = self.pane_mark(desk, pane, cx) {
             menu = menu.item(item).separator();
@@ -97,27 +139,22 @@ impl Menu {
         if desk
             .state
             .preview(&pane.workspace_id)
-            .is_some_and(|p| p.pane == id)
+            .is_some_and(|p| p.pane == pane.id)
         {
-            let ws = pane.workspace_id.clone();
-            let id = id.to_owned();
             menu = menu.item(
-                self.item("Keep Tab", move |desk, _, cx| {
-                    desk.keep_document(&ws, &id, cx)
-                })
-                .icon(IconName::Pin),
+                self.row_item("Keep Tab", row, Action::Keep)
+                    .icon(IconName::Pin),
             );
         }
-        let id = id.to_owned();
         menu.item(
-            self.item("Close Tab", move |desk, w, cx| desk.close_tab(&id, w, cx))
+            self.row_item("Close Tab", row, Action::Close)
                 .icon(IconName::X),
         )
     }
 
-    pub fn workspace(
+    pub(super) fn workspace(
         &self,
-        id: &str,
+        row: &Row,
         mut menu: PopupMenu,
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
@@ -126,22 +163,20 @@ impl Menu {
             return menu;
         };
         self.cover_browser(cx);
-        let desk = owner.read(cx);
+        let source = owner.read(cx);
+        let Some(desk) = row.owner(source, cx) else {
+            return menu;
+        };
+        let id = row.at.workspace.as_str();
         let Some(ws) = desk.nav.workspace(id) else {
             return menu;
         };
-        let archive = !ws.is_archived;
-        if archive {
-            let ws_id = id.to_owned();
+        let archived = ws.is_archived;
+        if !archived {
             menu = menu
                 .item(
-                    self.item("New Tab", move |desk, w, cx| {
-                        if desk.nav.workspace(&ws_id).is_some_and(|w| !w.is_archived) {
-                            desk.pick_workspace(&ws_id, w, cx);
-                            desk.new_tab(None, w, cx);
-                        }
-                    })
-                    .icon(IconName::Plus),
+                    self.row_item("New Tab", row, Action::NewTab)
+                        .icon(IconName::Plus),
                 )
                 .separator();
             if let Some(session) = desk.nav.main_session(ws)
@@ -153,26 +188,21 @@ impl Menu {
                     attention,
                 ));
             }
-            let ws_id = id.to_owned();
             let pinned = desk.state.pinned.contains(id);
             menu = menu.item(
-                self.item(if pinned { "Unpin" } else { "Pin" }, move |desk, _, cx| {
-                    if desk.state.pinned.contains(&ws_id) != pinned
-                        || desk.nav.workspace(&ws_id).is_none_or(|ws| ws.is_archived)
-                        || !desk.listing().tree.can_pin(&ws_id)
-                    {
-                        return;
-                    }
-                    desk.pin(ws_id.clone(), cx);
-                })
+                self.row_item(
+                    if pinned { "Unpin" } else { "Pin" },
+                    row,
+                    Action::Pin { was_pinned: pinned },
+                )
                 .icon(IconName::Pin)
-                .disabled(!desk.listing().tree.can_pin(id)),
+                .disabled(!source.listing(cx).tree.can_pin(&desk.machine.id, id)),
             );
-            if desk.editable() {
-                let sections = desk.sections.data.items.clone();
-                let current = desk.sections.data.membership(id);
-                let ws_id = id.to_owned();
+            if desk.editable() && desk.unambiguous_member(id, cx) {
+                let data = source.sidebar_sections(cx);
+                let current = data.membership(id);
                 let entries = self.clone();
+                let row = row.clone();
                 menu = menu.submenu_with_icon(
                     Some(IconName::Folder.into()),
                     "Move to Section",
@@ -180,51 +210,44 @@ impl Menu {
                     cx,
                     move |mut menu, _, _| {
                         let target = |title: String, custom: Option<Uuid>| {
-                            let ws_id = ws_id.clone();
+                            let to = custom.map_or(Id::List, Id::Custom);
                             entries
-                                .item(title, move |desk, _, cx| {
-                                    desk.place_workspace(
-                                        ws_id.clone(),
-                                        custom.map_or(Id::List, Id::Custom),
-                                        None,
-                                        cx,
-                                    )
-                                })
+                                .row_item(title, &row, Action::Move(to, None))
                                 .checked(!pinned && current == custom)
                         };
                         menu = menu.item(target("No Section".into(), None)).separator();
-                        for section in &sections {
+                        for section in &data.items {
                             menu = menu.item(target(section.name.clone(), Some(section.id)));
                         }
-                        menu.separator().item(entries.create(Some(ws_id.clone())))
+                        let row = row.clone();
+                        menu.separator().item(
+                            entries
+                                .item("New Section…", move |desk, w, cx| {
+                                    desk.section_prompt(None, Some(row.clone()), w, cx)
+                                })
+                                .icon(IconName::FolderPlus),
+                        )
                     },
                 );
             }
         }
-        let rename = id.to_string();
-        let workspace = id.to_string();
-        menu.item(
-            self.item("Rename…", move |desk, w, cx| {
-                desk.rename_workspace(&rename, w, cx)
+        let archive = if archived {
+            self.row_item("Restore", row, Action::ChangeArchive)
+        } else {
+            let target = row.clone();
+            self.item("Archive…", move |desk, w, cx| {
+                if target.owner(desk, cx).is_none() {
+                    return;
+                }
+                let row = target.clone();
+                desk.confirm_archive(w, cx, move |desk, w, cx| {
+                    row.perform(Action::ChangeArchive, desk, w, cx)
+                });
             })
-            .icon(IconName::Pencil),
-        )
-        .separator()
-        .item(
-            self.item(
-                if archive { "Archive…" } else { "Restore" },
-                move |desk, w, cx| {
-                    if desk
-                        .nav
-                        .workspace(&workspace)
-                        .is_some_and(|ws| ws.is_archived != archive)
-                    {
-                        desk.change_archive(workspace.clone(), archive, w, cx);
-                    }
-                },
-            )
-            .icon(IconName::Archive),
-        )
+        };
+        menu.item(self.rename_item(row))
+            .separator()
+            .item(archive.icon(IconName::Archive))
     }
 
     pub fn section(&self, id: Uuid, mut menu: PopupMenu, cx: &mut Context<PopupMenu>) -> PopupMenu {
@@ -233,7 +256,7 @@ impl Menu {
         };
         self.cover_browser(cx);
         let desk = owner.read(cx);
-        let sections = &desk.sections.data.items;
+        let sections = desk.sidebar_sections(cx).items;
         let Some(i) = sections.iter().position(|s| s.id == id) else {
             return menu;
         };
@@ -252,7 +275,7 @@ impl Menu {
         ] {
             menu = menu.item(
                 self.item(label, move |desk, _, cx| {
-                    let data = &desk.sections.data;
+                    let data = desk.sidebar_sections(cx);
                     if let Some(index) = data.items.iter().position(|s| s.id == id) {
                         desk.commit_sections(
                             data.reorder(id, index.saturating_add_signed(delta)),
@@ -267,7 +290,7 @@ impl Menu {
         }
         menu.separator().item(
             self.item("Delete Section", move |desk, _, cx| {
-                let changes = desk.sections.data.delete(id);
+                let changes = desk.sidebar_sections(cx).delete(id);
                 desk.commit_sections(Ok(changes), None, None, cx);
             })
             .icon(IconName::Trash)

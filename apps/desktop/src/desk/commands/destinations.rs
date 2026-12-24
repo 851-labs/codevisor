@@ -27,47 +27,43 @@ impl Desk {
             )
         });
         catalog.section("Go to Bot", bots);
-        let mut workspaces = self.workspace_entries(None);
-        for peer in &self.peers {
-            let Some(other) = peer.desk.upgrade() else {
-                continue;
-            };
-            let desk = other.read(cx);
-            if !desk.loading
-                && desk.offline.is_none()
-                && desk.client.connection_id() == peer.connection
-            {
-                workspaces.extend(desk.workspace_entries(Some(peer.connection)));
-            }
-        }
-        catalog.section("Go to Workspace", workspaces);
+        catalog.section("Go to Workspace", self.workspace_entries(cx));
     }
 
-    fn workspace_entries(&self, peer: Option<desktop_core::ConnectionId>) -> Vec<Entry> {
-        let projects: HashMap<_, _> = self
-            .nav
-            .projects
-            .iter()
-            .map(|p| (p.id.to_ascii_lowercase(), p.name.as_str()))
-            .collect();
-        let sessions: HashMap<_, _> = self
-            .nav
-            .sessions
-            .iter()
-            .map(|s| (s.id.to_ascii_lowercase(), s))
-            .collect();
-        let machine = self
-            .client
-            .is_remote()
-            .then_some(self.machine.name.as_str());
-        self.palette_workspaces()
+    fn workspace_entries(&self, cx: &App) -> Vec<Entry> {
+        let mut projects = HashMap::new();
+        let mut sessions = HashMap::new();
+        let mut machines = HashMap::new();
+        for desk in self.sidebar_desks(cx) {
+            let server = desk.machine.id.as_str();
+            machines.insert(server, desk);
+            projects.extend(
+                desk.nav
+                    .projects
+                    .iter()
+                    .map(|p| ((server, p.id.to_ascii_lowercase()), p.name.as_str())),
+            );
+            sessions.extend(
+                desk.nav
+                    .sessions
+                    .iter()
+                    .map(|s| ((server, s.id.to_ascii_lowercase()), s)),
+            );
+        }
+        self.palette_workspaces(cx)
             .into_iter()
             .map(|ws| {
-                let project = projects.get(&ws.project_id.to_ascii_lowercase()).copied();
+                let server = ws.server_id.as_str();
+                let desk = machines[server];
+                let machine = (machines.len() > 1 || desk.client.is_remote())
+                    .then_some(desk.machine.name.as_str());
+                let project = projects
+                    .get(&(server, ws.project_id.to_ascii_lowercase()))
+                    .copied();
                 let session = ws
                     .main_session_id
                     .as_ref()
-                    .and_then(|id| sessions.get(&id.to_ascii_lowercase()).copied());
+                    .and_then(|id| sessions.get(&(server, id.to_ascii_lowercase())).copied());
                 let title = workspace_title(ws);
                 let choice = Choice::new(title, workspace_glyph(session)).details(
                     [project, machine]
@@ -75,12 +71,13 @@ impl Desk {
                         .flatten()
                         .filter(|name| *name != title),
                 );
-                let target = match peer {
-                    Some(connection) => Target::Peer(PeerTarget {
-                        connection,
+                let target = if self.machine.id == server {
+                    Target::Workspace(ws.id.clone())
+                } else {
+                    Target::Peer(PeerTarget {
+                        connection: desk.client.connection_id(),
                         action: PeerAction::Workspace(ws.id.clone()),
-                    }),
-                    None => Target::Workspace(ws.id.clone()),
+                    })
                 };
                 (choice, target)
             })

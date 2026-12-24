@@ -34,6 +34,15 @@ fn fixture(n: usize) -> (Navigation, ServerState, Sections, Machine) {
     (nav, ServerState::default(), sections, machine)
 }
 
+impl<'a> Listing<'a> {
+    fn active_sections(&self, selected: Option<&str>) -> Vec<Vec<&'a str>> {
+        self.sections(selected)
+            .into_iter()
+            .map(|group| group.into_iter().map(|w| w.id.as_str()).collect())
+            .collect()
+    }
+}
+
 fn ids(group: &Group<'_>) -> Vec<String> {
     group.roots.iter().map(|w| w.id.clone()).collect()
 }
@@ -198,7 +207,7 @@ fn quiet_children_hide_forks_attach_to_shown_ancestor_and_detaching_removes_the_
     );
     state.pinned.insert("2".into());
     assert_eq!(rows(&state)[2], ("2", 0));
-    assert!(!Tree::new(&nav, &state).can_pin("1"));
+    assert!(!Tree::new(&nav, &state).can_pin("host", "1"));
 }
 
 #[test]
@@ -225,13 +234,13 @@ fn cross_section_drag_uses_the_right_revision_and_only_the_destination_neighbour
     let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
     let target = &list.groups[0];
     let moving = &nav.workspaces[4];
-    let change = order(moving, target, "1", true).unwrap().unwrap();
+    let change = order(moving, target, ("host", "1"), true).unwrap().unwrap();
     assert_eq!(change.body()["sidebarOrder"]["expectedRevision"], 13);
     assert!(target.roots[0].sidebar_position.as_ref().unwrap() < &change.position);
     assert!(target.roots[1].sidebar_position.as_ref().unwrap() > &change.position);
-    assert!(order(moving, target, "gone", true).is_err());
+    assert!(order(moving, target, ("host", "gone"), true).is_err());
     assert!(
-        order(target.roots[0], target, "2", false)
+        order(target.roots[0], target, ("host", "2"), false)
             .unwrap()
             .is_none()
     );
@@ -270,3 +279,5 @@ fn project_copies_share_the_same_repository_heading_and_order_key() {
     assert_eq!(nested[0].id.key(), "project:repo|github.com/owner/repo");
     assert_eq!(ids(nested[0]), ["0", "3", "4", "5"]);
 }
+
+mod fleet;

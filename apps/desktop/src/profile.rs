@@ -10,7 +10,7 @@ mod storage;
 use crate::{drafts::Drafts, layout::Layout};
 use anyhow::{Context, Result};
 use credentials::Credentials;
-pub(crate) use credentials::SavedServer;
+pub(crate) use credentials::{Removal, SavedServer};
 pub(crate) use restoration::Replacement;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -50,6 +50,7 @@ pub struct ServerState {
     pub inspector_width: f32,
     pub pinned: BTreeSet<String>,
     pub grouping: Grouping,
+    pub grouping_explicit: bool,
     pub group_order: Vec<String>,
     pub row_details: BTreeSet<RowDetail>,
     pub collapsed: BTreeSet<String>,
@@ -80,6 +81,7 @@ impl Default for ServerState {
             inspector_width: 260.0,
             pinned: Default::default(),
             grouping: Grouping::Flat,
+            grouping_explicit: false,
             group_order: Vec::new(),
             row_details: RowDetail::ALL
                 .into_iter()

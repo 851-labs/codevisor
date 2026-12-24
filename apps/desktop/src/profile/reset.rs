@@ -103,7 +103,7 @@ impl Profile {
         async move {
             let mut failed = false;
             for request in requests {
-                failed |= request.await.is_err();
+                failed |= !matches!(request.await, Ok(super::Removal::Deleted));
             }
             ensure!(!failed, "Could not clear the system credential store.");
             Ok(())

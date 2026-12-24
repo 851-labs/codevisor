@@ -246,7 +246,13 @@ impl View<'_, '_> {
     fn login(&self) -> gpui::AnyElement {
         let Some(cloud) = &self.p.cloud else {
             return self
-                .button("Try Again", |p, _, c| p.discover(c))
+                .button("Try Again", |p, _, c| {
+                    if p.restore.pending() {
+                        p.retry_restore(c);
+                    } else {
+                        p.discover(c);
+                    }
+                })
                 .into_any_element();
         };
         let providers = cloud.providers.clone();
@@ -263,7 +269,11 @@ impl View<'_, '_> {
                         PopupMenuItem::new(provider.title())
                             .icon(provider.icon())
                             .on_click(move |_, w, c| {
-                                let _ = weak.update(c, |p, c| p.sign_in(provider, w, c));
+                                let _ = weak.update(c, |p, c| {
+                                    if p.session.is_none() && matches!(p.page, Page::Home) {
+                                        p.sign_in(provider, w, c);
+                                    }
+                                });
                             }),
                     );
                 }
@@ -271,8 +281,48 @@ impl View<'_, '_> {
             })
             .into_any_element()
     }
+    fn restoring(&self) -> Div {
+        let mut actions = row().flex_wrap().gap(px(8.));
+        let mut card = self.card().child("Codevisor Account");
+        if let Restore::Waiting { problem, timer, .. } = &self.p.restore {
+            let status = if timer.is_some() {
+                "Couldn't verify your saved sign-in. Codevisor will retry automatically."
+            } else {
+                "Couldn't verify your saved sign-in."
+            };
+            card = card
+                .child(self.note(status))
+                .child(self.note(problem.to_string()));
+            actions = actions.child(self.button("Try Again", |p, _, cx| {
+                p.retry_restore(cx);
+            }));
+        } else {
+            card = card.child(
+                row()
+                    .gap(px(8.))
+                    .child(Spinner::new().small())
+                    .child(self.note("Checking your saved sign-in…")),
+            );
+        }
+        if self.p.cloud.is_some() {
+            actions = actions.child(self.login());
+        }
+        card.child(
+            actions.child(
+                self.button("Sign Out", |p, _, cx| {
+                    if p.restore.pending() {
+                        p.sign_out(true, cx);
+                    }
+                })
+                .disabled(false),
+            ),
+        )
+    }
     fn account(&self) -> Div {
         let p = self.p;
+        if p.restore.pending() {
+            return self.restoring();
+        }
         if p.job.is_some() {
             return self
                 .card()

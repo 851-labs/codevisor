@@ -1,0 +1,349 @@
+use super::{ClosedPane, Desk, is_primary};
+use desktop_core::{Client, ConnectionId, navigation::Pane, segment};
+use desktop_ui::run_in;
+use gpui::{Context, Window};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+struct CloseTarget {
+    pane: Pane,
+    stop: Option<ConnectionId>,
+}
+
+impl CloseTarget {
+    fn matches(&self, current: Option<&Client>) -> bool {
+        self.stop == current.map(Client::connection_id)
+    }
+}
+
+impl Desk {
+    pub(in crate::desk) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.current().cloned() else {
+            return;
+        };
+        self.request_close(vec![pane], window, cx);
+    }
+
+    pub(in crate::desk) fn close_tab(
+        &mut self,
+        pane: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ws) = self.nav.pane(pane).map(|p| p.workspace_id.clone()) else {
+            return;
+        };
+        let Some(tree) = self
+            .state
+            .layouts
+            .get(&ws)
+            .and_then(|layout| layout.tabs.iter().find(|t| t.contains(pane)))
+        else {
+            return;
+        };
+        let mut leaves = Vec::new();
+        tree.leaves(&mut leaves);
+        let items = leaves
+            .into_iter()
+            .filter_map(|id| self.nav.pane(id).cloned())
+            .collect();
+        self.request_close(items, window, cx);
+    }
+
+    fn working_owner(&self, pane: &Pane, cx: &gpui::App) -> Option<Client> {
+        let (client, session) = self.chat_owner(pane, cx)?;
+        working_chat(&session).then_some(client)
+    }
+
+    pub(in crate::desk) fn request_close(
+        &mut self,
+        panes: Vec<Pane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ws) = panes
+            .first()
+            .and_then(|p| self.nav.workspace(&p.workspace_id))
+            .filter(|ws| !ws.is_archived)
+        else {
+            return;
+        };
+        if panes.len() == self.nav.panes_for(&ws.id).count()
+            && !panes.iter().all(crate::layout::LocalTab::matches)
+        {
+            crate::confirm::ask(
+                crate::confirm::Question::CloseWindow,
+                window,
+                cx,
+                |_, _, w, cx| {
+                    if !crate::shell::tray::hide(w, cx) {
+                        desktop_ui::close_window(w, cx);
+                    }
+                },
+            );
+            return;
+        }
+        if panes.iter().any(|pane| is_primary(ws, pane)) {
+            self.notice = Some("The main chat stays open with its workspace.".into());
+            cx.notify();
+            return;
+        }
+        let panes: Vec<_> = panes
+            .into_iter()
+            .map(|pane| CloseTarget {
+                stop: self
+                    .working_owner(&pane, cx)
+                    .map(|client| client.connection_id()),
+                pane,
+            })
+            .collect();
+        if !panes.iter().any(|target| target.stop.is_some())
+            || !self
+                .profile
+                .read(cx)
+                .preferences
+                .settings
+                .confirm_before_closing_working_chat
+        {
+            self.close_validated(panes, window, cx);
+            return;
+        }
+        let question = if panes.len() > 1 {
+            crate::confirm::Question::StopTab
+        } else {
+            crate::confirm::Question::StopChat
+        };
+        crate::confirm::ask(question, window, cx, move |this, suppress, w, cx| {
+            if suppress {
+                this.profile.update(cx, |profile, _| {
+                    profile
+                        .preferences
+                        .settings
+                        .confirm_before_closing_working_chat = false;
+                    profile.save();
+                });
+            }
+            this.close_validated(panes, w, cx);
+        });
+    }
+
+    fn close_validated(
+        &mut self,
+        panes: Vec<CloseTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let validated = panes
+            .into_iter()
+            .map(|target| {
+                let pane = self.nav.pane(&target.pane.id)?;
+                let ws = self.nav.workspace(&pane.workspace_id)?;
+                let stop = self.working_owner(pane, cx);
+                ((self.offline.is_none() || crate::layout::LocalTab::matches(pane))
+                    && ws.server_id == self.machine.id
+                    && can_close(ws, &target.pane, pane)
+                    && target.matches(stop.as_ref()))
+                .then(|| (pane.clone(), stop))
+            })
+            .collect::<Option<Vec<_>>>();
+        let Some(validated) = validated else {
+            self.notice =
+                Some("This tab changed. Check the current panes before closing it.".into());
+            cx.notify();
+            return;
+        };
+        let mut local_change = false;
+        for (pane, stop) in validated {
+            if crate::layout::LocalTab::matches(&pane) {
+                self.state.local_tabs.retain(|tab| tab.id != pane.id);
+                local_change = true;
+            } else {
+                let closed = ClosedPane::capture(self, &pane);
+                self.close_server_pane(pane, stop, closed, window, cx);
+            }
+        }
+        if local_change {
+            self.reconcile(window, cx);
+            self.show(true, window, cx);
+            self.save(cx);
+        }
+    }
+
+    pub(in crate::desk) fn close_deleted_file(
+        &mut self,
+        original: Pane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.nav.pane(&original.id) else {
+            return;
+        };
+        let Some(ws) = self.nav.workspace(&pane.workspace_id) else {
+            return;
+        };
+        if !can_close(ws, &original, pane)
+            || !matches!(pane.pane_type.as_str(), "file" | "markdown")
+        {
+            return;
+        }
+        self.close_server_pane(pane.clone(), None, None, window, cx);
+    }
+
+    pub(super) fn close_server_pane(
+        &mut self,
+        pane: Pane,
+        stop: Option<Client>,
+        closed: Option<ClosedPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = self.client.clone();
+        let path = format!(
+            "/v1/workspaces/{}/panes/{}/close",
+            segment(&pane.workspace_id),
+            segment(&pane.id)
+        );
+        let terminal = self.terminal_view(&pane);
+        let cancel = stop
+            .zip(pane.session_id())
+            .map(|(owner, id)| (owner, format!("/v1/sessions/{}/cancel", segment(id))));
+        run_in(
+            window,
+            cx,
+            async move {
+                client.post::<Value>(&path, &json!({})).await?;
+                let mut stopped = true;
+                if let Some((owner, route)) = cancel {
+                    stopped = owner
+                        .post::<Value>(&route, &json!({"clientActionId": Uuid::new_v4()}))
+                        .await
+                        .is_ok();
+                }
+                Ok(stopped)
+            },
+            move |this, result, window, cx| {
+                this.finish_plugin_close(&pane.id, result.is_ok(), window, cx);
+                if let Err(e) = result {
+                    this.notice = Some(format!("{e:#}"));
+                    return;
+                }
+                if matches!(result, Ok(false)) {
+                    this.notice =
+                        Some("The pane closed, but the agent could not be stopped.".into());
+                }
+                this.close_terminal(&pane, terminal, cx);
+                if this.nav.pane(&pane.id).is_some_and(|current| {
+                    this.nav
+                        .workspace(&pane.workspace_id)
+                        .is_none_or(|ws| !can_close(ws, &pane, current))
+                }) {
+                    this.refresh();
+                    return;
+                }
+                this.nav.panes.retain(|item| item.id != pane.id);
+                if let Some(closed) = closed {
+                    this.remember_closed(closed);
+                }
+                this.reconcile(window, cx);
+                this.show(true, window, cx);
+                this.save(cx);
+            },
+        )
+        .detach();
+    }
+}
+pub(super) fn can_close(
+    ws: &desktop_core::navigation::Workspace,
+    original: &Pane,
+    current: &Pane,
+) -> bool {
+    !ws.is_archived
+        && !is_primary(ws, current)
+        && ws.id == current.workspace_id
+        && current.resource_kind == original.resource_kind
+        && current.resource_server_id == original.resource_server_id
+        && current.workspace_id == original.workspace_id
+        && current.id == original.id
+        && current.created_at == original.created_at
+        && current.checkout_id == original.checkout_id
+        && current.provider_id == original.provider_id
+        && current.pane_type == original.pane_type
+        && current.resource_id == original.resource_id
+}
+
+fn working_chat(session: &desktop_core::navigation::Session) -> bool {
+    session.sidebar_state == "inProgress"
+        && !session.is_archived
+        && (session.is_detached || session.created_by_agent_id.is_none())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn confirmation_never_closes_the_main_chat_or_a_replaced_resource() {
+        let mut ws:desktop_core::navigation::Workspace=serde_json::from_value(json!({
+            "id":"w","projectId":"p","serverId":"host","name":"Workspace","handle":"dev","createdAt":"",
+            "isArchived":false,"mainSessionId":"main"
+        })).unwrap();
+        let side:Pane=serde_json::from_value(json!({
+            "id":"tab","workspaceId":"w","title":"Chat","providerId":"codevisor","paneType":"chat",
+            "revision":1,"createdAt":"","resourceKind":"session","resourceId":"side","resourceServerId":"host"
+        })).unwrap();
+        assert!(can_close(&ws, &side, &side));
+        let mut replacement = side.clone();
+        replacement.created_at = "new".into();
+        assert!(!can_close(&ws, &side, &replacement));
+        let mut other = side.clone();
+        other.resource_server_id = Some("elsewhere".into());
+        assert!(!can_close(&ws, &side, &other));
+        other = side.clone();
+        other.resource_kind = None;
+        assert!(!can_close(&ws, &side, &other));
+        other = side.clone();
+        other.resource_id = Some("main".into());
+        assert!(!can_close(&ws, &other, &other));
+        ws.is_archived = true;
+        assert!(!can_close(&ws, &side, &side));
+        ws.is_archived = false;
+        ws.id = "other".into();
+        assert!(!can_close(&ws, &side, &side));
+    }
+
+    #[test]
+    fn closing_a_split_cannot_cancel_a_new_turn_or_a_reconnected_guest() {
+        let client = || Client::new("http://127.0.0.1:3000", None).unwrap();
+        let guest = client();
+        let pane: Pane = serde_json::from_value(json!({
+            "id":"tab","workspaceId":"w","title":"Chat","providerId":"codevisor","paneType":"chat",
+            "revision":1,"createdAt":"","resourceKind":"session","resourceId":"s","resourceServerId":"linux"
+        })).unwrap();
+        let mut target = CloseTarget {
+            pane,
+            stop: Some(guest.connection_id()),
+        };
+        assert!(target.matches(Some(&guest.clone())));
+        assert!(!target.matches(Some(&client())));
+        assert!(!target.matches(None));
+        target.stop = None;
+        assert!(!target.matches(Some(&guest)));
+        assert!(target.matches(None));
+    }
+
+    #[test]
+    fn closing_an_agent_owned_chat_does_not_interrupt_its_owner() {
+        let mut session = serde_json::from_value(json!({
+            "id":"chat","projectId":"project","title":"Chat", "harnessId":"harness",
+            "createdAt":"", "sidebarState":"inProgress", "createdByAgentId":"owner"
+        }))
+        .unwrap();
+        assert!(!working_chat(&session));
+        session.is_detached = true;
+        assert!(working_chat(&session));
+        session.is_detached = false;
+        session.created_by_agent_id = None;
+        assert!(working_chat(&session));
+        session.sidebar_state = "idle".into();
+        assert!(!working_chat(&session));
+    }
+}

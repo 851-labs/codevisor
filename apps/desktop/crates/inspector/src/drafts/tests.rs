@@ -2,6 +2,8 @@ use super::*;
 use crate::document::{Buffer, Issue};
 use tempfile::tempdir;
 
+mod guarded;
+
 fn snapshot(text: &str, version: &str) -> Snapshot {
     Snapshot {
         path: "/repo/file".into(),
@@ -366,6 +368,11 @@ fn profile_reset_never_traverses_links_to_another_profile() {
     symlink(external.path(), &link).unwrap();
     assert!(InspectorProfile::reset_profile(&link).is_err());
     assert!(InspectorProfile::reset_profile(link.join(".")).is_err());
+    let nested = external.path().join("other/FileDrafts");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("edit"), "keep").unwrap();
+    assert!(InspectorProfile::reset_profile(link.join("other")).is_err());
+    assert_eq!(fs::read_to_string(nested.join("edit")).unwrap(), "keep");
 
     let drafts = dir.path().join("FileDrafts");
     fs::create_dir(&drafts).unwrap();

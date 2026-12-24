@@ -228,7 +228,7 @@ impl ChatPane {
             self.effort
                 .insert(self.effort_key(), setting.current_value.clone());
         }
-        run_in(
+        let task = run_in(
             window,
             cx,
             async move { api.execute(action).await },
@@ -283,8 +283,8 @@ impl ChatPane {
                     }
                 }
             },
-        )
-        .detach();
+        );
+        self.track_action(task, cx);
         cx.notify();
     }
 

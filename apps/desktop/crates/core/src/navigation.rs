@@ -39,6 +39,8 @@ pub struct Project {
     pub id: String,
     pub name: String,
     #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
     pub is_scratch: bool,
     #[serde(default)]
     pub is_bot: bool,
@@ -152,6 +154,12 @@ impl Workspace {
         uuid::Uuid::parse_str(&self.id).map_err(|_| self.id.as_str())
     }
 
+    pub fn sidebar_order(&self, other: &Self) -> std::cmp::Ordering {
+        ordered(&self.sidebar_position, &other.sidebar_position)
+            .then_with(|| self.server_id.cmp(&other.server_id))
+            .then_with(|| self.order_id().cmp(&other.order_id()))
+    }
+
     pub fn archive_sort_key(&self) -> impl Ord + '_ {
         let timestamp = self.archived_at.as_deref().unwrap_or(&self.created_at);
         let instant = chrono::DateTime::parse_from_rfc3339(timestamp)
@@ -252,11 +260,7 @@ impl Navigation {
                     Some(crate::sections::position::initial(&ws.created_at, &ws.id));
             }
         }
-        self.workspaces.sort_by(|a, b| {
-            ordered(&a.sidebar_position, &b.sidebar_position)
-                .then_with(|| a.server_id.cmp(&b.server_id))
-                .then_with(|| a.order_id().cmp(&b.order_id()))
-        });
+        self.workspaces.sort_by(Workspace::sidebar_order);
         self.panes.sort_by(|a, b| {
             ordered(&a.position, &b.position)
                 .then_with(|| a.created_at.cmp(&b.created_at))

@@ -187,10 +187,21 @@ impl Shell {
         let origin = (!client.is_relayed()).then(|| client.base_url().to_owned());
         let title = machine.name.clone();
         let device = opening.as_ref().map(|opening| opening.device.clone());
-        self.desks.retain(|entry| {
-            entry.desk.read(cx).machine_id() != machine.id
-                && (device.is_none() || device != entry.device)
-        });
+        let replaced = self
+            .desks
+            .iter()
+            .filter(|entry| {
+                entry.desk.read(cx).machine_id() == machine.id
+                    || device.is_some() && device == entry.device
+            })
+            .map(|entry| entry.desk.entity_id())
+            .collect::<Vec<_>>();
+        let reselect = self
+            .current
+            .is_some_and(|i| replaced.contains(&self.desks[i].desk.entity_id()));
+        if !replaced.is_empty() {
+            self.disconnect_matching(|server| replaced.contains(&server.desk.entity_id()), w, cx);
+        }
         let desk = cx.new(|cx| {
             Desk::new(
                 client,
@@ -228,11 +239,14 @@ impl Shell {
                             && desk
                                 .read(cx)
                                 .recognizes_peer(target.connection, &entry.desk, cx)
+                            && target.action.available(entry.desk.read(cx))
                     });
                     if let Some(index) = peer {
-                        this.history.switching(true);
-                        this.select(Some(index), w, cx);
-                        this.history.switching(false);
+                        if target.action.activates() {
+                            this.history.switching(true);
+                            this.select(Some(index), w, cx);
+                            this.history.switching(false);
+                        }
                         this.desks[index]
                             .desk
                             .update(cx, |peer, cx| peer.open_from_peer(&target.action, w, cx));
@@ -270,7 +284,7 @@ impl Shell {
             device,
         });
         self.configure_machines(w, cx);
-        if background {
+        if background && !reselect {
             cx.notify();
             return;
         }
@@ -400,6 +414,10 @@ impl Shell {
         let selected = self.current.map(|index| self.desks[index].desk.clone());
         for entry in &self.desks {
             if matches(entry) {
+                desktop_chat::disconnect_outboxes(
+                    entry.desk.read(cx).connected_client().connection_id(),
+                    cx,
+                );
                 #[cfg(feature = "voice")]
                 if self
                     .calls
@@ -415,9 +433,9 @@ impl Shell {
             }
         }
         self.desks.retain(|s| !matches(s));
-        self.configure_machines(w, cx);
         self.current =
             selected.and_then(|selected| self.desks.iter().position(|s| s.desk == selected));
+        self.configure_machines(w, cx);
         self.sync_agent_access(cx);
         if self.current.is_none() {
             w.set_window_title("Codevisor Rust Alpha");

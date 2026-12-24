@@ -13,8 +13,8 @@ use crate::{
     session::{Attachment, Detail, Goal, Queued},
 };
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase", rename_all_fields = "camelCase")]
 pub(crate) enum Delivery {
     Bot { after_sequence: Option<u64> },
     Steer,
@@ -39,7 +39,7 @@ impl Delivery {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Prompt {
     pub message_id: String,
-    client_action_id: Uuid,
+    pub client_action_id: Uuid,
     pub text: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
@@ -182,7 +182,7 @@ impl SessionApi {
         Ok(items)
     }
 
-    pub async fn delivery_snapshot(&self, from: u64) -> Result<Detail> {
+    pub async fn delivery_snapshot(&self, message: &str, from: Option<u64>) -> Result<Detail> {
         let queue = self.visible_queue().await?;
         let mut detail: Detail = self.client.get(&self.path).await?;
         ensure!(
@@ -190,7 +190,10 @@ impl SessionApi {
             "Session does not belong to this chat."
         );
         detail.prompt_queue.extend(queue);
-        if let Some(gap) = detail.gap(from) {
+        if let Some(from) = from
+            && !detail.received(message)
+            && let Some(gap) = detail.gap(from)?
+        {
             detail.earlier_echoes = gap.read(self).await?;
         }
         Ok(detail)

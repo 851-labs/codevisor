@@ -2,74 +2,110 @@ use crate::profile::ServerState;
 use desktop_core::navigation::{Navigation, Workspace};
 use std::collections::{HashMap, HashSet};
 
+pub(super) type Key<'a> = (&'a str, &'a str);
+
+pub(super) fn key(ws: &Workspace) -> Key<'_> {
+    (&ws.server_id, &ws.id)
+}
+
 #[derive(Default)]
 pub(super) struct Tree<'a> {
     pub roots: Vec<&'a Workspace>,
     pub archived: Vec<&'a Workspace>,
-    children: HashMap<&'a str, Vec<&'a Workspace>>,
-    quiet: HashSet<&'a str>,
+    children: HashMap<Key<'a>, Vec<&'a Workspace>>,
+    quiet: HashSet<Key<'a>>,
 }
 
 struct Link<'a> {
-    parent: &'a str,
+    parent: Key<'a>,
     quiet: bool,
     when: &'a str,
 }
 
+type Source<'a, 's> = (&'a str, &'a Navigation, &'s ServerState);
+
 impl<'a> Tree<'a> {
+    #[cfg(test)]
     pub fn new(nav: &'a Navigation, state: &ServerState) -> Self {
+        let id = nav
+            .workspaces
+            .first()
+            .map_or("", |ws| ws.server_id.as_str());
+        Self::build(
+            &[(id, nav, state)],
+            state.selected.as_deref().map(|w| (id, w)),
+        )
+    }
+
+    pub fn build(sources: &[Source<'a, '_>], selected: Option<Key<'_>>) -> Self {
         let mut tree = Self::default();
-        let bots: HashSet<_> = nav
-            .projects
-            .iter()
-            .filter(|p| p.is_bot)
-            .map(|p| p.id.as_str())
-            .collect();
-        let mut shown = HashSet::new();
-        for ws in &nav.workspaces {
-            if !bots.contains(ws.project_id.as_str()) {
+        let mut active = Vec::new();
+        let mut pinned = HashSet::new();
+        for &(machine, nav, state) in sources {
+            let bots: HashSet<_> = nav
+                .projects
+                .iter()
+                .filter(|p| p.is_bot)
+                .map(|p| p.id.as_str())
+                .collect();
+            let mut seen = HashSet::new();
+            for ws in &nav.workspaces {
+                if ws.server_id != machine
+                    || bots.contains(ws.project_id.as_str())
+                    || !seen.insert(ws.id.as_str())
+                {
+                    continue;
+                }
                 if ws.is_archived {
                     tree.archived.push(ws);
                 } else {
-                    shown.insert(ws.id.as_str());
+                    if state.pinned.contains(&ws.id) {
+                        pinned.insert(key(ws));
+                    }
+                    active.push(ws);
                 }
             }
         }
-        tree.archived.sort_by_cached_key(|ws| ws.archive_sort_key());
-        let links = parent_links(nav);
+        if sources.len() > 1 {
+            active.sort_by(|a, b| a.sidebar_order(b));
+        }
+        tree.archived
+            .sort_by_cached_key(|ws| (ws.archive_sort_key(), ws.server_id.as_str()));
+        let links = parent_links(sources);
+        let shown: HashSet<_> = active.iter().map(|ws| key(ws)).collect();
         let mut parents = HashMap::new();
         let mut hidden = HashSet::new();
         for (&id, link) in &links {
-            if !shown.contains(id) {
+            if !shown.contains(&id) {
                 continue;
             }
             if link.quiet {
                 tree.quiet.insert(id);
             }
-            if shown.contains(link.parent)
-                && (link.quiet || !state.pinned.contains(id) || state.pinned.contains(link.parent))
+            if shown.contains(&link.parent)
+                && (link.quiet || !pinned.contains(&id) || pinned.contains(&link.parent))
             {
                 parents.insert(id, link.parent);
             }
-            if link.quiet && state.selected.as_deref() != Some(id) {
+            if link.quiet && selected != Some(id) {
                 hidden.insert(id);
             }
         }
         for id in cyclic(&parents) {
-            parents.remove(id);
-            hidden.remove(id);
+            parents.remove(&id);
+            hidden.remove(&id);
         }
-        for ws in &nav.workspaces {
-            let id = ws.id.as_str();
-            if !shown.contains(id) || hidden.contains(id) {
+        for ws in active {
+            let id = key(ws);
+            if hidden.contains(&id) {
                 continue;
             }
-            let mut parent = parents.get(id);
-            while let Some(p) = parent.filter(|p| hidden.contains(**p)) {
+            let mut parent = parents.get(&id);
+            while let Some(p) = parent.filter(|p| hidden.contains(*p)) {
                 parent = parents.get(p);
             }
             if let Some(p) = parent {
-                tree.children.entry(p).or_default().push(ws);
+                tree.children.entry(*p).or_default().push(ws);
             } else {
                 tree.roots.push(ws);
             }
@@ -77,8 +113,8 @@ impl<'a> Tree<'a> {
         tree
     }
 
-    pub fn can_pin(&self, id: &str) -> bool {
-        !self.quiet.contains(id)
+    pub fn can_pin(&self, server: &str, id: &str) -> bool {
+        !self.quiet.contains(&(server, id))
     }
 
     pub fn rows(&self, roots: &[&'a Workspace]) -> Vec<(&'a Workspace, usize)> {
@@ -86,7 +122,7 @@ impl<'a> Tree<'a> {
         let mut rows = Vec::new();
         while let Some((ws, depth)) = stack.pop() {
             rows.push((ws, depth));
-            if let Some(kids) = self.children.get(ws.id.as_str()) {
+            if let Some(kids) = self.children.get(&key(ws)) {
                 stack.extend(kids.iter().rev().map(|w| (*w, depth + 1)));
             }
         }
@@ -94,46 +130,51 @@ impl<'a> Tree<'a> {
     }
 }
 
-fn parent_links(nav: &Navigation) -> HashMap<&str, Link<'_>> {
+fn parent_links<'a>(sources: &[Source<'a, '_>]) -> HashMap<Key<'a>, Link<'a>> {
     let mut links = HashMap::new();
-    let workspaces: HashMap<_, _> = nav.workspaces.iter().map(|w| (w.id.as_str(), w)).collect();
-    let mut by_session: HashMap<_, _> = nav
-        .sessions
-        .iter()
-        .filter_map(|s| Some((s.id.as_str(), s.workspace_id.as_deref()?)))
-        .collect();
-    for p in &nav.panes {
-        if let Some(id) = p.session_id() {
-            by_session.insert(id, &p.workspace_id);
+    let mut by_session = HashMap::new();
+    for &(machine, nav, _) in sources {
+        for s in &nav.sessions {
+            if let Some(ws) = s.workspace_id.as_deref() {
+                by_session.insert((machine, s.id.as_str()), (machine, ws));
+            }
+        }
+        for p in &nav.panes {
+            if let Some(id) = p.session_id()
+                && p.resource_server_id
+                    .as_deref()
+                    .is_none_or(|server| server == machine)
+            {
+                by_session.insert((machine, id), (machine, p.workspace_id.as_str()));
+            }
         }
     }
-    for s in nav.sessions.iter().filter(|s| !s.is_detached) {
-        let created = s
-            .created_by_agent_id
-            .as_deref()
-            .zip(s.created_by_agent_machine_id.as_deref());
-        let forked = s
-            .forked_from_agent_id
-            .as_deref()
-            .zip(s.forked_from_agent_machine_id.as_deref());
-        let Some((source, machine)) = created.or(forked) else {
-            continue;
-        };
-        let (Some(&child), Some(&parent)) = (by_session.get(s.id.as_str()), by_session.get(source))
-        else {
-            continue;
-        };
-        if child == parent
-            || !workspaces
-                .get(parent)
-                .is_some_and(|p| p.server_id == machine)
-        {
-            continue;
-        }
-        if links
-            .get(child)
-            .is_none_or(|l: &Link<'_>| s.created_at.as_str() < l.when)
-        {
+    for &(machine, nav, _) in sources {
+        for s in nav.sessions.iter().filter(|s| !s.is_detached) {
+            let created = s
+                .created_by_agent_machine_id
+                .as_deref()
+                .zip(s.created_by_agent_id.as_deref());
+            let forked = s
+                .forked_from_agent_machine_id
+                .as_deref()
+                .zip(s.forked_from_agent_id.as_deref());
+            let Some(source) = created.or(forked) else {
+                continue;
+            };
+            let (Some(&child), Some(&parent)) = (
+                by_session.get(&(machine, s.id.as_str())),
+                by_session.get(&source),
+            ) else {
+                continue;
+            };
+            if child == parent
+                || links
+                    .get(&child)
+                    .is_some_and(|l: &Link<'_>| l.when <= s.created_at.as_str())
+            {
+                continue;
+            }
             links.insert(
                 child,
                 Link {
@@ -147,16 +188,16 @@ fn parent_links(nav: &Navigation) -> HashMap<&str, Link<'_>> {
     links
 }
 
-fn cyclic<'a>(parents: &HashMap<&'a str, &'a str>) -> Vec<&'a str> {
+fn cyclic<'a>(parents: &HashMap<Key<'a>, Key<'a>>) -> Vec<Key<'a>> {
     let mut done = HashSet::new();
     let mut cycles = Vec::new();
     for &start in parents.keys() {
-        if done.contains(start) {
+        if done.contains(&start) {
             continue;
         }
         let mut path = Vec::new();
         let mut node = start;
-        while let Some(&parent) = parents.get(node) {
+        while let Some(&parent) = parents.get(&node) {
             if !done.insert(node) {
                 if let Some(i) = path.iter().position(|&p| p == node) {
                     cycles.extend_from_slice(&path[i..]);

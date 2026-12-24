@@ -147,7 +147,7 @@ impl ChatPane {
                     .child(label),
             )
             .accessibility_label(label)
-            .disabled(self.busy.is_some() || self.outbox.read(cx).steer_busy)
+            .disabled(self.busy.is_some() || self.outbox.read(cx).steer_task.is_some())
             .when_some(error, |button, reason| button.tooltip(reason.to_owned()))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let item = |label: &'static str, icon: IconName, action| {
@@ -185,7 +185,7 @@ impl ChatPane {
         if !self.can_compose(cx)
             || self.bot.conversation()
             || self.busy.is_some()
-            || self.outbox.read(cx).steer_busy
+            || self.outbox.read(cx).steer_task.is_some()
         {
             return;
         }

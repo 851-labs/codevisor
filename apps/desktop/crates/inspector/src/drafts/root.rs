@@ -1,12 +1,14 @@
-use super::{Store, digest, ignore_missing, validate_path};
+use super::{Kind, Store, Verifier, digest, ignore_missing, profile_changed, validate_path};
+use desktop_core::profile_path::location;
 use std::{
     fs, io,
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex, Weak, atomic::AtomicBool},
+    sync::{Arc, Mutex, OnceLock, Weak, atomic::AtomicBool},
 };
 
 pub(super) struct DraftRoot {
     directory: PathBuf,
+    profile: OnceLock<fs::Metadata>,
     stores: Mutex<Vec<Weak<Store>>>,
 }
 
@@ -26,33 +28,62 @@ impl DraftRoot {
         }
         let root = Arc::new(Self {
             directory,
+            profile: OnceLock::new(),
             stores: Mutex::default(),
         });
         roots.push(Arc::downgrade(&root));
         Ok(root)
     }
 
-    pub(super) fn open(self: &Arc<Self>, machine_id: &str) -> Arc<Store> {
+    pub(super) fn open(
+        self: &Arc<Self>,
+        machine_id: &str,
+        verify: Verifier,
+    ) -> io::Result<Arc<Store>> {
         let mut stores = self.stores.lock().unwrap();
         stores.retain(|store| store.strong_count() > 0);
+        for store in stores.iter().filter_map(Weak::upgrade) {
+            store.check_guard()?;
+        }
         let store = Arc::new(Store {
             root: self.clone(),
+            verifier: Mutex::new(Some(verify)),
             directory: self.directory.join(digest(machine_id)),
             active: AtomicBool::new(true),
             pending: Mutex::default(),
             io: Mutex::default(),
         });
+        store.check_profile()?;
         stores.push(Arc::downgrade(&store));
-        store
+        Ok(store)
+    }
+
+    pub(super) fn close(&self, store: &Arc<Store>) {
+        let mut stores = self.stores.lock().unwrap();
+        stores.retain(|entry| entry.as_ptr() != Arc::as_ptr(store));
+        store.release_guard();
     }
 
     pub(super) fn reset(&self) -> io::Result<()> {
         let mut stores = self.stores.lock().unwrap();
-        for store in stores.drain(..).filter_map(|store| store.upgrade()) {
+        let live: Vec<_> = stores.iter().filter_map(Weak::upgrade).collect();
+        for store in &live {
+            store.check_guard()?;
+        }
+        self.check_profile()?;
+        for store in &live {
             store.discard();
         }
+        for store in &live {
+            store.check_guard()?;
+        }
         self.check_directory()?;
-        ignore_missing(fs::remove_dir_all(&self.directory))
+        ignore_missing(fs::remove_dir_all(&self.directory))?;
+        stores.clear();
+        for store in live {
+            store.release_guard();
+        }
+        Ok(())
     }
 
     pub(super) fn reset_machine(&self, store: &Arc<Store>) -> io::Result<()> {
@@ -63,17 +94,46 @@ impl DraftRoot {
         else {
             return Ok(());
         };
+        store.check_profile()?;
         store.discard();
         store.check_directory()?;
         ignore_missing(fs::remove_dir_all(&store.directory))?;
         stores.swap_remove(index);
+        store.release_guard();
+        Ok(())
+    }
+
+    pub(super) fn check_profile(&self) -> io::Result<()> {
+        let path = self.directory.parent().unwrap();
+        let Some(current) = validate_path(path, Kind::Directory)? else {
+            return match self.profile.get() {
+                None => Ok(()),
+                Some(_) => Err(profile_changed()),
+            };
+        };
+        let original = self.profile.get_or_init(|| current.clone());
+        if !same_directory(original, &current)? {
+            return Err(profile_changed());
+        }
         Ok(())
     }
 
     pub(super) fn check_directory(&self) -> io::Result<()> {
-        validate_path(self.directory.parent().unwrap(), fs::Metadata::is_dir)?;
-        validate_path(&self.directory, fs::Metadata::is_dir)
+        self.check_profile()?;
+        validate_path(&self.directory, Kind::Directory)?;
+        Ok(())
     }
+}
+
+#[cfg(unix)]
+fn same_directory(original: &fs::Metadata, current: &fs::Metadata) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    Ok((original.dev(), original.ino()) == (current.dev(), current.ino()))
+}
+
+#[cfg(not(unix))]
+fn same_directory(original: &fs::Metadata, current: &fs::Metadata) -> io::Result<bool> {
+    Ok(original.created()? == current.created()?)
 }
 
 fn profile_path(profile: &Path) -> io::Result<PathBuf> {
@@ -87,9 +147,9 @@ fn profile_path(profile: &Path) -> io::Result<PathBuf> {
             "Invalid client profile",
         ));
     }
-    let profile = profile.components().as_path();
-    validate_path(profile, fs::Metadata::is_dir)?;
-    let absolute = std::path::absolute(profile)?;
+    let absolute = std::path::absolute(profile.components().as_path())?;
+    let absolute =
+        location(&absolute).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     for ancestor in absolute.ancestors() {
         match ancestor.canonicalize() {
             Ok(base) => return Ok(base.join(absolute.strip_prefix(ancestor).unwrap())),

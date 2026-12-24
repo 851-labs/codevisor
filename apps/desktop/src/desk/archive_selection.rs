@@ -1,31 +1,46 @@
-use super::{Desk, ServerState};
-use desktop_core::navigation::Workspace;
+use super::{
+    Desk, ServerState,
+    fleet::{PeerAction, PeerTarget},
+};
+use desktop_core::{ConnectionId, navigation::Workspace};
 use gpui::{Context, Window};
 use std::collections::HashSet;
+
+pub(super) type Candidate<'a> = (Option<ConnectionId>, &'a str);
+type Neighbor = (Option<ConnectionId>, String);
 
 pub(super) enum ArchiveSelection {
     Inactive,
     Active {
         workspace: String,
         server: String,
-        neighbors: Vec<String>,
+        neighbors: Vec<Neighbor>,
     },
 }
 
 enum SelectionChange {
     Keep,
-    Replace(Option<String>),
+    Replace(Option<Neighbor>),
 }
 
 impl Desk {
-    pub(super) fn archive_selection(&self) -> ArchiveSelection {
-        ArchiveSelection::capture(self.workspace(), || self.active_workspace_sections())
+    pub(super) fn archive_selection(&self, cx: &gpui::App) -> ArchiveSelection {
+        ArchiveSelection::capture(self.workspace(), || self.active_workspace_sections(cx))
     }
 
     pub(super) fn will_archive(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        match self.archive_selection().requested(id) {
+        match self.archive_selection(cx).requested(id) {
             SelectionChange::Keep => {}
-            SelectionChange::Replace(Some(next)) => self.pick_workspace(&next, window, cx),
+            SelectionChange::Replace(Some((None, next))) => self.pick_workspace(&next, window, cx),
+            SelectionChange::Replace(Some((Some(connection), id))) => {
+                self.send_to_peer(
+                    PeerTarget {
+                        connection,
+                        action: PeerAction::Workspace(id),
+                    },
+                    cx,
+                );
+            }
             SelectionChange::Replace(None) => self.navigate(None, window, cx),
         }
     }
@@ -35,7 +50,18 @@ impl Desk {
         selection: ArchiveSelection,
         cx: &mut Context<Self>,
     ) -> bool {
-        let change = selection.after_sync(self.workspace(), || self.active_workspace_sections());
+        let change = selection.after_sync(self.workspace(), || self.active_workspace_sections(cx));
+        if let SelectionChange::Replace(Some((Some(connection), id))) = &change
+            && self.visible
+        {
+            self.send_to_peer(
+                PeerTarget {
+                    connection: *connection,
+                    action: PeerAction::Workspace(id.clone()),
+                },
+                cx,
+            );
+        }
         let moved = change.apply(&mut self.state);
         self.unpin_archived(cx);
         self.forget_archived_sections(cx);
@@ -53,17 +79,18 @@ impl Desk {
 impl ArchiveSelection {
     fn capture<'a>(
         selected: Option<&Workspace>,
-        sections: impl FnOnce() -> Vec<Vec<&'a str>>,
+        sections: impl FnOnce() -> Vec<Vec<Candidate<'a>>>,
     ) -> Self {
         let Some(ws) = selected.filter(|ws| !ws.is_archived) else {
             return Self::Inactive;
         };
         let sections = sections();
-        let Some((index, row)) = sections
-            .iter()
-            .enumerate()
-            .find_map(|(i, group)| group.iter().position(|id| *id == ws.id).map(|row| (i, row)))
-        else {
+        let Some((index, row)) = sections.iter().enumerate().find_map(|(i, group)| {
+            group
+                .iter()
+                .position(|&(peer, id)| peer.is_none() && id == ws.id)
+                .map(|row| (i, row))
+        }) else {
             return Self::Inactive;
         };
 
@@ -76,8 +103,8 @@ impl ArchiveSelection {
             .chain(above)
             .chain(later)
             .chain(earlier)
-            .filter(|id| **id != ws.id)
-            .map(|id| (*id).to_owned())
+            .filter(|(peer, id)| peer.is_some() || *id != ws.id)
+            .map(|(peer, id)| (*peer, (*id).to_owned()))
             .collect();
         Self::Active {
             workspace: ws.id.clone(),
@@ -100,7 +127,7 @@ impl ArchiveSelection {
     fn after_sync<'a>(
         self,
         selected: Option<&Workspace>,
-        sections: impl FnOnce() -> Vec<Vec<&'a str>>,
+        sections: impl FnOnce() -> Vec<Vec<Candidate<'a>>>,
     ) -> SelectionChange {
         let Self::Active {
             workspace,
@@ -120,7 +147,7 @@ impl ArchiveSelection {
         let active: HashSet<_> = sections().into_iter().flatten().collect();
         let next = neighbors
             .into_iter()
-            .find(|id| active.contains(id.as_str()));
+            .find(|(peer, id)| active.contains(&(*peer, id.as_str())));
         SelectionChange::Replace(next)
     }
 }
@@ -130,7 +157,7 @@ impl SelectionChange {
         let Self::Replace(next) = self else {
             return false;
         };
-        state.selected = next;
+        state.selected = next.and_then(|(peer, id)| peer.is_none().then_some(id));
         true
     }
 }
@@ -152,6 +179,13 @@ mod tests {
     use crate::layout::{Direction, Layout};
     use serde_json::json;
 
+    fn local<'a>(groups: Vec<Vec<&'a str>>) -> Vec<Vec<Candidate<'a>>> {
+        groups
+            .into_iter()
+            .map(|rows| rows.into_iter().map(|id| (None, id)).collect())
+            .collect()
+    }
+
     fn workspace(id: &str, archived: bool) -> Workspace {
         serde_json::from_value(json!({
             "id": id, "name": id, "handle": id, "projectId": "p",
@@ -162,17 +196,17 @@ mod tests {
 
     #[test]
     fn menu_archive_chooses_the_next_row_then_the_previous_row_before_leaving_a_section() {
-        let rows = || vec![vec!["p", "q"], vec!["a", "b", "c"], vec!["z"]];
+        let rows = || local(vec![vec!["p", "q"], vec!["a", "b", "c"], vec!["z"]]);
         for (selected, expected) in [("b", "c"), ("c", "b"), ("z", "c")] {
             let ws = workspace(selected, false);
             let change = ArchiveSelection::capture(Some(&ws), rows).requested(selected);
-            assert!(matches!(change, SelectionChange::Replace(Some(id)) if id == expected));
+            assert!(matches!(change, SelectionChange::Replace(Some((None,id))) if id == expected));
         }
 
         let ws = workspace("a", false);
         let capture = || ArchiveSelection::capture(Some(&ws), rows);
         assert!(matches!(capture().requested("b"), SelectionChange::Keep));
-        let last = ArchiveSelection::capture(Some(&ws), || vec![vec!["a"]]);
+        let last = ArchiveSelection::capture(Some(&ws), || local(vec![vec!["a"]]));
         assert!(matches!(
             last.requested("a"),
             SelectionChange::Replace(None)
@@ -180,10 +214,44 @@ mod tests {
     }
 
     #[test]
+    fn archive_neighbors_distinguish_duplicate_ids_and_ignore_replaced_connections() {
+        let connection = || {
+            desktop_core::Client::new("http://127.0.0.1:3001", None)
+                .unwrap()
+                .connection_id()
+        };
+        let first = connection();
+        let second = connection();
+        let before = workspace("a", false);
+        let after = workspace("a", true);
+        let rows = |peer| {
+            vec![vec![
+                (Some(peer), "a"),
+                (None, "a"),
+                (Some(peer), "b"),
+                (None, "c"),
+            ]]
+        };
+        let selection = || ArchiveSelection::capture(Some(&before), || rows(first));
+        let requested = selection().requested("a");
+        assert!(
+            matches!(requested,SelectionChange::Replace(Some((Some(owner),ref id))) if owner == first && id == "b")
+        );
+        let synced = selection().after_sync(Some(&after), || rows(second));
+        assert!(matches!(synced,SelectionChange::Replace(Some((None,ref id))) if id == "c"));
+    }
+
+    #[test]
     fn a_batch_archive_skips_departed_neighbors_in_the_original_sidebar_order() {
         let before = workspace("b", false);
         let after = workspace("b", true);
-        let rows = || vec![vec!["p", "q"], vec!["a", "b", "c", "d"], vec!["y", "z"]];
+        let rows = || {
+            local(vec![
+                vec!["p", "q"],
+                vec!["a", "b", "c", "d"],
+                vec!["y", "z"],
+            ])
+        };
         for (remaining, expected) in [
             (vec!["a", "d", "y"], Some("d")),
             (vec!["y", "a"], Some("a")),
@@ -192,7 +260,7 @@ mod tests {
             (vec![], None),
         ] {
             let selection = ArchiveSelection::capture(Some(&before), rows);
-            let change = selection.after_sync(Some(&after), || vec![remaining]);
+            let change = selection.after_sync(Some(&after), || local(vec![remaining]));
             let mut state = ServerState {
                 selected: Some("b".into()),
                 ..Default::default()
@@ -212,9 +280,11 @@ mod tests {
             layouts: [("next".into(), layout.clone())].into(),
             ..Default::default()
         };
-        let selection =
-            ArchiveSelection::capture(Some(&workspace("old", false)), || vec![vec!["old", "next"]]);
-        let change = selection.after_sync(Some(&workspace("old", true)), || vec![vec!["next"]]);
+        let selection = ArchiveSelection::capture(Some(&workspace("old", false)), || {
+            local(vec![vec!["old", "next"]])
+        });
+        let change =
+            selection.after_sync(Some(&workspace("old", true)), || local(vec![vec!["next"]]));
         assert!(change.apply(&mut state));
         let selected = state.selected.as_deref().unwrap();
         assert_eq!(selected, "next");
@@ -229,7 +299,7 @@ mod tests {
         let mut other_server = archived.clone();
         other_server.server_id = "peer".into();
         let other = workspace("b", true);
-        let rows = || vec![vec!["a", "b"]];
+        let rows = || local(vec![vec!["a", "b"]]);
         for (previous, current) in [
             (None, Some(&archived)),
             (Some(&archived), Some(&archived)),

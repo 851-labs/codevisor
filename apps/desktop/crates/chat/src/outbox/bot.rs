@@ -55,12 +55,12 @@ impl ChatPane {
 }
 
 impl Outbox {
-    pub(super) fn schedule_progress(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |weak, cx| {
+    pub(super) fn schedule_progress(&mut self, cx: &mut Context<Self>) {
+        self.progress.retain(|task| !task.is_ready());
+        self.progress.push(cx.spawn(async move |weak, cx| {
             cx.background_executor().timer(PROGRESS_DELAY).await;
             let _ = weak.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
+        }));
     }
 }
 

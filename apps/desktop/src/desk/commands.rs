@@ -394,9 +394,7 @@ impl Desk {
             });
             return;
         }
-        if let Some(target) = self.sidebar_step(next) {
-            self.navigate(target, window, cx);
-        }
+        self.step_sidebar(next, window, cx);
     }
 
     pub(super) fn select_pane(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
