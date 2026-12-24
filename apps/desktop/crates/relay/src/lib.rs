@@ -9,16 +9,41 @@ mod trust;
 mod wire;
 
 pub use bridge::Bridge;
+pub use http::ServerIdentity;
 
 use anyhow::{Context, Result, ensure};
 use aws_lc_rs::agreement::{PrivateKey, X25519};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use codevisor_net::{NetAddr, NetConfig, NetEndpoint, PathPolicy, RelaySpec};
 use serde::Deserialize;
-use std::{sync::Arc, time::Duration};
-use tokio::{sync::Mutex, time::timeout};
+use std::{fmt, sync::Arc, time::Duration};
+use tokio::{
+    sync::{Mutex, watch},
+    time::timeout,
+};
 use url::Url;
 use zeroize::Zeroizing;
+
+#[derive(Debug)]
+pub enum IdentityMismatch {
+    Key,
+    Device,
+    Server,
+    InvalidInfo,
+}
+
+impl fmt::Display for IdentityMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Key => "Machine key changed. Verify it before reconnecting.",
+            Self::Device => "Wrong Cloud device",
+            Self::Server => "Wrong Codevisor server",
+            Self::InvalidInfo => "Invalid machine identity",
+        })
+    }
+}
+
+impl std::error::Error for IdentityMismatch {}
 
 #[derive(Clone, Deserialize, Eq, PartialEq)]
 pub struct Config {
@@ -181,13 +206,28 @@ impl Relay {
         pinned_public_key: &str,
     ) -> Result<Bridge> {
         let peer = machine.verify(pinned_public_key, &self.relays, self.direct)?;
+        let (session, identity) = self.discover(&peer).await?;
         let target = Arc::new(Target {
             relay: self.clone(),
             peer,
-            session: Mutex::new(None),
+            session: Mutex::new(Some(session)),
+            identity,
+            rejected: watch::channel(false).0,
         });
-        target.session().await?;
         Bridge::start(target).await
+    }
+
+    async fn discover(
+        self: &Arc<Self>,
+        peer: &Peer,
+    ) -> Result<(Arc<channel::Session>, ServerIdentity)> {
+        let session = timeout(Duration::from_secs(15), channel::Session::dial(self, peer))
+            .await
+            .context("Machine connection timed out")??;
+        let identity = timeout(Duration::from_secs(6), http::probe(&session, peer))
+            .await
+            .context("Machine verification timed out")??;
+        Ok((session, identity))
     }
 
     pub async fn network_changed(&self) {
@@ -233,6 +273,10 @@ impl Machine {
         &self.public_key
     }
 
+    pub fn server_id(&self) -> Option<&str> {
+        self.server_id.as_deref()
+    }
+
     pub fn has_route(&self, config: &Config, allow_direct_paths: bool) -> bool {
         self.tunnel
             .as_ref()
@@ -244,10 +288,7 @@ impl Machine {
             self.online && !self.device_id.is_empty(),
             "Machine is offline"
         );
-        ensure!(
-            self.public_key == pin,
-            "Machine key changed. Verify it before reconnecting."
-        );
+        ensure!(self.public_key == pin, IdentityMismatch::Key);
         let key = B64
             .decode(pin)?
             .try_into()
@@ -274,6 +315,8 @@ struct Target {
     relay: Arc<Relay>,
     peer: Peer,
     session: Mutex<Option<Arc<channel::Session>>>,
+    identity: ServerIdentity,
+    rejected: watch::Sender<bool>,
 }
 
 impl Target {
@@ -282,14 +325,33 @@ impl Target {
         if let Some(session) = slot.as_ref().filter(|s| s.alive()) {
             return Ok(session.clone());
         }
-        let session = timeout(Duration::from_secs(15), channel::Session::dial(self))
-            .await
-            .context("Machine connection timed out")??;
-        timeout(Duration::from_secs(6), http::probe(&session, &self.peer))
-            .await
-            .context("Machine verification timed out")??;
+        let session = self
+            .identity
+            .redial(&self.rejected, self.relay.discover(&self.peer))
+            .await?;
         *slot = Some(session.clone());
         Ok(session)
+    }
+}
+
+impl ServerIdentity {
+    async fn redial<T>(
+        &self,
+        rejected: &watch::Sender<bool>,
+        discovery: impl Future<Output = Result<(T, Self)>>,
+    ) -> Result<T> {
+        ensure!(!*rejected.borrow(), IdentityMismatch::Server);
+        discovery
+            .await
+            .and_then(|(session, identity)| {
+                ensure!(&identity == self, IdentityMismatch::Server);
+                Ok(session)
+            })
+            .inspect_err(|error| {
+                if error.is::<IdentityMismatch>() {
+                    rejected.send_replace(true);
+                }
+            })
     }
 }
 
@@ -300,6 +362,39 @@ mod local;
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn a_bridge_can_redial_after_transport_loss_but_stops_on_a_change_of_identity() {
+        let identity = |instance: &str| -> ServerIdentity {
+            serde_json::from_value(json!({
+                "id":"server", "cloudDeviceId":"cloud", "machineId":instance
+            }))
+            .unwrap()
+        };
+        let first = identity("original");
+        let (rejected, signal) = watch::channel(false);
+        let lost = async { anyhow::bail!("response lost") };
+        assert!(first.redial::<()>(&rejected, lost).await.is_err());
+        assert!(!*signal.borrow());
+        first
+            .redial(&rejected, async { Ok(((), identity("original"))) })
+            .await
+            .unwrap();
+        let changed = async { Ok(((), identity("replacement"))) };
+        assert!(
+            first
+                .redial(&rejected, changed)
+                .await
+                .is_err_and(|error| error.is::<IdentityMismatch>())
+        );
+        assert!(*signal.borrow());
+        assert!(
+            first
+                .redial::<()>(&rejected, async { panic!("dial after rejection") })
+                .await
+                .is_err()
+        );
+    }
 
     #[test]
     fn only_routes_to_a_pinned_online_machine_on_permitted_paths() {
@@ -317,7 +412,10 @@ mod tests {
                 .unwrap()
                 .verify(pin, &relays, direct)
         };
-        assert!(target(&entry, &B64.encode([7; 32]), true).is_err());
+        assert!(
+            target(&entry, &B64.encode([7; 32]), true)
+                .is_err_and(|error| error.is::<IdentityMismatch>())
+        );
         let relay = target(&entry, &pin, false).unwrap();
         assert!(relay.addr.direct_addrs.is_empty());
         assert_eq!(
@@ -335,6 +433,6 @@ mod tests {
             ["127.0.0.1:1"]
         );
         entry["online"] = json!(false);
-        assert!(target(&entry, &pin, true).is_err());
+        assert!(target(&entry, &pin, true).is_err_and(|error| !error.is::<IdentityMismatch>()));
     }
 }

@@ -9,7 +9,14 @@ use tokio::sync::mpsc;
 
 const SETTLE: Duration = Duration::from_millis(300);
 
+#[derive(Clone, Copy)]
+enum RosterLoad {
+    Initial,
+    Refresh,
+}
+
 pub(super) struct RosterRetry {
+    load: RosterLoad,
     next: Duration,
     owner: Arc<()>,
     timer: Option<Task<()>>,
@@ -30,8 +37,24 @@ enum Effect {
     None,
     Expired,
     CloseRemotes,
-    RetryRoster(Duration),
+    RetryRoster { load: RosterLoad, delay: Duration },
     Reconcile { refresh: bool },
+}
+
+impl RosterRetry {
+    fn schedule(
+        load: RosterLoad,
+        delay: Duration,
+        schedule: impl FnOnce(Duration, Arc<()>) -> Task<()>,
+    ) -> Self {
+        let owner = Arc::new(());
+        Self {
+            load,
+            next: restore::next_delay(delay),
+            timer: Some(schedule(delay, owner.clone())),
+            owner,
+        }
+    }
 }
 
 impl Snapshot {
@@ -62,6 +85,16 @@ impl AccountPane {
         self.session
             .as_ref()
             .is_some_and(|session| session.destination_pending(device))
+    }
+
+    pub fn connection_needs_recovery(&self) -> bool {
+        if self.busy() || self.committing {
+            return false;
+        }
+        self.session.as_ref().map_or_else(
+            || self.restore.waiting_to_retry(),
+            Session::connection_needs_recovery,
+        )
     }
 
     fn hub(
@@ -101,7 +134,11 @@ impl AccountPane {
         match session.apply(owner, update) {
             Effect::None => {}
             Effect::Expired => self.fail(Problem::Expired, cx),
-            Effect::RetryRoster(delay) => self.retry_initial_roster(delay, cx),
+            Effect::RetryRoster { load, delay } => {
+                session.roster_retry = Some(RosterRetry::schedule(load, delay, |delay, owner| {
+                    Self::roster_timer(delay, owner, cx)
+                }));
+            }
             Effect::CloseRemotes => {
                 #[cfg(feature = "relay")]
                 self.close_remotes(cx);
@@ -116,22 +153,17 @@ impl AccountPane {
         }
     }
 
-    fn retry_initial_roster(&mut self, delay: Duration, cx: &mut Context<Self>) {
-        let Some(session) = &mut self.session else {
-            return;
-        };
-        session.schedule_roster_retry(delay, |owner| {
-            cx.spawn(async move |weak, cx| {
-                cx.background_executor().timer(delay).await;
-                let _ = weak.update(cx, |pane, cx| {
-                    if let Some(session) = &mut pane.session
-                        && session.take_roster_timer(&owner)
-                    {
-                        pane.refresh_machines(Duration::ZERO, cx);
-                    }
-                });
-            })
-        });
+    fn roster_timer(delay: Duration, owner: Arc<()>, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = weak.update(cx, |pane, cx| {
+                if let Some(session) = &mut pane.session
+                    && session.take_roster_timer(&owner)
+                {
+                    pane.refresh_machines(Duration::ZERO, cx);
+                }
+            });
+        })
     }
 
     pub(super) fn refresh_machines(&mut self, delay: Duration, cx: &mut Context<Self>) {
@@ -209,8 +241,10 @@ impl Session {
         if device.trim().is_empty() || self.protected_local_id() == Some(device) {
             return false;
         }
-        if self.roster_retry.is_some() {
-            return self.waiting_for_roster() || self.refresh.is_some();
+        if let Some(retry) = &self.roster_retry
+            && matches!(retry.load, RosterLoad::Initial)
+        {
+            return retry.timer.is_some() || self.refresh.is_some();
         }
         self.remotes.destination_pending(&self.roster, device)
     }
@@ -236,22 +270,12 @@ impl Session {
         self.protected_local_id() == Some(id) && self.roster.get(id).is_some()
     }
 
-    fn schedule_roster_retry(
-        &mut self,
-        delay: Duration,
-        schedule: impl FnOnce(Arc<()>) -> Task<()>,
-    ) {
-        if self.refresh_error.is_some_and(Problem::retryable) {
-            let owner = Arc::new(());
-            self.roster_retry = Some(RosterRetry {
-                next: restore::next_delay(delay),
-                timer: Some(schedule(owner.clone())),
-                owner,
-            });
-        }
+    fn connection_needs_recovery(&self) -> bool {
+        self.refresh.is_none()
+            && (self.waiting_for_roster() || self.hub_error.is_some_and(Problem::retryable))
     }
 
-    fn waiting_for_roster(&self) -> bool {
+    pub(super) fn waiting_for_roster(&self) -> bool {
         self.roster_retry
             .as_ref()
             .is_some_and(|retry| retry.timer.is_some())
@@ -312,12 +336,14 @@ impl Session {
             }
             Err(problem) => {
                 self.refresh_error = Some(problem);
-                if let Some(retry) = retry
-                    && problem.retryable()
-                {
-                    return Effect::RetryRoster(retry.next);
+                if !problem.retryable() {
+                    return Effect::None;
                 }
-                Effect::None
+                let (load, delay) = match retry {
+                    Some(retry) => (retry.load, retry.next),
+                    None => (RosterLoad::Refresh, restore::INITIAL_DELAY),
+                };
+                Effect::RetryRoster { load, delay }
             }
         }
     }
@@ -332,9 +358,7 @@ impl Session {
                 let reconnecting = self.hub_error.take().is_some();
                 #[cfg(feature = "relay")]
                 self.remotes.configure(config);
-                self.roster.apply(Change::Replace(machines))
-                    || reconnecting
-                    || self.refresh_error.is_some()
+                self.roster.apply(Change::Replace(machines)) || reconnecting
             }
             Update::Change(change) => self.roster.apply(change),
         }

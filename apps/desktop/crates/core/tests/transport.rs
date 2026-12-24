@@ -23,8 +23,8 @@ async fn authenticated_http_writes_receive_acknowledgements_and_preserve_server_
     .unwrap();
     let respond = tokio::spawn(async move {
         for response in [
-            "204 No Content\r\n",
-            "409 Conflict\r\nContent-Type: application/json\r\n\r\n{\"message\":\"Newer version exists\"}",
+            "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
+            "HTTP/1.1 409 Conflict\r\nConnection: close\r\nContent-Type: application/json\r\n\r\n{\"message\":\"Newer version exists\"}",
         ] {
             let (socket, _) = listener.accept().await.unwrap();
             let mut reader = BufReader::new(socket);
@@ -41,8 +41,11 @@ async fn authenticated_http_writes_receive_acknowledgements_and_preserve_server_
             let mut body = [0u8; 16];
             reader.read_exact(&mut body).await.unwrap();
             assert_eq!(&body, br#"{"title":"Chat"}"#);
-            let wire = format!("HTTP/1.1 {response}\r\n");
-            reader.get_mut().write_all(wire.as_bytes()).await.unwrap();
+            reader
+                .get_mut()
+                .write_all(response.as_bytes())
+                .await
+                .unwrap();
         }
     });
     let body = json!({"title":"Chat"});
@@ -51,7 +54,9 @@ async fn authenticated_http_writes_receive_acknowledgements_and_preserve_server_
         .patch::<Value>("/v1/sessions/id", &body)
         .await
         .unwrap_err();
-    let error = error.downcast_ref::<ServerError>().unwrap();
+    let error = error
+        .downcast_ref::<ServerError>()
+        .unwrap_or_else(|| panic!("expected the server's conflict response, got {error:#}"));
     assert_eq!(error.status, 409);
     assert_eq!(error.message, "Newer version exists");
     respond.await.unwrap();

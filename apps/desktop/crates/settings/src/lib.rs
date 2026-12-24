@@ -21,7 +21,7 @@ mod updates;
 
 pub use account::CloudSession;
 pub use features::FeatureFlags;
-pub use navigation::SettingsTab;
+pub use navigation::{LocalNavigation, SettingsTab};
 pub use notifications::{NotificationAuthorization, NotificationService};
 pub use preferences::SettingsPreferences;
 pub use updates::UpdateSummary;
@@ -113,13 +113,19 @@ impl SettingsPane {
         Self::create(Some(MachineContext { client, features }), window, cx)
     }
 
-    pub fn attach_machine(&mut self, features: Entity<FeatureFlags>, cx: &mut Context<Self>) {
+    pub fn attach_machine(
+        &mut self,
+        features: Entity<FeatureFlags>,
+        configure: impl FnOnce(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
         if self.machine.is_some() {
             return;
         }
         let client = features.read(cx).client().clone();
         cx.observe(&features, Self::flags_changed).detach();
         self.machine = Some(MachineContext { client, features });
+        configure(self, cx);
         self.refresh(cx);
     }
 
@@ -133,13 +139,7 @@ impl SettingsPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
-        cx.subscribe(&search, |this, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.scroll.scroll_to_item(0);
-                cx.notify();
-            }
-        })
-        .detach();
+        Self::observe_search(&search, cx);
         let mut pane = Self {
             voice: VoiceState::new(machine.as_ref().map(|m| m.client.clone())),
             machine,
@@ -190,6 +190,16 @@ impl SettingsPane {
         pane.refresh_flags(cx);
         pane.reload(cx);
         pane
+    }
+
+    fn observe_search(search: &Entity<InputState>, cx: &mut Context<Self>) {
+        cx.subscribe(search, |this, source, event, cx| {
+            if source == this.search && matches!(event, InputEvent::Change) {
+                this.scroll.scroll_to_item(0);
+                cx.notify();
+            }
+        })
+        .detach();
     }
 
     pub fn preferences(&self) -> &SettingsPreferences {

@@ -46,6 +46,7 @@ fn fail(restore: &mut Restore, owner: &Arc<Attempt>, error: Problem) -> (Duratio
 fn discovery_and_validation_share_capped_backoff_until_the_saved_session_is_verified() {
     let token = saved();
     let mut restore = begin(&token);
+    assert!(!restore.waiting_to_retry());
     let mut wake = None;
     assert!(
         restore.discovery_failed(Problem::Network, |delay, attempt| {
@@ -54,13 +55,17 @@ fn discovery_and_validation_share_capped_backoff_until_the_saved_session_is_veri
             Task::ready(())
         })
     );
+    assert!(restore.waiting_to_retry());
     assert!(restore.retry(wake.unwrap()));
+    assert!(!restore.waiting_to_retry());
 
     for seconds in [2, 4, 8, 16, 32, 60, 60, 60] {
         let attempt = check(&mut restore, &token);
+        assert!(!restore.waiting_to_retry());
         assert!(!restore.retry(Retry::Manual));
         assert!(!restore.retry(Retry::NetworkChanged));
         let (delay, wake) = fail(&mut restore, &attempt, Problem::Http(503));
+        assert!(restore.waiting_to_retry());
         assert_eq!(delay, Duration::from_secs(seconds));
         assert!(restore.retry(wake));
     }
@@ -72,6 +77,7 @@ fn discovery_and_validation_share_capped_backoff_until_the_saved_session_is_veri
     );
     assert_eq!(restore.complete(&owner, Ok("duplicate"), no_retry), None);
     assert!(!restore.pending());
+    assert!(!restore.waiting_to_retry());
     assert!(!restore.retry(Retry::Manual));
     assert!(!restore.begin(&origin(), saved()));
 }
@@ -105,11 +111,13 @@ fn only_a_rejection_during_authenticated_validation_can_end_the_saved_session() 
     let token = saved();
     let mut restore = begin(&token);
     assert!(restore.discovery_failed(Problem::Expired, no_retry));
+    assert!(!restore.waiting_to_retry());
     assert!(!restore.retry(Retry::NetworkChanged));
     for error in [Problem::Response, Problem::Identity, Problem::Http(403)] {
         assert!(restore.retry(Retry::Manual));
         let owner = check(&mut restore, &token);
         assert_eq!(restore.complete::<()>(&owner, Err(error), no_retry), None);
+        assert!(!restore.waiting_to_retry());
         assert!(!restore.retry(Retry::NetworkChanged));
     }
 
@@ -149,6 +157,7 @@ fn cancelling_any_launch_phase_invalidates_late_credentials_checks_and_timers() 
     let owner = check(&mut restore, &token);
     let (_, wake) = fail(&mut restore, &owner, Problem::Network);
     assert!(restore.cancel());
+    assert!(!restore.waiting_to_retry());
     assert!(!restore.retry(wake));
     assert!(!restore.retry(Retry::Manual));
     assert!(!restore.begin(&origin(), saved()));

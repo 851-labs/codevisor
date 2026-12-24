@@ -2,13 +2,29 @@ use super::*;
 use roster::Machine;
 use std::time::Duration;
 
+fn roster_note(session: &Session, empty: bool) -> Option<&'static str> {
+    if session.refresh.is_some() {
+        return Some("Refreshing machines…");
+    }
+    if session.waiting_for_roster() {
+        return Some("Couldn’t refresh machines. Retrying automatically…");
+    }
+    if !empty {
+        return None;
+    }
+    if session.refresh_error.is_some() || session.hub_error.is_some() {
+        return Some("Machines unavailable.");
+    }
+    Some("No machines connected.")
+}
+
 impl View<'_, '_> {
     pub(super) fn machines(&self, session: &Session) -> Div {
         let mut machines: Vec<_> = session.roster.machines().collect();
         machines.sort_by(|a, b| a.name.cmp(&b.name));
         let mut card = self.card();
-        if machines.is_empty() {
-            card = card.child(self.note("No machines connected."));
+        if let Some(note) = roster_note(session, machines.is_empty()) {
+            card = card.child(self.note(note));
         }
         for (index, machine) in machines.into_iter().enumerate() {
             if index > 0 {
@@ -23,7 +39,7 @@ impl View<'_, '_> {
             .child(card);
         let error = session.refresh_error;
         #[cfg(feature = "relay")]
-        let error = session.remotes.pins.as_ref().err().copied().or(error);
+        let error = error.or_else(|| session.remotes.pins.as_ref().err().copied());
         if let Some(error) = error {
             section = section.child(
                 row()

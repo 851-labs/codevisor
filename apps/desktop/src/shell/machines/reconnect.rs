@@ -284,6 +284,7 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let interrupted = self.machines.recovery.selected_device(&opening.device);
         let failure = match result {
             Ok((client, machine))
                 if !self
@@ -304,6 +305,11 @@ impl Shell {
                 error.to_string()
             }
         };
+        if interrupted {
+            self.machines.cancel_return();
+            self.warning =
+                Some("Couldn’t verify the machine. Review Machines to reconnect.".into());
+        }
         if let Some(source) = opening.target.source() {
             self.draft_connection_error(source, &opening.device, &failure, cx);
         }

@@ -3,21 +3,36 @@ use crate::restore::{Attempt, Retry};
 
 enum Source {
     Interactive,
-    Remembered,
+    Remembered(Duration),
 }
 
 impl Source {
+    fn roster_retry(
+        &self,
+        error: Option<Problem>,
+        schedule: impl FnOnce(Duration, Arc<()>) -> Task<()>,
+    ) -> Option<RosterRetry> {
+        if !error?.retryable() {
+            return None;
+        }
+        let delay = match self {
+            Self::Interactive => restore::INITIAL_DELAY,
+            Self::Remembered(delay) => *delay,
+        };
+        Some(RosterRetry::schedule(RosterLoad::Initial, delay, schedule))
+    }
+
     fn success_event(self, api: &Origin, token: &Token) -> AccountEvent {
         let origin = api.as_str().to_owned();
         let token = token.value().to_owned();
         match self {
             Self::Interactive => AccountEvent::SignedIn { origin, token },
-            Self::Remembered => AccountEvent::Restored { origin, token },
+            Self::Remembered(_) => AccountEvent::Restored { origin, token },
         }
     }
 
     fn failure_event(self, error: Problem) -> Option<AccountEvent> {
-        matches!((self, error), (Self::Remembered, Problem::Expired))
+        matches!((self, error), (Self::Remembered(_), Problem::Expired))
             .then_some(AccountEvent::SignedOut)
     }
 }
@@ -214,8 +229,7 @@ impl AccountPane {
         }) else {
             return;
         };
-        self.finish_login(result, Source::Remembered, cx);
-        self.retry_initial_roster(owner.delay, cx);
+        self.finish_login(result, Source::Remembered(owner.delay), cx);
     }
 
     fn retry_timer(delay: Duration, owner: Arc<Attempt>, cx: &mut Context<Self>) -> Task<()> {
@@ -295,7 +309,9 @@ impl AccountPane {
             hub_error: None,
             refresh: None,
             refresh_error,
-            roster_retry: None,
+            roster_retry: source.roster_retry(refresh_error, |delay, owner| {
+                Self::roster_timer(delay, owner, cx)
+            }),
         });
         cx.emit(source.success_event(&cloud.api, &token));
     }
@@ -304,6 +320,7 @@ impl AccountPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::tests::session;
 
     #[test]
     fn roster_failure_keeps_a_verified_login_but_never_grants_machine_access() {
@@ -319,10 +336,54 @@ mod tests {
     }
 
     #[test]
+    fn both_login_paths_wait_for_initial_discovery_only_while_it_is_recovering() {
+        for (source, seconds) in [
+            (Source::Interactive, 1),
+            (Source::Remembered(Duration::from_secs(4)), 4),
+        ] {
+            let mut active = session("user");
+            active.local_machine = Some(local::LocalMachine { id: "local".into() });
+            let (_, error) = Snapshot::initial(Err(Problem::Network)).unwrap();
+            active.refresh_error = error;
+            assert!(!active.destination_pending("peer"));
+
+            let mut timer = None;
+            active.roster_retry = source.roster_retry(error, |delay, owner| {
+                assert_eq!(delay, Duration::from_secs(seconds));
+                timer = Some(owner);
+                Task::ready(())
+            });
+            assert!(active.connection_needs_recovery());
+            assert_eq!(active.destination_pending("peer"), cfg!(feature = "relay"));
+            assert!(!active.destination_pending("local"));
+            assert!(!active.destination_pending(" "));
+
+            assert!(active.take_roster_timer(&timer.unwrap()));
+            active.refresh = Some(Task::ready(()));
+            assert!(!active.connection_needs_recovery());
+            assert_eq!(active.destination_pending("peer"), cfg!(feature = "relay"));
+            assert!(matches!(
+                active.refreshed(Err(Problem::Http(403))),
+                Effect::None
+            ));
+            assert!(!active.destination_pending("peer"));
+            assert!(!active.connection_needs_recovery());
+
+            for error in [None, Some(Problem::Http(403)), Some(Problem::Response)] {
+                assert!(
+                    source
+                        .roster_retry(error, |_, _| panic!("unexpected retry"))
+                        .is_none()
+                );
+            }
+        }
+    }
+
+    #[test]
     fn restoring_access_does_not_request_another_token_write() {
         let api = Origin::parse("https://api.example:443").unwrap();
         let token = Token::new("unchanged".into()).unwrap();
-        let restored = Source::Remembered.success_event(&api, &token);
+        let restored = Source::Remembered(restore::INITIAL_DELAY).success_event(&api, &token);
         let interactive = Source::Interactive.success_event(&api, &token);
 
         for event in [&restored, &interactive] {
@@ -344,7 +405,7 @@ mod tests {
     #[test]
     fn only_confirmed_rejection_of_a_remembered_session_signals_sign_out() {
         assert!(matches!(
-            Source::Remembered.failure_event(Problem::Expired),
+            Source::Remembered(restore::INITIAL_DELAY).failure_event(Problem::Expired),
             Some(AccountEvent::SignedOut)
         ));
         for error in [
@@ -355,7 +416,11 @@ mod tests {
             Problem::Http(503),
             Problem::Identity,
         ] {
-            assert!(Source::Remembered.failure_event(error).is_none());
+            assert!(
+                Source::Remembered(restore::INITIAL_DELAY)
+                    .failure_event(error)
+                    .is_none()
+            );
         }
         assert!(
             Source::Interactive

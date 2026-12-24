@@ -1,3 +1,4 @@
+mod lifecycle;
 mod machines;
 mod projects;
 
@@ -8,11 +9,11 @@ use crate::{
     profile::Profile,
 };
 use desktop_machines::{MachineEvent, MachineRequest};
-use desktop_settings::{CloudSession, SettingsEvent, SettingsPane, SettingsTab};
+use desktop_settings::{CloudSession, LocalNavigation, SettingsEvent, SettingsPane, SettingsTab};
 use desktop_terminal::TerminalPane;
 use gpui::{
-    AnyWindowHandle, Context, Entity, EventEmitter, Focusable, Render, Subscription, WeakEntity,
-    Window, div, prelude::*,
+    AnyWindowHandle, Context, Entity, EventEmitter, Focusable, Render, WeakEntity, Window, div,
+    prelude::*,
 };
 
 pub(crate) enum Event {
@@ -28,7 +29,6 @@ type Owner = Option<WeakEntity<Desk>>;
 struct Page {
     owner: Owner,
     view: Entity<SettingsPane>,
-    _lifetime: Option<Subscription>,
 }
 
 pub(crate) struct Scene {
@@ -36,6 +36,7 @@ pub(crate) struct Scene {
     cloud: Option<CloudSession>,
     window: Option<AnyWindowHandle>,
     pending: Option<(Owner, Request)>,
+    navigation: Option<LocalNavigation>,
     page: Option<Page>,
     overlay: Option<Overlay>,
     desktop_setup: bool,
@@ -49,6 +50,7 @@ impl Scene {
             cloud,
             window: None,
             pending: None,
+            navigation: None,
             page: None,
             overlay: None,
             desktop_setup: false,
@@ -93,12 +95,14 @@ impl Scene {
             return;
         };
         page.owner = Some(desk.downgrade());
-        page._lifetime = Some(cx.observe_release(desk, |scene, _, cx| scene.close(cx)));
         desk.update(cx, |desk, cx| {
             desk.settings_view = Some(page.view.downgrade());
             page.view.update(cx, |pane, cx| {
-                desk.routes.configure_settings(desk, pane, cx);
-                pane.attach_machine(desk.features.clone(), cx);
+                pane.attach_machine(
+                    desk.features.clone(),
+                    |pane, cx| desk.routes.configure_settings(desk, pane, cx),
+                    cx,
+                );
             });
         });
     }
@@ -162,18 +166,18 @@ impl Scene {
     }
 
     fn present(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some((owner, request)) = self.pending.take() else {
+        let Some((owner, mut request)) = self.pending.take() else {
             return;
         };
         if self.busy(cx) || self.closing {
             return;
         }
+        if owner.as_ref().is_some_and(|desk| desk.upgrade().is_none()) {
+            request = request.disconnected();
+        }
+        let recovering = self.navigation.is_some() && matches!(request, Request::Open);
         if self.page.as_ref().is_none_or(|page| page.owner != owner) {
-            let page = if let Some(weak) = &owner {
-                let Some(desk) = weak.upgrade() else {
-                    self.close(cx);
-                    return;
-                };
+            let page = if let Some(desk) = owner.as_ref().and_then(WeakEntity::upgrade) {
                 let features = desk.read(cx).features.clone();
                 let view = cx.new(|cx| SettingsPane::new(features, w, cx));
                 desk.update(cx, |desk, cx| {
@@ -182,17 +186,11 @@ impl Scene {
                     });
                     desk.settings_view = Some(view.downgrade());
                 });
-                let lifetime = cx.observe_release_in(&desk, w, |scene, _, _, cx| scene.close(cx));
-                Page {
-                    owner,
-                    view,
-                    _lifetime: Some(lifetime),
-                }
+                Page { owner, view }
             } else {
                 Page {
-                    owner,
+                    owner: None,
                     view: cx.new(|cx| SettingsPane::disconnected(w, cx)),
-                    _lifetime: None,
                 }
             };
             cx.subscribe_in(&page.view, w, Self::event).detach();
@@ -203,6 +201,9 @@ impl Scene {
                 }
                 v.set_preferences(preferences, cx);
                 v.set_cloud_session(self.cloud.clone(), cx);
+                if let Some(saved) = self.navigation.take() {
+                    v.restore_navigation(saved, w, cx);
+                }
             });
             self.page = Some(page);
         }
@@ -229,7 +230,9 @@ impl Scene {
             }
             Request::DesktopSetup => pane.show(SettingsTab::Machines, cx),
         });
-        page.view.read(cx).focus_handle(cx).focus(w, cx);
+        if !recovering {
+            page.view.read(cx).focus_handle(cx).focus(w, cx);
+        }
     }
 
     fn event(
