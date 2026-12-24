@@ -6,7 +6,6 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-desktop-settings = { path = "../settings" }
 tokio.workspace = true
 uuid.workspace = true
 

@@ -14,6 +14,7 @@ mod view;
 
 pub use lightbox::WorkspaceFile;
 use media::Rendered;
+pub use media::{HtmlPreview, HtmlPreviewFactory};
 pub(crate) use session::Sessions;
 use shared::SharedDocument;
 pub(crate) use store::Documents;

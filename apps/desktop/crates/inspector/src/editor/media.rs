@@ -1,6 +1,15 @@
 use super::{buffer::SharedBuffer, *};
 use crate::{document::Snapshot, paths};
-use desktop_browser::HtmlPreview;
+
+pub trait HtmlPreview {
+    fn element(&self) -> AnyElement;
+    fn set_source(&self, source: SharedString, cx: &mut App);
+    fn cover(&self, covered: bool, cx: &mut App);
+}
+
+pub struct HtmlPreviewFactory(pub fn(SharedString, &mut App) -> Box<dyn HtmlPreview>);
+
+impl Global for HtmlPreviewFactory {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Preview {
@@ -44,7 +53,7 @@ pub(super) enum Rendered {
     Media(Entity<Viewer>),
     Markdown(Entity<markup::Markup>),
     Html {
-        view: Entity<HtmlPreview>,
+        view: Box<dyn HtmlPreview>,
         source: SharedString,
     },
 }
@@ -54,14 +63,14 @@ impl Rendered {
         match self {
             Self::Media(viewer) => viewer.clone().into_any_element(),
             Self::Markdown(markup) => markup.clone().into_any_element(),
-            Self::Html { view, .. } => view.clone().into_any_element(),
+            Self::Html { view, .. } => view.element(),
         }
     }
 
     fn cover(&self, covered: bool, cx: &mut App) {
         match self {
             Self::Media(view) => view.update(cx, |view, cx| view.cover(covered, cx)),
-            Self::Html { view, .. } => view.update(cx, |view, cx| view.cover(covered, cx)),
+            Self::Html { view, .. } => view.cover(covered, cx),
             Self::Markdown(_) => {}
         }
     }
@@ -107,12 +116,17 @@ impl Source {
         if let Some(Rendered::Html { view, source }) = &mut self.viewer {
             if let Some(next) = changed_html(content, source) {
                 *source = next;
-                view.update(cx, |view, cx| view.set_source(source.clone(), cx));
+                view.set_source(source.clone(), cx);
             }
             return;
         }
+        let Some(&HtmlPreviewFactory(create)) = cx.try_global() else {
+            self.preview = false;
+            self.viewer = None;
+            return;
+        };
         let source: SharedString = content.text.to_string().into();
-        let view = cx.new(|cx| HtmlPreview::new(source.clone(), cx));
+        let view = create(source.clone(), cx);
         self.set_viewer(Rendered::Html { view, source }, cx);
     }
 

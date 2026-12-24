@@ -13,32 +13,11 @@ use super::*;
 pub(super) use authorization::permission_row;
 use catalog::Sounds;
 pub(super) use catalog::{default_sound, load};
+pub use desktop_notifications::{NotificationAuthorization, NotificationService};
 use sounds::Alert;
 use std::{path::Path, rc::Rc, time::Duration};
 use store::SoundStore;
-use tokio::sync::oneshot;
 pub(super) use voice::preview;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotificationAuthorization {
-    NotDetermined,
-    Denied,
-    Authorized,
-    Provisional,
-    Restricted,
-    Managed,
-    Unavailable,
-}
-
-pub trait NotificationService: Send + Sync + 'static {
-    fn authorization_status(&self) -> oneshot::Receiver<NotificationAuthorization>;
-    fn request_authorization(&self) -> oneshot::Receiver<NotificationAuthorization>;
-    fn preview_sound(&self, path: &str) -> oneshot::Receiver<bool>;
-    #[cfg(target_os = "macos")]
-    fn set_sound_profile(&self, profile: &Path);
-    #[cfg(target_os = "macos")]
-    fn forget_prepared_sound(&self, path: Option<&str>) -> oneshot::Receiver<bool>;
-}
 
 struct Profile {
     store: SoundStore,

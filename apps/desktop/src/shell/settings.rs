@@ -215,16 +215,14 @@ impl Shell {
                     self.reset(w, cx);
                 }
                 SettingsEvent::TestNotification => {
-                    let manager = self.notifications.clone();
-                    let preferences = view.read(cx).preferences().clone();
+                    let response = self.notifications.send_test_notification(
+                        ChatAttentionKind::Finished,
+                        view.read(cx).preferences().notification_delivery(),
+                    );
                     let target = view.downgrade();
                     desktop_ui::run(
                         cx,
-                        async move {
-                            Ok(manager
-                                .send_test_notification(ChatAttentionKind::Finished, &preferences)
-                                .await)
-                        },
+                        async move { Ok(response.await) },
                         move |_, result, cx| {
                             let _ = target.update(cx, |pane, cx| {
                                 pane.test_notification_result(matches!(result, Ok(true)), cx)

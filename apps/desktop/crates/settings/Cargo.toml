@@ -9,6 +9,7 @@ license.workspace = true
 anyhow.workspace = true
 desktop-callbacks = { path = "../callbacks" }
 desktop-core.workspace = true
+desktop-notifications = { path = "../notifications" }
 desktop-ui.workspace = true
 getrandom = "0.4"
 gpui.workspace = true
