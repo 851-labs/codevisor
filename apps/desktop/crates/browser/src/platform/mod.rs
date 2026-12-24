@@ -66,6 +66,7 @@ pub enum Query {
     Find,
     Document,
     Activity,
+    Discardable,
 }
 
 pub enum Event {
@@ -87,6 +88,7 @@ pub enum Event {
     Found(u64, [usize; 2]),
     Document(u64, crate::document::Snapshot),
     Activity(u64, bool),
+    Discardable(u64, Option<Url>),
     #[cfg(not(target_os = "macos"))]
     Key(keys::Shortcut),
 }
@@ -244,6 +246,14 @@ impl Events {
             return;
         }
         match query {
+            Query::Discardable => {
+                let url = serde_json::from_str::<(bool, String)>(data)
+                    .ok()
+                    .filter(|(idle, page)| *idle && !self.reflects_password(page))
+                    .and_then(|(_, page)| location::document(&page))
+                    .filter(location::shareable);
+                self.send(Event::Discardable(revision, url));
+            }
             Query::Activity => {
                 if let Ok([idle]) = serde_json::from_str::<[bool; 1]>(data) {
                     self.send(Event::Activity(revision, idle));

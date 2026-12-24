@@ -36,7 +36,7 @@ impl Availability<'_> {
         let showing = self.has_session && matches!(self.phase, Phase::Showing);
         let history = self.has_session && matches!(self.phase, Phase::Showing | Phase::Failed(_));
         match command {
-            Location | Reload | HardReload | Find => true,
+            Location | Reload | HardReload | Find | UnloadInactive => true,
             Back => history && self.page.back,
             Forward => history && self.page.forward,
             Stop => self.page.loading && (showing || matches!(self.phase, Phase::Opening)),

@@ -18,6 +18,7 @@ pub enum Command {
     Reload,
     HardReload,
     DeveloperTools,
+    UnloadInactive,
     Find,
     Next,
     Previous,
@@ -115,6 +116,7 @@ impl BrowserPane {
         self.subscriptions
             .push(cx.subscribe_in(&history, window, Self::history_event));
         let downloads = crate::downloads::Downloads::shared(&profile, cx);
+        crate::retention::register(cx);
         self.subscriptions
             .push(cx.observe(&downloads, |_, _, cx| cx.notify()));
         self.controls = Some(Controls {
@@ -156,11 +158,13 @@ impl BrowserPane {
             session.view.focus_host();
         }
         match command {
+            UnloadInactive => crate::retention::unload(cx),
             Downloads(show) => {
                 controls.zoom_popover = None;
                 controls.show_downloads = show;
             }
             DeveloperTools => {
+                self.retention.protect();
                 #[cfg(target_os = "macos")]
                 self.route(crate::BrowserRoute::DeveloperTools, window, cx);
                 #[cfg(not(target_os = "macos"))]

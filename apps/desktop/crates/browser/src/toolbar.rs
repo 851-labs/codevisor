@@ -81,6 +81,20 @@ impl BrowserPane {
                     .justify_center()
                     .gap(px(8.))
                     .child(location)
+                    .when_some(self.retention.result.as_ref(), |d, (message, _)| {
+                        d.child(
+                            row()
+                                .id("unloaded-tabs")
+                                .role(Role::Status)
+                                .aria_label(message.clone())
+                                .min_w_0()
+                                .gap(px(5.))
+                                .text_size(px(12.))
+                                .text_color(cx.theme().muted_foreground)
+                                .child(icon(IconName::MemoryStick, 14.))
+                                .child(div().truncate().child(message.clone())),
+                        )
+                    })
                     .when(self.can_execute(Command::PictureInPicture), |d| {
                         let (label, glyph) = if controls.document.media.pip {
                             ("Return video to page", IconName::Maximize2)

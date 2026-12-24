@@ -57,7 +57,7 @@ impl Activation {
 
 impl BrowserPane {
     fn can_refresh(&self) -> bool {
-        self.hidden.get().is_none()
+        self.visibility.visible()
             && !self.covered
             && !self.page.loading
             && matches!(self.phase, Phase::Showing)
@@ -107,7 +107,11 @@ impl BrowserPane {
                     && pane.page.url == refresh.current
                 {
                     pane.activation.pending = Some(refresh);
-                    view.evaluate(Query::Activity, revision, include_str!("activity.js"));
+                    view.evaluate(
+                        Query::Activity,
+                        revision,
+                        concat!(include_str!("activity.js"), "(false)"),
+                    );
                 }
             });
         }));

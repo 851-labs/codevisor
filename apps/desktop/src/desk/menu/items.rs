@@ -19,6 +19,11 @@ pub(in crate::desk) const BROWSER: &[(&str, Icon, Page)] = &[
     ("Zoom In", Icon::ZoomIn, Page::ZoomIn),
     ("Zoom Out", Icon::ZoomOut, Page::ZoomOut),
     ("Reset Zoom", Icon::Search, Page::ZoomReset),
+    (
+        "Unload Inactive Browser Tabs",
+        Icon::MemoryStick,
+        Page::UnloadInactive,
+    ),
 ];
 
 impl State {
@@ -198,7 +203,7 @@ impl State {
             Pane::Browser(unavailable) => {
                 let mut items = Vec::new();
                 for &(name, _, command) in BROWSER {
-                    if command == Page::ZoomIn {
+                    if matches!(command, Page::ZoomIn | Page::UnloadInactive) {
                         items.push(Item::separator());
                     }
                     items
