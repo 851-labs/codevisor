@@ -1,5 +1,7 @@
 use super::*;
+use gpui::ImageFormat;
 use std::fs as disk;
+use tokio::io::AsyncReadExt;
 
 fn restored() -> StagedFile {
     StagedFile {
@@ -17,6 +19,42 @@ fn seed(root: &Path, file: &StagedFile, contents: &[u8]) -> Result<PathBuf> {
 }
 
 #[tokio::test]
+async fn markup_is_a_separate_staged_attachment_even_when_names_match() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("attachments");
+    let original = temp.path().join("Notes page 2 annotated.png");
+    disk::write(&original, b"source")?;
+    let image = Arc::new(Image::from_bytes(ImageFormat::Png, b"marked".to_vec()));
+    let files = stage(
+        root.clone(),
+        vec![
+            Source::File(original.clone()),
+            Source::Annotation("Notes page 2 annotated.png".into(), image.clone()),
+        ],
+    )
+    .await?;
+    assert_eq!(files[0].name, files[1].name);
+    assert_ne!(files[0].id, files[1].id);
+    assert_eq!(
+        files[1].device(&root).unwrap().bytes(100).await?,
+        image.bytes
+    );
+    files[1].discard(&root);
+    assert_eq!(files[0].device(&root).unwrap().bytes(100).await?, b"source");
+    assert_eq!(disk::read(original)?, b"source");
+    assert!(
+        stage(
+            root,
+            vec![Source::Annotation("../escaped.png".into(), image)]
+        )
+        .await
+        .is_err()
+    );
+    assert!(!temp.path().join("escaped.png").exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn mixed_pastes_keep_the_image_format_and_preview_the_staged_snapshot() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("attachments");
@@ -30,12 +68,17 @@ async fn mixed_pastes_keep_the_image_format_and_preview_the_staged_snapshot() ->
     .await?;
     fs::remove_file(path).await?;
     assert_eq!(files[0].name, "Pasted Image.svg");
-    let Preview::Picture(preview) = files[0].preview(&root).await? else {
-        panic!("Missing image preview")
-    };
-    assert_eq!(preview.format, image.format);
-    assert_eq!(preview.bytes, image.bytes);
-    assert!(matches!(files[1].preview(&root).await?,Preview::Text(text) if text == "draft note"));
+    let original = files[0].device(&root).unwrap();
+    assert_eq!(original.staged_name(), Some("Pasted Image.svg"));
+    assert_eq!(original.bytes(1024).await?, image.bytes);
+    assert!(matches!(
+        files[0].preview(&root).await?,
+        Preview::Picture(_)
+    ));
+    assert_eq!(
+        files[1].device(&root).unwrap().bytes(40).await?,
+        b"draft note"
+    );
     Ok(())
 }
 
@@ -66,6 +109,7 @@ async fn staging_survives_source_changes_and_rejects_escaping_names() -> Result<
         "notes\0.txt",
     ] {
         file.name = invalid.into();
+        assert!(file.device(&root).is_none(), "{invalid:?}");
         assert_eq!(
             file.open_for_upload(&root).await.unwrap_err().to_string(),
             "Invalid attachment name.",
@@ -278,6 +322,10 @@ async fn no_redirect_in_the_profile_or_attachment_chain_can_be_read_written_or_d
 
         assert!(file.open_for_upload(&root).await.is_err(), "level {level}");
         assert!(file.preview(&root).await.is_err(), "level {level}");
+        assert!(
+            file.device(&root).unwrap().bytes(128).await.is_err(),
+            "level {level}"
+        );
         if level <= 2 {
             let source = temp.path().join("source.txt");
             disk::write(&source, b"private")?;
@@ -406,7 +454,7 @@ async fn the_system_tmp_alias_and_its_private_path_share_a_checked_snapshot() ->
     disk::write(&source, b"portable")?;
     let staged = stage(alias.clone(), vec![source]).await?.remove(0);
     assert_eq!(staged.path(&alias).await?, staged.path(&actual).await?);
-    assert!(matches!(staged.preview(&alias).await?, Preview::Text(text) if text == "portable"));
+    assert_eq!(staged.device(&alias).unwrap().bytes(16).await?, b"portable");
     staged.discard(&alias);
     assert_eq!(disk::read_dir(actual)?.count(), 0);
     Ok(())

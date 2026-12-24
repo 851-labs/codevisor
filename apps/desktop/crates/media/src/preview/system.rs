@@ -16,7 +16,7 @@ mod embedded {
     use gpui::canvas;
     use std::rc::Weak;
 
-    pub(super) struct Surface(Rc<Child>);
+    pub(in crate::preview) struct Surface(Rc<Child>);
 
     struct Visible(Weak<Child>);
     impl Drop for Visible {
@@ -65,6 +65,8 @@ mod linux;
 #[cfg(target_os = "windows")]
 #[path = "windows.rs"]
 mod windows;
+#[cfg(target_os = "windows")]
+pub(super) use embedded::Surface as PdfSurface;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 const PAUSE: &str = "document.querySelector('video,audio')?.pause()";

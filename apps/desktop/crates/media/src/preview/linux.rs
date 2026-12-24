@@ -25,6 +25,9 @@ impl Child {
         context.connect_download_started(|_, download| download.cancel());
         let settings = webkit2gtk::Settings::builder()
             .enable_javascript(page.path().ends_with(".html"))
+            .enable_media(true)
+            .enable_media_stream(false)
+            .enable_webrtc(false)
             .media_playback_requires_user_gesture(true)
             .build();
         let web = WebView::builder()

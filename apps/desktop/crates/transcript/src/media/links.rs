@@ -41,6 +41,9 @@ pub(crate) fn valid_id(id: &str) -> bool {
 
 pub(crate) fn link(target: &str) -> Option<Link> {
     let target = target.trim();
+    if target.starts_with("data:") {
+        return None;
+    }
     if target.starts_with(ATTACHMENTS) {
         return attachment_id(target).map(Link::Attachment);
     }

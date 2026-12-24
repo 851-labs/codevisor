@@ -30,6 +30,7 @@ mod tree;
 pub use desktop_media::{attachment_target, clipboard, preview, transfer};
 use desktop_media::{paths, widgets};
 pub use drafts::InspectorProfile;
+pub use editor::WorkspaceFile;
 pub use file_pane::{FileDeleted, FilePane};
 pub use keyboard::Document;
 pub use recents::FileRecents;

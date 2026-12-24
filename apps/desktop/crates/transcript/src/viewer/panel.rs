@@ -93,7 +93,7 @@ impl TranscriptPane {
     fn preview_bar(&self, viewer: &Viewer, cx: &mut Context<Self>) -> Div {
         let file = viewer.group.current().clone();
         let actions = self.file_actions(cx);
-        let toggle = viewer.source_toggle();
+        let toggle = viewer.source_toggle(cx);
         let owner = cx.weak_entity();
         let more = control("lightbox-more", "More", I::Ellipsis)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
@@ -119,6 +119,7 @@ impl TranscriptPane {
                 }
             }));
         title_bar(&viewer.group.current().name, cx)
+            .children(self.edit_control(viewer, cx))
             .children(self.markup_control(viewer, cx))
             .when(self.subagent.is_none(), |bar| {
                 bar.child(self.download_control(viewer, cx))
@@ -134,6 +135,7 @@ impl TranscriptPane {
         match &viewer.phase {
             Phase::Loading { .. } => Spinner::new().into_any_element(),
             Phase::Media(view) => view.clone().into_any_element(),
+            Phase::Workspace(page) => page.read(cx).view.clone().into_any_element(),
             Phase::Text(document) => self.document_preview(viewer, document, cx),
             Phase::AttachmentUnavailable => {
                 muted("This attachment isn’t available on this runner.", cx).into_any_element()

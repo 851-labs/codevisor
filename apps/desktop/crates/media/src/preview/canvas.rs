@@ -99,7 +99,14 @@ impl Viewer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Phase::Picture(image) = &self.phase else {
+        #[cfg(not(target_os = "macos"))]
+        if let Phase::Pdf(doc) = &mut self.phase
+            && doc.key(&event.keystroke, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
+        let Some(image) = self.display_image() else {
             return;
         };
         if !event.keystroke.modifiers.secondary(cx) {

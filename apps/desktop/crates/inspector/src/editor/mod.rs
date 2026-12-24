@@ -1,6 +1,7 @@
 mod backup;
 mod buffer;
 mod conflict;
+mod lightbox;
 mod links;
 mod markup;
 mod media;
@@ -11,6 +12,7 @@ mod shared;
 mod store;
 mod view;
 
+pub use lightbox::WorkspaceFile;
 use media::Rendered;
 pub(crate) use session::Sessions;
 use shared::SharedDocument;
@@ -33,6 +35,7 @@ use gpui_component::input::{
 use std::time::Duration;
 
 pub(super) struct Source {
+    lightbox: Option<lightbox::Lightbox>,
     client: Client,
     location: Location,
     editor: Entity<EditorState>,
@@ -88,6 +91,7 @@ impl Source {
         });
         let line = cx.new(|cx| InputState::new(window, cx).placeholder("Line:column"));
         let mut source = Self {
+            lightbox: None,
             client,
             location,
             document,
@@ -157,7 +161,7 @@ impl Source {
     }
 
     fn edited(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.editable(cx) {
+        if !self.editable(cx) || !self.current_page(cx) {
             self.install(window, cx);
             return;
         }
@@ -231,7 +235,7 @@ impl Source {
     }
 
     fn recovered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pending_viewport.is_none() {
+        if self.pending_viewport.is_none() && self.lightbox.is_none() {
             self.preview = false;
         }
         cx.defer_in(window, |this, _, cx| {
@@ -266,7 +270,9 @@ impl Source {
     }
 
     fn save(&self, recreate: bool, cx: &mut Context<Self>) {
-        self.document.update(cx, |doc, cx| doc.save(recreate, cx));
+        if self.editing_allowed(cx) && self.current_page(cx) {
+            self.document.update(cx, |doc, cx| doc.save(recreate, cx));
+        }
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {

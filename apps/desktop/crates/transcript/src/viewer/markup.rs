@@ -1,12 +1,17 @@
+mod background;
 mod canvas;
 mod drawing;
 mod export;
+#[cfg(target_os = "macos")]
+mod pages;
 
 use super::{
     Phase, Viewer,
     panel::{control, title_bar},
 };
 use crate::{TranscriptPane, media::AddMarkup};
+use background::{Background, Source};
+use desktop_media::preview::Kind;
 use desktop_ui::{column, muted, row};
 use drawing::{COLORS, Drawing, Tool};
 use gpui::{prelude::*, *};
@@ -20,8 +25,9 @@ use std::{rc::Rc, sync::Arc};
 
 pub(super) struct Markup {
     name: String,
-    image: Arc<RenderImage>,
-    add: Rc<AddMarkup>,
+    background: Background,
+    owner: WeakEntity<TranscriptPane>,
+    media: EntityId,
     drawing: Drawing,
     viewport: ScrollHandle,
     focus: FocusHandle,
@@ -36,53 +42,114 @@ enum Outcome {
 
 impl EventEmitter<Outcome> for Markup {}
 
+impl Viewer {
+    fn editing(&self, media: EntityId, editor: EntityId) -> bool {
+        matches!(&self.phase, Phase::Media(current) if current.entity_id() == media)
+            && self
+                .markup
+                .as_ref()
+                .is_some_and(|active| active.entity_id() == editor)
+    }
+}
+
 impl TranscriptPane {
-    pub(super) fn markup_control(&self, viewer: &Viewer, cx: &Context<Self>) -> Option<Button> {
-        if self.bot_archived() {
+    fn allows_markup(&self) -> bool {
+        self.media.add_markup.is_some() && !self.bot_archived() && !self.has_open_bot_thread()
+    }
+
+    pub(super) fn markup_control(&self, viewer: &Viewer, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.allows_markup() || viewer.markup.is_some() {
             return None;
         }
-        let add = self.media.add_markup.clone()?;
         let Phase::Media(media) = &viewer.phase else {
             return None;
         };
-        let image = media.read(cx).image()?;
-        let name = viewer.group.current().name.clone();
+        let kind = media.read(cx).markup_kind()?;
+        let id = media.entity_id();
+        let button = control("mark-up", "Mark Up", I::Paintbrush);
+        #[cfg(target_os = "macos")]
+        if kind == Kind::Pdf {
+            return Some(pages::picker(button, media, cx));
+        }
+        let page = if kind == Kind::Pdf {
+            Some(*media.read(cx).visible_pdf_pages().first()?)
+        } else {
+            None
+        };
         Some(
-            control("mark-up", "Mark Up", I::Paintbrush).on_click(cx.listener(
-                move |pane, _, window, cx| {
-                    let Some(viewer) = pane.media.viewer.as_mut() else {
-                        return;
-                    };
-                    let editor = cx.new(|cx| Markup {
-                        name: name.clone(),
-                        image: image.clone(),
-                        add: add.clone(),
-                        drawing: Drawing::default(),
-                        viewport: ScrollHandle::new(),
-                        focus: cx.focus_handle(),
-                        exporting: None,
-                        error: None,
-                    });
-                    cx.subscribe_in(&editor, window, |pane, _, result: &Outcome, window, cx| {
-                        match result {
-                            Outcome::Cancel => pane.cancel_markup(window, cx),
-                            Outcome::Added => {
-                                if !pane.focus.contains_focused(window, cx)
-                                    && let Some(viewer) = &mut pane.media.viewer
-                                {
-                                    viewer.previous = window.focused(cx);
-                                }
-                                pane.dismiss_viewer(window, cx);
-                            }
-                        }
-                    })
-                    .detach();
-                    window.focus(&editor.read(cx).focus.clone(), cx);
-                    viewer.markup = Some(editor);
-                    cx.notify();
-                },
-            )),
+            button
+                .on_click(cx.listener(move |pane, _, window, cx| {
+                    pane.start_markup(id, kind, page, window, cx);
+                }))
+                .into_any_element(),
         )
+    }
+
+    fn start_markup(
+        &mut self,
+        id: EntityId,
+        kind: Kind,
+        page: Option<u32>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.allows_markup() {
+            return;
+        }
+        let Some(viewer) = self.media.viewer.as_mut().filter(|v| v.markup.is_none()) else {
+            return;
+        };
+        let Phase::Media(media) = &viewer.phase else {
+            return;
+        };
+        if media.entity_id() != id || media.read(cx).markup_kind() != Some(kind) {
+            return;
+        }
+        let Some(source) = Source::select(media.read(cx), page) else {
+            return;
+        };
+        let owner = cx.weak_entity();
+        let name = viewer.group.current().name.clone();
+        let editor = cx.new(|cx| Markup {
+            name,
+            owner,
+            media: id,
+            background: source.load(window, cx),
+            drawing: Drawing::default(),
+            viewport: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            exporting: None,
+            error: None,
+        });
+        cx.subscribe_in(
+            &editor,
+            window,
+            move |pane, editor, result: &Outcome, window, cx| {
+                if !pane
+                    .media
+                    .viewer
+                    .as_ref()
+                    .is_some_and(|v| v.editing(id, editor.entity_id()))
+                {
+                    return;
+                }
+                match result {
+                    Outcome::Cancel => pane.cancel_markup(window, cx),
+                    Outcome::Added => {
+                        if !pane.focus.contains_focused(window, cx)
+                            && let Some(viewer) = &mut pane.media.viewer
+                        {
+                            viewer.previous = window.focused(cx);
+                        }
+                        pane.dismiss_viewer(window, cx);
+                    }
+                }
+            },
+        )
+        .detach();
+        window.focus(&editor.read(cx).focus.clone(), cx);
+        viewer.markup = Some(editor);
+        cx.notify();
     }
 
     fn cancel_markup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -112,6 +179,16 @@ impl TranscriptPane {
 }
 
 impl Markup {
+    fn active_add(&self, cx: &Context<Self>) -> Option<Rc<AddMarkup>> {
+        let owner = self.owner.upgrade()?;
+        let pane = owner.read(cx);
+        let viewer = pane.media.viewer.as_ref()?;
+        if !viewer.editing(self.media, cx.entity_id()) || !pane.allows_markup() {
+            return None;
+        }
+        pane.media.add_markup.clone()
+    }
+
     fn edit_history(&mut self, redo: bool, cx: &mut Context<Self>) {
         if self.exporting.is_none() {
             if redo {
@@ -128,8 +205,10 @@ impl Markup {
         if self.exporting.is_some() || self.drawing.marks.is_empty() {
             return;
         }
+        let Some(image) = self.background.image().cloned() else {
+            return;
+        };
         self.error = None;
-        let image = self.image.clone();
         let marks = self.drawing.marks.clone();
         let work =
             async move { tokio::task::spawn_blocking(move || export::png(&image, &marks)).await? };
@@ -139,8 +218,12 @@ impl Markup {
             work,
             |this, result, window, cx| {
                 this.exporting = None;
-                let name = export::name(&this.name);
-                match result.and_then(|image| (this.add)(name, Arc::new(image), window, cx)) {
+                let Some(add) = this.active_add(cx) else {
+                    this.error = Some("This chat is no longer available for markup.".into());
+                    return;
+                };
+                let name = export::name(&this.name, this.background.context());
+                match result.and_then(|image| add(name, Arc::new(image), window, cx)) {
                     Ok(()) => cx.emit(Outcome::Added),
                     Err(error) => this.error = Some(error.to_string()),
                 }
@@ -162,7 +245,7 @@ impl Markup {
                 Button::new("add-markup")
                     .primary()
                     .label("Add to Chat")
-                    .disabled(self.drawing.marks.is_empty())
+                    .disabled(self.drawing.marks.is_empty() || self.background.image().is_none())
                     .loading(self.exporting.is_some())
                     .on_click(cx.listener(|editor, _, window, cx| editor.export(window, cx))),
             )
@@ -257,13 +340,15 @@ impl Render for Markup {
                     .min_h_0()
                     .w_full()
                     .p(px(12.))
-                    .child(self.canvas(cx)),
+                    .child(self.surface(cx)),
             )
             .children(
                 self.error
                     .as_ref()
                     .map(|error| muted(error.clone(), cx).p(px(8.))),
             )
-            .child(self.toolbar(cx))
+            .when(self.background.image().is_some(), |editor| {
+                editor.child(self.toolbar(cx))
+            })
     }
 }

@@ -99,6 +99,8 @@ function notices(prefix = "") {
   const icons = "packages/swift/CodevisorUI/Sources/CodevisorUI/Resources/"
   const sources = [
     ["LICENSE", ""],
+    ["PdfFonts-LICENSE.txt", "apps/desktop/packaging/"],
+    ["PdfCMaps-LICENSE.txt", "apps/desktop/packaging/"],
     ["JetBrainsMono-LICENSE.txt", fonts],
     ["NerdFontsSymbols-LICENSE.txt", fonts],
     ["HarnessIcons-NOTICES.txt", artwork],

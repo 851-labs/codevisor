@@ -12,6 +12,9 @@ pub(super) struct ConflictReview {
 
 impl Source {
     pub(super) fn review_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editing_allowed(cx) || !self.current_page(cx) {
+            return;
+        }
         let content = &self.document.read(cx).content;
         let Some(Issue::Conflict(latest)) = &content.buffer.issue else {
             return;
@@ -83,6 +86,9 @@ impl Source {
                 button("disk", "Use Machine Version", false, cx)
                     .text_color(cx.theme().danger)
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.editing_allowed(cx) || !this.current_page(cx) {
+                            return;
+                        }
                         this.document
                             .update(cx, |doc, cx| doc.resolve(&version, revision, false, cx))
                     })),
@@ -91,6 +97,9 @@ impl Source {
                 bar.child(
                     button("keep", "Keep My Edits", true, cx).on_click(cx.listener(
                         move |this, _, _, cx| {
+                            if !this.editing_allowed(cx) || !this.current_page(cx) {
+                                return;
+                            }
                             this.document.update(cx, |doc, cx| {
                                 doc.resolve(&keep_version, revision, true, cx)
                             })

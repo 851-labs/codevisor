@@ -34,7 +34,7 @@ impl Source {
             return false;
         }
         match command {
-            Document::Save => self.document.read(cx).active() && self.buffer(cx).can_save(false),
+            Document::Save => self.editable(cx) && self.buffer(cx).can_save(false),
             Document::GoToLine => true,
             Document::TogglePreview => self.preview_action(cx).is_some(),
             Document::NextMatch | Document::PreviousMatch => {
@@ -56,7 +56,11 @@ impl Source {
         match command {
             Document::Save => self.save(false, cx),
             Document::GoToLine => self.prompt_line(window, cx),
-            Document::TogglePreview => self.toggle_preview(window, cx),
+            Document::TogglePreview => {
+                if !self.stop_editing(window, cx) {
+                    self.toggle_preview(window, cx);
+                }
+            }
             Document::NextMatch => {
                 return self
                     .editor
@@ -93,7 +97,7 @@ impl Source {
     }
 
     pub(super) fn editable(&self, cx: &App) -> bool {
-        self.document.read(cx).active() && self.buffer(cx).editable()
+        self.document.read(cx).active() && self.buffer(cx).editable() && self.editing_allowed(cx)
     }
 
     fn line_prompt(&self, cx: &Context<Self>) -> Div {
@@ -136,12 +140,15 @@ impl Source {
             .text_size(px(12.))
             .bg(cx.theme().warning.opacity(0.13));
         match issue {
+            Issue::Conflict(_) if !self.editing_allowed(cx) => {
+                bar.child("This file changed elsewhere. Open the editor to review the changes.")
+            }
             Issue::Conflict(_) => bar.child("This file changed elsewhere").child(
                 button("review", "Review Changes", true, cx)
                     .on_click(cx.listener(|this, _, window, cx| this.review_conflict(window, cx))),
             ),
             Issue::Missing => bar.child("File moved or deleted.").when(
-                self.buffer(cx).dirty && self.buffer(cx).can_save(true),
+                self.editing_allowed(cx) && self.buffer(cx).dirty && self.buffer(cx).can_save(true),
                 |bar| {
                     bar.child(
                         button("recreate", "Restore file", true, cx)

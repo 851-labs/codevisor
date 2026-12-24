@@ -17,6 +17,10 @@ mod startup;
 use anyhow::Result;
 
 fn main() -> Result<()> {
+    #[cfg(any(target_os = "linux", windows))]
+    if let Some(result) = desktop_inspector::preview::run_pdf_worker() {
+        return result;
+    }
     #[cfg(target_os = "macos")]
     profile::launch::prepare()?;
     #[cfg(any(target_os = "linux", windows))]

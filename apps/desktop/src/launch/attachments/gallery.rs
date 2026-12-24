@@ -1,0 +1,98 @@
+use super::{Attachments, LIMIT, Launcher, Owner, Preview, Source, StagedFile};
+use anyhow::ensure;
+use desktop_transcript::StagedAttachments;
+use gpui::{App, Context, DismissEvent, Window, prelude::*};
+
+impl Attachments {
+    pub(in crate::launch) fn release(&mut self, cx: &mut App) {
+        for (_, (_, preview)) in self.previews.drain() {
+            if let Preview::Picture(image) = preview {
+                cx.drop_image(image, None);
+            }
+        }
+    }
+
+    fn reserved(&self) -> usize {
+        self.staging.as_ref().map_or(0, |batch| batch.count) + self.queued.len()
+    }
+
+    pub(super) fn fits(&self, staged: usize, additional: usize) -> bool {
+        staged + self.reserved() + additional <= LIMIT
+    }
+}
+
+impl Launcher {
+    pub(super) fn preview_attachment(
+        &mut self,
+        owner: &Owner,
+        expected: &StagedFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.readonly() || !self.attachments.current(owner, &self.draft) {
+            return;
+        }
+        let Some(selected) = self.draft.files.iter().position(|item| item == expected) else {
+            return;
+        };
+        let files = self
+            .draft
+            .files
+            .iter()
+            .map(|item| item.device(&owner.directory));
+        let Some(group) = StagedAttachments::new(files, selected) else {
+            self.attachments.error = Some(expected.reattach_message());
+            cx.notify();
+            return;
+        };
+        self.dismiss_commands(cx);
+        let launcher = cx.weak_entity();
+        let owner = owner.clone();
+        let preview = cx.new(|cx| {
+            let id = cx.entity_id();
+            let view = group.into_view(self.client.clone(), window, cx);
+            if self.runner_destination() {
+                return view;
+            }
+            view.with_add_markup(move |name, image, window, cx| {
+                launcher.update(cx, |this, cx| {
+                    ensure!(
+                        this.attachments
+                            .preview
+                            .as_ref()
+                            .is_some_and(|preview| preview.entity_id() == id)
+                            && this.attachments.current(&owner, &this.draft)
+                            && this.focus.is_rendered(window)
+                            && !this.busy()
+                            && !this.runner_destination(),
+                        "Reopen the draft to add this image."
+                    );
+                    ensure!(
+                        this.attachments.fits(this.draft.files.len(), 1),
+                        "Attach up to {LIMIT} files per message."
+                    );
+                    this.attachments.error = None;
+                    this.attachments
+                        .queued
+                        .push(Source::Annotation(name, image));
+                    this.stage_next(cx);
+                    Ok(())
+                })?
+            })
+        });
+        cx.subscribe_in(
+            &preview,
+            window,
+            |this, view, _: &DismissEvent, window, cx| {
+                if this.attachments.preview.as_ref() == Some(view) {
+                    this.attachments.preview = None;
+                    this.focus(window, cx);
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        self.attachments.preview = Some(preview);
+        cx.notify();
+    }
+}

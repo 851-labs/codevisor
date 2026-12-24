@@ -4,7 +4,12 @@ mod kind;
 mod load;
 #[cfg(any(not(target_os = "macos"), test))]
 mod local;
+#[cfg(any(not(target_os = "macos"), test))]
+mod pdf;
 mod picture;
+#[cfg(target_os = "macos")]
+mod snapshot;
+mod video;
 mod zoom;
 
 #[cfg(target_os = "macos")]
@@ -16,8 +21,14 @@ mod platform;
 
 pub use device::DeviceFile;
 pub use kind::{Kind, typed_name};
-pub use load::{Request, bytes, fetch, inline, poster_url, thumbnail};
+pub use load::{Request, bytes, fetch, inline, png_poster, poster_url, thumbnail};
+#[cfg(any(target_os = "linux", windows))]
+pub use pdf::run_pdf_worker;
+#[cfg(not(target_os = "macos"))]
+pub use pdf::{Capture, Snapshot};
 pub use picture::{raster, vector};
+#[cfg(target_os = "macos")]
+pub use snapshot::{Capture, Snapshot};
 
 use crate::widgets::{button, hint};
 use desktop_core::Client;
@@ -46,9 +57,13 @@ enum Source {
 }
 
 enum Phase {
-    Loading { _task: Task<()> },
+    Loading {
+        _task: Task<()>,
+    },
     Picture(Arc<RenderImage>),
     Native(platform::View),
+    #[cfg(not(target_os = "macos"))]
+    Pdf(pdf::Document),
     Failed(String),
 }
 
@@ -96,7 +111,7 @@ impl Viewer {
 
     fn with_phase(source: Source, request: Request, phase: Phase, cx: &mut Context<Self>) -> Self {
         cx.on_release(|viewer, cx| {
-            if let Phase::Picture(image) = &viewer.phase {
+            if let Some(image) = viewer.display_image() {
                 cx.drop_image(image.clone(), None);
             }
         })
@@ -126,6 +141,10 @@ impl Viewer {
             move |this, result, window, cx| {
                 let phase = result.and_then(|loaded| match loaded {
                     Loaded::Picture(image) => Ok(Phase::Picture(image)),
+                    #[cfg(not(target_os = "macos"))]
+                    Loaded::Local(file) if kind == Kind::Pdf => {
+                        Ok(Phase::Pdf(pdf::Document::open(file, cx)))
+                    }
                     Loaded::Local(file) => {
                         platform::View::new(file, kind, window, cx).map(Phase::Native)
                     }
@@ -149,16 +168,40 @@ impl Viewer {
     }
 
     pub fn loaded(&self) -> bool {
-        matches!(self.phase, Phase::Picture(_) | Phase::Native(_))
+        self.display_image().is_some() || matches!(self.phase, Phase::Native(_))
     }
 
     pub fn loading(&self) -> bool {
+        #[cfg(not(target_os = "macos"))]
+        if let Phase::Pdf(doc) = &self.phase {
+            return doc.loading();
+        }
         matches!(self.phase, Phase::Loading { .. })
+    }
+
+    fn display_image(&self) -> Option<&Arc<RenderImage>> {
+        match &self.phase {
+            Phase::Picture(image) => Some(image),
+            #[cfg(not(target_os = "macos"))]
+            Phase::Pdf(doc) => doc.image(),
+            _ => None,
+        }
     }
 
     pub fn image(&self) -> Option<Arc<RenderImage>> {
         match &self.phase {
             Phase::Picture(image) => Some(image.clone()),
+            _ => None,
+        }
+    }
+
+    pub fn markup_kind(&self) -> Option<Kind> {
+        match &self.phase {
+            Phase::Picture(_) if self.request.kind.is_picture() => Some(self.request.kind),
+            #[cfg(target_os = "macos")]
+            Phase::Native(view) if view.can_capture() => Some(self.request.kind),
+            #[cfg(not(target_os = "macos"))]
+            Phase::Pdf(doc) if doc.capture().is_some() => Some(Kind::Pdf),
             _ => None,
         }
     }
@@ -203,6 +246,8 @@ impl Render for Viewer {
             Phase::Failed(message) => self.status(Some(message), cx).into_any_element(),
             Phase::Native(_) if self.obstructed => div().size_full().into_any_element(),
             Phase::Native(view) => view.element(cx),
+            #[cfg(not(target_os = "macos"))]
+            Phase::Pdf(doc) => doc.element(self, cx),
             Phase::Picture(image) => self.picture(image.clone(), cx),
         };
         column()

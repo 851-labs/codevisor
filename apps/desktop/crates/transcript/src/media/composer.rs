@@ -3,7 +3,7 @@ use crate::{
     Attachment, TranscriptPane, attachment::Preview, attachment_group::Group, pictures::Source,
 };
 use desktop_core::Client;
-use desktop_media::preview::{self, DeviceFile};
+use desktop_media::preview::{self, DeviceFile, Kind};
 use gpui::{Context, Image, RenderImage, Window};
 use std::{
     path::{Path, PathBuf},
@@ -11,6 +11,7 @@ use std::{
 };
 
 const THUMBNAIL_EDGE: u32 = 192;
+const POSTER_EDGE: u32 = 480;
 
 pub enum ComposerFile {
     Uploaded(Attachment),
@@ -57,10 +58,23 @@ impl ComposerFile {
         self,
         client: Client,
     ) -> Option<impl Future<Output = anyhow::Result<Arc<RenderImage>>> + Send> {
+        if client.is_runner() {
+            return None;
+        }
         let (source, kind) = self.thumbnail_source()?;
         Some(async move {
             match source {
-                Source::Device(file) => file.thumbnail(kind, THUMBNAIL_EDGE).await,
+                Source::Device(file) => {
+                    let edge = if kind.is_picture() {
+                        THUMBNAIL_EDGE
+                    } else {
+                        POSTER_EDGE
+                    };
+                    file.thumbnail(kind, edge).await
+                }
+                source @ Source::File(_) if matches!(kind, Kind::Video | Kind::Pdf) => {
+                    preview::png_poster(&client, &source.url()?, POSTER_EDGE).await
+                }
                 source => {
                     let url = preview::poster_url(&source.url()?);
                     preview::thumbnail(&client, &url, THUMBNAIL_EDGE).await
@@ -69,15 +83,24 @@ impl ComposerFile {
         })
     }
 
-    fn thumbnail_source(self) -> Option<(Source, preview::Kind)> {
-        if matches!(&self, Self::Uploaded(file) if file.kind != "image") {
-            return None;
+    fn thumbnail_source(self) -> Option<(Source, Kind)> {
+        match &self {
+            Self::Uploaded(file) if !automatic_poster(file) => return None,
+            Self::Local { mime_type, .. } if audio_or_playlist(&mime_essence(mime_type)) => {
+                return None;
+            }
+            _ => {}
         }
         let file = self.resolve()?;
         let Preview::Media(kind) = file.preview else {
             return None;
         };
-        kind.is_picture().then_some((file.source, kind))
+        let supported = match &file.source {
+            Source::Device(device) => device.supports_thumbnail(kind),
+            Source::File(_) => kind.is_picture() || matches!(kind, Kind::Video | Kind::Pdf),
+            _ => false,
+        };
+        supported.then_some((file.source, kind))
     }
 
     fn resolve(self) -> Option<File> {
@@ -100,10 +123,54 @@ impl ComposerFile {
     }
 }
 
+fn mime_essence(mime: &str) -> String {
+    mime.split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn audio_or_playlist(mime: &str) -> bool {
+    mime.starts_with("audio/") || mime.contains("mpegurl") || mime.ends_with("/dash+xml")
+}
+
+fn automatic_poster(file: &Attachment) -> bool {
+    let mime = mime_essence(&file.mime_type);
+    if audio_or_playlist(&mime) {
+        return false;
+    }
+    if file.kind == "image" {
+        return true;
+    }
+    if file.kind != "file" || Kind::media(&file.name) == Some(Kind::Audio) {
+        return false;
+    }
+    let extension = desktop_media::paths::extension(&file.name);
+    if matches!(
+        extension.as_str(),
+        "m3u" | "m3u8" | "pls" | "mpd" | "asx" | "xspf"
+    ) {
+        return false;
+    }
+    matches!(
+        mime.as_str(),
+        "application/pdf"
+            | "video/mp4"
+            | "video/quicktime"
+            | "video/webm"
+            | "video/x-m4v"
+            | "video/x-matroska"
+            | "video/x-msvideo"
+            | "video/mpeg"
+            | "video/3gpp"
+            | "video/ogg"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use desktop_media::preview::Kind;
 
     fn uploaded(id: &str, name: &str, mime: &str) -> ComposerFile {
         ComposerFile::Uploaded(Attachment {
@@ -151,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn automatic_server_thumbnails_are_limited_to_uploaded_images_with_an_id() {
+    fn automatic_server_thumbnails_require_an_uploaded_image_or_supported_file_and_an_id() {
         let image = |id: &str| {
             let ComposerFile::Uploaded(mut file) = uploaded(id, "chart.png", "image/png") else {
                 unreachable!()
@@ -175,17 +242,71 @@ mod tests {
             "file:///test",
         ] {
             assert!(image(id).thumbnail_source().is_none(), "{id:?}");
+            assert!(
+                uploaded(id, "paper.pdf", "application/pdf")
+                    .thumbnail_source()
+                    .is_none()
+            );
+        }
+        for (name, mime, expected) in [
+            ("clip.mov", "video/quicktime", Kind::Video),
+            ("notes.pdf", "application/pdf", Kind::Pdf),
+            ("/path/paper", "APPLICATION/PDF; version=1.7", Kind::Pdf),
+            ("movie", "Video/MP4; codecs=h264", Kind::Video),
+            ("clip.webm", "video/webm", Kind::Video),
+        ] {
+            let (source, actual) = uploaded("id + 1", name, mime).thumbnail_source().unwrap();
+            assert_eq!(actual, expected);
+            assert_eq!(
+                preview::poster_url(&source.url().unwrap()),
+                "/v1/files/id%20%2B%201?preview=1"
+            );
         }
         for file in [
-            uploaded("a", "clip.mov", "video/quicktime"),
-            uploaded("b", "notes.pdf", "application/pdf"),
+            uploaded("a", "clip.mov", "application/octet-stream"),
+            uploaded("b", "notes.pdf", "application/pdf-fake"),
             uploaded("c", "chart.png", "image/png"),
+            uploaded("d", "clip.mp4", "video/mp4/other"),
+            uploaded("e", "clip.mov", "application/x-mpegURL"),
+            uploaded("f", "movie.mp4", "audio/mp4"),
+            uploaded("g", "list.M3U8", "video/mp4"),
+            uploaded("h", "voice.mp3", "video/quicktime"),
+            uploaded("i", "clip.mp4", "video/unknown"),
             local("guide.md", "text/markdown"),
         ] {
             assert!(file.thumbnail_source().is_none());
         }
         let (local, _) = local("chart.png", "image/png").thumbnail_source().unwrap();
         assert!(local.url().is_err());
+    }
+
+    #[test]
+    fn native_posters_require_a_matching_device_selection_and_never_request_audio() {
+        for (name, mime, kind) in [
+            ("pages.PDF", "application/pdf", Kind::Pdf),
+            ("movie.MOV", "video/quicktime", Kind::Video),
+        ] {
+            let result = local(name, mime).thumbnail_source();
+            if cfg!(target_os = "macos") || kind == Kind::Pdf {
+                let (Source::Device(_), actual) = result.unwrap() else {
+                    panic!("Expected a local poster");
+                };
+                assert_eq!(actual, kind);
+            } else {
+                assert!(result.is_none());
+            }
+        }
+        for file in [
+            local("movie.mp4", "audio/mp4"),
+            local("alias.mp4", "application/vnd.apple.mpegurl"),
+            local("playlist.m3u8", "video/mp4"),
+            local("voice.m4a", "video/mp4"),
+            local("music.mp3", "audio/mpeg"),
+            local("fake.png", "application/pdf"),
+            uploaded("audio", "voice.mp3", "audio/mpeg"),
+        ] {
+            assert!(file.thumbnail_source().is_none());
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 mod gallery;
 mod poster;
-mod thumbnail;
+pub(crate) mod thumbnail;
 
 use desktop_core::Client;
 use desktop_transcript::ComposerFile;
@@ -35,6 +35,13 @@ impl From<desktop_transcript::Attachment> for Attachment {
 enum Source {
     Path(PathBuf),
     Image(Arc<Image>, String),
+}
+
+pub fn is_photo(path: &std::path::Path) -> bool {
+    mime_guess::from_path(path)
+        .first_or_octet_stream()
+        .essence_str()
+        .starts_with("image/")
 }
 
 fn paste_attachments(
@@ -268,12 +275,7 @@ impl ChatPane {
                 match result {
                     Ok(Some(paths)) => {
                         for path in paths {
-                            if photos
-                                && !mime_guess::from_path(&path)
-                                    .first_or_octet_stream()
-                                    .essence_str()
-                                    .starts_with("image/")
-                            {
+                            if photos && !is_photo(&path) {
                                 this.error = Some(
                                     "Choose an image or use Files to attach other items.".into(),
                                 );
@@ -355,6 +357,7 @@ impl ChatPane {
             return;
         }
         let chip = self.uploaded(image.into(), cx);
+        self.attachment_scroll.scroll_to_item(self.files.len());
         self.files.push(chip);
         self.attachments_changed(cx);
         self.focus_editor(window, cx);
@@ -402,6 +405,7 @@ impl ChatPane {
             }
         })
         .detach();
+        self.attachment_scroll.scroll_to_item(self.files.len());
         self.files.push(chip);
         cx.notify();
     }
@@ -410,6 +414,22 @@ impl ChatPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_photo_pickers_accept_camera_images_without_accepting_other_files() {
+        for name in [
+            "camera.HEIC",
+            "portrait.heif",
+            "web.avif",
+            "image.PNG",
+            "crop.tiff",
+        ] {
+            assert!(is_photo(name.as_ref()), "{name}");
+        }
+        for name in ["document.pdf", "movie.mp4", "image.jpg.txt", "no-extension"] {
+            assert!(!is_photo(name.as_ref()), "{name}");
+        }
+    }
 
     #[test]
     fn text_paste_falls_through_but_runner_attachments_never_start_uploads() {

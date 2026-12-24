@@ -5,10 +5,7 @@ use desktop_chat::{
     model_picker::{PickerChip, PickerEvent, parameter_summary},
 };
 use desktop_ui::{column, row};
-use gpui::{
-    Context, Div, ExternalPaths, FontWeight, KeyDownEvent, Render, Role, Window, div, prelude::*,
-    px,
-};
+use gpui::{Context, Div, ExternalPaths, FontWeight, Render, Role, Window, div, prelude::*, px};
 use gpui_component::{ActiveTheme, Sizable, spinner::Spinner};
 use gpui_kit_assets::IconName;
 use std::collections::BTreeMap;
@@ -148,16 +145,7 @@ impl Render for Launcher {
                     .child(form)
                     .child(div().flex_grow(3.)),
             )
-            .children(self.preview(cx))
-            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if this.attachments.preview.is_some() {
-                    if event.keystroke.key == "escape" {
-                        this.close_preview(window, cx);
-                    }
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
+            .children(self.attachments.preview.clone())
     }
 }
 

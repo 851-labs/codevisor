@@ -21,7 +21,7 @@ futures.workspace = true
 gpui.workspace = true
 gpui-kit-assets.workspace = true
 gpui-component.workspace = true
-hayro = { version = "0.6", default-features = false }
+hayro.workspace = true
 hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 opus-decoder = "0.1.1"

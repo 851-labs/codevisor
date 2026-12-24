@@ -1,5 +1,6 @@
 mod links;
 mod menu;
+pub(crate) use menu::web_menu;
 
 #[cfg(test)]
 use crate::quote::readable;
@@ -13,7 +14,7 @@ use gpui::{App, Context, Entity, Overflow, SharedString, StyleRefinement, prelud
 use gpui_base::{ElementExt, text as rich};
 use gpui_component::{
     ActiveTheme,
-    menu::{ContextMenuExt, PopupMenuItem},
+    menu::ContextMenuExt,
     text::{RangeHighlight, RenderedText, TextView, TextViewState, TextViewStyle},
 };
 use gpui_kit_assets::IconName;
@@ -318,10 +319,9 @@ impl TranscriptPane {
         let underline = doc.links.underline(&state);
         let thumbnails = self.media.thumbnails.clone();
         let turn = Arc::downgrade(&r.turn);
-        let source = turn.clone();
         let row_id = r.id.clone();
-        let link_row = row_id.clone();
-        let weak = cx.weak_entity();
+        let menu = menu::Message::new(r, cx);
+        let links = menu.clone();
         let view = rich::TextView::new(&state)
             .selectable(true)
             .scrollable(false)
@@ -337,22 +337,7 @@ impl TranscriptPane {
                     .unwrap_or_default();
                 pictures::markdown_image(&thumbnails, &row_id, uri.as_ref(), files)
             })
-            .on_link_click(move |url, _, window, cx| {
-                let _ = weak.update(cx, |pane, cx| {
-                    if pane.selection.anchor.is_some() && pane.selection.extent.is_some() {
-                        return;
-                    }
-                    if user && url.starts_with(crate::quote::PREFIX) {
-                        if let Some(turn) = source.upgrade()
-                            && let Some(markup) = crate::quote::linked_markup(&turn.item.text, url)
-                        {
-                            pane.reveal_quote(markup, cx);
-                        }
-                    } else {
-                        pane.open_link(&link_row, url, window, cx);
-                    }
-                });
-            });
+            .on_link_click(move |url, event, window, cx| links.click(url, event, window, cx));
         let view = doc.links.track_hover(view, &r.id, cx);
         let weak = cx.weak_entity();
         let message = r.clone();
@@ -403,8 +388,7 @@ impl TranscriptPane {
             .theme()
             .foreground
             .opacity(if cx.theme().is_dark() { 0.12 } else { 0.078 });
-        let message = r.clone();
-        let weak = cx.weak_entity();
+        let mouse_menu = menu.clone();
         let body = column()
             .min_w_0()
             .max_w_full()
@@ -437,36 +421,15 @@ impl TranscriptPane {
             .mb(px(-22.))
             .child(body)
             .child(hover)
-            .context_menu(move |menu, window, cx| {
-                if let Some(pane) = weak.upgrade()
-                    && let Some(doc) = pane.read(cx).documents.cache.get(&message.id)
-                    && let Some(target) = doc.links.hovered.as_deref()
-                    && let Some(url) = menu::web_address(target)
-                {
-                    let in_app = (!pane.read(cx).client.is_runner()).then_some(&weak);
-                    return menu::web_links(menu, in_app, url);
+            .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_aux_click(move |event, window, cx| {
+                if event.is_right_click() {
+                    cx.stop_propagation();
+                    mouse_menu.show(menu::Trigger::Pointer(event.position()), window, cx);
                 }
-                let Ok(target) = weak.update(cx, |pane, cx| {
-                    pane.action_target(index, &message, window, cx)
-                }) else {
-                    return menu;
-                };
-                let weak = weak.clone();
-                let action = move |add, window: &mut gpui::Window, cx: &mut App| {
-                    let _ =
-                        weak.update(cx, |pane, cx| pane.message_action(&target, add, window, cx));
-                };
-                let copy = action.clone();
-                menu.item(
-                    PopupMenuItem::new("Copy")
-                        .on_click(move |_, window, cx| copy(false, window, cx)),
-                )
-                .when(can_quote, |menu| {
-                    menu.item(
-                        PopupMenuItem::new("Add to Chat")
-                            .on_click(move |_, window, cx| action(true, window, cx)),
-                    )
-                })
+            })
+            .context_menu(move |popup, window, cx| {
+                menu.build(popup, menu::Trigger::Keyboard, window, cx)
             })
     }
 }

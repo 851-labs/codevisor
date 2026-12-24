@@ -303,6 +303,7 @@ impl Launcher {
         }
         self.editor
             .update(cx, |input, cx| input.set_value("", window, cx));
+        self.attachments.release(cx);
         self.attachments = Default::default();
         self.clear_sandbox(cx);
         self.draft.identity = Identity::default();

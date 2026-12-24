@@ -1,4 +1,4 @@
-use super::load::check_size;
+use super::{Kind, load::check_size};
 use anyhow::{Result, ensure};
 use gpui::Image;
 use std::{
@@ -13,13 +13,17 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
 };
 
-const ATTACHMENT_LIMIT: u64 = 500 * 1024 * 1024;
+pub(super) const ATTACHMENT_LIMIT: u64 = 500 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct DeviceFile(Arc<Content>);
 
 enum Content {
     Selected(PathBuf),
+    Staged {
+        name: String,
+        open: Arc<dyn Fn() -> Result<std::fs::File> + Send + Sync>,
+    },
     Image(Arc<Image>),
 }
 
@@ -28,8 +32,64 @@ impl DeviceFile {
         Self::accepts(&path).then(|| Self(Arc::new(Content::Selected(path))))
     }
 
+    pub fn staged(
+        name: String,
+        open: impl Fn() -> Result<std::fs::File> + Send + Sync + 'static,
+    ) -> Option<Self> {
+        desktop_core::download_name::is_portable_component(&name).then(|| {
+            Self(Arc::new(Content::Staged {
+                name,
+                open: Arc::new(open),
+            }))
+        })
+    }
+
+    pub fn staged_name(&self) -> Option<&str> {
+        match self.0.as_ref() {
+            Content::Staged { name, .. } => Some(name),
+            _ => None,
+        }
+    }
+
     pub fn image(image: Arc<Image>) -> Self {
         Self(Arc::new(Content::Image(image)))
+    }
+
+    pub fn supports_thumbnail(&self, kind: Kind) -> bool {
+        if kind.is_picture() {
+            return true;
+        }
+        (cfg!(target_os = "macos") || kind == Kind::Pdf) && self.poster_name(kind).is_some()
+    }
+
+    pub(super) fn poster_name(&self, kind: Kind) -> Option<&str> {
+        let name = match self.0.as_ref() {
+            Content::Selected(path) => path.file_name()?.to_str()?,
+            Content::Staged { name, .. } => name,
+            Content::Image(_) => return None,
+        };
+        (matches!(kind, Kind::Video | Kind::Pdf) && Kind::media(name) == Some(kind)).then_some(name)
+    }
+
+    pub(super) async fn preview_input(&self, kind: Kind) -> Result<Input<'_>> {
+        #[cfg(target_os = "macos")]
+        if matches!(kind, Kind::Video | Kind::Pdf)
+            && let Content::Selected(path) = self.0.as_ref()
+        {
+            let path = path.clone();
+            let file =
+                tokio::task::spawn_blocking(move || super::platform::open_local(&path)).await??;
+            let file = File::from_std(file);
+            let size = file.metadata().await?.len();
+            check_size(size, ATTACHMENT_LIMIT)?;
+            return Ok(Input {
+                size,
+                reader: Box::new(file),
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = kind;
+        self.open().await
     }
 
     pub fn accepts(path: &Path) -> bool {
@@ -62,6 +122,16 @@ impl DeviceFile {
     pub(super) async fn open(&self) -> Result<Input<'_>> {
         let input = match self.0.as_ref() {
             Content::Selected(path) => open_selected(path).await?,
+            Content::Staged { open, .. } => {
+                let open = open.clone();
+                let file = File::from_std(tokio::task::spawn_blocking(move || open()).await??);
+                let meta = file.metadata().await?;
+                ensure!(meta.is_file(), "Choose a regular file.");
+                Input {
+                    size: meta.len(),
+                    reader: Box::new(file),
+                }
+            }
             Content::Image(image) => Input {
                 size: image.bytes.len() as u64,
                 reader: Box::new(image.bytes.as_slice()),
@@ -181,6 +251,33 @@ mod tests {
         assert_eq!(fs::read(path).await.unwrap(), b"changed");
         let folder = DeviceFile::selected(directory.path().to_owned()).unwrap();
         assert!(folder.bytes(32).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn staged_files_use_the_guarded_opener_for_every_read_including_native_previews()
+    -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("source");
+        fs::write(&path, b"original").await?;
+        for name in ["../x", "AUX", "x:stream", ""] {
+            assert!(DeviceFile::staged(name.into(), || unreachable!()).is_none());
+        }
+        let source = path.clone();
+        let file = DeviceFile::staged("Page.pdf".into(), move || Ok(std::fs::File::open(&source)?))
+            .unwrap();
+        assert_eq!(file.staged_name(), Some("Page.pdf"));
+        assert_eq!(file.poster_name(Kind::Pdf), Some("Page.pdf"));
+        assert_eq!(file.poster_name(Kind::Video), None);
+        assert_eq!(
+            file.preview_input(Kind::Pdf).await?.bytes(8).await?,
+            b"original"
+        );
+        assert!(file.bytes(7).await.is_err());
+        fs::remove_file(path).await?;
+        assert!(file.preview_input(Kind::Pdf).await.is_err());
+        assert!(file.bytes(8).await.is_err());
+        assert!(file.stage(directory.path().to_owned()).await.is_err());
+        Ok(())
     }
 
     #[cfg(unix)]

@@ -1,35 +1,7 @@
-use gpui::{
-    App, ClipboardEntry, ClipboardItem, Context, Div, Entity, Focusable, Window, div, prelude::*,
-};
+use desktop_transcript::QuotedPrompt;
+use gpui::{App, ClipboardItem, Context, Div, Entity, Focusable, Window, div, prelude::*};
 use gpui_component::input::{Copy, Cut, InlineToken, InlineTokenSpan, InputContent, TextareaState};
-use serde::{Deserialize, Serialize};
 use std::ops::Range;
-
-const OPEN: &str = "<codevisor-quote ";
-const CLOSE: &str = "</codevisor-quote>";
-
-fn parse(source: &str) -> Option<(&str, &str)> {
-    let (header, tail) = source.strip_prefix(OPEN)?.split_once('>')?;
-    let mut role = false;
-    let mut message = false;
-    let mut attrs = header;
-    while !attrs.is_empty() {
-        let (name, remaining) = attrs.split_once("=\"")?;
-        let (value, rest) = remaining.split_once('"')?;
-        match name {
-            "role" => role = matches!(value, "assistant" | "user"),
-            "message" => message = !value.is_empty(),
-            "sent" => {}
-            _ => return None,
-        }
-        attrs = rest.strip_prefix(' ').unwrap_or(rest);
-    }
-    if !role || !message {
-        return None;
-    }
-    let (body, rest) = tail.split_once(CLOSE)?;
-    Some((&source[..source.len() - rest.len()], body))
-}
 
 fn badge(markup: &str, body: &str) -> InlineToken {
     let mut label = String::new();
@@ -56,35 +28,30 @@ fn badge(markup: &str, body: &str) -> InlineToken {
 }
 
 pub(crate) fn restore(source: String) -> InputContent {
-    if !source.contains(OPEN) {
+    if !source.contains("<codevisor-quote ") {
         return InputContent::new(source);
     }
+    input_content(&QuotedPrompt::from_prompt(&source)).unwrap_or_else(|| InputContent::new(source))
+}
+
+fn input_content(prompt: &QuotedPrompt) -> Option<InputContent> {
     let mut text = String::new();
-    let mut rest = source.as_str();
     let mut spans = Vec::new();
-    while let Some(index) = rest.find(OPEN) {
-        text.push_str(&rest[..index]);
-        rest = &rest[index..];
-        let Some((markup, body)) = parse(rest) else {
-            text.push_str(OPEN);
-            rest = &rest[OPEN.len()..];
-            continue;
+    prompt.parts(|part, markup| {
+        let Some(markup) = markup else {
+            text.push_str(part);
+            return;
         };
-        let token = badge(markup, body);
+        let token = badge(markup, part);
         let start = text.len();
         text.push_str(token.text());
         spans.push((start..text.len(), token));
-        rest = &rest[markup.len()..];
-    }
-    text.push_str(rest);
+    });
     let mut content = InputContent::new(text);
     for (span, token) in spans {
-        let Ok(next) = content.with_token(span, token) else {
-            return InputContent::new(source);
-        };
-        content = next;
+        content = content.with_token(span, token).ok()?;
     }
-    content
+    Some(content)
 }
 
 pub(crate) fn prompt(editor: &TextareaState) -> String {
@@ -95,7 +62,7 @@ pub(crate) fn prompt(editor: &TextareaState) -> String {
 }
 
 fn expand(content: &InputContent) -> String {
-    render_range(content, 0..content.text().len(), String::push_str)
+    render_range(content, 0..content.text().len())
 }
 
 fn selected_tokens<'a>(
@@ -108,75 +75,44 @@ fn selected_tokens<'a>(
     &rest[..rest.partition_point(|span| span.range().end <= selection.end)]
 }
 
-fn render_range(
-    content: &InputContent,
-    selection: Range<usize>,
-    quote: impl Fn(&mut String, &str),
-) -> String {
-    let mut prompt = String::new();
+fn render_range(content: &InputContent, selection: Range<usize>) -> String {
+    let mut source = String::new();
     let mut offset = selection.start;
     for span in selected_tokens(content, &selection) {
         let range = span.range();
-        prompt.push_str(&content.text()[offset..range.start]);
-        quote(&mut prompt, span.token().id());
+        source.push_str(&content.text()[offset..range.start]);
+        source.push_str(span.token().id());
         offset = range.end;
     }
-    prompt.push_str(&content.text()[offset..selection.end]);
-    prompt
+    source.push_str(&content.text()[offset..selection.end]);
+    source
 }
 
-fn readable(text: &mut String, markup: &str) {
-    let Some((_, body)) = parse(markup) else {
-        return text.push_str(markup);
-    };
-    text.push('“');
-    text.push_str(body.trim_matches('\n'));
-    text.push('”');
-}
-
-#[derive(Serialize, Deserialize)]
-struct CopiedPrompt {
-    codevisor_quoted_prompt: String,
-}
-
-fn clipboard_item(content: &InputContent, selections: &[Range<usize>]) -> Option<ClipboardItem> {
-    if selections
-        .iter()
-        .all(|range| selected_tokens(content, range).is_empty())
-    {
-        return None;
+fn copied_prompt(content: &InputContent, selections: &[Range<usize>]) -> Option<QuotedPrompt> {
+    let mut prompt = QuotedPrompt::default();
+    let mut previous_end = 0;
+    for (index, selection) in selections.iter().enumerate() {
+        if selection.start < previous_end {
+            return None;
+        }
+        if index != 0 {
+            prompt.push_str("\n");
+        }
+        let mut offset = selection.start;
+        for span in selected_tokens(content, selection) {
+            let range = span.range();
+            prompt.push_str(content.text().get(offset..range.start)?);
+            prompt.push_quote(span.token().id())?;
+            offset = range.end;
+        }
+        prompt.push_str(content.text().get(offset..selection.end)?);
+        previous_end = selection.end;
     }
-    let render = |quote: fn(&mut String, &str)| {
-        selections
-            .iter()
-            .map(|range| render_range(content, range.clone(), quote))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
-    Some(ClipboardItem::new_string_with_json_metadata(
-        render(readable),
-        CopiedPrompt {
-            codevisor_quoted_prompt: render(String::push_str),
-        },
-    ))
+    prompt.has_quotes().then_some(prompt)
 }
 
 fn pasted_content(item: &ClipboardItem) -> Option<InputContent> {
-    let [ClipboardEntry::String(text)] = item.entries() else {
-        return None;
-    };
-    let copied: CopiedPrompt = text.metadata_json()?;
-    let content = restore(copied.codevisor_quoted_prompt);
-    if content.tokens().is_empty() {
-        return None;
-    }
-    let visible = render_range(&content, 0..content.text().len(), readable);
-    let plain = text.text().as_str();
-    if visible == plain || (visible.contains("\r\n") && visible.replace("\r\n", "\n") == plain) {
-        Some(content)
-    } else {
-        None
-    }
+    input_content(&QuotedPrompt::from_clipboard(item)?)
 }
 
 pub(crate) fn clipboard(editor: &Entity<TextareaState>) -> Div {
@@ -191,7 +127,6 @@ fn copy_selection(editor: &Entity<TextareaState>, cut: bool, window: &mut Window
     let state = editor.read(cx);
     if !editor.focus_handle(cx).is_focused(window)
         || !state.is_copyable()
-        || state.tokens().is_empty()
         || state.is_composing()
         || (cut && !state.is_editable())
     {
@@ -203,11 +138,18 @@ fn copy_selection(editor: &Entity<TextareaState>, cut: bool, window: &mut Window
         .map(|(range, _)| range)
         .filter(|range| !range.is_empty())
         .collect::<Vec<_>>();
+    if selections.is_empty() {
+        return;
+    }
     selections.sort_by_key(|range| range.start);
-    let Some(item) = clipboard_item(&state.content(), &selections) else {
+    let prompt = (!state.tokens().is_empty())
+        .then(|| copied_prompt(&state.content(), &selections))
+        .flatten();
+    let Some(prompt) = prompt else {
+        QuotedPrompt::invalidate_pending_copy(cx);
         return;
     };
-    cx.write_to_clipboard(item);
+    prompt.copy(cx);
     if cut {
         editor.update(cx, |editor, cx| editor.replace("", window, cx));
     }
@@ -221,7 +163,11 @@ pub(crate) fn paste(
     cx: &mut App,
 ) -> bool {
     let state = editor.read(cx);
-    if !editor.focus_handle(cx).is_focused(window) || !state.is_editable() || state.is_composing() {
+    if !editor.focus_handle(cx).is_focused(window)
+        || !state.is_editable()
+        || state.is_composing()
+        || !QuotedPrompt::is_current(item, cx)
+    {
         return false;
     }
     let Some(content) = pasted_content(item) else {
@@ -319,9 +265,8 @@ pub(crate) fn insert(
     window: &mut Window,
     cx: &mut Context<TextareaState>,
 ) {
-    let Some((markup, body)) =
-        parse(&source).filter(|(tag, _)| tag.len() == source.trim_end().len())
-    else {
+    let markup = source.trim_end();
+    let Some(body) = QuotedPrompt::quote_body(markup) else {
         editor.replace(source, window, cx);
         return;
     };
@@ -384,7 +329,7 @@ mod tests {
         let selection = format!("🦐 {first} and {second}!");
         let content = restore(format!("{before}{selection} omitted"));
         let range = "Skip earlier ".len()..content.text().len() - " omitted".len();
-        let item = clipboard_item(&content, &[range]).unwrap();
+        let item = copied_prompt(&content, &[range]).unwrap().clipboard_item();
 
         assert_eq!(item.text().unwrap(), format!("🦐 “one\ntwo” and “{body}”!"));
         let pasted = pasted_content(&item).unwrap();
@@ -399,13 +344,62 @@ mod tests {
         let first = r#"<codevisor-quote role="user" message="1">same</codevisor-quote>"#;
         let second = r#"<codevisor-quote role="user" message="2">same</codevisor-quote>"#;
         let content = restore(format!("{first} omit {second}"));
-        let item = clipboard_item(&content, &[0..4, 10..14]).unwrap();
+        let item = copied_prompt(&content, &[0..4, 10..14])
+            .unwrap()
+            .clipboard_item();
         assert_eq!(item.text().as_deref(), Some("“same”\n“same”"));
         assert_eq!(
             expand(&pasted_content(&item).unwrap()),
             format!("{first}\n{second}")
         );
-        assert!(clipboard_item(&content, std::slice::from_ref(&(4..10))).is_none());
+        assert!(copied_prompt(&content, std::slice::from_ref(&(4..10))).is_none());
+    }
+
+    #[test]
+    fn transcript_copy_pastes_only_the_linked_passage_next_to_literal_markup() {
+        let tag = "<codevisor-quote message=\"a&amp;b\" role=\"assistant\" sent=\"2026-01-02T03:04:05Z\">\nfirst\nsecond\n</codevisor-quote>";
+        let literal = r#"<codevisor-quote role="user" message="raw">literal</codevisor-quote>"#;
+        let mut prompt = QuotedPrompt::from_prompt(&format!("🦐 {tag}"));
+        prompt.push_str(&format!("\n\n{literal}"));
+        let item = prompt.clipboard_item();
+        assert_eq!(
+            item.text().unwrap(),
+            format!("🦐 “first\nsecond”\n\n{literal}")
+        );
+
+        let content = pasted_content(&item).unwrap();
+        assert_eq!(
+            content.text().as_ref(),
+            format!("🦐 first second\n\n{literal}")
+        );
+        assert_eq!(content.tokens().len(), 1);
+        assert_eq!(content.tokens()[0].token().id().as_ref(), tag);
+        assert_eq!(expand(&content), format!("🦐 {tag}\n\n{literal}"));
+
+        let all = 0..content.text().len();
+        let copied = copied_prompt(&content, &[all]).unwrap().clipboard_item();
+        assert_eq!(pasted_content(&copied).unwrap(), content);
+    }
+
+    #[test]
+    fn partial_badges_remain_literal_and_invalid_selections_do_not_copy_hidden_text() {
+        let first = r#"<codevisor-quote role="assistant" message="a">red   crab</codevisor-quote>"#;
+        let second = r#"<codevisor-quote role="user" message="b">lobster</codevisor-quote>"#;
+        let content = restore(format!("🦐 {first} {second}"));
+        let start = "🦐 red ".len();
+        let end = content.text().len();
+        let item = copied_prompt(&content, std::slice::from_ref(&(start..end)))
+            .unwrap()
+            .clipboard_item();
+        assert_eq!(item.text().as_deref(), Some("crab “lobster”"));
+        assert_eq!(
+            expand(&pasted_content(&item).unwrap()),
+            format!("crab {second}")
+        );
+        assert!(copied_prompt(&content, std::slice::from_ref(&(start..start + 4))).is_none());
+        assert!(copied_prompt(&content, std::slice::from_ref(&(1..end))).is_none());
+        assert!(copied_prompt(&content, &[0..end, start..end]).is_none());
+        assert!(copied_prompt(&content, std::slice::from_ref(&(0..usize::MAX))).is_none());
     }
 
     #[test]
@@ -429,7 +423,7 @@ mod tests {
         let chunks = |count| {
             paste_ranges(content.text(), count)
                 .into_iter()
-                .map(|range| render_range(&content, range, String::push_str))
+                .map(|range| render_range(&content, range))
                 .collect::<Vec<_>>()
         };
         assert_eq!(chunks(2), [format!("🦐 {tag}"), "second".to_owned()]);
@@ -439,8 +433,14 @@ mod tests {
     #[test]
     fn plain_text_and_unrelated_or_mismatched_metadata_stay_on_the_normal_paste_path() {
         let markup = r#"<codevisor-quote role="user" message="1">hidden</codevisor-quote>"#;
+        let mut mixed = QuotedPrompt::from_prompt(markup).clipboard_item();
+        mixed
+            .entries
+            .push(gpui::ClipboardEntry::Image(gpui::Image::empty()));
         for item in [
+            mixed,
             ClipboardItem::new_string(markup.to_owned()),
+            ClipboardItem::new_string("“hidden”".to_owned()),
             ClipboardItem::new_string_with_metadata("ordinary".into(), "other".into()),
             ClipboardItem::new_string_with_json_metadata(
                 "visible".into(),

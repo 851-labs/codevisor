@@ -1,6 +1,7 @@
 use super::*;
 use crate::{drafts::Drafts, profile::ServerState};
 use gpui::{ExternalPaths, Image};
+use uuid::Uuid;
 
 #[test]
 fn runner_pastes_leave_text_to_the_editor_and_reject_files_and_images() {
@@ -28,6 +29,25 @@ fn runner_pastes_leave_text_to_the_editor_and_reject_files_and_images() {
     ));
 }
 
+#[test]
+fn annotations_share_slots_with_queued_and_staging_files() {
+    let mut attachments = Attachments::default();
+    assert!(attachments.fits(LIMIT - 1, 1));
+    attachments.queued.push(Source::Annotation(
+        "marked.png".into(),
+        Arc::new(Image::empty()),
+    ));
+    assert!(!attachments.fits(LIMIT - 1, 1));
+    attachments.staging = Some(Batch {
+        _task: Task::ready(()),
+        count: 2,
+    });
+    assert!(!attachments.fits(LIMIT - 3, 1));
+    assert!(attachments.fits(LIMIT - 4, 1));
+    attachments.staging = None;
+    assert!(attachments.fits(LIMIT - 2, 1));
+}
+
 #[tokio::test]
 async fn late_previews_cannot_replace_a_new_chip_or_outlive_their_launcher_or_draft()
 -> anyhow::Result<()> {
@@ -50,7 +70,7 @@ async fn late_previews_cannot_replace_a_new_chip_or_outlive_their_launcher_or_dr
     let mut attachments = Attachments::default();
     let owner = attachments.owner(&draft);
     let mut next = Attachments::default();
-    next.finish_preview(&owner, &draft, old.clone(), Preview::Text("private".into()));
+    next.finish_preview(&owner, &draft, old.clone(), Preview::Unavailable);
     assert!(next.previews.is_empty());
 
     let current = StagedFile {
@@ -59,34 +79,20 @@ async fn late_previews_cannot_replace_a_new_chip_or_outlive_their_launcher_or_dr
     };
     draft.files[0] = current.clone();
     draft.save("second");
-    attachments.finish_preview(&owner, &draft, old, Preview::Text("private".into()));
+    attachments.finish_preview(&owner, &draft, old, Preview::Unavailable);
     assert!(attachments.previews.is_empty());
-    attachments.finish_preview(
-        &owner,
-        &draft,
-        current.clone(),
-        Preview::Text("current".into()),
-    );
+    attachments.finish_preview(&owner, &draft, current.clone(), Preview::Ready);
     store.clear()?;
-    attachments.finish_preview(
-        &owner,
-        &draft,
-        current.clone(),
-        Preview::Text("stale".into()),
-    );
-    assert!(
-        matches!(attachments.preview_for(&draft, &current), Some(Preview::Text(value)) if value == "current")
-    );
+    attachments.finish_preview(&owner, &draft, current.clone(), Preview::Unavailable);
+    assert!(matches!(
+        attachments.preview_for(&draft, &current),
+        Some(Preview::Ready)
+    ));
     let other = tempfile::tempdir()?;
     let (other_store, other_writer) = Drafts::load(other.path())?;
     draft.store = other_store;
     draft.save("other");
-    attachments.finish_preview(
-        &owner,
-        &draft,
-        current.clone(),
-        Preview::Text("private".into()),
-    );
+    attachments.finish_preview(&owner, &draft, current.clone(), Preview::Unavailable);
     assert!(attachments.preview_for(&draft, &current).is_none());
     drop((draft, store));
     writer.await?;

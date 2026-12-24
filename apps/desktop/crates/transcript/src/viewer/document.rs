@@ -95,17 +95,20 @@ impl Document {
 }
 
 #[derive(Default)]
-pub(super) struct Pages(VecDeque<(usize, bool, Document)>);
+pub(super) struct Pages(VecDeque<(usize, bool, Phase)>);
 
 impl Pages {
     pub(super) fn save(&mut self, index: usize, source: bool, phase: &Phase) {
-        if let Phase::Text(document) = phase {
-            self.0.push_front((index, source, document.clone()));
-            self.0.truncate(4);
-        }
+        let cached = match phase {
+            Phase::Text(document) => Phase::Text(document.clone()),
+            Phase::Workspace(page) => Phase::Workspace(page.clone()),
+            _ => return,
+        };
+        self.0.push_front((index, source, cached));
+        self.0.truncate(4);
     }
 
-    pub(super) fn take(&mut self, index: usize) -> Option<(bool, Document)> {
+    pub(super) fn take(&mut self, index: usize) -> Option<(bool, Phase)> {
         let position = self.0.iter().position(|page| page.0 == index)?;
         self.0
             .remove(position)
@@ -123,9 +126,18 @@ fn line_offset(text: &str, line: u32) -> usize {
 }
 
 impl Viewer {
-    pub(super) fn source_toggle(&self) -> Option<(&'static str, I)> {
-        format(self.group.current())?;
-        Some(if self.show_source {
+    pub(super) fn source_toggle(&self, cx: &App) -> Option<(&'static str, I)> {
+        let show_source = if let Some(page) = self.page() {
+            let state = page.read(cx).state;
+            if state.editing {
+                return None;
+            }
+            !state.preview?
+        } else {
+            format(self.group.current())?;
+            self.show_source
+        };
+        Some(if show_source {
             ("Show Preview", I::Eye)
         } else {
             ("Show Source", I::Code)
@@ -150,6 +162,12 @@ impl TranscriptPane {
         let Some(viewer) = self.media.viewer.as_mut() else {
             return;
         };
+        if let Some(page) = viewer.page() {
+            page.update(cx, |_, cx| {
+                cx.emit(desktop_media::document::PageAction::TogglePreview)
+            });
+            return;
+        }
         let Some(kind) = format(viewer.group.current()) else {
             return;
         };
@@ -181,7 +199,15 @@ impl TranscriptPane {
         let id = ("rendered-document", viewer.group.index());
         let view = match rendered {
             Some(Format::Html) => TextView::html(id, document.text.clone()),
-            Some(Format::Markdown) => TextView::markdown(id, document.text.clone()),
+            Some(Format::Markdown) => {
+                let body = desktop_media::document::markdown_body(&document.text);
+                let body = if body.len() == document.text.len() {
+                    document.text.clone()
+                } else {
+                    body.to_owned().into()
+                };
+                TextView::markdown(id, body)
+            }
             _ => {
                 return Editor::new(&document.editor)
                     .appearance(false)
@@ -196,15 +222,28 @@ impl TranscriptPane {
         };
         let thumbnails = self.media.thumbnails.clone();
         let source = file.source.clone();
-        let row = viewer.row.clone();
+        let editor = document.editor.entity_id();
         let owner = cx.weak_entity();
         let view = view
             .selectable(true)
             .scrollable(false)
             .code_block_actions(|block, _, cx| markdown::copy_button(block.code(), cx))
             .image_source(move |uri| pictures::document_image(&thumbnails, &source, uri.as_ref()))
-            .on_link_click(move |url, _, window, cx| {
-                let _ = owner.update(cx, |pane, cx| pane.open_link(&row, url, window, cx));
+            .on_link_click(move |url, event, window, cx| {
+                let Some(link) = desktop_media::document::PageLink::from_click(url, event) else {
+                    return;
+                };
+                let _ = owner.update(cx, |pane, cx| {
+                    let Some(viewer) = pane.media.viewer.as_ref() else {
+                        return;
+                    };
+                    if matches!(&viewer.phase,Phase::Text(doc) if doc.editor.entity_id()==editor)
+                        && !viewer.show_source
+                        && viewer.markup.is_none()
+                    {
+                        pane.document_link(&link, window, cx);
+                    }
+                });
             });
         div()
             .id(("document-viewport", viewer.group.index()))
