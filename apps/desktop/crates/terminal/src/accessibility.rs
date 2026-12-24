@@ -244,7 +244,7 @@ impl Snapshot {
             return Cow::Borrowed(&doc.runs);
         }
         Cow::Owned(text_runs(
-            self.cells.chunks_exact(self.size.cols),
+            self.cells.rows(),
             (self.cursor.point.line.0 + self.offset as i32) as usize,
             self.caret_column,
         ))

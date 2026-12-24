@@ -181,12 +181,7 @@ impl Grid<'_> {
             bounds,
             palette.background().opacity(BACKGROUND_OPACITY),
         ));
-        for (row, cells) in self
-            .screen
-            .cells
-            .chunks_exact(self.screen.size.cols)
-            .enumerate()
-        {
+        for (row, cells) in self.screen.cells.rows().enumerate() {
             let mut col = 0;
             while col < cells.len() {
                 let cell = &cells[col];
