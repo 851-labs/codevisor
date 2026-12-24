@@ -2,7 +2,7 @@ use super::{
     Desk, Destination, PeerAction, PeerTarget,
     ancestry::{BotPath, Page},
 };
-use crate::desk::workspace::is_primary;
+use crate::{desk::workspace::is_primary, layout::Layout};
 use desktop_core::{
     ConnectionId,
     navigation::{Navigation, Pane, Session},
@@ -11,7 +11,10 @@ use gpui::{App, Context, Window};
 use std::collections::HashMap;
 
 #[derive(Default)]
-pub(in crate::desk) struct Pages(HashMap<String, Agent>);
+pub(in crate::desk) struct Pages {
+    agents: HashMap<String, Agent>,
+    visible: Option<(String, Layout)>,
+}
 
 struct Agent {
     path: BotPath,
@@ -49,12 +52,78 @@ fn listed<'a>(nav: &'a Navigation, page: &Page) -> Option<&'a Session> {
 }
 
 impl Pages {
+    fn present(&mut self, page: Option<(&str, &str)>) {
+        let Some((workspace, id)) = page else {
+            self.visible = None;
+            return;
+        };
+        if self
+            .layout(workspace)
+            .is_some_and(|layout| layout.focus == id)
+        {
+            return;
+        }
+        let mut layout = Layout::default();
+        layout.reconcile([id]);
+        self.visible = Some((workspace.into(), layout));
+    }
+
+    pub(in crate::desk) fn layout(&self, workspace: &str) -> Option<&Layout> {
+        let (current, layout) = self.visible.as_ref()?;
+        (current == workspace).then_some(layout)
+    }
+
     pub(in crate::desk) fn pane(&self, id: &str) -> Option<&Pane> {
-        self.0.get(id).map(|agent| &agent.pane)
+        self.agents.get(id).map(|agent| &agent.pane)
     }
 }
 
 impl Desk {
+    pub(in crate::desk) fn showing_bot_page(&self) -> bool {
+        self.state
+            .selected
+            .as_ref()
+            .and_then(|id| self.bot_pages.layout(id))
+            .is_some()
+    }
+
+    pub(in crate::desk) fn present_bot_page(&mut self, cx: &App) {
+        let page = self
+            .state
+            .selected
+            .as_deref()
+            .and_then(|id| self.nav.workspace(id))
+            .filter(|ws| self.bots.is_some() && !ws.is_archived)
+            .and_then(|ws| self.nav.panes_for(&ws.id).find(|p| is_primary(ws, p)))
+            .filter(|p| self.bot_pages.pane(&p.id).is_some() || self.thread(cx).is_some());
+        self.bot_pages
+            .present(page.map(|p| (p.workspace_id.as_str(), p.id.as_str())));
+    }
+
+    pub(in crate::desk) fn select_bot(
+        &mut self,
+        session: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sync_agent_pages(cx);
+        if let Some(path) = self.bot_path(&self.machine.id, session, cx)
+            && path.agents.is_empty()
+            && let Some(primary) = self.page_primary(&path)
+        {
+            self.navigate(
+                Some(Destination {
+                    workspace: path.workspace,
+                    pane: primary.id.clone(),
+                }),
+                w,
+                cx,
+            );
+        } else {
+            self.pick_session(session, w, cx);
+        }
+    }
+
     pub(in crate::desk) fn displayed_pane(&self, id: &str) -> Option<&Pane> {
         self.bot_pages.pane(id).or_else(|| self.nav.pane(id))
     }
@@ -77,6 +146,14 @@ impl Desk {
     }
 
     fn agent_page(&self, path: BotPath, cx: &App) -> Option<Agent> {
+        if self
+            .bot_sidebar
+            .read(cx)
+            .is_archived_on(&path.home.server, &path.home.session)
+            == Some(true)
+        {
+            return None;
+        }
         let page = path.agents.last()?;
         let primary = self.page_primary(&path)?;
         let connection = self.session_client(Some(&page.server))?.connection_id();
@@ -100,7 +177,7 @@ impl Desk {
 
     pub(in crate::desk) fn sync_agent_pages(&mut self, cx: &App) -> bool {
         let mut changed = false;
-        for (id, previous) in std::mem::take(&mut self.bot_pages.0) {
+        for (id, previous) in std::mem::take(&mut self.bot_pages.agents) {
             let next = previous
                 .path
                 .agents
@@ -111,7 +188,7 @@ impl Desk {
                 .filter(|agent| agent.connection == previous.connection && agent.pane.id == id);
             if let Some(next) = next {
                 changed |= next.pane.title != previous.pane.title;
-                self.bot_pages.0.insert(id, next);
+                self.bot_pages.agents.insert(id, next);
             } else {
                 changed = true;
                 self.views.remove(&id);
@@ -164,12 +241,12 @@ impl Desk {
             pane: id.clone(),
         };
         if path.agents.is_empty() {
-            if self.bot_pages.0.remove(&id).is_some() {
+            if self.bot_pages.agents.remove(&id).is_some() {
                 self.views.remove(&id);
             }
         } else if !self
             .bot_pages
-            .0
+            .agents
             .get(&id)
             .is_some_and(|page| page.path == path && page.connection == source)
         {
@@ -181,7 +258,7 @@ impl Desk {
                 cx.notify();
                 return true;
             };
-            self.bot_pages.0.insert(id.clone(), agent);
+            self.bot_pages.agents.insert(id.clone(), agent);
             self.views.remove(&id);
         }
         let tool = self.pending_tool.take().filter(|(chat, _)| chat == session);
@@ -199,7 +276,7 @@ impl Desk {
         let Some(id) = self.presented_agent().map(|pane| pane.id.clone()) else {
             return false;
         };
-        self.bot_pages.0.remove(&id);
+        self.bot_pages.agents.remove(&id);
         self.views.remove(&id);
         self.select_pane(&id, w, cx);
         true

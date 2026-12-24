@@ -1,5 +1,7 @@
+mod agent;
 use super::data::{Checkout, Git, Workspace, WorkspaceData};
 use crate::FilePane;
+pub(super) use agent::AgentPlace;
 
 pub(super) struct Place<'a> {
     pub workspace: Option<&'a Workspace>,
@@ -9,6 +11,18 @@ pub(super) struct Place<'a> {
 }
 
 impl<'a> Place<'a> {
+    pub fn for_agent(mut self, agent: Option<&'a AgentPlace>) -> Self {
+        if let Some(agent) = agent {
+            self.another_checkout = !agent.in_workspace;
+            self.git = if agent.in_workspace {
+                agent.git.as_ref().or(self.git)
+            } else {
+                agent.git.as_ref()
+            };
+        }
+        self
+    }
+
     pub fn resolve(data: &'a WorkspaceData, workspace_id: &str, cwd: &str) -> Self {
         let workspace = data
             .catalog
@@ -75,6 +89,24 @@ mod tests {
         assert_eq!(side.checkout.unwrap().id, "side");
         assert_eq!(side.git.unwrap().branch.as_deref(), Some("topic"));
         assert!(side.git.unwrap().pull_request.is_none());
+    }
+    #[test]
+    fn identical_paths_on_different_machines_never_show_the_host_pull_request() {
+        let data = workspace();
+        let agent = AgentPlace {
+            machine: "guest".into(),
+            ..Default::default()
+        };
+        let place = Place::resolve(&data, "ws", "/main").for_agent(Some(&agent));
+        assert!(place.another_checkout);
+        assert!(place.git.is_none());
+        let local = AgentPlace {
+            in_workspace: true,
+            ..agent
+        };
+        let place = Place::resolve(&data, "ws", "/main").for_agent(Some(&local));
+        assert!(!place.another_checkout);
+        assert_eq!(place.git.unwrap().branch.as_deref(), Some("main"));
     }
     #[test]
     fn missing_or_retired_checkouts_do_not_display_the_main_pull_request() {

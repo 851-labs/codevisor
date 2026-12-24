@@ -96,11 +96,7 @@ impl Desk {
         if self.restoring_selection() {
             cx.notify();
         }
-        self.close_unavailable_preview(w, cx);
-        if self.sync_agent_pages(cx) && self.visible {
-            self.show(false, w, cx);
-        }
-        self.sync_child_agents(w, cx);
+        self.refresh_agent_sources(w, cx);
         if let Some(view) = self.machines_view.as_ref().and_then(|pane| pane.upgrade()) {
             self.configure_machines(&view, cx);
         }

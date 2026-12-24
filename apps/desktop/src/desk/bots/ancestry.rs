@@ -23,30 +23,28 @@ impl Desk {
         session: &str,
         cx: &App,
     ) -> Option<BotPath> {
-        let mut fleet = Vec::with_capacity(self.peers.len() + 1);
-        if self.offline.is_none() {
-            fleet.push((self.machine.id.as_str(), &self.nav));
-        }
-        for peer in &self.peers {
-            let Some(entity) = peer.desk.upgrade() else {
-                continue;
-            };
-            let desk = entity.read(cx);
-            if desk.offline.is_none()
-                && desk.client.connection_id() == peer.connection
-                && desk.machine.id == peer.machine.id
-            {
-                fleet.push((desk.machine.id.as_str(), &desk.nav));
-            }
-        }
-        resolve(&fleet, server, session)
+        let fleet = self
+            .agent_sources(cx)
+            .into_iter()
+            .map(|(id, _, nav)| (id, nav))
+            .collect::<Vec<_>>();
+        let sidebar = self.bot_sidebar.read(cx);
+        resolve_with(&fleet, server, session, |server, session| {
+            sidebar.is_archived_on(server, session).is_some()
+        })
     }
 }
 
-pub(in crate::desk) fn resolve(
+#[cfg(test)]
+fn resolve(fleet: &[(&str, &Navigation)], server: &str, session: &str) -> Option<BotPath> {
+    resolve_with(fleet, server, session, |_, _| false)
+}
+
+fn resolve_with(
     fleet: &[(&str, &Navigation)],
     server: &str,
     session: &str,
+    registered: impl Fn(&str, &str) -> bool,
 ) -> Option<BotPath> {
     let mut next = (server, session);
     let mut seen = HashSet::new();
@@ -55,12 +53,24 @@ pub(in crate::desk) fn resolve(
     loop {
         let (server, id) = next;
         let nav = navigation(fleet, server)?;
-        let chat = nav.session(id)?;
+        let mut chats = nav
+            .sessions
+            .iter()
+            .filter(|chat| chat.id.eq_ignore_ascii_case(id));
+        let chat = chats.next()?;
+        if chats.next().is_some()
+            || chat
+                .server_id
+                .as_deref()
+                .is_some_and(|actual| actual != server)
+        {
+            return None;
+        }
         if chat.is_archived || chat.id.is_empty() || !seen.insert((server, chat.id.as_str())) {
             return None;
         }
 
-        let link = page_link(nav, server, chat)?;
+        let link = page_link(nav, server, chat, &registered)?;
         let page = Page {
             server: server.to_owned(),
             session: chat.id.clone(),
@@ -93,13 +103,19 @@ enum Link<'a> {
     Parent(&'a str, &'a str),
 }
 
-fn page_link<'a>(nav: &'a Navigation, server: &str, chat: &'a Session) -> Option<Link<'a>> {
+fn page_link<'a>(
+    nav: &'a Navigation,
+    server: &str,
+    chat: &'a Session,
+    registered: &impl Fn(&str, &str) -> bool,
+) -> Option<Link<'a>> {
     let mut workspaces = nav.workspaces.iter().filter(|ws| assigned(ws, chat));
     if let Some(ws) = workspaces.next() {
         if workspaces.next().is_some() || !available(ws, server, chat) {
             return None;
         }
-        if is_home(nav, ws, chat) {
+        let linked = chat.created_by_agent_id.is_some() || chat.forked_from_agent_id.is_some();
+        if is_home(nav, ws, chat) && (!linked || registered(server, &chat.id)) {
             return Some(Link::Home(&ws.id));
         }
     }
@@ -230,6 +246,76 @@ mod tests {
             resolve(&fleet, "desk", "side").unwrap().agents,
             [page("desk", "side")]
         );
+    }
+
+    fn same_project() -> Navigation {
+        let mut nav = bot();
+        let mut child = agent("child", "desk", "root");
+        child.project_id = "bot".into();
+        child.workspace_id = Some("extra".into());
+        nav.sessions.push(child);
+        nav.workspaces.push(Workspace {
+            id: "extra".into(),
+            main_session_id: Some("child".into()),
+            ..nav.workspaces[0].clone()
+        });
+        nav
+    }
+
+    #[test]
+    fn only_a_registered_bot_can_override_ancestry_in_a_second_bot_workspace() {
+        let mut nav = same_project();
+        let fleet = [("desk", &nav)];
+        let path = resolve(&fleet, "desk", "child").unwrap();
+        assert_eq!(path.home, page("desk", "Root"));
+        assert_eq!(path.agents, [page("desk", "child")]);
+        let bot = resolve_with(&fleet, "desk", "child", |machine, id| {
+            machine == "desk" && id == "child"
+        })
+        .unwrap();
+        assert!(bot.agents.is_empty());
+        assert_eq!(bot.home, page("desk", "child"));
+        nav.sessions[1].server_id = Some("old".into());
+        assert!(resolve(&[("desk", &nav)], "desk", "child").is_none());
+        nav.sessions[1].server_id = None;
+        nav.sessions.push(nav.sessions[1].clone());
+        assert!(resolve(&[("desk", &nav)], "desk", "child").is_none());
+    }
+
+    #[test]
+    fn a_separate_helper_requires_a_single_confirmed_live_bot_home() {
+        let nav = same_project();
+        let lookup = |nav: &Navigation| {
+            nav.bot_helper_home("desk", &nav.workspaces[1], ["root"])
+                .map(|s| s.id.clone())
+        };
+        assert_eq!(lookup(&nav).as_deref(), Some("Root"));
+        for roster in [&[][..], &["child"], &["root", "child"], &["Root", "ROOT"]] {
+            assert!(
+                nav.bot_helper_home("desk", &nav.workspaces[1], roster.iter().copied())
+                    .is_none()
+            );
+        }
+        assert!(
+            nav.bot_helper_home("desk", &nav.workspaces[0], ["root"])
+                .is_none()
+        );
+        assert!(
+            nav.bot_helper_home("other", &nav.workspaces[1], ["root"])
+                .is_none()
+        );
+        let invalid = |change: fn(&mut Navigation)| {
+            let mut nav = same_project();
+            change(&mut nav);
+            assert!(lookup(&nav).is_none());
+        };
+        invalid(|nav| nav.workspaces[0].is_archived = true);
+        invalid(|nav| nav.sessions[1].is_detached = true);
+        invalid(|nav| nav.sessions[1].created_by_agent_machine_id = None);
+        invalid(|nav| nav.sessions[1].workspace_id = Some("home".into()));
+        invalid(|nav| nav.sessions[0].is_archived = true);
+        invalid(|nav| nav.workspaces.push(nav.workspaces[1].clone()));
+        invalid(|nav| nav.sessions.push(nav.sessions[0].clone()));
     }
 
     #[test]

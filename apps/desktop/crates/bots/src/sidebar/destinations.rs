@@ -77,6 +77,11 @@ impl BotSidebar {
         self.roster.active().filter_map(|bot| self.destination(bot))
     }
 
+    pub fn bot_sessions(&self) -> impl Iterator<Item = (ConnectionId, &str)> {
+        self.destinations()
+            .map(|bot| (bot.connection, bot.session_id))
+    }
+
     pub fn is_archived_on(&self, machine_id: &str, session_id: &str) -> Option<bool> {
         let bot = self.roster.resolve_session(Some(machine_id), session_id)?;
         self.server(machine_id)?

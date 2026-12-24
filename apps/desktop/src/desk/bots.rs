@@ -49,8 +49,11 @@ impl Desk {
             this.bot_event(event, w, cx)
         })
         .detach();
-        cx.observe(&sidebar, |this, _, cx| {
+        cx.observe_in(&sidebar, w, |this, _, w, cx| {
             this.sync_bot_outboxes(cx);
+            if this.bot_sources_changed(cx) {
+                this.refresh_agent_sources(w, cx);
+            }
             if this.bots.is_some() && this.workspace().is_some() {
                 this.remember_selection(cx);
             }
@@ -138,7 +141,7 @@ impl Desk {
             return false;
         }
         if connection == self.client.connection_id() {
-            self.pick_session(session, w, cx);
+            self.select_bot(session, w, cx);
         } else if self
             .peer(connection)
             .is_some_and(|other| other.read(cx).offline.is_none())
@@ -146,7 +149,7 @@ impl Desk {
             self.send_to_peer(
                 PeerTarget {
                     connection,
-                    action: PeerAction::Session(session.into()),
+                    action: PeerAction::Bot(session.into()),
                 },
                 cx,
             );
@@ -196,7 +199,7 @@ impl Desk {
                 }
             }
             _ if !self.visible => (),
-            BotEvent::OpenSession(id) => self.pick_session(id, w, cx),
+            BotEvent::OpenSession(id) => self.select_bot(id, w, cx),
             BotEvent::OpenMachineSession {
                 machine_id,
                 session_id,

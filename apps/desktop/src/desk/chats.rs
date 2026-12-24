@@ -204,7 +204,7 @@ impl Desk {
                         }
                         return;
                     }
-                    ChatEvent::ThreadChanged => {cx.notify();return;}
+                    ChatEvent::ThreadChanged => {this.show(false,window,cx);return;}
                     ChatEvent::DraftChanged(_) => return,
                 };
                 this.send_to_peer(PeerTarget { connection, action }, cx);
@@ -215,7 +215,7 @@ impl Desk {
                 ChatEvent::OpenSession(id) => this.pick_session(id, window, cx),
                 ChatEvent::OpenFile(path) => this.open_document(path.clone(), window, cx),
                 ChatEvent::OpenDocument(target) => this.open_chat_document(&session_key, target, window, cx),
-                ChatEvent::ThreadChanged => cx.notify(),
+                ChatEvent::ThreadChanged => this.show(false, window, cx),
                 ChatEvent::DraftChanged(_) => {}
             }
         }).detach();

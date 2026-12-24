@@ -1,7 +1,9 @@
+mod figure;
 use crate::{conversation::Motion, mascot::Mascot};
 use anyhow::{Result, ensure};
 use desktop_core::{Client, checked};
 use desktop_ui::run;
+use figure::Figure;
 use gpui::{App, AppContext, Context, Entity, Image, ImageFormat, RenderImage, Task};
 use lru::LruCache;
 use reqwest::Method;
@@ -28,7 +30,7 @@ struct Picture {
 
 enum Entry {
     Loading { _request: Task<()> },
-    Ready(Arc<RenderImage>),
+    Ready(Figure),
     Unavailable,
 }
 
@@ -64,14 +66,10 @@ impl Artwork {
     pub fn portrait(&self, mascot: &Mascot, cx: &mut App) -> Option<Arc<RenderImage>> {
         self.0
             .update(cx, |cache, cx| cache.lookup(mascot, Pose::Portrait, cx))
+            .map(|portrait| portrait.image)
     }
 
-    pub fn figure(
-        &self,
-        mascot: &Mascot,
-        motion: Motion,
-        cx: &mut App,
-    ) -> Option<Arc<RenderImage>> {
+    pub fn figure(&self, mascot: &Mascot, motion: Motion, cx: &mut App) -> Option<Figure> {
         let pose = if cx.reduce_motion() {
             Pose::Figure
         } else {
@@ -100,12 +98,7 @@ impl From<Motion> for Pose {
 }
 
 impl Cache {
-    fn lookup(
-        &mut self,
-        mascot: &Mascot,
-        pose: Pose,
-        cx: &mut Context<Self>,
-    ) -> Option<Arc<RenderImage>> {
+    fn lookup(&mut self, mascot: &Mascot, pose: Pose, cx: &mut Context<Self>) -> Option<Figure> {
         let picture = Picture {
             mascot: mascot.clone(),
             pose,
@@ -131,7 +124,7 @@ impl Cache {
             move |cache, result, _| {
                 if let Some(entry) = cache.images.peek_mut(&key) {
                     *entry = match result {
-                        Ok(data) => Entry::Ready(data),
+                        Ok(data) => Entry::Ready(Figure::new(data)),
                         Err(_) => Entry::Unavailable,
                     };
                 }
@@ -151,7 +144,7 @@ impl Cache {
 impl Entry {
     fn release(self, cx: &mut App) {
         if let Self::Ready(image) = self {
-            cx.drop_image(image, None);
+            cx.drop_image(image.image, None);
         }
     }
 }

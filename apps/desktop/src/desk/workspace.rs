@@ -1,5 +1,6 @@
 mod checkout;
 mod closing;
+mod edit;
 mod review;
 pub(super) use checkout::Checkout;
 mod reopen;
@@ -7,15 +8,10 @@ mod runner;
 mod selection;
 mod terminal;
 use super::{Desk, Direction, browser::Opening, panes::Content};
-use crate::{
-    overlay::Overlay,
-    picker::{Item, Pick, Picker},
-};
 use desktop_browser::BrowserLink;
 use desktop_core::{navigation::Pane, segment};
 use desktop_ui::run_in;
-use gpui::{Context, Window, prelude::*};
-use gpui_kit_assets::IconName;
+use gpui::{Context, Window};
 pub(super) use reopen::ClosedPane;
 use serde_json::{Value, json};
 pub(super) use terminal::terminal_key;
@@ -316,91 +312,6 @@ impl Desk {
                 cx.notify();
             }
         }
-    }
-
-    pub(super) fn change_archive(
-        &mut self,
-        id: String,
-        archive: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.client.is_runner() {
-            return;
-        }
-        if !archive {
-            self.set_archived(id, false, window, cx);
-            return;
-        }
-        self.confirm_archive(window, cx, move |this, window, cx| {
-            if this
-                .nav
-                .workspace(&id)
-                .is_some_and(|ws| !ws.is_archived && ws.server_id == this.machine.id)
-            {
-                this.will_archive(&id, window, cx);
-                this.set_archived(id.clone(), true, window, cx);
-            }
-        });
-    }
-
-    pub(super) fn confirm_archive(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        archive: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) {
-        let choices = vec![
-            Item::new("Cancel", ""),
-            Item::new("Archive Workspace", "").icon(IconName::Archive),
-        ];
-        let picker = cx.new(|cx| Picker::new("Archive workspace?", choices, window, cx));
-        cx.subscribe_in(&picker, window, move |this, _, event: &Pick, window, cx| {
-            this.dismiss(window, cx);
-            if matches!(event, Pick::Selected(1)) {
-                archive(this, window, cx);
-            }
-        })
-        .detach();
-        self.overlay = Some(Overlay::new(picker, 380., 132.));
-        cx.notify();
-    }
-
-    pub(super) fn set_archived(
-        &self,
-        id: String,
-        archive: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.client.is_runner() {
-            return;
-        }
-        let path = format!("/v1/workspaces/{}", segment(&id));
-        let client = self.client.clone();
-        run_in(
-            window,
-            cx,
-            async move {
-                if archive {
-                    client
-                        .post::<Value>(&format!("{path}/archive"), &json!({}))
-                        .await
-                } else {
-                    client
-                        .patch::<Value>(&path, &json!({"isArchived":false}))
-                        .await
-                }
-            },
-            move |this, result, _, _| {
-                if let Err(e) = result {
-                    this.notice = Some(format!("{e:#}"));
-                    return;
-                }
-                this.refresh();
-            },
-        )
-        .detach();
     }
 }
 

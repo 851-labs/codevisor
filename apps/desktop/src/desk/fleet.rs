@@ -15,6 +15,7 @@ pub(crate) enum PeerAction {
     Sidebar(Box<super::sidebar::Request>),
     History(usize, super::history::Selection),
     Session(String),
+    Bot(String),
     BotPage {
         source: ConnectionId,
         session: String,
@@ -124,16 +125,12 @@ impl Peer {
                                 }
                             }
                         }
-                        if this.sync_agent_pages(cx) && this.visible {
-                            this.show(false, w, cx);
-                        }
+                        this.refresh_agent_sources(w, cx);
                         if !this.visible {
                             return;
                         }
                         this.bot_sidebar
                             .update(cx, |sidebar, cx| sidebar.refresh_navigation(connection, cx));
-                        this.sync_child_agents(w, cx);
-                        this.update_inspector(w, cx);
                         if w.is_window_active()
                             && !this.modal_open()
                             && this.current().is_some_and(|pane| {
@@ -146,10 +143,7 @@ impl Peer {
                         cx.notify();
                     }
                     PeerUpdate::Bots => {
-                        this.close_unavailable_preview(w, cx);
-                        if this.sync_agent_pages(cx) && this.visible {
-                            this.show(false, w, cx);
-                        }
+                        this.refresh_agent_sources(w, cx);
                         if this.visible {
                             this.configure_bots(cx);
                             this.bot_sidebar
@@ -298,6 +292,7 @@ impl Desk {
             PeerAction::Sidebar(request) => request.run(self, window, cx),
             PeerAction::History(index, entry) => self.reopen_history(*index, entry, window, cx),
             PeerAction::Session(id) => self.pick_session(id, window, cx),
+            PeerAction::Bot(id) => self.select_bot(id, window, cx),
             PeerAction::Sent(pane) => self.reveal_sent(pane, window, cx),
             PeerAction::Projects(project) => self.manage_projects(project.as_deref(), window, cx),
             PeerAction::Inspector(event) => self.inspect_event(event, window, cx),

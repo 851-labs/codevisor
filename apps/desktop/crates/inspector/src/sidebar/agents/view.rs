@@ -23,11 +23,12 @@ impl Inspector {
     }
 
     fn agent_row(&self, agent: &Agent, cx: &Context<Self>) -> AnyElement {
-        let machine = if self.clients.split() {
-            Some(agent.route.server.as_str())
-        } else {
-            self.data.machine.as_ref().map(|m| m.name.as_str())
-        };
+        let machine =
+            if agent.route.client.connection_id() != self.clients.workspace.connection_id() {
+                Some(agent.route.server.as_str())
+            } else {
+                self.data.machine.as_ref().map(|m| m.name.as_str())
+            };
         agent.row(&self.agents, machine, cx)
     }
 }

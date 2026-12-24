@@ -1,6 +1,9 @@
 use super::Desk;
 use desktop_chat::BotState;
-use desktop_core::{ConnectionId, navigation::Navigation};
+use desktop_core::{
+    ConnectionId,
+    navigation::{Navigation, Workspace},
+};
 use gpui::App;
 
 fn classify(nav: &Navigation, id: &str, available: bool, archived: Option<bool>) -> BotState {
@@ -38,11 +41,44 @@ fn classify(nav: &Navigation, id: &str, available: bool, archived: Option<bool>)
 }
 
 impl Desk {
+    pub(in crate::desk) fn helper_home<'a>(
+        &'a self,
+        workspace: &Workspace,
+        cx: &App,
+    ) -> Option<&'a str> {
+        if self.loading || self.offline.is_some() {
+            return None;
+        }
+        let current = self.client.connection_id();
+        let sessions = self
+            .bot_sidebar
+            .read(cx)
+            .bot_sessions()
+            .filter_map(|(connection, id)| (connection == current).then_some(id));
+        self.nav
+            .bot_helper_home(&self.machine.id, workspace, sessions)
+            .map(|bot| bot.id.as_str())
+    }
+
     fn local_bot_state(&self, session: &str, cx: &App) -> BotState {
         let archived = self
             .bot_sidebar
             .read(cx)
             .is_archived_on(&self.machine.id, session);
+        if archived.is_none()
+            && let Some(chat) = self.nav.session(session)
+            && let Some(workspace) = chat
+                .workspace_id
+                .as_deref()
+                .and_then(|id| self.nav.workspace(id))
+            && workspace
+                .main_session_id
+                .as_deref()
+                .is_some_and(|id| id.eq_ignore_ascii_case(session))
+            && self.helper_home(workspace, cx).is_some()
+        {
+            return BotState::Ordinary;
+        }
         classify(
             &self.nav,
             session,

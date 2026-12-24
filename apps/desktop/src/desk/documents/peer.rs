@@ -1,5 +1,5 @@
 use super::{Desk, FilePane, FileRoute};
-use crate::overlay::Overlay;
+use crate::{desk::FileSource, overlay::Overlay};
 use desktop_chat::{ChatPane, OpenDocument};
 use desktop_core::{ConnectionId, navigation::Navigation};
 use desktop_inspector::InspectorEvent;
@@ -150,7 +150,17 @@ impl Desk {
         let Some(owner) = self.preview_owner(connection, cx) else {
             return;
         };
-        let Some(root) = root(&owner.nav, &owner.machine.id, session) else {
+        let source = if self
+            .presented_agent()
+            .is_some_and(|pane| pane.session_id() == Some(session))
+        {
+            self.agent_files(cx)
+                .filter(|files| files.connection == connection)
+        } else {
+            root(&owner.nav, &owner.machine.id, session)
+                .map(|root| FileSource::document(connection, root.into()))
+        };
+        let Some(source) = source else {
             self.notice =
                 Some("The chat’s working directory is unavailable on this machine.".into());
             cx.notify();
@@ -160,15 +170,14 @@ impl Desk {
             path,
             line,
             rendered,
-        }) = FileRoute::from_document(root, &target.path, target.line)
+        }) = FileRoute::from_document(&source.root, &target.path, target.line)
         else {
             self.notice = Some("This file link is unavailable.".into());
             cx.notify();
             return;
         };
         self.preview_on(
-            connection,
-            root.to_owned(),
+            source,
             PreviewTarget::Document {
                 path,
                 line,
@@ -186,10 +195,15 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.preview_on(self.client.connection_id(), root, target, window, cx);
+        self.preview_on(
+            FileSource::document(self.client.connection_id(), root),
+            target,
+            window,
+            cx,
+        );
     }
 
-    fn preview_owner<'a>(
+    pub(in crate::desk) fn preview_owner<'a>(
         &'a self,
         connection: ConnectionId,
         cx: &'a gpui::App,
@@ -210,8 +224,8 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(connection) = self.overlay.as_ref().and_then(Overlay::connection)
-            && self.preview_owner(connection, cx).is_none()
+        if let Some(source) = self.overlay.as_ref().and_then(Overlay::files)
+            && !source.available(self, cx)
         {
             self.overlay = None;
             if self.visible {
@@ -221,15 +235,17 @@ impl Desk {
         }
     }
 
-    fn preview_on(
+    pub(in crate::desk) fn preview_on(
         &mut self,
-        connection: ConnectionId,
-        root: String,
+        source: FileSource,
         target: PreviewTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(owner) = self.preview_owner(connection, cx) else {
+        let Some(owner) = self
+            .preview_owner(source.connection, cx)
+            .filter(|_| source.available(self, cx))
+        else {
             return;
         };
         let (client, files) = (owner.client.clone(), owner.files.clone());
@@ -244,47 +260,55 @@ impl Desk {
         let host = cx.weak_entity();
         let file = cx.new(|cx| {
             let origin = cx.weak_entity();
-            let directory = root.clone();
-            FilePane::new_with_profile(client, root.clone(), path, diff, files.as_ref(), window, cx)
-                .on_file_route(move |route, w, cx| {
-                    let Some(view) = origin.upgrade() else { return };
-                    let _ = host.update(cx, |desk, cx| {
-                        if !desk.visible
-                            || !desk
-                                .overlay
-                                .as_ref()
-                                .is_some_and(|overlay| overlay.contains(&view))
-                        {
-                            return;
+            let directory = source.clone();
+            FilePane::new_with_profile(
+                client,
+                source.root.clone(),
+                path,
+                diff,
+                files.as_ref(),
+                window,
+                cx,
+            )
+            .on_file_route(move |route, w, cx| {
+                let Some(view) = origin.upgrade() else { return };
+                let _ = host.update(cx, |desk, cx| {
+                    if !desk.visible
+                        || !directory.available(desk, cx)
+                        || !desk
+                            .overlay
+                            .as_ref()
+                            .is_some_and(|overlay| overlay.contains(&view))
+                    {
+                        return;
+                    }
+                    let (path, line, rendered) = match route {
+                        FileRoute::Preview(path) | FileRoute::Navigate(path) => {
+                            (path.clone(), None, false)
                         }
-                        let (path, line, rendered) = match route {
-                            FileRoute::Preview(path) | FileRoute::Navigate(path) => {
-                                (path.clone(), None, false)
-                            }
-                            FileRoute::Reveal {
+                        FileRoute::Reveal {
+                            path,
+                            line,
+                            rendered,
+                        } => (path.clone(), *line, *rendered),
+                        FileRoute::Renamed { .. } | FileRoute::Pin(_) => return,
+                    };
+                    if view.update(cx, |file, cx| file.navigate(&path, w, cx)) {
+                        view.update(cx, |file, cx| file.reveal(line, rendered, w, cx));
+                    } else {
+                        desk.preview_on(
+                            directory.clone(),
+                            PreviewTarget::Document {
                                 path,
                                 line,
                                 rendered,
-                            } => (path.clone(), *line, *rendered),
-                            FileRoute::Renamed { .. } | FileRoute::Pin(_) => return,
-                        };
-                        if view.update(cx, |file, cx| file.navigate(&path, w, cx)) {
-                            view.update(cx, |file, cx| file.reveal(line, rendered, w, cx));
-                        } else {
-                            desk.preview_on(
-                                connection,
-                                directory.clone(),
-                                PreviewTarget::Document {
-                                    path,
-                                    line,
-                                    rendered,
-                                },
-                                w,
-                                cx,
-                            );
-                        }
-                    });
-                })
+                            },
+                            w,
+                            cx,
+                        );
+                    }
+                });
+            })
         });
         if diff {
             file.update(cx, |view, cx| view.set_uncommitted(cx));
@@ -304,11 +328,13 @@ impl Desk {
             },
         )
         .detach();
+        let origin = source.clone();
         cx.subscribe_in(
             &file,
             window,
             move |desk, file, event: &InspectorEvent, w, cx| {
                 if !desk.visible
+                    || !origin.available(desk, cx)
                     || !desk
                         .overlay
                         .as_ref()
@@ -318,8 +344,7 @@ impl Desk {
                 }
                 match event {
                     InspectorEvent::OpenFile(path) => desk.preview_on(
-                        connection,
-                        root.clone(),
+                        origin.clone(),
                         PreviewTarget::Document {
                             path: path.clone(),
                             line: None,
@@ -328,13 +353,9 @@ impl Desk {
                         w,
                         cx,
                     ),
-                    InspectorEvent::OpenDiff(path) => desk.preview_on(
-                        connection,
-                        root.clone(),
-                        PreviewTarget::Diff(path.clone()),
-                        w,
-                        cx,
-                    ),
+                    InspectorEvent::OpenDiff(path) => {
+                        desk.preview_on(origin.clone(), PreviewTarget::Diff(path.clone()), w, cx)
+                    }
                     InspectorEvent::OpenUrl(url) => {
                         if let Some(link) = desktop_browser::BrowserLink::parse(url) {
                             cx.open_url(&link.into_address());
@@ -349,7 +370,7 @@ impl Desk {
             view.reveal(line, rendered, window, cx);
             view.focus(window, cx);
         });
-        self.overlay = Some(Overlay::new(file, 920., 680.).on_connection(connection));
+        self.overlay = Some(Overlay::new(file, 920., 680.).with_files(source));
         cx.notify();
     }
 }

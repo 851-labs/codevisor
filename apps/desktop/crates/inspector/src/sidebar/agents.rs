@@ -1,4 +1,5 @@
 mod actions;
+mod chat;
 mod children;
 mod pill;
 mod sources;
@@ -8,17 +9,19 @@ mod view;
 
 use super::clients::Scope;
 use super::{Inspector, InspectorEvent};
+use chat::{Bots, Chat};
 pub use children::{ChildAgentEvent, ChildAgents};
 use desktop_core::navigation::{Attention, Navigation, Session, Workspace};
 use desktop_core::{Client, ConnectionId};
 use gpui::Context;
 use std::{collections::HashMap, rc::Rc};
 
-#[derive(Default, PartialEq)]
+#[derive(Default)]
 pub(super) struct Agents {
     parent: Option<Agent>,
     children: Vec<Agent>,
     pending: Option<Rc<Route>>,
+    bots: Bots,
 }
 
 #[derive(Clone, PartialEq)]
@@ -36,10 +39,35 @@ struct Agent {
 struct Route {
     server: String,
     client: Client,
-    owner: ConnectionId,
+    owner: Rc<Inspected>,
+    relation: Relation,
     id: String,
-    workspace: Option<String>,
+    created_at: String,
+    project: String,
+    workspace: Option<Assignment>,
+    bot: Option<String>,
     target: Target,
+}
+
+#[derive(PartialEq)]
+struct Inspected {
+    server: String,
+    connection: ConnectionId,
+    id: String,
+    created_at: String,
+}
+
+#[derive(PartialEq)]
+struct Assignment {
+    id: String,
+    created_at: String,
+    main: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Relation {
+    Parent,
+    Child,
 }
 
 impl PartialEq for Route {
@@ -47,8 +75,12 @@ impl PartialEq for Route {
         self.server == other.server
             && self.client.connection_id() == other.client.connection_id()
             && self.owner == other.owner
+            && self.relation == other.relation
             && self.id == other.id
+            && self.created_at == other.created_at
+            && self.project == other.project
             && self.workspace == other.workspace
+            && self.bot == other.bot
             && self.target == other.target
     }
 }
@@ -78,27 +110,60 @@ enum Target {
 }
 
 impl Inspector {
+    pub fn set_agent_bots(&mut self, bots: &[(ConnectionId, &str)]) {
+        self.agents.bots.set(bots);
+    }
+
+    pub fn set_agent_sources(
+        &mut self,
+        server: &str,
+        sources: &[(&str, &Client, &Navigation)],
+        cx: &mut Context<Self>,
+    ) {
+        if self.update_agent_sources(server, sources) {
+            self.agents_changed(cx);
+        }
+    }
+
     pub fn set_agents(&mut self, machine_id: &str, nav: &Navigation, cx: &mut Context<Self>) {
         if self.set_agent_source(machine_id, nav) {
-            if self.debug.transcript().is_none() {
-                self.load_debug(cx);
-            }
-            cx.notify();
+            self.agents_changed(cx);
         }
     }
 
     pub fn set_agent_source(&mut self, machine_id: &str, nav: &Navigation) -> bool {
-        let source = (machine_id, &self.clients.chat, nav);
-        let next = Agents::related(source, self.session_id.as_deref());
-        let debug_changed = self.set_debug_source(machine_id, nav);
+        let client = self.clients.chat.clone();
+        self.update_agent_sources(machine_id, &[(machine_id, &client, nav)])
+    }
+
+    pub fn update_agent_sources(
+        &mut self,
+        server: &str,
+        sources: &[(&str, &Client, &Navigation)],
+    ) -> bool {
+        let (next, inspected) = sources::resolve(
+            server,
+            self.session_id.as_deref(),
+            Some(self.clients.chat.connection_id()),
+            sources,
+            &self.agents.bots,
+        );
+        let debug_changed =
+            self.set_debug_source(server, inspected.unwrap_or(&Navigation::default()));
         self.agents.replace(next) || debug_changed
+    }
+
+    pub fn agents_changed(&mut self, cx: &mut Context<Self>) {
+        if self.debug.transcript().is_none() {
+            self.load_debug(cx);
+        }
+        cx.notify();
     }
 }
 
 impl Agents {
     fn replace(&mut self, mut next: Self) -> bool {
-        next.pending = self.pending.clone();
-        if *self == next {
+        if self.parent == next.parent && self.children == next.children {
             return false;
         }
         let previous: HashMap<_, _> = self
@@ -114,14 +179,15 @@ impl Agents {
                 agent.route = current.clone();
             }
         }
-        if next
+        if self
             .pending
             .as_ref()
             .is_some_and(|route| next.current(route).is_none())
         {
-            next.pending = None;
+            self.pending = None;
         }
-        *self = next;
+        self.parent = next.parent;
+        self.children = next.children;
         true
     }
 
@@ -137,6 +203,13 @@ impl Route {
     fn key(&self) -> (ConnectionId, &str) {
         (self.client.connection_id(), self.id.as_str())
     }
+
+    fn event(&self, event: InspectorEvent) -> ChildAgentEvent {
+        ChildAgentEvent {
+            connection: self.client.connection_id(),
+            event,
+        }
+    }
 }
 
 trait AgentHost: Sized + 'static {
@@ -151,8 +224,12 @@ impl AgentHost for Inspector {
         &mut self.agents
     }
 
-    fn dispatch(&mut self, _: &Route, event: InspectorEvent, cx: &mut Context<Self>) {
-        self.emit_scoped(Scope::Chat, event, cx);
+    fn dispatch(&mut self, route: &Route, event: InspectorEvent, cx: &mut Context<Self>) {
+        if route.client.connection_id() == self.clients.chat.connection_id() {
+            self.emit_scoped(Scope::Chat, event, cx);
+        } else {
+            cx.emit(route.event(event));
+        }
     }
 
     fn set_error(&mut self, error: Option<String>) {
@@ -163,73 +240,26 @@ impl AgentHost for Inspector {
     }
 }
 
-fn main_chat(nav: &Navigation, workspace: &Workspace, session: &Session) -> bool {
-    workspace
-        .main_session_id
-        .as_deref()
-        .or_else(|| nav.panes_for(&workspace.id).find_map(|p| p.session_id()))
-        .is_some_and(|id| id.eq_ignore_ascii_case(&session.id))
-}
-
 impl Agent {
-    fn new(source: sources::Source<'_>, owner: ConnectionId, session: &Session) -> Option<Self> {
-        let (machine, _, nav) = source;
-        if session.is_archived || session.id.is_empty() {
-            return None;
-        }
-        let pane = nav.pane_for_session(&session.id);
-        if pane
-            .and_then(|p| p.resource_server_id.as_deref())
-            .is_some_and(|server| server != machine)
-        {
-            return None;
-        }
-        let assigned = pane
-            .map(|p| p.workspace_id.as_str())
-            .or(session.workspace_id.as_deref());
-        if let (Some(id), Some(owner)) = (assigned, session.workspace_id.as_deref())
-            && !id.eq_ignore_ascii_case(owner)
-        {
-            return None;
-        }
-        let workspace = match assigned {
-            Some(id) => Some(nav.workspace(id)?),
-            None => nav.workspaces.iter().find(|w| {
-                w.main_session_id
-                    .as_deref()
-                    .is_some_and(|id| id.eq_ignore_ascii_case(&session.id))
-            }),
-        };
-        if workspace.is_some_and(|w| w.is_archived || w.server_id != machine) {
-            return None;
-        }
-        Some(Self::details(source, owner, session, workspace))
-    }
-
-    fn details(
-        (machine, client, nav): sources::Source<'_>,
-        owner: ConnectionId,
-        session: &Session,
-        workspace: Option<&Workspace>,
+    fn new(
+        chat: Chat<'_>,
+        owner: Rc<Inspected>,
+        relation: Relation,
+        sources: &sources::Sources<'_, '_>,
     ) -> Self {
-        let home = workspace.filter(|w| main_chat(nav, w, session));
-        let project = nav.project(home.map_or(&session.project_id, |w| &w.project_id));
-        let (target, title) = match home {
-            _ if project.is_some_and(|p| p.is_bot) => (Target::Unmanaged, &session.title),
-            Some(ws) => (Target::Workspace(ws.id.clone()), &ws.name),
-            None => {
-                let can_archive = session.workspace_id.is_none()
-                    || workspace.is_some_and(|ws| ws.main_session_id.is_some());
-                (Target::Chat { can_archive }, &session.title)
-            }
-        };
+        let (machine, client, _) = chat.source;
+        let session = chat.session;
+        let (target, bot) = chat.target(sources);
+        let home = chat
+            .workspace
+            .filter(|_| matches!(target, Target::Workspace(_)));
+        let title = home.map_or(session.title.as_str(), |ws| ws.name.as_str());
         let quiet = sources::creator(session).is_some();
         let runner = client.is_runner();
         let attention = session
             .attention()
             .filter(|attention| !quiet && (!runner || attention.unread));
-        let title = title.as_str();
-        let project_name = project.filter(|p| !p.is_bot).map(|p| p.name.as_str());
+        let project_name = chat.project.filter(|p| !p.is_bot).map(|p| p.name.as_str());
         let handle = home
             .map(|w| w.handle.as_str())
             .filter(|name| *name != title);
@@ -241,8 +271,16 @@ impl Agent {
                 server: machine.to_owned(),
                 client: client.clone(),
                 owner,
+                relation,
                 id: session.id.clone(),
-                workspace: workspace.map(|ws| ws.id.clone()),
+                created_at: session.created_at.clone(),
+                project: session.project_id.clone(),
+                workspace: chat.workspace.map(|ws| Assignment {
+                    id: ws.id.clone(),
+                    created_at: ws.created_at.clone(),
+                    main: ws.main_session_id.clone(),
+                }),
+                bot,
                 target: if runner { Target::Unmanaged } else { target },
             }),
             title: title.to_owned(),

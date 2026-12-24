@@ -1,14 +1,12 @@
 use super::{Desk, Overlay, Pane, workspace::is_primary};
 use crate::controls::pill;
-use desktop_core::{
-    Client, ConnectionId,
-    navigation::{Navigation, Session, Workspace},
-    segment,
-};
+use desktop_core::{Client, ConnectionId, navigation::Session, segment};
 use desktop_ui::{column, row, run_in};
 use gpui::{Context, Entity, EventEmitter, Window, prelude::*};
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::{Value, json};
+
+const REOPEN_RENAME: &str = "This workspace changed. Reopen Rename to see its current name.";
 
 struct Rename {
     title: &'static str,
@@ -201,15 +199,16 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(workspace) = self
+        let Some(edit) = self
             .sidebar_desk(owner, cx)
-            .filter(|host| host.offline.is_none() && !host.client.is_runner())
-            .and_then(|host| rename_workspace(&host.nav, &host.machine.id, id))
-            .cloned()
+            .and_then(|host| host.editable_workspace(id, cx))
         else {
             return;
         };
-        let title = workspace.name.clone();
+        if self.notice.as_deref() == Some(REOPEN_RENAME) {
+            self.notice = None;
+        }
+        let title = edit.workspace.name.clone();
         self.name_dialog(
             "Rename workspace",
             "Rename",
@@ -217,21 +216,17 @@ impl Desk {
             window,
             cx,
             move |this, name, window, cx| {
-                let Some(host) = this.sidebar_desk(owner, cx).filter(|host| {
-                    host.offline.is_none()
-                        && !host.client.is_runner()
-                        && rename_workspace(&host.nav, &host.machine.id, &workspace.id)
-                            .is_some_and(|ws| same_workspace(&workspace, ws))
-                }) else {
-                    this.notice = Some(
-                        "This workspace changed. Reopen Rename to see its current name.".into(),
-                    );
+                let Some(host) = this
+                    .sidebar_desk(owner, cx)
+                    .filter(|host| edit.matches(host, cx))
+                else {
+                    this.notice = Some(REOPEN_RENAME.into());
                     cx.notify();
                     return;
                 };
                 let body = json!({"name": name, "hasCustomName": true});
                 let client = host.client.clone();
-                let path = format!("/v1/workspaces/{}", segment(&workspace.id));
+                let path = format!("/v1/workspaces/{}", segment(&edit.workspace.id));
                 run_in(
                     window,
                     cx,
@@ -275,54 +270,9 @@ impl Desk {
     }
 }
 
-fn rename_workspace<'a>(nav: &'a Navigation, machine: &str, id: &str) -> Option<&'a Workspace> {
-    nav.workspace(id).filter(|ws| {
-        ws.server_id == machine
-            && !nav
-                .project(&ws.project_id)
-                .is_some_and(|project| project.is_bot)
-    })
-}
-
-fn same_workspace(original: &Workspace, current: &Workspace) -> bool {
-    original.id == current.id
-        && original.server_id == current.server_id
-        && original.created_at == current.created_at
-        && original.name == current.name
-        && original.project_id == current.project_id
-        && original.is_archived == current.is_archived
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn workspace_rename_rejects_a_project_change_bot_conversion_or_replacement() {
-        let mut nav = Navigation::default();
-        nav.projects.push(
-            serde_json::from_value(json!({
-                "id":"p", "name":"project", "locations":[], "isBot":false
-            }))
-            .unwrap(),
-        );
-        nav.workspaces.push(
-            serde_json::from_value(json!({
-                "id":"w", "projectId":"p", "serverId":"mac","handle":"w",
-                "isArchived":false,"createdAt":"initial","name":"Workspace"
-            }))
-            .unwrap(),
-        );
-        let before = rename_workspace(&nav, "mac", "w").unwrap().clone();
-        assert!(rename_workspace(&nav, "linux", "w").is_none());
-        nav.projects[0].is_bot = true;
-        assert!(rename_workspace(&nav, "mac", "w").is_none());
-        nav.workspaces[0].project_id = "other".into();
-        assert!(!same_workspace(&before, &nav.workspaces[0]));
-        nav.workspaces[0].project_id = "p".into();
-        nav.workspaces[0].created_at = "replacement".into();
-        assert!(!same_workspace(&before, &nav.workspaces[0]));
-    }
-
     #[test]
     fn rename_preserves_internal_spaces_and_rejects_empty_or_unchanged_names() {
         assert_eq!(changed_name("old", "  "), None);

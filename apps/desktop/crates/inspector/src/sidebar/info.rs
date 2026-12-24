@@ -26,7 +26,8 @@ impl Inspector {
         if let Some(debug) = self.debug_card(cx) {
             cards.push(debug);
         }
-        let place = Place::resolve(&self.data, &self.workspace_id, &self.cwd);
+        let place = Place::resolve(&self.data, &self.workspace_id, &self.cwd)
+            .for_agent(self.agent_place.as_ref());
         let git = place.git;
         if let Some(pr) = git.and_then(|git| git.pull_request.as_ref())
             && paths::web_url(&pr.url)
@@ -128,7 +129,9 @@ impl Inspector {
                     .into_any_element(),
             );
         };
-        if let Some(project) = project {
+        if let Some(agent) = self.agent_place.as_ref() {
+            detail("Project", I::Folder, &agent.project);
+        } else if let Some(project) = project {
             detail("Project", I::Folder, &project.name);
         } else if let Some(workspace) = workspace {
             detail("Workspace", I::Folder, &workspace.name);
@@ -138,16 +141,25 @@ impl Inspector {
         if let Some(branch) = place.git.and_then(|git| git.head()) {
             detail("Branch", I::GitBranch, &branch);
         }
-        if let Some(name) = checkout
-            .and_then(|c| c.worktree_name.as_ref())
-            .or_else(|| chat?.worktree_name.as_ref())
-        {
+        let worktree = match self.agent_place.as_ref() {
+            Some(agent) => agent.worktree.as_ref(),
+            None => checkout
+                .and_then(|c| c.worktree_name.as_ref())
+                .or_else(|| chat?.worktree_name.as_ref()),
+        };
+        if let Some(name) = worktree {
             detail("Worktree", I::FolderGit2, name);
         }
-        if let Some(size) = data.size {
+        if let Some(size) = data.size.filter(|_| {
+            self.agent_place
+                .as_ref()
+                .is_none_or(|agent| agent.in_workspace)
+        }) {
             detail("Size", I::HardDrive, &bytes(size));
         }
-        if let Some(machine) = &data.machine {
+        if let Some(agent) = self.agent_place.as_ref() {
+            detail("Machine", I::Monitor, &agent.machine);
+        } else if let Some(machine) = &data.machine {
             detail("Machine", I::Monitor, &machine.name);
         }
         rows

@@ -1,5 +1,25 @@
-use super::{Agents, Client, Navigation, Session, Target, Workspace};
+mod bots;
+mod family;
+
+use super::{Agents, Bots, Client, Navigation, Session, Target, Workspace, sources};
 use serde_json::json;
+
+impl Agents {
+    pub(super) fn related(source: sources::Source<'_>, id: Option<&str>) -> Self {
+        sources::resolve(
+            source.0,
+            id,
+            Some(source.1.connection_id()),
+            &[source],
+            &Bots::default(),
+        )
+        .0
+    }
+
+    fn across(server: &str, id: &str, sources: &[sources::Source<'_>]) -> Self {
+        sources::resolve(server, Some(id), None, sources, &Bots::default()).0
+    }
+}
 
 pub(super) fn client() -> Client {
     Client::new("http://127.0.0.1:9101", None).unwrap()
@@ -119,27 +139,6 @@ fn navigation_changes_invalidate_actions_and_exclude_archived_or_foreign_workspa
 }
 
 #[test]
-fn bot_parent_can_open_but_does_not_expose_workspace_mutations() {
-    let nav = Navigation {
-        projects: vec![
-            serde_json::from_value(json!({
-                "id": "project", "name": "Bots", "isBot": true, "locations": []
-            }))
-            .unwrap(),
-        ],
-        sessions: vec![chat("root", ""), chat("agent", "")],
-        workspaces: vec![workspace("root")],
-        ..Default::default()
-    };
-    let parent = Agents::related(("desk", &client(), &nav), Some("agent"))
-        .parent
-        .unwrap();
-    assert_eq!(parent.route.id, "root");
-    assert_eq!(parent.route.target, Target::Unmanaged);
-    assert_eq!(parent.title, "root");
-}
-
-#[test]
 fn first_chat_fallback_respects_the_pane_machine_and_quiet_agent_status() {
     let mut child = chat("agent", "");
     child.sidebar_state = "unread".into();
@@ -166,6 +165,14 @@ fn first_chat_fallback_respects_the_pane_machine_and_quiet_agent_status() {
     assert!(child.attention.is_none());
     assert!(child.mark == super::Mark::Harness);
     nav.panes[0].resource_server_id = Some("elsewhere".into());
+    assert!(list(&nav).children.is_empty());
+
+    nav.panes[0].resource_server_id = None;
+    nav.workspaces[0].project_id = "host".into();
+    let hosted = list(&nav).children.remove(0);
+    assert_eq!(hosted.title, "agent");
+    assert_eq!(hosted.route.target, Target::Chat { can_archive: true });
+    nav.sessions[1].workspace_id = Some("workspace".into());
     assert!(list(&nav).children.is_empty());
 }
 
