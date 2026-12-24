@@ -16,7 +16,11 @@ impl Session {
 
     pub(super) async fn latest(&mut self, api: &Api) -> Result<Page> {
         let Some(log) = &mut self.bot else {
-            return api.page(None).await;
+            let page = api.page(None).await?;
+            if self.chat_connection.is_some() {
+                super::live::Live::validate(self, &page)?;
+            }
+            return Ok(page);
         };
         let page = api.conversation_context().await?;
         log.newest(&api.session, api.conversation(None).await?)?;

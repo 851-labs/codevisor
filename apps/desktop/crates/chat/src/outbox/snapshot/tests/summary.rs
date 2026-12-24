@@ -2,7 +2,7 @@ use super::{bind, outbox, prompt};
 use crate::{
     BotState,
     action::{Delivery, SessionApi},
-    outbox::{Outbox, VisibleQueue},
+    outbox::Outbox,
     session::Detail,
 };
 use desktop_transcript::SessionSummaryUpdate;
@@ -32,13 +32,9 @@ fn hydrated(session: Value) -> Detail {
     .unwrap()
 }
 
-fn visible(items: Value) -> VisibleQueue {
-    VisibleQueue {
-        cursor: 9,
-        read: None,
-        items: serde_json::from_value(items).unwrap(),
-        earlier: None,
-    }
+fn read_queue(outbox: &mut Outbox, detail: &Detail, items: Value) {
+    let read = outbox.begin_queue_read(detail);
+    outbox.finish_queue_read(read, serde_json::from_value(items).unwrap());
 }
 
 fn chat() -> (Outbox, Detail, SessionSummaryUpdate) {
@@ -47,7 +43,7 @@ fn chat() -> (Outbox, Detail, SessionSummaryUpdate) {
     outbox.bot = BotState::Ordinary;
     let detail = hydrated(summary("Original"));
     assert!(outbox.install(&detail));
-    outbox.record_queue(&visible(json!([])), true);
+    read_queue(&mut outbox, &detail, json!([]));
     let update = SessionSummaryUpdate {
         connection_id: outbox.api.client.connection_id(),
         cursor: 10,
@@ -252,27 +248,26 @@ fn mismatched_connections_refreshes_and_stale_cursors_cannot_reuse_a_baseline() 
 #[test]
 fn both_queue_snapshots_must_be_current_successful_and_empty() {
     let (mut outbox, mut detail, update) = chat();
-    let empty = visible(json!([]));
-    let failed = visible(Value::Null);
-    let pending = visible(json!([{"id":"waiting","text":"Wait","steered":true}]));
-    let stale = VisibleQueue {
-        cursor: 8,
-        ..visible(json!([]))
-    };
-    for (queue, was_empty) in [
-        (&empty, false),
-        (&failed, true),
-        (&pending, true),
-        (&stale, true),
+    let pending = json!([{"id":"waiting","text":"Wait","steered":true}]);
+    let mut prior = hydrated(summary("Original"));
+    prior.prompt_queue = serde_json::from_value(pending.clone()).unwrap();
+    let current = hydrated(summary("Original"));
+    let mut stale = hydrated(summary("Original"));
+    stale.event_cursor = 8;
+    for (snapshot, result) in [
+        (&prior, json!([])),
+        (&current, Value::Null),
+        (&current, pending.clone()),
+        (&stale, json!([])),
     ] {
-        outbox.record_queue(queue, was_empty);
+        read_queue(&mut outbox, snapshot, result);
         assert!(!outbox.accept_rename(&outbox.api, &mut detail, &update));
     }
-    outbox.record_queue(&empty, true);
+    read_queue(&mut outbox, &detail, json!([]));
     outbox.queue_task = Some(Task::ready(()));
     assert!(!outbox.accept_rename(&outbox.api, &mut detail, &update));
     outbox.queue_task = None;
-    detail.prompt_queue = pending.items.unwrap();
+    detail.prompt_queue = serde_json::from_value(pending).unwrap();
     assert!(!outbox.accept_rename(&outbox.api, &mut detail, &update));
     detail.prompt_queue.clear();
     assert!(outbox.accept_rename(&outbox.api, &mut detail, &update));
@@ -289,10 +284,10 @@ fn pending_delivery_steering_and_unverified_or_retired_outboxes_always_refresh()
     outbox.steer_task = None;
     outbox.requests.insert("sending".into(), Task::ready(()));
     assert!(!outbox.accept_rename(&outbox.api, &mut detail, &update));
-    outbox.record_queue(&visible(json!([])), true);
+    read_queue(&mut outbox, &detail, json!([]));
     outbox.requests.clear();
     assert!(!outbox.accept_rename(&outbox.api, &mut detail, &update));
-    outbox.record_queue(&visible(json!([])), true);
+    read_queue(&mut outbox, &detail, json!([]));
     outbox.entries.push(prompt(1, Delivery::Queue), vec![]);
     assert!(!outbox.accept_rename(&outbox.api, &mut detail, &update));
     let _ = outbox.entries.ready().unwrap().start(vec![]);

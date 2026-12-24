@@ -1,4 +1,8 @@
 pub(crate) mod event;
+mod hydration;
+mod refresh;
+#[cfg(test)]
+mod refresh_tests;
 mod runner;
 mod tools;
 
@@ -89,6 +93,8 @@ pub(crate) struct Turn {
     pub thinking: bool,
     pub thinking_agents: HashSet<String>,
     pub mirrored_agents: Option<HashSet<String>>,
+    progress: refresh::Progress,
+    bodies: hydration::Bodies,
     tools: OnceLock<Arc<tools::Index>>,
     segments: OnceLock<Projection>,
 }
@@ -97,19 +103,14 @@ impl Turn {
     pub fn new(mut item: Item) -> Self {
         let mut blocks = BTreeMap::new();
         if item.role == "assistant" && (!item.text.is_empty() || item.text_resource.is_some()) {
-            let key = item
-                .text_resource
-                .as_ref()
-                .map(|r| r.entry_key.clone())
-                .or_else(|| item.message_id.clone())
-                .unwrap_or_default();
+            let key = Self::summary_key(&item);
             let text = Message::new(
                 std::mem::take(&mut item.text),
                 item.text_generation.unwrap_or_default(),
                 item.phase.take().unwrap_or_default(),
             );
             blocks.insert(
-                (item.text_position.unwrap_or_default(), key),
+                key,
                 Arc::new(Block {
                     revision: item.text_revision.unwrap_or_default(),
                     parent: None,
@@ -122,6 +123,8 @@ impl Turn {
         let thinking = item.is_generating && blocks.is_empty() && !item.has_details;
         Self {
             event: EventMarker::from_item(&item).map(Arc::new),
+            progress: refresh::Progress::new(item.revision),
+            bodies: Default::default(),
             bubble: None,
             item,
             blocks,
@@ -191,6 +194,13 @@ impl Turn {
     }
 
     pub fn details(&mut self, page: Details) -> Result<()> {
+        if page.item_id != self.item.id || page.revision.is_some_and(|r| r < self.item.revision) {
+            return Ok(());
+        }
+        if page.revision.is_none() {
+            self.bodies = Default::default();
+        }
+        self.progress.details(&page);
         for entry in page.entries {
             self.apply(
                 (entry.position, entry.key),
@@ -200,6 +210,7 @@ impl Turn {
             )?;
         }
         self.earlier = page.previous_before;
+        self.finish_hydration();
         Ok(())
     }
 
@@ -210,6 +221,7 @@ impl Turn {
             self.thinking = update == "agent_thought_chunk";
         }
         if update == "agent_thought_chunk" {
+            self.progress.live(revision, payload);
             if let Some(parent) = parent {
                 self.thinking_agents.insert(parent.to_owned());
             }
@@ -225,7 +237,9 @@ impl Turn {
             _ => update.to_owned(),
         };
         let position = payload["statePosition"].as_u64().unwrap_or(revision);
-        self.apply((position, key), revision, payload, true)
+        self.apply((position, key), revision, payload, true)?;
+        self.progress.live(revision, payload);
+        Ok(())
     }
 
     fn message_key(payload: &Value) -> String {
@@ -293,8 +307,7 @@ impl Turn {
                 return Ok(());
             }
             "tool_call" | "tool_call_update" => {
-                let tool = Tool::new(payload);
-                Content::Tool(Arc::new(tool))
+                Content::Tool(self.bodies.resolve(&key, revision, payload, live))
             }
             "question_resolved" => {
                 let Some(tool) = crate::interaction::plan_step(payload) else {
@@ -366,20 +379,6 @@ impl Turn {
     pub fn live_work(&self) -> bool {
         self.item.is_generating && self.response().is_none_or(|(_, m)| m.phase != "final")
     }
-
-    pub fn install_tool(&mut self, key: &Key, revision: u64, tool: Arc<Tool>) {
-        if let Some(block) = self.blocks.get_mut(key)
-            && revision == block.revision
-        {
-            self.tools.take();
-            let generated = tool.generated.is_some();
-            Arc::make_mut(block).content = Content::Tool(tool);
-            if generated {
-                self.segments.take();
-                self.include_generated_images();
-            }
-        }
-    }
 }
 
 #[derive(Default, Clone)]
@@ -433,9 +432,9 @@ impl History {
         let latest = old.split_off(keep);
         self.turns = old;
         for mut item in page.items {
-            let previous = latest.iter().find(|t| t.item.id == item.id);
+            let previous = latest.iter().find(|t| t.same_item(&item));
             if let Some(turn) = previous
-                && turn.item.same_snapshot(&item)
+                && turn.same_snapshot(&item)
             {
                 self.turns.push(turn.clone());
                 continue;
@@ -455,7 +454,11 @@ impl History {
                     item.started_at = Some(observed.to_rfc3339());
                 }
             }
-            self.turns.push(Arc::new(Turn::new(item)));
+            let mut turn = Turn::from_page(item, page.event_cursor);
+            if let Some(previous) = previous {
+                turn.restore_work(previous);
+            }
+            self.turns.push(Arc::new(turn));
         }
         self.settle_pending();
     }
@@ -466,7 +469,7 @@ impl History {
             .items
             .into_iter()
             .filter(|i| first.is_none_or(|n| i.sequence < n))
-            .map(|i| Arc::new(Turn::new(i)))
+            .map(|i| Arc::new(Turn::from_page(i, page.event_cursor)))
             .collect();
         self.before = page
             .next_before

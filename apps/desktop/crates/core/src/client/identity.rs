@@ -217,6 +217,10 @@ impl Client {
         }
     }
 
+    pub fn verified_server_id(&self) -> Option<&str> {
+        self.0.verified.get().map(|identity| identity.id.as_str())
+    }
+
     pub fn runner_device(&self) -> Option<&str> {
         self.0
             .verified

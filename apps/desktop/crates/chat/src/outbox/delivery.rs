@@ -194,7 +194,7 @@ impl Deliveries {
             .find(|entry| !entry.delivery().is_bot() && matches!(entry.state, Attempt::Sending(_)))
     }
 
-    pub(super) fn finish(&mut self, id: &str, result: Result<Receipt, String>) -> bool {
+    pub(super) fn finish(&mut self, id: &str, result: Result<Receipt, String>) {
         if let Some(pending) = self
             .pending
             .iter_mut()
@@ -204,28 +204,23 @@ impl Deliveries {
                 receipt.placement(Delivery::Steer)
             });
             pending.state = Confirmation::Accepted(placement);
-            return result.is_ok_and(|receipt| receipt.steer_declined);
+            return;
         }
         let Some(entry) = self
             .request(id)
             .filter(|e| matches!(e.state, Attempt::Sending(_)))
         else {
-            return false;
+            return;
         };
         match result {
-            Err(error) => {
-                entry.state = Attempt::Failed(error);
-                false
-            }
+            Err(error) => entry.state = Attempt::Failed(error),
             Ok(_) if entry.prompt.delivery.is_bot() => {
                 entry.state = Attempt::Accepted;
                 entry.files.clear();
-                false
             }
             Ok(receipt) => {
                 let placement = receipt.placement(entry.prompt.delivery);
                 self.accept(id, Confirmation::Accepted(placement));
-                receipt.steer_declined
             }
         }
     }

@@ -90,7 +90,7 @@ impl Outbox {
         self.requests.clear();
         self.progress.clear();
         self.echo_checks.clear();
-        self.queue_task = None;
+        self.reset_queue();
         self.steer_task = None;
     }
 }
