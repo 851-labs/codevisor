@@ -98,6 +98,34 @@ impl Owner {
         }
     }
 
+    pub fn can_adopt_chats(&self, prefs: &super::Preferences) -> bool {
+        if self.runner.is_some()
+            || self
+                .instance
+                .as_deref()
+                .is_none_or(|value| value.trim().is_empty())
+        {
+            return false;
+        }
+        let mut previous = prefs
+            .servers
+            .keys()
+            .filter_map(|key| serde_json::from_str::<Owner>(key).ok())
+            .filter(|owner| owner.runner.is_none() && owner.server == self.server);
+        match previous.next() {
+            Some(owner) => self == &owner && previous.next().is_none(),
+            None => {
+                matches!(self.route, Route::Development)
+                    || self
+                        .direct_origin()
+                        .and_then(|origin| prefs.remembered.get(origin))
+                        .is_some_and(|known| {
+                            known.machine_id == self.server && known.instance_id == self.instance
+                        })
+            }
+        }
+    }
+
     pub fn adopt_legacy(&self, prefs: &mut super::Preferences) -> bool {
         let eligible = match &self.route {
             Route::Development => true,

@@ -195,12 +195,15 @@ impl AddProject {
             self.browse(window, cx);
             return;
         }
-        let dialog = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Add Project".into()),
-        });
+        let dialog = desktop_ui::prompt_for_paths(
+            cx,
+            PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Add Project".into()),
+            },
+        );
         self.adding = Some(cx.spawn_in(window, async move |weak, cx| {
             let result = dialog.await;
             let _ = cx.update(|window, cx| {

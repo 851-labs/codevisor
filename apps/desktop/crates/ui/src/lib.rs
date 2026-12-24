@@ -1,10 +1,12 @@
 pub mod browser_sign_in;
 #[cfg(target_os = "macos")]
 mod native;
+mod picker;
 #[cfg(all(target_os = "linux", feature = "x11"))]
 pub mod x11;
 #[cfg(target_os = "macos")]
 pub use native::EmbeddedView;
+pub use picker::prompt_for_paths;
 
 use gpui::{App, Context, Div, SharedString, Styled, Task, div, prelude::*, px};
 use gpui_component::{ActiveTheme, Icon, IconNamed};

@@ -55,7 +55,9 @@ impl Chip {
     pub(super) fn viewer_file(&self) -> Option<ComposerFile> {
         match &self.state {
             Transfer::Ready(file) => Some(ComposerFile::Uploaded(file.into())),
-            Transfer::Uploading => match self.source.as_ref()? {
+            Transfer::Staged if self.task.is_some() => None,
+            Transfer::Uploading | Transfer::Staged => match self.source.as_ref()? {
+                Source::Staged(file) => self.store.as_ref()?.local(file),
                 Source::Path(path) => Some(ComposerFile::Local {
                     name: self.name.clone(),
                     mime_type: mime_guess::from_path(path)

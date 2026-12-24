@@ -254,7 +254,7 @@ impl Desk {
         let ws = self.nav.workspace(&pane.workspace_id)?;
         let client = self.client.clone();
         let cwd = self.nav.directory(ws, Some(pane)).map(str::to_owned);
-        if self.is_new_chat(pane, ws, cx) {
+        if self.prepare_side_chat(pane, ws, cx) {
             return self.new_chat_view(pane, ws, cwd, window, cx);
         }
         if let Some(session) = pane.session_id() {

@@ -344,8 +344,8 @@ async fn retargeting_preserves_the_machine_draft_and_staged_files_across_restart
     assert_eq!(draft.parameters["effort"], "high");
     assert!(draft.identity == retry);
     assert_eq!(draft.files.len(), 1);
-    let file = draft.files[0].path(&store.attachments).await?;
-    assert_eq!(fs::read_to_string(file).await?, "original bytes");
+    let file = draft.files[0].device(&store.attachments).unwrap();
+    assert_eq!(file.bytes(64).await?, b"original bytes");
     let (local, text) = restore(&store, "local", None);
     assert_eq!(text, "local prompt");
     assert_eq!(local.target.selection().unwrap().id, "notes");

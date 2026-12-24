@@ -334,11 +334,13 @@ impl BrowserPane {
     }
 
     fn focus_page(&self, window: &mut Window, cx: &mut App) {
-        #[cfg(target_os = "linux")]
-        window.focus(&self.focus, cx);
         if let Some(session) = &self.session
             && matches!(self.phase, Phase::Showing)
         {
+            if cfg!(target_os = "linux") || cfg!(target_os = "windows") && session.browser.is_some()
+            {
+                window.focus(&self.focus, cx);
+            }
             session.view.focus(window, cx);
         } else {
             window.focus(&self.focus, cx);

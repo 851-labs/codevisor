@@ -30,7 +30,7 @@ pub(crate) async fn upload_file(client: &Client, path: &Path) -> Result<Attachme
     send_file(client, &name, File::open(path).await?).await
 }
 
-async fn send_file(client: &Client, name: &str, file: File) -> Result<Attachment> {
+pub(crate) async fn send_file(client: &Client, name: &str, file: File) -> Result<Attachment> {
     ensure!(!client.is_runner(), RUNNER_ATTACHMENTS_UNAVAILABLE);
     let metadata = file.metadata().await?;
     ensure!(metadata.is_file(), "Choose a regular file to attach.");

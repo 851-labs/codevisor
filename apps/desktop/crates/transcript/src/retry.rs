@@ -23,6 +23,18 @@ pub struct RetryTurn {
 }
 
 impl TranscriptPane {
+    pub fn retry_assistant_id(
+        &self,
+        last_assistant: Option<&str>,
+        next_sequence: u64,
+    ) -> Option<&str> {
+        self.retry_history()?.retry_assistant_id(
+            last_assistant,
+            next_sequence,
+            self.client.is_runner(),
+        )
+    }
+
     pub fn set_retry_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let enabled = enabled && self.host.is_some();
         if self.retry_enabled != enabled {
@@ -106,14 +118,39 @@ impl TranscriptPane {
     }
 
     fn retry_prompt(&self, turn: &Arc<Turn>) -> Option<&Arc<Turn>> {
-        if !self.retry_enabled || self.connection.is_some() || self.bot_archived() {
+        if !self.retry_enabled {
             return None;
         }
-        self.history.retry_prompt(turn, self.client.is_runner())
+        self.retry_history()?
+            .retry_prompt(turn, self.client.is_runner())
+    }
+
+    fn retry_history(&self) -> Option<&History> {
+        (self.interactive() && self.connection.is_none()).then_some(&self.history)
     }
 }
 
 impl History {
+    fn retry_assistant_id(
+        &self,
+        last_assistant: Option<&str>,
+        next_sequence: u64,
+        runner: bool,
+    ) -> Option<&str> {
+        let tail = self.turns.last()?;
+        let turn = match last_assistant {
+            Some(id) if tail.item.id == id => tail,
+            None if tail.is_marker()
+                && tail.item.sequence.checked_add(1) == Some(next_sequence) =>
+            {
+                self.turns.iter().rfind(|turn| !turn.is_marker())?
+            }
+            _ => return None,
+        };
+        self.retry_prompt(turn, runner)?;
+        Some(&turn.item.id)
+    }
+
     fn retry_prompt(&self, turn: &Arc<Turn>, runner: bool) -> Option<&Arc<Turn>> {
         let mut turns = self.turns.iter().rev().filter(|turn| !turn.is_marker());
         let last = turns.next()?;
@@ -159,11 +196,10 @@ impl Item {
             && self.compaction.is_none()
             && !self.id.trim().is_empty()
             && !self.is_generating
-            && self.retryable
             && self
                 .stop_detail
                 .as_deref()
-                .is_some_and(|s| !s.trim().is_empty())
+                .map_or(self.retryable, |detail| !detail.trim().is_empty())
             && matches!(
                 self.stop_kind.as_deref(),
                 None | Some("harnessFailed" | "forbidden")

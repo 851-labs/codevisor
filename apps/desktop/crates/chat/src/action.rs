@@ -1,3 +1,7 @@
+mod plan;
+
+pub(crate) use plan::{PlanApproval, PlanFollowUp};
+
 use anyhow::{Result, ensure};
 use desktop_core::{Client, ServerError, segment};
 use reqwest::StatusCode;
@@ -45,6 +49,8 @@ pub(crate) struct Prompt {
     pub attachments: Vec<Attachment>,
     #[serde(skip_serializing_if = "Delivery::is_bot")]
     pub delivery: Delivery,
+    #[serde(skip)]
+    pub plan: Option<PlanFollowUp>,
 }
 
 impl Prompt {
@@ -60,6 +66,7 @@ impl Prompt {
             text,
             attachments,
             delivery,
+            plan: None,
         }
     }
 }
@@ -140,6 +147,7 @@ pub(crate) enum Action {
         exit: Option<Pick>,
         follow_up: Option<String>,
     },
+    DismissPlan(PlanApproval),
     Update {
         id: String,
         text: String,
@@ -206,6 +214,13 @@ impl SessionApi {
     }
 
     pub async fn send(&self, prompt: &Prompt) -> Result<Receipt> {
+        if let Some(plan) = &prompt.plan {
+            return plan.send(self, prompt).await;
+        }
+        self.post_prompt(prompt).await
+    }
+
+    async fn post_prompt(&self, prompt: &Prompt) -> Result<Receipt> {
         let path = self.route("prompt");
         if self.runner.is_some() {
             let body = Runner::prompt(prompt)?;
@@ -251,7 +266,7 @@ impl SessionApi {
                     .await?;
             }
             Action::Pick(pick) => {
-                let options = self.apply(&pick).await?;
+                let options = self.apply(&pick, action_id).await?;
                 return Ok(Effect::Configured(pick, options));
             }
             Action::ChooseModel(change) => {
@@ -285,7 +300,7 @@ impl SessionApi {
             }
             Action::Answer { id, answers, exit } => {
                 if let Some(pick) = exit {
-                    self.apply(&pick).await?;
+                    self.apply(&pick, Uuid::new_v4()).await?;
                 }
                 let body = match answers {
                     Some(entries) => {
@@ -298,14 +313,13 @@ impl SessionApi {
                 if self.runner.is_some() {
                     return Runner::answer(id, result);
                 }
-                return Ok(Effect::Answered(None));
+                return Ok(Effect::Answered(Some(id)));
             }
-            Action::Plan { exit, follow_up } => {
-                if let Some(pick) = exit {
-                    self.apply(&pick).await?;
-                }
-                client.delete::<Value>(&self.route("plan-approval")).await?;
-                return Ok(Effect::Answered(follow_up));
+            Action::Plan { .. } => {
+                anyhow::bail!("Submit this plan response through the chat outbox.");
+            }
+            Action::DismissPlan(approval) => {
+                approval.dismiss(self).await?;
             }
             Action::Update {
                 id,
@@ -365,27 +379,36 @@ impl SessionApi {
         Ok(Effect::Goal(Some(goal)))
     }
 
-    async fn apply(&self, pick: &Pick) -> Result<Vec<Setting>> {
+    async fn apply(&self, pick: &Pick, action_id: Uuid) -> Result<Vec<Setting>> {
         match pick {
             Pick::Mode(mode) => {
-                let body = json!({"modeId":mode,"clientActionId":Uuid::new_v4()});
+                let body = json!({"modeId":mode,"clientActionId":action_id});
                 self.client
                     .post::<Value>(&self.route("mode"), &body)
                     .await?;
                 Ok(Vec::new())
             }
-            Pick::Config { id, value } => self.configure(id, value).await,
+            Pick::Config { id, value } => self.configure_with_id(id, value, action_id).await,
         }
     }
 
     pub(crate) async fn configure(&self, id: &str, value: &str) -> Result<Vec<Setting>> {
+        self.configure_with_id(id, value, Uuid::new_v4()).await
+    }
+
+    async fn configure_with_id(
+        &self,
+        id: &str,
+        value: &str,
+        action_id: Uuid,
+    ) -> Result<Vec<Setting>> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Reply {
             #[serde(default)]
             config_options: Vec<Setting>,
         }
-        let body = json!({"configId":id,"value":value,"clientActionId":Uuid::new_v4()});
+        let body = json!({"configId":id,"value":value,"clientActionId":action_id});
         let reply: Reply = self.client.post(&self.route("config"), &body).await?;
         Ok(reply.config_options)
     }

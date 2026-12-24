@@ -1,9 +1,13 @@
+mod check;
+mod resume;
 use super::{Chat, Existing, Identity, Launcher, Target};
 use anyhow::{Context as _, Result, ensure};
+pub(super) use check::{Started, State};
 use desktop_chat::composer::ComposerConfig;
 use desktop_core::{Client, navigation::Pane, segment};
 use desktop_ui::run;
 use gpui::{Context, EventEmitter, Task};
+pub(super) use resume::Activity;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -81,6 +85,39 @@ impl Launcher {
         matches
     }
 
+    pub(super) fn open_existing(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(pane) = self.draft.target.pane().map(str::to_owned) else {
+            return false;
+        };
+        let Some(session) = self.pending_session().map(str::to_owned) else {
+            return false;
+        };
+        self.draft.identity.resume_draft();
+        self.save_draft(cx);
+        self.lock_pane(cx);
+        cx.emit(super::LaunchEvent::OpenExisting { pane, session });
+        true
+    }
+
+    pub(super) fn resume_after_staging(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.reconsider_after_staging) {
+            cx.emit(super::LaunchEvent::RecheckSideChat);
+        }
+    }
+
+    pub(crate) fn retain_on_start(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.attachments.staging() {
+            self.reconsider_after_staging = true;
+            return true;
+        }
+        if self.sending.is_some() || self.draft.identity.created() {
+            return true;
+        }
+        self.save_draft(cx);
+        self.lock_pane(cx);
+        false
+    }
+
     pub fn adopt_pane(&mut self, pane: &Pane, cx: &mut Context<Self>) -> bool {
         let Target::Pane(tab) = &self.draft.target else {
             return false;
@@ -112,7 +149,7 @@ impl Launcher {
             return;
         }
         let restored = self.pending_session().is_some();
-        self.draft.identity.begin();
+        self.draft.identity.reserve();
         self.save_draft(cx);
         if self.draft.identity.created() {
             self.promotion = Promotion::Bound(0);
@@ -257,6 +294,7 @@ impl Existing {
         model_field: Option<&str>,
     ) -> Result<Value> {
         let raw = self.bound(client, machine, &chat.ids).await?;
+        self.require_empty(client, machine, &chat.ids).await?;
         let session = chat
             .ids
             .pending_session()
@@ -271,6 +309,7 @@ impl Existing {
         let mut settings = chat.settings.iter().collect::<Vec<_>>();
         settings.sort_by_key(|(id, _)| Some(id.as_str()) != model_field);
         for (id, value) in settings {
+            self.require_empty(client, machine, &chat.ids).await?;
             client
                 .post::<Value>(
                     &format!("{path}/config"),

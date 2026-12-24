@@ -42,62 +42,68 @@ fn thumbnail(
 ) -> Stateful<Div> {
     let chip = file.read(cx);
     let id = file.entity_id();
-    let kind = chip.visual().filter(|_| !runner);
-    let image = match &chip.thumbnail {
-        Poster::Ready(loaded, image) if Some(*loaded) == kind => Some(image),
-        _ => None,
-    };
-    let face = face(&chip.name, kind, image, cx);
+    let failed = !runner && chip.error().is_some();
+    let focus = cx.theme().primary;
     div()
         .id(("file", index))
         .relative()
         .flex_none()
+        .when(failed, |tile| tile.tab_group())
         .child(if runner {
-            face.id(("unavailable-file", index))
+            document_face(&chip.name, cx).id(("unavailable-file", index))
         } else {
-            activate(face.cursor_pointer(), index, id, chip, cx)
+            activate(index, id, chip, cx)
         })
         .child(
-            remove_attachment_button(index, &chip.name).on_click(cx.listener(
-                move |this, _, _, cx| {
+            remove_attachment_button(index, &chip.name)
+                .when(failed, |button| {
+                    button.tab_index(1).focus(move |s| s.border_color(focus))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if this.can_compose(cx) && !this.saving() {
                         this.files.retain(|file| file.entity_id() != id);
                         this.attachments_changed(cx);
                     }
-                },
-            )),
+                })),
         )
 }
 
-fn activate(
-    face: Div,
-    index: usize,
-    id: EntityId,
-    chip: &Chip,
-    cx: &Context<ChatPane>,
-) -> Stateful<Div> {
+fn activate(index: usize, id: EntityId, chip: &Chip, cx: &Context<ChatPane>) -> Stateful<Div> {
     if let Transfer::Failed(reason) = &chip.state {
-        let help = format!("Upload failed: {reason}. Click to retry.");
-        return face
+        let action = if chip.needs_file() {
+            "Reattach"
+        } else {
+            "Retry"
+        };
+        let name = chip.display_name();
+        let label = format!("{action} {name}");
+        let help = format!("{label}\n{reason}");
+        let focus = cx.theme().primary;
+        return retry_face(action, name, chip.visual().is_some(), cx)
             .id(("retry-file", index))
+            .cursor_pointer()
             .role(Role::Button)
-            .aria_label(format!("Retry upload of {}", chip.name))
+            .aria_label(label)
+            .aria_description(reason.clone())
+            .tab_index(0)
+            .focus(move |s| s.border_color(focus))
             .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
-            .child(retry(cx))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                if this.can_compose(cx)
-                    && let Some(file) = this.files.iter().find(|file| file.entity_id() == id)
-                    && file.read(cx).error().is_some()
-                {
-                    file.update(cx, |chip, cx| chip.start(this.api.client.clone(), cx));
-                }
+                this.retry_file(id, window, cx);
             }));
     }
 
+    let kind = chip.visual();
+    let image = match &chip.thumbnail {
+        Poster::Ready(loaded, image) if Some(*loaded) == kind => Some(image),
+        _ => None,
+    };
     let name = chip.name.clone();
-    face.id(("preview-file", index))
+    face(&name, kind, image, cx)
+        .cursor_pointer()
+        .id(("preview-file", index))
         .role(Role::Button)
         .aria_label(format!("Attachment {name}"))
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
@@ -117,18 +123,22 @@ pub fn staged_attachment_face(name: &str, image: Option<&Arc<RenderImage>>, cx: 
 
 fn face(name: &str, kind: Option<Visual>, image: Option<&Arc<RenderImage>>, cx: &App) -> Div {
     match kind {
-        Some(kind) => visual(kind, image, cx),
-        None => document(name, cx),
+        Some(kind) => frame(visual(kind, image, cx), cx),
+        None => document_face(name, cx),
     }
-    .relative()
-    .overflow_hidden()
-    .border_1()
-    .border_color(cx.theme().border)
-    .bg(cx.theme().muted)
 }
 
-fn document(name: &str, cx: &App) -> Div {
-    row()
+fn frame(content: Div, cx: &App) -> Div {
+    content
+        .relative()
+        .overflow_hidden()
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(cx.theme().muted)
+}
+
+fn document_face(name: &str, cx: &App) -> Div {
+    let content = row()
         .h(px(56.))
         .max_w(px(200.))
         .px(px(10.))
@@ -142,7 +152,8 @@ fn document(name: &str, cx: &App) -> Div {
                 .truncate()
                 .text_ellipsis_middle()
                 .child(name.to_owned()),
-        )
+        );
+    frame(content, cx)
 }
 
 fn visual(kind: Visual, image: Option<&Arc<RenderImage>>, cx: &App) -> Div {
@@ -203,13 +214,47 @@ fn overlay(opacity: f32) -> Div {
         .text_color(white())
 }
 
-fn retry(cx: &App) -> Div {
-    overlay(0.35)
-        .gap(px(2.))
-        .text_size(px(10.))
-        .line_height(px(12.))
+fn retry_face(action: &'static str, name: &str, visual: bool, cx: &App) -> Div {
+    let content = if visual {
+        column()
+            .size(px(96.))
+            .rounded(px(12.))
+            .items_center()
+            .px(px(6.))
+            .pt(px(12.))
+    } else {
+        column()
+            .h(px(56.))
+            .min_w(px(118.))
+            .max_w(px(200.))
+            .rounded(px(8.))
+            .pl(px(10.))
+            .pr(px(26.))
+    };
+    let heading = row()
+        .gap(px(4.))
+        .text_size(px(12.))
+        .line_height(px(16.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(cx.theme().foreground)
         .child(icon(IconName::TriangleAlert, 14.).text_color(cx.theme().warning))
-        .child("Retry")
+        .child(action);
+    let filename = div()
+        .max_w_full()
+        .truncate()
+        .text_ellipsis_middle()
+        .text_size(px(11.))
+        .line_height(px(14.))
+        .text_color(cx.theme().muted_foreground)
+        .child(name.to_owned());
+    frame(
+        content
+            .justify_center()
+            .gap(px(2.))
+            .child(heading)
+            .child(filename),
+        cx,
+    )
 }
 
 pub fn remove_attachment_button(index: usize, name: &str) -> Stateful<Div> {

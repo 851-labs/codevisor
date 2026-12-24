@@ -81,12 +81,15 @@ impl Tree {
         self.busy = true;
         self.message = None;
         cx.notify();
-        let selected = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Download Here".into()),
-        });
+        let selected = desktop_ui::prompt_for_paths(
+            cx,
+            PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some("Download Here".into()),
+            },
+        );
         cx.spawn(async move |weak, cx| {
             let result = selected.await;
             let _ = weak.update(cx, |tree, cx| {

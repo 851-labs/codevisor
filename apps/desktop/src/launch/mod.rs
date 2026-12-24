@@ -48,8 +48,14 @@ use start::{Chat, Identity};
 use target::{Control, Target};
 
 pub enum LaunchEvent {
+    RecoverDraft,
+    RecheckSideChat,
     Edited,
     Started(uuid::Uuid),
+    OpenExisting {
+        pane: String,
+        session: String,
+    },
     Failed,
     Sent(Box<Pane>, desktop_core::ConnectionId),
     Account,
@@ -76,6 +82,8 @@ pub struct Launcher {
     attachments: attachments::Attachments,
     commands: commands::Commands,
     promotion: Promotion,
+    reconsider_after_staging: bool,
+    last_check: Option<promotion::Activity>,
     pane_cwd: Option<String>,
     popup_height: f32,
     send_error: Option<String>,
@@ -107,9 +115,13 @@ impl Launcher {
         if let Some(profile) = drafts.attachments.parent() {
             ModelPreferences::install(profile, cx);
         }
+        let storage = match &source {
+            Origin::Normal(Some(side)) => crate::drafts::side_storage(owner, &side.workspace),
+            _ => owner.chat_storage(),
+        };
         let (draft, text) = ActiveDraft::restore(
             owner.server.clone(),
-            owner.draft_key(),
+            storage,
             drafts,
             state,
             source,
@@ -162,6 +174,8 @@ impl Launcher {
             attachments: Default::default(),
             commands: Default::default(),
             promotion: Default::default(),
+            reconsider_after_staging: false,
+            last_check: None,
             pane_cwd: None,
             popup_height: 208.,
             send_error: None,

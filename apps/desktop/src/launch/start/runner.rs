@@ -162,7 +162,9 @@ impl Binding {
                 );
                 saved.resume(start, &selection.id)
             }
-            Progress::Created { .. } => anyhow::bail!("This draft belongs to another server."),
+            Progress::Reserved | Progress::Created { .. } => {
+                anyhow::bail!("This draft belongs to another server.")
+            }
             Progress::Draft | Progress::Starting => {
                 Self::new(start, &selection.id, sandbox, workspace)
             }

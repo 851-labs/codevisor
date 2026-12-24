@@ -55,7 +55,7 @@ impl ChatPane {
             .max_h(px(220.))
             .overflow_y_scroll()
             .children(remote.enumerate().map(|(i, q)| self.queued(i, q, cx)))
-            .children(local.enumerate().map(|(i, q)| self.outgoing(i, q, cx)));
+            .children(local.map(|entry| self.outgoing(entry, cx)));
         Some(
             controls::surface(cx)
                 .p(px(6.))
@@ -166,62 +166,60 @@ impl ChatPane {
             )
     }
 
-    fn outgoing(
-        &self,
-        index: usize,
-        entry: Message<'_>,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let mut line = row()
-            .id(("pending", index))
-            .h(px(32.))
+    fn outgoing(&self, entry: Message<'_>, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let title = desktop_ui::column()
+            .flex_1()
+            .min_w_0()
+            .gap(px(1.))
+            .child(div().truncate().child(preview(entry.text)))
+            .when(matches!(entry.notice, Notice::Failed(_)), |title| {
+                title.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(cx.theme().danger)
+                        .child("Not Delivered"),
+                )
+            });
+        let line = row()
+            .id(format!("pending-{}", entry.id))
+            .min_h(px(32.))
             .flex_none()
-            .px(px(4.))
-            .gap(px(6.))
+            .pl(px(6.))
+            .pr(px(3.))
+            .py(px(3.))
+            .gap(px(8.))
             .text_color(cx.theme().muted_foreground)
-            .child(div().flex_1().truncate().child(preview(entry.text)))
+            .child(outgoing_status(entry.notice, cx))
+            .child(title)
             .when(entry.file_count > 0, |s| s.child(count(entry.file_count)));
-        match entry.notice {
-            Notice::Waiting | Notice::Accepted | Notice::WaitingOnTool => {
-                line = line.child(icon(IconName::Clock, 14.))
-            }
-            Notice::Sending(_) => line = line.child(controls::spinner()),
-            Notice::Failed(error) => {
-                let blocked = !entry.can_retry(self.api.client.is_runner());
-                let error = if blocked {
-                    crate::upload::RUNNER_ATTACHMENTS_UNAVAILABLE
-                } else {
-                    error
-                }
-                .to_owned();
-                let id = entry.id.to_owned();
-                let retry = id.clone();
-                line = line
-                    .tooltip(move |w, cx| Tooltip::new(error.clone()).build(w, cx))
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(cx.theme().danger)
-                            .child("Not Delivered"),
-                    )
-                    .when(!blocked, |line| {
-                        line.child(
-                            tool(("retry", index), IconName::RefreshCw, "Try Again", cx).on_click(
-                                cx.listener(move |this, _, _, cx| this.retry_message(&retry, cx)),
-                            ),
-                        )
-                    })
-                    .child(
-                        tool(("discard", index), IconName::Trash, "Delete", cx).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.outbox.update(cx, |outbox, cx| outbox.discard(&id, cx));
-                                cx.notify();
-                            }),
-                        ),
-                    );
-            }
+        let Notice::Failed(error) = entry.notice else {
+            return line;
+        };
+        let can_retry = entry.can_retry(self.api.client.is_runner());
+        let help = if can_retry {
+            error
+        } else {
+            crate::upload::RUNNER_ATTACHMENTS_UNAVAILABLE
         }
-        line
+        .to_owned();
+        let id = entry.id.to_owned();
+        let retry = id.clone();
+        line.tooltip(move |w, cx| Tooltip::new(help.clone()).build(w, cx))
+            .when(can_retry, |line| {
+                line.child(
+                    tool("retry", IconName::RefreshCw, "Try Again", cx).on_click(
+                        cx.listener(move |this, _, _, cx| this.retry_message(&retry, cx)),
+                    ),
+                )
+            })
+            .child(
+                tool("discard", IconName::Trash, "Delete", cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.outbox.update(cx, |outbox, cx| outbox.discard(&id, cx));
+                        cx.notify();
+                    },
+                )),
+            )
     }
 
     pub(crate) fn retry_message(&self, id: &str, cx: &mut Context<Self>) {
@@ -229,6 +227,25 @@ impl ChatPane {
             return;
         }
         self.outbox.update(cx, |outbox, cx| outbox.retry(id, cx));
+    }
+}
+
+fn outgoing_status(notice: Notice<'_>, cx: &gpui::App) -> gpui::Stateful<Div> {
+    let status = row()
+        .id("delivery-status")
+        .w(px(14.))
+        .flex_none()
+        .justify_center();
+    match notice {
+        Notice::Failed(_) => status
+            .aria_label("Not Delivered")
+            .child(icon(IconName::CircleAlert, 14.).text_color(cx.theme().danger)),
+        Notice::Sending(_) => status
+            .aria_label("Sending")
+            .child(controls::spinner().w(px(14.))),
+        Notice::Waiting | Notice::Accepted | Notice::WaitingOnTool => status
+            .aria_label("Waiting to queue")
+            .child(icon(IconName::Clock, 14.)),
     }
 }
 

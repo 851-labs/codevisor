@@ -1,10 +1,14 @@
 mod attachments;
+mod chat;
+pub(crate) use chat::chat_storage;
 mod outbox;
 mod paths;
 mod pending;
 #[cfg(test)]
 mod pending_tests;
 mod recovery;
+mod side;
+pub(crate) use side::{local_session, side_storage};
 #[cfg(test)]
 mod recovery_tests;
 
@@ -123,26 +127,31 @@ impl Drafts {
     }
 
     pub fn save_chat(&self, machine: &str, session: &str, draft: &ComposerDraft) {
+        let mut released = Vec::new();
         self.pending.send_if_modified(|pending| {
             if pending.generation != self.generation {
                 return false;
             }
             let chats = &mut pending.data.entry(machine.to_owned()).or_default().chats;
+            if let Some(old) = chats.get(session) {
+                if old == draft {
+                    return false;
+                }
+                released = attachments::released_files(old.staged_files(), draft.staged_files());
+            }
             if draft.is_empty() {
                 if chats.remove(session).is_none() {
                     return false;
                 }
                 pending.flush = true;
             } else {
-                if chats.get(session) == Some(draft) {
-                    return false;
-                }
                 chats.insert(session.to_owned(), draft.clone());
                 pending.flush = false;
             }
             pending.revision += 1;
             true
         });
+        crate::launch::discard_staged(self, released);
     }
 
     pub fn clear(&mut self) -> Result<()> {

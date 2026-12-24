@@ -33,16 +33,21 @@ pub enum Command {
 struct Bindings;
 impl Global for Bindings {}
 
+#[derive(gpui::Action, Clone, PartialEq)]
+#[action(namespace = desktop_browser, no_json, no_register)]
+struct PassReopenToDesktop;
+
 pub fn install(cx: &mut App) {
     if cx.has_global::<Bindings>() {
         return;
     }
     cx.set_global(Bindings);
-    cx.bind_keys(bindings());
+    cx.bind_keys(bindings(cfg!(target_os = "macos")));
 }
 
-fn bindings() -> Vec<KeyBinding> {
+fn bindings(mac: bool) -> Vec<KeyBinding> {
     use Command::*;
+    let browser = |key, action| KeyBinding::new(key, action, Some("BrowserPane"));
     let mut keys = [
         ("cmd-l", "ctrl-l", Location),
         ("cmd-r", "ctrl-r", Reload),
@@ -60,35 +65,32 @@ fn bindings() -> Vec<KeyBinding> {
         ("cmd--", "ctrl--", ZoomOut),
         ("cmd-0", "ctrl-0", ZoomReset),
     ]
-    .map(|(mac, other, action)| {
-        (
-            if cfg!(target_os = "macos") {
-                mac
-            } else {
-                other
-            },
-            action,
-        )
-    })
-    .to_vec();
-    if !cfg!(target_os = "macos") {
+    .into_iter()
+    .map(|(apple, other, action)| browser(if mac { apple } else { other }, action))
+    .collect::<Vec<_>>();
+    if mac {
+        keys.push(KeyBinding::new(
+            "cmd-shift-t",
+            PassReopenToDesktop,
+            Some("Desktop > BrowserPane"),
+        ));
+    } else {
         keys.extend([
-            ("f3", Next),
-            ("shift-f3", Previous),
-            ("f5", Reload),
-            ("shift-f5", HardReload),
-            ("ctrl-f5", HardReload),
-            ("f12", DeveloperTools),
+            browser("f3", Next),
+            browser("shift-f3", Previous),
+            browser("f5", Reload),
+            browser("shift-f5", HardReload),
+            browser("ctrl-f5", HardReload),
+            browser("f12", DeveloperTools),
         ]);
     }
-    keys.into_iter()
-        .map(|(key, action)| KeyBinding::new(key, action, Some("BrowserPane")))
-        .collect()
+    keys
 }
 
 #[cfg(target_os = "macos")]
 pub fn reserve(native: &gpui::NativeView) {
     native.reserve_action::<Command>();
+    native.reserve_action::<PassReopenToDesktop>();
 }
 
 impl BrowserPane {
@@ -339,11 +341,45 @@ impl BrowserPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{KeyContext, Keymap, Keystroke};
+
+    gpui::actions!(desktop_browser_tests, [Reopen]);
+
+    #[test]
+    fn reopen_keeps_the_desktop_binding_after_the_webkit_reservation() {
+        let contexts = ["Desktop", "BrowserPane"].map(|name| KeyContext::parse(name).unwrap());
+        for (mac, shortcut, other) in [
+            (true, "cmd-shift-t", "ctrl-shift-t"),
+            (false, "ctrl-shift-t", "cmd-shift-t"),
+        ] {
+            let mut map = Keymap::new(vec![KeyBinding::new(shortcut, Reopen, Some("Desktop"))]);
+            map.add_bindings(bindings(mac));
+            let resolve = |key, stack: &[KeyContext]| {
+                map.bindings_for_input(&[Keystroke::parse(key).unwrap()], stack)
+                    .0
+            };
+            let matches = resolve(shortcut, &contexts);
+            assert_eq!(matches.len(), if mac { 2 } else { 1 });
+            if mac {
+                assert!(matches[0].action().partial_eq(&PassReopenToDesktop));
+            }
+            assert!(matches.last().unwrap().action().partial_eq(&Reopen));
+            assert!(
+                resolve(shortcut, &contexts[..1])[0]
+                    .action()
+                    .partial_eq(&Reopen)
+            );
+            assert!(resolve(shortcut, &contexts[1..]).is_empty());
+            for key in [other, "cmd-t", "ctrl-t", "cmd-alt-shift-t"] {
+                assert!(resolve(key, &contexts).is_empty(), "{key}");
+            }
+        }
+    }
 
     #[test]
     fn shortcut_map_reserves_browser_commands_with_their_native_modifiers() {
-        let bindings = bindings();
         let mac = cfg!(target_os = "macos");
+        let bindings = bindings(mac);
         for (key, alt, shift, expected) in [
             ("l", false, false, Command::Location),
             ("f", false, false, Command::Find),

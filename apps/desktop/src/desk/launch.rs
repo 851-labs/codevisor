@@ -44,9 +44,42 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         match event {
+            LaunchEvent::RecoverDraft => self.review_legacy_draft(launcher, window, cx),
             LaunchEvent::Started(id) => self.started_launch(launcher, *id, window, cx),
-            LaunchEvent::Failed => {
-                if self.visible && !self.modal_open() && self.active_launcher() == launcher {
+            LaunchEvent::OpenExisting { pane, session } => {
+                if !matches!(self.views.get(pane),Some(Content::New(view)) if view==launcher)
+                    || !self
+                        .nav
+                        .pane(pane)
+                        .and_then(|p| p.session_id())
+                        .is_some_and(|id| id.eq_ignore_ascii_case(session))
+                {
+                    return;
+                }
+                self.views.remove(pane);
+                self.sent_sessions.insert(session.clone());
+                let focus = self.visible && self.current().is_some_and(|p| p.id == *pane);
+                if focus {
+                    self.notice = Some(
+                        "This chat started on another client. Your draft is still here.".into(),
+                    );
+                }
+                self.show(focus, window, cx);
+                self.refresh();
+            }
+            LaunchEvent::Failed | LaunchEvent::RecheckSideChat => {
+                if self
+                    .views
+                    .values()
+                    .any(|view| matches!(view, Content::New(v) if v==launcher))
+                {
+                    self.refresh();
+                }
+                if matches!(event, LaunchEvent::Failed)
+                    && self.visible
+                    && !self.modal_open()
+                    && self.active_launcher() == launcher
+                {
                     self.focus_current(window, cx);
                 }
             }

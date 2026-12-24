@@ -1,3 +1,5 @@
+mod plan;
+
 use desktop_transcript::AppAttribution;
 use desktop_ui::run_in;
 use gpui::{App, Context, Window};
@@ -72,7 +74,7 @@ impl QueueSave {
         for file in files {
             match file {
                 Transfer::Failed(_) => return Self::Failed,
-                Transfer::Uploading => pending = true,
+                Transfer::Uploading | Transfer::Staged => pending = true,
                 Transfer::Ready(file) => ready.push(file.clone()),
             }
         }
@@ -248,8 +250,17 @@ impl ChatPane {
         {
             return;
         }
+        let action = match action {
+            Action::Plan { exit, follow_up } => {
+                let Some(approval) = self.submit_plan(exit, follow_up, window, cx) else {
+                    return;
+                };
+                Action::DismissPlan(approval)
+            }
+            other => other,
+        };
         let busy = match &action {
-            Action::Answer { .. } | Action::Plan { .. } => Busy::Answer,
+            Action::Answer { .. } | Action::DismissPlan(_) => Busy::Answer,
             Action::Goal(_) | Action::Update { .. } => Busy::Save,
             Action::Pick(_) | Action::ChooseModel(_) => Busy::Configure,
             Action::Stop => Busy::Stop,
@@ -316,13 +327,12 @@ impl ChatPane {
                                     this.cancel_edit(window, cx);
                                 }
                             }
-                            Effect::Answered(prompt) => {
-                                if let Some(request) = &answering {
+                            Effect::Answered(id) => {
+                                if let Some(request) = &answering
+                                    && id.as_deref() == Some(request.question_id.as_str())
+                                {
                                     this.transcript
                                         .update(cx, |pane, cx| pane.complete_question(request, cx));
-                                }
-                                if let Some(text) = prompt {
-                                    this.enqueue(text, PromptSource::Command, Delivery::Steer, cx);
                                 }
                             }
                             Effect::AnswerQueued(_) => {

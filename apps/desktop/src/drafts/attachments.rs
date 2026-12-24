@@ -3,6 +3,7 @@ use super::{
     paths::{Kind, canonical_id, check_parent, move_to_backup, sync_directory},
 };
 use anyhow::{Context, Result, ensure};
+use desktop_chat::staging::StagedFile;
 use std::{
     collections::BTreeSet,
     fs,
@@ -10,20 +11,53 @@ use std::{
 };
 use uuid::Uuid;
 
+pub(super) fn released_files<'a>(
+    prior: impl Iterator<Item = &'a StagedFile>,
+    current: impl Iterator<Item = &'a StagedFile>,
+) -> Vec<StagedFile> {
+    let mut prior = prior.peekable();
+    if prior.peek().is_none() {
+        return Vec::new();
+    }
+    let retained = current.map(|file| file.id).collect::<BTreeSet<_>>();
+    prior
+        .filter(|file| !retained.contains(&file.id))
+        .cloned()
+        .collect()
+}
+
 fn referenced_ids(data: &Database) -> impl Iterator<Item = Uuid> + '_ {
-    data.values()
-        .flat_map(|machine| {
-            let pending = machine.pending.values().flatten().map(|slot| &slot.draft);
-            machine
-                .home
-                .iter()
-                .chain(machine.panes.values())
-                .chain(pending)
-        })
-        .flat_map(|draft| draft.files.iter().map(|file| file.id))
+    data.values().flat_map(|machine| {
+        let pending = machine.pending.values().flatten().map(|slot| &slot.draft);
+        let launchers = machine
+            .home
+            .iter()
+            .chain(machine.panes.values())
+            .chain(pending)
+            .flat_map(|draft| &draft.files);
+        let drafts = machine
+            .chats
+            .values()
+            .flat_map(|draft| draft.staged_files());
+        let sent = machine
+            .outboxes
+            .values()
+            .flat_map(|chats| chats.values())
+            .flat_map(|outbox| outbox.staged_files());
+        launchers.chain(drafts).chain(sent).map(|file| file.id)
+    })
 }
 
 impl Drafts {
+    pub(crate) fn verify_attachments(&self) -> Result<()> {
+        self.profile.checked()?;
+        ensure!(
+            self.pending.borrow().generation == self.generation,
+            "The desktop profile was reset."
+        );
+        Ok(())
+    }
+
     pub(crate) fn may_discard_attachment(&self, id: Uuid) -> bool {
         if self.profile.checked().is_err() {
             return false;

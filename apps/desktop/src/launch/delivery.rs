@@ -61,9 +61,28 @@ pub(super) fn prompt(text: &str, action: &str, message: &str, files: &[Value]) -
 }
 
 impl Delivery {
+    pub(super) async fn check_side_chat(
+        &mut self,
+        tab: &super::Existing,
+        client: &Client,
+        server: &str,
+        ids: &super::Identity,
+    ) -> Result<()> {
+        use super::promotion::{Started, State};
+        client.verify_connection().await?;
+        tab.bound(client, server, ids).await?;
+        let goal = self.goal.then_some(self.text.as_str());
+        match tab.check_session(client, server, ids, goal).await? {
+            State::Available => {}
+            State::Received => self.destination = Destination::Received,
+            State::Started => return Err(Started.into()),
+        }
+        Ok(())
+    }
+
     pub async fn send(self, client: Client) -> Result<Option<ComposerDraft>> {
         match &self.destination {
-            Destination::Received => return Ok(None),
+            Destination::Received => return self.follow_up(),
             Destination::Runner(device) => {
                 self.send_to_runner(&client, device).await?;
                 return Ok(None);

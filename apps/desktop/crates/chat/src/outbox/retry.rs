@@ -1,15 +1,16 @@
 use super::{Attempt, Finished, Outbox, delivery::Outgoing};
 use crate::{
     action::{Delivery, SessionApi},
+    attachments::FileRetry,
     session::{Detail, RunnerRead},
 };
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::Client;
-use desktop_transcript::ComposerFile;
 use desktop_ui::run;
-use gpui::{App, Context, PathPromptOptions};
+use gpui::Context;
 use serde::Deserialize;
-use std::path::PathBuf;
+use std::time::Instant;
+use uuid::Uuid;
 
 pub async fn first_prompt_received(
     client: &Client,
@@ -35,53 +36,157 @@ fn verified_delivery(detail: &Detail, server: &str, session: &str, message: &str
     Ok(detail.received(message))
 }
 
+struct Retry {
+    id: String,
+    action: Uuid,
+    started: Instant,
+    delivery: Delivery,
+}
+
+impl Retry {
+    fn capture(entry: &Outgoing) -> Option<Self> {
+        let Attempt::Checking(started) = entry.state else {
+            return None;
+        };
+        Some(Self {
+            id: entry.prompt.message_id.clone(),
+            action: entry.prompt.client_action_id,
+            started,
+            delivery: entry.delivery(),
+        })
+    }
+
+    fn matches(&self, entry: &Outgoing) -> bool {
+        entry.prompt.message_id == self.id
+            && entry.prompt.client_action_id == self.action
+            && entry.delivery() == self.delivery
+            && matches!(entry.state, Attempt::Checking(started) if started == self.started)
+    }
+
+    fn pending(&self, outbox: &mut Outbox) -> bool {
+        if !outbox.active() {
+            return false;
+        }
+        let Some(entry) = outbox.entries.request(&self.id) else {
+            outbox.requests.remove(&self.id);
+            return false;
+        };
+        self.matches(entry)
+    }
+
+    fn current<'a>(&self, outbox: &'a mut Outbox) -> Option<&'a mut Outgoing> {
+        if !outbox.active()
+            || !outbox.bot.writable()
+            || self.delivery.is_bot() != outbox.bot.conversation()
+        {
+            return None;
+        }
+        outbox
+            .entries
+            .request(&self.id)
+            .filter(|entry| self.matches(entry))
+    }
+}
+
 struct Check {
     detail: Detail,
     bot_echo: bool,
-    files: Vec<PathBuf>,
+    files: FileRetry,
 }
 
 impl Outbox {
     pub fn retry(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.bot.writable() {
+        if !self.active() || !self.bot.writable() {
             return;
         }
         let Some(entry) = self.entries.retry(id) else {
             return;
         };
         let delivery = entry.delivery();
-        let runner = self.api.client.is_runner();
-        if delivery.is_bot() != self.bot.conversation() || (runner && delivery.is_bot()) {
+        if delivery.is_bot() != self.bot.conversation()
+            || (self.api.client.is_runner() && delivery.is_bot())
+        {
             entry.state = Attempt::Failed("The chat changed before delivery.".into());
             cx.notify();
             return;
         }
-        let missing = entry.missing_files(cx);
-        let picker = (!missing.is_empty()).then(|| {
-            cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: missing.len() > 1,
-                prompt: Some("Reattach and Retry".into()),
-            })
+        let Some(retry) = Retry::capture(entry) else {
+            return;
+        };
+        let checks = FileRetry::check(&entry.files, cx);
+        let task = cx.spawn(async move |weak, cx| {
+            let selection = async {
+                let failed = checks.await?;
+                let files = weak.update(cx, |this, cx| {
+                    let entry = retry
+                        .current(this)
+                        .context("The chat changed before delivery.")?;
+                    failed.prepare(&entry.files, cx)
+                })??;
+                files
+                    .select(&weak, cx, |this, cx, files| {
+                        retry
+                            .current(this)
+                            .is_some_and(|entry| files.current(&entry.files, cx))
+                    })
+                    .await
+            }
+            .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.check_retry(retry, selection, cx);
+            });
         });
+        self.requests.insert(id.to_owned(), task);
+        if delivery.is_bot() {
+            self.schedule_progress(cx);
+        }
+        cx.notify();
+    }
+
+    fn check_retry(
+        &mut self,
+        retry: Retry,
+        selection: Result<Option<FileRetry>>,
+        cx: &mut Context<Self>,
+    ) {
+        if !retry.pending(self) {
+            return;
+        }
+        let cancelled = matches!(selection, Ok(None));
+        let result = selection.and_then(|choice| {
+            let files = choice.context("Choose the missing attachments again to retry.")?;
+            let entry = retry
+                .current(self)
+                .context("The chat changed before delivery.")?;
+            ensure!(
+                files.current(&entry.files, cx),
+                "The attachments changed. Try again."
+            );
+            Ok(files)
+        });
+        let files = match result {
+            Ok(files) => files,
+            Err(error) => {
+                let message = error.to_string();
+                self.requests.remove(&retry.id);
+                self.entries
+                    .checked(&retry.id, self.reads.cursor(), Err(message.clone()));
+                cx.emit(Finished {
+                    error: (!cancelled).then_some(message),
+                });
+                self.drain(cx);
+                return;
+            }
+        };
         let api = self.api.clone();
         let read = self.reads.begin();
+        let delivery = retry.delivery;
         let from = (!delivery.is_bot()).then(|| self.retry_from());
-        let message = id.to_owned();
-        let key = message.clone();
+        let message = retry.id.clone();
+        let key = retry.id.clone();
         let task = run(
             cx,
             async move {
-                let files = match picker {
-                    Some(dialog) => {
-                        let paths = dialog.await??.with_context(|| {
-                            format!("Choose {} again to retry.", missing.join(", "))
-                        })?;
-                        selected_files(&missing, paths)?
-                    }
-                    None => Vec::new(),
-                };
                 let detail = api.delivery_snapshot(&message, from, read).await?;
                 let bot_echo = match delivery {
                     Delivery::Bot { after_sequence } if !detail.received(&message) => {
@@ -95,17 +200,14 @@ impl Outbox {
                     files,
                 })
             },
-            move |this, result, cx| this.finish_retry(&key, result, cx),
+            move |this, result, cx| this.finish_retry(&retry, result, cx),
         );
-        self.requests.insert(id.to_owned(), task);
-        if delivery.is_bot() {
-            self.schedule_progress(cx);
-        }
-        cx.notify();
+        self.requests.insert(key, task);
     }
 
-    fn finish_retry(&mut self, id: &str, result: Result<Check>, cx: &mut Context<Self>) {
-        if !self.active() {
+    fn finish_retry(&mut self, retry: &Retry, result: Result<Check>, cx: &mut Context<Self>) {
+        let id = retry.id.as_str();
+        if !retry.pending(self) {
             return;
         }
         self.requests.remove(id);
@@ -142,58 +244,15 @@ impl Outbox {
             && let Some(entry) = self.entries.request(id)
             && matches!(entry.state, Attempt::Waiting)
         {
-            if self.bot.writable() && entry.delivery().is_bot() == self.bot.conversation() {
-                entry.resume_uploads(check.files, &self.api.client, cx);
-            } else {
+            if !self.bot.writable() || entry.delivery().is_bot() != self.bot.conversation() {
                 entry.state = Attempt::Failed("The chat changed before delivery.".into());
+            } else if let Err(error) = check.files.resume(&entry.files, &self.api.client, cx) {
+                entry.state = Attempt::Failed(error.to_string());
             }
         }
         cx.emit(Finished { error: None });
         self.drain(cx);
     }
-}
-
-impl Outgoing {
-    fn missing_files(&self, cx: &App) -> Vec<String> {
-        self.files
-            .iter()
-            .map(|file| file.read(cx))
-            .filter(|chip| chip.needs_file())
-            .map(|chip| chip.display_name().to_owned())
-            .collect()
-    }
-
-    fn resume_uploads(&self, files: Vec<PathBuf>, client: &Client, cx: &mut App) {
-        let mut paths = files.into_iter();
-        for file in &self.files {
-            if file.read(cx).error().is_some() {
-                file.update(cx, |chip, cx| {
-                    if chip.needs_file()
-                        && let Some(path) = paths.next()
-                    {
-                        chip.replace_file(path);
-                    }
-                    chip.start(client.clone(), cx);
-                });
-            }
-        }
-    }
-}
-
-fn selected_files(missing: &[String], mut paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
-    ensure!(
-        paths.len() == missing.len() && paths.iter().all(|path| ComposerFile::accepts_path(path)),
-        "Choose {} on this device to finish uploading.",
-        missing.join(", ")
-    );
-    for (index, name) in missing.iter().enumerate() {
-        if let Some(offset) = paths[index..].iter().position(|path| {
-            path.file_name().and_then(|value| value.to_str()) == Some(name.as_str())
-        }) {
-            paths.swap(index, index + offset);
-        }
-    }
-    Ok(paths)
 }
 
 #[derive(Deserialize)]
@@ -316,6 +375,33 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_picker_is_bound_to_one_writable_retry_attempt() {
+        use crate::{BotState, action::Prompt};
+        let client = Client::new("https://example.invalid", None).unwrap();
+        let mut outbox = Outbox::new(SessionApi::new(client, "chat"));
+        outbox.bot = BotState::Ordinary;
+        let prompt = Prompt::new("pending".into(), Vec::new(), Delivery::Queue);
+        let id = prompt.message_id.clone();
+        outbox
+            .entries
+            .insert(prompt, vec![], Some("interrupted".into()));
+        let retry = Retry::capture(outbox.entries.retry(&id).unwrap()).unwrap();
+        assert!(retry.current(&mut outbox).is_some());
+        outbox.bot = BotState::Loading;
+        assert!(retry.current(&mut outbox).is_none());
+        outbox.bot = BotState::Ordinary;
+        outbox.entries.checked(&id, None, Err("cancelled".into()));
+        assert!(!retry.pending(&mut outbox));
+        let next = outbox.entries.retry(&id).unwrap();
+        next.state = Attempt::Checking(retry.started + std::time::Duration::from_secs(1));
+        assert!(retry.current(&mut outbox).is_none());
+        let next = Retry::capture(outbox.entries.request(&id).unwrap()).unwrap();
+        assert!(next.current(&mut outbox).is_some());
+        outbox.invalidate();
+        assert!(next.current(&mut outbox).is_none());
+    }
+
+    #[test]
     fn first_send_recovery_needs_the_same_machine_chat_and_user_message() {
         let decode = |item: serde_json::Value| {
             serde_json::from_value::<Detail>(json!({
@@ -375,23 +461,5 @@ mod tests {
             has_more: true,
         };
         assert!(empty.lookup("chat", "other", None, None).is_err());
-    }
-
-    #[test]
-    fn replacement_uploads_require_a_complete_selection_and_preserve_file_order() {
-        let root = if cfg!(windows) {
-            r"C:\picked"
-        } else {
-            "/picked"
-        };
-        let first = PathBuf::from(root).join("first.png");
-        let last = PathBuf::from(root).join("last.png");
-        let names = ["first.png".to_owned(), "last.png".to_owned()];
-        assert!(selected_files(&names, vec![first.clone()]).is_err());
-        assert!(selected_files(&names, vec![first.clone(), "relative.png".into()]).is_err());
-        assert_eq!(
-            selected_files(&names, vec![last.clone(), first.clone()]).unwrap(),
-            [first, last]
-        );
     }
 }

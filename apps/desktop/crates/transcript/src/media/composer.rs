@@ -15,6 +15,7 @@ const POSTER_EDGE: u32 = 480;
 
 pub enum ComposerFile {
     Uploaded(Attachment),
+    Staged(DeviceFile),
     Local {
         name: String,
         mime_type: String,
@@ -105,6 +106,10 @@ impl ComposerFile {
 
     fn resolve(self) -> Option<File> {
         match self {
+            Self::Staged(device) => {
+                let name = device.staged_name()?.to_owned();
+                Some(File::device(device, &name, ""))
+            }
             Self::Uploaded(file) => {
                 let id = &file.file_id;
                 (valid_id(id) && !matches!(id.trim(), "" | "." | ".."))

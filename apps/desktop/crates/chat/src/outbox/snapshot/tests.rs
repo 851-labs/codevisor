@@ -3,7 +3,7 @@ use crate::{
     BotState,
     action::{Receipt, SessionApi},
     outbox::{Notice, QueueSnapshot},
-    session::Detail,
+    session::{Attachment, Detail},
 };
 use desktop_core::Client;
 use serde_json::{Value, json};
@@ -22,6 +22,7 @@ fn bind(outbox: &mut Outbox, machine: &str, saved: Option<OutboxSnapshot>) -> Wr
     outbox.bind(
         machine,
         saved,
+        None,
         Box::new(move |snapshot| sink.borrow_mut().push(snapshot.clone())),
         |_| panic!("A completed upload must not create a local file"),
     );
@@ -37,6 +38,7 @@ fn publish(outbox: &mut Outbox) {
 fn prompt(number: u128, delivery: Delivery) -> Prompt {
     let message = Uuid::from_u128(number);
     Prompt {
+        plan: None,
         message_id: message.to_string(),
         client_action_id: if delivery.is_bot() {
             message
@@ -126,7 +128,7 @@ fn restart_keeps_the_wire_identity_and_uploads_until_an_explicit_verified_retry(
 }
 
 #[test]
-fn partial_uploads_keep_their_slots_but_lose_all_local_sources_and_bot_placeholders() {
+fn unstaged_files_need_reselection_and_bot_placeholders_are_not_saved() {
     let mut message = prompt(
         2,
         Delivery::Bot {
@@ -151,7 +153,7 @@ fn partial_uploads_keep_their_slots_but_lose_all_local_sources_and_bot_placehold
     assert!(!data.contains("pending-"));
     let restored = serde_json::from_str::<SavedPrompt>(&data)
         .unwrap()
-        .restore(false)
+        .restore(false, None)
         .unwrap();
     assert_eq!(restored.files[0].attachment(), Some(&file("first")));
     assert_eq!(restored.files[2].attachment(), Some(&file("third")));
@@ -161,7 +163,7 @@ fn partial_uploads_keep_their_slots_but_lose_all_local_sources_and_bot_placehold
     assert!(restored.files[1].error().is_some());
     files[1] = Chip::uploaded(file("second"));
     let complete = SavedPrompt::capture(&message, files.iter().map(Upload::capture))
-        .restore(false)
+        .restore(false, None)
         .unwrap();
     assert!(complete.files.is_empty());
     assert_eq!(
@@ -261,7 +263,11 @@ fn runner_rollback_retires_old_confirmations_but_keeps_unsent_work() {
             (waiting_id.as_str(), Notice::Waiting)
         ]
     );
-    assert!(entries.ready().is_none());
+    assert_eq!(
+        entries.ready().unwrap().start(vec![]).message_id,
+        waiting_id
+    );
+    assert!(entries.request(&failed_id).is_some());
 }
 
 #[test]
@@ -287,13 +293,13 @@ fn a_runner_rejects_invalid_ids_without_normalizing_valid_ones() {
         assert!(Runner::prompt(&message).is_err());
         assert!(
             SavedPrompt::capture(&message, std::iter::empty())
-                .restore(true)
+                .restore(true, None)
                 .is_none()
         );
     }
     message.message_id = " A ".into();
     let saved = SavedPrompt::capture(&message, std::iter::empty());
-    assert_eq!(saved.restore(true).unwrap().prompt.message_id, " A ");
+    assert_eq!(saved.restore(true, None).unwrap().prompt.message_id, " A ");
 }
 
 #[test]
@@ -362,4 +368,62 @@ fn reset_revokes_the_writer_and_old_panes_cannot_rebind_or_finish_their_send() {
     assert!(old.entries.is_empty());
     assert_eq!(writes.borrow().len(), 1);
     assert!(stale.borrow().is_empty());
+}
+
+#[test]
+fn plan_recovery_retains_the_original_approval_and_never_uses_an_attachment_or_runner() {
+    let mut outgoing = prompt(77, Delivery::Steer);
+    outgoing.plan = Some(
+        serde_json::from_value(json!({
+            "approval":{"session":"chat","assistant":Uuid::from_u128(18),"cursor":34,"mode":"plan"},
+            "exit":{"from":"plan","target":{"mode":"default"},"clientActionId":Uuid::from_u128(98)}
+        }))
+        .unwrap(),
+    );
+    let saved = SavedPrompt::capture(&outgoing, std::iter::empty());
+    let mut restored: SavedPrompt =
+        serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    let retry = restored.restore(false, None).unwrap().prompt;
+    assert_eq!(retry.plan, outgoing.plan);
+    assert_eq!(retry.client_action_id, outgoing.client_action_id);
+    assert_eq!(retry.message_id, outgoing.message_id);
+    assert!(restored.restore(true, None).is_none());
+    restored.delivery = Delivery::Bot {
+        after_sequence: None,
+    };
+    assert!(restored.restore(false, None).is_none());
+    restored.delivery = Delivery::Steer;
+    restored.uploads.push(Upload::Completed(file("unexpected")));
+    assert!(restored.restore(false, None).is_none());
+}
+
+#[test]
+fn interruption_keeps_the_staged_file_between_completed_server_uploads() {
+    let original = prompt(81, Delivery::Queue);
+    let staged = crate::staging::StagedFile {
+        id: Uuid::from_u128(65),
+        name: "notes.txt".into(),
+    };
+    let saved = SavedPrompt::capture(
+        &original,
+        [
+            Upload::Completed(file("first")),
+            Upload::Staged {
+                scope: "machine and session".into(),
+                file: staged.clone(),
+            },
+            Upload::Completed(file("third")),
+        ]
+        .into_iter(),
+    );
+    let restored: SavedPrompt =
+        serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+    assert_eq!(restored, saved);
+    let ready = restored.restore(false, None).unwrap();
+    assert_eq!(ready.prompt.client_action_id, original.client_action_id);
+    assert_eq!(ready.files[0].attachment(), Some(&file("first")));
+    assert!(ready.files[1].needs_file());
+    assert_eq!(ready.files[2].attachment(), Some(&file("third")));
+    let again = SavedPrompt::capture(&ready.prompt, ready.files.iter().map(Upload::capture));
+    assert_eq!(again, saved);
 }

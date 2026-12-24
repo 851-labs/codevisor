@@ -206,12 +206,15 @@ impl Tree {
     }
 
     pub(super) fn pick(&mut self, folder: String, cx: &mut Context<Self>) {
-        let selected = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: true,
-            multiple: true,
-            prompt: Some("Upload".into()),
-        });
+        let selected = desktop_ui::prompt_for_paths(
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: true,
+                multiple: true,
+                prompt: Some("Upload".into()),
+            },
+        );
         cx.spawn(async move |weak, cx| {
             let result = selected.await;
             let _ = weak.update(cx, |this, cx| match result {

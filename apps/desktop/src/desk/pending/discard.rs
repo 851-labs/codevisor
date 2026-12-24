@@ -23,7 +23,7 @@ impl Desk {
             return None;
         }
         self.profile.read(cx).drafts.pending_launch(
-            &self.owner.draft_key(),
+            &self.owner.chat_storage(),
             &self.owner.pending_scope(),
             id,
         )
@@ -79,7 +79,7 @@ impl Desk {
         }
         let store = self.profile.read(cx).drafts.clone();
         if !store.save_pending(
-            &self.owner.draft_key(),
+            &self.owner.chat_storage(),
             &self.owner.pending_scope(),
             id,
             None,

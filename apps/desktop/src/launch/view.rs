@@ -111,6 +111,17 @@ impl Render for Launcher {
             )
             .when_some(self.notice(cx), |d, notice| d.child(notice))
             .when_some(self.runner_help(cx), |d, help| d.child(help))
+            .when(self.can_recover(cx), |form| {
+                form.child(
+                    row().justify_center().child(
+                        pill("recover-draft", "Recover Previous Draft…", cx)
+                            .child("Recover Previous Draft…")
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(LaunchEvent::RecoverDraft)),
+                            ),
+                    ),
+                )
+            })
             .child(self.composer(cx))
             .when(self.draft.target.pane().is_none(), |d| {
                 d.child(self.project_bar(cx))
@@ -225,12 +236,22 @@ impl Launcher {
                 weak.update(cx, |this, cx| this.paste(item, cx))
                     .unwrap_or(false)
             });
+        #[cfg(target_os = "linux")]
+        let clipboard = self.clipboard(cx);
+        #[cfg(not(target_os = "linux"))]
+        let clipboard = div();
         let input = column()
             .gap(px(4.))
             .when(!self.draft.files.is_empty(), |d| {
                 d.child(self.thumbnails(cx))
             })
-            .child(div().mx(px(-4.)).py(px(6.)).max_h(px(240.)).child(field));
+            .child(
+                clipboard
+                    .mx(px(-4.))
+                    .py(px(6.))
+                    .max_h(px(240.))
+                    .child(field),
+            );
         let card = desktop_chat::composer_surface(cx)
             .relative()
             .p(px(11.))
