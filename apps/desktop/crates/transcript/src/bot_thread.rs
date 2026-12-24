@@ -2,10 +2,12 @@ mod contract;
 mod feed;
 mod history;
 mod live;
+mod recent;
 mod view;
 
 pub(crate) use contract::{Details, is_voice};
 pub(crate) use feed::run;
+pub(crate) use recent::{Recent, Saved};
 
 use crate::{
     OpenDocument, OpenMarkdownLink, TranscriptEvent, TranscriptPane, feed::Source, media::valid_id,
@@ -27,7 +29,7 @@ pub(crate) enum Page {
 impl Page {
     pub fn new(source: &Source) -> Self {
         match source {
-            Source::BotThread(_) => Self::Reader(None),
+            Source::BotThread(..) => Self::Reader(None),
             _ => Self::Conversation,
         }
     }
@@ -75,7 +77,16 @@ impl TranscriptPane {
         let Some(viewer) = self.bot_thread.viewer() else {
             return false;
         };
-        if viewer.read(cx).focus.contains_focused(window, cx) {
+        let reader = viewer.read(cx);
+        if reader.ready
+            && let Page::Reader(Some(header)) = &reader.bot_thread
+            && let Some(conversation) = &mut self.conversation
+        {
+            conversation
+                .recent
+                .remember(header.details.clone(), &reader.history);
+        }
+        if reader.focus.contains_focused(window, cx) {
             gpui_base::TextSelection::clear(window, cx);
         }
         self.bot_thread = Page::Conversation;
@@ -97,11 +108,15 @@ impl TranscriptPane {
             return;
         }
         self.clear_transcript_selection(window, cx);
+        let saved = self
+            .conversation
+            .as_mut()
+            .and_then(|conversation| conversation.recent.take(id));
         let viewer = cx.new(|cx| {
             Self::open(
                 self.client.clone(),
                 self.session_id.clone(),
-                Source::BotThread(id.into()),
+                Source::BotThread(id.into(), saved),
                 window,
                 cx,
             )

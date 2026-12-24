@@ -57,17 +57,19 @@ impl Desk {
 
     pub(in crate::desk) fn bot_page_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
         self.bots.as_ref()?;
-        let (label, icon, command) =
-            if self.thread(cx).is_some() || self.presented_agent().is_some() {
-                ("Back to conversation", IconName::ChevronLeft, Command::Back)
-            } else if !self.docked_sidebar()
-                && (self.workspace().is_some()
-                    || self.bot_sidebar.read(cx).destinations().next().is_some())
-            {
-                ("New Bot", IconName::MessageSquarePlus, Command::NewBot)
-            } else {
-                return None;
-            };
+        if self.thread(cx).is_some() {
+            return None;
+        }
+        let (label, icon, command) = if self.presented_agent().is_some() {
+            ("Back to conversation", IconName::ChevronLeft, Command::Back)
+        } else if !self.docked_sidebar()
+            && (self.workspace().is_some()
+                || self.bot_sidebar.read(cx).destinations().next().is_some())
+        {
+            ("New Bot", IconName::MessageSquarePlus, Command::NewBot)
+        } else {
+            return None;
+        };
         Some(
             tool("bot-page-navigation", label, icon, cx)
                 .on_click(cx.listener(move |desk, _, w, cx| desk.perform(command, w, cx)))

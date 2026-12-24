@@ -236,11 +236,17 @@ impl TranscriptPane {
     ) -> AnyElement {
         let item = &r.turn.item;
         match &r.kind {
-            Kind::Older => self.load_control(
-                Request::Older(self.visible_history().before.clone().unwrap_or_default()),
-                "Load earlier messages",
-                cx,
-            ),
+            Kind::Older => {
+                let Some(request) = self.earlier_request() else {
+                    return div().into_any_element();
+                };
+                let label = if matches!(request, Request::EarlierActivity(_)) {
+                    "Load earlier activity"
+                } else {
+                    "Load earlier messages"
+                };
+                self.load_control(request, label, cx)
+            }
             Kind::Earlier => self.load_control(
                 Request::Details(item.id.clone(), r.turn.earlier.clone().unwrap_or_default()),
                 "Show earlier work",

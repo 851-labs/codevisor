@@ -158,14 +158,7 @@ pub(crate) fn project(history: &History, disclosure: &Disclosure) -> Vec<Row> {
     if history.before.is_some()
         && let Some(first) = history.turns.first()
     {
-        rows.push(Row {
-            id: "older".into(),
-            earlier_history: None,
-            turn: first.clone(),
-            kind: Kind::Older,
-            depth: 0,
-            gap: 20.,
-        });
+        rows.push(Row::older(first));
     }
     let mut seen_apps = HashSet::new();
     let latest = history.turns.iter().rfind(|turn| {
@@ -414,6 +407,17 @@ impl Row {
             return Some(tool);
         }
         None
+    }
+
+    fn older(turn: &Arc<Turn>) -> Self {
+        Self {
+            id: "older".into(),
+            earlier_history: None,
+            turn: turn.clone(),
+            kind: Kind::Older,
+            depth: 0,
+            gap: 20.,
+        }
     }
 
     pub fn text(&self) -> Option<&str> {

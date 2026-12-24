@@ -1,3 +1,4 @@
+mod activity;
 #[cfg(test)]
 mod bot_tests;
 mod conversation;
@@ -34,6 +35,7 @@ pub(crate) enum Request {
     Refresh,
     Log(crate::api::Resource),
     Older(String),
+    EarlierActivity(String),
     Details(String, String),
     Tool(String, Key, u64),
     AgentInput(String, Key, u64),

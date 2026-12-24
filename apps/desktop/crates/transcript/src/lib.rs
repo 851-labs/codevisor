@@ -197,8 +197,8 @@ impl TranscriptPane {
             cx.defer(move |cx| {
                 let _ = weak.update(cx, |pane, cx| {
                     pane.selection.did_scroll();
-                    if near_top && let Some(cursor) = &pane.visible_history().before {
-                        pane.load(Request::Older(cursor.clone()), cx);
+                    if near_top && let Some(request) = pane.earlier_request() {
+                        pane.load(request, cx);
                     }
                     cx.notify();
                 });
@@ -264,7 +264,10 @@ impl TranscriptPane {
             Update::ModelFallback(notice) => return cx.emit(*notice),
             Update::Progress(progress) => return cx.emit(progress),
             Update::Thread(Some(details)) => self.bot_thread.install(details, &self.client, cx),
-            Update::Thread(None) => cx.emit(bot_thread::Back),
+            Update::Thread(None) => {
+                self.ready = false;
+                cx.emit(bot_thread::Back);
+            }
             Update::Connection(status) => {
                 self.connection = if self.cached_display().is_some() {
                     status.map(|_| "Reconnecting…".into())

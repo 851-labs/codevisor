@@ -251,3 +251,137 @@ fn socket_tracks_global_continuity_but_only_delivers_the_open_thread() {
         Ok(Change::Reload)
     ));
 }
+
+#[test]
+fn reopens_with_retained_pages_and_catches_up_after_101_missed_messages() {
+    use crate::bot_thread::Recent;
+    use std::sync::Arc;
+    let details = Arc::new(thread(agent()));
+    let batch = |range: std::ops::RangeInclusive<u64>| {
+        let more = *range.start() > 1;
+        page(range.map(|n| message(n, agent(), "same")).collect(), more)
+    };
+    let mut log = Log::default();
+    log.merge(&details, batch(101..=150), None).unwrap();
+    log.merge(&details, batch(51..=100), Some(101)).unwrap();
+    let mut recent = Recent::default();
+    recent.remember(details.clone(), &log.history());
+    assert!(recent.take("another").is_none());
+    let mut saved = recent.take("thread").unwrap();
+    assert!(recent.take("thread").is_none());
+    assert!(saved.thread.same_thread(&details));
+    let mut incoming = Log::default();
+    incoming.merge(&details, batch(202..=251), None).unwrap();
+    assert_eq!(saved.log.needs_earlier(&incoming), Some(202));
+    incoming
+        .merge(&details, batch(152..=201), Some(202))
+        .unwrap();
+    assert_eq!(saved.log.needs_earlier(&incoming), Some(152));
+    incoming
+        .merge(&details, batch(102..=151), Some(152))
+        .unwrap();
+    assert_eq!(saved.log.needs_earlier(&incoming), None);
+    saved.log.join(incoming);
+    assert_eq!(saved.log.cursor(), Some(51));
+    assert_eq!(saved.log.len(), 201);
+    saved.log.merge(&details, batch(1..=50), Some(51)).unwrap();
+    assert_eq!(saved.log.cursor(), None);
+    assert_eq!(saved.log.len(), 251);
+    assert!(
+        saved
+            .log
+            .history()
+            .turns
+            .iter()
+            .enumerate()
+            .all(|(index, turn)| turn.item.sequence == index as u64 + 1)
+    );
+}
+
+#[test]
+fn thread_history_can_follow_a_rename_but_not_a_replacement() {
+    let initial = thread(agent());
+    let mut changed = agent();
+    changed["name"] = json!("Renamed");
+    let mut renamed = thread(changed);
+    renamed.bot.name = "Renamed bot".into();
+    assert!(initial.same_thread(&renamed));
+    renamed.peer.agent_id = "replacement".into();
+    assert!(!initial.same_thread(&renamed));
+    let mut other = thread(agent());
+    other.peer.machine_id = Some("new".into());
+    assert!(!initial.same_thread(&other));
+    let mut other = thread(agent());
+    other.bot.server_id = "other".into();
+    assert!(!initial.same_thread(&other));
+    let mut other = thread(agent());
+    other.bot.session_id = "later".into();
+    assert!(!initial.same_thread(&other));
+    let mut foreign = owner();
+    foreign["machineId"] = json!("unexpected");
+    let forged = from_value(message(1, foreign, "unrelated")).unwrap();
+    assert!(!initial.accepts(&forged));
+}
+
+#[test]
+fn conflicting_sequences_ids_and_skipped_pages_cannot_corrupt_the_reader() {
+    let details = thread(agent());
+    let mut log = Log::default();
+    log.merge(&details, page(vec![message(6, agent(), "end")], true), None)
+        .unwrap();
+    let mut conflict = message(6, agent(), "conflict");
+    conflict["id"] = json!("new");
+    assert!(log.posted(&details, from_value(conflict).unwrap()).is_err());
+    let mut duplicate = message(5, owner(), "new");
+    duplicate["id"] = json!("message-6");
+    let mut next = duplicate.clone();
+    next["sequence"] = json!(7);
+    assert!(log.posted(&details, from_value(next).unwrap()).is_err());
+    let fifth = message(5, owner(), "new");
+    let mut copy = fifth.clone();
+    copy["sequence"] = json!(4);
+    for invalid in [
+        vec![duplicate],
+        vec![message(4, owner(), "gap")],
+        vec![message(2, owner(), "skipped"), fifth.clone()],
+        vec![copy, fifth.clone()],
+        vec![fifth.clone(), fifth.clone()],
+        vec![],
+    ] {
+        assert!(log.merge(&details, page(invalid, false), Some(6)).is_err());
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.cursor(), Some(6));
+    }
+    let mut replacement = Log::default();
+    let mut unrelated = message(6, owner(), "replacement");
+    unrelated["id"] = json!("other");
+    replacement
+        .merge(&details, page(vec![unrelated], true), None)
+        .unwrap();
+    log.merge(&details, page(vec![fifth], true), Some(6))
+        .unwrap();
+    log.join(replacement);
+    assert_eq!(log.len(), 1);
+    assert_eq!(log.cursor(), Some(6));
+}
+
+#[test]
+fn retaining_only_the_recent_tail_keeps_an_older_cursor() {
+    use crate::bot_thread::Recent;
+    let details = std::sync::Arc::new(thread(agent()));
+    let mut log = Log::default();
+    log.merge(
+        &details,
+        page(
+            (1..=520).map(|s| message(s, agent(), "text")).collect(),
+            false,
+        ),
+        None,
+    )
+    .unwrap();
+    let mut recent = Recent::default();
+    recent.remember(details, &log.history());
+    let saved = recent.take("thread").unwrap();
+    assert_eq!(saved.log.len(), 512);
+    assert_eq!(saved.log.cursor(), Some(9));
+}

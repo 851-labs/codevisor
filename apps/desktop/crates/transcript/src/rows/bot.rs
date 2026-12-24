@@ -13,6 +13,12 @@ pub(crate) fn bot_timeline(
 ) -> Vec<Line> {
     let stopped = stopped_turn(context);
     let mut rows = project(messages, disclosure);
+    if messages.before.is_none()
+        && context.before.is_some()
+        && let Some(turn) = messages.turns.first().or_else(|| context.turns.first())
+    {
+        rows.insert(0, Row::older(turn));
+    }
     if stopped.is_some() {
         while rows.last().is_some_and(|row| row.kind == Kind::Notice) {
             rows.pop();
@@ -82,7 +88,9 @@ fn timed_rows(context: &History, interactive: bool) -> Vec<Timed> {
         let item = &turn.item;
         if let Some(event) = &turn.event {
             entries.push(Timed {
-                time: parse(&item.started_at).or(starts[index]),
+                time: parse(&item.created_at)
+                    .or_else(|| parse(&item.started_at))
+                    .or(starts[index]),
                 line: line(turn, "event", Kind::Event(event.clone())),
             });
             continue;

@@ -85,6 +85,12 @@ node apps/desktop/dev.mjs test --locked --workspace --exclude desktop-voice --ex
 node apps/desktop/dev.mjs test --locked -p desktop-core --test development -- --ignored
 ```
 
+To exercise thread history, use a disposable bot whose newest transcript item follows a thread event. The test reads the latest item, pages back to the event and opens its read-only thread on the same worktree server.
+
+```sh
+CODEVISOR_DESKTOP_TEST_SESSION='bot-session-id' node apps/desktop/dev.mjs test --locked -p desktop-transcript --lib -- --ignored loads_worktree_bot_thread_from_an_earlier_activity_page
+```
+
 The terminal regression test starts and stops two disposable shells with a unique key on the running worktree server. It checks that closing an old pane leaves the replacement shell available. It sends no shell commands.
 
 ```sh
