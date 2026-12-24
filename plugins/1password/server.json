@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "dev.codevisor/1password",
   "title": "1Password",
-  "description": "Manage passwords, move items between vaults and create vaults in 1Password.",
+  "description": "Find logins, passwords and API keys, manage items and create vaults in 1Password.",
   "version": "1.0.0",
   "websiteUrl": "https://www.1password.dev/service-accounts/get-started",
   "icons": [
@@ -93,7 +93,7 @@
           },
           {
             "name": "move_item",
-            "description": "Move an item to another vault with 1Password CLI (op). Requires write access to both vaults and confirm set to true. The item gets a new ID.",
+            "description": "Move an item between vaults using the connected service account. Requires write access to both vaults and confirm set to true. The item gets a new ID.",
             "effects": "write"
           },
           {
@@ -106,7 +106,7 @@
         "skills": [
           {
             "name": "1password",
-            "description": "Manage credentials, move items and create vaults in 1Password."
+            "description": "Use when working with 1Password vaults, logins, passwords, API keys, secrets or op:// references."
           }
         ],
         "panes": [],

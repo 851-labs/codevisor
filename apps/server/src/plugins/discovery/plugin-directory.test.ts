@@ -63,7 +63,7 @@ describe("plugin directory", () => {
       accounts: [],
       tools: ["emit", "list_recent", "show_events"],
       events: ["test.ping", "test.counter"],
-      skills: ["test-events"],
+      skills: ["test-events:test-events"],
       panes: ["Test events"]
     })
     expect(byName.get("Grafana")).toMatchObject({
