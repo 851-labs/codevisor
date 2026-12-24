@@ -1,3 +1,4 @@
+pub(super) mod configured;
 mod encode;
 mod platform;
 
@@ -30,12 +31,16 @@ pub(super) enum Zoom {
 
 impl TerminalPane {
     pub(super) fn zoom(&mut self, action: &Zoom, _: &mut Window, cx: &mut Context<Self>) {
-        self.font_size = match action {
+        let size = match action {
             Zoom::In => self.font_size + 1.,
             Zoom::Out => self.font_size - 1.,
             Zoom::Reset => crate::paint::FONT_SIZE,
-        }
-        .clamp(1., 255.);
+        };
+        self.set_size(size, cx);
+    }
+
+    fn set_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        self.font_size = size.clamp(1., 255.);
         self.pointer = Default::default();
         cx.notify();
     }
@@ -115,6 +120,11 @@ pub(super) struct Keyboard {
     reported_option: Option<OptionSide>,
 }
 
+fn prefers_text(event: &KeyDownEvent) -> bool {
+    let key = &event.keystroke;
+    event.prefer_character_input || (key.is_ime_in_progress() && key.key.chars().count() == 1)
+}
+
 impl Keyboard {
     fn modifiers(
         &mut self,
@@ -185,14 +195,22 @@ impl Keyboard {
         selected: bool,
     ) -> Option<Command> {
         let key = &event.keystroke;
-        if event.prefer_character_input
-            || (key.is_ime_in_progress() && key.key.chars().count() == 1)
-        {
+        if prefers_text(event) {
             return None;
         }
         if let Some(action) = shortcut(key, matches!(platform, Platform::Mac { .. }), selected) {
             return Some(action);
         }
+        self.raw_key(event, mode, platform)
+    }
+
+    fn raw_key(
+        &mut self,
+        event: &KeyDownEvent,
+        mode: TermMode,
+        platform: Platform,
+    ) -> Option<Command> {
+        let key = &event.keystroke;
         if key.modifiers.platform {
             return None;
         }
@@ -274,7 +292,17 @@ impl TerminalPane {
         self.bell = false;
         let selected = self.screen.as_ref().is_some_and(|s| s.selection.is_some());
         let platform = Platform::current(&self.settings, event.keystroke.modifiers, cx);
-        let Some(command) = self.keyboard.route(event, self.mode(), platform, selected) else {
+        let command = match self.configured_key(event, selected, window, cx) {
+            configured::Route::Consumed => {
+                cx.stop_propagation();
+                return;
+            }
+            configured::Route::Raw => self.keyboard.raw_key(event, self.mode(), platform),
+            configured::Route::Default => {
+                self.keyboard.route(event, self.mode(), platform, selected)
+            }
+        };
+        let Some(command) = command else {
             return;
         };
         match command {
@@ -324,8 +352,8 @@ fn shortcut(key: &Keystroke, mac: bool, selected: bool) -> Option<Command> {
     };
     if prompt {
         match name {
-            "up" => return Some(Command::Local(Local::Prompt(Prompt::Previous))),
-            "down" => return Some(Command::Local(Local::Prompt(Prompt::Next))),
+            "up" => return Some(Command::Local(Local::Prompt(Prompt::Previous, 1))),
+            "down" => return Some(Command::Local(Local::Prompt(Prompt::Next, 1))),
             _ => {}
         }
     }

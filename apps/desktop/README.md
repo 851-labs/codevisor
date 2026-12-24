@@ -79,6 +79,24 @@ The default build includes the workspace sidebar, split panes, chat, transcript,
 - Server-driven window and pane controls currently require macOS. The shared client-control API has no Linux or Windows client kind.
 - This client has its own local settings. It has no auto-updater or production startup integration. The Swift clients remain the reference for interaction and appearance.
 
+## Terminal shortcuts
+
+When running through the development launcher, put [Ghostty keybindings](https://ghostty.org/docs/config/keybind) in `ghostty/config` or `ghostty/config.ghostty` inside the printed Rust profile directory. The second file takes precedence. Use Terminal → Reload Ghostty Configuration to update open terminals.
+
+```ini
+keybind = performable:ctrl+c=copy_to_clipboard
+keybind = alt+left=esc:b
+keybind = ctrl+shift+y=text:\x15
+keybind = f8=scroll_to_top
+keybind = f9=scroll_to_bottom
+```
+
+The first example copies a selection when there is one. Otherwise Ctrl+C reaches the shell. The third sends Ctrl+U. Only use configuration you trust since mapped keys can send input to the connected machine.
+
+The Rust client supports individual key combinations for text, ESC and CSI input, selection, clipboard, scrolling, prompt navigation, font size, clear and reload. Multi-key sequences, global shortcuts, chained actions and key tables are unsupported. Codevisor's window, pane, palette and built-in editing shortcuts take precedence. `unbind` and `clear` apply to the terminal mappings. Multiline text uses the same safeguards as paste.
+
+## Local verification
+
 For a local regression run with the default app features, use the commands below. The last command reads from the running worktree server.
 
 ```sh

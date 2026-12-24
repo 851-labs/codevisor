@@ -77,7 +77,7 @@ pub(super) enum Effect {
 
 pub(super) enum Local {
     Scroll(Scroll),
-    Prompt(Prompt),
+    Prompt(Prompt, u8),
     Adjust(Adjustment),
     ScrollToSelection,
     Select(SelectionType, Point<usize>, Side),
@@ -335,7 +335,7 @@ impl Screen {
         }
         match action {
             Local::Scroll(scroll) => self.term.scroll_display(scroll),
-            Local::Prompt(direction) => self.prompts.jump(&mut self.term, direction),
+            Local::Prompt(direction, count) => self.prompts.jump(&mut self.term, direction, count),
             Local::Adjust(adjustment) => self.direction.adjust(&mut self.term, adjustment),
             Local::ScrollToSelection => {
                 if let Some(range) = self

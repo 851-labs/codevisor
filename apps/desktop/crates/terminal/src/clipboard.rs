@@ -261,7 +261,7 @@ impl TerminalPane {
         .detach();
     }
 
-    fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn paste_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         if !self.writable() || text.is_empty() || self.clipboard_prompt.is_some() {
             return;
         }

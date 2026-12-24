@@ -29,8 +29,9 @@ pub(super) fn unquote(value: &str) -> &str {
         .unwrap_or(value)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Settings {
+    pub bindings: crate::keyboard::configured::Bindings,
     pub font_families: Vec<String>,
     pub copy_on_select: &'static [ClipboardType],
     pub clear_on_copy: bool,
@@ -73,6 +74,7 @@ enum OptionAsAlt {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            bindings: Default::default(),
             font_families: Vec::new(),
             copy_on_select: PRIMARY,
             clear_on_copy: false,
@@ -124,6 +126,7 @@ impl Settings {
             _ => {}
         };
         match key {
+            "keybind" => self.bindings.apply(value),
             "font-family" if value.is_empty() => self.font_families.clear(),
             "font-family"
                 if self.font_families.len() < MAX_FONT_FAMILIES
