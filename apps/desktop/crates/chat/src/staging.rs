@@ -6,7 +6,8 @@ mod tests;
 
 use anyhow::{Context, Result, ensure};
 use desktop_core::download_name::is_portable_component;
-use desktop_media::preview::{DeviceFile, Kind};
+pub use desktop_media::preview::DeviceFile;
+use desktop_media::preview::Kind;
 use gpui::{Image, RenderImage};
 pub use pending::{PendingFiles, prepare};
 use serde::{Deserialize, Serialize};
@@ -83,9 +84,18 @@ pub enum Preview {
 
 impl StagedFile {
     pub fn device(&self, directory: &Path) -> Option<DeviceFile> {
+        self.checked_device(directory, || Ok(()))
+    }
+
+    pub fn checked_device(
+        &self,
+        directory: &Path,
+        verify: impl Fn() -> anyhow::Result<()> + Send + Sync + 'static,
+    ) -> Option<DeviceFile> {
         let staged = self.clone();
         let directory = directory.to_owned();
         DeviceFile::staged(self.name.clone(), move || {
+            verify()?;
             Ok(Attachment::open(&directory, staged.clone())
                 .with_context(|| staged.reattach_message())?
                 .file)

@@ -4,12 +4,13 @@ use std::mem;
 
 use desktop_transcript::AppAttribution;
 use gpui::{Context, Entity, Window};
+use gpui_component::input::InputContent;
 use serde::{Deserialize, Serialize};
 
 use crate::{
     ChatEvent, ChatPane,
     attachments::{Chip, Upload},
-    quotes,
+    quotes::{self, QuoteLinks},
     retention::Retained,
 };
 
@@ -17,6 +18,8 @@ use crate::{
 #[serde(default, rename_all = "camelCase")]
 pub struct ComposerDraft {
     prompt: String,
+    #[serde(skip_serializing_if = "QuoteLinks::is_implicit")]
+    quote_links: QuoteLinks,
     #[serde(with = "files")]
     attachments: Vec<Upload>,
     goal: GoalMode,
@@ -30,10 +33,21 @@ enum GoalMode {
     Armed,
     Editing {
         original: String,
+        #[serde(default, skip_serializing_if = "QuoteLinks::is_implicit")]
+        links: QuoteLinks,
     },
 }
 
 impl ComposerDraft {
+    pub fn with_quote_links(mut self, links: QuoteLinks) -> Self {
+        self.quote_links = links;
+        self
+    }
+
+    fn content(&self) -> InputContent {
+        self.quote_links.restore(self.prompt.clone())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.prompt.is_empty()
             && self.attachments.is_empty()
@@ -111,11 +125,13 @@ impl DraftState {
         true
     }
 
-    fn change_text(&mut self, prompt: String) -> Option<ChatEvent> {
-        if self.queue.is_some() || self.saved.prompt == prompt {
+    fn change_text(&mut self, (prompt, links): (String, QuoteLinks)) -> Option<ChatEvent> {
+        if self.queue.is_some() || (self.saved.prompt == prompt && self.saved.quote_links == links)
+        {
             return None;
         }
         self.saved.prompt = prompt;
+        self.saved.quote_links = links;
         Some(self.changed())
     }
 
@@ -131,6 +147,7 @@ impl DraftState {
         self.saved.goal = match objective {
             Some(text) => GoalMode::Editing {
                 original: mem::replace(&mut self.saved.prompt, text),
+                links: mem::take(&mut self.saved.quote_links),
             },
             None => GoalMode::Armed,
         };
@@ -139,8 +156,14 @@ impl DraftState {
 
     fn end_goal(&mut self, submitted: bool) -> ChatEvent {
         match mem::take(&mut self.saved.goal) {
-            GoalMode::Editing { original } => self.saved.prompt = original,
-            GoalMode::Armed if submitted => self.saved.prompt.clear(),
+            GoalMode::Editing { original, links } => {
+                self.saved.prompt = original;
+                self.saved.quote_links = links;
+            }
+            GoalMode::Armed if submitted => {
+                self.saved.prompt.clear();
+                self.saved.quote_links = QuoteLinks::default();
+            }
             _ => {}
         }
         self.changed()
@@ -226,7 +249,9 @@ impl ChatPane {
         self.recall_task = None;
         self.history.reset_cursor();
         if self.draft.queue_id().is_none()
-            && let Some(event) = self.draft.change_text(quotes::prompt(self.editor.read(cx)))
+            && let Some(event) = self
+                .draft
+                .change_text(QuoteLinks::capture(self.editor.read(cx)))
         {
             self.retention.emit(event, cx);
         }
@@ -249,7 +274,7 @@ impl ChatPane {
 
     fn show_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.history.reset_cursor();
-        self.set_editor(self.draft.saved.prompt.clone(), false, window, cx);
+        self.set_content(self.draft.saved.content(), false, window, cx);
     }
 
     pub(crate) fn set_editor(
@@ -259,9 +284,19 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.set_content(quotes::restore(text), start, window, cx);
+    }
+
+    fn set_content(
+        &mut self,
+        content: InputContent,
+        start: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.recall_task = None;
         self.editor.update(cx, |editor, cx| {
-            editor.set_value(quotes::restore(text), window, cx);
+            editor.set_value(content, window, cx);
             let caret = if start { 0 } else { editor.text().len() };
             editor.set_selected_range(caret..caret, cx);
         });
@@ -368,18 +403,28 @@ mod tests {
         let mut files = Vec::new();
         let prompt =
             "  🐚 <codevisor-quote role=\"assistant\" message=\"42\">a\nb</codevisor-quote> ";
-        let original = snapshot(state.change_text(prompt.into()).unwrap());
+        let original = snapshot(
+            state
+                .change_text((prompt.into(), QuoteLinks::default()))
+                .unwrap(),
+        );
         assert_eq!(to_value(&original).unwrap()["prompt"], prompt);
         let source =
             serde_json::from_value(json!({"kind":"app","viewId":"view","plugin":"Charts"}))
                 .unwrap();
         state.begin_queue("first".into(), Some(source), &mut files);
         assert_eq!(state.queue_attribution().unwrap().sender(), "Charts");
-        assert_eq!(state.change_text("queued edits".into()), None);
+        assert_eq!(
+            state.change_text(("queued edits".into(), QuoteLinks::default())),
+            None
+        );
         state.begin_queue("second".into(), None, &mut files);
         assert_eq!(state.queue_id(), Some("second"));
         assert_eq!(state.queue_attribution(), None);
-        assert_eq!(state.change_text(String::new()), None);
+        assert_eq!(
+            state.change_text((String::new(), QuoteLinks::default())),
+            None
+        );
         assert!(state.leave_queue(&mut files));
         assert_eq!(state.saved, original);
         assert!(snapshot(state.sent()).is_empty());
@@ -429,11 +474,19 @@ mod tests {
     fn restored_goal_revision_survives_queue_edits_and_restores_the_original_on_save_or_cancel() {
         for submitted in [false, true] {
             let mut state = DraftState::default();
-            state.change_text("unsent".into());
+            state.change_text(("unsent".into(), QuoteLinks::default()));
             state.begin_goal(Some("old objective".into()));
-            let empty = snapshot(state.change_text(String::new()).unwrap());
+            let empty = snapshot(
+                state
+                    .change_text((String::new(), QuoteLinks::default()))
+                    .unwrap(),
+            );
             assert!(!empty.is_empty());
-            let saved = snapshot(state.change_text("revised".into()).unwrap());
+            let saved = snapshot(
+                state
+                    .change_text(("revised".into(), QuoteLinks::default()))
+                    .unwrap(),
+            );
             let mut restored = DraftState {
                 saved: serde_json::from_value(to_value(saved).unwrap()).unwrap(),
                 ..Default::default()
@@ -453,10 +506,26 @@ mod tests {
     }
 
     #[test]
+    fn replacing_a_quote_with_the_same_literal_survives_goal_edit_and_restore() {
+        let text = r#"<codevisor-quote role="user" message="a">body</codevisor-quote>"#;
+        let mut state = DraftState::default();
+        state.change_text((text.into(), QuoteLinks::default()));
+        assert_eq!(state.saved.content().tokens().len(), 1);
+        let plain = serde_json::from_value(json!([])).unwrap();
+        let saved = snapshot(state.change_text((text.into(), plain)).unwrap());
+        assert!(saved.content().tokens().is_empty());
+        state.begin_goal(Some("other".into()));
+        state.saved = serde_json::from_value(to_value(state.saved).unwrap()).unwrap();
+        state.end_goal(false);
+        assert_eq!(state.saved, saved);
+        assert_eq!(state.saved.content().text().as_ref(), text);
+    }
+
+    #[test]
     fn new_goal_keeps_its_prompt_on_escape_and_clears_on_success() {
         let mut state = DraftState::default();
         assert!(snapshot(state.begin_goal(None)).is_empty());
-        state.change_text("new goal".into());
+        state.change_text(("new goal".into(), QuoteLinks::default()));
         assert!(state.runner_notice(false).is_some());
         assert_eq!(snapshot(state.end_goal(false)).prompt, "new goal");
         assert!(state.runner_notice(false).is_none());

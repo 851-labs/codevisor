@@ -39,7 +39,7 @@ impl Launcher {
             .draft
             .files
             .iter()
-            .map(|item| item.device(&owner.directory));
+            .map(|item| self.draft.store.preview_file(item));
         let Some(group) = StagedAttachments::new(files, selected) else {
             self.attachments.error = Some(expected.reattach_message());
             cx.notify();

@@ -2,10 +2,9 @@ use crate::{
     ChatPane,
     action::{Delivery, SteerAction},
     outbox::{Message, Notice},
-    session::Attachment,
     upload::RUNNER_ATTACHMENTS_UNAVAILABLE,
 };
-use desktop_transcript::ComposerFile;
+use desktop_transcript::TranscriptPane;
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, div, prelude::*, px,
@@ -71,19 +70,14 @@ impl ChatPane {
             .gap(px(8.))
             .when(!blocked, |body| {
                 body.children(
-                    message
-                        .attachments
-                        .iter()
-                        .enumerate()
-                        .map(|(index, file)| attachment(message.id, index, file, cx)),
+                    (0..message.file_count).filter_map(|index| attachment(&message, index, cx)),
                 )
             })
-            .when(
-                blocked || message.file_count > message.attachments.len(),
-                |body| body.child(attachment_count(message.file_count, cx)),
-            )
+            .when(blocked, |body| {
+                body.child(attachment_count(message.file_count, cx))
+            })
             .when(!message.text.is_empty(), |body| {
-                body.child(bubble(message.text, cx))
+                body.child(bubble(message.text, &self.transcript, cx))
             });
         stack = stack.child(body);
         if let Some(sender) = message.sender {
@@ -250,10 +244,22 @@ fn send_progress(start: Instant, cx: &App) -> impl IntoElement + use<> {
     )
 }
 
-fn bubble(text: &str, cx: &App) -> Div {
+fn bubble(
+    text: &str,
+    transcript: &gpui::Entity<TranscriptPane>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let opacity = if cx.theme().is_dark() { 0.12 } else { 0.078 };
-    let text = crate::quotes::restore(text.to_owned()).text().to_string();
-    column()
+    let source = gpui::SharedString::from(text.to_owned());
+    let content = if text.contains("<codevisor-quote ") {
+        TranscriptPane::pending_text(source.clone(), transcript).into_any_element()
+    } else {
+        Label::new(source.clone())
+            .selectable(true)
+            .into_any_element()
+    };
+    let body = column()
+        .id("pending-text")
         .min_w_0()
         .max_w_full()
         .px(px(12.))
@@ -261,58 +267,49 @@ fn bubble(text: &str, cx: &App) -> Div {
         .rounded(px(16.))
         .bg(cx.theme().foreground.opacity(opacity))
         .line_height(px(16.))
-        .child(Label::new(text).selectable(true))
+        .child(content);
+    crate::quotes::copyable(body, source)
 }
 
 fn attachment(
-    message_id: &str,
+    message: &Message<'_>,
     index: usize,
-    file: &Attachment,
     cx: &Context<ChatPane>,
-) -> gpui::Stateful<Div> {
-    let id = message_id.to_owned();
-    let file_id = file.file_id.clone();
-    row()
-        .id(("attachment", index))
-        .role(gpui::Role::Button)
-        .aria_label(format!("Open {}", file.name))
-        .cursor_pointer()
-        .hover(|style| style.bg(cx.theme().foreground.opacity(0.1)))
-        .min_w_0()
-        .max_w_full()
-        .rounded(px(16.))
-        .bg(cx.theme().muted)
-        .px(px(12.))
-        .py(px(7.))
-        .gap(px(6.))
-        .child(icon(IconName::File, 18.).text_color(cx.theme().muted_foreground))
-        .child(
-            div()
-                .min_w_0()
-                .max_w(px(212.))
-                .truncate()
-                .text_ellipsis_middle()
-                .child(file.name.clone()),
-        )
-        .on_click(cx.listener(move |pane, _, window, cx| {
-            let Some(message) = pane.outbox.read(cx).entries.messages().find(|message| {
-                message.id == id
-                    && message
-                        .attachments
-                        .get(index)
-                        .is_some_and(|file| file.file_id == file_id)
-            }) else {
-                return;
-            };
-            let files = message
-                .attachments
-                .iter()
-                .map(|file| ComposerFile::Uploaded(file.into()))
-                .collect();
-            pane.transcript.update(cx, |transcript, cx| {
-                transcript.open_composer_attachments(files, index, window, cx);
-            });
-        }))
+) -> Option<gpui::Stateful<Div>> {
+    let file = message.pending_file(index, cx)?;
+    let label = if file.target.is_some() {
+        format!("Open {}", file.name)
+    } else {
+        format!("{} is unavailable", file.name)
+    };
+    Some(
+        row()
+            .id(("attachment", index))
+            .aria_label(label)
+            .when(file.target.is_none(), |item| item.opacity(0.55))
+            .when_some(file.target, |item, target| {
+                item.role(gpui::Role::Button)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(cx.theme().foreground.opacity(0.1)))
+                    .on_click(cx.listener(move |pane, _, window, cx| target.open(pane, window, cx)))
+            })
+            .min_w_0()
+            .max_w_full()
+            .rounded(px(16.))
+            .bg(cx.theme().muted)
+            .px(px(12.))
+            .py(px(7.))
+            .gap(px(6.))
+            .child(icon(IconName::File, 18.).text_color(cx.theme().muted_foreground))
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w(px(212.))
+                    .truncate()
+                    .text_ellipsis_middle()
+                    .child(file.name.to_owned()),
+            ),
+    )
 }
 
 fn attachment_count(count: usize, cx: &App) -> Div {

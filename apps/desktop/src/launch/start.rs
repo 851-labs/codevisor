@@ -513,7 +513,11 @@ impl Chat {
 }
 
 pub(super) fn title(prompt: &str) -> String {
-    let line = prompt.trim().lines().next().unwrap_or("New session");
+    let readable = prompt
+        .contains("<codevisor-quote ")
+        .then(|| desktop_transcript::QuotedPrompt::from_prompt(prompt));
+    let source = readable.as_ref().map_or(prompt, |message| message.text());
+    let line = source.trim().lines().next().unwrap_or("New session");
     let mut chars = line.graphemes(true);
     let mut title = chars.by_ref().take(48).collect::<String>();
     if chars.next().is_some() {
@@ -771,6 +775,12 @@ mod tests {
     fn titles_follow_swift_first_line_and_extended_grapheme_limit() {
         assert_eq!(title(" \nFirst\nSecond"), "First");
         assert_eq!(title(" \n"), "New session");
+        assert_eq!(
+            title(
+                r#"Consider <codevisor-quote role="assistant" message="1">this</codevisor-quote> too"#
+            ),
+            "Consider “this” too"
+        );
         let family = "👨‍👩‍👧‍👦".repeat(48);
         assert_eq!(title(&family), family);
         assert_eq!(title(&format!("{family}x")), format!("{family}…"));

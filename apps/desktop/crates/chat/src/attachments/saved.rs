@@ -6,15 +6,19 @@ use crate::{
 };
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::{Client, download_name::is_portable_component};
+use desktop_media::preview::DeviceFile;
 use desktop_ui::run;
 use gpui::{App, Context, Entity};
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, sync::Arc};
 
+type Preview = dyn Fn(&StagedFile) -> Option<DeviceFile> + Send + Sync;
+
 #[derive(Clone)]
 pub(crate) struct FileStore {
     scope: String,
     directory: PathBuf,
+    preview: Arc<Preview>,
     verify: Arc<dyn Fn() -> Result<()> + Send + Sync>,
 }
 
@@ -24,9 +28,10 @@ impl ChatPane {
         scope: String,
         directory: PathBuf,
         verify: impl Fn() -> Result<()> + Send + Sync + 'static,
+        preview: impl Fn(&StagedFile) -> Option<DeviceFile> + Send + Sync + 'static,
     ) {
         self.file_store = (!self.api.client.is_runner() && !scope.trim().is_empty())
-            .then(|| FileStore::new(scope, directory, verify));
+            .then(|| FileStore::new(scope, directory, verify, preview));
     }
 }
 
@@ -90,11 +95,13 @@ impl FileStore {
         scope: String,
         directory: PathBuf,
         verify: impl Fn() -> Result<()> + Send + Sync + 'static,
+        preview: impl Fn(&StagedFile) -> Option<DeviceFile> + Send + Sync + 'static,
     ) -> Self {
         Self {
             scope,
             directory,
             verify: Arc::new(verify),
+            preview: Arc::new(preview),
         }
     }
 
@@ -147,9 +154,7 @@ impl FileStore {
     }
 
     pub(super) fn local(&self, file: &StagedFile) -> Option<desktop_transcript::ComposerFile> {
-        Some(desktop_transcript::ComposerFile::Staged(
-            file.device(&self.directory)?,
-        ))
+        (self.preview)(file).map(desktop_transcript::ComposerFile::Staged)
     }
 }
 

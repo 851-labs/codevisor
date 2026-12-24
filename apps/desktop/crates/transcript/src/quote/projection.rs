@@ -59,7 +59,7 @@ impl QuotedPrompt {
         selection_prompt(&text, range.start..end, selected, labels)
     }
 
-    pub(crate) fn displayed(source: &str) -> String {
+    pub fn displayed(source: &str) -> String {
         display(source).0
     }
 }

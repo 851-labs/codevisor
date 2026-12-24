@@ -6,6 +6,7 @@ mod paths;
 mod pending;
 #[cfg(test)]
 mod pending_tests;
+mod previews;
 mod recovery;
 mod side;
 pub(crate) use side::{local_session, side_storage};
@@ -54,6 +55,7 @@ pub struct Drafts {
     receipts: profile::Receipts,
     profile: profile::Directory,
     pub attachments: PathBuf,
+    previews: previews::Previews,
 }
 
 impl Drafts {
@@ -80,6 +82,7 @@ impl Drafts {
                 receipts,
                 profile,
                 attachments,
+                previews: Default::default(),
             },
             writer,
         ))
@@ -156,6 +159,7 @@ impl Drafts {
 
     pub fn clear(&mut self) -> Result<()> {
         self.generation += 1;
+        self.previews = Default::default();
         self.pending.send_modify(|pending| {
             *pending = Pending {
                 generation: self.generation,

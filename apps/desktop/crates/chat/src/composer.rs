@@ -2,6 +2,7 @@ mod commands;
 #[cfg(target_os = "linux")]
 mod file_paste;
 mod focus;
+pub use crate::quotes::{QuoteLinks, clipboard as quote_clipboard, paste as paste_quote};
 pub use commands::{ComposerConfig, ComposerSkills, Selection, Suggestions};
 #[cfg(target_os = "linux")]
 pub use file_paste::file_paste;

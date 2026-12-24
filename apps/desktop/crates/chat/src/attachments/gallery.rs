@@ -26,13 +26,13 @@ impl ChatPane {
     }
 }
 
-struct Gallery {
-    files: Vec<ComposerFile>,
-    selected: usize,
+pub(super) struct Gallery {
+    pub(super) files: Vec<ComposerFile>,
+    pub(super) selected: usize,
 }
 
 impl Gallery {
-    fn new<'a>(chips: impl Iterator<Item = &'a Chip>, clicked: usize) -> Option<Self> {
+    pub(super) fn new<'a>(chips: impl Iterator<Item = &'a Chip>, clicked: usize) -> Option<Self> {
         let mut files = Vec::new();
         let mut selected = None;
         for (index, chip) in chips.enumerate() {
@@ -70,7 +70,10 @@ impl Chip {
                     image: image.clone(),
                 }),
             },
-            Transfer::Failed(_) => None,
+            Transfer::Failed(_) => match self.source.as_ref()? {
+                Source::Staged(file) => self.store.as_ref()?.local(file),
+                _ => None,
+            },
         }
     }
 }

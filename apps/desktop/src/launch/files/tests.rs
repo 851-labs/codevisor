@@ -91,3 +91,75 @@ async fn discarding_a_submission_preserves_all_other_attachment_references() -> 
     assert!(!paths[3].exists());
     Ok(())
 }
+
+#[tokio::test]
+async fn opened_siblings_survive_upload_until_the_last_gallery_closes() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let staged = restored();
+    let path = seed(&store.attachments, &staged, b"pending")?;
+    let first = store.preview_file(&staged).unwrap();
+    let second = store.preview_file(&staged).unwrap();
+    let thumbnail = first.clone();
+    {
+        let mut remove = std::pin::pin!(store.discard_file(staged));
+        assert!(futures_util::poll!(&mut remove).is_pending());
+        drop(first);
+        drop(second);
+        assert!(futures_util::poll!(&mut remove).is_pending());
+        assert_eq!(thumbnail.bytes(50).await?, b"pending");
+        drop(thumbnail);
+        remove.await;
+    }
+    assert!(!path.exists());
+    drop(store);
+    writer.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn closing_a_preview_checks_for_other_drafts_before_removing_anything() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let staged = restored();
+    let path = seed(&store.attachments, &staged, b"shared")?;
+    let viewer = store.preview_file(&staged).unwrap();
+    {
+        let mut remove = std::pin::pin!(store.discard_file(staged.clone()));
+        assert!(futures_util::poll!(&mut remove).is_pending());
+        let mut shared = crate::launch::LaunchDraft::default();
+        shared.files.push(staged);
+        store.save_launcher("second", Some("other"), Some(shared));
+        drop(viewer);
+        remove.await;
+    }
+    assert_eq!(disk::read(path)?, b"shared");
+    drop(store);
+    writer.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn profile_reset_revokes_even_an_open_preview_of_an_identical_file_id() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (mut store, writer) = Drafts::load(temp.path())?;
+    let staged = restored();
+    seed(&store.attachments, &staged, b"before")?;
+    let old = store.clone();
+    let viewer = store.preview_file(&staged).unwrap();
+    assert_eq!(viewer.bytes(50).await?, b"before");
+    store.clear()?;
+    store.cleared().await?;
+    let replacement = seed(&store.attachments, &staged, b"new")?;
+    assert!(viewer.bytes(50).await.is_err());
+    drop(viewer);
+    old.discard_file(staged.clone()).await;
+    assert_eq!(disk::read(replacement)?, b"new");
+    assert_eq!(
+        store.preview_file(&staged).unwrap().bytes(50).await?,
+        b"new"
+    );
+    drop((old, store));
+    writer.await?;
+    Ok(())
+}

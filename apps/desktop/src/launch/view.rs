@@ -235,14 +235,18 @@ impl Launcher {
         let weak = cx.weak_entity();
         let field = composer::editor(&self.editor, cx)
             .readonly(self.readonly())
-            .on_paste(move |item, _, cx| {
-                weak.update(cx, |this, cx| this.paste(item, cx))
-                    .unwrap_or(false)
+            .on_paste(move |item, window, cx| {
+                weak.update(cx, |this, cx| {
+                    this.readonly()
+                        || this.paste(item, cx)
+                        || composer::paste_quote(&this.editor, item, window, cx)
+                })
+                .unwrap_or(false)
             });
         #[cfg(target_os = "linux")]
         let clipboard = self.clipboard(cx);
         #[cfg(not(target_os = "linux"))]
-        let clipboard = div();
+        let clipboard = composer::quote_clipboard(&self.editor);
         let input = column()
             .gap(px(4.))
             .when(!self.draft.files.is_empty(), |d| {

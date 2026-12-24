@@ -37,6 +37,7 @@ impl ComposerDraft {
     pub fn unsent(prompt: String, goal: bool, files: &[StagedFile], scope: &str) -> Self {
         Self {
             prompt,
+            quote_links: Default::default(),
             attachments: files
                 .iter()
                 .cloned()

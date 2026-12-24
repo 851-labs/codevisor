@@ -85,6 +85,10 @@ impl QuotedPrompt {
         Some(single_tag(markup)?.text)
     }
 
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
     pub fn has_quotes(&self) -> bool {
         !self.quotes.is_empty()
     }
@@ -135,7 +139,7 @@ impl QuotedPrompt {
             Metadata::Linked {
                 codevisor_quoted_prompt,
                 codevisor_quote_ranges,
-            } => Self::from_ranges(&codevisor_quoted_prompt, codevisor_quote_ranges)?,
+            } => Self::from_ranges(&codevisor_quoted_prompt, &codevisor_quote_ranges)?,
             Metadata::Legacy {
                 codevisor_quoted_prompt,
             } => Self::from_prompt(&codevisor_quoted_prompt),
@@ -174,13 +178,13 @@ impl QuotedPrompt {
         }));
     }
 
-    fn from_ranges(source: &str, ranges: Vec<Range<usize>>) -> Option<Self> {
+    pub fn from_ranges(source: &str, ranges: &[Range<usize>]) -> Option<Self> {
         let mut prompt = Self::default();
         let mut cursor = 0;
         for range in ranges {
             prompt.push_str(source.get(cursor..range.start)?);
             cursor = range.end;
-            prompt.push_quote(source.get(range)?)?;
+            prompt.push_quote(source.get(range.clone())?)?;
         }
         prompt.push_str(source.get(cursor..)?);
         Some(prompt)
