@@ -18,6 +18,7 @@ use desktop_core::Client;
 use desktop_ui::run;
 use edit::Edit;
 use gpui::{prelude::*, *};
+use gpui_component::WindowExt;
 use gpui_component::input::{InputEvent, InputState};
 use keys::{Open, TypeSelect};
 use model::{Entry, Listing, Model};
@@ -25,6 +26,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 
 pub(super) struct Tree {
+    active: Box<dyn Fn(&App) -> bool>,
     client: Client,
     file_source: Arc<Client>,
     model: Model,
@@ -85,6 +87,7 @@ impl Tree {
         )
         .detach();
         let mut tree = Self {
+            active: Box::new(|_| true),
             file_source: Arc::new(client.clone()),
             client,
             model: Model::new(root),
@@ -118,6 +121,14 @@ impl Tree {
     pub fn select_file(&mut self, path: &str, cx: &mut Context<Self>) {
         self.model.select_path(path);
         cx.notify();
+    }
+
+    pub(super) fn set_activation_guard(&mut self, guard: impl Fn(&App) -> bool + 'static) {
+        self.active = Box::new(guard);
+    }
+
+    fn can_activate(&self, window: &mut Window, cx: &mut App) -> bool {
+        !window.has_active_dialog(cx) && (self.active)(cx)
     }
 
     pub fn compact(mut self) -> Self {

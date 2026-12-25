@@ -19,7 +19,7 @@ use super::popup::Menu;
 use drag::Target;
 pub(super) use git::GitState;
 use groups::{Id, Listing};
-use keyboard::SidebarButton;
+pub(super) use keyboard::SidebarButton;
 pub(super) use sections::SectionState;
 
 use super::{Desk, commands::Command};

@@ -1,7 +1,7 @@
 #[cfg(feature = "voice")]
 mod calls;
 
-use super::{Desk, commands::Command, panels::Side};
+use super::{Desk, commands::Command, panels::Side, sidebar::SidebarButton};
 use crate::controls::{keyboard_button, panel_toggle, tool};
 use desktop_ui::{column, row};
 use gpui::{Context, FontWeight, Window, WindowControlArea, div, prelude::*, px};
@@ -45,11 +45,11 @@ impl Desk {
                     .opacity(0.)
                     .map(|d| keyboard_button(d, cx))
                     .group_hover("inspector-header", |style| style.opacity(1.))
-                    .on_click(cx.listener(|desk, _, window, cx| {
+                    .on_sidebar_action(cx, |desk, _, window, cx| {
                         if let Some(i) = &desk.inspector {
                             i.view.update(cx, |v, cx| v.search_files(window, cx));
                         }
-                    })),
+                    }),
                 )
             })
     }

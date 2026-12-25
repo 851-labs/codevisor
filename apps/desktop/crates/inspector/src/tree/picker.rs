@@ -1,5 +1,5 @@
 use super::{entry::file_icon, *};
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Activate, column, icon, muted, row};
 use gpui_component::{
     ActiveTheme,
     input::{Escape, Input, MoveDown, MoveUp, Search},
@@ -206,7 +206,7 @@ impl Tree {
         let active = picker.cursor == Some(index);
         let tip = entry.path.clone();
         let clicked = entry.clone();
-        line.id(("open-choice", index))
+        line.id(entry.row_id())
             .role(Role::Button)
             .aria_label(relative.clone())
             .rounded(px(6.))
@@ -231,11 +231,13 @@ impl Tree {
                 s.child(div().flex_1()).child(icon(I::ChevronRight, 12.))
             })
             .tooltip(move |win, cx| Tooltip::new(tip.clone()).build(win, cx))
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if this
-                    .picker
-                    .as_mut()
-                    .is_some_and(|picker| picker.choose(&clicked))
+            .on_activate(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if event.standard_click()
+                    && this.can_activate(window, cx)
+                    && this
+                        .picker
+                        .as_mut()
+                        .is_some_and(|picker| picker.choose(&clicked))
                 {
                     this.confirm(event.modifiers().secondary(cx), window, cx);
                     cx.notify();

@@ -3,7 +3,7 @@ use super::{
     *,
 };
 use crate::widgets::*;
-use desktop_ui::{column, muted, row};
+use desktop_ui::{Activate, column, muted, row};
 use gpui_component::{
     ActiveTheme, Sizable,
     input::{Copy, Escape, Input, MoveDown, Search, SelectAll},
@@ -32,17 +32,20 @@ impl Tree {
                 row
             })
             .tooltip(move |win, cx| Tooltip::new(tooltip.clone()).build(win, cx))
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if !event.standard_click() {
+            .on_activate(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                if !event.standard_click() || !this.can_activate(window, cx) {
                     return;
                 }
                 cx.stop_propagation();
-                this.focus.focus(window, cx);
-                let modifiers = event.modifiers();
-                let toggle = modifiers.secondary(cx);
                 let Some(ix) = this.model.row_index(&clicked) else {
                     return;
                 };
+                if matches!(&this.form, Some(Edit::Rename(path)) if path == &clicked.path) {
+                    return;
+                }
+                this.focus.focus(window, cx);
+                let modifiers = event.modifiers();
+                let toggle = modifiers.secondary(cx);
                 this.model.select(ix, modifiers.shift, toggle);
                 if !toggle && !modifiers.shift {
                     this.activate(ix, Open::click(event.click_count()), window, cx);
@@ -123,8 +126,13 @@ impl Tree {
                 }),
             )
             .child(
-                tool("refresh", I::RefreshCw, "Refresh files", cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                tool("refresh", I::RefreshCw, "Refresh files", cx).on_activate(cx.listener(
+                    |this, _, win, cx| {
+                        if this.can_activate(win, cx) {
+                            this.refresh(cx);
+                        }
+                    },
+                )),
             )
     }
 

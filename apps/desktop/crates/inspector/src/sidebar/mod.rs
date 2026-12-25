@@ -71,6 +71,7 @@ pub struct Inspector {
     show_harness: bool,
     focus: FocusHandle,
     tabs: tabs::TabStrip,
+    active: Box<dyn Fn(&App) -> bool>,
     offsets: HashMap<Tab, ScrollHandle>,
     collapsed: BTreeSet<String>,
     desktop: desktop::Desktop,
@@ -156,6 +157,7 @@ impl Inspector {
             show_harness: true,
             focus: cx.focus_handle().tab_stop(true),
             tabs: tabs::TabStrip::default(),
+            active: Box::new(|_| true),
             offsets: HashMap::new(),
             collapsed: BTreeSet::new(),
             desktop: desktop::Desktop::default(),
@@ -208,6 +210,15 @@ impl Inspector {
         inspector
     }
 
+    pub fn with_activation_guard(mut self, active: impl Fn(&App) -> bool + 'static) -> Self {
+        self.active = Box::new(active);
+        self
+    }
+
+    fn can_activate(&self, cx: &App) -> bool {
+        (self.active)(cx)
+    }
+
     pub fn tab(&self) -> InspectorTab {
         self.tab
     }
@@ -226,7 +237,9 @@ impl Inspector {
     }
 
     pub fn search_files(&self, window: &mut Window, cx: &mut App) {
-        if let Some(tree) = &self.tree {
+        if self.tab == Tab::Files
+            && let Some(tree) = &self.tree
+        {
             tree.update(cx, |v, cx| v.focus_search(window, cx));
         }
     }
@@ -321,6 +334,21 @@ impl Inspector {
     }
 
     fn bind_tree(&mut self, tree: Entity<Tree>, window: &mut Window, cx: &mut Context<Self>) {
+        let owner = cx.weak_entity();
+        tree.update(cx, |tree, cx| {
+            let id = cx.entity_id();
+            tree.set_activation_guard(move |cx| {
+                owner.upgrade().is_some_and(|owner| {
+                    let inspector = owner.read(cx);
+                    inspector.tab == Tab::Files
+                        && inspector
+                            .tree
+                            .as_ref()
+                            .is_some_and(|tree| tree.entity_id() == id)
+                        && inspector.can_activate(cx)
+                })
+            });
+        });
         let routes = cx.subscribe_in(&tree, window, |this, tree, route: &FileRoute, win, cx| {
             tree.update(cx, |_, cx| {
                 this.tree_callbacks.routes.dispatch(route, win, cx)
