@@ -13,7 +13,7 @@ use crate::{
     api::{Display, Host, Reply, Target, Unavailable},
     clipboard::{ClipboardAction, Sharing},
     input::Input,
-    native, setup,
+    setup,
     simulator::DeviceState,
 };
 
@@ -95,7 +95,7 @@ pub struct Snapshot {
     pub selected: Option<String>,
     pub switching: Option<crate::selection::DisplaySwitch>,
     pub notice: Option<String>,
-    pub sound: Option<native::audio::Control>,
+    pub sound: Option<crate::audio::Control>,
     pub commands: Option<mpsc::Sender<Command>>,
     pub access: Access,
     pub request: Option<u64>,

@@ -225,7 +225,7 @@ pub async fn receive(
     pictures: Pictures,
     updates: &Updates,
     mut orientation: watch::Receiver<u8>,
-    sound: &super::audio::Sink,
+    sound: &crate::audio::Sink,
 ) -> Result<()> {
     let (send, mut decoded) = mpsc::channel::<Completed>(8);
     let mut layout: Option<Layout> = None;

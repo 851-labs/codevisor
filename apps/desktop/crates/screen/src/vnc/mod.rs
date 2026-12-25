@@ -7,7 +7,8 @@ mod resize;
 mod viewer;
 
 use crate::{
-    api::Host,
+    api::{Host, Reply},
+    audio,
     session::{Command, InputQueue, Pictures, Updates},
 };
 use anyhow::{Context, Result, bail};
@@ -35,15 +36,20 @@ async fn negotiate(
     Ok(connector.build()?.try_start().await?.finish()?)
 }
 
+fn sound_supported(mode: viewer::Mode, abilities: &[String]) -> bool {
+    mode != viewer::Mode::Preview && abilities.iter().any(|item| item == "vnc-audio-v1")
+}
+
 pub async fn view(
     host: &Host,
     display: &str,
-    lease: bool,
+    reply: &Reply,
     commands: &mut InputQueue,
     updates: &Updates,
     pictures: Pictures,
 ) -> Result<()> {
-    let mode = viewer::Mode::for_target(&host.target, lease);
+    let mode = viewer::Mode::for_target(&host.target, reply.control_lease);
+    let sound = sound_supported(mode, &reply.abilities).then(audio::Sink::default);
     let path = format!(
         "/v1/screen-sharing/vnc/socket?displayId={}",
         desktop_core::segment(display)
@@ -73,7 +79,11 @@ pub async fn view(
                     if mode != viewer::Mode::Preview
                         && text.len() <= crate::clipboard::MESSAGE_LIMIT + 1024 =>
                 {
-                    if let Ok(value) = serde_json::from_str(&text) {
+                    if let Some(payload) = text.strip_prefix("audio:") {
+                        if let Some(sound) = &sound {
+                            sound.receive_encoded(payload);
+                        }
+                    } else if let Ok(value) = serde_json::from_str(&text) {
                         incoming.send(value).await?;
                     }
                 }
@@ -100,7 +110,7 @@ pub async fn view(
         let (changes, requested) = watch::channel(resize::Requested::default());
         let adjust = resize::apply(requested, &vnc, host, display, updates);
         tokio::pin!(adjust);
-        let mut viewer = viewer::Viewer::new(&vnc, updates, send, mode, display, changes);
+        let mut viewer = viewer::Viewer::new(&vnc, updates, send.clone(), mode, display, changes);
         traffic.lock().unwrap().snapshot(true);
         viewer.start().await?;
         let mut refresh = time::interval(Duration::from_millis(33));
@@ -121,9 +131,55 @@ pub async fn view(
             }
         }
     };
+    let desktop = async {
+        tokio::select! {
+            result = read => result,
+            result = write => result,
+            result = session => result,
+        }
+    };
+    let Some(sound) = &sound else {
+        return desktop.await;
+    };
+    tokio::pin!(desktop);
     tokio::select! {
-        result = read => result,
-        result = write => result,
-        result = session => result,
+        result = &mut desktop => result,
+        _ = audio::run_vnc(send.clone(), sound, updates) => desktop.await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reopening_vnc_requires_new_permission_and_sends_nothing_while_silent() {
+        let (updates, view) = watch::channel(Default::default());
+        for _ in 0..2 {
+            let (output, mut rx) = output::Output::channel();
+            let sink = audio::Sink::default();
+            let mut task = Box::pin(audio::run_vnc(output, &sink, &updates));
+            assert!(futures::poll!(&mut task).is_pending());
+            let control = view.borrow().sound.clone().unwrap();
+            assert!(control.available());
+            assert!(!control.settings().enabled);
+            assert!(rx.try_recv().is_err());
+            drop(task);
+            assert!(rx.next().await.is_none());
+            assert!(!control.available());
+            control.apply(control.settings(), true, 70);
+            assert!(!control.settings().enabled);
+        }
+    }
+
+    #[test]
+    fn sound_requires_an_interactive_desktop_and_the_exact_vnc_ability() {
+        let advertised = ["unknown".to_owned(), "vnc-audio-v1".to_owned()];
+        assert!(!sound_supported(viewer::Mode::Preview, &advertised));
+        for mode in [viewer::Mode::Direct, viewer::Mode::Negotiated] {
+            assert!(sound_supported(mode, &advertised));
+            assert!(!sound_supported(mode, &[]));
+            assert!(!sound_supported(mode, &["vnc-audio-v10".to_owned()]));
+        }
     }
 }

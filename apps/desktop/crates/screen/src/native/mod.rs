@@ -1,5 +1,4 @@
 mod assembly;
-pub(crate) mod audio;
 mod control;
 mod display;
 mod timing;
@@ -7,6 +6,7 @@ mod video;
 
 use crate::{
     api::{Grant, Host, Reply, Target},
+    audio,
     session::{Failure, InputQueue, Pictures, Updates, refusal},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -216,7 +216,7 @@ pub async fn view(
     tokio::pin!(viewer);
     let result = tokio::select! {
         result = &mut viewer => result,
-        _ = audio::run(&connection, &sound, updates), if host.target.is_desktop() => viewer.await,
+        _ = audio::run_native(&connection, &sound, updates), if host.target.is_desktop() => viewer.await,
     };
     connection.close(0, "viewer closed");
     result

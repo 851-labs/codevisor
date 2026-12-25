@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod api;
+mod audio;
 mod clipboard;
 mod cursor;
 mod desktop_preview;

@@ -51,11 +51,11 @@ fn opus_sequence_wraps_and_invalid_or_late_packets_do_not_advance_it() {
 }
 
 #[derive(Default)]
-struct Wire(Mutex<Vec<[u8; 2]>>);
+struct Wire(Mutex<Vec<bool>>);
 
-impl Subscription for Wire {
-    async fn send_audio(&self, message: [u8; 2]) -> Result<()> {
-        self.0.lock().unwrap().push(message);
+impl Subscription for &Wire {
+    async fn set_audio(&mut self, enabled: bool) -> Result<()> {
+        self.0.lock().unwrap().push(enabled);
         Ok(())
     }
 }
@@ -70,6 +70,7 @@ async fn audio_requires_fresh_opt_in_and_local_readiness_then_stops_on_mute_or_f
         start.await.unwrap();
 
         let wire = Wire::default();
+        let mut stream = &wire;
         let sink = Sink::default();
         let volume = Arc::new(AtomicU8::new(0));
         let listener = Listener {
@@ -78,7 +79,7 @@ async fn audio_requires_fresh_opt_in_and_local_readiness_then_stops_on_mute_or_f
         };
         let (sender, mut packets) = mpsc::channel(1);
         let (events, mut status) = mpsc::channel(2);
-        let mut play = Box::pin(listener.listen(&mut settings, sender, &mut status, &wire));
+        let mut play = Box::pin(listener.listen(&mut settings, sender, &mut status, &mut stream));
         assert!(futures::poll!(&mut play).is_pending());
         sink.receive(&SILENCE);
         assert!(packets.try_recv().is_err());
@@ -86,7 +87,7 @@ async fn audio_requires_fresh_opt_in_and_local_readiness_then_stops_on_mute_or_f
 
         events.try_send(Event::Ready).unwrap();
         assert!(futures::poll!(&mut play).is_pending());
-        assert_eq!(*wire.0.lock().unwrap(), [[1, 0]]);
+        assert_eq!(*wire.0.lock().unwrap(), [true]);
         sink.receive(&SILENCE);
         sink.receive(&SILENCE);
         assert_eq!(packets.try_recv().unwrap().sequence, 0x01020304);
@@ -101,7 +102,7 @@ async fn audio_requires_fresh_opt_in_and_local_readiness_then_stops_on_mute_or_f
             control.apply(control.settings(), false, 55);
         }
         assert_eq!(play.await.unwrap(), fail);
-        assert_eq!(*wire.0.lock().unwrap(), [[1, 0], [1, 1]]);
+        assert_eq!(*wire.0.lock().unwrap(), [true, false]);
         assert_eq!(volume.load(Ordering::Relaxed), 0);
         assert!(packets.is_closed());
     }
@@ -114,13 +115,14 @@ async fn closing_or_muting_during_startup_never_subscribes() {
         control.apply(control.settings(), true, 60);
         let sink = Sink::default();
         let wire = Wire::default();
+        let mut stream = &wire;
         let listener = Listener {
             sink: &sink,
             volume: Arc::default(),
         };
         let (sender, packets) = mpsc::channel(1);
         let (events, mut status) = mpsc::channel(2);
-        let mut play = Box::pin(listener.listen(&mut settings, sender, &mut status, &wire));
+        let mut play = Box::pin(listener.listen(&mut settings, sender, &mut status, &mut stream));
         assert!(futures::poll!(&mut play).is_pending());
         if mute {
             control.apply(control.settings(), false, 60);
@@ -139,6 +141,7 @@ async fn cancelling_the_session_immediately_silences_output_and_closes_the_packe
     control.apply(control.settings(), true, 100);
     let sink = Sink::default();
     let wire = Wire::default();
+    let mut stream = &wire;
     let volume = Arc::new(AtomicU8::new(0));
     let listener = Listener {
         sink: &sink,
@@ -147,10 +150,10 @@ async fn cancelling_the_session_immediately_silences_output_and_closes_the_packe
     let (sender, mut packets) = mpsc::channel(1);
     let (events, mut status) = mpsc::channel(2);
     events.try_send(Event::Ready).unwrap();
-    let mut play = Box::pin(listener.listen(&mut settings, sender, &mut status, &wire));
+    let mut play = Box::pin(listener.listen(&mut settings, sender, &mut status, &mut stream));
     assert!(futures::poll!(&mut play).is_pending());
     assert_eq!(volume.load(Ordering::Relaxed), 100);
-    assert_eq!(*wire.0.lock().unwrap(), [[1, 0]]);
+    assert_eq!(*wire.0.lock().unwrap(), [true]);
     drop(play);
     assert_eq!(volume.load(Ordering::Relaxed), 0);
     sink.receive(&SILENCE);
@@ -244,4 +247,53 @@ fn output_adapts_to_mono_integer_and_multichannel_devices_across_callbacks() {
     let mut muted = [0u16; 2];
     buffer.render(&mut muted, 2, 44_100, 0.);
     assert_eq!(muted, [32768; 2]);
+}
+
+#[test]
+fn encoded_vnc_audio_is_discarded_unless_a_playback_slot_is_open() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let sink = Sink::default();
+    let valid = STANDARD.encode(SILENCE);
+    sink.receive_encoded(&valid);
+    let (sender, mut packets) = mpsc::channel(1);
+    *sink.0.lock().unwrap() = Some(sender);
+    assert!(packets.try_recv().is_err());
+    for invalid in [
+        "",
+        "subscribe",
+        "unsubscribe",
+        "!bad!",
+        &valid[..valid.len() - 1],
+    ] {
+        sink.receive_encoded(invalid);
+    }
+    for index in [0, 1, 14, 15] {
+        let mut bad = SILENCE;
+        bad[index] = 0;
+        sink.receive_encoded(&STANDARD.encode(bad));
+    }
+    let mut large = SILENCE.to_vec();
+    for length in [4097, 4098, 4099, 65536] {
+        large.resize(length, 0);
+        sink.receive_encoded(&STANDARD.encode(&large));
+    }
+    assert!(packets.try_recv().is_err());
+    sink.receive_encoded(&valid);
+    large.resize(4096, 0);
+    sink.receive_encoded(&STANDARD.encode(&large));
+    let packet = packets.try_recv().unwrap();
+    assert_eq!(packet.sequence, 0x01020304);
+    assert_eq!(&*packet.payload, &[0xfc, 0xff, 0xfe]);
+    assert!(packets.try_recv().is_err());
+    let mut decoder = Decoder::new().unwrap();
+    let (gap, samples) = decoder.decode(packet).unwrap();
+    assert_eq!(gap, 0);
+    assert!(samples.iter().all(|sample| sample.abs() < 0.001));
+    sink.receive_encoded(&STANDARD.encode(&large));
+    assert_eq!(packets.try_recv().unwrap().payload.len(), 4096 - 16);
+    let guard = sink.0.lock().unwrap();
+    sink.receive_encoded(&valid);
+    assert!(packets.try_recv().is_err());
+    drop(guard);
 }
