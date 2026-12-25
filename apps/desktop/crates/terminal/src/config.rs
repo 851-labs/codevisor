@@ -119,7 +119,7 @@ impl TerminalPane {
     }
 
     fn apply_config(&mut self, config: Resolved, cx: &mut Context<Self>) {
-        self.keyboard.cancel_sequence();
+        self.keyboard.reset_bindings();
         let revision = cx.global::<SharedConfig>().revision;
         let first = self.config_revision.replace(revision).is_none();
         if !first && self.settings == config.settings && self.font.face == config.font.face {

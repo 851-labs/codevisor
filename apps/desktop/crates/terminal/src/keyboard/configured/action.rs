@@ -2,7 +2,9 @@ use crate::{screen::Prompt, selection::Adjustment};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Action {
-    Sequence(std::sync::Arc<super::Bindings>),
+    Sequence(std::sync::Arc<super::KeySet>),
+    Series(std::sync::Arc<super::series::Series>),
+    Table(super::Table),
     EndSequence,
     Ignore,
     Unbind,
@@ -44,6 +46,16 @@ impl Action {
             .map_or((source, None), |(name, arg)| (name, Some(arg)));
         Some(match (name, arg) {
             ("ignore", None) => Self::Ignore,
+            ("activate_key_table" | "activate_key_table_once", Some(table))
+                if super::Table::valid_name(table) =>
+            {
+                Self::Table(super::Table::Push {
+                    name: table.into(),
+                    once: name == "activate_key_table_once",
+                })
+            }
+            ("deactivate_key_table", None) => Self::Table(super::Table::Pop),
+            ("deactivate_all_key_tables", None) => Self::Table(super::Table::Clear),
             ("end_key_sequence", None) => Self::EndSequence,
             ("unbind", None) => Self::Unbind,
             ("text", Some(text)) => Self::Send(unescape(text)?),
@@ -107,6 +119,7 @@ impl Action {
 
     pub(super) fn repeatable(&self) -> bool {
         match self {
+            Self::Series(_) => self.actions().iter().all(Self::repeatable),
             Self::Scroll(_)
             | Self::Jump(..)
             | Self::Adjust(_)

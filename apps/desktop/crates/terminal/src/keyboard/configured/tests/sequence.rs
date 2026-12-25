@@ -1,6 +1,6 @@
 use super::*;
 
-fn configured(keys: &[&str]) -> Bindings {
+pub(super) fn configured(keys: &[&str]) -> Bindings {
     let mut bindings = Bindings::default();
     for source in keys {
         bindings.apply(source);
@@ -8,7 +8,7 @@ fn configured(keys: &[&str]) -> Bindings {
     bindings
 }
 
-fn step(
+pub(super) fn step(
     keys: &mut Keyboard,
     bindings: &Bindings,
     key: &'static str,
@@ -220,7 +220,7 @@ fn blur_and_reconfiguration_discard_partial_matches_without_replay() {
 fn nesting_and_total_action_limits_hold_across_overrides_and_removal() {
     let mut bindings = Bindings::default();
     bindings.apply(&format!("{}n=ignore", "ctrl+x>".repeat(MAX_STEPS)));
-    bindings.apply("catch_all=ignore");
+    bindings.apply("catch_all>n=ignore");
     bindings.apply("n=end_key_sequence");
     bindings.apply("a>catch_all>n=ignore");
     assert_eq!(bindings, Bindings::default());

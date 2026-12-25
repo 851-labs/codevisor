@@ -113,7 +113,20 @@ The Rust client supports individual key combinations and sequences for text, ESC
 
 Separate sequence steps with `>`. The example above waits after Ctrl+G. Press T for the top, B for the bottom or Escape to discard the sequence. An unmatched key sends the buffered keys and the unmatched key to the shell. Use `end_key_sequence` to send only the buffered keys or finish with `catch_all=ignore` to discard unknown combinations. Focus changes and configuration reloads cancel pending sequences.
 
-The client accepts up to 512 bindings with up to 32 steps each. Global shortcuts, chained actions and key tables are unsupported.
+Use a named key table to give the same keys a different meaning in one terminal. In this example, F10 enters a navigation mode. Press J or K to scroll, Escape to leave or T to go to the top and leave in one step.
+
+```ini
+keybind = f10=activate_key_table:nav
+keybind = nav/j=scroll_page_lines:1
+keybind = nav/k=scroll_page_lines:-1
+keybind = nav/escape=deactivate_key_table
+keybind = nav/t=scroll_to_top
+keybind = chain=deactivate_key_table
+```
+
+Use `activate_key_table_once:nav` for a single matching shortcut. Tables search from the innermost to the outermost, then fall back to the default bindings. Changing focus keeps the table active. Reloading the configuration or reconnecting clears it. `chain=` adds an action to the previous binding. `unconsumed:` also passes the original keystrokes to the shell.
+
+The client accepts 512 bindings across up to 128 named tables, with eight active tables per terminal, 32 steps per sequence and 32 actions per binding. Global and all-terminal shortcuts are unsupported.
 
 ## Local verification
 
