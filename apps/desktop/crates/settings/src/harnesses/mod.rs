@@ -4,6 +4,7 @@ mod claude;
 mod credentials;
 mod devin;
 mod machines;
+mod overview;
 mod page;
 mod providers;
 mod routes;
@@ -73,6 +74,7 @@ struct Lifecycle {
 
 struct Harnesses {
     all: Vec<Harness>,
+    fleet: Fleet,
     question: Option<Question>,
 }
 struct Detail {
@@ -87,13 +89,18 @@ pub(super) async fn load(client: &Client, id: Option<&str>) -> Result<Box<dyn Sc
     if let Some(id) = id {
         return Ok(Box::new(Detail::load(client, id).await?));
     }
-    let (catalog, question) = tokio::join!(
+    let (catalog, question, fleet) = tokio::join!(
         client.get::<Vec<Harness>>(CATALOG),
-        claude::question(client, None)
+        claude::question(client, None),
+        Fleet::load(client, fleet::Service::Harness)
     );
     let mut all = catalog?;
     all.sort_by_cached_key(|h| h.name.to_lowercase());
-    Ok(Box::new(Harnesses { all, question }))
+    Ok(Box::new(Harnesses {
+        all,
+        question,
+        fleet,
+    }))
 }
 
 impl Harness {
@@ -175,29 +182,6 @@ impl Harness {
         )
         .disabled(ui.busy() || self.busy())
     }
-    fn row(&self, ui: &Ui) -> Div {
-        let go = Action::go(Page::Harness(self.id.clone()));
-        let accounts = self.current_accounts(ui).filter(|_| self.installed());
-        let details = accounts.is_some();
-        let (label, action) = match accounts {
-            Some(entry) => entry,
-            None if !self.installed() => ("Add…", go.clone()),
-            None => ("Details…", go.clone()),
-        };
-        ui.line(self.name.clone(), self.status())
-            .when(details, |r| {
-                r.child(
-                    ui.button(format!("details-{}", self.id), "Details…", go)
-                        .accessibility_label(format!("{} details and machines", self.name))
-                        .ghost(),
-                )
-            })
-            .child(
-                ui.button(self.id.clone(), label, action)
-                    .accessibility_label(format!("{} {label}", self.name)),
-            )
-            .when(self.installed(), |r| r.child(self.toggle(ui)))
-    }
     fn uninstall(&self, targets: &[&str]) -> Action {
         let preference = json!({
             "name":self.name,"symbolName":self.symbol_name,"enabled":false,"installed":false,"uninstall":true
@@ -209,61 +193,6 @@ impl Harness {
                 format!("This disables the harness on all machines using global settings. These machines report they can uninstall it when they sync.\n\n{names}\n\nChats and accounts are kept."),
                 "Uninstall",
             )
-    }
-}
-
-impl Screen for Harnesses {
-    fn in_progress(&self) -> bool {
-        self.all.iter().any(Harness::busy)
-    }
-    fn body(&self, ui: &Ui) -> Div {
-        let scan = Call::Post("/v1/harnesses/rescan".into(), json!({})).save();
-        let refresh = Call::Post("/v1/harnesses/auth/refresh?mode=settle".into(), json!({})).save();
-        let available: Vec<_> = self
-            .all
-            .iter()
-            .filter(|h| !h.installed())
-            .map(|h| {
-                (
-                    h.name.clone(),
-                    false,
-                    Action::go(Page::Harness(h.id.clone())),
-                )
-            })
-            .collect();
-        let show_available = !ui.query.is_empty() || available.len() == self.all.len();
-        let mut view = ui
-            .stack()
-            .when_some(
-                self.question
-                    .as_ref()
-                    .and_then(|question| question.section(ui)),
-                |view, section| view.child(section),
-            )
-            .child(
-                ui.actions()
-                    .child(ui.button("scan", "Rescan", scan))
-                    .child(ui.button("refresh-auth", "Refresh Accounts", refresh))
-                    .child(ui.menu("add-harness", "Add Harness", available)),
-            )
-            .child(ui.search());
-        let mut any = false;
-        for (title, installed) in [("Harnesses", true), ("Add Harness", false)] {
-            if !installed && !show_available {
-                continue;
-            }
-            let rows: Vec<_> = self
-                .all
-                .iter()
-                .filter(|h| h.installed() == installed && ui.matches(&h.name))
-                .map(|h| h.row(ui))
-                .collect();
-            if !rows.is_empty() {
-                view = view.child(ui.section(title, rows));
-                any = true;
-            }
-        }
-        view.when(!any, |col| col.child(ui.empty("No matching harnesses")))
     }
 }
 
@@ -365,7 +294,10 @@ impl Screen for Detail {
                 view = view.child(ui.section("Installation", options));
             }
         }
-        if h.supports_accounts() || self.fleet.machines.len() > 1 {
+        if h.supports_accounts()
+            || self.fleet.machines.len() > 1
+            || (h.installed() && !self.fleet.machines.is_empty())
+        {
             view = view.child(self.machines(ui));
         }
         let targets = self.fleet.uninstall_targets(&h.id);
@@ -401,7 +333,7 @@ impl Detail {
     async fn load(client: &Client, id: &str) -> Result<Self> {
         let (harness, fleet, question) = tokio::join!(
             Harness::find(client, id),
-            Fleet::load(client, "/v1/sync/harness-readiness"),
+            Fleet::load(client, fleet::Service::Harness),
             claude::question(client, Some(id)),
         );
         Ok(Self {

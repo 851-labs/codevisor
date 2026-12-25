@@ -23,7 +23,7 @@ impl Availability {
         let path = format!("{}/machine-state", server.path());
         let (local, fleet, overlays) = tokio::join!(
             client.get(&path),
-            Fleet::load(client, "/v1/sync/mcp-readiness"),
+            Fleet::load(client, fleet::Service::Plugin),
             async {
                 if server.builtin() {
                     None
@@ -75,16 +75,26 @@ impl Availability {
                 )
                 .save()
             };
+            let here = if ui.pane.client().is_some_and(Client::is_remote) {
+                "Connected machine"
+            } else {
+                "This computer"
+            };
+            let machine = current.filter(|m| m.id == local.machine_id);
+            let report = machine.and_then(|m| self.fleet.plugin(m, &server.name));
+            let status = if !local.enabled {
+                "Off".to_string()
+            } else {
+                machine_status(report)
+            };
+            let mut line = ui.line(label.to_owned(), format!("{here} · {status}"));
+            if local.enabled
+                && let Some(machine) = machine
+            {
+                line = explain(line, ui, machine, server, report);
+            }
             rows.push(
-                ui.line(
-                    label.to_owned(),
-                    if ui.pane.client().is_some_and(Client::is_remote) {
-                        "Connected"
-                    } else {
-                        "This computer"
-                    },
-                )
-                .child(
+                line.child(
                     ui.toggle(
                         "here",
                         format!("Enable {} on {label}", server.name),
@@ -117,9 +127,17 @@ impl Availability {
             let status = if machine.online {
                 machine_status(report)
             } else {
-                "Offline"
+                "Unreachable".into()
             };
             let mut row = ui.line(machine.name.clone(), status);
+            if machine.online
+                && server.enabled
+                && self.overlays.as_ref().is_none_or(|overlays| {
+                    overlay_key(machine, &server.name).is_some_and(|key| !disabled(overlays, &key))
+                })
+            {
+                row = explain(row, ui, machine, server, report);
+            }
             if !server.builtin()
                 && let Some(key) = overlay_key(machine, &server.name)
                 && let Some(overlays) = &self.overlays
@@ -160,24 +178,38 @@ impl Availability {
     }
 }
 
-fn machine_status(report: Option<&Value>) -> &'static str {
+fn explain(row: Div, ui: &Ui, machine: &Machine, server: &Server, report: Option<&Value>) -> Div {
+    let Some(host) = ui
+        .pane
+        .client()
+        .and_then(|client| ui.pane.harness_routes.destination(client, machine))
+    else {
+        return row;
+    };
+    fleet::Service::Plugin.explain(row, ui, &host, &server.name, &server.name, report)
+}
+
+fn machine_status(report: Option<&Value>) -> String {
     let Some(report) = report else {
-        return "Syncing…";
+        return "Syncing…".into();
     };
     match report["state"].as_str() {
-        Some("ready") => "Ready",
+        Some("ready") => match report["toolCount"].as_u64() {
+            Some(1) => return "Connected · 1 tool".into(),
+            Some(n) => return format!("Connected · {n} tools"),
+            None => "Connected",
+        },
         Some("connecting") => "Connecting…",
-        Some("idle") => "Idle",
+        Some("idle") => "Ready",
         Some("disabled") => "Off",
         Some("blocked") => match report["code"].as_str() {
-            Some("needsSetup") => "Setup required",
-            Some("needsAuthorization") => "Sign in required",
-            Some("expired") => "Sign-in expired",
-            Some("unavailable") => "Unavailable",
-            _ => "Connection failed",
+            Some("needsSetup" | "unavailable") => "Setup required",
+            Some("needsAuthorization" | "expired") => "Authorization required",
+            _ => "Needs attention",
         },
         _ => "Syncing…",
     }
+    .into()
 }
 
 fn overlay_key(machine: &Machine, name: &str) -> Option<String> {
@@ -222,7 +254,8 @@ enum Applied {
 }
 
 fn only_on(machines: &[Machine], target: &str, name: &str) -> Option<Vec<(String, bool)>> {
-    if !machines.iter().any(|m| m.is_current)
+    if !fleet::unique_machines(machines)
+        || !machines.iter().any(|m| m.is_current)
         || !machines.iter().any(|m| m.id == target && m.online)
     {
         return None;
@@ -308,54 +341,4 @@ impl Change {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn enabling_one_machine_keeps_the_others_off_and_checks_every_identity() {
-        let mut machines = ["current", "chosen", "offline"].map(|id| Machine {
-            id: id.into(),
-            name: id.into(),
-            online: id != "offline",
-            is_current: id == "current",
-        });
-        let updates = only_on(&machines, "chosen", "Tool").unwrap();
-        assert_eq!(
-            updates,
-            [
-                ("enable|current|Tool".to_owned(), true),
-                ("enable|chosen|Tool".to_owned(), false),
-                ("enable|offline|Tool".to_owned(), true),
-            ]
-        );
-        assert!(only_on(&machines, "offline", "Tool").is_none());
-        assert!(only_on(&machines, "missing", "Tool").is_none());
-        machines[2].id = "cloud:unknown".into();
-        assert!(only_on(&machines, "current", "Tool").is_none());
-    }
-
-    #[test]
-    fn a_machine_override_changes_one_key_and_re_enabling_writes_a_tombstone() {
-        let machine = Machine {
-            id: "remote".into(),
-            name: "Test".into(),
-            online: true,
-            is_current: false,
-        };
-        let key = overlay_key(&machine, "Shell | Tools").unwrap();
-        assert_eq!(key, "enable|remote|Shell | Tools");
-        let overlays = serde_json::from_value(json!({"entries":[
-            {"key":"other","value":null,"deleted":true,"timestamp":{"wallMs":82,"counter":4}}
-        ]}))
-        .unwrap();
-        let off = json!({"entries": [change(&overlays, &key, true, 10, "device")]});
-        assert_eq!(off["entries"].as_array().unwrap().len(), 1);
-        assert_eq!(off["entries"][0]["timestamp"]["counter"], 5);
-        let disabled_here: Synced = serde_json::from_value(off).unwrap();
-        assert!(disabled(&disabled_here, &key));
-        let on = json!({"entries": [change(&disabled_here, &key, false, 100, "device")]});
-        assert_eq!(on["entries"][0]["deleted"], true);
-        assert!(on["entries"][0]["value"].is_null());
-        assert!(!disabled(&serde_json::from_value(on).unwrap(), &key));
-    }
-}
+mod tests;
