@@ -180,11 +180,7 @@ impl TranscriptPane {
         let file = group.current();
         let client = self.client.clone();
         let request = file.request(kind)?;
-        let poster = self
-            .media
-            .thumbnails
-            .read(cx)
-            .cached(&(file.source.clone(), file.name.clone()));
+        let poster = self.media.thumbnails.read(cx).cached(&file.thumbnail_key());
         let media = match (&file.source, poster) {
             (Source::Device(local), _) => {
                 cx.new(|cx| preview::Viewer::from_device(local.clone(), request, window, cx))

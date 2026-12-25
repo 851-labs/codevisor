@@ -178,6 +178,12 @@ mod tests {
         assert_eq!(picked("notes.PDF").visual(), Some(Visual::Pdf));
         assert_eq!(picked("clip.MOV").visual(), Some(Visual::Video));
         assert_eq!(picked("chart.png").visual(), Some(Visual::Image));
+        assert_eq!(picked("part.OBJ").visual(), Some(Visual::Model));
+        assert_eq!(picked("large.fbx").visual(), Some(Visual::Model));
+        assert_eq!(
+            uploaded("3d", "Scene", "model/gltf+json", "file").visual(),
+            Some(Visual::Model)
+        );
         for (mime, kind) in [
             ("APPLICATION/PDF; version=1.7", Visual::Pdf),
             ("Video/QuickTime", Visual::Video),

@@ -1,4 +1,4 @@
-use crate::{api::Attachment, pictures::Source};
+use crate::{api::Attachment, pictures::Source, previews::Thumbnail};
 use anyhow::{Result, ensure};
 use desktop_core::Client;
 use desktop_media::{
@@ -57,8 +57,30 @@ impl File {
         match self.preview {
             Preview::Media(kind) if kind.is_picture() => Some(Kind::Image),
             Preview::Media(kind @ (Kind::Pdf | Kind::Video)) => Some(kind),
+            Preview::Media(Kind::Model) if self.model_poster().is_some() => Some(Kind::Model),
             _ => None,
         }
+    }
+
+    pub fn thumbnail_key(&self) -> Thumbnail {
+        match self.model_poster() {
+            Some(poster) => Thumbnail::Model(poster),
+            None => Thumbnail::Media(self.source.clone(), self.name.clone()),
+        }
+    }
+
+    pub fn model_poster(&self) -> Option<preview::ModelPoster> {
+        let attachment = self.attachment.as_ref()?;
+        let Source::File(id) = &self.source else {
+            return None;
+        };
+        if self.preview != Preview::Media(Kind::Model)
+            || attachment.kind != "file"
+            || id != &attachment.file_id
+        {
+            return None;
+        }
+        preview::ModelPoster::uploaded(id, &self.name, &attachment.mime_type, attachment.size_bytes)
     }
 
     pub fn attachment(file: &Attachment) -> Self {

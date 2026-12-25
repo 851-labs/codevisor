@@ -1,6 +1,7 @@
 use super::{File, valid_id};
 use crate::{
     Attachment, TranscriptPane, attachment::Preview, attachment_group::Group, pictures::Source,
+    previews::Thumbnail,
 };
 use desktop_core::Client;
 use desktop_media::preview::{self, DeviceFile, Kind};
@@ -65,7 +66,8 @@ impl ComposerFile {
         let (source, kind) = self.thumbnail_source()?;
         Some(async move {
             match source {
-                Source::Device(file) => {
+                Thumbnail::Model(poster) => poster.load(&client).await,
+                Thumbnail::Media(Source::Device(file), _) => {
                     let edge = if kind.is_picture() {
                         THUMBNAIL_EDGE
                     } else {
@@ -73,10 +75,12 @@ impl ComposerFile {
                     };
                     file.thumbnail(kind, edge).await
                 }
-                source @ Source::File(_) if matches!(kind, Kind::Video | Kind::Pdf) => {
+                Thumbnail::Media(source @ Source::File(_), _)
+                    if matches!(kind, Kind::Video | Kind::Pdf) =>
+                {
                     preview::png_poster(&client, &source.url()?, POSTER_EDGE).await
                 }
-                source => {
+                Thumbnail::Media(source, _) => {
                     let url = preview::poster_url(&source.url()?);
                     preview::thumbnail(&client, &url, THUMBNAIL_EDGE).await
                 }
@@ -84,24 +88,26 @@ impl ComposerFile {
         })
     }
 
-    fn thumbnail_source(self) -> Option<(Source, Kind)> {
-        match &self {
-            Self::Uploaded(file) if !automatic_poster(file) => return None,
-            Self::Local { mime_type, .. } if audio_or_playlist(&mime_essence(mime_type)) => {
-                return None;
-            }
-            _ => {}
-        }
+    fn thumbnail_source(self) -> Option<(Thumbnail, Kind)> {
+        let automatic = match &self {
+            Self::Uploaded(file) => automatic_poster(file),
+            Self::Local { mime_type, .. } => !audio_or_playlist(&mime_essence(mime_type)),
+            _ => true,
+        };
         let file = self.resolve()?;
         let Preview::Media(kind) = file.preview else {
             return None;
         };
-        let supported = match &file.source {
-            Source::Device(device) => device.supports_thumbnail(kind),
-            Source::File(_) => kind.is_picture() || matches!(kind, Kind::Video | Kind::Pdf),
-            _ => false,
-        };
-        supported.then_some((file.source, kind))
+        if let Some(poster) = file.model_poster() {
+            return Some((Thumbnail::Model(poster), kind));
+        }
+        let supported = automatic
+            && match &file.source {
+                Source::Device(device) => device.supports_thumbnail(kind),
+                Source::File(_) => kind.is_picture() || matches!(kind, Kind::Video | Kind::Pdf),
+                _ => false,
+            };
+        supported.then_some((Thumbnail::Media(file.source, file.name), kind))
     }
 
     fn resolve(self) -> Option<File> {
@@ -174,6 +180,9 @@ fn automatic_poster(file: &Attachment) -> bool {
 }
 
 #[cfg(test)]
+mod model_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -231,7 +240,9 @@ mod tests {
             file.kind = "image".into();
             ComposerFile::Uploaded(file)
         };
-        let (source, _) = image("file + 1").thumbnail_source().unwrap();
+        let (Thumbnail::Media(source, _), _) = image("file + 1").thumbnail_source().unwrap() else {
+            panic!()
+        };
         assert_eq!(
             preview::poster_url(&source.url().unwrap()),
             "/v1/files/file%20%2B%201?preview=1"
@@ -260,7 +271,11 @@ mod tests {
             ("movie", "Video/MP4; codecs=h264", Kind::Video),
             ("clip.webm", "video/webm", Kind::Video),
         ] {
-            let (source, actual) = uploaded("id + 1", name, mime).thumbnail_source().unwrap();
+            let (Thumbnail::Media(source, _), actual) =
+                uploaded("id + 1", name, mime).thumbnail_source().unwrap()
+            else {
+                panic!()
+            };
             assert_eq!(actual, expected);
             assert_eq!(
                 preview::poster_url(&source.url().unwrap()),
@@ -281,7 +296,11 @@ mod tests {
         ] {
             assert!(file.thumbnail_source().is_none());
         }
-        let (local, _) = local("chart.png", "image/png").thumbnail_source().unwrap();
+        let (Thumbnail::Media(local, _), _) =
+            local("chart.png", "image/png").thumbnail_source().unwrap()
+        else {
+            panic!()
+        };
         assert!(local.url().is_err());
     }
 
@@ -293,7 +312,7 @@ mod tests {
         ] {
             let result = local(name, mime).thumbnail_source();
             if cfg!(target_os = "macos") || kind == Kind::Pdf {
-                let (Source::Device(_), actual) = result.unwrap() else {
+                let (Thumbnail::Media(Source::Device(_), _), actual) = result.unwrap() else {
                     panic!("Expected a local poster");
                 };
                 assert_eq!(actual, kind);

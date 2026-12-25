@@ -23,7 +23,7 @@ mod platform;
 pub use device::DeviceFile;
 pub use kind::{Kind, typed_name};
 pub use load::{Request, bytes, fetch, inline, png_poster, poster_url, thumbnail};
-pub use model::{ModelCapture, ModelFactory, ModelImage, ModelSurface};
+pub use model::{ModelCapture, ModelFactory, ModelImage, ModelPoster, ModelSurface};
 #[cfg(any(target_os = "linux", windows))]
 pub use pdf::run_pdf_worker;
 #[cfg(not(target_os = "macos"))]

@@ -14,9 +14,9 @@ use tokio::io::AsyncWriteExt;
 
 pub(super) const DOCUMENT_LIMIT: u64 = 100 * 1024 * 1024;
 const IMAGE_LIMIT: u64 = 24 * 1024 * 1024;
-const POSTER_LIMIT: u64 = 4 * 1024 * 1024;
+pub(super) const POSTER_LIMIT: u64 = 4 * 1024 * 1024;
 const PNG_POSTER_LIMIT: u64 = 1024 * 1024;
-static POSTER_DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+pub(super) static POSTER_DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 #[derive(Clone)]
 pub struct Request {
@@ -39,6 +39,9 @@ impl DeviceFile {
             self.supports_thumbnail(kind) && (1..=2048).contains(&edge),
             "Unsupported thumbnail"
         );
+        if kind == Kind::Model {
+            return super::ModelPoster::local(self, edge).await;
+        }
         #[cfg(target_os = "macos")]
         if matches!(kind, Kind::Pdf | Kind::Video) {
             return platform::poster(self, kind, edge).await;
