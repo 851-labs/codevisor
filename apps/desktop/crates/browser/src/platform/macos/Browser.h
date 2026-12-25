@@ -31,6 +31,9 @@ extern BOOL CVBNavigationCancelled(NSError *error);
 - (void)detach;
 @end
 
+@interface CVBPageView : WKWebView
+@end
+
 @interface CVBWebView : NSObject <CVBViewOwner, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler>
 @property(nonatomic, readonly) WKWebView *web;
 @property(nonatomic) const void *context;
@@ -39,11 +42,14 @@ extern BOOL CVBNavigationCancelled(NSError *error);
 @property(nonatomic) BOOL failed;
 @property(nonatomic) BOOL observing;
 @property(nonatomic, copy) NSArray<NSString *> *linkCommands;
+@property(nonatomic, strong) NSValue *linkAnchor;
+@property(nonatomic) BOOL menuWindow;
 - (instancetype)initWithConfiguration:(WKWebViewConfiguration *)configuration;
 @end
 
 extern void CVBTrackClicks(CVBWebView *owner);
 extern void CVBStopTrackingClicks(CVBWebView *owner);
+extern CVBModifiers CVBPopupModifiers(CVBWebView *owner, WKNavigationAction *action);
 
 @interface CVBWebView (Downloads) <WKDownloadDelegate>
 @end

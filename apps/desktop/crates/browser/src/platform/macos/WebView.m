@@ -86,7 +86,7 @@ static void CVBSetFormURL(void *context, const char *url) {
 
 - (instancetype)initWithConfiguration:(WKWebViewConfiguration *)configuration {
     if ((self = [super init])) {
-        _web = [[WKWebView alloc] initWithFrame:NSZeroRect configuration:configuration];
+        _web = [[CVBPageView alloc] initWithFrame:NSZeroRect configuration:configuration];
         if (!_web) return nil;
     }
     return self;
@@ -157,7 +157,10 @@ static void CVBSetFormURL(void *context, const char *url) {
         item.tag = (NSInteger)index;
         item.representedObject = link;
     }
-    [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
+    NSValue *anchor = _linkAnchor;
+    _linkAnchor = nil;
+    [menu popUpMenuPositioningItem:nil atLocation:anchor ? anchor.pointValue : NSEvent.mouseLocation
+        inView:anchor ? _web : nil];
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
@@ -189,7 +192,7 @@ static void CVBSetFormURL(void *context, const char *url) {
     if (@available(macOS 11.3, *)) {
         if (!_plugin && action.shouldPerformDownload) return nil;
     }
-    CVBModifiers keys = CVBLinkModifiers(action);
+    CVBModifiers keys = CVBPopupModifiers(self, action);
     if (![self allowPopup:action modifiers:keys] || _plugin) return nil;
     if (configuration.websiteDataStore != web.configuration.websiteDataStore) return nil;
 
@@ -198,7 +201,7 @@ static void CVBSetFormURL(void *context, const char *url) {
     configuration.userContentController = content;
     CVBWebView *child = [[CVBWebView alloc] initWithConfiguration:configuration];
     if (!child || !_context) return nil;
-    if (keys.tab || keys.shift) child.openingLink = action.request.URL;
+    child.openingLink = action.request.URL;
     child.linkCommands = _linkCommands;
     if (!cvb_adopt_popup(_context, action.request.URL.absoluteString.UTF8String, (__bridge void *)child,
                          keys.tab, keys.shift, keys.alt)) return nil;
@@ -235,7 +238,10 @@ static void CVBSetFormURL(void *context, const char *url) {
     }
     unsigned frame = action.targetFrame.mainFrame ? 0 : 1;
     BOOL openingLink = action.targetFrame.mainFrame && [_openingLink isEqual:request.URL];
-    if (action.targetFrame.mainFrame) _openingLink = nil;
+    if (action.targetFrame.mainFrame) {
+        _openingLink = nil;
+        _menuWindow = NO;
+    }
     if (!openingLink && (keys.tab || keys.shift)) frame = 2;
     if (frame == 0 && [self redirectForm:request]) {
         reply(WKNavigationActionPolicyCancel);

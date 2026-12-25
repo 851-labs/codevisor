@@ -272,12 +272,23 @@ test("a frame cannot reuse an enumerated GTK channel to impersonate the injected
 test("WebKit offers link commands only for trusted plain links and leaves other menus intact", () => {
   const links = []
   let menu
+  let down
+  let up
   let collapsed = true
+  let cleared = 0
   const window = {
     addEventListener(name, callback) {
       if (name === "contextmenu") menu = callback
+      if (name === "mousedown") down = callback
+      if (name === "mouseup") up = callback
     },
-    getSelection: () => ({ isCollapsed: collapsed }),
+    getSelection: () => ({
+      isCollapsed: collapsed,
+      removeAllRanges() {
+        cleared++
+        collapsed = true
+      }
+    }),
     webkit: { messageHandlers: { codevisorLink: { postMessage: (url) => links.push(url) } } }
   }
   runInNewContext(script("platform/macos/links.js"), { window, URL })
@@ -312,6 +323,44 @@ test("WebKit offers link commands only for trusted plain links and leaves other 
   collapsed = false
   assert.equal(invoke(), false)
   assert.deepEqual(links, ["https://docs.example/"])
+
+  const press = (overrides = {}) =>
+    down({ isTrusted: true, button: 2, composedPath: () => [anchor], ...overrides })
+  collapsed = true
+  press()
+  collapsed = false
+  assert.equal(invoke(), true)
+  assert.equal(collapsed, true)
+  press()
+  collapsed = false
+  assert.equal(invoke(), true)
+  assert.equal(cleared, 2)
+  collapsed = false
+  assert.equal(invoke(), false)
+  press()
+  assert.equal(invoke(), false)
+  collapsed = true
+  press()
+  up()
+  collapsed = false
+  assert.equal(invoke(), false)
+  for (const event of [
+    { isTrusted: false },
+    { button: 0 },
+    { defaultPrevented: true },
+    { composedPath: () => [{ ...anchor }] }
+  ]) {
+    collapsed = true
+    press(event)
+    collapsed = false
+    assert.equal(invoke(), false)
+  }
+  collapsed = true
+  press({ button: 0, ctrlKey: true })
+  collapsed = false
+  assert.equal(invoke(), true)
+  assert.equal(links.length, 4)
+  assert.equal(cleared, 3)
 })
 
 test("incremental find clears painted ranges before replacing highlight registry entries", () => {
