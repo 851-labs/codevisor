@@ -13,13 +13,8 @@ use gpui::{App, AppContext, Context, Window};
 fn unstarted(session: &Session, sent: bool, bot: bool) -> bool {
     !sent
         && !bot
-        && !session.is_archived
         && session.agent_session_id.as_deref() == Some("")
-        && session.latest_attention_sequence.unwrap_or_default() == 0
-        && session.unread_count == 0
-        && !session.has_unread_error
-        && !session.action_required
-        && matches!(session.sidebar_state.as_str(), "" | "idle")
+        && Existing::may_be_empty(session)
 }
 
 pub(super) fn started(
@@ -323,6 +318,29 @@ impl Desk {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn unread_deferred_tab_keeps_the_first_message_composer() {
+        let mut session: Session = serde_json::from_value(json!({
+            "id":"chat","projectId":"p","title":"Chat","harnessId":"test","createdAt":"",
+            "sidebarState":"unread","agentSessionId":"","unreadCount":1,
+            "lastSeenAttentionSequence":0,"latestAttentionSequence":0
+        }))
+        .unwrap();
+        assert!(unstarted(&session, false, false));
+        assert!(!unstarted(&session, true, false));
+        assert!(!unstarted(&session, false, true));
+        session.action_required = true;
+        assert!(!unstarted(&session, false, false));
+        session.action_required = false;
+        session.has_unread_error = true;
+        assert!(!unstarted(&session, false, false));
+        session.has_unread_error = false;
+        session.latest_attention_sequence = Some(1);
+        assert!(!unstarted(&session, false, false));
+        session.latest_attention_sequence = None;
+        assert!(!unstarted(&session, false, false));
+    }
 
     #[test]
     fn first_send_stays_in_the_chat_even_when_the_harness_id_arrives_later() {

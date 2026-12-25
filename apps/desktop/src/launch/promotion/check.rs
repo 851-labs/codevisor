@@ -78,11 +78,7 @@ impl Snapshot {
             && !self.pending_plan_approval
             && self.pending_question.is_none()
             && self.goal.is_none()
-            && matches!(info.sidebar_state.as_str(), "" | "idle")
-            && info.latest_attention_sequence.unwrap_or_default() == 0
-            && !info.action_required
-            && !info.has_unread_error
-            && info.unread_count == 0;
+            && Existing::may_be_empty(info);
         Ok(
             if empty && (prepared || info.agent_session_id.as_deref() == Some("")) {
                 State::Available
@@ -94,6 +90,26 @@ impl Snapshot {
 }
 
 impl Existing {
+    pub(crate) fn may_be_empty(session: &Session) -> bool {
+        if session.is_archived
+            || session.action_required
+            || session.pending_plan_approval
+            || session.has_unread_error
+            || session.latest_attention_sequence.unwrap_or_default() != 0
+        {
+            return false;
+        }
+        match (session.sidebar_state.as_str(), session.unread_count) {
+            ("" | "idle", 0) => true,
+            ("unread", 1) => {
+                session.agent_session_id.as_deref() == Some("")
+                    && session.latest_attention_sequence == Some(0)
+                    && session.last_seen_attention_sequence == Some(0)
+            }
+            _ => false,
+        }
+    }
+
     pub(in crate::launch) async fn check_session(
         &self,
         client: &Client,
@@ -150,6 +166,29 @@ mod tests {
             worktree: None,
         };
         serde_json::from_value::<Snapshot>(value)?.classify(&tab, "server", "chat", prepared, goal)
+    }
+
+    #[test]
+    fn unread_deferred_tab_requires_empty_history_and_no_outstanding_actions() {
+        let mut value = snapshot();
+        let session = &mut value["session"];
+        session["unreadCount"] = json!(1);
+        session["sidebarState"] = json!("unread");
+        session["latestAttentionSequence"] = json!(0);
+        session["lastSeenAttentionSequence"] = json!(0);
+        assert_eq!(read(value.clone(), false, None).unwrap(), State::Available);
+        for key in ["promptQueue", "items", "conversation"] {
+            let mut with_message = value.clone();
+            with_message[key] = json!([{}]);
+            assert_eq!(read(with_message, false, None).unwrap(), State::Started);
+        }
+        for key in ["pendingQuestion", "pendingPlanApproval"] {
+            let mut with_action = value.clone();
+            with_action[key] = json!(true);
+            assert_eq!(read(with_action, false, None).unwrap(), State::Started);
+        }
+        value["session"]["agentSessionId"] = json!("other");
+        assert_eq!(read(value, false, None).unwrap(), State::Started);
     }
 
     #[test]
