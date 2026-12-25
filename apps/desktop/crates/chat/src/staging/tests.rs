@@ -47,7 +47,7 @@ async fn markup_is_a_separate_staged_attachment_even_when_names_match() -> Resul
         root.clone(),
         vec![
             Source::File(original.clone()),
-            Source::Annotation("Notes page 2 annotated.png".into(), image.clone()),
+            Source::NamedImage("Notes page 2 annotated.png".into(), image.clone()),
         ],
     )
     .await?;
@@ -63,7 +63,7 @@ async fn markup_is_a_separate_staged_attachment_even_when_names_match() -> Resul
     assert!(
         stage(
             root,
-            vec![Source::Annotation("../escaped.png".into(), image)]
+            vec![Source::NamedImage("../escaped.png".into(), image)]
         )
         .await
         .is_err()

@@ -40,7 +40,7 @@ fn no_drop_can_fit_after_a_corrupt_or_full_staged_count() {
 fn annotations_share_slots_with_queued_and_staging_files() {
     let mut attachments = Attachments::default();
     assert!(attachments.fits(LIMIT - 1, 1));
-    attachments.queued.push(Source::Annotation(
+    attachments.queued.push(Source::NamedImage(
         "marked.png".into(),
         Arc::new(Image::empty()),
     ));

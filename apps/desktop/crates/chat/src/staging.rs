@@ -68,7 +68,7 @@ pub enum Source {
     File(PathBuf),
     Workspace(desktop_core::WorkspaceFile),
     Image(Image),
-    Annotation(String, Arc<Image>),
+    NamedImage(String, Arc<Image>),
 }
 
 impl From<PathBuf> for Source {

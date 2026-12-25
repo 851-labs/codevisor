@@ -8,6 +8,8 @@ pub mod drag;
 pub mod drag;
 pub mod keyboard;
 pub mod paths;
+#[cfg(target_os = "macos")]
+pub mod photos;
 pub mod preview;
 #[cfg(target_os = "macos")]
 pub mod sharing;

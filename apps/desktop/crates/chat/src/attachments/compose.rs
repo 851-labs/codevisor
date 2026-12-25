@@ -1,4 +1,4 @@
-use super::{Chip, MissingFile, Reattach, Source, picker::picker_result};
+use super::{Chip, MissingFile, PickedFile, Reattach, Source, pick_attachments};
 use crate::{
     ChatPane,
     submission::Busy,
@@ -6,8 +6,7 @@ use crate::{
 };
 use desktop_transcript::ComposerFile;
 use gpui::{
-    App, ClipboardEntry, ClipboardItem, Context, Entity, EntityId, Image, PathPromptOptions,
-    Window, prelude::*,
+    App, ClipboardEntry, ClipboardItem, Context, Entity, EntityId, Image, Window, prelude::*,
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -48,38 +47,35 @@ impl ChatPane {
         if self.api.client.is_runner() || !self.can_compose(cx) {
             return;
         }
-        let dialog = desktop_ui::prompt_for_paths(
+        let bot = self.bot;
+        let queue = self.draft.queue_id().map(str::to_owned);
+        let dialog = pick_attachments(
+            photos,
+            MAX_FILES.saturating_sub(self.files.len()),
+            window,
             cx,
-            PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: true,
-                prompt: Some(
-                    if photos {
-                        "Attach Photos"
-                    } else {
-                        "Attach Files"
-                    }
-                    .into(),
-                ),
-            },
         );
         let task = cx.spawn_in(window, async move |weak, cx| {
-            let result = picker_result(dialog.await);
+            let result = dialog.await;
             let _ = weak.update_in(cx, |this, window, cx| {
-                if !this.can_compose(cx) {
+                if !this.can_compose(cx)
+                    || this.bot != bot
+                    || this.draft.queue_id() != queue.as_deref()
+                    || !this.pane_focus.is_rendered(window)
+                {
                     return;
                 }
                 match result {
-                    Ok(Some(paths)) => {
-                        for path in paths {
-                            if photos && !is_photo(&path) {
-                                this.error = Some(
-                                    "Choose an image or use Files to attach other items.".into(),
-                                );
-                            } else {
-                                this.add(Source::Path(path), window, cx);
-                            }
+                    Ok(Some(selection)) => {
+                        for item in selection.items {
+                            let source = match item {
+                                PickedFile::File(path) => Source::Path(path),
+                                PickedFile::Photo(name, image) => Source::Image(image, name),
+                            };
+                            this.add(source, window, cx);
+                        }
+                        if let Some(warning) = selection.warning {
+                            this.error = Some(warning.into());
                         }
                         this.focus_editor(window, cx);
                     }

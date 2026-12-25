@@ -1,6 +1,7 @@
-use super::Launcher;
+use super::{Launcher, Source};
+use desktop_chat::{PickedFile, pick_attachments};
 use desktop_ui::icon;
-use gpui::{Anchor, Context, PathPromptOptions, Window, prelude::*, px};
+use gpui::{Anchor, Context, Window, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -48,24 +49,9 @@ impl Launcher {
         let field = self.attachment_field();
         let owner = self.attachments.owner(&self.draft);
         let slot = self.draft.slot.as_ref().map(|slot| slot.id);
-        let paths = desktop_ui::prompt_for_paths(
-            cx,
-            PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: true,
-                prompt: Some(
-                    if photos {
-                        "Attach Photos"
-                    } else {
-                        "Attach Files"
-                    }
-                    .into(),
-                ),
-            },
-        );
+        let picker = pick_attachments(photos, self.drop_slots(), window, cx);
         cx.spawn_in(window, async move |weak, cx| {
-            let result = paths.await;
+            let result = picker.await;
             let _ = weak.update_in(cx, |this, window, cx| {
                 if !Arc::ptr_eq(&this.attachments.session, &owner.session) {
                     return;
@@ -75,19 +61,24 @@ impl Launcher {
                     && slot == this.draft.slot.as_ref().map(|slot| slot.id)
                     && field == this.attachment_field()
                     && this.accepts_files()
-                    && let Ok(result) = result
                 {
                     match result {
-                        Ok(Some(paths)) => {
-                            let (valid, rejected): (Vec<_>, Vec<_>) = paths
+                        Ok(Some(selection)) => {
+                            let sources = selection
+                                .items
                                 .into_iter()
-                                .partition(|path| !photos || desktop_chat::is_photo(path));
-                            this.add_files(valid, window, cx);
-                            if !rejected.is_empty() {
-                                this.attachments.error = Some(
-                                    "Choose an image or use Files to attach other items.".into(),
-                                );
+                                .map(|item| match item {
+                                    PickedFile::File(path) => Source::File(path),
+                                    PickedFile::Photo(name, image) => {
+                                        Source::NamedImage(name, image)
+                                    }
+                                })
+                                .collect();
+                            this.queue_files(sources, cx);
+                            if let Some(warning) = selection.warning {
+                                this.attachments.error = Some(warning.into());
                             }
+                            this.focus(window, cx);
                         }
                         Ok(None) => {}
                         Err(error) => this.attachments.error = Some(error.to_string()),
