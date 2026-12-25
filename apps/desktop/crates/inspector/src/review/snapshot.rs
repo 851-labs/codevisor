@@ -92,7 +92,7 @@ impl Page {
 }
 
 pub(super) fn absolute(data: &Snapshot, file: &Change) -> String {
-    paths::absolute(&data.repository_root, &file.path)
+    paths::join(&data.repository_root, &file.path)
 }
 
 fn resolve<'a>(data: &'a Snapshot, path: &str) -> Option<&'a Change> {

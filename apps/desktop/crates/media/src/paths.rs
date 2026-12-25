@@ -56,7 +56,7 @@ pub fn absolute(cwd: &str, path: &str) -> String {
     join(cwd, path)
 }
 
-fn join(cwd: &str, path: &str) -> String {
+pub fn join(cwd: &str, path: &str) -> String {
     if windows(cwd) {
         let separator = if cwd.as_bytes().get(2) == Some(&b'/') {
             "/"
@@ -115,7 +115,7 @@ pub fn extension(path: &str) -> String {
 }
 
 pub fn valid_git_path(path: &str, windows: bool) -> bool {
-    if self::windows(path) || path.starts_with("~/") || path.contains('\0') {
+    if self::windows(path) || path.contains('\0') {
         return false;
     }
     if windows && path.contains(['\\', ':']) {

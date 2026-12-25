@@ -40,6 +40,7 @@ pub struct Review {
     refs_work: Option<Task<()>>,
     project_base: Option<String>,
     state: Option<Entity<DiffState>>,
+    folds: files::Folds,
     reading: Rc<RefCell<viewport::Reading>>,
     work: Option<Task<()>>,
     mode: DiffMode,
@@ -80,6 +81,7 @@ impl Review {
             refs: None,
             refs_work: None,
             state: None,
+            folds: Default::default(),
             reading: Default::default(),
             work: None,
             mode: DiffMode::Unified,
@@ -197,6 +199,7 @@ impl Review {
     }
 
     fn install(&mut self, previous: Option<&snapshot::Page>, cx: &mut Context<Self>) {
+        let folds = std::mem::take(&mut self.folds);
         let Some(page) = self
             .changes
             .page()
@@ -211,7 +214,9 @@ impl Review {
         }
         let files = prepared.files.iter().map(|file| file.diff.clone());
         let viewed = &self.changes.preferences.viewed;
-        if let (Some(state), Some(previous)) = (&self.state, previous) {
+        if let (Some(state), Some(previous)) = (&self.state, previous)
+            && previous.data.repository_root == page.data.repository_root
+        {
             let (collapse, expand) = viewed.reconcile(viewed, &previous.prepared, prepared);
             let mut reading = self.reading.take();
             state.update(cx, |state, cx| {
@@ -224,7 +229,7 @@ impl Review {
             self.reading = Rc::new(RefCell::new(reading));
         } else {
             self.reading = Default::default();
-            let (collapse, _) = viewed.reconcile(viewed, &Prepared::default(), prepared);
+            let collapse = folds.restore(page, viewed);
             self.state = Some(cx.new(|cx| {
                 let mut state = DiffState::new(files, cx)
                     .with_mode(self.mode)
@@ -237,6 +242,12 @@ impl Review {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
+        if let (Some(state), Some(page)) = (&self.state, self.changes.page()) {
+            let state = state.read(cx);
+            self.folds = files::Folds::capture(page, &self.changes.preferences.viewed, |path| {
+                state.is_file_collapsed(path)
+            });
+        }
         self.changes.display = Display::Loading;
         self.state = None;
         self.branches = None;

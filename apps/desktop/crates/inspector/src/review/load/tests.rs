@@ -303,37 +303,7 @@ fn unchanged_preserves_files_and_only_applies_to_the_requested_comparison() {
     assert!(manual.prepare(unchanged("/repo", "one", None)).is_err());
 }
 
-#[test]
-fn invalid_paths_and_duplicate_files_cannot_become_review_targets() {
-    for (root, path) in [
-        ("relative", "a"),
-        ("/repo/../other", "a"),
-        ("/repo", "/elsewhere"),
-        ("/repo", "a/../b"),
-        ("/repo", "~/outside"),
-        ("/repo", "a\0b"),
-        ("/repo", ".git/config"),
-        ("/repo", r"C:\elsewhere"),
-        (r"C:\repo", r"..\outside"),
-        (r"C:\repo", r"\\host\share\a"),
-        (r"C:\repo", "a:stream"),
-    ] {
-        let data = comparison(root, "one", json!([{"path":path, "status":"added"}]));
-        assert!(Page::prepare(data, None, None).is_err(), "{root} {path}");
-    }
-    let rename = comparison(
-        "/repo",
-        "one",
-        json!([
-            {"path":"valid", "oldPath":"../invalid", "status":"renamed"}
-        ]),
-    );
-    assert!(Page::prepare(rename, None, None).is_err());
-    assert!(Page::prepare(files("one", &["a", "a"]), None, None).is_err());
-    let data = files("one", &[r"src/a\b"]);
-    let page = Page::prepare(data, Some(r"/repo/src/a\b".into()), None).unwrap();
-    assert_eq!(page.open_path(), Some(r"/repo/src/a\b"));
-}
+mod paths;
 
 #[test]
 fn recovery_depends_on_the_git_error_code_even_when_the_http_status_is_shared() {

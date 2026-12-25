@@ -13,7 +13,7 @@ impl WorkspaceChange {
         let windows = paths::windows(root);
         ((root.starts_with('/') || windows || root.starts_with("~/"))
             && paths::valid_git_path(path, windows))
-        .then(|| paths::absolute(root, path))
+        .then(|| paths::join(root, path))
     }
 }
 
