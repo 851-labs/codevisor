@@ -114,7 +114,10 @@ impl Tree {
         let delete_title = self.delete_title();
         self.entry_row(index, focused, cx)
             .when_some(self.drag_file(&entry), |row, file| {
-                row.on_drag(file, drag::preview)
+                let row = row.on_drag(file, drag::preview);
+                #[cfg(target_os = "macos")]
+                let row = row.external_drag_payload(desktop_media::drag::export);
+                row
             })
             .tooltip(move |win, cx| Tooltip::new(tooltip.clone()).build(win, cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {

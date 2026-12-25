@@ -187,8 +187,20 @@ fn destination(root: &Path, name: &str, path: &Path) -> Result<PathBuf> {
 }
 
 fn extract(reader: impl io::Read, root: &Path, name: &str) -> Result<()> {
+    extract_folder(reader, root, name, usize::MAX, u64::MAX)
+}
+
+pub(super) fn extract_folder(
+    reader: impl io::Read,
+    root: &Path,
+    name: &str,
+    max_entries: usize,
+    mut remaining: u64,
+) -> Result<()> {
+    ensure!(safe_name(name), "Unsupported folder name.");
     let mut archive = tar::Archive::new(reader);
-    for entry in archive.entries()? {
+    for (index, entry) in archive.entries()?.enumerate() {
+        ensure!(index < max_entries, "Too many files in the folder.");
         let mut entry = entry?;
         let target = destination(root, name, &entry.path()?)?;
         let kind = entry.header().entry_type();
@@ -199,9 +211,14 @@ fn extract(reader: impl io::Read, root: &Path, name: &str) -> Result<()> {
                 kind.is_file(),
                 "Folder contains a link or special file. Download the archive instead."
             );
+            let size = entry.size();
+            remaining = remaining
+                .checked_sub(size)
+                .context("Folder is too large.")?;
             fs::create_dir_all(target.parent().context("Missing folder")?)?;
             let mut file = fs::File::create_new(target)?;
-            io::copy(&mut entry, &mut file)?;
+            let written = io::copy(&mut entry, &mut file)?;
+            ensure!(written == size, "The file transfer was incomplete.");
         }
     }
     ensure!(root.join(name).is_dir(), "Missing folder in archive.");
@@ -256,6 +273,21 @@ mod tests {
         assert!(extract(data.as_slice(), dir.path(), "src").is_err());
         drop(dir);
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn extraction_checks_entry_count_and_unpacked_size_before_creating_a_file() {
+        let dir = private_directory().unwrap();
+        let bytes = archive(tar::EntryType::Regular);
+        for (entries, limit) in [(0, 4), (1, 3)] {
+            assert!(extract_folder(&bytes[..], dir.path(), "src", entries, limit).is_err());
+            assert!(!dir.path().join("src").exists());
+        }
+        extract_folder(&bytes[..], dir.path(), "src", 1, 4).unwrap();
+        assert_eq!(
+            fs::read(dir.path().join("src/sub/note.md")).unwrap(),
+            b"text"
+        );
     }
 
     #[test]
