@@ -23,6 +23,7 @@ pub fn panel_toggle(
 ) -> Stateful<Div> {
     icon_button(id, label, cx)
         .size(px(38.))
+        .map(desktop_ui::titlebar_control)
         .border_1()
         .border_color(cx.theme().border.opacity(0.55))
         .bg(cx.theme().background.opacity(0.7))

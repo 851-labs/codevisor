@@ -2,6 +2,8 @@ pub mod browser_sign_in;
 #[cfg(target_os = "macos")]
 mod native;
 mod picker;
+mod titlebar;
+pub use titlebar::{titlebar, titlebar_control};
 #[cfg(all(target_os = "linux", feature = "x11"))]
 pub mod x11;
 #[cfg(target_os = "macos")]

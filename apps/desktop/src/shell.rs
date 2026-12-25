@@ -25,8 +25,7 @@ use desktop_account::AccountPane;
 use desktop_core::{Client, navigation::Machine};
 use desktop_ui::{column, icon, muted, row, run_in};
 use gpui::{
-    AppContext, Context, Entity, FontWeight, Render, Styled, Task, Window, WindowControlArea, div,
-    prelude::*, px,
+    AppContext, Context, Entity, FontWeight, Render, Styled, Task, Window, div, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable,
@@ -299,6 +298,15 @@ impl Render for Shell {
         };
         let body = if self.resetting {
             column()
+                .relative()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .w_full()
+                        .h(px(appearance::TITLEBAR_HEIGHT))
+                        .map(desktop_ui::titlebar),
+                )
                 .size_full()
                 .items_center()
                 .justify_center()

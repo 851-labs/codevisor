@@ -14,7 +14,7 @@ impl Shell {
                     .top_0()
                     .w_full()
                     .h(px(52.))
-                    .window_control_area(WindowControlArea::Drag),
+                    .map(desktop_ui::titlebar),
             )
             .child(
                 column()

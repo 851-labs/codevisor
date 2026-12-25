@@ -1,6 +1,6 @@
 use super::Shell;
 use desktop_ui::column;
-use gpui::{Context, Div, KeyDownEvent, Role, WindowControlArea, div, prelude::*, px};
+use gpui::{Context, Div, KeyDownEvent, Role, div, prelude::*, px};
 use gpui_component::{ActiveTheme, button::Button, spinner::Spinner};
 
 impl Shell {
@@ -35,7 +35,7 @@ impl Shell {
                     .top_0()
                     .w_full()
                     .h(px(52.))
-                    .window_control_area(WindowControlArea::Drag),
+                    .map(desktop_ui::titlebar),
             )
             .when(action.is_none(), |panel| panel.child(Spinner::new()))
             .child(

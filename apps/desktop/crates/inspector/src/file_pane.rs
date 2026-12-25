@@ -464,6 +464,7 @@ impl FilePane {
         let weak = cx.weak_entity();
         let mut bar = row()
             .id("file-controls")
+            .map(desktop_ui::titlebar_control)
             .h(px(38.))
             .flex_none()
             .rounded_full()

@@ -136,6 +136,7 @@ fn listen(profile: &std::path::Path, sender: tokio::sync::mpsc::Sender<String>, 
 impl Startup {
     fn open(self, loaded: Result<(Profile, Writer)>, tray: bool, cx: &mut App) {
         let options = WindowOptions {
+            app_owns_titlebar_drag: cfg!(target_os = "macos"),
             show: !tray || cfg!(target_os = "linux"),
             focus: !tray,
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(

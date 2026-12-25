@@ -73,6 +73,7 @@ impl CallOrigin {
         let calls = calls.clone();
         let title = format!("Call {}", self.target.name);
         button("voice.call.start", title, 28., 28.)
+            .map(desktop_ui::titlebar_control)
             .child(symbol("phone", 15.))
             .hover(|s| s.bg(cx.theme().muted))
             .on_click(move |_, _, cx| {
@@ -120,6 +121,7 @@ fn notice(
     let color = cx.theme().danger;
     row()
         .id("voice.call.failure")
+        .map(desktop_ui::titlebar_control)
         .role(Role::Alert)
         .aria_label(message.clone())
         .min_w_0()

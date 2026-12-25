@@ -37,6 +37,7 @@ impl Desk {
         Some(
             header
                 .id("bot-conversation-header")
+                .map(desktop_ui::titlebar_control)
                 .role(Role::Button)
                 .aria_label(title)
                 .cursor_pointer()
@@ -72,6 +73,7 @@ impl Desk {
         };
         Some(
             tool("bot-page-navigation", label, icon, cx)
+                .map(desktop_ui::titlebar_control)
                 .on_click(cx.listener(move |desk, _, w, cx| desk.perform(command, w, cx)))
                 .into_any_element(),
         )

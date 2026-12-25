@@ -20,6 +20,7 @@ impl BrowserPane {
         let background = cx.theme().background;
         let capsule = |element: Div| {
             element
+                .when(titlebar.is_some(), desktop_ui::titlebar_control)
                 .h(px(if titlebar.is_some() { 34. } else { 32. }))
                 .rounded_full()
                 .border_1()
@@ -65,7 +66,7 @@ impl BrowserPane {
                     .h(px(52.))
                     .pl(px(7. + insets.leading))
                     .pr(px(insets.trailing.max(84. + insets.leading)))
-                    .window_control_area(gpui::WindowControlArea::Drag),
+                    .map(desktop_ui::titlebar),
                 None => d
                     .h(px(44.))
                     .px(px(10.))
@@ -339,6 +340,7 @@ impl BrowserPane {
         };
         row()
             .id(label)
+            .map(desktop_ui::titlebar_control)
             .role(Role::Button)
             .aria_label(help.clone())
             .justify_center()

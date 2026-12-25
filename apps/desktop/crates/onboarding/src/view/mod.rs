@@ -10,7 +10,7 @@ use crate::{
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, ElementId, FontWeight, Role,
-    SharedString, Window, WindowControlArea, div, prelude::*, px, relative,
+    SharedString, Window, div, prelude::*, px, relative,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Sizable,
@@ -264,7 +264,7 @@ pub(super) fn frame(content: Div, revision: u64, anchored: bool, window: &Window
             div()
                 .h(px(DRAG_HEIGHT))
                 .flex_none()
-                .window_control_area(WindowControlArea::Drag),
+                .map(desktop_ui::titlebar),
         )
         .child(
             column()
