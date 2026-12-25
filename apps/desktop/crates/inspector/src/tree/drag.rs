@@ -6,12 +6,12 @@ use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 
 impl Tree {
-    pub(super) fn drag_file(&self, entry: &Entry) -> Option<WorkspaceFile> {
+    pub(super) fn workspace_file(&self, entry: &Entry) -> Option<WorkspaceFile> {
         if self.busy || self.form.is_some() || !draggable(&self.model.root, entry) {
             return None;
         }
         WorkspaceFile::new(
-            &self.drag_source,
+            &self.file_source,
             &entry.path,
             &entry.name,
             entry.is_directory,

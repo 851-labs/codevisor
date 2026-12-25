@@ -4,6 +4,7 @@ mod drag;
 mod edit;
 mod entry;
 mod keys;
+mod menu;
 mod model;
 mod picker;
 mod removal;
@@ -24,7 +25,7 @@ use tokio::sync::Semaphore;
 
 pub(super) struct Tree {
     client: Client,
-    drag_source: Arc<Client>,
+    file_source: Arc<Client>,
     model: Model,
     search: Entity<InputState>,
     compact: bool,
@@ -38,6 +39,8 @@ pub(super) struct Tree {
     query_task: Option<Task<()>>,
     removal: Option<removal::Removal>,
     busy: bool,
+    downloading: Option<String>,
+    saved: Option<(String, Task<()>)>,
     message: Option<String>,
     typed: TypeSelect,
     picker: Option<picker::Picker>,
@@ -81,7 +84,7 @@ impl Tree {
         )
         .detach();
         let mut tree = Self {
-            drag_source: Arc::new(client.clone()),
+            file_source: Arc::new(client.clone()),
             client,
             model: Model::new(root),
             search,
@@ -94,6 +97,8 @@ impl Tree {
             query_task: None,
             removal: None,
             busy: false,
+            downloading: None,
+            saved: None,
             message: None,
             typed: TypeSelect::default(),
             picker: None,

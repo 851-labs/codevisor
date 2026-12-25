@@ -2,9 +2,10 @@ use super::{Entry, Tree};
 use crate::{paths, transfer};
 use anyhow::{Context as _, Result};
 use desktop_core::Client;
-use desktop_ui::run;
-use gpui::{Context, PathPromptOptions};
-use std::{path::PathBuf, sync::Arc};
+use desktop_ui::{run, run_in};
+use gpui::{Context, PathPromptOptions, Window};
+use gpui_component::{WindowExt, notification::Notification};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 struct Download {
     url: String,
@@ -54,10 +55,81 @@ async fn download_all(
 }
 
 impl Tree {
-    pub(super) fn download(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.form.is_some() {
+            return;
+        }
+        let entries = self.model.selected_roots();
+        let Some(first) = entries.first() else {
+            return;
+        };
+        let Some(files) = entries
+            .iter()
+            .map(|entry| self.workspace_file(entry))
+            .collect::<Option<Vec<_>>>()
+        else {
+            self.message = Some("Choose files or folders in the current workspace. Links can’t be downloaded directly.".into());
+            cx.notify();
+            return;
+        };
+        let label = if entries.len() == 1 {
+            first.name.clone()
+        } else {
+            format!("{} items", entries.len())
+        };
+        self.busy = true;
+        self.saved = None;
+        self.message = None;
+        self.downloading = Some(format!("Downloading {label}…"));
+        cx.notify();
+        run_in(
+            window,
+            cx,
+            desktop_media::workspace::download(files),
+            |tree, result, win, cx| {
+                tree.busy = false;
+                tree.downloading = None;
+                match result {
+                    Ok(paths) => {
+                        let text = match paths.as_slice() {
+                            [] => return,
+                            [path] => format!(
+                                "Downloaded {}",
+                                path.file_name().unwrap_or_default().to_string_lossy()
+                            ),
+                            _ => format!("Downloaded {} items", paths.len()),
+                        };
+                        win.push_notification(
+                            Notification::success(text)
+                                .on_click(move |_, _, cx| cx.reveal_path(&paths[0])),
+                            cx,
+                        );
+                    }
+                    Err(error) => tree.message = Some(error.to_string()),
+                }
+            },
+        )
+        .detach();
+    }
+
+    fn show_saved(&mut self, label: String, cx: &mut Context<Self>) {
+        self.message = None;
+        let clear = cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(Duration::from_secs(6)).await;
+            let _ = weak.update(cx, |tree, cx| {
+                tree.saved = None;
+                cx.notify();
+            });
+        });
+        self.saved = Some((label, clear));
+    }
+
+    pub(super) fn save_as(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
+        self.saved = None;
+        self.message = None;
         let entries = self.model.selected_roots();
         match entries.as_slice() {
             [] => {}
@@ -69,14 +141,14 @@ impl Tree {
                     &item.name,
                     cx,
                     |tree, result, cx| {
-                        tree.message = match result {
+                        match result {
                             Ok(Some(path)) => {
                                 cx.reveal_path(&path);
                                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                                Some(format!("Saved {name}"))
+                                tree.show_saved(format!("Saved {name}"), cx);
                             }
-                            Ok(None) => None,
-                            Err(error) => Some(error.to_string()),
+                            Ok(None) => {}
+                            Err(error) => tree.message = Some(error.to_string()),
                         };
                     },
                 );
@@ -131,13 +203,13 @@ impl Tree {
             download_all(self.client.clone(), entries, directory),
             move |tree, result, cx| {
                 tree.busy = false;
-                tree.message = Some(match result {
+                match result {
                     Ok(first) => {
                         cx.reveal_path(&first);
-                        format!("Downloaded {count} items.")
+                        tree.show_saved(format!("Saved {count} items."), cx);
                     }
-                    Err(error) => error.to_string(),
-                });
+                    Err(error) => tree.message = Some(error.to_string()),
+                }
             },
         )
         .detach();

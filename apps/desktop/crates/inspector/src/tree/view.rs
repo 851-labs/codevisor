@@ -1,4 +1,4 @@
-use super::*;
+use super::{menu::Action, *};
 use crate::widgets::*;
 use desktop_ui::{column, muted, row};
 use gpui_component::{
@@ -9,98 +9,7 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName as I;
 
-#[derive(Clone, Copy)]
-enum Action {
-    Open,
-    Diff,
-    Insert,
-    CopyFiles,
-    Copy,
-    Relative,
-    Rename,
-    Download,
-    Delete,
-    NewFile,
-    NewFolder,
-    Upload,
-}
-
-impl Action {
-    fn menu(directory: bool, delete_title: &'static str) -> Vec<(Self, &'static str)> {
-        let mut items = vec![(Self::Open, "Open")];
-        if directory {
-            items.extend([
-                (Self::NewFile, "New File…"),
-                (Self::NewFolder, "New Folder…"),
-                (Self::Upload, "Upload…"),
-            ]);
-        } else {
-            items.push((Self::Diff, "View Changes"));
-        }
-        items.extend([
-            (Self::Insert, "Insert Path in Chat"),
-            (Self::CopyFiles, "Copy"),
-            (Self::Copy, "Copy Path"),
-            (Self::Relative, "Copy Relative Path"),
-            (Self::Download, "Download…"),
-            (Self::Rename, "Rename…"),
-            (Self::Delete, delete_title),
-        ]);
-        items
-    }
-}
-
 impl Tree {
-    fn perform(
-        &mut self,
-        action: Action,
-        entry: &Arc<Entry>,
-        win: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let path = entry.path.clone();
-        let Some(ix) = self.model.row_index(entry) else {
-            return;
-        };
-        if matches!(
-            action,
-            Action::CopyFiles | Action::Copy | Action::Relative | Action::Download | Action::Delete
-        ) {
-            self.model.select_context(ix);
-            cx.notify();
-        }
-        match action {
-            Action::Open => self.activate(ix, Open::Keep, cx),
-            Action::Diff => cx.emit(InspectorEvent::OpenDiff(path)),
-            Action::Insert => cx.emit(InspectorEvent::Insert(paths::relative(
-                &self.model.root,
-                &path,
-            ))),
-            Action::CopyFiles => self.copy_selection(cx),
-            Action::Copy | Action::Relative => {
-                let paths = self.model.selected_paths();
-                if matches!(action, Action::Relative) {
-                    copy(
-                        paths
-                            .iter()
-                            .map(|p| paths::relative(&self.model.root, p))
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                        cx,
-                    )
-                } else {
-                    copy(paths.join("\n"), cx)
-                }
-            }
-            Action::Rename => self.begin(Edit::Rename(path), win, cx),
-            Action::Download => self.download(cx),
-            Action::Delete => self.delete(win, cx),
-            Action::NewFile => self.begin(Edit::File(path), win, cx),
-            Action::NewFolder => self.begin(Edit::Folder(path), win, cx),
-            Action::Upload => self.pick(path, cx),
-        }
-    }
-
     fn row(&self, index: usize, focused: bool, cx: &Context<Self>) -> AnyElement {
         let Some(item) = self.model.rows.get(index) else {
             return div().into_any_element();
@@ -113,7 +22,7 @@ impl Tree {
         let tooltip = entry.path.clone();
         let delete_title = self.delete_title();
         self.entry_row(index, focused, cx)
-            .when_some(self.drag_file(&entry), |row, file| {
+            .when_some(self.workspace_file(&entry), |row, file| {
                 let row = row.on_drag(file, drag::preview);
                 #[cfg(target_os = "macos")]
                 let row = row.external_drag_payload(desktop_media::drag::export);
@@ -145,7 +54,7 @@ impl Tree {
                 }
             }))
             .context_menu(move |mut menu, _, _| {
-                for (action, title) in Action::menu(entry.is_directory, delete_title) {
+                for (action, title) in Action::menu(entry.is_directory, multiple, delete_title) {
                     let weak = weak.clone();
                     let entry = entry.clone();
                     if matches!(action, Action::Insert | Action::Download | Action::Delete) {
@@ -327,21 +236,37 @@ impl Render for Tree {
                 },
             )
             .child(self.contents(cx))
-            .when(self.busy, |s| s.child(muted("Working…", cx).p(px(8.))))
-            .when_some(self.message.clone(), |s, msg| {
+            .when(self.busy, |s| {
                 s.child(
-                    row()
-                        .p(px(8.))
-                        .text_size(px(11.))
-                        .child(muted(msg, cx).flex_1().min_w_0())
-                        .child(tool("dismiss", I::X, "Dismiss", cx).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.message = None;
-                                cx.notify();
-                            },
-                        ))),
+                    muted(
+                        self.downloading
+                            .clone()
+                            .unwrap_or_else(|| "Working…".to_owned()),
+                        cx,
+                    )
+                    .p(px(8.)),
                 )
             })
+            .when_some(
+                self.message
+                    .clone()
+                    .or_else(|| self.saved.as_ref().map(|(text, _)| text.clone())),
+                |s, msg| {
+                    s.child(
+                        row()
+                            .p(px(8.))
+                            .text_size(px(11.))
+                            .child(muted(msg, cx).flex_1().min_w_0())
+                            .child(tool("dismiss", I::X, "Dismiss", cx).on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.message = None;
+                                    this.saved = None;
+                                    cx.notify();
+                                },
+                            ))),
+                    )
+                },
+            )
             .into_any_element()
     }
 }
