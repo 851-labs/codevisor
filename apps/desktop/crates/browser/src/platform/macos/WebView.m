@@ -97,6 +97,7 @@ static void CVBSetFormURL(void *context, const char *url) {
     _plugin = plugin;
     _web.navigationDelegate = self;
     _web.UIDelegate = self;
+    CVBTrackClicks(self);
     WKUserContentController *controller = _web.configuration.userContentController;
     if (plugin) {
         [controller addScriptMessageHandler:self name:@"codevisorApp"];
@@ -110,6 +111,7 @@ static void CVBSetFormURL(void *context, const char *url) {
 }
 
 - (void)detach {
+    CVBStopTrackingClicks(self);
     _context = NULL;
     _web.navigationDelegate = nil;
     _web.UIDelegate = nil;

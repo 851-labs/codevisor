@@ -56,6 +56,10 @@ use suggestions::Suggestions;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BrowserEvent {
+    PagePressed {
+        host: gpui::WindowId,
+        at: std::time::Instant,
+    },
     Navigate(String),
     Title(String),
     NewTab(String),

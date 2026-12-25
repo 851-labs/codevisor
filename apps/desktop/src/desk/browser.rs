@@ -1,5 +1,6 @@
 mod apps;
 mod popups;
+mod press;
 pub(super) use popups::Opening;
 mod windows;
 
@@ -18,6 +19,7 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub(super) struct Tabs {
+    presses: press::Presses,
     apps: apps::AppTabs,
     windows: windows::Windows,
     pending: HashMap<String, desktop_browser::BrowserPopup>,
@@ -140,6 +142,9 @@ impl Desk {
                     return;
                 }
                 match event {
+                    BrowserEvent::PagePressed { host, at } => {
+                        desk.page_pressed(&id, *host, *at, w, cx)
+                    }
                     BrowserEvent::NewTab(url) => {
                         desk.open_browser_link(&id, url, Destination::ForegroundTab, w, cx)
                     }

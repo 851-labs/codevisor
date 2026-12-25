@@ -97,6 +97,7 @@ pub enum Event {
     Cancelled,
     #[cfg(target_os = "linux")]
     PageFocused,
+    PagePressed(std::time::Instant),
     State(Snapshot),
     Failed(Failure),
     FailedAt(Failure, Url),
@@ -192,6 +193,10 @@ impl Events {
             return;
         }
         let _ = self.sender.try_send(event);
+    }
+
+    fn page_pressed(&self) {
+        self.send(Event::PagePressed(std::time::Instant::now()));
     }
 
     fn closed_by_page(&self) {

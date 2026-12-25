@@ -243,6 +243,9 @@ impl Render for Desk {
             .relative()
             .size_full()
             .track_focus(&self.focus)
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                this.browser_tabs.selected();
+            }))
             .when(!self.modal_open(), |d| {
                 d.key_context(context)
                     .on_action(cx.listener(

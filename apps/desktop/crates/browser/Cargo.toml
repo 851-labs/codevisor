@@ -57,3 +57,4 @@ soup3 = "0.9"
 javascriptcore = { package = "javascriptcore-rs", version = "2" }
 webkit2gtk = { version = "3.1", features = ["v2_40"] }
 webkit2gtk-sys = { version = "3.1", features = ["v2_42"] }
+x11rb = { version = "0.13", features = ["xinput"] }

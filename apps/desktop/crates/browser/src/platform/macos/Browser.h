@@ -9,6 +9,7 @@ extern bool cvb_allow_popup(const void *context, const char *url, bool mounted, 
 extern bool cvb_adopt_popup(const void *context, const char *url, void *child, bool tab, bool shift, bool alt);
 extern bool cvb_redirect_form(const void *context, const char *url, void *request, CVBReply redirect);
 extern void cvb_page_closed(const void *context);
+extern void cvb_page_pressed(const void *context);
 extern bool cvb_link(const void *context, const char *url, int index, bool shift);
 extern void cvb_state(const void *context, const char *url, const char *title, bool loading, bool back, bool forward);
 extern void cvb_error(const void *context, int code);
@@ -40,6 +41,9 @@ extern BOOL CVBNavigationCancelled(NSError *error);
 @property(nonatomic, copy) NSArray<NSString *> *linkCommands;
 - (instancetype)initWithConfiguration:(WKWebViewConfiguration *)configuration;
 @end
+
+extern void CVBTrackClicks(CVBWebView *owner);
+extern void CVBStopTrackingClicks(CVBWebView *owner);
 
 @interface CVBWebView (Downloads) <WKDownloadDelegate>
 @end
