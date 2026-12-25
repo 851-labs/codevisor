@@ -455,7 +455,6 @@ impl Desk {
             .min_h_0()
             .overflow_hidden()
             .when(split, |d| {
-                let d = self.split_target(d, id, cx);
                 d.when_some(self.nav.pane(id), |d, pane| {
                     d.child(self.split_header(pane, focused, cx))
                 })
@@ -485,6 +484,7 @@ impl Desk {
                     .overflow_hidden()
                     .child(content),
             )
+            .when(split, |d| self.split_target(d, id, cx))
             .into_any_element()
     }
 }

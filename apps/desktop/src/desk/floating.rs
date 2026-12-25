@@ -13,7 +13,7 @@ use gpui_kit_assets::IconName;
 
 #[derive(Default)]
 pub(super) struct Positioning {
-    area: Size,
+    pub(super) area: Size,
     active: Option<Adjustment>,
     press: Point<Pixels>,
 }
@@ -113,9 +113,18 @@ impl Desk {
                 };
                 if area != next && next.width > 0. && next.height > 0. {
                     let weak = weak.clone();
-                    window.on_next_frame(move |_, cx| {
+                    let origin = bounds.origin;
+                    window.on_next_frame(move |window, cx| {
                         let _ = weak.update(cx, |desk, cx| {
                             desk.floats.area = next;
+                            if let Some(plan) = desk.split_drop.take()
+                                && cx.has_active_drag()
+                                && let Some(layout) = desk.layout()
+                            {
+                                let delta = window.mouse_position() - origin;
+                                desk.split_drop =
+                                    plan.resized(layout, next, [delta.x.into(), delta.y.into()]);
+                            }
                             desk.place_new_cards(cx);
                             cx.notify();
                         });

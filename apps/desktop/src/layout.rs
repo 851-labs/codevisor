@@ -4,6 +4,8 @@ pub mod floating;
 mod focus;
 mod geometry;
 mod local;
+mod rearrange;
+pub(crate) use rearrange::SplitDrop;
 pub(crate) mod runner;
 pub use local::{LocalTab, Subagent};
 use serde::{Deserialize, Serialize};
