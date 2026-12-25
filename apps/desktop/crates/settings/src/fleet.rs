@@ -1,5 +1,8 @@
+mod issue;
+
 use super::*;
-use std::collections::BTreeMap;
+pub(super) use issue::Service;
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -12,9 +15,19 @@ pub(super) struct Machine {
 
 impl Machine {
     pub fn sync_key(&self) -> Option<&str> {
-        (!self.id.is_empty() && !self.id.starts_with("cloud:") && !self.id.contains('|'))
-            .then_some(&self.id)
+        (crate::routes::valid_id(&self.id)
+            && !self.id.to_ascii_lowercase().starts_with("cloud:")
+            && !self.id.contains('|'))
+        .then_some(&self.id)
     }
+}
+
+pub(super) fn unique_machines(machines: &[Machine]) -> bool {
+    let mut ids = HashSet::new();
+    machines.iter().filter(|machine| machine.is_current).count() <= 1
+        && machines
+            .iter()
+            .all(|machine| ids.insert(machine.id.to_ascii_lowercase()))
 }
 
 #[derive(Deserialize)]
@@ -29,14 +42,39 @@ struct Discovery {
     name: String,
 }
 
-#[derive(Default, Deserialize)]
-struct Readiness {
+#[derive(Deserialize)]
+struct Entries {
     entries: Vec<Entry>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(from = "Entries")]
+struct Readiness(BTreeMap<String, Value>);
+
+impl From<Entries> for Readiness {
+    fn from(entries: Entries) -> Self {
+        let mut unique = BTreeMap::new();
+        for entry in entries.entries {
+            unique
+                .entry(entry.key.to_ascii_lowercase())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(entry));
+        }
+        Self(
+            unique
+                .into_values()
+                .flatten()
+                .filter(|entry| !entry.deleted)
+                .map(|entry| (entry.key, entry.value))
+                .collect(),
+        )
+    }
 }
 
 #[derive(Deserialize)]
 struct Entry {
     key: String,
+    #[serde(default)]
     value: Value,
     #[serde(default)]
     deleted: bool,
@@ -45,7 +83,7 @@ struct Entry {
 pub(super) struct Fleet {
     pub machines: Vec<Machine>,
     pub single_machine: bool,
-    reports: BTreeMap<String, Value>,
+    reports: Readiness,
 }
 
 async fn roster(client: &Client) -> (Vec<Machine>, bool) {
@@ -68,39 +106,30 @@ async fn roster(client: &Client) -> (Vec<Machine>, bool) {
 }
 
 impl Fleet {
-    pub async fn load(client: &Client, path: &'static str) -> Self {
+    pub async fn load(client: &Client, service: Service) -> Self {
         let ((machines, single), reports) =
-            tokio::join!(roster(client), client.get::<Readiness>(path));
+            tokio::join!(roster(client), client.get::<Readiness>(service.readiness()));
         Self::new(machines, single, reports.unwrap_or_default())
     }
 
     fn new(mut machines: Vec<Machine>, single_machine: bool, readiness: Readiness) -> Self {
+        if !unique_machines(&machines) {
+            machines.clear();
+        }
         machines.sort_by_cached_key(|m| (!m.is_current, m.name.to_lowercase()));
-        let reports = readiness
-            .entries
-            .into_iter()
-            .filter(|entry| !entry.deleted)
-            .map(|entry| (entry.key, entry.value))
-            .collect();
         Self {
             machines,
             single_machine,
-            reports,
+            reports: readiness,
         }
     }
 
     pub fn harness(&self, machine: &Machine, id: &str) -> Option<&Value> {
-        self.reports.get(machine.sync_key()?)?["harnesses"]
-            .as_array()?
-            .iter()
-            .find(|row| row["id"] == id)
+        Service::Harness.current(&self.reports, machine.sync_key()?, id)
     }
 
     pub fn plugin(&self, machine: &Machine, name: &str) -> Option<&Value> {
-        self.reports.get(machine.sync_key()?)?["servers"]
-            .as_array()?
-            .iter()
-            .find(|row| row["name"] == name)
+        Service::Plugin.current(&self.reports, machine.sync_key()?, name)
     }
 
     pub fn uninstall_targets(&self, id: &str) -> Vec<&str> {
@@ -146,5 +175,29 @@ mod tests {
         let fleet = Fleet::new(Vec::from(machines), false, readiness);
         assert_eq!(fleet.uninstall_targets("tool"), ["eligible", "legacy"]);
         assert!(fleet.uninstall_targets("other").is_empty());
+    }
+
+    #[test]
+    fn ambiguous_readiness_never_selects_an_arbitrary_machine_or_service() {
+        let machine = Machine {
+            id: "mac".into(),
+            name: "Mac".into(),
+            online: true,
+            is_current: true,
+        };
+        let first = json!({"key":"mac","value":{"harnesses":[{"id":"cli","state":"blocked"}]}});
+        let later = json!({"key":"mac","value":{"harnesses":[{"id":"cli","state":"ready"}]}});
+        let db = |entries: Value| {
+            Fleet::new(
+                vec![],
+                false,
+                serde_json::from_value(json!({"entries":entries})).unwrap(),
+            )
+        };
+        assert!(db(json!([first, later])).harness(&machine, "cli").is_none());
+        let alias = json!({"key":"Mac","value":later["value"]});
+        assert!(db(json!([first, alias])).harness(&machine, "cli").is_none());
+        let duplicates = json!({"key":"mac","value":{"servers":[{"name":"M"},{"name":"M"}]}});
+        assert!(db(json!([duplicates])).plugin(&machine, "M").is_none());
     }
 }

@@ -1,6 +1,7 @@
 mod account;
 mod action;
 mod controls;
+mod diagnostics;
 mod features;
 mod fleet;
 mod form;

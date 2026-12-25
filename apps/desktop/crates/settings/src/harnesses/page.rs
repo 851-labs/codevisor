@@ -33,8 +33,7 @@ enum Content {
 
 impl AccountPage {
     pub(super) fn new(host: Host, id: &str) -> Self {
-        let shared =
-            AccountApi::new(id).shared_accounts() || matches!(id, "pi" | "opencode" | "devin");
+        let shared = Self::shares_accounts(id);
         Self {
             host,
             id: id.into(),
@@ -45,6 +44,10 @@ impl AccountPage {
                 Scope::Machine { profile: None }
             },
         }
+    }
+
+    pub(super) fn shares_accounts(id: &str) -> bool {
+        AccountApi::new(id).shared_accounts() || matches!(id, "pi" | "opencode" | "devin")
     }
 
     pub fn machine_profile(&self, id: String) -> Self {

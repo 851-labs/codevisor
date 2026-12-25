@@ -68,7 +68,7 @@ impl Detail {
             .fleet
             .machines
             .iter()
-            .map(|machine| self.machine_row(ui, machine))
+            .map(|machine| self.harness.machine_row(ui, &self.fleet, machine, false))
             .collect::<Vec<_>>();
         if rows.is_empty() {
             let mut row = ui.line("Connected machine", self.harness.status());
@@ -85,39 +85,85 @@ impl Detail {
         }
         ui.section("Machines", rows)
     }
+}
 
-    fn machine_row(&self, ui: &Ui, machine: &Machine) -> Div {
-        let report = self.fleet.harness(machine, &self.harness.id);
+impl Harness {
+    pub(super) fn shared_accounts(&self) -> bool {
+        AccountPage::shares_accounts(&self.id)
+    }
+
+    fn waiting_for_sign_in(&self) -> bool {
+        self.shared_accounts() && self.auth.as_ref().is_some_and(Auth::needs_sign_in)
+    }
+
+    pub(super) fn explain(&self, ui: &Ui, fleet: &Fleet, machine: &Machine, line: Div) -> Div {
+        let Some(host) = ui
+            .pane
+            .client()
+            .and_then(|client| ui.pane.harness_routes.destination(client, machine))
+        else {
+            return line;
+        };
+        fleet::Service::Harness.explain(
+            line,
+            ui,
+            &host,
+            &self.id,
+            &self.name,
+            fleet
+                .harness(machine, &self.id)
+                .filter(|r| !awaiting_account(r, self.waiting_for_sign_in())),
+        )
+    }
+
+    pub(super) fn machine_row(
+        &self,
+        ui: &Ui,
+        fleet: &Fleet,
+        machine: &Machine,
+        overview: bool,
+    ) -> Div {
+        let report = fleet.harness(machine, &self.id);
         let host = ui
             .pane
             .client()
             .and_then(|client| ui.pane.harness_routes.destination(client, machine));
-        let status = self.machine_status(machine, report, host.is_some());
-        let version = report.and_then(|r| r["version"].as_str());
+        let waiting = self.waiting_for_sign_in();
+        let status = machine_status(machine.online, host.is_some(), report, self.on(), waiting);
+        let version = report
+            .and_then(|r| r["version"].as_str())
+            .filter(|_| machine.online && host.is_some());
         let mut line = ui
             .line(machine.name.clone(), status)
             .when_some(version, |line, value| line.child(ui.note(value.to_owned())));
         if let Some(host) = host {
-            let page = AccountPage::new(host, &self.harness.id);
-            let action = if machine.is_current {
-                self.harness.current_action()
+            line = fleet::Service::Harness.explain(
+                line,
+                ui,
+                &host,
+                &self.id,
+                &self.name,
+                report.filter(|r| !awaiting_account(r, waiting)),
+            );
+            let page = AccountPage::new(host, &self.id);
+            let action = if overview && page.shared() {
+                None
+            } else if machine.is_current {
+                self.current_action()
             } else {
                 AccountAction::peer(report, page.shared())
             };
             if let Some(action) = action {
                 let (label, open) = action.open(page);
                 line = line.child(
-                    ui.button(format!("machine-{}", machine.id), label, open)
-                        .accessibility_label(format!(
-                            "{} on {} · {label}",
-                            self.harness.name, machine.name
-                        ))
+                    ui.button(format!("account-{}-{}", self.id, machine.id), label, open)
+                        .accessibility_label(format!("{} on {} · {label}", self.name, machine.name))
                         .disabled(ui.busy()),
                 );
             }
         } else if machine.online {
             line = line.child(ui.button(
-                format!("connect-{}", machine.id),
+                format!("connect-{}-{}", self.id, machine.id),
                 "Machines…",
                 Action::go(Page::Tab(SettingsTab::Machines)),
             ));
@@ -127,38 +173,81 @@ impl Detail {
             .child(icon(IconName::Monitor, 16.).text_color(ui.cx.theme().muted_foreground))
             .child(line.flex_1().min_w_0())
     }
+}
 
-    fn machine_status(
-        &self,
-        machine: &Machine,
-        report: Option<&Value>,
-        connected: bool,
-    ) -> &'static str {
-        if !machine.online {
-            return "Offline";
+fn awaiting_account(report: &Value, waiting: bool) -> bool {
+    waiting
+        && report["state"] == "signInRequired"
+        && report["reason"]
+            .as_str()
+            .is_none_or(|s| s.trim().is_empty())
+}
+
+fn machine_status(
+    online: bool,
+    connected: bool,
+    report: Option<&Value>,
+    enabled: bool,
+    waiting: bool,
+) -> &'static str {
+    if !online {
+        return "Unreachable";
+    }
+    if !connected {
+        return "Connect through Machines to manage accounts.";
+    }
+    let Some(row) = report else {
+        return "Syncing…";
+    };
+    match row["state"].as_str() {
+        Some("ready") => "Ready",
+        Some("installing") => "Installing…",
+        Some("uninstalling") => "Removing…",
+        Some("disabled") if !enabled => "Off",
+        Some("blocked") => "Needs attention",
+        Some("notInstalled") => "Waiting to install",
+        Some("signInRequired") if awaiting_account(row, waiting) => "Waiting for sign-in",
+        Some("signInRequired") if row["reason"].as_str().is_some_and(|s| !s.trim().is_empty()) => {
+            "Couldn’t check sign-in"
         }
-        if !connected {
-            return "Connect and verify this machine to manage accounts.";
-        }
-        if machine.is_current {
-            return "Connected machine";
-        }
-        match report.and_then(|r| r["state"].as_str()) {
-            Some("ready") => "Ready",
-            Some("installing") => "Installing…",
-            Some("uninstalling") => "Uninstalling…",
-            Some("disabled") if !self.harness.on() => "Off",
-            Some("blocked") => "Couldn’t sync this harness",
-            Some("notInstalled") => "Not installed",
-            Some("signInRequired") => "Sign in required",
-            _ => "Connected",
-        }
+        Some("signInRequired") => "Sign in required",
+        _ => "Syncing…",
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_availability_and_account_scope_override_ambiguous_sign_in_states() {
+        let sign_in = json!({"state":"signInRequired"});
+        let status = |online, verified, waiting| {
+            machine_status(online, verified, Some(&sign_in), true, waiting)
+        };
+        assert_eq!(status(false, true, false), "Unreachable");
+        assert_eq!(
+            status(true, false, false),
+            "Connect through Machines to manage accounts."
+        );
+        assert!(awaiting_account(&sign_in, true));
+        assert!(!awaiting_account(&sign_in, false));
+        assert!(!awaiting_account(&json!({"state":"blocked"}), true));
+        assert_eq!(status(true, true, true), "Waiting for sign-in");
+        assert_eq!(status(true, true, false), "Sign in required");
+        let error = json!({"state":"signInRequired","reason":"Check failed"});
+        assert_eq!(
+            machine_status(true, true, Some(&error), true, true),
+            "Couldn’t check sign-in"
+        );
+        let off = json!({"state":"disabled"});
+        assert_eq!(machine_status(true, true, Some(&off), false, false), "Off");
+        assert_eq!(
+            machine_status(true, true, Some(&off), true, false),
+            "Syncing…"
+        );
+        assert_eq!(machine_status(true, true, None, true, false), "Syncing…");
+    }
 
     #[test]
     fn only_machine_specific_sign_ins_can_start_from_peer_readiness() {
