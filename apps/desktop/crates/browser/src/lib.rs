@@ -46,7 +46,9 @@ use navigation::{Page, Proxy};
 use opening::Start;
 use platform::WebView;
 use plugin::Plugin;
-pub use plugin::{PluginAppResource, PluginDisplay, PluginDisplayMode, PluginSettings};
+pub use plugin::{
+    PluginAppResource, PluginDisplay, PluginDisplayMode, PluginSettings, valid_plugin_pane,
+};
 pub use preview::{BrowserPreview, BrowserPreviewEvent, PreviewTool};
 pub use routes::{BrowserLinkDestination, BrowserRoute};
 use std::rc::Rc;

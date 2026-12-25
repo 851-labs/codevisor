@@ -184,3 +184,33 @@ fn revealing_never_creates_a_pane_or_picks_an_ambiguous_or_replaced_target() {
     let remote = pane(Tab::app(&app(Some("remote"))));
     assert_eq!(route(&[remote], &reveal, original), None);
 }
+
+#[test]
+fn plugin_artwork_follows_the_local_provider_or_the_exact_app_owner() {
+    let host = Client::new("http://127.0.0.1:9101", None).unwrap();
+    let peer = Client::remote("http://127.0.0.1:9102", "demo".into()).unwrap();
+    let mut routes = Routes::default();
+    let local = pane(Tab::plugin("events", "history", "Events"));
+    let (owner, id) = plugin_owner(&local, &host, "host", &routes).unwrap();
+    assert_eq!(owner.connection_id(), host.connection_id());
+    assert_eq!(id, "events");
+    let mut remote = pane(Tab::app(&app(Some("peer"))));
+    assert!(plugin_owner(&remote, &host, "host", &routes).is_none());
+    routes
+        .peers
+        .extend([("host".into(), host.clone()), ("peer".into(), peer.clone())]);
+    let (owner, id) = plugin_owner(&remote, &host, "host", &routes).unwrap();
+    assert_eq!(owner.connection_id(), peer.connection_id());
+    assert_eq!(id, "plugin");
+    remote.resource_id = Some("another".into());
+    assert!(plugin_owner(&remote, &host, "host", &routes).is_none());
+    assert!(
+        plugin_owner(
+            &pane(Tab::plugin("valid", "..", "Invalid")),
+            &host,
+            "host",
+            &routes
+        )
+        .is_none()
+    );
+}

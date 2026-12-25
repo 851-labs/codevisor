@@ -1,8 +1,9 @@
 mod activity;
 
 use super::{Desk, Pane};
-use crate::layout::{Direction, floating::Size};
+use crate::layout::{Direction, LocalTab, floating::Size};
 use desktop_core::{ConnectionId, navigation::Session};
+use desktop_inspector::tool_icons::{self, ToolIcon};
 use desktop_ui::{icon, row};
 use gpui::{
     Context, Div, EntityId, FontWeight, Render, Role, Stateful, Window, div, prelude::*, px,
@@ -33,7 +34,17 @@ impl Desk {
             return activity::indicator(status, "terminal", cx);
         }
         let chat = self.bot_pages.pane(&pane.id).unwrap_or(pane);
-        if let Some(id) = chat.session_id()
+        let subagent = LocalTab::is_subagent(chat);
+        let session_id = if subagent {
+            self.state
+                .local_tabs
+                .iter()
+                .find_map(|tab| tab.subagent_for(chat))
+                .map(|agent| agent.parent.as_str())
+        } else {
+            chat.session_id()
+        };
+        if let Some(id) = session_id
             && let Some(client) = self.session_client(chat.resource_server_id.as_deref())
             && let Some(session) = lookup(
                 chat.resource_server_id
@@ -43,7 +54,21 @@ impl Desk {
                 id,
             )
         {
+            if subagent {
+                return desktop_icons::harness(&session.harness_id, size).into_any_element();
+            }
             return activity::chat(session, cx);
+        }
+        if subagent {
+            return icon(IconName::Sparkles, size).into_any_element();
+        }
+        if pane.provider_id.starts_with("plugin:") || pane.provider_id == "plugin-app" {
+            let Some((client, id)) = self.plugin_owner(pane) else {
+                return icon(IconName::Puzzle, size).into_any_element();
+            };
+            let artwork = ToolIcon::mcp(&id, None);
+            return tool_icons::view(&client, artwork.as_ref(), IconName::Puzzle, size)
+                .into_any_element();
         }
         let page_icon = match self.views.get(&pane.id) {
             Some(super::Content::Browser(_, view)) => view.read(cx).favicon(cx),

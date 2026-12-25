@@ -48,7 +48,7 @@ mod routes;
 mod sidebar;
 mod tree;
 
-pub use desktop_media::{attachment_target, clipboard, preview, transfer};
+pub use desktop_media::{attachment_target, clipboard, preview, tool_icons, transfer};
 use desktop_media::{paths, widgets};
 pub use drafts::InspectorProfile;
 pub use editor::{HtmlPreview, HtmlPreviewFactory, WorkspaceFile};

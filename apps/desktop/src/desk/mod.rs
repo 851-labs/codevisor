@@ -444,6 +444,7 @@ impl Desk {
                     self.refresh_features(cx);
                 }
                 if self.offline.take().is_some() {
+                    self.refresh_tab_plugins(cx);
                     self.harnesses_changed(cx);
                     cx.emit(DeskEvent::SandboxProfilesChanged);
                     self.configure_bots(cx);
@@ -553,13 +554,7 @@ impl Desk {
                 return;
             }
             Update::Mcp { .. } => {
-                for content in self.views.values() {
-                    if let Content::Blank(view) = content {
-                        view.update(cx, |blank, cx| {
-                            blank.refresh_plugins(self.client.clone(), cx)
-                        });
-                    }
-                }
+                self.refresh_tab_plugins(cx);
                 self.refresh_plugin_settings(cx);
                 return;
             }

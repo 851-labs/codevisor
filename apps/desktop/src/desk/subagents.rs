@@ -225,9 +225,8 @@ impl Desk {
             .state
             .local_tabs
             .iter()
-            .find(|tab| tab.workspace == pane.workspace_id && tab.id == pane.id)?
-            .subagent
-            .clone()?;
+            .find_map(|tab| tab.subagent_for(pane))?
+            .clone();
         let client = self.session_client(agent.server.as_deref())?;
         let connection = client.connection_id();
         let request = OpenSubagent {

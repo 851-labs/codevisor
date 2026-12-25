@@ -125,11 +125,8 @@ impl Plugin {
         }
         let server = provider
             .strip_prefix("plugin:")
-            .filter(|id| valid_id(id))
+            .filter(|id| valid_plugin_pane(id, &kind))
             .ok_or(Failure::Missing)?;
-        if !valid_id(&kind) {
-            return Err(Failure::Missing);
-        }
         Ok(Self::Pane {
             server: server.to_owned(),
             kind,
@@ -270,6 +267,10 @@ impl Plugin {
             mount: None,
         })
     }
+}
+
+pub fn valid_plugin_pane(id: &str, kind: &str) -> bool {
+    valid_id(id) && valid_id(kind)
 }
 
 fn valid_id(id: &str) -> bool {
