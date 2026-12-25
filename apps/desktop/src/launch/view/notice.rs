@@ -7,6 +7,7 @@ use gpui_kit_assets::IconName;
 
 #[derive(Clone, Copy)]
 enum Notice {
+    Model,
     Updating,
     Info,
     Sandbox,
@@ -77,6 +78,16 @@ impl Launcher {
                 "You’ll be asked to set up this project before the first message is sent.",
                 Notice::Info,
             ),
+            _ if self
+                .selection
+                .config()
+                .is_some_and(|config| config.model_only()) =>
+            {
+                (
+                    "OpenCode returned settings for another model. This draft will request the selected model with its defaults.",
+                    Notice::Model,
+                )
+            }
             _ if update.is_some() => (update.as_deref()?, Notice::Updating),
             _ if self.draft.slot.is_some()
                 && self.draft.sandbox.is_none()
@@ -114,7 +125,7 @@ impl Launcher {
             Notice::Setup if self.draft.target.pending() || !self.runner_ready() => {
                 Some("Retry loading project")
             }
-            Notice::Setup => Some("Refresh models"),
+            Notice::Setup | Notice::Model => Some("Refresh models"),
             _ => None,
         };
         Some(
@@ -125,6 +136,7 @@ impl Launcher {
                     if matches!(
                         kind,
                         Notice::Info
+                            | Notice::Model
                             | Notice::Sandbox
                             | Notice::Unavailable
                             | Notice::Resume
@@ -176,7 +188,7 @@ impl Launcher {
                                 Notice::Unavailable => this.refresh_machines(cx),
                                 Notice::Promotion => this.retry_promotion(cx),
                                 Notice::Send | Notice::Resume => this.submit(window, cx),
-                                Notice::Setup => this.retry_models(cx),
+                                Notice::Setup | Notice::Model => this.retry_models(cx),
                                 _ => {}
                             },
                         )),

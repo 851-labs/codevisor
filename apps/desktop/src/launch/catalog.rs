@@ -227,8 +227,9 @@ impl Launcher {
         explicit: bool,
         cx: &mut Context<Self>,
     ) {
-        let source = scoped.as_ref().unwrap_or(&self.catalog);
-        let Some(mut config) = ComposerConfig::resolve(source, &model, &mut values) else {
+        let Some(mut config) =
+            ComposerConfig::resolve_draft(&self.catalog, scoped.as_ref(), &model, &mut values)
+        else {
             if explicit {
                 self.selection = ModelSelection::Retry {
                     key: model.key(),
@@ -237,7 +238,19 @@ impl Launcher {
             } else {
                 self.selection = ModelSelection::Empty;
             }
-            self.error = Some(unavailable(&model.name));
+            self.error = Some(
+                if scoped
+                    .as_ref()
+                    .is_some_and(|scope| scope.find(&model.key()).is_some())
+                {
+                    format!(
+                        "Couldn’t verify settings for {}. Refresh models or choose another model.",
+                        model.name
+                    )
+                } else {
+                    unavailable(&model.name)
+                },
+            );
             self.merge_commands(cx);
             return;
         };
