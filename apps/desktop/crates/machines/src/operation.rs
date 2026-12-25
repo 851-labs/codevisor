@@ -40,8 +40,9 @@ pub(crate) enum Operation {
     DeleteProfile(String),
     Create(Launch),
     Lifecycle {
-        id: String,
+        target: std::sync::Arc<Sandbox>,
         action: Lifecycle,
+        profile: Option<std::sync::Arc<Profile>>,
     },
 }
 
@@ -196,7 +197,11 @@ impl Operation {
                 Ok(Done::Updated)
             }
             Self::Create(request) => create_sandbox(&api, source, request).await,
-            Self::Lifecycle { id, action } => change_sandbox(&api, source, id, action).await,
+            Self::Lifecycle {
+                target,
+                action,
+                profile,
+            } => change_sandbox(&api, source, &target, action, profile.as_deref()).await,
         }
     }
 }
@@ -212,30 +217,45 @@ async fn create_sandbox(api: &Api, source: Source, request: Launch) -> Result<Do
     Ok(Done::Created(Box::new(created)))
 }
 
-async fn change_sandbox(api: &Api, source: Source, id: String, action: Lifecycle) -> Result<Done> {
+async fn change_sandbox(
+    api: &Api,
+    source: Source,
+    target: &Sandbox,
+    action: Lifecycle,
+    profile: Option<&Profile>,
+) -> Result<Done> {
+    let id = target.id.clone();
     let path = format!("sandboxes/{}", path_id(&id)?);
     let current = source.sandbox(api, &id).await?;
     ensure!(
-        current.actions().contains(&action),
+        target.matches_review(&current) && current.actions().contains(&action),
         "The sandbox changed. Refresh before trying again."
     );
+    if source == Source::Server {
+        api.server.verify_connection().await?;
+    }
     let suffix = match action {
         Lifecycle::Destroy => {
             source.delete(api, &path).await?;
             return Ok(Done::DeletedSandbox(id));
         }
         Lifecycle::Restore => {
-            let launch = Launch {
-                profile_id: current
-                    .profile_id
-                    .ok_or_else(|| anyhow::anyhow!("Missing profile."))?,
-                project_id: current.project_id,
-                project_name: None,
-                repo_url: None,
-                restore_from: Some(id),
-                name: None,
-            };
-            return create_sandbox(api, source, launch).await;
+            let reviewed = profile.ok_or_else(|| anyhow::anyhow!("Missing restore profile."))?;
+            let (records, profiles) = tokio::try_join!(source.list(api), source.profiles(api))?;
+            ensure!(
+                current.unique_archive(&records)
+                    && current.restore_profile(&profiles) == Some(reviewed),
+                "This workspace changed or is already being restored. Refresh Sandboxes."
+            );
+            let restored = source
+                .reserve(api, &current.restore_request()?, source == Source::Cloud)
+                .await?;
+            path_id(&restored.id)?;
+            ensure!(
+                current.accepts_restore(&restored) && restored.account_id == reviewed.account_id,
+                "Couldn’t confirm this workspace was restored. Check Sandboxes before trying again."
+            );
+            return Ok(Done::Created(Box::new(restored)));
         }
         Lifecycle::Wake => "wake",
         Lifecycle::Pause => "pause",

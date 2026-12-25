@@ -6,10 +6,12 @@ use anyhow::{Result, ensure};
 use desktop_core::checked;
 use reqwest::{Method, RequestBuilder, header::HeaderValue};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone)]
 pub struct CloudSession {
+    pub(crate) scope: Arc<()>,
     origin: String,
     authorization: HeaderValue,
     http: reqwest::Client,
@@ -35,6 +37,7 @@ impl CloudSession {
             builder
         };
         Ok(Self {
+            scope: Arc::new(()),
             origin,
             authorization,
             http: builder.build()?,
@@ -43,6 +46,10 @@ impl CloudSession {
 
     pub fn same_session(&self, other: &Self) -> bool {
         self.origin == other.origin && self.authorization == other.authorization
+    }
+
+    pub fn same_login(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.scope, &other.scope)
     }
 
     pub(crate) fn request(&self, method: Method, path: &str) -> RequestBuilder {

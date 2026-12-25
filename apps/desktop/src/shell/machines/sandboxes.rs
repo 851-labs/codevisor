@@ -89,6 +89,7 @@ impl Shell {
     fn reload_sandbox_profiles(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.machines.refresh = None;
         self.machines.groups = Catalog::default();
+        self.machines.archives.invalidate();
         self.machines.bot_guests.invalidate();
         self.configure_machines(w, cx);
         for server in &self.desks {

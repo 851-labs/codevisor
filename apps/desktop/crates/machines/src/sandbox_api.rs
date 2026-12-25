@@ -29,7 +29,11 @@ impl Source {
             Operation::Create(request) => {
                 data.catalog.profile(&request.profile_id).map(|p| p.source)
             }
-            Operation::Lifecycle { id, .. } => data.sandbox(id).map(|s| s.source),
+            Operation::Lifecycle {
+                target,
+                action,
+                profile,
+            } => data.lifecycle_source(target, *action, profile.as_deref(), signed_in),
             _ => Some(Self::Server),
         }
     }

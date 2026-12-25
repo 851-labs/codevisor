@@ -149,18 +149,27 @@ impl Workspace {
     }
 
     pub fn archive_sort_key(&self) -> impl Ord + '_ {
-        let timestamp = self.archived_at.as_deref().unwrap_or(&self.created_at);
-        let instant = chrono::DateTime::parse_from_rfc3339(timestamp)
-            .map(|date| date.naive_utc())
-            .ok()
-            .or_else(|| {
-                timestamp
-                    .parse::<chrono::NaiveDate>()
-                    .ok()?
-                    .and_hms_opt(0, 0, 0)
-            });
-        (std::cmp::Reverse(instant), instant.map(|_| self.order_id()))
+        archive_order(
+            &self.id,
+            self.archived_at.as_deref().unwrap_or(&self.created_at),
+        )
     }
+}
+
+pub fn archive_order<'a>(id: &'a str, timestamp: &str) -> impl Ord + use<'a> {
+    let instant = chrono::DateTime::parse_from_rfc3339(timestamp)
+        .map(|date| date.naive_utc())
+        .ok()
+        .or_else(|| {
+            timestamp
+                .parse::<chrono::NaiveDate>()
+                .ok()?
+                .and_hms_opt(0, 0, 0)
+        });
+    (
+        std::cmp::Reverse(instant),
+        instant.map(|_| uuid::Uuid::parse_str(id).map_err(|_| id)),
+    )
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

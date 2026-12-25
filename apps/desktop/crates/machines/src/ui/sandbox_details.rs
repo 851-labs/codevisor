@@ -5,6 +5,7 @@ use crate::{
     sandbox::{Lifecycle, Log, Sandbox, State, stage_name},
 };
 use chrono::Utc;
+use std::sync::Arc;
 
 impl View<'_, '_> {
     pub(super) fn sandbox_details(&self, id: &str, expanded: bool, log: Option<&Log>) -> Div {
@@ -93,6 +94,10 @@ impl View<'_, '_> {
             rows.push(self.note(
                 "Restore this archived workspace on a signed-in device that has its recovery key.",
             ));
+        } else if s.actions().contains(&Lifecycle::Restore)
+            && s.restore_profile(&data.catalog.profiles).is_none()
+        {
+            rows.push(self.note("The restore profile is unavailable or has changed. Refresh Sandboxes and check the profile and provider."));
         }
         let mut body = self
             .stack()
@@ -137,20 +142,15 @@ impl View<'_, '_> {
 
     fn sandbox_actions(&self, sandbox: &Sandbox) -> Div {
         let mut row = self.actions();
+        let target = Arc::new(sandbox.clone());
         for action in sandbox.actions() {
-            let id = sandbox.id.clone();
+            let Some(handler) = self.pane.sandbox_action(target.clone(), action) else {
+                continue;
+            };
             let button = self.button(
                 format!("action-{}", action.verb()),
                 format!("{}…", action.verb()),
-                move |pane, cx| {
-                    pane.request(
-                        Operation::Lifecycle {
-                            id: id.clone(),
-                            action,
-                        },
-                        cx,
-                    )
-                },
+                handler,
             );
             row = row.child(if action == Lifecycle::Destroy {
                 button.danger()

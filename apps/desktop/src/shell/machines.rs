@@ -1,3 +1,4 @@
+mod archives;
 mod bots;
 mod reconnect;
 mod recovery;
@@ -18,6 +19,7 @@ pub(super) struct Machines {
     recovery: recovery::Recovery,
     runner: Option<runner::Recovery>,
     groups: sandboxes::Catalog,
+    archives: archives::Catalog,
     bot_guests: bots::Catalog,
     refresh: Option<gpui::Task<()>>,
 }
@@ -220,6 +222,7 @@ impl Shell {
                 desk.set_routes(routes.clone(), &candidates, w, cx)
             });
         }
+        self.configure_archives(cx);
         self.configure_guest_bots(endpoints, cx);
         self.publish_saved_bots(cx);
     }

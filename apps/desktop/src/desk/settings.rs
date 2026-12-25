@@ -21,6 +21,7 @@ pub(crate) enum Request {
     Accounts { machine: String, harness: String },
     Claude,
     DesktopSetup,
+    Archive(desktop_machines::CloudArchive),
 }
 
 impl Routes {
@@ -47,6 +48,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         self.cloud = access.map(|s| s.machines.clone());
+        self.cloud_archives = Default::default();
         self.account_session = access.map(|s| s.settings.clone());
         if let Some(view) = self.machines_view.as_ref().and_then(|weak| weak.upgrade()) {
             view.update(cx, |v, cx| v.set_cloud_session(self.cloud.clone(), cx));

@@ -194,7 +194,16 @@ impl Shell {
         cx.subscribe_in(&desk, w, Self::harness_notice).detach();
         cx.subscribe_in(&desk, w, |this, desk, event: &DeskEvent, w, cx| {
             if let DeskEvent::RunnerArchived(owner) = event {
+                this.check_cloud_archives(cx);
                 this.runner_archived(*owner, w, cx);
+                return;
+            }
+            if matches!(event, DeskEvent::CheckCloudArchives) {
+                if this.desks.iter().any(|server| &server.desk == desk)
+                    && desk.read(cx).can_connect_draft()
+                {
+                    this.check_cloud_archives(cx);
+                }
                 return;
             }
             if matches!(event, DeskEvent::IdentityMismatch) {
@@ -256,6 +265,7 @@ impl Shell {
                 }
                 DeskEvent::IdentityMismatch
                 | DeskEvent::SandboxProfilesChanged
+                | DeskEvent::CheckCloudArchives
                 | DeskEvent::RunnerArchived(_) => return,
                 DeskEvent::Reconnected | DeskEvent::SetupChanged => this.setup_changed(w, cx),
                 DeskEvent::Account => this.show_account(w, cx),

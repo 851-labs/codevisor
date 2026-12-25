@@ -70,7 +70,7 @@ pub(crate) struct Profiles {
     pub profiles: Vec<Profile>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Profile {
     #[serde(skip)]
