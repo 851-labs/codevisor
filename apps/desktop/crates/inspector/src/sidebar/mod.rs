@@ -7,6 +7,7 @@ mod debug;
 mod desktop;
 mod disclosure;
 mod fetch;
+mod files;
 mod info;
 mod meters;
 mod mirrors;
@@ -26,6 +27,7 @@ pub use debug::BotTranscriptEvent;
 pub use desktop::{DesktopAction, DesktopEvent};
 use desktop_core::Client;
 pub use disclosure::InspectorDisclosure;
+pub use files::InspectorFiles;
 use gpui::{prelude::*, *};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -131,7 +133,7 @@ impl Inspector {
     pub fn open(
         clients: impl Into<InspectorClients>,
         target: InspectorTarget,
-        previous: Option<&Entity<Self>>,
+        previous: Option<InspectorFiles>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -144,10 +146,8 @@ impl Inspector {
             tab,
         } = target;
         let cwd = clients.workspace_cwd(&files_root);
-        let existing = previous.and_then(|view| {
-            let key = clients.tree_key(&workspace_id, &files_root)?;
-            view.update(cx, |old, _| old.take_tree(key))
-        });
+        let existing =
+            previous.and_then(|files| files.restore(clients.tree_key(&workspace_id, &files_root)?));
         let mut inspector = Self {
             clients,
             workspace_id,
@@ -297,8 +297,12 @@ impl Inspector {
         self.errors.clear();
         self.tick = 0;
         match tab {
-            Tab::Files if self.tree.is_some() => self.files_changed = true,
             Tab::Files => {
+                if let Some(tree) = &self.tree {
+                    self.files_changed = !tree.update(cx, Tree::refresh_on_show);
+                    cx.notify();
+                    return;
+                }
                 let tree = cx.new(|cx| {
                     Tree::new(
                         self.clients.files().clone(),
@@ -319,46 +323,6 @@ impl Inspector {
             _ => self.refresh(cx),
         }
         cx.notify();
-    }
-
-    fn take_tree(&mut self, key: TreeKey<'_>) -> Option<Entity<Tree>> {
-        let current = self
-            .clients
-            .tree_key(&self.workspace_id, &self.files_root)?;
-        if current != key {
-            return None;
-        }
-        let tree = self.tree.take()?;
-        self.tree_callbacks = TreeCallbacks::default();
-        Some(tree)
-    }
-
-    fn bind_tree(&mut self, tree: Entity<Tree>, window: &mut Window, cx: &mut Context<Self>) {
-        let owner = cx.weak_entity();
-        tree.update(cx, |tree, cx| {
-            let id = cx.entity_id();
-            tree.set_activation_guard(move |cx| {
-                owner.upgrade().is_some_and(|owner| {
-                    let inspector = owner.read(cx);
-                    inspector.tab == Tab::Files
-                        && inspector
-                            .tree
-                            .as_ref()
-                            .is_some_and(|tree| tree.entity_id() == id)
-                        && (inspector.active)(cx)
-                })
-            });
-        });
-        let routes = cx.subscribe_in(&tree, window, |this, tree, route: &FileRoute, win, cx| {
-            tree.update(cx, |_, cx| {
-                this.tree_callbacks.routes.dispatch(route, win, cx)
-            });
-        });
-        let events = cx.subscribe(&tree, |this, _, event: &InspectorEvent, cx| {
-            this.emit_scoped(Scope::Files, event.clone(), cx);
-        });
-        self.tree_callbacks._subscriptions = Some([routes, events]);
-        self.tree = Some(tree);
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {

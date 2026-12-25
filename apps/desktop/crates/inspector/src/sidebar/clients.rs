@@ -12,11 +12,11 @@ pub struct InspectorClients {
 }
 
 #[derive(Debug, Eq, PartialEq)]
-pub(super) struct TreeKey<'a> {
+pub(super) struct TreeKey {
     workspace: ConnectionId,
-    workspace_id: &'a str,
+    workspace_id: String,
     files: ConnectionId,
-    root: &'a str,
+    root: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -72,12 +72,12 @@ impl InspectorClients {
         }
     }
 
-    pub(super) fn tree_key<'a>(&self, workspace_id: &'a str, root: &'a str) -> Option<TreeKey<'a>> {
-        (!root.is_empty()).then_some(TreeKey {
+    pub(super) fn tree_key(&self, workspace_id: &str, root: &str) -> Option<TreeKey> {
+        (!workspace_id.is_empty() && !root.is_empty()).then(|| TreeKey {
             workspace: self.workspace.connection_id(),
-            workspace_id,
+            workspace_id: workspace_id.to_owned(),
             files: self.files().connection_id(),
-            root,
+            root: root.to_owned(),
         })
     }
 
