@@ -1,14 +1,16 @@
 use crate::{Activate, column, icon, muted, row};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, IntoElement, KeyDownEvent,
-    Render, Role, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*, px,
-    uniform_list,
+    AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, InputPreference, IntoElement,
+    KeyDownEvent, KeystrokeEvent, Render, Role, ScrollStrategy, Subscription,
+    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
 use gpui_component::{
     ActiveTheme, Icon, IconName, Sizable,
     input::{Input, InputEvent, InputState},
     scroll::Scrollbar,
 };
+mod movement;
+pub use movement::Movement;
 mod trigger;
 pub use trigger::PickerTrigger;
 
@@ -66,6 +68,7 @@ pub struct Picker {
     cursor: usize,
     revision: u64,
     scroll: UniformListScrollHandle,
+    inline_keys: Option<Subscription>,
 }
 
 impl EventEmitter<Pick> for Picker {}
@@ -152,6 +155,40 @@ impl Picker {
             cursor: 0,
             revision: 0,
             scroll: Default::default(),
+            inline_keys: None,
+        }
+    }
+
+    pub fn with_inline_navigation(self, cx: &mut Context<Self>) -> Self {
+        cx.subscribe(&self.input, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Focus => {
+                let listener = cx.listener(Self::navigate);
+                this.inline_keys = Some(cx.intercept_keystrokes(listener));
+            }
+            InputEvent::Blur => this.inline_keys = None,
+            _ => {}
+        })
+        .detach();
+        self
+    }
+
+    fn navigate(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(movement) = Movement::inline(&event.keystroke, cfg!(target_os = "macos")) else {
+            return;
+        };
+        let input = self.input.read(cx);
+        if event.input_preference == InputPreference::CharacterInput
+            || !input.focus_handle(cx).is_focused(window)
+            || input.is_composing()
+        {
+            return;
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+        let next = movement.cycle(self.cursor, self.matches.len());
+        if next != self.cursor {
+            self.select(next);
+            cx.notify();
         }
     }
 
@@ -173,8 +210,12 @@ impl Picker {
         }
         match key.keystroke.key.as_str() {
             "escape" => cx.emit(Pick::Cancel),
-            "up" if count > 0 => self.select((self.cursor + count - 1) % count),
-            "down" if count > 0 => self.select((self.cursor + 1) % count),
+            "up" if self.inline_keys.is_none() && count > 0 => {
+                self.select(Movement::Up.cycle(self.cursor, count))
+            }
+            "down" if self.inline_keys.is_none() && count > 0 => {
+                self.select(Movement::Down.cycle(self.cursor, count))
+            }
             _ => return,
         }
         cx.stop_propagation();
