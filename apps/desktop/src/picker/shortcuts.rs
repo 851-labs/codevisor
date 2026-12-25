@@ -1,11 +1,9 @@
+use desktop_ui::choices::Movement;
 use gpui::{KeybindingKeystroke, Keystroke, Modifiers};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Key {
-    Up,
-    Down,
-    First,
-    Last,
+    Move(Movement),
     Accept,
     Cancel,
     Select(usize),
@@ -24,13 +22,9 @@ impl Key {
         let key = stroke.key.as_str();
         if modifiers == Modifiers::none() {
             return match key {
-                "up" => Some(Self::Up),
-                "down" => Some(Self::Down),
-                "home" => Some(Self::First),
-                "end" => Some(Self::Last),
                 "enter" | "return" => Some(Self::Accept),
                 "escape" => Some(Self::Cancel),
-                _ => None,
+                _ => Movement::resolve(key, modifiers).map(Self::Move),
             };
         }
         if toggles_palette(key, modifiers, mac) {
@@ -41,25 +35,7 @@ impl Key {
                 return Some(Self::Select(index));
             }
         }
-        if modifiers != Modifiers::control() {
-            return None;
-        }
-        match key {
-            "j" | "n" => Some(Self::Down),
-            "k" | "p" => Some(Self::Up),
-            _ => None,
-        }
-    }
-
-    pub fn cursor(self, current: usize, count: usize) -> usize {
-        let last = count.saturating_sub(1);
-        match self {
-            Self::Up => current.saturating_sub(1),
-            Self::Down => (current + 1).min(last),
-            Self::First => 0,
-            Self::Last => last,
-            _ => current,
-        }
+        Movement::resolve(key, modifiers).map(Self::Move)
     }
 }
 
@@ -109,10 +85,13 @@ mod tests {
             ("home", 2, 0),
             ("end", 0, 2),
         ] {
-            let key = Key::resolve(&stroke(input), std::iter::empty(), true).unwrap();
-            assert_eq!(key.cursor(from, 3), expected, "{input}");
+            let Some(Key::Move(movement)) = Key::resolve(&stroke(input), std::iter::empty(), true)
+            else {
+                panic!("missing navigation for {input}");
+            };
+            assert_eq!(movement.clamped(from, 3), expected, "{input}");
         }
-        assert_eq!(Key::Last.cursor(0, 0), 0);
+        assert_eq!(Movement::Last.clamped(0, 0), 0);
         for key in ["shift-down", "alt-up", "ctrl-home", "cmd-a", "shift-enter"] {
             assert_eq!(Key::resolve(&stroke(key), std::iter::empty(), true), None);
         }
@@ -153,7 +132,7 @@ mod tests {
             }
             assert_eq!(
                 Key::resolve(&stroke("ctrl-p"), std::iter::empty(), mac),
-                Some(Key::Up)
+                Some(Key::Move(Movement::Up))
             );
         }
     }

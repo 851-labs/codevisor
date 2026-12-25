@@ -93,8 +93,8 @@ impl Palette {
                     cx.emit(Pick::Selected(index));
                 }
             }
-            movement => {
-                let next = movement.cursor(self.cursor, self.results.items.len());
+            Key::Move(movement) => {
+                let next = movement.clamped(self.cursor, self.results.items.len());
                 self.parked = window.mouse_position();
                 if next != self.cursor {
                     self.cursor = next;

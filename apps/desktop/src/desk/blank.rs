@@ -136,7 +136,7 @@ impl Blank {
             search: "Search new tab options",
             empty: "No matching options",
         };
-        let picker = cx.new(|cx| Picker::new(items, labels, window, cx));
+        let picker = cx.new(|cx| Picker::new(items, labels, window, cx).with_inline_navigation(cx));
         cx.subscribe(&picker, |this, _, pick, cx| {
             let Pick::Selected(index) = *pick else { return };
             if let Some(command) = this.actions.get(index) {
