@@ -2,12 +2,14 @@ import { LoadingManager } from "three"
 
 import { loadModel } from "../../../../../../packages/model-viewer/src/load.ts"
 import { createStage } from "../../../../../../packages/model-viewer/src/scene.ts"
+import { frameSize, markupBounds } from "./markup.mjs"
 import { resolveAsset } from "./resources.mjs"
 
 const canvas = document.querySelector("canvas")
 const chunks = []
 let state = "loading"
 let draw
+let markup
 
 function append(encoded) {
   if (state !== "loading") return "invalid"
@@ -60,12 +62,32 @@ function start(format) {
   return state
 }
 
+function showMarks(width, height, png) {
+  const bounds = markupBounds(width, height)
+  if (state !== "ready" || !bounds) return "invalid"
+  const layer = document.getElementById("marks")
+  markup = { width, height }
+  Object.assign(canvas.style, bounds)
+  if (png) layer.src = "data:image/png;base64," + png
+  else layer.removeAttribute("src")
+  layer.hidden = !png
+  return "accepted"
+}
+
+function clearMarks() {
+  const layer = document.getElementById("marks")
+  layer.hidden = true
+  layer.removeAttribute("src")
+  markup = undefined
+  canvas.style.width = ""
+  canvas.style.height = ""
+  return "cleared"
+}
+
 function capture() {
   if (state !== "ready" || !canvas.width || !canvas.height) return ""
-  const scale = Math.min(1, 2048 / Math.max(canvas.width, canvas.height))
   const output = document.createElement("canvas")
-  output.width = Math.max(1, Math.round(canvas.width * scale))
-  output.height = Math.max(1, Math.round(canvas.height * scale))
+  Object.assign(output, frameSize(canvas.width, canvas.height, markup))
   const context = output.getContext("2d")
   if (!context) return ""
   const dark = matchMedia("(prefers-color-scheme: dark)").matches
@@ -88,4 +110,11 @@ canvas.addEventListener("webglcontextlost", () => {
   notice.textContent = "The graphics context was lost. Reopen the file to try again."
   notice.hidden = false
 })
-globalThis.modelPreview = Object.freeze({ append, start, capture, status: () => state })
+globalThis.modelPreview = Object.freeze({
+  append,
+  start,
+  capture,
+  showMarks,
+  clearMarks,
+  status: () => state
+})

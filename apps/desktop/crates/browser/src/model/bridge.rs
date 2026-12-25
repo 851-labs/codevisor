@@ -71,10 +71,46 @@ fn append(bytes: &[u8]) -> String {
 fn query(
     web: &WebView,
     script: &str,
-) -> impl Future<Output = Result<String, &'static str>> + Send + 'static {
+) -> impl Future<Output = Result<String, &'static str>> + Send + 'static + use<> {
     let (tx, rx) = oneshot::channel();
     web.model_query(script, tx);
     async move { rx.await.map_err(|_| UNAVAILABLE) }
+}
+
+fn marks(png: &[u8]) -> Result<String> {
+    ensure!(
+        (33..=4 * 1024 * 1024).contains(&png.len())
+            && png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"),
+        "Invalid 3D annotation layer"
+    );
+    let width = u32::from_be_bytes(png[16..20].try_into()?);
+    let height = u32::from_be_bytes(png[20..24].try_into()?);
+    ensure!(
+        (1..=2048).contains(&width) && (1..=2048).contains(&height),
+        "Invalid 3D annotation size"
+    );
+    Ok(format!(
+        "globalThis.modelPreview.showMarks({width},{height},'{}')",
+        STANDARD.encode(png)
+    ))
+}
+
+pub(super) fn show_marks(
+    web: &WebView,
+    png: &[u8],
+) -> impl Future<Output = Result<()>> + Send + 'static {
+    let response = marks(png).map(|command| query(web, &command));
+    async move {
+        ensure!(
+            response?.await.as_deref() == Ok("accepted"),
+            "{UNAVAILABLE}"
+        );
+        Ok(())
+    }
+}
+
+pub(super) fn clear_marks(web: &WebView) {
+    drop(query(web, "globalThis.modelPreview.clearMarks()"));
 }
 
 pub(super) fn capture(web: &WebView) -> impl Future<Output = Result<Vec<u8>>> + Send + 'static {
@@ -124,6 +160,31 @@ mod tests {
         for format in ["", "path/stl", "');'", "d..", "µ", "stepX"] {
             assert!(Asset::new(format, Arc::new(vec![1])).is_err());
         }
+    }
+
+    #[test]
+    fn marks_only_embed_bounded_png_data_and_its_validated_dimensions() {
+        let mut png = Vec::from(*b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
+        png.extend(2048_u32.to_be_bytes());
+        png.extend(15_u32.to_be_bytes());
+        png.extend(b"user's 'data'");
+        let command = marks(&png).unwrap();
+        assert_eq!(
+            command,
+            format!(
+                "globalThis.modelPreview.showMarks(2048,15,'{}')",
+                STANDARD.encode(&png)
+            )
+        );
+        assert!(marks(&png[..23]).is_err());
+        png[19] = 1;
+        assert!(marks(&png).is_err());
+        png[19] = 0;
+        png[23] = 0;
+        assert!(marks(&png).is_err());
+        png[23] = 1;
+        png[12] = b'X';
+        assert!(marks(&png).is_err());
     }
 
     #[test]

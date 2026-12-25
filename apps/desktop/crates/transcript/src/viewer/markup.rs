@@ -2,10 +2,12 @@ mod background;
 mod canvas;
 mod drawing;
 mod export;
+mod model;
 #[cfg(target_os = "macos")]
 mod pages;
 #[cfg(target_os = "macos")]
 mod scrubber;
+mod toolbar;
 
 use super::{
     Phase, Viewer,
@@ -14,15 +16,16 @@ use super::{
 use crate::{TranscriptPane, media::AddMarkup};
 use background::{Background, Source};
 use desktop_media::preview::Kind;
-use desktop_ui::{column, muted, row};
-use drawing::{COLORS, Drawing, Tool};
+use desktop_ui::{column, muted};
+use drawing::Drawing;
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Disableable, Selectable,
+    Disableable,
     button::{Button, ButtonVariants},
     input::{Redo, Undo},
 };
 use gpui_kit_assets::IconName as I;
+use model::{Model, Resume};
 use std::{rc::Rc, sync::Arc};
 
 pub(super) struct Markup {
@@ -30,6 +33,7 @@ pub(super) struct Markup {
     background: Background,
     owner: WeakEntity<TranscriptPane>,
     media: EntityId,
+    model: Option<Model>,
     drawing: Drawing,
     viewport: ScrollHandle,
     focus: FocusHandle,
@@ -118,6 +122,7 @@ impl TranscriptPane {
             name,
             owner,
             media: id,
+            model: (kind == Kind::Model).then(|| Model::new(media.clone(), cx)),
             background: source.load(window, cx),
             drawing: Drawing::default(),
             viewport: ScrollHandle::new(),
@@ -195,8 +200,10 @@ impl Markup {
         pane.media.add_markup.clone()
     }
 
-    fn edit_history(&mut self, redo: bool, cx: &mut Context<Self>) {
-        if self.exporting.is_none() {
+    fn edit_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.moving() {
+            self.finish_move(Resume::History(redo), window, cx);
+        } else if self.exporting.is_none() && !self.model_busy() {
             if redo {
                 self.drawing.redo();
             } else {
@@ -217,12 +224,17 @@ impl Markup {
             return false;
         }
         !self.drawing.marks.is_empty()
+            && !self.model_busy()
             && self.exporting.is_none()
             && self.background.image().is_some()
     }
 
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_export() {
+            return;
+        }
+        if self.moving() {
+            self.finish_move(Resume::Export, window, cx);
             return;
         }
         let Some(image) = self.background.image().cloned() else {
@@ -270,71 +282,6 @@ impl Markup {
                     .on_click(cx.listener(|editor, _, window, cx| editor.export(window, cx))),
             )
     }
-
-    fn toolbar(&self, cx: &Context<Self>) -> Div {
-        let mut bar = row()
-            .w_full()
-            .flex_none()
-            .flex_wrap()
-            .justify_center()
-            .py(px(8.))
-            .gap(px(4.))
-            .border_t_1()
-            .border_color(cx.theme().border);
-        for (tool, name, glyph) in [
-            (Tool::Pen, "Draw", I::Pencil),
-            (Tool::Arrow, "Arrow", I::ArrowUpRight),
-            (Tool::Rectangle, "Rectangle", I::RectangleHorizontal),
-            (Tool::Oval, "Oval", I::Ellipse),
-        ] {
-            bar = bar.child(
-                control(name, name, glyph)
-                    .selected(self.drawing.tool == tool)
-                    .on_click(cx.listener(move |editor, _, _, cx| {
-                        editor.drawing.tool = tool;
-                        cx.notify();
-                    })),
-            );
-        }
-        for (index, (name, color)) in COLORS.into_iter().enumerate() {
-            bar = bar.child(
-                row()
-                    .id(("ink", index))
-                    .role(Role::Button)
-                    .aria_selected(self.drawing.ink == index)
-                    .aria_label(name)
-                    .cursor_pointer()
-                    .justify_center()
-                    .size(px(24.))
-                    .rounded_full()
-                    .when(self.drawing.ink == index, |ink| {
-                        ink.border_2().border_color(cx.theme().foreground)
-                    })
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .rounded_full()
-                            .bg(rgb(color))
-                            .border_1()
-                            .border_color(cx.theme().border),
-                    )
-                    .on_click(cx.listener(move |editor, _, _, cx| {
-                        editor.drawing.ink = index;
-                        cx.notify();
-                    })),
-            );
-        }
-        bar.child(
-            control("undo", "Undo", I::Undo)
-                .disabled(self.drawing.marks.is_empty())
-                .on_click(cx.listener(|editor, _, _, cx| editor.edit_history(false, cx))),
-        )
-        .child(
-            control("redo", "Redo", I::Redo)
-                .disabled(!self.drawing.can_redo())
-                .on_click(cx.listener(|editor, _, _, cx| editor.edit_history(true, cx))),
-        )
-    }
 }
 
 impl Render for Markup {
@@ -343,12 +290,16 @@ impl Render for Markup {
             .id("markup")
             .size_full()
             .track_focus(&self.focus)
-            .on_action(cx.listener(|editor, _: &Undo, _, cx| editor.edit_history(false, cx)))
-            .on_action(cx.listener(|editor, _: &Redo, _, cx| editor.edit_history(true, cx)))
-            .on_key_down(cx.listener(|editor, event: &KeyDownEvent, _, cx| {
+            .on_action(
+                cx.listener(|editor, _: &Undo, window, cx| editor.edit_history(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|editor, _: &Redo, window, cx| editor.edit_history(true, window, cx)),
+            )
+            .on_key_down(cx.listener(|editor, event: &KeyDownEvent, window, cx| {
                 let key = &event.keystroke;
                 if key.modifiers.secondary(cx) && matches!(key.key.as_str(), "z" | "y") {
-                    editor.edit_history(key.modifiers.shift || key.key == "y", cx);
+                    editor.edit_history(key.modifiers.shift || key.key == "y", window, cx);
                 } else if !key.modifiers.modified() && key.key != "escape" {
                     cx.stop_propagation();
                 }

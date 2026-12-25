@@ -47,6 +47,19 @@ pub(super) fn png(image: &RenderImage, marks: &[Mark]) -> Result<Image> {
         }
     }
     let transform = Transform::from_scale(width as f32 / w as f32, height as f32 / h as f32);
+    paint(canvas, marks, transform)
+}
+
+pub(super) fn layer(width: u32, height: u32, marks: &[Mark]) -> Result<Image> {
+    anyhow::ensure!(
+        (1..=2048).contains(&width) && (1..=2048).contains(&height),
+        "Invalid model dimensions"
+    );
+    let canvas = Pixmap::new(width, height).context("Invalid image size")?;
+    paint(canvas, marks, Transform::identity())
+}
+
+fn paint(mut canvas: Pixmap, marks: &[Mark], transform: Transform) -> Result<Image> {
     for mark in marks {
         let [_, red, green, blue] = mark.color.to_be_bytes();
         let mut paint = Paint::default();
@@ -94,6 +107,21 @@ mod tests {
             name(&format!("{}.pdf", "a".repeat(203)), Some("page 2")),
             "download page 2 annotated.png"
         );
+    }
+
+    #[test]
+    fn moving_a_model_paints_only_the_ink_in_the_original_coordinates() {
+        let mut drawing = Drawing::default();
+        let point = Point::from_xy(8., 10.);
+        drawing.begin(point, 1.);
+        drawing.end(point);
+        let bytes = layer(24, 32, &drawing.marks).unwrap().bytes;
+        let mask = Pixmap::decode_png(&bytes).unwrap();
+        assert_eq!((mask.width(), mask.height()), (24, 32));
+        assert_eq!(mask.pixel(8, 10).unwrap().red(), 255);
+        assert_eq!(mask.pixel(0, 0).unwrap().alpha(), 0);
+        assert!(layer(2049, 1, &[]).is_err());
+        assert!(layer(1, 0, &[]).is_err());
     }
 
     #[test]

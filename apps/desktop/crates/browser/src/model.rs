@@ -105,6 +105,15 @@ impl ModelPreview {
         self.web.element(cx, Rc::downgrade(&self.host))
     }
 
+    pub fn show_marks(&self, png: &[u8]) -> impl Future<Output = Result<()>> + Send + 'static {
+        let apply = bridge::show_marks(&self.web, png);
+        async move { timeout(Duration::from_secs(5), apply).await? }
+    }
+
+    pub fn clear_marks(&self) {
+        bridge::clear_marks(&self.web);
+    }
+
     pub fn capture(&self) -> impl Future<Output = Result<Vec<u8>>> + Send + 'static {
         let frame = self.ready().then(|| bridge::capture(&self.web));
         async move {
