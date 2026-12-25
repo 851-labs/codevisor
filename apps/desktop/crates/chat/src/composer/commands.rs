@@ -1,9 +1,7 @@
 use crate::{
     Setting,
     config::{Configuration, Pick},
-    model_picker::{
-        Catalog, Model, PickerEvent, PickerKind, PickerMenu, apply_selections, capability_path,
-    },
+    model_picker::{Catalog, Model, PickerEvent, PickerKind, PickerMenu, capability_path},
     navigation::{Cursor, Move, Navigation},
     slash::{self, Availability, Command, Commands, Item, Token},
 };
@@ -12,8 +10,13 @@ use gpui::{Context, Window};
 use gpui_component::input::TextareaState;
 use std::collections::BTreeMap;
 
+mod draft;
+
 #[derive(Default)]
-pub struct ComposerConfig(Configuration);
+pub struct ComposerConfig {
+    configuration: Configuration,
+    model_only: bool,
+}
 
 impl ComposerConfig {
     pub fn first_harness(catalog: &Catalog) -> Option<&str> {
@@ -39,52 +42,37 @@ impl ComposerConfig {
             .await
     }
 
-    pub fn resolve(
-        catalog: &Catalog,
-        model: &Model,
-        parameters: &mut BTreeMap<String, String>,
-    ) -> Option<Self> {
-        let cap = catalog.capability(&model.harness)?;
-        if model
-            .field
-            .as_ref()
-            .is_some_and(|id| cap.unapplied_config_selections.contains_key(id))
-        {
-            return None;
-        }
-        let mut options = catalog.default_settings(model)?.to_vec();
-        parameters.retain(|id, _| !cap.unapplied_config_selections.contains_key(id));
-        apply_selections(&mut options, parameters);
-        Some(Self(Configuration {
-            options,
-            goals: cap.supports_goals,
-            modes: cap.modes.clone(),
-            ..Default::default()
-        }))
+    pub fn model_only(&self) -> bool {
+        self.model_only
     }
 
     pub fn options(&self) -> &[Setting] {
-        &self.0.options
+        &self.configuration.options
     }
 
     pub fn setting_mut(&mut self, id: &str) -> Option<&mut Setting> {
-        self.0.options.iter_mut().find(|s| !s.model() && s.id == id)
+        self.configuration
+            .options
+            .iter_mut()
+            .find(|s| !s.model() && s.id == id)
     }
 
     pub fn supports_goals(&self) -> bool {
-        self.0.goals
+        self.configuration.goals
     }
 
     pub fn plan(&self) -> Option<(bool, PickerEvent)> {
-        self.0.plan().map(|(on, pick)| (on, event(pick)))
+        self.configuration
+            .plan()
+            .map(|(on, pick)| (on, event(pick)))
     }
 
     pub fn mode_title(&self) -> Option<&str> {
-        self.0.mode_title()
+        self.configuration.mode_title()
     }
 
     pub fn mode_menu(&self) -> PickerMenu {
-        self.0
+        self.configuration
             .modes
             .as_ref()
             .filter(|m| !m.available_modes.is_empty())
@@ -95,7 +83,7 @@ impl ComposerConfig {
     }
 
     pub fn set_mode(&mut self, value: &str) -> bool {
-        let Some(modes) = &mut self.0.modes else {
+        let Some(modes) = &mut self.configuration.modes else {
             return false;
         };
         if !modes.available_modes.iter().any(|m| m.id == value) {
@@ -182,7 +170,7 @@ impl Suggestions {
     ) {
         let Some(token) = &self.token else { return };
         let empty = Configuration::default();
-        let config = config.map_or(&empty, |config| &config.0);
+        let config = config.map_or(&empty, |config| &config.configuration);
         self.matches = self
             .commands
             .matches(token, config, previous, Availability::default());
