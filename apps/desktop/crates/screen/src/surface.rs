@@ -22,6 +22,7 @@ impl ScreenPane {
         let device = self.device_canvas();
         let picture = self.view.picture.clone();
         let cursor = (!self.capture.granted).then(|| self.view.cursor.clone());
+        let pointer = self.capture.granted && self.view.cursor.has_shape();
         let weak = cx.weak_entity();
         let entity = cx.entity();
         let focus = self.focus.clone();
@@ -34,9 +35,11 @@ impl ScreenPane {
                         pane.resize_to(area, window.scale_factor(), cx)
                     });
                 }
-                (picture, drawn)
+                let target = pointer
+                    .then(|| window.insert_hitbox(drawn.borrow().screen, HitboxBehavior::Normal));
+                (picture, drawn, target)
             },
-            move |area, (picture, drawn), window, cx| {
+            move |area, (picture, drawn, target), window, cx| {
                 let viewport = drawn.borrow();
                 let pane = entity.read(cx);
                 if pane.accepts_text(window) {
@@ -66,6 +69,9 @@ impl ScreenPane {
                     cursor.paint(viewport.screen, picture.width, window);
                 }
                 drop(viewport);
+                if let Some(target) = target {
+                    Self::track_cursor(entity.clone(), target, window, cx);
+                }
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase.capture()
                         && !area.contains(&event.position)

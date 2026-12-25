@@ -248,3 +248,31 @@ async fn control_and_clipboard_deadlines_fire_independently_of_idle_refreshes() 
     );
     assert_eq!(viewer.next_tick(), next_probe);
 }
+
+#[tokio::test]
+async fn preview_ignores_host_pointer_shapes_and_a_hidden_shape_retires_only_its_image() {
+    let (_stream, client) = fixture(Mode::Negotiated).await;
+    let rect = rfb::Rect {
+        x: 1,
+        y: 1,
+        width: 4,
+        height: 3,
+    };
+    for mode in [Mode::Preview, Mode::Negotiated, Mode::Direct] {
+        let (updates, state) = watch::channel(Default::default());
+        let (wire, _) = Output::channel();
+        let (changes, _) = watch::channel(Requested::default());
+        let mut viewer = Viewer::new(&client, &updates, wire, mode, "vnc:1", changes);
+        viewer
+            .frame(VncEvent::SetCursor(rect, vec![255; 48]))
+            .unwrap();
+        let current = state.borrow().cursor.clone();
+        assert_eq!(current.has_shape(), mode != Mode::Preview);
+        assert!(current.replaced(&current).is_none());
+        viewer.frame(VncEvent::SetCursor(rect, vec![])).unwrap();
+        let hidden = state.borrow().cursor.clone();
+        assert!(!hidden.has_shape());
+        assert_eq!(current.replaced(&hidden).is_some(), mode != Mode::Preview);
+        assert!(state.borrow().picture.is_none());
+    }
+}

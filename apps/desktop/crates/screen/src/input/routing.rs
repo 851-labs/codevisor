@@ -121,6 +121,7 @@ impl ScreenPane {
     }
 
     pub(crate) fn clear_input(&mut self) {
+        self.local_cursor.clear();
         self.buttons = 0;
         self.sim.touch = Default::default();
         self.composition = Default::default();
@@ -160,6 +161,7 @@ impl ScreenPane {
     }
 
     pub(crate) fn drop_control(&mut self) {
+        self.local_cursor.clear();
         if self.capture.active() {
             self.capture.cancel();
             self.send(Command::Control(None));

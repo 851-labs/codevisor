@@ -77,6 +77,30 @@ pub fn pump(cx: &mut App) -> Result<Rc<Task<()>>> {
     Ok(task)
 }
 
+pub(crate) fn window_id(window: &Window) -> Result<std::ffi::c_ulong> {
+    let handle = HasWindowHandle::window_handle(window)
+        .map_err(|_| anyhow::anyhow!("Missing window handle"))?;
+    Ok(match handle.as_raw() {
+        RawWindowHandle::Xcb(h) => h.window.get().into(),
+        RawWindowHandle::Xlib(h) => h.window,
+        _ => anyhow::bail!("An X11 window is required"),
+    })
+}
+
+pub(crate) fn parent_window(xid: std::ffi::c_ulong, display: &gdk::Display) -> Result<gdk::Window> {
+    ensure!(
+        display.type_().name().contains("X11"),
+        "Missing X11 display"
+    );
+    let parent: Option<gdk::Window> = unsafe {
+        from_glib_full(gdk_x11_window_foreign_new_for_display(
+            display.to_glib_none().0,
+            xid,
+        ))
+    };
+    parent.context("Missing X11 parent")
+}
+
 pub struct Child {
     pub host: Rc<gtk::Window>,
     parent: RefCell<Option<(AnyWindowHandle, gdk::Window)>>,
@@ -103,25 +127,8 @@ impl Child {
     }
 
     pub fn attach(&self, window: &Window) -> Result<()> {
-        let handle = HasWindowHandle::window_handle(window)
-            .map_err(|_| anyhow::anyhow!("Missing window handle"))?;
-        let xid = match handle.as_raw() {
-            RawWindowHandle::Xcb(h) => h.window.get().into(),
-            RawWindowHandle::Xlib(h) => h.window,
-            _ => anyhow::bail!("WebKitGTK requires the X11 backend"),
-        };
         let display = self.host.display();
-        ensure!(
-            display.type_().name().contains("X11"),
-            "Missing X11 display"
-        );
-        let parent: Option<gdk::Window> = unsafe {
-            from_glib_full(gdk_x11_window_foreign_new_for_display(
-                display.to_glib_none().0,
-                xid,
-            ))
-        };
-        let parent = parent.context("Missing X11 parent")?;
+        let parent = parent_window(window_id(window)?, &display)?;
         let child = self.host.window().context("Missing X11 child")?;
         self.host.hide();
         child.reparent(&parent, 0, 0);

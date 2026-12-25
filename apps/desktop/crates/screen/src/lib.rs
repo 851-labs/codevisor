@@ -58,6 +58,7 @@ pub struct ScreenPane {
     control: bool,
     buttons: u8,
     pointer: input::Pointer,
+    local_cursor: desktop_ui::pointer::PointerCursor,
     capture: input::Control,
     shared_clipboard: Option<viewer::SharedClipboard>,
     keyboard: input::Keyboard,
@@ -122,6 +123,7 @@ impl ScreenPane {
             control: true,
             buttons: 0,
             pointer: input::Pointer { x: 0., y: 0. },
+            local_cursor: Default::default(),
             capture: Default::default(),
             shared_clipboard: None,
             keyboard: Default::default(),
@@ -201,6 +203,7 @@ impl ScreenPane {
 
     fn replace(&mut self, next: Snapshot, cx: &mut App) {
         if let Some(image) = self.view.cursor.replaced(&next.cursor) {
+            self.local_cursor.clear();
             cx.drop_image(image, None);
         }
         if let (Some(old), Some(new)) = (&self.view.picture, &next.picture)

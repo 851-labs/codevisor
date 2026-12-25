@@ -13,7 +13,7 @@ codevisor-media = { path = "../../../../packages/net/crates/codevisor-media" }
 codevisor-net = { path = "../../../../packages/net/crates/codevisor-net" }
 cpal = "0.16"
 desktop-core.workspace = true
-desktop-ui = { workspace = true, features = ["clipboard"] }
+desktop-ui = { workspace = true, features = ["clipboard", "pointer"] }
 dirs = "6"
 ed25519-dalek = "3"
 rfb = { package = "vnc-rs", version = "0.6.1" }
