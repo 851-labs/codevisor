@@ -1,5 +1,6 @@
 mod browser;
 mod catalog;
+mod folder;
 mod git;
 mod menu;
 mod paths;
@@ -11,6 +12,7 @@ mod setup;
 mod widgets;
 mod worktree;
 
+pub use folder::FolderSource;
 pub use git::{SandboxGit, SandboxSignIn, SandboxSignInEvent};
 pub use picker::ProjectPicker;
 pub use preferences::ProjectPreferences;
@@ -52,6 +54,8 @@ pub struct ManageProjects {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MissingCheckout {
     pub machine_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Box<FolderSource>>,
     pub repo_key: String,
     pub name: String,
     pub new_worktree: bool,

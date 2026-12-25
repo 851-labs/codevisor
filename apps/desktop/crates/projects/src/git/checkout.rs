@@ -1,7 +1,7 @@
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::Client;
 
-use super::api;
+use super::{api, publish::Publish};
 use crate::{
     MissingCheckout,
     catalog::{self, Catalog, Project},
@@ -16,6 +16,7 @@ mod tests;
 pub(crate) enum Checkout {
     Existing(Project),
     Clone(Destination),
+    Publish(Box<Publish>),
 }
 
 #[derive(Clone)]
@@ -84,6 +85,36 @@ impl Checkout {
             target.id.as_deref() == Some(&missing.machine_id) && target.name.is_some(),
             "The destination machine changed."
         );
+        ensure!(
+            missing.can_setup(),
+            "Choose this project again on its original machine."
+        );
+        if let Some(folder) = &missing.source {
+            let source = routes
+                .peers()
+                .into_iter()
+                .find(|peer| folder.owns(peer))
+                .context("Reconnect the original machine to set up this project.")?;
+            let mut matches = catalog
+                .for_picker()
+                .into_iter()
+                .filter(|project| folder.matches(project));
+            let project = matches
+                .next()
+                .context("The original folder is unavailable. Choose the project again.")?;
+            ensure!(matches.next().is_none(), "The source project is ambiguous.");
+            return if project.can_publish() {
+                Ok(Self::Publish(Box::new(Publish::new(
+                    source,
+                    target.clone(),
+                    project.clone(),
+                ))))
+            } else {
+                Ok(Self::Clone(Destination::from_folder(
+                    &source, target, project,
+                )?))
+            };
+        }
         if let Some(project) = catalog.checkout(&missing.machine_id, &missing.repo_key) {
             return Ok(Self::Existing(project.clone()));
         }
@@ -100,17 +131,9 @@ impl Checkout {
                 Some((project, source, project.remote()?))
             })
             .context("No connected machine has a usable Git remote for this project. Reconnect and try again.")?;
-        let name = folder_name(&members[0].name, url)?;
-        let plan = Plan {
-            source: source.clone(),
-            source_id: project.id.clone(),
-            folder: project.path().to_owned(),
-            repository: missing.repo_key.clone(),
-            name,
-            url: url.to_owned(),
-            worktree_base: members.iter().find_map(|p| p.worktree_base.clone()),
-            default_run_location: members.iter().find_map(|p| p.default_run_location),
-        };
+        let mut plan = Plan::new(source, project, &members[0].name, url)?;
+        plan.worktree_base = members.iter().find_map(|p| p.worktree_base.clone());
+        plan.default_run_location = members.iter().find_map(|p| p.default_run_location);
         Ok(Self::Clone(Destination {
             route: target.clone(),
             plan: Some(plan),
@@ -118,7 +141,41 @@ impl Checkout {
     }
 }
 
+impl Destination {
+    pub(super) fn from_folder(source: &Route, target: &Route, project: &Project) -> Result<Self> {
+        source.checked()?;
+        target.checked()?;
+        ensure!(
+            project.verified_checkout() && project.machine() == source.server_id(),
+            "The source checkout changed. Reopen project setup."
+        );
+        let url = project
+            .remote()
+            .context("The source project has no usable remote.")?;
+        let plan = Plan::new(source, project, &project.name, url)?;
+        Ok(Self {
+            route: target.clone(),
+            plan: Some(plan),
+        })
+    }
+}
+
 impl Plan {
+    fn new(source: &Route, project: &Project, name: &str, url: &str) -> Result<Self> {
+        Ok(Self {
+            source: source.clone(),
+            source_id: project.id.clone(),
+            folder: project.path().to_owned(),
+            repository: project
+                .repository()
+                .context("Missing Git repository.")?
+                .to_owned(),
+            name: folder_name(name, url)?,
+            url: url.to_owned(),
+            worktree_base: project.worktree_base.clone(),
+            default_run_location: project.default_run_location,
+        })
+    }
     fn matches_source(&self, project: &Project) -> bool {
         project.id.eq_ignore_ascii_case(&self.source_id)
             && project.machine() == self.source.id.as_deref()

@@ -2,6 +2,7 @@ mod api;
 mod checkout;
 mod job;
 mod progress;
+mod publish;
 mod sandbox;
 mod source;
 mod view;
@@ -35,6 +36,7 @@ pub use sandbox::{SandboxGit, SandboxSignIn, SandboxSignInEvent};
 
 pub(crate) struct CloneSheet {
     target: Destination,
+    publish: Option<Box<publish::Publish>>,
     machine: String,
     base_folder: Option<String>,
     _details: Task<()>,
@@ -50,6 +52,8 @@ enum Phase {
     Editing,
     Checking { _task: Task<()> },
     Checked(Check),
+    Reviewed(Check, std::sync::Arc<publish::Review>),
+    Pushing { _task: Task<()> },
     Confirm(AuthStatus),
     Running(Running),
     SignedIn(Option<String>),
@@ -106,6 +110,7 @@ impl CloneSheet {
         let route = &target.route;
         let details = Self::details(route.clone(), cx);
         Self {
+            publish: None,
             machine: route
                 .name
                 .clone()
@@ -123,7 +128,7 @@ impl CloneSheet {
     }
 
     pub(crate) fn connected(&self) -> bool {
-        self.target.checked().is_ok()
+        self.target.checked().is_ok() && self.publish.as_ref().is_none_or(|plan| plan.live())
     }
 
     fn details(route: Route, cx: &mut Context<Self>) -> Task<()> {
@@ -165,7 +170,12 @@ impl CloneSheet {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(self.phase, Phase::Running(_) | Phase::Confirm(_)) {
+        if self.target.plan.is_some()
+            || matches!(
+                self.phase,
+                Phase::Running(_) | Phase::Confirm(_) | Phase::Reviewed(..) | Phase::Pushing { .. }
+            )
+        {
             return;
         }
         match event {
@@ -175,7 +185,7 @@ impl CloneSheet {
                     self.name_edited = true;
                 } else {
                     self.phase = Phase::Editing;
-                    if !self.name_edited {
+                    if !self.name_edited && self.publish.is_none() {
                         let name = api::derived_name(&input.read(cx).value()).to_owned();
                         self.name
                             .update(cx, |state, cx| state.set_value(name, window, cx));
@@ -183,6 +193,7 @@ impl CloneSheet {
                 }
                 cx.notify();
             }
+            InputEvent::PressEnter { .. } if self.publish.is_some() => self.review_push(window, cx),
             InputEvent::PressEnter { .. } => self.clone_repository(window, cx),
             _ => {}
         }
@@ -202,11 +213,11 @@ impl CloneSheet {
     }
 
     fn can_start(&self, cx: &App) -> bool {
-        self.phase.allows_clone(&self.target) && self.has_url(cx)
+        self.publish.is_none() && self.phase.allows_clone(&self.target) && self.has_url(cx)
     }
 
     fn check(&mut self, cx: &mut Context<Self>) {
-        if !self.can_check(cx) {
+        if self.publish.is_some() || !self.can_check(cx) {
             return;
         }
         let target = self.target.clone();
@@ -238,7 +249,7 @@ impl CloneSheet {
     }
 
     fn confirm_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Phase::Checked(check) = &mut self.phase else {
+        let (Phase::Checked(check) | Phase::Reviewed(check, _)) = &mut self.phase else {
             return;
         };
         let Some(status) = check.status.take().filter(|s| s.supported) else {
@@ -351,7 +362,8 @@ impl CloneSheet {
                     let _ = stop.send(());
                 }
             }
-            Phase::Confirm(_) | Phase::Checking { .. } => {
+            Phase::Pushing { .. } => return,
+            Phase::Confirm(_) | Phase::Checking { .. } | Phase::Reviewed(..) => {
                 self.phase = Phase::Editing;
                 if self.target.plan.is_none() {
                     focus(&self.url, window, cx);
@@ -375,7 +387,9 @@ impl CloneSheet {
 impl Focusable for CloneSheet {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         match self.phase {
-            Phase::Running(_) | Phase::Confirm(_) => self.focus.clone(),
+            Phase::Running(_) | Phase::Confirm(_) | Phase::Reviewed(..) | Phase::Pushing { .. } => {
+                self.focus.clone()
+            }
             _ if self.target.plan.is_some() => self.focus.clone(),
             _ => self.url.focus_handle(cx),
         }

@@ -5,6 +5,7 @@ mod remote;
 pub(crate) use checkout::ActiveCheckout;
 pub(crate) use project::Project;
 use project::folder_keys;
+pub(crate) use remote::repository;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -114,8 +115,7 @@ impl Catalog {
         self.peers
             .extend(peer.projects.into_iter().filter(|project| {
                 project.machine() == Some(machine)
-                    && project.is_git()
-                    && project.repository().is_some()
+                    && (project.is_git() && project.repository().is_some() || project.can_publish())
             }));
     }
 
@@ -228,7 +228,8 @@ pub(crate) async fn recommendations(client: &Client) -> Result<Vec<Recent>> {
 }
 
 pub(crate) async fn resolve(client: &Client, machine: &str, id: &str) -> Result<Option<Project>> {
-    let projects = client.get::<Vec<Project>>("/v1/projects").await?;
+    let mut projects = client.get::<Vec<Project>>("/v1/projects").await?;
+    exclude_ambiguous_ids(&mut projects);
     let mut selected = projects.into_iter().find(|p| p.id.eq_ignore_ascii_case(id));
     if let Some(project) = &mut selected {
         project.on_machine(machine);

@@ -113,13 +113,33 @@ pub(super) async fn review(target: &Destination) -> Option<Box<Review>> {
 
 async fn inspect(target: &Destination, plan: &Plan) -> Result<Snapshot> {
     plan.source.verify_transfer_to(&target.route).await?;
-    let path = format!("/v1/projects/{}/setup-source", segment(&plan.source_id));
-    let request = plan.source.checked()?.request(Method::GET, &path)?;
+    let snapshot = snapshot(&plan.source, &plan.source_id).await?;
+    target.checked()?;
+    snapshot.checked(&plan.source_id, &plan.folder)
+}
+
+pub(super) async fn needs_initial_commit(
+    source: &crate::routes::Route,
+    project: &crate::catalog::Project,
+) -> Result<bool> {
+    let snapshot = snapshot(source, &project.id).await?;
+    ensure!(
+        snapshot.matches(&project.id, project.path()),
+        "The project folder changed."
+    );
+    snapshot
+        .needs_initial_commit
+        .context("Update the original machine to review Git setup.")
+}
+
+async fn snapshot(source: &crate::routes::Route, id: &str) -> Result<Snapshot> {
+    let path = format!("/v1/projects/{}/setup-source", segment(id));
+    let request = source.checked()?.request(Method::GET, &path)?;
     let snapshot: Snapshot = read(request, METADATA_LIMIT)
         .await
         .map_err(|_| anyhow::anyhow!(UNAVAILABLE))?;
-    target.checked()?;
-    snapshot.checked(&plan.source_id, &plan.folder)
+    source.checked()?;
+    Ok(snapshot)
 }
 
 async fn read<T: DeserializeOwned>(request: RequestBuilder, limit: usize) -> Result<T> {

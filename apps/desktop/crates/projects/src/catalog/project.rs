@@ -69,8 +69,10 @@ impl Project {
     }
 
     pub fn remote(&self) -> Option<&str> {
-        let remote = self.repo_url.as_ref()?;
-        (remote.key == self.repository()?).then_some(remote.url.as_str())
+        let remote::Remote::Usable { key, url } = self.repo_url.as_ref()? else {
+            return None;
+        };
+        (key == self.repository()?).then_some(url.as_str())
     }
 
     pub fn belongs_to(&self, machine: &str) -> bool {
@@ -82,11 +84,19 @@ impl Project {
     }
 
     pub fn verified_checkout(&self) -> bool {
+        self.is_git() && self.verified_folder()
+    }
+
+    pub fn can_publish(&self) -> bool {
+        self.repo_key.is_none() && self.repo_url.is_none() && self.verified_folder()
+    }
+
+    fn verified_folder(&self) -> bool {
         let [folder] = self.locations.as_slice() else {
             return false;
         };
         self.available()
-            && self.is_git()
+            && folder.is_git_repository.is_some()
             && valid_id(&self.id)
             && self.created_at.is_some()
             && folder.server_id.as_deref().is_some_and(valid_id)
@@ -96,11 +106,8 @@ impl Project {
                 .as_deref()
                 .is_some_and(|id| id.eq_ignore_ascii_case(&self.id))
             && !folder.folder_path.contains(char::is_control)
-            && self
-                .repo_url
-                .as_ref()
-                .zip(self.repository())
-                .is_none_or(|(url, key)| url.key == key)
+            && !matches!((&self.repo_url,self.repository()),
+                (Some(remote::Remote::Usable{key,..}),Some(repo)) if key != repo)
     }
 
     pub fn same_project(&self, other: &Self) -> bool {
@@ -113,6 +120,17 @@ impl Project {
             && self.repo_url == other.repo_url
             && self.is_scratch == other.is_scratch
             && self.is_bot == other.is_bot
+    }
+
+    pub fn same_registration(&self, other: &Self) -> bool {
+        self.same_checkout(other)
+            && self.created_at == other.created_at
+            && self.origin == other.origin
+            && self.path() == other.path()
+            && self
+                .folder()
+                .zip(other.folder())
+                .is_some_and(|(a, b)| a.id == b.id && a.created_at == b.created_at)
     }
 
     pub fn member_order(&self, other: &Self) -> std::cmp::Ordering {

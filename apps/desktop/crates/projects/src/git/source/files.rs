@@ -15,6 +15,7 @@ const MAX_TOTAL: usize = 8 * MAX_FILE;
 pub(in crate::git) struct Snapshot {
     project_id: String,
     folder_path: String,
+    pub needs_initial_commit: Option<bool>,
     pub home_relative_path: Option<String>,
     pub env_files: Vec<Entry>,
 }

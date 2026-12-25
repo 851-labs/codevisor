@@ -19,16 +19,26 @@ impl Launcher {
                 .is_some_and(|config| !config.supports_goals())
     }
 
+    pub(super) fn checkout_blocker(&self) -> Option<&'static str> {
+        let missing = self.draft.target.missing()?;
+        if !missing.can_setup() {
+            return Some(
+                "This folder is only available on its original machine. Choose a project or No Project.",
+            );
+        }
+        let source = missing.source.as_ref()?;
+        self.fleet
+            .route(source.server_id())
+            .is_none_or(|route| !source.connected(&route.machine, &route.client))
+            .then_some("Reconnect the original machine or choose another project to continue.")
+    }
+
     pub(super) fn can_submit(&self, cx: &Context<Self>) -> bool {
         let editor = self.editor.read(cx);
         if self.readonly()
             || !self.routed()
             || self.fleet.waiting_for_connection()
-            || self
-                .draft
-                .target
-                .missing()
-                .is_some_and(|m| m.repo_key.is_empty())
+            || self.checkout_blocker().is_some()
             || self.menu.is_some()
             || editor.is_composing()
             || self.loading_commands()

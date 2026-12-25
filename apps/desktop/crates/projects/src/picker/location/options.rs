@@ -182,6 +182,7 @@ mod tests {
     fn pending_location_only_updates_the_pending_group_after_confirmation() {
         let missing = MissingCheckout {
             machine_id: "to".into(),
+            source: None,
             repo_key: "git.example/team/site".into(),
             name: "Site".into(),
             new_worktree: false,
@@ -215,6 +216,7 @@ mod tests {
     fn a_pending_choice_remembers_only_existing_copies_and_retries_the_unconfirmed_one() {
         let missing = MissingCheckout {
             machine_id: "destination".into(),
+            source: None,
             repo_key: "git.example/team/site".into(),
             name: "Site".into(),
             new_worktree: false,
@@ -264,6 +266,7 @@ mod tests {
         catalog.include_peer("other", peer);
         let missing = MissingCheckout {
             machine_id: "destination".into(),
+            source: None,
             repo_key: "git.example/team/site".into(),
             name: "Site".into(),
             new_worktree: true,

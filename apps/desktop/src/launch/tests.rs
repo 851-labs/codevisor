@@ -418,6 +418,7 @@ async fn changing_the_run_machine_does_not_replace_its_existing_draft_even_after
     home.machine = "other".into();
     let missing = desktop_projects::MissingCheckout {
         machine_id: "other".into(),
+        source: None,
         repo_key: "org/repo".into(),
         name: "Repo".into(),
         new_worktree: true,

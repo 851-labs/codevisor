@@ -90,14 +90,25 @@ impl ProjectPicker {
                     .mt(gpui::auto())
                     .justify_between()
                     .child(
-                        button("cancel-open", "Cancel")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectEvent::Close))),
+                        button(
+                            "cancel-open",
+                            if self.routes.current.live() {
+                                "Cancel"
+                            } else {
+                                "Close"
+                            },
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(ProjectEvent::Close))),
                     )
-                    .child(
-                        button("retry-open", "Try Again")
-                            .disabled(self.busy() || !self.routes.current.live())
-                            .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
-                    ),
+                    .when(self.routes.current.live(), |row| {
+                        row.child(
+                            button("retry-open", "Try Again")
+                                .disabled(self.busy())
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.reload(window, cx)),
+                                ),
+                        )
+                    }),
             )
     }
 
