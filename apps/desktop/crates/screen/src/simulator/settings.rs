@@ -1,6 +1,6 @@
 use crate::ScreenPane;
 use desktop_core::segment;
-use desktop_ui::{column, icon, muted, row, run};
+use desktop_ui::{Toggle, column, icon, muted, row, run};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Selectable, Sizable,
@@ -8,7 +8,6 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
     slider::{Slider, SliderEvent, SliderState},
     spinner::Spinner,
-    switch::Switch,
 };
 use gpui_kit_assets::IconName as Icon;
 use serde_json::{Value, json};
@@ -237,7 +236,10 @@ impl ScreenPane {
             if let Some(active) = settings.edits.current(key).as_bool() {
                 groups.push(
                     setting_row(label)
-                        .child(Switch::new(key).small().checked(active).on_click(
+                        .child(Toggle::new(
+                            key,
+                            label,
+                            active,
                             cx.listener(move |p, next: &bool, _, cx| {
                                 p.change(key, json!(next), cx)
                             }),

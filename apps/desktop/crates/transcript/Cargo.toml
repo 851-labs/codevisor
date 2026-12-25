@@ -7,7 +7,7 @@ license.workspace = true
 
 [dependencies]
 gpui.workspace = true
-gpui-base = { version = "=1.1.0", default-features = false }
+gpui-base.workspace = true
 gpui-component = { workspace = true, features = ["syntect"] }
 desktop-browser = { path = "../browser" }
 desktop-core.workspace = true

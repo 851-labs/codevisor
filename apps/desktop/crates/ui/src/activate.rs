@@ -1,3 +1,6 @@
+mod toggle;
+pub use toggle::Toggle;
+
 use gpui::{
     AccessibleAction, App, ClickEvent, Div, InteractiveElement, Stateful,
     StatefulInteractiveElement, Window,

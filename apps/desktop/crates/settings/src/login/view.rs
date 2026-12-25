@@ -1,7 +1,8 @@
 use super::{Request, State, Status};
 use crate::controls;
+use desktop_ui::Toggle;
 use gpui::{App, Context, IntoElement, Render, RenderOnce, Task, Window, prelude::*};
-use gpui_component::{Disableable, Sizable, switch::Switch};
+use gpui_component::Disableable;
 use std::time::Duration;
 
 const TITLE: &str = "Open at login";
@@ -127,12 +128,13 @@ impl State {
 
 impl Render for LoginItem {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let control = Switch::new("open-at-login")
-            .small()
-            .accessibility_label(TITLE)
-            .checked(self.state.checked())
-            .disabled(!self.state.can_change())
-            .on_change(cx.listener(Self::change));
+        let control = Toggle::new(
+            "open-at-login",
+            TITLE,
+            self.state.checked(),
+            cx.listener(Self::change),
+        )
+        .disabled(!self.state.can_change());
         controls::line(TITLE, self.state.detail(), cx)
             .w_full()
             .child(control)

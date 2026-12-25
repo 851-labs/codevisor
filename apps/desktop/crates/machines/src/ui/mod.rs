@@ -24,7 +24,6 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     spinner::Spinner,
-    switch::Switch,
 };
 use gpui_kit_assets::IconName;
 

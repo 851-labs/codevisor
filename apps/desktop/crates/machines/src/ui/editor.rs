@@ -222,14 +222,15 @@ impl View<'_, '_> {
             let checked = matches!(editor.draft.get(&key), Some(Value::Flag(true)));
             let id: SharedString = format!("flag-{key}").into();
             line = line.child(
-                Switch::new(id)
-                    .checked(checked)
-                    .small()
-                    .accessibility_label(field.label.clone())
-                    .disabled(disabled)
-                    .on_change(self.cx.listener(move |pane, value, _, cx| {
+                desktop_ui::Toggle::new(
+                    id,
+                    field.label.clone(),
+                    checked,
+                    self.cx.listener(move |pane, value, _, cx| {
                         pane.edit_value(&key, Value::Flag(*value), true, cx);
-                    })),
+                    }),
+                )
+                .disabled(disabled),
             );
         } else if field.choices.is_some() {
             line = line.child(self.picker(editor, field, disabled));

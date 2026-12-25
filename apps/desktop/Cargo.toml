@@ -21,6 +21,7 @@ futures = "0.3"
 futures-util = "0.3"
 gpui = "=0.3.0"
 gpui_platform = { version = "=0.3.0", features = ["wayland", "x11", "runtime_shaders", "font-kit"] }
+gpui-base = { version = "=1.1.0", default-features = false }
 gpui-component = "=1.1.0"
 gpui-kit-assets = "=1.1.0"
 hayro = { version = "0.6", default-features = false }
