@@ -4,6 +4,11 @@ use std::ffi::{CString, c_char, c_void};
 use url::Url;
 
 #[unsafe(no_mangle)]
+unsafe extern "C" fn cvb_preview_link(events: &Events, url: *const c_char) {
+    events.preview_link(&unsafe { string(url) });
+}
+
+#[unsafe(no_mangle)]
 unsafe extern "C" fn cvb_allow(
     events: &Events,
     url: *const c_char,

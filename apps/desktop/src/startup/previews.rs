@@ -3,8 +3,10 @@ use desktop_inspector::{HtmlPreviewFactory, preview};
 use gpui::{AnyElement, App, Entity, SharedString, prelude::*};
 
 pub(super) fn install(cx: &mut App) {
-    cx.set_global(HtmlPreviewFactory(|source, cx| {
-        Box::new(EditorPreview(cx.new(|cx| HtmlPreview::new(source, cx))))
+    cx.set_global(HtmlPreviewFactory(|source, workspace, open, cx| {
+        Box::new(EditorPreview(cx.new(|cx| {
+            HtmlPreview::new(source, workspace, move |href, _, cx| open(href, cx), cx)
+        })))
     }));
     cx.set_global(preview::ModelFactory(|format, bytes, window, cx| {
         let model = ModelPreview::new(format, bytes, window, cx)?;

@@ -315,3 +315,34 @@ fn only_interactive_views_forward_native_presses() {
         );
     }
 }
+
+#[test]
+fn preview_clicks_only_pass_a_link_id_and_never_permit_navigation() {
+    let target = "about:blank?cv-link=00112233-4455-4677-8899-aabbccddeeff";
+    for kind in [Preview::Html, Preview::Model] {
+        let (tx, rx) = async_channel::unbounded();
+        let events = Events::new(tx, &Config::Preview(kind));
+        for frame in [
+            Frame::Main,
+            Frame::Child,
+            Frame::Response,
+            Frame::popup(false, false, false),
+        ] {
+            assert!(!events.allow(target, frame));
+        }
+        for invalid in [
+            "about:blank#start",
+            "about:blank?cv-link=123",
+            "file:///private/secret",
+            "https://example.org",
+        ] {
+            events.preview_link(invalid);
+        }
+        assert!(rx.is_empty());
+        events.preview_link(target);
+        assert_eq!(
+            matches!(rx.try_recv(),Ok(Event::PreviewLink(link)) if Some(link)==crate::html::Link::parse(target)),
+            kind == Preview::Html
+        );
+    }
+}

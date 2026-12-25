@@ -1,13 +1,18 @@
 mod document;
+mod fallback;
+mod links;
 mod reload;
 mod surface;
 
 use desktop_ui::{Spinner, column, muted};
 use document::Document;
-use gpui::{Context, Render, SharedString, Task, Window, div, prelude::*, px};
-use gpui_component::{Sizable, text::TextView};
+use gpui::{App, Context, Render, ScrollHandle, SharedString, Task, Window, prelude::*};
+use gpui_component::Sizable;
+pub(crate) use links::Link;
 use std::time::Duration;
 use surface::Surface;
+
+type Open = Box<dyn Fn(&str, &mut Window, &mut App)>;
 
 pub struct HtmlPreview {
     source: SharedString,
@@ -17,6 +22,9 @@ pub struct HtmlPreview {
     covered: bool,
     surface: Option<Surface>,
     unavailable: bool,
+    workspace: bool,
+    open: Open,
+    scroll: ScrollHandle,
 }
 
 enum Content {
@@ -26,7 +34,12 @@ enum Content {
 }
 
 impl HtmlPreview {
-    pub fn new(source: SharedString, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        source: SharedString,
+        workspace: bool,
+        open: impl Fn(&str, &mut Window, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut preview = Self {
             source,
             revision: 1,
@@ -35,6 +48,9 @@ impl HtmlPreview {
             covered: false,
             surface: None,
             unavailable: false,
+            workspace,
+            open: Box::new(open),
+            scroll: ScrollHandle::new(),
         };
         preview.prepare(false, cx);
         preview
@@ -57,6 +73,7 @@ impl HtmlPreview {
 
     fn prepare(&mut self, delay: bool, cx: &mut Context<Self>) {
         let revision = self.revision;
+        let workspace = self.workspace;
         let source = self.source.clone();
         self.preparing = Some(cx.spawn(async move |weak, cx| {
             if delay {
@@ -66,7 +83,7 @@ impl HtmlPreview {
             }
             let page = cx
                 .background_executor()
-                .spawn(async move { Document::build(&source) })
+                .spawn(async move { Document::prepare(&source, workspace) })
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 if this.revision != revision {
@@ -117,6 +134,16 @@ impl HtmlPreview {
         self.unavailable = true;
         cx.notify();
     }
+
+    fn follow(&self, link: Link, window: &mut Window, cx: &mut App) {
+        if !self.covered
+            && self.preparing.is_none()
+            && let Content::Ready(page) = &self.content
+            && let Some(href) = page.links.get(link)
+        {
+            (self.open)(href, window, cx);
+        }
+    }
 }
 
 impl Render for HtmlPreview {
@@ -140,34 +167,7 @@ impl Render for HtmlPreview {
                 )
                 .p_4(),
             ),
-            Content::Ready(page) if self.unavailable => root.child(
-                column()
-                    .size_full()
-                    .p_3()
-                    .gap_3()
-                    .child(
-                        muted("Simplified preview. Native HTML layout is unavailable.", cx)
-                            .text_size(px(12.)),
-                    )
-                    .child(
-                        div()
-                            .id("html-text")
-                            .w_full()
-                            .flex_1()
-                            .overflow_y_scroll()
-                            .child(
-                                column().w_full().items_center().p_4().child(
-                                    div().w_full().max_w(px(860.)).child(
-                                        TextView::html(
-                                            ("preview-outline", cx.entity_id()),
-                                            page.outline.clone(),
-                                        )
-                                        .selectable(true),
-                                    ),
-                                ),
-                            ),
-                    ),
-            ),
+            Content::Ready(page) if self.unavailable => root.child(self.fallback(page, cx)),
             _ => match self.surface.as_ref().filter(|surface| surface.ready) {
                 Some(surface) => root.child(surface.element(window, cx)),
                 None => root.child(Spinner::new().small()),

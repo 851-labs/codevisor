@@ -156,6 +156,7 @@ impl Surface {
 impl HtmlPreview {
     fn on_preview_event(&mut self, event: Event, _window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            Event::PreviewLink(link) => self.follow(link, _window, cx),
             Event::PreviewLoaded(Preview::Html) => {
                 if let Some(surface) = self.surface.as_mut() {
                     surface.loaded(cx);

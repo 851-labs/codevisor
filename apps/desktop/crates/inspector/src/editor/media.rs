@@ -7,7 +7,9 @@ pub trait HtmlPreview {
     fn cover(&self, covered: bool, cx: &mut App);
 }
 
-pub struct HtmlPreviewFactory(pub fn(SharedString, &mut App) -> Box<dyn HtmlPreview>);
+type Follow = Box<dyn Fn(&str, &mut App)>;
+type CreatePreview = fn(SharedString, bool, Follow, &mut App) -> Box<dyn HtmlPreview>;
+pub struct HtmlPreviewFactory(pub CreatePreview);
 
 impl Global for HtmlPreviewFactory {}
 
@@ -55,6 +57,7 @@ pub(super) enum Rendered {
     Media(Entity<Viewer>),
     Markdown(Entity<markup::Markup>),
     Html {
+        path: String,
         view: Box<dyn HtmlPreview>,
         source: SharedString,
     },
@@ -115,7 +118,9 @@ impl Source {
 
     fn show_html(&mut self, cx: &mut Context<Self>) {
         let content = &self.document.read(cx).content;
-        if let Some(Rendered::Html { view, source }) = &mut self.viewer {
+        if let Some(Rendered::Html { path, view, source }) = &mut self.viewer
+            && path == &self.location.path
+        {
             if let Some(next) = changed_html(content, source) {
                 *source = next;
                 view.set_source(source.clone(), cx);
@@ -128,8 +133,45 @@ impl Source {
             return;
         };
         let source: SharedString = content.text.to_string().into();
-        let view = create(source.clone(), cx);
-        self.set_viewer(Rendered::Html { view, source }, cx);
+        let owner = cx.weak_entity();
+        let path = self.location.path.clone();
+        let open = Box::new(move |href: &str, cx: &mut App| {
+            let _ = owner.update(cx, |this, cx| {
+                if this.location.path == path
+                    && this.preview
+                    && this.current_page(cx)
+                    && matches!(this.viewer, Some(Rendered::Html { .. }))
+                {
+                    this.follow_html(href, cx);
+                }
+            });
+        });
+        let view = create(source.clone(), !self.location.saved(), open, cx);
+        self.set_viewer(
+            Rendered::Html {
+                path: self.location.path.clone(),
+                view,
+                source,
+            },
+            cx,
+        );
+    }
+
+    fn follow_html(&self, href: &str, cx: &mut Context<Self>) {
+        if self.lightbox.is_some() {
+            self.lightbox_link(
+                desktop_media::document::PageLink::Open(href.to_owned().into()),
+                cx,
+            );
+        } else if href.starts_with("mailto:") {
+            cx.open_url(href);
+        } else if paths::web_url(href) {
+            cx.emit(InspectorEvent::OpenUrl(href.to_owned()));
+        } else if !self.location.saved()
+            && let Some(route) = links::route(&self.location, href)
+        {
+            cx.emit(route);
+        }
     }
 
     pub(super) fn update_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
