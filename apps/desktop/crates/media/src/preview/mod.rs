@@ -63,7 +63,8 @@ enum Phase {
         _task: Task<()>,
     },
     Picture(Arc<RenderImage>),
-    Model(Box<dyn ModelSurface>),
+    Model(Box<dyn ModelSurface>, Option<model::Asset>),
+    Mesh(model::Software),
     Native(platform::View),
     #[cfg(not(target_os = "macos"))]
     Pdf(pdf::Document),
@@ -114,6 +115,9 @@ impl Viewer {
 
     fn with_phase(source: Source, request: Request, phase: Phase, cx: &mut Context<Self>) -> Self {
         cx.on_release(|viewer, cx| {
+            if let Phase::Mesh(scene) = &viewer.phase {
+                cx.drop_image(scene.image.clone(), None);
+            }
             if let Some(image) = viewer.display_image() {
                 cx.drop_image(image.clone(), None);
             }
@@ -144,7 +148,7 @@ impl Viewer {
             move |this, result, window, cx| {
                 let phase = result.and_then(|loaded| match loaded {
                     Loaded::Picture(image) => Ok(Phase::Picture(image)),
-                    Loaded::Model(asset) => asset.present(window, cx).map(Phase::Model),
+                    Loaded::Model(asset) => asset.present(window, cx),
                     #[cfg(not(target_os = "macos"))]
                     Loaded::Local(file) if kind == Kind::Pdf => {
                         Ok(Phase::Pdf(pdf::Document::open(file, cx)))
@@ -176,11 +180,12 @@ impl Viewer {
     pub fn loaded(&self) -> bool {
         self.display_image().is_some()
             || matches!(self.phase, Phase::Native(_))
-            || matches!(&self.phase, Phase::Model(view) if view.ready())
+            || matches!(self.phase, Phase::Mesh(_))
+            || matches!(&self.phase, Phase::Model(view, _) if view.ready())
     }
 
     pub fn loading(&self) -> bool {
-        if let Phase::Model(view) = &self.phase {
+        if let Phase::Model(view, _) = &self.phase {
             return !view.ready() && view.failure().is_none();
         }
         #[cfg(not(target_os = "macos"))]
@@ -209,7 +214,8 @@ impl Viewer {
     pub fn markup_kind(&self) -> Option<Kind> {
         match &self.phase {
             Phase::Picture(_) if self.request.kind.is_picture() => Some(self.request.kind),
-            Phase::Model(view) if view.ready() => Some(Kind::Model),
+            Phase::Model(view, _) if view.ready() => Some(Kind::Model),
+            Phase::Mesh(_) => Some(Kind::Model),
             #[cfg(target_os = "macos")]
             Phase::Native(view) if view.can_capture() => Some(self.request.kind),
             #[cfg(not(target_os = "macos"))]
@@ -247,6 +253,7 @@ impl Viewer {
 
 impl Render for Viewer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.check_model(cx);
         let body = match &self.phase {
             Phase::Loading { .. } => match &self.poster {
                 Some(poster) => img(poster.clone())
@@ -256,10 +263,11 @@ impl Render for Viewer {
                 None => self.status(None, cx).into_any_element(),
             },
             Phase::Failed(message) => self.status(Some(message), cx).into_any_element(),
-            Phase::Native(_) | Phase::Model(_) if self.obstructed => {
+            Phase::Native(_) | Phase::Model(..) if self.obstructed => {
                 div().size_full().into_any_element()
             }
-            Phase::Model(view) => match view.failure() {
+            Phase::Mesh(scene) => scene.element(cx),
+            Phase::Model(view, _) => match view.failure() {
                 Some(error) => self.status(Some(error), cx).into_any_element(),
                 None => view.element(cx),
             },
