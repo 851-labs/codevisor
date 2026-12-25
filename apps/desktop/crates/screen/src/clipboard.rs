@@ -6,7 +6,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 mod sharing;
-pub(crate) use sharing::Sharing;
+pub(crate) use sharing::{Mode, Permit, Sharing, shareable};
 
 pub const LIMIT: usize = 64 * 1024;
 pub const MESSAGE_LIMIT: usize = 80 * 1024;
@@ -18,6 +18,7 @@ const TEXT: &[u8] = b"public.utf8-plain-text";
 pub enum ClipboardAction {
     Get,
     Send(String),
+    Publish(Permit, String),
 }
 
 enum State {
@@ -30,6 +31,7 @@ enum State {
 pub struct Transfer {
     id: String,
     shared_request: Option<u64>,
+    publishing: Option<Permit>,
     bytes: Vec<u8>,
     state: State,
     next: usize,
@@ -43,9 +45,13 @@ impl Transfer {
 
     pub fn start(action: ClipboardAction, rich: bool) -> (Self, Value) {
         let id = Uuid::new_v4().to_string();
+        let publishing = match &action {
+            ClipboardAction::Publish(permit, _) => Some(permit.clone()),
+            _ => None,
+        };
         let (state, bytes, message) = match action {
             ClipboardAction::Get => (State::Requested, vec![], json!({"read":{"id":id}})),
-            ClipboardAction::Send(text) => {
+            ClipboardAction::Send(text) | ClipboardAction::Publish(_, text) => {
                 let (bytes, chunk) = if rich {
                     (archive(text.as_bytes()), RICH_CHUNK)
                 } else {
@@ -62,6 +68,7 @@ impl Transfer {
             Self {
                 id,
                 shared_request: None,
+                publishing,
                 bytes,
                 state,
                 next: 0,
@@ -113,6 +120,12 @@ impl Transfer {
         let t = active.as_mut()?;
         if !id.eq_ignore_ascii_case(&t.id) {
             return None;
+        }
+        if t.publishing
+            .as_ref()
+            .is_some_and(|permit| !permit.active(&updates.borrow()))
+        {
+            return Self::cancel(active, updates, None);
         }
         t.progress = Instant::now();
         let mut response = None;

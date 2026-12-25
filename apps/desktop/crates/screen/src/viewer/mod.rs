@@ -6,6 +6,7 @@ use crate::{
     input::{Input, Key},
     view::{menu_button, named_item, tool},
 };
+pub(crate) use clipboard::SharedClipboard;
 use desktop_ui::{muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, Selectable};
@@ -107,7 +108,12 @@ impl ScreenPane {
         cx.notify();
     }
 
-    pub(crate) fn desktop_menu(&self, menu: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(crate) fn desktop_menu(
+        &self,
+        menu: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let mut items = vec![];
         match menu {
             "Display" => {
@@ -137,7 +143,8 @@ impl ScreenPane {
                     }
                 }
             }
-            "Clipboard" => return self.clipboard_menu(cx),
+            "Clipboard" => return self.clipboard_menu(window, cx),
+            "Share Clipboard" => return self.review_clipboard(cx),
             "Connection Details" => items.push(self.details(cx).into_any_element()),
             _ => {}
         }

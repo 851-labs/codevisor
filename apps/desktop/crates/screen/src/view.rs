@@ -130,10 +130,10 @@ impl Render for ScreenPane {
                 let items = if self.simulator {
                     self.sim_menu(menu, cx)
                 } else {
-                    self.desktop_menu(menu, cx)
+                    self.desktop_menu(menu, window, cx)
                 };
                 let width = match menu {
-                    "Settings" => 340.,
+                    "Settings" | "Share Clipboard" => 340.,
                     "Connection Details" => 300.,
                     _ => 264.,
                 };

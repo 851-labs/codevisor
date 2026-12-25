@@ -119,6 +119,7 @@ impl Draft {
 
 impl ScreenPane {
     pub(super) fn edit_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.stop_sharing();
         self.suspend_input();
         w.focus(&self.focus, cx);
         self.settings = Some(Draft {

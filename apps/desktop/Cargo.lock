@@ -2316,12 +2316,15 @@ dependencies = [
  "anyhow",
  "desktop-callbacks",
  "desktop-core",
+ "futures",
  "gpui",
  "gpui-base",
  "gpui-component",
  "gtk",
  "image",
+ "objc2-app-kit 0.3.2",
  "raw-window-handle",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

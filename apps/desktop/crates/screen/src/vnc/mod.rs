@@ -24,11 +24,12 @@ use tokio_tungstenite::tungstenite::Message;
 
 async fn negotiate(
     stream: impl AsyncRead + AsyncWrite + Send + Sync + Unpin + 'static,
+    mode: viewer::Mode,
 ) -> Result<rfb::VncClient> {
     let mut connector = VncConnector::<_, Ready<Result<String, rfb::VncError>>>::new(stream)
         .allow_shared(true)
         .set_pixel_format(PixelFormat::bgra());
-    for encoding in quality::ENCODINGS {
+    for encoding in quality::encodings(mode.local_pointer()) {
         connector = connector.add_encoding(encoding);
     }
     Ok(connector.build()?.try_start().await?.finish()?)
@@ -95,7 +96,7 @@ pub async fn view(
         bail!("VNC closed.")
     };
     let session = async {
-        let vnc = negotiate(client).await?;
+        let vnc = negotiate(client, mode).await?;
         let (changes, requested) = watch::channel(resize::Requested::default());
         let adjust = resize::apply(requested, &vnc, host, display, updates);
         tokio::pin!(adjust);

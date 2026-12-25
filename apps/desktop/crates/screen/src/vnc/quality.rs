@@ -3,7 +3,7 @@ use rfb::VncEncoding as Encoding;
 use std::time::Duration;
 use tokio::time::Instant;
 
-pub(super) const ENCODINGS: [Encoding; 8] = [
+const ENCODINGS: [Encoding; 8] = [
     Encoding::Tight,
     Encoding::Zrle,
     Encoding::CopyRect,
@@ -13,6 +13,12 @@ pub(super) const ENCODINGS: [Encoding; 8] = [
     Encoding::ExtendedDesktopSizePseudo,
     Encoding::LastRectPseudo,
 ];
+
+pub(super) fn encodings(local_pointer: bool) -> impl Iterator<Item = Encoding> + Clone {
+    ENCODINGS
+        .into_iter()
+        .filter(move |&e| local_pointer || e != Encoding::CursorPseudo)
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum Level {
@@ -47,9 +53,7 @@ impl Level {
             Self::Jpeg8 => Some(-32 + 8),
             Self::Jpeg4 => Some(-32 + 4),
         };
-        let allowed = ENCODINGS
-            .into_iter()
-            .filter(|&e| local_pointer || e != Encoding::CursorPseudo);
+        let allowed = encodings(local_pointer);
         let count = allowed.clone().count() + usize::from(quality.is_some());
         let mut payload = vec![2, 0];
         payload.extend((count as u16).to_be_bytes());

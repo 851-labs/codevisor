@@ -32,7 +32,7 @@ pub enum Command {
     Resize(Option<(u16, u16)>, Option<u8>),
     Scale(u8),
     Clipboard(ClipboardAction),
-    ShareClipboard(bool),
+    ShareClipboard(Option<crate::clipboard::Mode>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -423,7 +423,10 @@ mod tests {
             picture: Some(Arc::new(Picture::single(image::RgbaImage::new(1, 1)))),
             access: Access::Granted,
             request: Some(7),
-            sharing: Sharing::Receiving(Some(Arc::new("staged".into()))),
+            sharing: Sharing::Receiving(
+                crate::clipboard::Mode::Receive(7),
+                Some(Arc::new("staged".into())),
+            ),
             clipboard_busy: true,
             clipboard: Some(Arc::new("text".into())),
             ..Snapshot::default()

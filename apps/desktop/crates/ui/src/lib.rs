@@ -1,6 +1,8 @@
 mod activate;
 pub mod browser_sign_in;
 pub mod choices;
+#[cfg(feature = "clipboard")]
+pub mod clipboard;
 pub use activate::{ActionButton, Activate, Toggle};
 mod local_network;
 pub use local_network::LocalNetwork;
