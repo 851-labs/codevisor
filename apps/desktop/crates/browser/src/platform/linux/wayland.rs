@@ -1,3 +1,4 @@
+mod sizing;
 use super::{Event, Events, Visible, attached, keyboard};
 use crate::location;
 use desktop_ui::{column, muted};
@@ -12,6 +13,7 @@ use webkit2gtk::WebViewExt;
 
 pub(super) struct Companion {
     host: Rc<gtk::Window>,
+    sizing: Option<Rc<sizing::Frame>>,
     owner: Rc<Owner>,
     initial_show: Rc<Cell<bool>>,
     close: Option<glib::SignalHandlerId>,
@@ -58,9 +60,14 @@ impl Companion {
             app: cx.to_async(),
         });
         host.set_default_size(920, 640);
-        host.add(web);
-        host.set_focus(Some(web));
         let auto_show = events.plugin.is_none();
+        let sizing = if auto_show {
+            Some(sizing::Frame::mount(&host, web))
+        } else {
+            host.add(web);
+            None
+        };
+        host.set_focus(Some(web));
         if auto_show {
             track_origin(&host, web, events.clone());
         } else {
@@ -85,10 +92,17 @@ impl Companion {
         });
         Self {
             host,
+            sizing,
             owner,
             initial_show: Rc::new(Cell::new(auto_show)),
             close: Some(close),
             _pump: pump,
+        }
+    }
+
+    pub fn resize_viewport(&self, size: Option<crate::viewport::Dimensions>) {
+        if let Some(sizing) = &self.sizing {
+            sizing.resize(size);
         }
     }
 

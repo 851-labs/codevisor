@@ -81,6 +81,22 @@ impl BrowserPane {
                     .justify_center()
                     .gap(px(8.))
                     .child(location)
+                    .child(
+                        self.tool(
+                            if controls.viewport.is_some() {
+                                "Exit Responsive View"
+                            } else {
+                                "Responsive View"
+                            },
+                            IconName::MonitorSmartphone,
+                            Command::Viewport,
+                            cx,
+                        )
+                        .when(controls.viewport.is_some(), |d| {
+                            d.bg(cx.theme().accent)
+                                .text_color(cx.theme().accent_foreground)
+                        }),
+                    )
                     .when_some(self.retention.result.as_ref(), |d, (message, _)| {
                         d.child(
                             row()

@@ -32,6 +32,7 @@ mod routes;
 mod suggestions;
 mod toolbar;
 mod view;
+mod viewport;
 mod visibility;
 
 use cookies::Profile;
@@ -139,6 +140,7 @@ struct Controls {
     query: Option<Task<()>>,
     find_input: Entity<InputState>,
     find: Find,
+    viewport: Option<viewport::Viewport>,
     zoom_popover: Option<commands::ZoomPopover>,
 }
 
@@ -313,7 +315,11 @@ impl BrowserPane {
                     .find_input
                     .read(cx)
                     .focus_handle(cx)
-                    .is_focused(window))
+                    .is_focused(window)
+                || controls
+                    .viewport
+                    .as_ref()
+                    .is_some_and(|v| v.focused(window, cx)))
         {
             return;
         }

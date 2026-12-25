@@ -13,6 +13,7 @@ impl BrowserPane {
             find: &controls.find,
             media: &controls.document.media,
             show_downloads: controls.show_downloads,
+            viewport: controls.viewport.is_some(),
         }
         .allows(command)
     }
@@ -25,6 +26,7 @@ struct Availability<'a> {
     find: &'a Find,
     media: &'a Media,
     show_downloads: bool,
+    viewport: bool,
 }
 
 impl Availability<'_> {
@@ -41,10 +43,15 @@ impl Availability<'_> {
             Forward => history && self.page.forward,
             Stop => self.page.loading && (showing || matches!(self.phase, Phase::Opening)),
             DeveloperTools => showing,
+            Viewport => showing || self.viewport,
             Next | Previous => !self.find.visible || self.find.count > 0,
             CloseFind => self.find.visible,
-            ZoomIn | ZoomOut => showing && self.page.zoom_target(command).is_some(),
-            ZoomMenu | ZoomReset => showing && self.page.zoom_target(ZoomReset).is_some(),
+            ZoomIn | ZoomOut => {
+                showing && !self.viewport && self.page.zoom_target(command).is_some()
+            }
+            ZoomMenu | ZoomReset => {
+                showing && !self.viewport && self.page.zoom_target(ZoomReset).is_some()
+            }
             PictureInPicture => {
                 showing && !self.page.loading && (self.media.video || self.media.pip)
             }
@@ -71,6 +78,7 @@ mod tests {
             find: &PageFind::default(),
             media: &Media::default(),
             show_downloads: false,
+            viewport: false,
         };
         assert!(state.allows(Back));
         assert!(!state.allows(Forward));
@@ -94,6 +102,7 @@ mod tests {
             find: &PageFind::default(),
             media: &Media::default(),
             show_downloads: false,
+            viewport: false,
         };
         assert!(state.allows(Stop));
         state.has_session = true;
@@ -111,6 +120,36 @@ mod tests {
     }
 
     #[test]
+    fn viewport_keeps_page_zoom_separate_and_can_be_reset_while_reloading() {
+        let mut page = Page::new(None);
+        page.zoom = 125;
+        let mut state = Availability {
+            page: &page,
+            phase: &Phase::Showing,
+            has_session: true,
+            find: &PageFind::default(),
+            media: &Media::default(),
+            show_downloads: false,
+            viewport: false,
+        };
+        assert!(state.allows(Viewport));
+        for command in [ZoomIn, ZoomOut, ZoomReset, ZoomMenu] {
+            state.viewport = false;
+            assert!(state.allows(command));
+            state.viewport = true;
+            assert!(!state.allows(command));
+        }
+        assert!(state.allows(Reload));
+        assert!(state.allows(Location));
+        assert!(state.allows(Find));
+        state.phase = &Phase::Opening;
+        state.has_session = false;
+        assert!(state.allows(Viewport));
+        state.viewport = false;
+        assert!(!state.allows(Viewport));
+    }
+
+    #[test]
     fn zoom_commands_only_offer_changes_at_each_limit() {
         for (zoom, can_increase, can_decrease) in [(25, true, false), (500, false, true)] {
             let mut page = Page::new(None);
@@ -122,6 +161,7 @@ mod tests {
                 find: &PageFind::default(),
                 media: &Media::default(),
                 show_downloads: false,
+                viewport: false,
             };
             assert_eq!(state.allows(ZoomIn), can_increase);
             assert_eq!(state.allows(ZoomOut), can_decrease);
@@ -141,6 +181,7 @@ mod tests {
                 find,
                 media: &Media::default(),
                 show_downloads: false,
+                viewport: false,
             }
             .allows(command)
         };

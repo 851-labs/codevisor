@@ -224,7 +224,9 @@ impl BrowserPane {
 
     pub(super) fn show_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = &self.session else { return };
-        if self.page.zoom != crate::navigation::DEFAULT_ZOOM {
+        if let Some(viewport) = self.viewport() {
+            viewport.attach(&session.view);
+        } else if self.page.zoom != crate::navigation::DEFAULT_ZOOM {
             session.view.perform(Action::Zoom(self.page.zoom_factor()));
         }
         if let Some((_, profile)) = &session.browser {

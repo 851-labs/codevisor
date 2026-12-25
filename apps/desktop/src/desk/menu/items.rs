@@ -10,6 +10,11 @@ use gpui_kit_assets::IconName as Icon;
 pub(in crate::desk) const BROWSER: &[(&str, Icon, Page)] = &[
     ("Open Location", Icon::Globe, Page::Location),
     ("Developer Tools", Icon::Hammer, Page::DeveloperTools),
+    (
+        "Toggle Responsive View",
+        Icon::MonitorSmartphone,
+        Page::Viewport,
+    ),
     ("Reload Page", Icon::RotateCw, Page::Reload),
     (
         "Reload Page Ignoring Cache",
