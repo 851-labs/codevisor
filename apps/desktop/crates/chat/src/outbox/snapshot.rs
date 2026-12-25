@@ -1,4 +1,5 @@
 mod opening;
+mod wake;
 use super::{Deliveries, Outbox};
 use crate::{
     ChatPane,
@@ -11,6 +12,7 @@ use gpui::{App, AppContext, Context, Entity};
 pub use opening::{OpeningBatch, OpeningMessage};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+pub use wake::WakeMessage;
 
 #[cfg(test)]
 mod tests;

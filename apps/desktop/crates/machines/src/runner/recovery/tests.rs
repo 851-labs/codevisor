@@ -203,3 +203,109 @@ fn reviewed_target_binds_account_key_and_creation() {
             )
     );
 }
+
+#[test]
+fn an_identified_paused_workspace_is_not_a_removed_chat() {
+    let row = record(json!({
+        "deviceId":"before","machineId":"cloud:before","previousDeviceIds":[],
+        "power":"paused","profileId":"profile","providerMachineId":"vm"
+    }));
+    assert!(route().placement(&[row]).is_some());
+}
+
+fn stopped() -> Sandbox {
+    record(json!({
+        "deviceId":"before","machineId":"cloud:before","previousDeviceIds":[],
+        "power":"paused","profileId":"profile","providerMachineId":"vm",
+        "accountId":"provider"
+    }))
+}
+
+fn offline(key: &str) -> Presence {
+    let mut guest = machine("before", key);
+    guest["online"] = json!(false);
+    guest["tunnel"] = Value::Null;
+    presence(vec![guest])
+}
+
+fn offer(row: &Sandbox) -> Box<PausedRunner> {
+    let RunnerLocation::Paused(next) = route().target(row, &offline("original")).unwrap() else {
+        panic!()
+    };
+    next
+}
+
+#[test]
+fn a_paused_guest_can_be_offline_but_cannot_change_its_registration() {
+    let row = stopped();
+    assert!(!offer(&row).replacing());
+    assert!(matches!(
+        route().target(&row, &offline("new")).unwrap(),
+        RunnerLocation::Removed
+    ));
+    assert!(matches!(
+        route().target(&row, &presence(vec![])).unwrap(),
+        RunnerLocation::Waiting
+    ));
+    let mut foreign = machine("before", "original");
+    foreign["ephemeral"]["ownerDeviceId"] = json!("other");
+    assert!(route().target(&row, &presence(vec![foreign])).is_err());
+}
+
+#[test]
+fn cloud_recovery_requires_the_original_guest_and_a_current_profile() {
+    let mut row = stopped();
+    row.provider_machine_id = None;
+    assert!(!route().wakeable(&row));
+    row.replacing_device = Some("before".into());
+    assert!(!route().wakeable(&row));
+    row.cloud_recovery = true;
+    assert!(route().wakeable(&row));
+    assert!(offer(&row).replacing());
+    row.replacing_device = Some("other".into());
+    assert!(!route().wakeable(&row));
+    row.replacing_device = Some("before".into());
+    row.profile_id = None;
+    assert!(!route().wakeable(&row));
+}
+
+#[test]
+fn wake_requires_a_fresh_offer_on_configuration_or_machine_changes() {
+    let original = offer(&stopped());
+    for change in [
+        |r: &mut Sandbox| r.provider_machine_id = Some("another".into()),
+        |r: &mut Sandbox| r.profile_id = Some("another".into()),
+        |r: &mut Sandbox| r.account_id = Some("another".into()),
+        |r: &mut Sandbox| r.runner.as_mut().unwrap().account_id = Some("another".into()),
+        |r: &mut Sandbox| r.project_id = "another".into(),
+        |r: &mut Sandbox| r.created_at = "later".into(),
+    ] {
+        let mut row = stopped();
+        change(&mut row);
+        assert!(offer(&row) != original);
+    }
+}
+
+#[test]
+fn a_replacement_can_change_registration_but_wake_keeps_the_approved_checkout_and_accounts() {
+    let paused = offer(&stopped());
+    let original = paused.target();
+    let mut next = original.clone();
+    assert!(next.continues_wake(original));
+    next.created_at = "later".into();
+    assert!(!next.continues_wake(original));
+    next.device = "replacement".into();
+    next.public_key = "another".into();
+    assert!(next.continues_wake(original));
+    assert!(!route().may_resume(&next, None).unwrap());
+    for change in [
+        |n: &mut RunnerTarget| n.account = None,
+        |n: &mut RunnerTarget| n.provider_account = None,
+        |n: &mut RunnerTarget| n.source = "other".into(),
+        |n: &mut RunnerTarget| n.profile = None,
+    ] {
+        let mut changed = next.clone();
+        change(&mut changed);
+        assert!(!changed.continues_wake(original));
+    }
+}

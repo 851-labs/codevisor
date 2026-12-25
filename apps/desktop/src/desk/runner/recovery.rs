@@ -1,5 +1,6 @@
 use super::{Client, Content, Desk, Navigation, Session, chat};
 use crate::desk::Destination;
+use crate::drafts::SuspendedChat;
 use anyhow::{Result, ensure};
 use gpui::{Context, Window};
 
@@ -9,6 +10,7 @@ pub(crate) struct RunnerChat {
     pub project: String,
     session: String,
     created: String,
+    pub title: String,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -27,6 +29,7 @@ impl RunnerChat {
             project: nav.projects.first()?.id.clone(),
             session: current.id.clone(),
             created: current.created_at.clone(),
+            title: current.title.clone(),
         })
     }
 
@@ -70,7 +73,7 @@ impl RunnerChat {
 }
 
 impl Desk {
-    pub(crate) fn interrupted_runner_chat(&self) -> Option<RunnerChat> {
+    pub(crate) fn interrupted_runner_chat(&self) -> Option<(RunnerChat, SuspendedChat)> {
         let device = self.client.runner_device()?;
         let pane = self.current()?;
         if !self.visible
@@ -81,7 +84,45 @@ impl Desk {
         {
             return None;
         }
-        RunnerChat::capture(&self.nav, device, &pane.workspace_id, &pane.id)
+        let chat = RunnerChat::capture(&self.nav, device, &pane.workspace_id, &pane.id)?;
+        let address = self.suspended_chat(&chat.session)?;
+        Some((chat, address))
+    }
+
+    pub(crate) fn deliver_runner_message(
+        &self,
+        chat: &RunnerChat,
+        address: &SuspendedChat,
+        message: desktop_chat::WakeMessage,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(device) = self.client.runner_device() else {
+            return false;
+        };
+        if !self.visible
+            || self.loading
+            || self.offline.is_some()
+            || self.suspended_chat(&chat.session).as_ref() != Some(address)
+            || self
+                .current()
+                .is_none_or(|p| p.id != chat.session || p.workspace_id != chat.workspace)
+            || chat.listed(&self.nav, device) != RunnerChatState::Selected
+            || !address.contains(&self.profile.read(cx).drafts, &message)
+        {
+            return false;
+        }
+        let Some(session) = self.nav.session(&chat.session) else {
+            return false;
+        };
+        let Some(Content::Chat(_, view)) = self.views.get(&chat.session) else {
+            return false;
+        };
+        view.update(cx, |pane, cx| {
+            pane.connection_id() == self.client.connection_id()
+                && pane.session_id() == chat.session
+                && pane.send_after_wake(vec![message], session, w, cx)
+        })
     }
 
     pub(crate) fn stage_runner_chat(

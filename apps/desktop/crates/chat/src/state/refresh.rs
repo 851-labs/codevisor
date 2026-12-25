@@ -177,6 +177,9 @@ impl ChatPane {
                 if this.api.client.is_runner() && this.load_error.is_some() {
                     this.scope = None;
                 }
+                if this.load_error.is_some() && queued.is_none() {
+                    this.outbox.update(cx, |outbox, cx| outbox.fail_wake(cx));
+                }
                 if let Some(next) = requested.follow_up(queued, accepted) {
                     this.request_detail(next, window, cx);
                 }

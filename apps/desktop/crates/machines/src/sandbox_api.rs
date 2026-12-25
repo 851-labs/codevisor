@@ -156,6 +156,15 @@ impl Source {
 }
 
 impl crate::CloudSession {
+    pub(crate) async fn wake_sandbox(&self, id: &str) -> Result<Sandbox> {
+        let response = self
+            .request(Method::POST, &format!("sandboxes/{}/wake", path_id(id)?))
+            .json(&serde_json::json!({}))
+            .send()
+            .await?;
+        Source::Cloud.record(checked(response).await?).await
+    }
+
     pub(crate) async fn sandboxes(&self) -> Result<Vec<Sandbox>> {
         Source::Cloud
             .load_list(self.request(Method::GET, "sandboxes"))

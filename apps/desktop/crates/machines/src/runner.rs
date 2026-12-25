@@ -1,5 +1,5 @@
 mod recovery;
-pub use recovery::{RunnerLocation, RunnerRecovery, RunnerTarget};
+pub use recovery::{PausedRunner, RunnerLocation, RunnerRecovery, RunnerTarget};
 
 use crate::{
     CloudSession,

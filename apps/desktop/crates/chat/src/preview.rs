@@ -106,6 +106,9 @@ impl ChatPane {
 
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.previews.hidden_since.is_some() == visible {
+            if !visible {
+                self.outbox.update(cx, |outbox, cx| outbox.fail_wake(cx));
+            }
             self.previews.hidden_since = (!visible).then(std::time::Instant::now);
             if visible
                 && self.catalog.stale()

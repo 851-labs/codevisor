@@ -4,6 +4,28 @@ use gpui::{Context, Div, KeyDownEvent, Role, div, prelude::*, px};
 use gpui_component::{ActiveTheme, button::Button};
 
 impl Shell {
+    pub(in crate::shell) fn interrupted_panel(&self, title: &str, cx: &Context<Self>) -> Div {
+        let Some(chat) = self
+            .machines
+            .recovery
+            .selected
+            .as_ref()
+            .and_then(|lost| lost.chat.as_ref())
+        else {
+            return self.reconnecting(title, cx);
+        };
+        let status = format!("Reconnecting to {title}…");
+        self.recovery_content(
+            status,
+            Some(
+                chat.composer
+                    .panel(chat.id, &chat.chat.title, "Send When Connected", cx),
+            ),
+            None,
+            cx,
+        )
+    }
+
     pub(in crate::shell) fn reconnecting(&self, title: &str, cx: &Context<Self>) -> Div {
         self.recovery_panel(format!("Reconnecting to {title}…"), None, cx)
     }
@@ -11,6 +33,16 @@ impl Shell {
     pub(in crate::shell) fn recovery_panel(
         &self,
         status: String,
+        action: Option<Button>,
+        cx: &Context<Self>,
+    ) -> Div {
+        self.recovery_content(status, None, action, cx)
+    }
+
+    pub(in crate::shell) fn recovery_content(
+        &self,
+        status: String,
+        content: Option<Div>,
         action: Option<Button>,
         cx: &Context<Self>,
     ) -> Div {
@@ -48,6 +80,7 @@ impl Shell {
                     .text_center()
                     .child(status),
             )
+            .children(content)
             .children(action)
             .child(
                 Button::new("choose-connection")

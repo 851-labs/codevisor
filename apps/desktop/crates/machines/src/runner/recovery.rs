@@ -1,5 +1,8 @@
 use super::{CloudSession, Presence, Sandbox, State, valid_id};
-use crate::{reservation::Registration, sandbox::Power};
+use crate::{
+    reservation::Registration,
+    sandbox::{Lifecycle, Power},
+};
 use anyhow::{Result, ensure};
 use std::collections::HashSet;
 
@@ -19,11 +22,44 @@ pub struct RunnerTarget {
     pub public_key: String,
     created_at: String,
     account: Option<String>,
+    profile: Option<String>,
+    provider_account: Option<String>,
+    source: String,
+}
+
+impl RunnerTarget {
+    pub fn continues_wake(&self, original: &Self) -> bool {
+        if self.device == original.device {
+            return self == original;
+        }
+        self.account == original.account
+            && self.profile == original.profile
+            && self.provider_account == original.provider_account
+            && self.source == original.source
+    }
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub struct PausedRunner {
+    target: RunnerTarget,
+    provider_machine: Option<String>,
+    replacing: bool,
+}
+
+impl PausedRunner {
+    pub fn target(&self) -> &RunnerTarget {
+        &self.target
+    }
+
+    pub fn replacing(&self) -> bool {
+        self.replacing
+    }
 }
 
 pub enum RunnerLocation {
     Waiting,
     Removed,
+    Paused(Box<PausedRunner>),
     Ready(RunnerTarget),
 }
 
@@ -55,12 +91,46 @@ impl RunnerRecovery {
         let Some(record) = self.placement(&records) else {
             return Ok(RunnerLocation::Removed);
         };
-        if !record.active() || record.device_id.is_none() || record.replacing_device.is_some() {
+        if record.power != Some(Power::Paused)
+            && (!record.active() || record.device_id.is_none() || record.replacing_device.is_some())
+        {
             return Ok(RunnerLocation::Waiting);
         }
         let (presence, consent) = tokio::try_join!(cloud.machines(), cloud.consent(None))?;
         ensure!(consent.agreed, "Enable Sandboxes in Settings.");
         self.target(record, &presence)
+    }
+
+    pub async fn prepare_wake(
+        self,
+        cloud: CloudSession,
+        expected: &PausedRunner,
+    ) -> Result<Option<RunnerWake>> {
+        match self.locate(&cloud).await? {
+            RunnerLocation::Paused(next) if *next == *expected => {
+                Ok(Some(RunnerWake { route: self, cloud }))
+            }
+            RunnerLocation::Waiting | RunnerLocation::Ready(_) => Ok(None),
+            _ => anyhow::bail!("The sandbox changed before it could wake."),
+        }
+    }
+
+    fn wakeable(&self, row: &Sandbox) -> bool {
+        row.device_id.as_ref() == Some(&self.device)
+            && !row.created_at.is_empty()
+            && valid_id(&row.project_id)
+            && row.actions().contains(&Lifecycle::Wake)
+            && match row.replacing_device.as_ref() {
+                None => row
+                    .provider_machine_id
+                    .as_ref()
+                    .is_some_and(|id| !id.trim().is_empty()),
+                Some(device) => {
+                    device == &self.device
+                        && row.cloud_recovery
+                        && row.profile_id.as_deref().is_some_and(valid_id)
+                }
+            }
     }
 
     fn placement<'a>(&self, records: &'a [Sandbox]) -> Option<&'a Sandbox> {
@@ -76,6 +146,7 @@ impl RunnerRecovery {
             || record.agent_id.is_some()
             || record.archived_at.is_some()
             || record.destroying_for_archive
+            || record.placeholder_pending
             || !matches!(
                 record.state,
                 State::Creating
@@ -84,7 +155,8 @@ impl RunnerRecovery {
                     | State::Cloning
                     | State::Ready
             )
-            || !matches!(record.power, None | Some(Power::Waking))
+            || !(matches!(record.power, None | Some(Power::Waking))
+                || record.power == Some(Power::Paused) && self.wakeable(record))
             || records
                 .iter()
                 .filter(|other| {
@@ -128,7 +200,8 @@ impl RunnerRecovery {
             return Ok(RunnerLocation::Waiting);
         }
         let registered = Registration::in_cloud(record, presence, "codevisor-cloud")?;
-        if registered != Registration::Online {
+        let paused = record.power == Some(Power::Paused);
+        if registered == Registration::Missing || !paused && registered != Registration::Online {
             return Ok(RunnerLocation::Waiting);
         }
         let Some(key) = presence
@@ -140,10 +213,10 @@ impl RunnerRecovery {
         else {
             return Ok(RunnerLocation::Waiting);
         };
-        if id == &self.device && *key != self.public_key {
+        if id == &self.device && *key != self.public_key || paused && !self.wakeable(record) {
             return Ok(RunnerLocation::Removed);
         }
-        Ok(RunnerLocation::Ready(RunnerTarget {
+        let target = RunnerTarget {
             device: id.clone(),
             public_key: key.clone(),
             created_at: record.created_at.clone(),
@@ -151,7 +224,34 @@ impl RunnerRecovery {
                 .runner
                 .as_ref()
                 .and_then(|runner| runner.account_id.clone()),
-        }))
+            profile: record.profile_id.clone(),
+            provider_account: record.account_id.clone(),
+            source: record.project_id.clone(),
+        };
+        if paused {
+            return Ok(RunnerLocation::Paused(Box::new(PausedRunner {
+                target,
+                provider_machine: record.provider_machine_id.clone(),
+                replacing: record.replacing_device.is_some(),
+            })));
+        }
+        Ok(RunnerLocation::Ready(target))
+    }
+}
+
+pub struct RunnerWake {
+    route: RunnerRecovery,
+    cloud: CloudSession,
+}
+
+impl RunnerWake {
+    pub async fn start(self) -> Result<()> {
+        let row = self.cloud.wake_sandbox(&self.route.sandbox).await?;
+        ensure!(
+            self.route.placement(&[row]).is_some(),
+            "Couldn’t verify the sandbox wake request."
+        );
+        Ok(())
     }
 }
 

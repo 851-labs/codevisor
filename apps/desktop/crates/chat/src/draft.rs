@@ -39,6 +39,11 @@ enum GoalMode {
 }
 
 impl ComposerDraft {
+    pub fn wake_text(&self) -> Option<(&str, &QuoteLinks)> {
+        (self.attachments.is_empty() && self.goal == GoalMode::Off)
+            .then_some((&self.prompt, &self.quote_links))
+    }
+
     pub fn with_prompt(mut self, prompt: String, links: QuoteLinks) -> Self {
         self.prompt = prompt;
         self.quote_links = links;

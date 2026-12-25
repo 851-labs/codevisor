@@ -62,6 +62,10 @@ impl Owner {
         self.instance.as_deref().filter(|id| !id.trim().is_empty())
     }
 
+    pub(crate) fn runner_sandbox(&self) -> Option<&str> {
+        self.runner.as_deref().filter(|id| !id.is_empty())
+    }
+
     pub(crate) fn launch_installation(scope: &str, server: &str, instance: &str) -> Option<String> {
         let owner: Self = serde_json::from_str(scope).ok()?;
         (owner.runner.is_none()
