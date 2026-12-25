@@ -29,6 +29,7 @@ impl Kind {
 pub(crate) enum Selection {
     Slash(Command),
     Attach(bool),
+    BotControls(bool),
 }
 
 pub(crate) struct Entry {
@@ -40,6 +41,7 @@ pub(crate) struct Entry {
 
 #[derive(Default)]
 pub(crate) struct Menu {
+    pub bot_controls: bool,
     pub kind: Option<Kind>,
     pub rows: Vec<Entry>,
     pub cursor: Cursor,
@@ -133,6 +135,19 @@ impl ChatPane {
                         action: Selection::Attach(photos),
                     });
                 }
+                if let Some(show) = self.bot_model_toggle() {
+                    self.menu.rows.push(Entry {
+                        title: if show {
+                            "Show model controls"
+                        } else {
+                            "Hide model controls"
+                        }
+                        .into(),
+                        description: String::new(),
+                        source: String::new(),
+                        action: Selection::BotControls(show),
+                    });
+                }
             }
             Kind::Slash => {
                 if let Some(token) = &self.menu.token {
@@ -191,6 +206,12 @@ impl ChatPane {
         self.close_menu(window, cx);
         match action {
             Selection::Attach(photos) => self.browse(photos, window, cx),
+            Selection::BotControls(show) => {
+                if self.bot_model_toggle() == Some(show) {
+                    self.menu.bot_controls = show;
+                    cx.notify();
+                }
+            }
             Selection::Slash(command) => {
                 let Some(token) = self.menu.token.take() else {
                     return;

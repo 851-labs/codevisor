@@ -48,6 +48,7 @@ impl ChatPane {
         }
         self.bot = state;
         self.menu.close();
+        self.menu.bot_controls = false;
         self.recall_task = None;
         if state == BotState::Ordinary
             && let Some(detail) = &self.detail
