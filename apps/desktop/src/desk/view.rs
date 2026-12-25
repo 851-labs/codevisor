@@ -31,7 +31,7 @@ impl Desk {
             .flex_none()
             .window_control_area(WindowControlArea::Drag)
             .child(self.inspector_toggle(cx))
-            .child(div().flex_1())
+            .child(div().flex_1().h_full().map(desktop_ui::titlebar))
             .when(files, |bar| {
                 bar.child(
                     tool(
@@ -53,6 +53,7 @@ impl Desk {
 
     fn tab_button(&self, cx: &Context<Self>) -> impl IntoElement {
         tool("tab", "New tab", IconName::Plus, cx)
+            .map(desktop_ui::titlebar_control)
             .on_click(cx.listener(|this, _, w, cx| this.perform(Command::NewTab, w, cx)))
     }
 
@@ -134,7 +135,7 @@ impl Desk {
             .pl(px(if self.docked_sidebar() { 12. } else { 20. }))
             .pr(px(7.))
             .gap(px(9.))
-            .window_control_area(WindowControlArea::Drag)
+            .map(desktop_ui::titlebar)
             .when(!self.docked_sidebar(), |d| {
                 d.when(cfg!(target_os = "macos"), |d| d.pl(px(95.)))
                     .child(self.sidebar_toggle(cx))
@@ -167,6 +168,7 @@ impl Desk {
             .when(self.archived() && !self.client.is_runner(), |d| {
                 d.child(
                     crate::controls::pill("restore-workspace", "Restore workspace", cx)
+                        .map(desktop_ui::titlebar_control)
                         .child("Restore workspace")
                         .on_click(cx.listener(|this, _, w, cx| {
                             if let Some(ws) = this.workspace().filter(|ws| ws.is_archived) {

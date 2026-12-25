@@ -98,11 +98,12 @@ impl Desk {
             .gap(px(6.))
             .pl(px(8.))
             .pr(px(7.))
-            .window_control_area(gpui::WindowControlArea::Drag)
+            .map(desktop_ui::titlebar)
             .child(div().flex_1())
             .child(
                 row()
                     .w(px(114.))
+                    .map(desktop_ui::titlebar_control)
                     .h(px(38.))
                     .rounded_full()
                     .border_1()
