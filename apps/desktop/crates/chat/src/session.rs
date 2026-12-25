@@ -1,4 +1,5 @@
 mod echoes;
+mod history;
 mod reads;
 mod runner;
 mod summary;
@@ -6,6 +7,7 @@ mod summary;
 use crate::{config::Setting, question::Request, slash::NativeSkills};
 use desktop_transcript::AppAttribution;
 pub(crate) use echoes::Echoes;
+pub(crate) use history::History;
 pub(crate) use reads::{RunnerRead, SessionReads};
 pub(crate) use runner::Runner;
 pub use runner::reopen_runner_chat;
@@ -408,105 +410,4 @@ impl Detail {
 pub(crate) struct HistoryPage {
     items: Vec<Message>,
     next_before: Option<String>,
-}
-
-fn prompts(session: &str, messages: &[Message]) -> Vec<String> {
-    let mut entries = Vec::new();
-    for m in messages.iter().filter(|m| {
-        m.is_prompt()
-            && m.belongs_to(session)
-            && m.attribution.is_none()
-            && m.text_resource
-                .as_ref()
-                .and_then(|resource| resource.fields.first())
-                .is_none_or(|field| field.size_bytes <= m.text.encode_utf16().count() * 2)
-    }) {
-        let text = m.text.trim();
-        if !text.is_empty() && entries.last().is_none_or(|e| e != text) {
-            entries.push(text.to_owned());
-        }
-    }
-    entries
-}
-
-#[derive(Default)]
-pub(crate) struct History {
-    session: String,
-    entries: Vec<String>,
-    index: Option<usize>,
-    tail_start: usize,
-    tail_cursor: Option<String>,
-    next: Option<String>,
-}
-
-impl History {
-    pub fn reset_cursor(&mut self) {
-        self.index = None;
-    }
-
-    pub fn update(&mut self, detail: &Detail) -> bool {
-        let session = &detail.session.id;
-        let entries = prompts(session, detail.messages());
-        if self.session.eq_ignore_ascii_case(session)
-            && self.tail_cursor == detail.next_before
-            && self.entries[self.tail_start..] == entries
-        {
-            return false;
-        }
-        *self = Self {
-            session: session.clone(),
-            entries,
-            tail_cursor: detail.next_before.clone(),
-            next: detail.next_before.clone(),
-            ..Default::default()
-        };
-        true
-    }
-
-    pub fn before(&self, current: &str) -> Option<&str> {
-        if (self.index == Some(0) && self.entries[0] == current)
-            || (self.entries.is_empty() && current.is_empty())
-        {
-            self.next.as_deref()
-        } else {
-            None
-        }
-    }
-
-    pub fn prepend(&mut self, page: HistoryPage) {
-        let mut older = prompts(&self.session, &page.items);
-        if older.last() == self.entries.first() {
-            older.pop();
-        }
-        self.tail_start += older.len();
-        if let Some(index) = &mut self.index {
-            *index += older.len();
-        }
-        older.append(&mut self.entries);
-        self.entries = older;
-        self.next = page
-            .next_before
-            .filter(|cursor| Some(cursor) != self.next.as_ref());
-    }
-
-    pub fn step(&mut self, current: &str, older: bool) -> Option<&str> {
-        let mut index = match self.index {
-            Some(index) if self.entries[index] == current => index,
-            _ if current.is_empty() => self.entries.len(),
-            _ => {
-                self.index = None;
-                return None;
-            }
-        };
-        if older {
-            index = index.checked_sub(1)?;
-        } else {
-            if index == self.entries.len() {
-                return None;
-            }
-            index += 1;
-        }
-        self.index = (index < self.entries.len()).then_some(index);
-        Some(self.entries.get(index).map_or("", String::as_str))
-    }
 }

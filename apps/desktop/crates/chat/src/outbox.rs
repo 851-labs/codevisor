@@ -195,6 +195,9 @@ impl Outbox {
         cx.observe_in(&outbox, window, move |pane, outbox, window, cx| {
             pane.sync_bot_state(window, cx);
             pane.sync_bot_outbox(cx);
+            if pane.detail.as_ref().is_some_and(Detail::accepts_opening) {
+                pane.update_history(cx);
+            }
             let now_empty = outbox.read(cx).entries.is_empty();
             if now_empty != empty {
                 empty = now_empty;
@@ -204,6 +207,15 @@ impl Outbox {
         })
         .detach();
         outbox
+    }
+
+    pub(crate) fn opening_prompt(&self, api: &SessionApi) -> Option<&str> {
+        let server = api.client.verified_server_id()?;
+        (self.bot == BotState::Ordinary
+            && self.api.client.connection_id() == api.client.connection_id()
+            && self.bound_to(server, &api.session))
+        .then(|| self.entries.opening_prompt())
+        .flatten()
     }
 
     pub fn set_bot_state(&mut self, state: BotState, cx: &mut Context<Self>) {

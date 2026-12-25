@@ -33,6 +33,11 @@ pub(crate) enum Notice<'a> {
 }
 
 impl Deliveries {
+    pub(crate) fn opening_prompt(&self) -> Option<&str> {
+        let first = self.messages().find(|m| m.delivery == Delivery::Steer)?;
+        (first.sender.is_none() && !matches!(first.notice, Notice::Failed(_))).then_some(first.text)
+    }
+
     pub fn messages(&self) -> impl Iterator<Item = Message<'_>> {
         let mut pending = self.pending.iter().peekable();
         let mut sending = self.sending.iter().peekable();

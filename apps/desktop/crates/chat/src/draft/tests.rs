@@ -163,3 +163,35 @@ fn combined_recovery_drafts_require_removing_excess_files_before_send() {
     assert!(files::attachment_notice(limit + 1).is_some());
     assert!(files::attachment_notice(0).is_none());
 }
+
+#[test]
+fn recall_persists_the_rendered_quote_and_clears_on_return_to_a_blank_prompt() {
+    let mut state = DraftState::default();
+    let prompt =
+        "Follow <codevisor-quote role=\"assistant\" message=\"id\">大\n🦐</codevisor-quote>";
+    let (display, change) = state.recall(prompt.into());
+    let saved = snapshot(change.unwrap());
+    let restored: ComposerDraft = serde_json::from_value(to_value(saved).unwrap()).unwrap();
+    assert_eq!(restored.prompt, prompt);
+    assert_eq!(display.tokens().len(), 1);
+    assert_eq!(restored.content().tokens().len(), 1);
+    assert_eq!(restored.content().text(), display.text());
+    assert!(state.recall(prompt.into()).1.is_none());
+    let (display, change) = state.recall(String::new());
+    assert!(display.text().is_empty());
+    assert!(snapshot(change.unwrap()).is_empty());
+    assert!(state.is_idle());
+}
+
+#[test]
+fn recall_while_revising_a_queue_item_cannot_replace_the_underlying_draft() {
+    let mut state = DraftState::default();
+    let original = snapshot(state.recall("saved".into()).1.unwrap());
+    let mut files = Vec::new();
+    state.begin_queue("item".into(), None, &mut files);
+    let (display, event) = state.recall("previous prompt".into());
+    assert_eq!(display.text(), "previous prompt");
+    assert!(event.is_none());
+    assert!(state.leave_queue(&mut files));
+    assert_eq!(state.saved, original);
+}

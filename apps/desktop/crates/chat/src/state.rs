@@ -63,6 +63,18 @@ impl ChatPane {
         self.refresh(window, cx);
     }
 
+    pub(super) fn update_history(&mut self, cx: &gpui::App) {
+        let Some(detail) = &self.detail else { return };
+        let opening = if detail.accepts_opening() {
+            self.outbox.read(cx).opening_prompt(&self.api)
+        } else {
+            None
+        };
+        if self.history.update(detail, opening) {
+            self.recall_task = None;
+        }
+    }
+
     fn apply_detail(&mut self, mut detail: Detail, through: Option<u64>, cx: &mut Context<Self>) {
         if detail.runner
             && self.detail.as_ref().is_some_and(|prior| {
@@ -85,9 +97,6 @@ impl ChatPane {
         {
             self.confirming_clear = false;
         }
-        if self.history.update(&detail) {
-            self.recall_task = None;
-        }
         self.transcript.update(cx, |pane, cx| {
             pane.set_plugin_machine(&detail.session.server_id, cx);
             pane.set_harness_id(Some(detail.session.harness_id.clone()), cx);
@@ -98,6 +107,7 @@ impl ChatPane {
             None => outbox.reconcile(&detail, cx),
         });
         self.detail = Some(detail);
+        self.update_history(cx);
         if first && self.menu.kind == Some(crate::menu::Kind::Slash) {
             self.refresh_skills(cx);
         }
