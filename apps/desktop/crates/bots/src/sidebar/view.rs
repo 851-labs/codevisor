@@ -4,14 +4,14 @@ use crate::{
     conversation::{Activity, Conversation, Motion},
     sheet,
 };
-use desktop_ui::{ActionButton, Activate, column, icon, row};
+use desktop_ui::{ActionButton, Activate, Spinner, column, icon, row};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Render, Role, Window, div,
     list, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Sizable, button::ButtonVariants, menu::ContextMenuExt,
-    spinner::Spinner, tooltip::Tooltip,
+    tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
 use std::time::Duration;

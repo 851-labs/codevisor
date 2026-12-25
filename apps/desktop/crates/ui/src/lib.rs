@@ -6,7 +6,9 @@ pub use activate::{ActionButton, Activate, Toggle};
 mod native;
 mod picker;
 pub mod raster;
+mod spinner;
 mod titlebar;
+pub use spinner::Spinner;
 pub use titlebar::{titlebar, titlebar_control};
 #[cfg(all(target_os = "linux", feature = "x11"))]
 pub mod x11;

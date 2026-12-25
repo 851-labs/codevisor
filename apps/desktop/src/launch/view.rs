@@ -5,9 +5,9 @@ use desktop_chat::{
     composer,
     model_picker::{PickerChip, PickerEvent, parameter_summary},
 };
-use desktop_ui::{column, row};
+use desktop_ui::{Spinner, column, row};
 use gpui::{Context, Div, ExternalPaths, FontWeight, Render, Role, Window, div, prelude::*, px};
-use gpui_component::{ActiveTheme, Sizable, spinner::Spinner};
+use gpui_component::{ActiveTheme, Sizable};
 use gpui_kit_assets::IconName;
 use std::collections::BTreeMap;
 

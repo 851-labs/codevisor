@@ -1,13 +1,12 @@
 use crate::ScreenPane;
 use desktop_core::segment;
-use desktop_ui::{Toggle, column, icon, muted, row, run};
+use desktop_ui::{Spinner, Toggle, column, icon, muted, row, run};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Selectable, Sizable,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
     slider::{Slider, SliderEvent, SliderState},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName as Icon;
 use serde_json::{Value, json};

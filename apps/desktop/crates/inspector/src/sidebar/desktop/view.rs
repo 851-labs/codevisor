@@ -1,8 +1,8 @@
 use super::{DesktopAction, Inspector, Phase, TITLE};
 use crate::widgets::{button, tool};
-use desktop_ui::{column, icon, row};
+use desktop_ui::{Spinner, column, icon, row};
 use gpui::{prelude::*, *};
-use gpui_component::{ActiveTheme, Sizable, spinner::Spinner, tooltip::Tooltip};
+use gpui_component::{ActiveTheme, Sizable, tooltip::Tooltip};
 use gpui_kit_assets::IconName as I;
 
 impl Inspector {

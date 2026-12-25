@@ -1,9 +1,8 @@
 use super::*;
 use actions::Job;
+use desktop_ui::Spinner;
 use gpui::{Anchor, FontWeight, SharedString};
-use gpui_component::{
-    button::Button, clipboard::Clipboard, popover::Popover, progress::Progress, spinner::Spinner,
-};
+use gpui_component::{button::Button, clipboard::Clipboard, popover::Popover, progress::Progress};
 use gpui_kit_assets::IconName as Glyph;
 use status::{Phase, Subject};
 

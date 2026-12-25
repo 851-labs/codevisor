@@ -15,7 +15,7 @@ use crate::{
     fields::Value,
     operation::Operation,
 };
-use desktop_ui::{ActionButton, Activate, column, icon, muted, row};
+use desktop_ui::{ActionButton, Activate, Spinner, column, icon, muted, row};
 use gpui::{
     Anchor, AnyElement, App, Context, Div, FontWeight, SharedString, div, prelude::*, px, relative,
 };
@@ -23,7 +23,6 @@ use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
 

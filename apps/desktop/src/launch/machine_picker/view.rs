@@ -3,7 +3,7 @@ use super::{
     rows::{MACHINES, SANDBOXES},
 };
 use crate::controls::tool;
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{
     Context, Div, Focusable, MouseButton, Render, Role, Stateful, Window,
     accesskit::{Live, Node},
@@ -11,9 +11,7 @@ use gpui::{
     prelude::*,
     px,
 };
-use gpui_component::{
-    ActiveTheme, Sizable, input::Input, scroll::Scrollbar, spinner::Spinner, tooltip::Tooltip,
-};
+use gpui_component::{ActiveTheme, Sizable, input::Input, scroll::Scrollbar, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
 impl Render for MachinePicker {

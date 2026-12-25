@@ -15,10 +15,10 @@ use crate::{
     rows::{Kind, Line, Row},
 };
 use desktop_media::keyboard;
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{AnyElement, Context, Role, Window, div, list, prelude::*, px};
 use gpui_base::ElementExt;
-use gpui_component::{ActiveTheme, Sizable, scroll::Scrollbar, spinner::Spinner};
+use gpui_component::{ActiveTheme, Sizable, scroll::Scrollbar};
 use gpui_kit_assets::IconName;
 
 impl Render for TranscriptPane {

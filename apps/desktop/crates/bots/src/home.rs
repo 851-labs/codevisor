@@ -1,6 +1,6 @@
 use crate::{BotEditorOptions, BotEvent, BotSidebar, sheet, sidebar::Availability};
 use desktop_core::{Client, navigation::Machine};
-use desktop_ui::{column, icon, muted};
+use desktop_ui::{Spinner, column, icon, muted};
 use gpui::{
     Context, Div, Entity, EventEmitter, FontWeight, Image, ImageFormat, IntoElement, Render,
     Window, div, img, prelude::*, px,
@@ -8,7 +8,6 @@ use gpui::{
 use gpui_component::{
     ActiveTheme,
     button::{Button, ButtonVariants},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
 use std::sync::Arc;

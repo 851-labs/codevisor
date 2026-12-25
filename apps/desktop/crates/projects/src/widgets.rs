@@ -1,4 +1,4 @@
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{
     App, Div, ElementId, Entity, FontWeight, Pixels, Role, Stateful, Window, div, prelude::*, px,
 };
@@ -6,7 +6,6 @@ use gpui_component::{
     ActiveTheme as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     input::{Input, InputState},
-    spinner::Spinner,
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;

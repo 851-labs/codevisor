@@ -3,8 +3,8 @@ use super::{
     preview::{Change, Settings, VoiceOption},
 };
 use crate::*;
-use desktop_ui::ActionButton;
-use gpui_component::{input::Input, spinner::Spinner};
+use desktop_ui::{ActionButton, Spinner};
+use gpui_component::input::Input;
 use gpui_kit_assets::IconName;
 
 impl Screen for VoicePage {

@@ -1,8 +1,8 @@
 use super::{Viewer, panel::control};
 use crate::{TranscriptPane, attachment::Preview, media::Download};
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{Anchor, AnyElement, App, Context, Div, FontWeight, Window, div, prelude::*, px};
-use gpui_component::{ActiveTheme, Sizable, popover::Popover, spinner::Spinner};
+use gpui_component::{ActiveTheme, Sizable, popover::Popover};
 use gpui_kit_assets::IconName as I;
 
 impl Viewer {

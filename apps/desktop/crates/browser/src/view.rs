@@ -1,7 +1,7 @@
 use crate::{BrowserPane, Phase, commands::Command};
-use desktop_ui::{column, icon, row};
+use desktop_ui::{Spinner, column, icon, row};
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
-use gpui_component::{ActiveTheme, Disableable, Sizable, button::Button, spinner::Spinner};
+use gpui_component::{ActiveTheme, Disableable, Sizable, button::Button};
 use gpui_kit_assets::IconName;
 
 impl BrowserPane {

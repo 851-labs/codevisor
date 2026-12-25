@@ -6,9 +6,9 @@ use crate::{
     workflow::{Artwork, Integration},
 };
 use desktop_media::tool_icons;
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{AnyElement, Context, Div, Role, div, prelude::*, px};
-use gpui_component::{ActiveTheme, Sizable, spinner::Spinner};
+use gpui_component::{ActiveTheme, Sizable};
 use gpui_kit_assets::IconName;
 
 const CODEVISOR_MARK: &[u8] =

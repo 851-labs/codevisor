@@ -8,14 +8,13 @@ use crate::{
     projects::{self, AddProject, Choice, CloneRepository, Project, Registered, Transfer},
     sheet,
 };
-use desktop_ui::{column, icon, muted, row, run};
+use desktop_ui::{Spinner, column, icon, muted, row, run};
 use gpui::{Anchor, App, Context, Div, Window, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable, WindowExt,
     button::Button,
     menu::{DropdownMenu, PopupMenuItem},
     notification::Notification,
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
 pub(super) use sources::Peer;

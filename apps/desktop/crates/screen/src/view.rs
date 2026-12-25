@@ -2,12 +2,11 @@ use crate::{
     ScreenPane,
     session::{Access, Phase},
 };
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonVariants},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName as Icon;
 

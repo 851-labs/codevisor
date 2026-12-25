@@ -1,12 +1,11 @@
 use super::{Inspector, Mirror, MirrorState, Tab};
 use crate::widgets::copy;
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName as I;
 

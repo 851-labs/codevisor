@@ -4,12 +4,11 @@ use crate::{
     session::{Phase, Snapshot, Updates},
 };
 use desktop_core::{Client, ServerError};
-use desktop_ui::{icon, muted, row};
+use desktop_ui::{Spinner, icon, muted, row};
 use gpui::{Context, Div, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonVariants},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
 use serde::Deserialize;

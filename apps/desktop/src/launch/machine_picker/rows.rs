@@ -2,12 +2,11 @@ use super::{
     Choice, DIVIDER, GAP, MachinePicker, ROW, Target,
     choices::{Item, Status},
 };
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{App, Context, Div, ElementId, MouseButton, Role, Stateful, div, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Sizable,
     menu::{ContextMenuExt, PopupMenuItem},
-    spinner::Spinner,
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
