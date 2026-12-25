@@ -96,7 +96,7 @@ impl Render for Launcher {
         }
         let launcher = cx.weak_entity();
         let current_height = self.popup_height;
-        let writing = self.writing_follow_up();
+        let writing = self.following_active();
         let following = self.following_view(cx);
         let scroll = following.is_some() || self.worktree.is_some();
         let form = column()
@@ -173,7 +173,7 @@ impl Render for Launcher {
                     .child(div().flex_grow(3.)),
             )
             .children(self.attachments.preview.clone())
-            .when(!self.runner_destination() && !self.readonly(), |pane| {
+            .when(self.accepts_files(), |pane| {
                 pane.when(cx.has_active_drag(), |pane| {
                     pane.child(composer::drop_overlay(self.drop_slots(), cx))
                 })

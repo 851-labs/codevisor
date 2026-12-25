@@ -207,6 +207,7 @@ impl Launcher {
         }
         launcher.reserve_pane(cx);
         launcher.load_previews(&launcher.draft.files, cx);
+        launcher.load_previews(&launcher.draft.next.files, cx);
         launcher.sync_commands(cx);
         launcher.reload(cx);
         launcher

@@ -1,4 +1,5 @@
 mod attachments;
+pub(crate) use attachments::attachment_scope;
 mod chat;
 mod finish;
 pub(crate) use chat::chat_storage;

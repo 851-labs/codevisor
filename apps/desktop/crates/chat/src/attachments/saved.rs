@@ -15,7 +15,7 @@ use std::{path::PathBuf, sync::Arc};
 type Preview = dyn Fn(&StagedFile) -> Option<DeviceFile> + Send + Sync;
 
 #[derive(Clone)]
-pub(crate) struct FileStore {
+pub struct FileStore {
     scope: String,
     directory: PathBuf,
     preview: Arc<Preview>,
@@ -23,15 +23,9 @@ pub(crate) struct FileStore {
 }
 
 impl ChatPane {
-    pub fn set_attachment_store(
-        &mut self,
-        scope: String,
-        directory: PathBuf,
-        verify: impl Fn() -> Result<()> + Send + Sync + 'static,
-        preview: impl Fn(&StagedFile) -> Option<DeviceFile> + Send + Sync + 'static,
-    ) {
-        self.file_store = (!self.api.client.is_runner() && !scope.trim().is_empty())
-            .then(|| FileStore::new(scope, directory, verify, preview));
+    pub fn set_attachment_store(&mut self, store: FileStore) {
+        self.file_store =
+            (!self.api.client.is_runner() && !store.scope.trim().is_empty()).then_some(store);
     }
 }
 
@@ -91,7 +85,7 @@ impl Upload {
 }
 
 impl FileStore {
-    pub(super) fn new(
+    pub fn new(
         scope: String,
         directory: PathBuf,
         verify: impl Fn() -> Result<()> + Send + Sync + 'static,
@@ -103,6 +97,13 @@ impl FileStore {
             verify: Arc::new(verify),
             preview: Arc::new(preview),
         }
+    }
+
+    pub(crate) fn staged(&self, file: &StagedFile) -> Option<Upload> {
+        self.accepts(&self.scope, file).then(|| Upload::Staged {
+            scope: self.scope.clone(),
+            file: file.clone(),
+        })
     }
 
     pub(super) fn same_location(&self, other: &Self) -> bool {

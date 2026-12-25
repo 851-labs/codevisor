@@ -31,6 +31,10 @@ impl Launcher {
             _ if self.attachments.error.is_some() => {
                 (self.attachments.error.as_deref()?, Notice::Attachment)
             }
+            _ if self.follow_up_too_large() => (
+                "The follow-up has too many attachments. Keep up to 10 files per message.",
+                Notice::Info,
+            ),
             _ if self.checkout_blocker().is_some() && self.routed() => {
                 (self.checkout_blocker()?, Notice::Info)
             }

@@ -94,3 +94,38 @@ async fn retry_retains_the_queue_but_a_new_destination_turns_it_back_into_a_draf
     writer.await?;
     Ok(())
 }
+
+#[test]
+fn file_only_messages_remain_separate_until_the_destination_changes() {
+    let file = |id, name: &str| StagedFile {
+        id: uuid::Uuid::from_u128(id),
+        name: name.to_owned(),
+    };
+    let first = file(1, "first.txt");
+    let second = file(2, "second.txt");
+    let draft = file(3, "third.txt");
+    let mut next = FollowUps {
+        files: vec![first.clone()],
+        ..Default::default()
+    };
+    assert!(!next.queue(true));
+    assert!(next.queue(false));
+    assert!(next.files.is_empty());
+    let id = next.queued[0].id();
+    next.text = "next".to_owned();
+    next.files.push(second.clone());
+    assert!(next.queue(false));
+    next.text = "unsent".to_owned();
+    next.files.push(draft.clone());
+    let mut restored: FollowUps =
+        serde_json::from_slice(&serde_json::to_vec(&next).unwrap()).unwrap();
+    assert!(restored == next);
+    assert_eq!(restored.queued[0].id(), id);
+    assert_eq!(restored.queued[0].files, std::slice::from_ref(&first));
+    assert_eq!(restored.queued[1].files, std::slice::from_ref(&second));
+    assert_eq!(restored.files, std::slice::from_ref(&draft));
+    restored.reset_destination();
+    assert!(restored.queued.is_empty());
+    assert_eq!(restored.text, "next\n\nunsent");
+    assert_eq!(restored.files, [first, second, draft]);
+}

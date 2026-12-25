@@ -418,3 +418,30 @@ fn signing_out_removes_the_guest_reference_but_keeps_the_local_parent() {
     assert_eq!(parent.id, "parent");
     assert!(parent.chat.is_none());
 }
+
+#[test]
+fn staged_follow_ups_require_the_exact_launch_installation() {
+    let machine = owner();
+    let scope = machine.pending_scope();
+    let check = |scope: &str| Owner::launch_installation(scope, "server", "installation");
+    assert_eq!(check(&scope), Some(machine.installation_key()));
+    assert!(Owner::launch_installation(&scope, "other", "installation").is_none());
+    assert!(Owner::launch_installation(&scope, "server", "replacement").is_none());
+    assert!(check(&format!(" {scope}")).is_none());
+    assert!(check("").is_none());
+    let mut direct = machine.clone();
+    direct.route = Route::Direct("https://example.invalid".into());
+    assert_eq!(
+        check(&direct.pending_scope()),
+        Some(direct.installation_key())
+    );
+    assert_ne!(check(&scope), check(&direct.pending_scope()));
+    direct.instance = None;
+    assert!(Owner::launch_installation(&direct.pending_scope(), "server", "").is_none());
+    let runner = Owner {
+        runner: Some("sandbox".into()),
+        ..machine
+    };
+    assert!(check(&runner.pending_scope()).is_none());
+    assert!(check(&runner.state_key()).is_none());
+}

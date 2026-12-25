@@ -58,7 +58,7 @@ impl ActiveDraft {
 
     fn runner_blocker(&self, harness: Option<&str>) -> Option<&'static str> {
         blocked(
-            !self.files.is_empty(),
+            !self.files.is_empty() || self.next.staged_files().next().is_some(),
             self.goal,
             self.mode.is_some(),
             harness.filter(|_| !self.identity.runner_staged()),

@@ -153,3 +153,28 @@ fn follow_up_owned_by_the_pending_launch_survives_a_restart() {
     let recovered = serde_json::to_value(draft.follow_up("side")).unwrap();
     assert_eq!(recovered["prompt"], "One more thing\n\nContinue here");
 }
+
+#[test]
+fn side_chat_recovery_includes_queued_and_unsubmitted_files_in_order() {
+    let file = |i, name| json!({"id":uuid::Uuid::from_u128(i),"name":name});
+    let mut original = json!({
+        "text":"opening", "files":[file(1,"first.txt")],
+        "next":{"text":"note","files":[file(3,"last.txt")],"queued":[{
+            "id":uuid::Uuid::from_u128(4),"action":uuid::Uuid::from_u128(5),
+            "text":"second","files":[file(2,"second.txt")]
+        }]}
+    });
+    let draft: LaunchDraft = serde_json::from_value(original.take()).unwrap();
+    let recovered = draft.follow_up("scope");
+    assert_eq!(
+        recovered
+            .staged_files()
+            .map(|f| f.name.as_str())
+            .collect::<Vec<_>>(),
+        ["first.txt", "second.txt", "last.txt"]
+    );
+    assert_eq!(
+        serde_json::to_value(recovered).unwrap()["prompt"],
+        "opening\n\nsecond\n\nnote"
+    );
+}

@@ -46,6 +46,7 @@ fn annotations_share_slots_with_queued_and_staging_files() {
     ));
     assert!(!attachments.fits(LIMIT - 1, 1));
     attachments.staging = Some(Batch {
+        field: Field::Opening,
         _task: Task::ready(()),
         count: 2,
     });
@@ -105,4 +106,41 @@ async fn late_previews_cannot_replace_a_new_chip_or_outlive_their_launcher_or_dr
     writer.await?;
     other_writer.await?;
     Ok(())
+}
+
+#[test]
+fn handoff_is_idle_unless_a_picker_or_a_copy_still_owns_the_composer() {
+    use tokio::sync::oneshot::error::TryRecvError;
+    let mut state = Attachments::default();
+    assert!(state.ready_for_chat().is_none());
+    state.picking = true;
+    let mut wait = state.ready_for_chat().unwrap();
+    state.resume_chat();
+    assert_eq!(wait.try_recv(), Err(TryRecvError::Empty));
+    state.picking = false;
+    state.staging = Some(Batch {
+        field: Field::FollowUp,
+        _task: Task::ready(()),
+        count: 1,
+    });
+    state.resume_chat();
+    assert_eq!(wait.try_recv(), Err(TryRecvError::Empty));
+    state.staging = None;
+    state.resume_chat();
+    assert_eq!(wait.try_recv(), Ok(()));
+    assert!(state.ready_for_chat().is_none());
+}
+
+#[test]
+fn closing_a_pending_picker_cancels_its_deferred_chat_handoff() {
+    let mut state = Attachments {
+        picking: true,
+        ..Default::default()
+    };
+    let mut idle = state.ready_for_chat().unwrap();
+    drop(state);
+    assert_eq!(
+        idle.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+    );
 }

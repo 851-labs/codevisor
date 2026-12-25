@@ -89,7 +89,7 @@ impl Desk {
         };
         let storage = identity.chat_storage();
         let machine = identity.draft_key();
-        let attachment_scope = format!("{installation}\0{session}");
+        let attachment_scope = crate::drafts::attachment_scope(installation, session);
         let instance = client.machine_scope(owner);
         let desk = cx.weak_entity();
         let source = pane.id.clone();
@@ -123,15 +123,8 @@ impl Desk {
                 &attachment_scope,
             );
         }
-        let guard = drafts.clone();
-        let previews = drafts.clone();
         chat.update(cx, |view, _| {
-            view.set_attachment_store(
-                attachment_scope,
-                drafts.attachments.clone(),
-                move || guard.verify_attachments(),
-                move |file| previews.preview_file(file),
-            );
+            view.set_attachment_store(drafts.attachment_store(attachment_scope));
         });
         if let Some(instance) = instance {
             let pending = drafts.outbox(&storage, &instance, session);

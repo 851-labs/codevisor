@@ -13,6 +13,22 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(ready) = self.attachments.ready_for_chat() {
+            self.sending = Some(desktop_ui::run_in(
+                window,
+                cx,
+                async move {
+                    ready.await?;
+                    Ok(())
+                },
+                move |this, result, window, cx| {
+                    if result.is_ok() {
+                        this.sent(pane, goal_files, connection, window, cx);
+                    }
+                },
+            ));
+            return;
+        }
         let submitted = self.following.as_ref().is_some_and(|next| next.authorized);
         if !submitted || self.draft.next.queued.is_empty() {
             self.complete_launch(pane, goal_files, connection, false, window, cx);
@@ -25,7 +41,7 @@ impl Launcher {
             cx,
             checkpoint,
             move |this, result, window, cx| {
-                if queue != this.draft.next.queued {
+                if queue != this.draft.next.queued || this.attachments.pending() {
                     this.sent(pane, goal_files, connection, window, cx);
                     return;
                 }
@@ -66,6 +82,31 @@ impl Launcher {
         self.finish_launch(pane, connection, transferred, window, cx);
     }
 
+    fn follow_up_route(
+        &self,
+        scope: &str,
+        connection: ConnectionId,
+    ) -> Option<(desktop_core::Client, String, String)> {
+        if self.draft.target.pane().is_some() {
+            if self.client.connection_id() != connection || self.client.is_runner() {
+                return None;
+            }
+            return Some((
+                self.client.clone(),
+                self.draft.owner.clone(),
+                self.side_instance.clone()?,
+            ));
+        }
+        let route = self.fleet.execution(scope, connection)?;
+        let identity = route.identity()?;
+        let machine = if identity.runner {
+            scope.to_owned()
+        } else {
+            identity.server
+        };
+        Some((route.client.clone(), machine, identity.instance))
+    }
+
     fn transfer(
         &self,
         session: &str,
@@ -92,38 +133,37 @@ impl Launcher {
             .as_ref()
             .map_or(&self.scope, |e| &e.scope);
         let storage = chat_storage(scope);
-        let queued = if draft.next.queued.is_empty() {
-            None
-        } else {
-            let (client, machine, instance) = if draft.target.pane().is_some() {
-                if self.client.connection_id() != connection || self.client.is_runner() {
-                    return false;
-                }
-                let Some(instance) = self.side_instance.clone() else {
-                    return false;
-                };
-                (self.client.clone(), draft.owner.clone(), instance)
-            } else {
-                let Some(route) = self.fleet.execution(scope, connection) else {
-                    return false;
-                };
-                let Some(identity) = route.identity() else {
-                    return false;
-                };
-                let machine = if identity.runner {
-                    scope.clone()
-                } else {
-                    identity.server
-                };
-                (route.client.clone(), machine, identity.instance)
-            };
-            let Some(batch) = OpeningBatch::new(client, machine, session, &draft.next.queued)
-            else {
+        let mut composer =
+            goal_files.with_prompt(draft.next.text.clone(), draft.next.links.clone());
+        let mut queued = None;
+        if !draft.next.queued.is_empty() || !draft.next.files.is_empty() {
+            let Some((client, machine, instance)) = self.follow_up_route(scope, connection) else {
                 return false;
             };
-            Some((instance, batch))
-        };
-        let composer = goal_files.with_prompt(draft.next.text.clone(), draft.next.links.clone());
+            let mut files = None;
+            if draft.next.staged_files().next().is_some() {
+                let Some(installation) =
+                    crate::profile::sidebar::Owner::launch_installation(scope, &machine, &instance)
+                else {
+                    return false;
+                };
+                let attachment_scope = crate::drafts::attachment_scope(&installation, session);
+                let store = draft.store.attachment_store(attachment_scope);
+                let Some(with_files) = composer.with_staged_files(&draft.next.files, &store) else {
+                    return false;
+                };
+                composer = with_files;
+                files = Some(store);
+            }
+            if !draft.next.queued.is_empty() {
+                let Some(batch) =
+                    OpeningBatch::new(client, machine, session, &draft.next.queued, files)
+                else {
+                    return false;
+                };
+                queued = Some((instance, batch));
+            }
+        }
         let store = draft.store.clone();
         let accepted = store.complete(CompletedLaunch {
             source,

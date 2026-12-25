@@ -106,3 +106,68 @@ async fn side_chat_never_overwrites_newer_drafts_queues_or_resets() -> anyhow::R
     writer.await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn follow_up_files_have_one_owner_before_and_after_the_durable_move() -> anyhow::Result<()> {
+    use desktop_chat::{OpeningBatch, OpeningMessage, staging::StagedFile};
+    let root = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(root.path())?;
+    let queued = StagedFile {
+        id: Uuid::from_u128(10),
+        name: "queued.txt".into(),
+    };
+    let unsent = StagedFile {
+        id: Uuid::from_u128(11),
+        name: "unsent.txt".into(),
+    };
+    let mut saved = serde_json::to_value(opening())?;
+    saved["next"]["queued"][0]["files"] = json!([queued]);
+    saved["next"]["files"] = json!([unsent]);
+    let messages: Vec<OpeningMessage> = serde_json::from_value(saved["next"]["queued"].clone())?;
+    let draft: LaunchDraft = serde_json::from_value(saved)?;
+    store.save_launcher("host", None, Some(draft.clone()));
+    assert!(store.begin_pending("host", "owner", Uuid::from_u128(3), &draft));
+    store.checkpoint().await?;
+    assert!(!store.may_discard_attachment(queued.id));
+    assert!(!store.may_discard_attachment(unsent.id));
+    {
+        let files = store.attachment_store(crate::drafts::attachment_scope("verified", "session"));
+        let batch = OpeningBatch::new(
+            desktop_core::Client::new("https://example.invalid", None)?,
+            "peer".into(),
+            "session",
+            &messages,
+            Some(files.clone()),
+        )
+        .unwrap();
+        let mut ready = launch(&draft, batch.snapshot());
+        ready.composer = ready
+            .composer
+            .with_staged_files(std::slice::from_ref(&unsent), &files)
+            .unwrap();
+        assert!(store.complete(ready));
+        assert!(!store.may_discard_attachment(queued.id));
+        assert!(!store.may_discard_attachment(unsent.id));
+    }
+    store.checkpoint().await?;
+    drop(store);
+    writer.await?;
+    let (store, writer) = Drafts::load(root.path())?;
+    assert!(
+        store
+            .pending_launch("host", "owner", Uuid::from_u128(3))
+            .is_none()
+    );
+    let outbox = store.outbox("peer", "verified", "session").unwrap();
+    let chat = store.chat("peer", "session").unwrap();
+    assert!(outbox.staged_files().eq([&queued]));
+    assert!(chat.staged_files().eq([&unsent]));
+    store.save_outbox("peer", "verified", "session", &OutboxSnapshot::default());
+    assert!(store.may_discard_attachment(queued.id));
+    assert!(!store.may_discard_attachment(unsent.id));
+    store.save_chat("peer", "session", &ComposerDraft::default());
+    assert!(store.may_discard_attachment(unsent.id));
+    drop(store);
+    writer.await?;
+    Ok(())
+}

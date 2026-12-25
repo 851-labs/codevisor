@@ -13,7 +13,8 @@ mod transfer;
 pub use compose::is_photo;
 use picker::{MissingFile, Reattach};
 pub(crate) use recovery::FileRetry;
-pub(crate) use saved::{FileStore, Upload};
+pub use saved::FileStore;
+pub(crate) use saved::Upload;
 
 use crate::{ChatPane, session::Attachment};
 use gpui::{Context, Entity, Image, Task, prelude::*};

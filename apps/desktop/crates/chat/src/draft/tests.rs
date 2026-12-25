@@ -155,3 +155,11 @@ fn new_goal_keeps_its_prompt_on_escape_and_clears_on_success() {
     state.begin_goal(None);
     assert!(snapshot(state.end_goal(true)).is_empty());
 }
+
+#[test]
+fn combined_recovery_drafts_require_removing_excess_files_before_send() {
+    let limit = crate::upload::MAX_FILES;
+    assert!(files::attachment_notice(limit).is_none());
+    assert!(files::attachment_notice(limit + 1).is_some());
+    assert!(files::attachment_notice(0).is_none());
+}

@@ -4,6 +4,13 @@ use desktop_transcript::StagedAttachments;
 use gpui::{App, Context, DismissEvent, Window, prelude::*};
 
 impl Attachments {
+    pub(in crate::launch) fn forget_preview(&mut self, file: &super::StagedFile, cx: &mut App) {
+        self.loading.get_mut().remove(file);
+        if let Some((_, Preview::Picture(image))) = self.previews.remove(file) {
+            cx.drop_image(image, None);
+        }
+    }
+
     pub(in crate::launch) fn release(&mut self, cx: &mut App) {
         for (_, (_, preview)) in self.previews.drain() {
             if let Preview::Picture(image) = preview {
@@ -33,18 +40,18 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.readonly()
+        if !self.can_edit_files()
             || self.attachments.preview.is_some()
             || !self.attachments.current(owner, &self.draft)
         {
             return;
         }
-        let Some(selected) = expected.position(&self.draft.files) else {
+        let Some(selected) = expected.position(self.active_files()) else {
             return;
         };
+        let field = self.attachment_field();
         let files = self
-            .draft
-            .files
+            .active_files()
             .iter()
             .map(|item| self.draft.store.preview_file(item));
         let Some(group) = StagedAttachments::new(files, selected) else {
@@ -70,19 +77,20 @@ impl Launcher {
                             .is_some_and(|preview| preview.entity_id() == id)
                             && this.attachments.current(&owner, &this.draft)
                             && this.focus.is_rendered(window)
-                            && !this.busy()
-                            && !this.runner_destination(),
+                            && field == this.attachment_field()
+                            && (!this.busy() || this.following_active())
+                            && this.supports_files(),
                         "Reopen the draft to add this image."
                     );
                     ensure!(
-                        this.attachments.fits(this.draft.files.len(), 1),
+                        this.attachments.fits(this.occupied(), 1),
                         "Attach up to {LIMIT} files per message."
                     );
                     this.attachments.error = None;
                     this.attachments
                         .queued
                         .push(Source::Annotation(name, image));
-                    this.stage_next(cx);
+                    this.stage_next(field, cx);
                     Ok(())
                 })?
             })
@@ -93,6 +101,7 @@ impl Launcher {
             |this, view, _: &DismissEvent, window, cx| {
                 if this.attachments.preview.as_ref() == Some(view) {
                     this.attachments.preview = None;
+                    this.attachments.resume_chat();
                     this.focus(window, cx);
                     cx.notify();
                 }

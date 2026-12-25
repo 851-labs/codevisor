@@ -27,6 +27,10 @@ pub struct LaunchDraft {
 }
 
 impl LaunchDraft {
+    pub(crate) fn staged_files(&self) -> impl Iterator<Item = &StagedFile> {
+        self.files.iter().chain(self.next.staged_files())
+    }
+
     pub(crate) fn has_content(&self) -> bool {
         !self.text.is_empty()
             || !self.next.is_empty()
@@ -61,8 +65,8 @@ impl LaunchDraft {
 
     pub(crate) fn follow_up(&self, scope: &str) -> desktop_chat::ComposerDraft {
         let (text, links) = self.next.recover(&self.text, &self.quote_links);
-        desktop_chat::ComposerDraft::unsent(text, self.goal, &self.files, scope)
-            .with_quote_links(links)
+        let files: Vec<_> = self.staged_files().cloned().collect();
+        desktop_chat::ComposerDraft::unsent(text, self.goal, &files, scope).with_quote_links(links)
     }
 
     pub fn pending_session(&self) -> Option<&str> {

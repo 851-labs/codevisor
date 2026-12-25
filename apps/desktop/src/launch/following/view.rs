@@ -62,7 +62,7 @@ impl Launcher {
     }
 
     pub(in crate::launch) fn following_view(&self, cx: &Context<Self>) -> Option<Div> {
-        let writing = self.writing_follow_up();
+        let writing = self.following_active();
         let next = self.following.as_ref()?;
         let pending = &self.draft.next;
         if !writing && pending.is_empty() {
@@ -91,11 +91,15 @@ impl Launcher {
                     .gap(px(6.))
                     .text_sm()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(summary(&message.text)),
+                        div().flex_1().min_w_0().truncate().child(
+                            message
+                                .files
+                                .iter()
+                                .map(|file| file.label().to_owned())
+                                .chain((!message.text.is_empty()).then(|| summary(&message.text)))
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        ),
                     )
                     .child(
                         tool(
@@ -106,11 +110,17 @@ impl Launcher {
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
-                                this.draft.next.queued.retain(|msg| msg.id() != id);
+                                let Some(index) =
+                                    this.draft.next.queued.iter().position(|m| m.id() == id)
+                                else {
+                                    return;
+                                };
+                                let removed = this.draft.next.queued.remove(index);
                                 if let Some(next) = this.following.as_mut() {
                                     next.history = Default::default();
                                 }
                                 this.save_draft(cx);
+                                super::super::discard_staged(&this.draft.store, removed.files);
                                 this.focus(window, cx);
                                 cx.notify();
                             },
@@ -118,25 +128,75 @@ impl Launcher {
                     )
             }));
         if !writing {
-            return Some(queue.when(!pending.text.is_empty(), |d| {
-                d.child(
-                    row()
-                        .min_w_0()
-                        .gap(px(6.))
-                        .text_sm()
-                        .child(div().text_color(cx.theme().muted_foreground).child("Draft"))
-                        .child(
-                            div()
-                                .flex_1()
+            return Some(
+                queue
+                    .children(pending.files.iter().enumerate().map(|(index, file)| {
+                        let expected = file.clone();
+                        row()
+                            .gap(px(6.))
+                            .text_sm()
+                            .min_w_0()
+                            .child(div().text_color(cx.theme().muted_foreground).child("Draft"))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(file.label().to_owned()),
+                            )
+                            .when(!self.readonly(), |d| {
+                                d.child(
+                                    tool(
+                                        ("discard-draft-file", index),
+                                        "Remove follow-up attachment",
+                                        IconName::X,
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, w, cx| {
+                                            if !this.readonly()
+                                                && this.draft.next.files.get(index)
+                                                    == Some(&expected)
+                                            {
+                                                let file = this.draft.next.files.remove(index);
+                                                this.attachments.forget_preview(&file, cx);
+                                                this.save_draft(cx);
+                                                super::super::discard_staged(
+                                                    &this.draft.store,
+                                                    vec![file],
+                                                );
+                                                this.focus(w, cx);
+                                                cx.notify();
+                                            }
+                                        },
+                                    )),
+                                )
+                            })
+                    }))
+                    .when(!pending.text.is_empty(), |d| {
+                        d.child(
+                            row()
                                 .min_w_0()
-                                .truncate()
-                                .child(summary(&pending.text)),
-                        ),
-                )
-            }));
+                                .gap(px(6.))
+                                .text_sm()
+                                .child(div().text_color(cx.theme().muted_foreground).child("Draft"))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(summary(&pending.text)),
+                                ),
+                        )
+                    }),
+            );
         }
         let editor = next.editor.clone();
-        let field = composer::editor(&editor, cx);
+        let field = composer::editor(&editor, cx).readonly(!self.writing_follow_up());
+        let owner = cx.weak_entity();
+        #[cfg(target_os = "linux")]
+        let clipboard = self.clipboard(cx);
+        #[cfg(not(target_os = "linux"))]
         let clipboard = composer::quote_clipboard(&editor);
         let enabled = self.can_queue(cx);
         let hint = self
@@ -148,19 +208,30 @@ impl Launcher {
         let card = desktop_chat::composer_surface(cx)
             .p(px(11.))
             .gap(px(8.))
+            .when(!pending.files.is_empty(), |d| d.child(self.thumbnails(cx)))
             .child(
                 clipboard
                     .mx(px(-4.))
                     .py(px(6.))
                     .max_h(px(190.))
                     .child(field.on_paste(move |item, window, cx| {
-                        composer::paste_quote(&editor, item, window, cx)
+                        owner
+                            .update(cx, |this, cx| {
+                                !this.writing_follow_up()
+                                    || this.paste(item, cx)
+                                    || composer::paste_quote(&editor, item, window, cx)
+                            })
+                            .unwrap_or(true)
                     })),
             )
             .child(
                 row()
                     .min_w_0()
                     .gap(px(8.))
+                    .when(self.supports_files(), |d| d.child(self.attach_button(cx)))
+                    .when(self.attachments.staging(), |d| {
+                        d.child(Spinner::new().small())
+                    })
                     .child(
                         div()
                             .flex_1()

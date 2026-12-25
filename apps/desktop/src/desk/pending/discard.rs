@@ -86,7 +86,7 @@ impl Desk {
         ) {
             return;
         }
-        crate::launch::discard_staged(&store, expected.files.clone());
+        crate::launch::discard_staged(&store, expected.staged_files().cloned().collect());
         self.launches.entries.retain(|entry| entry.id != id);
         if self.selected_launch() == Some(id) {
             self.navigate(None, w, cx);

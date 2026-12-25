@@ -3,6 +3,7 @@ mod finish;
 mod tests;
 mod view;
 
+use super::files::StagedFile;
 use super::{Launcher, Promotion};
 use desktop_chat::{OpeningMessage, composer::QuoteLinks, validate_runner_message};
 use gpui::{App, AppContext, Context, Entity, Focusable, Window};
@@ -13,21 +14,31 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub(super) struct FollowUps {
     text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) files: Vec<StagedFile>,
     #[serde(skip_serializing_if = "QuoteLinks::is_implicit")]
     links: QuoteLinks,
     queued: Vec<OpeningMessage>,
 }
 
 impl FollowUps {
+    pub(super) fn staged_files(&self) -> impl Iterator<Item = &StagedFile> {
+        self.queued
+            .iter()
+            .flat_map(|message| message.files.iter())
+            .chain(self.files.iter())
+    }
+
     pub(super) fn reset_destination(&mut self) {
         if !self.queued.is_empty() {
             (self.text, self.links) = self.recover("", &QuoteLinks::default());
+            self.files = self.staged_files().cloned().collect();
             self.queued.clear();
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.queued.is_empty()
+        self.text.is_empty() && self.queued.is_empty() && self.files.is_empty()
     }
 
     fn parts(&self) -> impl Iterator<Item = (&str, &QuoteLinks)> {
@@ -48,15 +59,18 @@ impl FollowUps {
     }
 
     fn queue(&mut self, runner: bool) -> bool {
-        if self.text.trim().is_empty()
-            || runner && validate_runner_message(&self.text, false).is_err()
+        if self.text.trim().is_empty() && self.files.is_empty()
+            || self.files.len() > desktop_chat::composer::MAX_FILES
+            || runner && validate_runner_message(&self.text, !self.files.is_empty()).is_err()
         {
             return false;
         }
-        self.queued.push(OpeningMessage::new(
+        let mut entry = OpeningMessage::new(
             std::mem::take(&mut self.text),
             std::mem::take(&mut self.links),
-        ));
+        );
+        entry.files = std::mem::take(&mut self.files);
+        self.queued.push(entry);
         true
     }
 }
@@ -174,12 +188,15 @@ impl Launcher {
         }
     }
 
-    pub(super) fn writing_follow_up(&self) -> bool {
+    pub(super) fn following_active(&self) -> bool {
         self.following.as_ref().is_some_and(|next| next.authorized)
             && (self.sending.is_some() || self.sandbox.busy())
-            && self.attachments.preview.is_none()
             && self.git_prompt().is_none()
             && !matches!(self.promotion, Promotion::Locked)
+    }
+
+    pub(super) fn writing_follow_up(&self) -> bool {
+        self.following_active() && self.attachments.preview.is_none()
     }
 
     fn can_queue(&self, cx: &App) -> bool {
@@ -189,7 +206,10 @@ impl Launcher {
         let editor = next.editor.read(cx);
         self.writing_follow_up()
             && !editor.is_composing()
-            && !self.draft.next.text.trim().is_empty()
+            && !self.attachments.pending()
+            && !self.follow_up_too_large()
+            && (!self.draft.next.text.trim().is_empty() || !self.draft.next.files.is_empty())
+            && (self.draft.next.files.is_empty() || self.supports_files())
             && (!self.runner_destination()
                 || validate_runner_message(&self.draft.next.text, false).is_ok())
     }
@@ -206,6 +226,11 @@ impl Launcher {
         if !self.draft.next.queue(runner) {
             return;
         }
+        if let Some(message) = self.draft.next.queued.last() {
+            for file in &message.files {
+                self.attachments.forget_preview(file, cx);
+            }
+        }
         next.history = History::default();
         next.editor.update(cx, |input, cx| {
             input.set_value("", window, cx);
@@ -216,7 +241,10 @@ impl Launcher {
     }
 
     fn recall(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.writing_follow_up() {
+        if !self.writing_follow_up()
+            || !self.draft.next.files.is_empty()
+            || self.attachments.pending()
+        {
             return;
         }
         let Some(next) = &mut self.following else {
