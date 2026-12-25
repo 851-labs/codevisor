@@ -124,3 +124,22 @@ fn the_callers_grant_and_the_dialog_must_both_stay_live() {
     assert!(open().is_err());
     assert!(host.route.checked().is_err());
 }
+
+#[test]
+fn access_checks_cannot_forward_to_another_machine_or_an_unverified_git_origin() {
+    let mut checkout = RepositoryCheckout::from_project(&project(source())).unwrap();
+    assert!(checkout.access_url("linux").is_err());
+    checkout.remote = Some("https://git.example/team/garden".into());
+    assert!(checkout.access_url("linux").is_err());
+    checkout.repository = Some("git.example/team/garden".into());
+    assert!(checkout.access_url("linux").is_ok());
+    assert!(checkout.access_url("elsewhere").is_err());
+    for other in [
+        "https://git.example/team/other",
+        "https://user@git.example/team/garden",
+        "file:///garden",
+    ] {
+        checkout.remote = Some(other.into());
+        assert!(checkout.access_url("linux").is_err());
+    }
+}

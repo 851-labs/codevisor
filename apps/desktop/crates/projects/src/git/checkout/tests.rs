@@ -224,3 +224,14 @@ fn replacing_a_checkout_at_the_same_path_invalidates_the_clone_plan() {
     })).unwrap();
     assert!(!plan.matches_source(&registered_again));
 }
+
+#[test]
+fn canceling_a_fork_access_check_closes_the_sheet_instead_of_editing_the_url() {
+    let pending = Phase::Checking {
+        _task: gpui::Task::ready(()),
+    };
+    assert!(!pending.cancel_returns_to_form(true));
+    assert!(pending.cancel_returns_to_form(false));
+    assert!(!Phase::Editing.cancel_returns_to_form(false));
+    assert!(!Phase::SignedIn(None).cancel_returns_to_form(true));
+}

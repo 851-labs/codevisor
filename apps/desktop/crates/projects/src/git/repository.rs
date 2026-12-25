@@ -1,4 +1,7 @@
 use super::{CloneSheet, checkout::Destination, publish::Publish};
+mod access;
+pub use access::RepositoryAccess;
+pub(super) struct AccessGranted;
 use crate::{
     catalog::{self, Project},
     picker::AddEvent,
@@ -88,6 +91,15 @@ impl RepositorySetup {
     }
 
     pub fn mount(self, window: &mut Window, cx: &mut App) -> Result<Entity<RepositorySheet>> {
+        self.open(None, window, cx)
+    }
+
+    fn open(
+        self,
+        check: Option<super::api::Check>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<Entity<RepositorySheet>> {
         let target = self.target.route.clone();
         target.checked()?;
         let mut grants = vec![self.target];
@@ -100,12 +112,21 @@ impl RepositorySetup {
                 cx.new(|cx| CloneSheet::publishing(plan, window, cx))
             } else {
                 let plan = Destination::from_folder(&route, &target, &project)?;
-                cx.new(|cx| CloneSheet::new(plan, window, cx))
+                cx.new(|cx| CloneSheet::with_access(plan, check, window, cx))
             }
         } else {
             cx.new(|cx| CloneSheet::new(target.into(), window, cx))
         };
         Ok(cx.new(|cx| {
+            cx.subscribe(
+                &sheet,
+                |this: &mut RepositorySheet, _, _: &AccessGranted, cx| {
+                    if this.connected(cx) {
+                        cx.emit(RepositoryEvent::AccessGranted);
+                    }
+                },
+            )
+            .detach();
             cx.subscribe(
                 &sheet,
                 |this: &mut RepositorySheet, _, event: &AddEvent, cx| match event {
@@ -130,6 +151,7 @@ impl RepositorySetup {
 
 pub enum RepositoryEvent {
     Cancel,
+    AccessGranted,
     Added(Option<RepositoryCheckout>),
 }
 

@@ -156,25 +156,29 @@ fn host(url: &str) -> Option<String> {
 }
 
 pub(super) async fn check(client: &Client, url: &str) -> Result<Check> {
-    let access: Access = client
+    let access = probe(client, url).await?;
+    Ok(details(client, url, access).await)
+}
+
+pub(super) async fn probe(client: &Client, url: &str) -> Result<Access> {
+    client
         .post("/v1/projects/clone-access", &json!({ "url": url }))
-        .await?;
-    let Some(host) = host(url) else {
-        return Ok(Check {
-            access,
-            status: None,
-            source: None,
-        });
-    };
-    let status = auth_status(client, &host)
         .await
-        .ok()
-        .filter(|s| s.host.eq_ignore_ascii_case(&host));
-    Ok(Check {
+}
+
+pub(super) async fn details(client: &Client, url: &str, access: Access) -> Check {
+    let status = match host(url) {
+        None => None,
+        Some(host) => auth_status(client, &host)
+            .await
+            .ok()
+            .filter(|s| s.host.eq_ignore_ascii_case(&host)),
+    };
+    Check {
         access,
         status,
         source: None,
-    })
+    }
 }
 
 pub(super) async fn auth_status(client: &Client, host: &str) -> Result<AuthStatus> {

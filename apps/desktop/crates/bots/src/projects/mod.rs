@@ -1,10 +1,11 @@
 mod add;
 mod clone;
 mod folders;
+mod fork;
 mod groups;
 
 pub(crate) use add::{AddProject, Registered};
-pub(crate) use clone::CloneRepository;
+pub(crate) use clone::{AccessGranted, CloneRepository};
 pub(crate) use groups::{Choice, Transfer, choices};
 
 use crate::{conversation::Bot, editor::Route};
@@ -164,34 +165,7 @@ impl Activity {
     }
 }
 
-pub(crate) async fn verify_fork(source: &Route, bot: &Bot) -> Result<()> {
-    bot.require_machine(source.id())?;
-    let client = source.verified().await?;
-    if !bot.projects.is_empty() {
-        let projects: Vec<_> = client
-            .get::<Vec<Project>>("/v1/projects")
-            .await?
-            .into_iter()
-            .filter_map(|p| p.on_machine(source.id()))
-            .collect();
-        for checkout in &bot.projects {
-            let mut found = projects
-                .iter()
-                .filter(|p| p.id.eq_ignore_ascii_case(&checkout.project_id));
-            let remote = found
-                .next()
-                .filter(|p| p.eligible())
-                .and_then(Project::remote);
-            ensure!(
-                remote.is_some() && found.next().is_none(),
-                "{} needs a shareable Git remote before it can be forked to another machine.",
-                checkout.folder_name
-            );
-        }
-    }
-    source.check()?;
-    bot.require_same_projects(&client.get(&bot.path()).await?)
-}
+pub(crate) use fork::{fork_access, verify_fork};
 
 pub(crate) async fn change(
     route: &Route,

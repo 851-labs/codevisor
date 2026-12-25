@@ -300,6 +300,10 @@ impl Editor {
             Err(error) => return self.fail(error),
         };
         match saved {
+            Saved::Access(blocked) => {
+                let (target, access) = *blocked;
+                return self.review_access(target, access, window, cx);
+            }
             Saved::Current(bot) => {
                 cx.emit(BotEvent::Changed(self.client.connection_id()));
                 if self.target.edited().is_none()

@@ -1,4 +1,5 @@
 mod api;
+mod check;
 mod checkout;
 mod job;
 mod progress;
@@ -33,15 +34,18 @@ use crate::{
 };
 
 pub(crate) use checkout::Checkout;
-pub use repository::{RepositoryCheckout, RepositoryEvent, RepositorySetup, RepositorySheet};
+pub use repository::{
+    RepositoryAccess, RepositoryCheckout, RepositoryEvent, RepositorySetup, RepositorySheet,
+};
 pub use sandbox::{SandboxGit, SandboxSignIn, SandboxSignInEvent};
 
 pub(crate) struct CloneSheet {
     target: Destination,
     publish: Option<Box<publish::Publish>>,
+    access_only: bool,
     machine: String,
     base_folder: Option<String>,
-    _details: Task<()>,
+    _details: Option<Task<()>>,
     focus: FocusHandle,
     url: Entity<InputState>,
     name: Entity<InputState>,
@@ -62,6 +66,14 @@ enum Phase {
 }
 
 impl Phase {
+    fn cancel_returns_to_form(&self, access_only: bool) -> bool {
+        !access_only
+            && matches!(
+                self,
+                Self::Confirm(_) | Self::Checking { .. } | Self::Reviewed(..)
+            )
+    }
+
     fn allows_clone(&self, target: &Destination) -> bool {
         if target.checked().is_err() {
             return false;
@@ -96,9 +108,19 @@ enum Activity {
 }
 
 impl EventEmitter<AddEvent> for CloneSheet {}
+impl EventEmitter<repository::AccessGranted> for CloneSheet {}
 
 impl CloneSheet {
     pub fn new(target: Destination, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_access(target, None, window, cx)
+    }
+
+    fn with_access(
+        target: Destination,
+        access: Option<Check>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let url = field("https://github.com/you/project.git", window, cx);
         let name = field("Optional", window, cx);
         let sheet_focus = cx.focus_handle();
@@ -110,9 +132,10 @@ impl CloneSheet {
             focus(&url, window, cx);
         }
         let route = &target.route;
-        let details = Self::details(route.clone(), cx);
+        let details = access.is_none().then(|| Self::details(route.clone(), cx));
         Self {
             publish: None,
+            access_only: access.is_some(),
             machine: route
                 .name
                 .clone()
@@ -124,7 +147,7 @@ impl CloneSheet {
             url,
             name,
             name_edited: false,
-            phase: Phase::Editing,
+            phase: access.map_or(Phase::Editing, Phase::Checked),
             error: None,
         }
     }
@@ -205,71 +228,6 @@ impl CloneSheet {
         self.target.plan.is_some() || !self.url.read(cx).value().trim().is_empty()
     }
 
-    fn can_check(&self, cx: &App) -> bool {
-        self.connected()
-            && matches!(
-                self.phase,
-                Phase::Editing | Phase::Checked(_) | Phase::SignedIn(_)
-            )
-            && self.has_url(cx)
-    }
-
-    fn can_start(&self, cx: &App) -> bool {
-        self.publish.is_none() && self.phase.allows_clone(&self.target) && self.has_url(cx)
-    }
-
-    fn check(&mut self, cx: &mut Context<Self>) {
-        if self.publish.is_some() || !self.can_check(cx) {
-            return;
-        }
-        let target = self.target.clone();
-        let url = match &target.plan {
-            Some(plan) => plan.url.clone(),
-            None => self.url.read(cx).value().trim().to_owned(),
-        };
-        self.error = None;
-        let task = run(
-            cx,
-            async move {
-                let mut check = api::check(target.verified().await?, &url).await?;
-                if check.access.ok && target.plan.is_some() {
-                    check.source = source::review(&target).await;
-                    target.checked()?;
-                }
-                Ok(check)
-            },
-            |this, result, _| match result {
-                Ok(check) => this.phase = Phase::Checked(check),
-                Err(err) => {
-                    this.phase = Phase::Editing;
-                    this.error = Some(err.to_string());
-                }
-            },
-        );
-        self.phase = Phase::Checking { _task: task };
-        cx.notify();
-    }
-
-    fn confirm_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Phase::Checked(check) | Phase::Reviewed(check, _)) = &mut self.phase else {
-            return;
-        };
-        let Some(status) = check.status.take().filter(|s| s.supported) else {
-            return;
-        };
-        self.phase = Phase::Confirm(status);
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
-    fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Phase::Confirm(status) = &self.phase else {
-            return;
-        };
-        let job = Job::SignIn(status.host.clone());
-        self.start(job, Activity::Starting { installing: false }, window, cx);
-    }
-
     fn clone_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_start(cx) {
             return;
@@ -346,8 +304,14 @@ impl CloneSheet {
                 let cancelling = running.cancel.is_none();
                 self.phase = Phase::Editing;
                 match outcome {
+                    _ if self.access_only
+                        && (cancelling || matches!(outcome, Ok(Outcome::Cancelled))) =>
+                    {
+                        cx.emit(AddEvent::Cancel)
+                    }
                     Ok(_) if cancelling => {}
                     Ok(Outcome::Cloned(project)) => cx.emit(AddEvent::Added(*project)),
+                    Ok(Outcome::SignedIn(_)) if self.access_only => self.check(cx),
                     Ok(Outcome::SignedIn(account)) => self.phase = Phase::SignedIn(account),
                     Ok(Outcome::Cancelled) => {}
                     Err(err) => self.error = Some(err.to_string()),
@@ -365,7 +329,7 @@ impl CloneSheet {
                 }
             }
             Phase::Pushing { .. } => return,
-            Phase::Confirm(_) | Phase::Checking { .. } | Phase::Reviewed(..) => {
+            phase if phase.cancel_returns_to_form(self.access_only) => {
                 self.phase = Phase::Editing;
                 if self.target.plan.is_none() {
                     focus(&self.url, window, cx);
@@ -373,7 +337,10 @@ impl CloneSheet {
                     window.focus(&self.focus, cx);
                 }
             }
-            _ => cx.emit(AddEvent::Cancel),
+            _ => {
+                self.phase = Phase::Editing;
+                cx.emit(AddEvent::Cancel);
+            }
         }
         cx.notify();
     }

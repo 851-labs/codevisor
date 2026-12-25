@@ -127,6 +127,7 @@ pub(super) enum Delivery {
 }
 
 pub(super) enum Saved {
+    Access(Box<(Route, desktop_projects::RepositoryAccess)>),
     Current(Bot),
     Remote {
         bot: Bot,
@@ -162,7 +163,14 @@ impl Delivery {
                 Some(route)
             }
             Self::ForkTo(to, peer, bot) => {
-                crate::projects::verify_fork(source, bot).await?;
+                if let Some(client) = peer.as_ref().filter(|_| !bot.projects.is_empty()) {
+                    let route = source.peer(to, client.clone())?;
+                    if let Some(access) = crate::projects::fork_access(source, bot, &route).await? {
+                        return Ok(Saved::Access(Box::new((route, access))));
+                    }
+                } else {
+                    crate::projects::verify_fork(source, bot).await?;
+                }
                 source.verify_fork(to, peer.as_ref()).await?
             }
         };
