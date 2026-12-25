@@ -152,7 +152,11 @@ impl Tree {
     }
 
     pub(super) fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.form.is_some() || window.has_active_prompt() {
+        if self.busy
+            || self.form.is_some()
+            || window.has_active_prompt()
+            || self.wait_for_transfers(cx)
+        {
             return;
         }
         let entries = self.model.selected_roots();

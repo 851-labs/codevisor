@@ -316,3 +316,15 @@ fn a_collapsed_cursor_does_not_reappear_after_the_last_row_was_deselected() {
     tree.rebuild();
     assert_eq!(tree.position(), None);
 }
+
+#[test]
+fn a_known_link_is_not_a_transfer_folder_or_parent() {
+    let mut model = tree();
+    model.list(
+        "/repo".into(),
+        listing(r#"{"entries":[{"name":"src","path":"/repo/src","isDirectory":true,"isSymbolicLink":true}]}"#),
+    );
+    assert!(!model.available("/repo/src", true));
+    assert!(!model.available("/repo/src/nested", true));
+    assert!(model.available("/repo", true));
+}

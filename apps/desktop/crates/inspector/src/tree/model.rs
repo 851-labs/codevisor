@@ -284,7 +284,8 @@ impl Model {
             }) else {
                 return false;
             };
-            if entry.is_directory != (directory || components.peek().is_some()) {
+            let needs_folder = directory || components.peek().is_some();
+            if entry.is_directory != needs_folder || (needs_folder && entry.is_symbolic_link) {
                 return false;
             }
             folder = &entry.path;

@@ -66,7 +66,7 @@ fn rename_selection(name: &str, directory: bool) -> std::ops::Range<usize> {
 
 impl Tree {
     pub(super) fn begin(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || self.wait_for_transfers(cx) {
             return;
         }
         let (initial, selection) = match &edit {
@@ -175,16 +175,17 @@ impl Tree {
     }
 
     pub(super) fn upload(&mut self, folder: String, files: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if self.busy || folder.is_empty() || files.is_empty() {
+        let Some(first) = files.first() else {
+            return;
+        };
+        if folder.is_empty() || !self.model.available(&folder, true) {
+            self.missing_folder(cx);
             return;
         }
-        if !self.model.available(&folder, true) {
-            self.message = Some("The upload folder changed. Choose a folder again.".into());
-            cx.notify();
+        let name = first.file_name().unwrap_or_default().to_string_lossy();
+        let Some((id, permits)) = self.start_transfer("Uploading", &name, files.len(), cx) else {
             return;
-        }
-        self.busy = true;
-        self.message = None;
+        };
         let client = self.client.clone();
         let destination = folder.clone();
         let directory = self.model.directory();
@@ -192,33 +193,38 @@ impl Tree {
         run(
             cx,
             async move {
+                let _permit = permits.acquire().await?;
                 let upload = transfer::Upload::prepare(files, &destination).await?;
                 verify_write(&client).await?;
                 directory.check(&client, &destination).await?;
                 upload.send(client).await
             },
             move |this, result, cx| {
-                this.busy = false;
+                this.transfers
+                    .finish(id, result.as_ref().err().map(ToString::to_string));
                 match result {
                     Ok(n) => {
                         this.model.expand_folder(&folder);
-                        this.refresh(cx);
-                        this.message = Some(format!(
-                            "Uploaded {n} file{}",
-                            if n == 1 { "" } else { "s" }
-                        ));
+                        this.refresh_after_upload(cx);
+                        let text = if n == 0 {
+                            "Uploaded folders".to_owned()
+                        } else {
+                            format!("Uploaded {n} file{}", if n == 1 { "" } else { "s" })
+                        };
+                        this.show_saved(text, cx);
                     }
-                    Err(err) => {
-                        if !err.is::<directory::Changed>() {
-                            this.refresh(cx);
-                        }
+                    Err(err) if err.is::<directory::Changed>() => {
                         this.operation_failed(&original, err);
                     }
+                    Err(_) => this.refresh_after_upload(cx),
                 }
             },
         )
         .detach();
-        cx.notify();
+    }
+
+    pub(super) fn missing_folder(&mut self, cx: &mut Context<Self>) {
+        self.transfer_failed("The upload folder changed. Choose a folder again.", cx);
     }
 
     pub(super) fn pick(&mut self, folder: String, cx: &mut Context<Self>) {
@@ -241,14 +247,8 @@ impl Tree {
                 {
                     this.upload(folder, files, cx)
                 }
-                Ok(Ok(Some(_))) => {
-                    this.message = Some("The upload folder changed. Choose a folder again.".into());
-                    cx.notify();
-                }
-                Ok(Err(err)) => {
-                    this.message = Some(err.to_string());
-                    cx.notify();
-                }
+                Ok(Ok(Some(_))) => this.missing_folder(cx),
+                Ok(Err(err)) => this.transfer_failed(err.to_string(), cx),
                 _ => {}
             });
         })
@@ -256,22 +256,34 @@ impl Tree {
     }
 
     pub(super) fn copy_selection(&mut self, cx: &mut Context<Self>) {
-        let items = self
-            .model
-            .selected_roots()
-            .into_iter()
-            .map(|entry| clipboard::Item::entry(&entry.path, &entry.name, entry.is_directory))
-            .collect::<Vec<_>>();
-        if self.busy || items.is_empty() {
+        let entries = self.model.selected_roots();
+        let Some(first) = entries.first() else {
+            return;
+        };
+        if entries
+            .iter()
+            .any(|entry| self.workspace_file(entry).is_none())
+        {
+            self.transfer_failed("Choose files or folders in this workspace to copy.", cx);
             return;
         }
-        self.busy = true;
-        self.message = None;
-        clipboard::copy(self.client.clone(), items, cx, |tree, error| {
-            tree.busy = false;
-            tree.message = error;
-        });
-        cx.notify();
+        let Some((id, permits)) = self.start_transfer("Copying", &first.name, entries.len(), cx)
+        else {
+            return;
+        };
+        let items = entries
+            .into_iter()
+            .map(|entry| clipboard::Item::entry(&entry.path, &entry.name, entry.is_directory))
+            .collect();
+        clipboard::copy_queued(
+            self.client.clone(),
+            items,
+            Some(permits),
+            cx,
+            move |tree, error| {
+                tree.transfers.finish(id, error);
+            },
+        );
     }
 }
 
