@@ -1,26 +1,23 @@
 use super::Desk;
-use crate::desk::{Content, workspace::is_primary};
+use crate::desk::workspace::is_primary;
 use desktop_bots::BotDestination;
 use desktop_core::{
     ConnectionId,
     navigation::{Navigation, Pane, Workspace},
 };
 use desktop_voice::{CallLauncher, CallTarget};
-use gpui::{AnyElement, App, Context, EntityId};
+use gpui::{AnyElement, App, Context};
 
 impl Desk {
     pub(super) fn bot_call_controls(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some((chat, launcher)) = self.bot_call(cx) else {
+        let Some(launcher) = self.bot_call(cx) else {
             return Vec::new();
         };
         let desk = cx.weak_entity();
         let sidebar = self.bot_sidebar.downgrade();
         launcher.controls(
             &self.calls,
-            move |cx| {
-                let (current, launcher) = desk.upgrade()?.read(cx).bot_call(cx)?;
-                (current == chat).then_some(launcher)
-            },
+            move |cx| desk.upgrade()?.read(cx).bot_call(cx),
             move |target, cx| {
                 sidebar.upgrade()?.update(cx, |sidebar, cx| {
                     sidebar.call_portrait_on(&target.server_id, &target.session_id, cx)
@@ -30,7 +27,7 @@ impl Desk {
         )
     }
 
-    fn bot_call(&self, cx: &App) -> Option<(EntityId, CallLauncher)> {
+    fn bot_call(&self, cx: &App) -> Option<CallLauncher> {
         let bots = self.bots.as_ref()?;
         let enabled = self.features.read(cx).voice();
         if !enabled
@@ -38,7 +35,7 @@ impl Desk {
             || self.modal_open()
             || self.loading
             || self.offline.is_some()
-            || self.presented_agent().is_some()
+            || self.restoring_selection()
             || (self.client.is_relayed() && !self.routes.approved(&self.machine.id, &self.client))
         {
             return None;
@@ -48,26 +45,15 @@ impl Desk {
         if !self.layout()?.active()?.contains(&pane.id) {
             return None;
         }
-        let session = bot_session(&self.nav, self.workspace()?, pane, &self.machine.id)?;
-        let Content::Chat(id, view) = self.views.get(&pane.id)? else {
-            return None;
-        };
-        let chat = view.read(cx);
-        if !id.eq_ignore_ascii_case(session)
-            || !chat.session_id().eq_ignore_ascii_case(session)
-            || !chat.can_call_bot(cx)
-        {
-            return None;
-        }
-
-        let bot = bots
-            .sidebar
-            .read(cx)
-            .session_destination(Some(&self.machine.id), session)?;
-        let target = call_target(&bot, self.client.connection_id(), chat.connection_id())?;
-        Some((
-            view.entity_id(),
-            CallLauncher::for_bot(self.client.clone(), bot.id, target, enabled),
+        let workspace = self.workspace()?;
+        let bot = bots.sidebar.read(cx).selected_home(workspace)?;
+        let session = bot_session(&self.nav, workspace, pane, &self.machine.id)?;
+        let target = call_target(&bot, self.client.connection_id(), session)?;
+        Some(CallLauncher::for_bot(
+            self.client.clone(),
+            bot.id,
+            target,
+            enabled,
         ))
     }
 }
@@ -75,18 +61,25 @@ impl Desk {
 fn bot_session<'a>(
     nav: &'a Navigation,
     workspace: &Workspace,
-    pane: &Pane,
+    focus: &Pane,
     machine: &str,
 ) -> Option<&'a str> {
     if workspace.is_archived
         || workspace.server_id != machine
-        || !is_primary(workspace, pane)
+        || !workspace.id.eq_ignore_ascii_case(&focus.workspace_id)
+        || !nav
+            .panes_for(&workspace.id)
+            .any(|pane| is_primary(workspace, pane))
         || !nav.project(&workspace.project_id)?.is_bot
     {
         return None;
     }
     let session = nav.main_session(workspace)?;
     if session.is_archived
+        || session
+            .server_id
+            .as_deref()
+            .is_some_and(|server| server != machine)
         || !session
             .project_id
             .eq_ignore_ascii_case(&workspace.project_id)
@@ -103,9 +96,12 @@ fn bot_session<'a>(
 fn call_target(
     bot: &BotDestination<'_>,
     desk_connection: ConnectionId,
-    chat_connection: ConnectionId,
+    session: &str,
 ) -> Option<CallTarget> {
-    if bot.is_archived || bot.connection != desk_connection || bot.connection != chat_connection {
+    if bot.is_archived
+        || bot.connection != desk_connection
+        || !bot.session_id.eq_ignore_ascii_case(session)
+    {
         return None;
     }
     Some(CallTarget {
@@ -142,19 +138,36 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_launcher_or_foreign_chat_in_the_primary_pane_cannot_call_the_home_bot() {
+    fn a_replaced_or_foreign_primary_in_navigation_invalidates_the_home_bot() {
+        let mut nav = navigation();
+        let primary = nav.panes[0].clone();
+        let selected =
+            |nav: &Navigation| bot_session(nav, &nav.workspaces[0], &primary, "desk").is_some();
+        assert!(selected(&nav));
+        nav.panes[0].resource_id = Some("agent".into());
+        assert!(!selected(&nav));
+        nav.panes[0].resource_id = None;
+        nav.panes[0].resource_kind = None;
+        assert!(!selected(&nav));
+        nav.panes[0] = primary.clone();
+        nav.panes[0].resource_server_id = Some("peer".into());
+        assert!(!selected(&nav));
+    }
+
+    #[test]
+    fn a_thread_presented_agent_or_side_chat_keeps_the_bot_as_the_call_target() {
         let nav = navigation();
-        let mut pane = nav.panes[0].clone();
+        let mut focus = nav.panes[0].clone();
         let selected = |pane: &Pane| bot_session(&nav, &nav.workspaces[0], pane, "desk");
-        assert_eq!(selected(&pane), Some("Chat"));
-        pane.resource_id = Some("agent".into());
-        assert_eq!(selected(&pane), None);
-        pane.resource_id = None;
-        pane.resource_kind = None;
-        assert_eq!(selected(&pane), None);
-        pane = nav.panes[0].clone();
-        pane.resource_server_id = Some("peer".into());
-        assert_eq!(selected(&pane), None);
+        assert_eq!(selected(&focus), Some("Chat"));
+        focus.resource_id = Some("bundled-helper".into());
+        assert_eq!(selected(&focus), Some("Chat"));
+        focus.resource_server_id = Some("peer".into());
+        assert_eq!(selected(&focus), Some("Chat"));
+        focus.id = "side".into();
+        assert_eq!(selected(&focus), Some("Chat"));
+        focus.workspace_id = "other".into();
+        assert!(selected(&focus).is_none());
     }
 
     #[test]
@@ -170,6 +183,10 @@ mod tests {
         nav.sessions[0].is_archived = true;
         assert!(!eligible(&nav));
         nav.sessions[0].is_archived = false;
+        nav.sessions[0].server_id = Some("other".into());
+        assert!(!eligible(&nav));
+        nav.sessions[0].server_id = Some("desk".into());
+        assert!(eligible(&nav));
         nav.sessions[0].workspace_id = Some("other".into());
         assert!(!eligible(&nav));
         nav.sessions[0].workspace_id = None;
@@ -179,7 +196,7 @@ mod tests {
     }
 
     #[test]
-    fn the_roster_supplies_the_call_name_only_on_the_same_live_connection_as_the_chat() {
+    fn only_the_selected_home_session_on_the_current_connection_can_take_a_call() {
         let connection = || {
             Client::new("http://127.0.0.1", None)
                 .unwrap()
@@ -196,14 +213,10 @@ mod tests {
             session_id: "chat",
             is_archived: false,
         };
-        assert_eq!(
-            call_target(&bot, original, original).unwrap().name,
-            "Helper"
-        );
-        assert!(call_target(&bot, original, replacement).is_none());
-        assert!(call_target(&bot, replacement, original).is_none());
-        assert!(call_target(&bot, replacement, replacement).is_none());
+        assert_eq!(call_target(&bot, original, "CHAT").unwrap().name, "Helper");
+        assert!(call_target(&bot, original, "helper").is_none());
+        assert!(call_target(&bot, replacement, "chat").is_none());
         bot.is_archived = true;
-        assert!(call_target(&bot, original, original).is_none());
+        assert!(call_target(&bot, original, "chat").is_none());
     }
 }

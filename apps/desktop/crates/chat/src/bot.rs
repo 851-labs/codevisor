@@ -26,10 +26,6 @@ impl ChatPane {
         self.sync_bot_state(window, cx);
     }
 
-    pub fn can_call_bot(&self, cx: &App) -> bool {
-        self.bot == BotState::Active && self.can_compose(cx)
-    }
-
     pub(crate) fn can_compose(&self, cx: &App) -> bool {
         self.writable_session(cx) && !self.has_open_bot_thread(cx)
     }

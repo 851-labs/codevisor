@@ -93,6 +93,13 @@ impl BotSidebar {
         self.destination(self.roster.project_bot(machine_id, project_id)?)
     }
 
+    pub fn selected_home(
+        &self,
+        workspace: &desktop_core::navigation::Workspace,
+    ) -> Option<BotDestination<'_>> {
+        self.destination(self.roster.selected_home(&self.display, workspace)?)
+    }
+
     pub fn bot_destination(&self, machine_id: &str, bot_id: &str) -> Option<BotDestination<'_>> {
         if !valid_id(machine_id) || !valid_id(bot_id) {
             return None;

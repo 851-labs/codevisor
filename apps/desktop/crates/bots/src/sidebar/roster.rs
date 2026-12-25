@@ -139,6 +139,24 @@ impl Roster {
             .filter(|b| !b.is_archived)
     }
 
+    pub fn selected_home(
+        &self,
+        display: &Display,
+        workspace: &desktop_core::navigation::Workspace,
+    ) -> Option<&Bot> {
+        let bot = self.by_session(display.selected.as_deref()?)?;
+        (!bot.is_archived
+            && !workspace.is_archived
+            && bot.server_id == workspace.server_id
+            && bot.workspace_id.eq_ignore_ascii_case(&workspace.id)
+            && bot
+                .session_id
+                .eq_ignore_ascii_case(workspace.main_session_id.as_deref()?)
+            && (bot.project_id.is_empty()
+                || bot.project_id.eq_ignore_ascii_case(&workspace.project_id)))
+        .then_some(bot)
+    }
+
     pub fn by_session(&self, id: &str) -> Option<&Bot> {
         self.conversations
             .iter()
