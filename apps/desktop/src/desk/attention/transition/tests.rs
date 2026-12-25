@@ -125,3 +125,30 @@ fn an_archive_in_the_same_update_suppresses_a_new_notification() {
     nav.sessions[0].is_archived = true;
     assert!(available(MACHINE, &nav, ID).is_none());
 }
+
+#[test]
+fn notification_navigation_rejects_ambiguous_session_or_workspace_ownership() {
+    let mut nav = navigation(&session());
+    let mut duplicate = session();
+    duplicate.id = ID.to_uppercase();
+    nav.sessions.push(duplicate);
+    assert!(available(MACHINE, &nav, ID).is_none());
+    nav.sessions.pop();
+    let ws = serde_json::from_value(json!({
+        "id":"w", "mainSessionId":ID, "projectId":"project", "serverId":MACHINE,
+        "handle":"w", "name":"Original", "isArchived":false, "createdAt":"now"
+    }))
+    .unwrap();
+    nav.workspaces.push(ws);
+    assert!(available(MACHINE, &nav, ID).is_some());
+    let mut other = nav.workspaces[0].clone();
+    other.id = "other".into();
+    nav.workspaces.push(other);
+    assert!(available(MACHINE, &nav, ID).is_none());
+    nav.sessions[0].workspace_id = Some("w".into());
+    assert!(available(MACHINE, &nav, ID).is_none());
+    nav.workspaces[1].main_session_id = None;
+    assert!(available(MACHINE, &nav, ID).is_some());
+    nav.workspaces[1].id = "W".into();
+    assert!(available(MACHINE, &nav, ID).is_none());
+}

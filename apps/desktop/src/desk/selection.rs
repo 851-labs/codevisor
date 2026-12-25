@@ -1,4 +1,5 @@
 mod connect;
+mod notification;
 mod resolve;
 pub(super) use resolve::bot_workspace;
 
@@ -13,11 +14,13 @@ pub(super) struct Selection {
     pending: Option<Mode>,
     keep_code: bool,
     rejoin: Option<connect::Pending>,
+    notification: Option<notification::Pending>,
 }
 
 impl Selection {
     fn home_edit(&self, mode: Mode) -> bool {
-        mode == Mode::Code && (self.keep_code || self.pending == Some(Mode::Code))
+        mode == Mode::Code
+            && (self.keep_code || self.pending == Some(Mode::Code) || self.notification.is_some())
     }
 }
 
@@ -174,6 +177,7 @@ impl Desk {
     fn request_mode(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
         self.clear_launch_selection();
         self.selection.rejoin = None;
+        self.selection.notification = None;
         self.selection.pending = Some(mode);
         self.state.selected = None;
         self.pending = None;
