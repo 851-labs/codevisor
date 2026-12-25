@@ -113,6 +113,9 @@ impl Tree {
         let tooltip = entry.path.clone();
         let delete_title = self.delete_title();
         self.entry_row(index, focused, cx)
+            .when_some(self.drag_file(&entry), |row, file| {
+                row.on_drag(file, drag::preview)
+            })
             .tooltip(move |win, cx| Tooltip::new(tooltip.clone()).build(win, cx))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 if !event.standard_click() {

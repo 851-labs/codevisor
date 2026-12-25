@@ -6,11 +6,13 @@ pub mod navigation;
 pub mod preferences;
 pub mod profile_path;
 pub mod sections;
+mod workspace_file;
 
 pub use client::identity::Discovery;
 pub use client::pause::UpdatePause;
 pub use client::{Client, ConnectionId, ServerError, Socket, checked};
 pub use endpoint::segment;
+pub use workspace_file::WorkspaceFile;
 
 use tokio::task::JoinHandle;
 

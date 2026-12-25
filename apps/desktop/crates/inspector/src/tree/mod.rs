@@ -1,5 +1,6 @@
 mod changes;
 mod download;
+mod drag;
 mod edit;
 mod entry;
 mod keys;
@@ -23,6 +24,7 @@ use tokio::sync::Semaphore;
 
 pub(super) struct Tree {
     client: Client,
+    drag_source: Arc<Client>,
     model: Model,
     search: Entity<InputState>,
     compact: bool,
@@ -79,6 +81,7 @@ impl Tree {
         )
         .detach();
         let mut tree = Self {
+            drag_source: Arc::new(client.clone()),
             client,
             model: Model::new(root),
             search,

@@ -19,6 +19,19 @@ impl fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
+async fn upload_workspace(
+    client: &Client,
+    file: &desktop_core::WorkspaceFile,
+) -> anyhow::Result<Attachment> {
+    file.attachable()?;
+    let temporary = tokio::task::spawn_blocking(tempfile::tempfile).await??;
+    let mut buffer = tokio::fs::File::from_std(temporary);
+    file.write_to(&mut buffer, crate::upload::MAX_BYTES).await?;
+    tokio::io::AsyncSeekExt::rewind(&mut buffer).await?;
+    client.verify_connection().await?;
+    crate::upload::send_file(client, file.name(), buffer).await
+}
+
 impl Chip {
     pub(super) fn reattach(&mut self, path: PathBuf, client: &Client, cx: &mut Context<Self>) {
         if let Poster::Ready(_, image) = &self.thumbnail {
@@ -66,6 +79,7 @@ impl Chip {
                         result => result,
                     },
                     Source::Image(image, name) => upload_image(&sender, &name, &image).await,
+                    Source::Workspace(file) => upload_workspace(&sender, &file).await,
                 }
             },
             move |this, result, cx| {

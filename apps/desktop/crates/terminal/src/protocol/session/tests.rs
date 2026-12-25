@@ -1,5 +1,36 @@
 use super::*;
 
+fn drag_origin() -> std::sync::Arc<desktop_core::Client> {
+    let client = desktop_core::Client::new("http://127.0.0.1:9", None).unwrap();
+    let machine = serde_json::from_value(serde_json::json!({
+        "id":"server","name":"Work","platform":"linux","version":"1","machineId":"local"
+    }))
+    .unwrap();
+    client.bind_local(&machine).unwrap();
+    std::sync::Arc::new(client)
+}
+
+#[test]
+fn dragging_a_path_cannot_target_another_machine_or_a_managed_terminal() {
+    let owner = drag_origin();
+    let path = "/w/team docs";
+    let folder = desktop_core::WorkspaceFile::new(&owner, path, "team docs", true).unwrap();
+    let local = Session::new(owner.as_ref().clone(), "tab".into(), "/w".into());
+    assert_eq!(local.workspace_path(&folder), Some(path));
+    let replacement = Session::new(drag_origin().as_ref().clone(), "tab".into(), "/w".into());
+    assert_eq!(replacement.workspace_path(&folder), None);
+    let managed = Session::managed(
+        owner.as_ref().clone(),
+        HarnessTerminal::SignIn {
+            key: None,
+            terminal_id: "sign-in".into(),
+        },
+    );
+    assert_eq!(managed.workspace_path(&folder), None);
+    drop(owner);
+    assert_eq!(local.workspace_path(&folder), None);
+}
+
 fn client() -> Client {
     Client::new("http://127.0.0.1:9", None).unwrap()
 }

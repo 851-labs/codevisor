@@ -164,6 +164,61 @@ impl ChatPane {
         same_store.then(|| file.clone())
     }
 
+    pub(crate) fn drop_workspace_file(
+        &mut self,
+        file: &desktop_core::WorkspaceFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if !self.can_compose(cx) {
+            return;
+        }
+        if let Err(error) = self
+            .attachment_available(cx)
+            .and_then(|_| file.attachable())
+        {
+            self.error = Some(error.to_string());
+            cx.notify();
+            return;
+        }
+        if file.path_on(&self.api.client).is_some() {
+            self.add(Source::Workspace(file.clone()), window, cx);
+            self.focus_editor(window, cx);
+            return;
+        }
+        let question = window.prompt(
+            gpui::PromptLevel::Warning,
+            &format!("Attach “{}” to a chat on another machine?", file.name()),
+            Some("This uploads a copy to the machine running this chat."),
+            &[
+                gpui::PromptButton::Cancel("Cancel".into()),
+                gpui::PromptButton::Other("Attach".into()),
+            ],
+            cx,
+        );
+        let file = file.clone();
+        let target = self.api.client.connection_id();
+        let bot = self.bot;
+        let queue = self.draft.queue_id().map(str::to_owned);
+        let task = cx.spawn_in(window, async move |weak, cx| {
+            if question.await.ok() != Some(1) {
+                return;
+            }
+            let _ = weak.update_in(cx, |this, window, cx| {
+                if this.api.client.connection_id() == target
+                    && this.bot == bot
+                    && this.draft.queue_id() == queue.as_deref()
+                    && this.can_compose(cx)
+                {
+                    this.add(Source::Workspace(file), window, cx);
+                    this.focus_editor(window, cx);
+                }
+            });
+        });
+        self.track_action(task, cx);
+    }
+
     pub(crate) fn dropped(
         &mut self,
         paths: &[PathBuf],

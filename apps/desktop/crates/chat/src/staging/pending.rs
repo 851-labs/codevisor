@@ -14,6 +14,9 @@ use uuid::Uuid;
 
 const COPY_BUFFER: usize = 64 * 1024;
 
+#[cfg(test)]
+mod workspace_tests;
+
 pub struct PendingFiles {
     entries: Vec<Attachment>,
 }
@@ -21,19 +24,31 @@ pub struct PendingFiles {
 pub async fn prepare(directory: PathBuf, sources: Vec<Source>) -> Result<PendingFiles> {
     let active = Arc::new(());
     let owner = Arc::downgrade(&active);
-    tokio::task::spawn_blocking(move || {
+    let (pending, downloads) = tokio::task::spawn_blocking(move || {
         check_active(&owner)?;
         let root = Root::open(&directory, true)?;
         let mut pending = PendingFiles {
             entries: Vec::new(),
         };
+        let mut downloads = Vec::new();
         for source in sources {
             check_active(&owner)?;
-            pending.add(&root, source, &owner)?;
+            let index = pending.entries.len();
+            if let Some(file) = pending.add(&root, source, &owner)? {
+                downloads.push((index, file));
+            }
         }
-        Ok(pending)
+        Ok::<_, anyhow::Error>((pending, downloads))
     })
-    .await?
+    .await??;
+    for (index, file) in downloads {
+        let entry = &pending.entries[index];
+        entry.check()?;
+        let output = tokio::fs::File::from_std(entry.file.try_clone()?);
+        file.write_to(output, MAX_BYTES).await?;
+        entry.check()?;
+    }
+    Ok(pending)
 }
 
 impl PendingFiles {
@@ -51,8 +66,18 @@ impl PendingFiles {
         self.entries.clear();
     }
 
-    fn add(&mut self, root: &Arc<Root>, source: Source, owner: &Weak<()>) -> Result<()> {
+    fn add(
+        &mut self,
+        root: &Arc<Root>,
+        source: Source,
+        owner: &Weak<()>,
+    ) -> Result<Option<desktop_core::WorkspaceFile>> {
         match source {
+            Source::Workspace(file) => {
+                file.attachable()?;
+                self.reserve(root, file.name().to_owned())?;
+                return Ok(Some(file));
+            }
             Source::File(path) => {
                 let name = path
                     .file_name()
@@ -89,7 +114,16 @@ impl PendingFiles {
                 )?;
             }
         }
-        Ok(())
+        Ok(None)
+    }
+
+    fn reserve(&mut self, root: &Arc<Root>, name: String) -> Result<&Attachment> {
+        let staged = StagedFile {
+            id: Uuid::new_v4(),
+            name,
+        };
+        self.entries.push(Attachment::create(root.clone(), staged)?);
+        Ok(self.entries.last().unwrap())
     }
 
     fn copy(
@@ -101,13 +135,7 @@ impl PendingFiles {
         owner: &Weak<()>,
     ) -> Result<()> {
         ensure!(size <= MAX_BYTES, "Choose a file smaller than 500 MB.");
-        let staged = StagedFile {
-            id: Uuid::new_v4(),
-            name,
-        };
-        let entry = Attachment::create(root.clone(), staged)?;
-        self.entries.push(entry);
-        let entry = self.entries.last().unwrap();
+        let entry = self.reserve(root, name)?;
         entry.check()?;
 
         let mut buffer = vec![0; COPY_BUFFER];

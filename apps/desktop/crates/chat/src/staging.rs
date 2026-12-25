@@ -63,9 +63,10 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-const MAX_BYTES: u64 = 500 * 1024 * 1024;
+use crate::upload::MAX_BYTES;
 pub enum Source {
     File(PathBuf),
+    Workspace(desktop_core::WorkspaceFile),
     Image(Image),
     Annotation(String, Arc<Image>),
 }

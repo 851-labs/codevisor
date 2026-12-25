@@ -162,6 +162,7 @@ impl Source {
     fn stage(&self) -> Option<staging::Source> {
         match self {
             Self::Path(path) => Some(staging::Source::File(path.clone())),
+            Self::Workspace(file) => Some(staging::Source::Workspace(file.clone())),
             Self::Image(image, name) => {
                 Some(staging::Source::Annotation(name.clone(), image.clone()))
             }

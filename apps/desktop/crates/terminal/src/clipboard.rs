@@ -224,6 +224,22 @@ impl TerminalPane {
         }));
     }
 
+    pub(super) fn paste_workspace_path(
+        &mut self,
+        file: &desktop_core::WorkspaceFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if self.writable()
+            && let Some(path) = self.session.workspace_path(file)
+            && let Some(text) = self.shell.paths([path])
+        {
+            self.focus(window, cx);
+            self.paste_text(text, window, cx);
+        }
+    }
+
     pub(super) fn paste_paths(
         &mut self,
         paths: &ExternalPaths,

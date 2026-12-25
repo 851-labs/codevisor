@@ -141,6 +141,14 @@ impl Render for Launcher {
                 d.on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| {
                     this.add_files(files.paths().to_vec(), window, cx)
                 }))
+                .on_drop(cx.listener(Self::drop_workspace_file))
+                .drag_over::<desktop_core::WorkspaceFile>(|d, file, _, cx| {
+                    if file.attachable().is_ok() {
+                        d.border_2().border_color(cx.theme().primary)
+                    } else {
+                        d
+                    }
+                })
                 .drag_over::<ExternalPaths>(|d, _, _, cx| {
                     d.border_2().border_color(cx.theme().primary)
                 })

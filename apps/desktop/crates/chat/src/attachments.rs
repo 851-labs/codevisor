@@ -35,6 +35,7 @@ impl From<desktop_transcript::Attachment> for Attachment {
 #[derive(Clone)]
 enum Source {
     Path(PathBuf),
+    Workspace(desktop_core::WorkspaceFile),
     Image(Arc<Image>, String),
     Staged(crate::staging::StagedFile),
 }
@@ -77,6 +78,7 @@ impl Chip {
                 .to_string_lossy()
                 .into_owned(),
             Source::Image(_, name) => name.clone(),
+            Source::Workspace(file) => file.name().to_owned(),
             Source::Staged(file) => file.label().into(),
         };
         Self {
@@ -107,7 +109,10 @@ impl Chip {
         self.store.is_some()
             && self.task.is_some()
             && matches!(self.state, Transfer::Uploading)
-            && matches!(self.source, Some(Source::Path(_) | Source::Image(..)))
+            && matches!(
+                self.source,
+                Some(Source::Path(_) | Source::Image(..) | Source::Workspace(_))
+            )
     }
 
     pub(crate) fn needs_file(&self) -> bool {

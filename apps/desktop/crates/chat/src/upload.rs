@@ -7,7 +7,7 @@ use tokio::fs::File;
 
 use crate::session::Attachment;
 
-const MAX_BYTES: u64 = 500 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 500 * 1024 * 1024;
 pub(crate) const MAX_FILES: usize = 10;
 pub(crate) const RUNNER_ATTACHMENTS_UNAVAILABLE: &str = "This runner can’t send attachments.";
 
