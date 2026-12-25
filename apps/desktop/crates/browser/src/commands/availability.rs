@@ -44,7 +44,7 @@ impl Availability<'_> {
             Stop => self.page.loading && (showing || matches!(self.phase, Phase::Opening)),
             DeveloperTools => showing,
             Viewport => showing || self.viewport,
-            Next | Previous => !self.find.visible || self.find.count > 0,
+            Next | Previous => !self.find.visible || showing && !self.find.query.is_empty(),
             CloseFind => self.find.visible,
             ZoomIn | ZoomOut => {
                 showing && !self.viewport && self.page.zoom_target(command).is_some()
@@ -171,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn find_shortcuts_open_the_bar_then_follow_the_match_count() {
+    fn find_shortcuts_can_recheck_a_nonempty_query_when_the_page_changes() {
         let mut find = PageFind::default();
         let allows = |find: &PageFind, command| {
             Availability {
@@ -191,7 +191,8 @@ mod tests {
         assert!(allows(&find, CloseFind));
         assert!(!allows(&find, Next));
         assert!(!allows(&find, Previous));
-        find.count = 1;
+        find.query = "new content".into();
+        assert!(allows(&find, Next));
         assert!(allows(&find, Previous));
     }
 }

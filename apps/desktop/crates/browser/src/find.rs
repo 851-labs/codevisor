@@ -4,8 +4,7 @@ use serde_json::json;
 pub struct Find {
     pub visible: bool,
     pub query: String,
-    pub count: usize,
-    current: usize,
+    result: Option<[usize; 2]>,
     revision: u64,
 }
 
@@ -13,8 +12,7 @@ impl Find {
     pub fn request(&mut self, step: i8) -> (u64, String) {
         self.revision += 1;
         if step == 0 {
-            self.current = 0;
-            self.count = 0;
+            self.result = None;
         }
         let query = if self.visible {
             self.query.as_str()
@@ -26,11 +24,14 @@ impl Find {
     }
 
     pub fn accept(&mut self, revision: u64, [current, count]: [usize; 2]) -> bool {
-        if revision != self.revision || !self.visible || current > count {
+        if revision != self.revision
+            || !self.visible
+            || current > count
+            || (current == 0 && count != 0)
+        {
             return false;
         }
-        self.current = current;
-        self.count = count;
+        self.result = Some([current, count]);
         true
     }
 
@@ -38,10 +39,11 @@ impl Find {
         if self.query.is_empty() {
             return None;
         }
-        Some(if self.count == 0 {
+        let [current, count] = self.result?;
+        Some(if count == 0 {
             "No results".to_owned()
         } else {
-            format!("{} of {}", self.current, self.count)
+            format!("{current} of {count}")
         })
     }
 }
@@ -60,6 +62,7 @@ mod tests {
         let (old, _) = find.request(0);
         find.query = "current".into();
         let (current, _) = find.request(0);
+        assert_eq!(find.status(), None);
         assert!(find.accept(current, [2, 8]));
         assert!(!find.accept(old, [1, 2]));
         assert_eq!(find.status().as_deref(), Some("2 of 8"));
@@ -67,6 +70,8 @@ mod tests {
         find.request(0);
         assert!(!find.accept(current, [3, 8]));
         find.visible = true;
+        let (next, _) = find.request(0);
+        assert!(find.accept(next, [0, 0]));
         assert_eq!(find.status().as_deref(), Some("No results"));
         assert_eq!(find.query, "current");
     }

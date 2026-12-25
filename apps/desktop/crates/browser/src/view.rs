@@ -95,12 +95,13 @@ impl Render for BrowserPane {
             .min_w_0()
             .w_full()
             .overflow_hidden();
-        let overlays = self.overlays(cx).into_any_element();
-        if !cfg!(target_os = "macos") {
-            stage = stage.child(overlays);
-            stage = stage.child(self.content(cx));
+        let overlays = self.overlays(cx);
+        if cfg!(target_os = "macos") && !self.controls.as_ref().is_some_and(|c| c.find.visible) {
+            stage = stage
+                .child(self.content(cx))
+                .child(overlays.absolute().top_0().left_0());
         } else {
-            stage = stage.child(self.content(cx)).child(overlays);
+            stage = stage.child(overlays).child(self.content(cx));
         }
         self.plugin_card(root, stage, cx)
     }
@@ -240,13 +241,8 @@ impl BrowserPane {
         }
     }
 
-    fn overlays(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let layer = column()
-            .w_full()
-            .flex_none()
-            .items_end()
-            .gap(px(6.))
-            .when(cfg!(target_os = "macos"), |d| d.absolute().top_0().left_0());
+    fn overlays(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let layer = column().w_full().flex_none().items_end().gap(px(6.));
         let Some(c) = &self.controls else {
             return layer;
         };
@@ -286,7 +282,9 @@ impl BrowserPane {
             .when(c.find.visible || c.zoom_popover.is_some(), |d| {
                 d.pt(px(12.))
                     .px(px(16.))
-                    .when(!cfg!(target_os = "macos"), |d| d.pb(px(8.)))
+                    .when(c.find.visible || !cfg!(target_os = "macos"), |d| {
+                        d.pb(px(8.))
+                    })
             })
             .when(c.find.visible, |d| d.child(self.find_bar(c, cx)))
             .when(c.zoom_popover.is_some(), |d| d.child(self.zoom_bar(cx)))
