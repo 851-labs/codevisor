@@ -1,4 +1,8 @@
+mod controls;
 use super::*;
+use controls::{icon_button, text_button, toggled, totals, viewed_button};
+use desktop_ui::Activate;
+
 impl Review {
     fn scope_picker(&self, cx: &App, weak: WeakEntity<Self>) -> impl IntoElement + use<> {
         let focus = self.focus.clone();
@@ -29,8 +33,8 @@ impl Review {
     }
 
     fn choose_branch_button(&self, cx: &Context<Self>) -> Stateful<Div> {
-        button("choose-branch", "Choose Branch", true, cx)
-            .on_click(cx.listener(|this, _, win, cx| this.choose_branch(win, cx)))
+        text_button("choose-branch", "Choose Branch", cx)
+            .on_activate(cx.listener(|this, _, win, cx| this.choose_branch(win, cx)))
     }
 
     fn failure_hint(&self, error: &failure::Failure, cx: &Context<Self>) -> Div {
@@ -43,8 +47,8 @@ impl Review {
                 cx,
             ),
             Kind::NoTurnSnapshot => {
-                let show = button("show-uncommitted", "Show Uncommitted Changes", true, cx)
-                    .on_click(
+                let show = text_button("show-uncommitted", "Show Uncommitted Changes", cx)
+                    .on_activate(
                         cx.listener(|this, _, _, cx| this.change_scope(Scope::Uncommitted, cx)),
                     );
                 hint(
@@ -57,8 +61,8 @@ impl Review {
             Kind::UnknownBase => hint("Branch Not Found", error.message.clone(), I::GitCompare, cx)
                 .child(self.choose_branch_button(cx)),
             Kind::Other => {
-                let retry = button("retry-load", "Try Again", true, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.load(Load::Refresh, cx)));
+                let retry = text_button("retry-load", "Try Again", cx)
+                    .on_activate(cx.listener(|this, _, _, cx| this.load(Load::Refresh, cx)));
                 hint(
                     "Couldn’t Load Changes",
                     error.message.clone(),
@@ -184,7 +188,7 @@ impl Review {
         }
         if let Some(target) = page.open_path().map(str::to_owned) {
             bar = bar.child(
-                tool("open-file", I::FilePen, "Open file", cx).on_click(cx.listener(
+                icon_button("open-file", I::FilePen, "Open file", cx).on_activate(cx.listener(
                     move |this, _, _, cx| {
                         if this.active()
                             && this.changes.page().and_then(snapshot::Page::open_path)
@@ -211,13 +215,19 @@ impl Review {
             .when(self.changes.preferences.mode == Scope::Branch, |bar| {
                 bar.child(self.base_picker(cx))
             })
+            .children(self.changes.page().and_then(|p| totals(&p.prepared, cx)))
             .child(div().flex_1())
             .when(matches!(self.changes.display, Display::Loading), |bar| {
                 bar.child(muted("Loading…", cx))
             })
             .child(
-                button("layout", if split { "Split" } else { "Unified" }, true, cx).on_click(
-                    cx.listener(move |this, _, _, cx| {
+                text_button("layout", if split { "Split" } else { "Unified" }, cx)
+                    .aria_label(if split {
+                        "Switch to Unified view"
+                    } else {
+                        "Switch to Split view"
+                    })
+                    .on_activate(cx.listener(move |this, _, _, cx| {
                         this.mode = if split {
                             DiffMode::Unified
                         } else {
@@ -227,13 +237,14 @@ impl Review {
                             state.update(cx, |s, cx| s.set_mode(this.mode, cx));
                         }
                         cx.notify();
-                    }),
-                ),
+                    })),
             )
             .child(
-                tool("wrap", I::TextWrap, "Wrap lines", cx)
+                icon_button("wrap", I::TextWrap, "Wrap lines", cx)
+                    .role(Role::CheckBox)
+                    .aria_toggled(toggled(self.wrap))
                     .when(self.wrap, |s| s.bg(cx.theme().accent))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_activate(cx.listener(|this, _, _, cx| {
                         this.wrap = !this.wrap;
                         cx.notify();
                     })),
@@ -245,22 +256,24 @@ impl Review {
                 ]
                 .into_iter()
                 .map(|(id, glyph, title)| {
-                    tool(id, glyph, title, cx).on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(state) = &this.state {
-                            state.update(cx, |s, cx| {
-                                if id == "prev" {
-                                    s.previous_change(cx)
-                                } else {
-                                    s.next_change(cx)
-                                }
-                            });
-                        }
-                    }))
+                    icon_button(id, glyph, title, cx).on_activate(cx.listener(
+                        move |this, _, _, cx| {
+                            if let Some(state) = &this.state {
+                                state.update(cx, |s, cx| {
+                                    if id == "prev" {
+                                        s.previous_change(cx)
+                                    } else {
+                                        s.next_change(cx)
+                                    }
+                                });
+                            }
+                        },
+                    ))
                 }),
             )
             .child(
-                tool("reload", I::RefreshCw, "Refresh changes", cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.load(Load::Refresh, cx))),
+                icon_button("reload", I::RefreshCw, "Refresh changes", cx)
+                    .on_activate(cx.listener(|this, _, _, cx| this.load(Load::Refresh, cx))),
             )
     }
 }
@@ -284,8 +297,8 @@ impl Render for Review {
             .when_some(self.sync_error.clone(), |view, error| {
                 view.child(
                     row().gap(px(8.)).px(px(8.)).child(label(error)).child(
-                        button("retry-sync", "Retry", true, cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.persist(cx))),
+                        text_button("retry-sync", "Retry", cx)
+                            .on_activate(cx.listener(|this, _, _, cx| this.persist(cx))),
                     ),
                 )
             })
@@ -314,8 +327,8 @@ impl Render for Review {
                                     .notice
                                     .map(|text| muted(text, cx))
                             })
-                            .render_header_suffix(move |file, _, cx| {
-                                viewed_button(weak.clone(), file.path().clone(), cx)
+                            .render_header_suffix(move |file, window, cx| {
+                                viewed_button(weak.clone(), file.path().clone(), window, cx)
                             })
                             .syntax_highlight(true)
                             .soft_wrap(self.wrap)
@@ -324,35 +337,4 @@ impl Render for Review {
                 )
             })
     }
-}
-
-fn viewed_button(weak: WeakEntity<Review>, path: SharedString, cx: &App) -> AnyElement {
-    let checked = weak
-        .read_with(cx, |review, _| {
-            let prepared = &review.changes.page()?.prepared;
-            let file = prepared.find(&path)?;
-            file.can_mark().then(|| {
-                (
-                    review.changes.preferences.viewed.has(file),
-                    prepared.clone(),
-                )
-            })
-        })
-        .ok()
-        .flatten();
-    let Some((checked, prepared)) = checked else {
-        return div().into_any_element();
-    };
-    let (glyph, title, color) = if checked {
-        (I::CircleCheck, "Mark as Not Viewed", cx.theme().primary)
-    } else {
-        (I::Circle, "Mark as Viewed", cx.theme().muted_foreground)
-    };
-    tool(format!("view-{path}"), glyph, title, cx)
-        .text_color(color)
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            let _ = weak.update(cx, |this, cx| this.toggle_viewed(&path, &prepared, cx));
-        })
-        .into_any_element()
 }

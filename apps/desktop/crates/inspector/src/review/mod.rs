@@ -247,22 +247,27 @@ impl Review {
         &mut self,
         path: &SharedString,
         visible: &Arc<Prepared>,
+        checked: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Display::Ready(page) = &self.changes.display else {
-            return;
+            return false;
         };
         if !self.active() || !Arc::ptr_eq(visible, &page.prepared) {
-            return;
+            return false;
         }
         let Some(file) = page.prepared.find(path).filter(|file| file.can_mark()) else {
-            return;
+            return false;
         };
+        if self.changes.preferences.viewed.has(file) != checked {
+            return false;
+        }
         let mark = self.changes.preferences.viewed.toggle(file, &page.data);
         self.changed(cx);
         if let Some(state) = &self.state {
             state.update(cx, |s, cx| s.set_file_collapsed(path, mark, cx));
         }
         cx.notify();
+        true
     }
 }
