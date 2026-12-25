@@ -1,4 +1,5 @@
 mod flow;
+mod list;
 mod methods;
 mod shared;
 
@@ -111,6 +112,7 @@ pub(super) struct Providers {
 }
 
 struct Catalog {
+    page: AccountPage,
     backend: Backend,
     shared: Option<Shared>,
     providers: Vec<Provider>,
@@ -118,6 +120,14 @@ struct Catalog {
 }
 
 impl Providers {
+    pub fn choices(&self) -> Option<&dyn chooser::Source> {
+        self.catalog
+            .as_ref()
+            .ok()?
+            .as_ref()
+            .map(|catalog| catalog as _)
+    }
+
     pub async fn load(page: &AccountPage, id: &str) -> Result<Self> {
         let document = if page.shared() {
             Some(Document::load(&page.host).await?)
@@ -136,7 +146,7 @@ impl Providers {
             }),
             _ => anyhow::bail!("Unsupported provider"),
         };
-        let catalog = Catalog::load(&page.host, profiles.as_ref(), document.as_ref())
+        let catalog = Catalog::load(page, profiles.as_ref(), document.as_ref())
             .await
             .map_err(|error| action::failure(&error, "load providers"));
         Ok(Self { profiles, catalog })
@@ -166,10 +176,11 @@ impl Providers {
 
 impl Catalog {
     async fn load(
-        host: &Host,
+        page: &AccountPage,
         profiles: Option<&Profiles>,
         document: Option<&Document>,
     ) -> Result<Option<Self>> {
+        let host = &page.host;
         let backend = match profiles {
             None => Backend::Pi,
             Some(profiles) => {
@@ -207,6 +218,7 @@ impl Catalog {
         };
         providers.sort_by_cached_key(|p| p.name.to_lowercase());
         Ok(Some(Self {
+            page: page.clone(),
             backend,
             shared,
             providers,
@@ -262,7 +274,7 @@ impl Catalog {
 
     fn body(&self, ui: &Ui, host: &Host) -> Div {
         if matches!(&ui.pane.history.current, Page::HarnessAccounts(page) if page.adding_provider) {
-            return self.chooser(ui, host);
+            return self.chooser(ui);
         }
         let mut rows = match &self.inherited {
             Ok(names) => names
@@ -314,36 +326,12 @@ impl Catalog {
             .child(ui.section("Providers", rows))
             .child(ui.actions().child(add))
     }
-
-    fn chooser(&self, ui: &Ui, host: &Host) -> Div {
-        let close = ui.button(
-            "close-provider-picker",
-            "Done",
-            Action::new(|pane, _| picker(pane, false)),
-        );
-        let view = ui.stack().child(
-            row()
-                .gap(px(8.))
-                .child(ui.search().flex_1().min_w_0())
-                .child(close),
-        );
-        let rows = self
-            .providers
-            .iter()
-            .filter(|p| p.available() && (ui.matches(&p.name) || ui.matches(&p.id)))
-            .map(|p| p.choice(ui, host, self))
-            .collect::<Vec<_>>();
-        if rows.is_empty() {
-            return view.child(ui.empty("No matching providers"));
-        }
-        view.child(ui.section("Add Provider", rows))
-    }
 }
 
 fn picker(pane: &mut SettingsPane, visible: bool) {
     if let Page::HarnessAccounts(page) = &mut pane.history.current {
         page.adding_provider = visible;
-        pane.clear_search = true;
+        pane.chooser = None;
         pane.focus_pending = true;
         pane.error = None;
         pane.message = None;
@@ -387,23 +375,6 @@ impl Provider {
             .child(self.manage(ui, &login))
     }
 
-    fn choice(&self, ui: &Ui, host: &Host, catalog: &Catalog) -> Div {
-        let login = Login::new(host, catalog, self);
-        let detail = if self.credential_type.is_some() {
-            "Signed In".into()
-        } else if self.stored {
-            "Key configured".into()
-        } else {
-            self.methods
-                .iter()
-                .filter_map(Method::label)
-                .collect::<Vec<_>>()
-                .join(" · ")
-        };
-        ui.line(self.name.clone(), detail)
-            .child(self.sign_in(ui, &login))
-    }
-
     fn start(&self, login: &Login, method: &Method, label: &str) -> Action {
         let start = method.start(login.clone());
         if self.credential_type.is_none() && !self.stored {
@@ -417,36 +388,6 @@ impl Provider {
             ),
             "Continue",
         )
-    }
-
-    fn sign_in(&self, ui: &Ui, login: &Login) -> gpui::AnyElement {
-        let items = self
-            .methods
-            .iter()
-            .filter_map(|method| {
-                let label = method.label()?;
-                let start = self.start(login, method, &label);
-                let action = Action::new(move |pane, cx| {
-                    picker(pane, false);
-                    start.invoke(pane, cx);
-                });
-                Some((label, false, action))
-            })
-            .collect::<Vec<_>>();
-        let id = format!("login-{}", self.id);
-        let verb = if self.credential_type.is_some() {
-            "Replace"
-        } else {
-            "Sign In"
-        };
-        let name = format!("{verb} · {}", self.name);
-        if let [(method, _, start)] = items.as_slice() {
-            return ui
-                .button(id, format!("{verb}…"), start.clone())
-                .accessibility_label(format!("{name} with {method}"))
-                .into_any_element();
-        }
-        ui.named_menu(id, verb, name, items)
     }
 
     fn manage(&self, ui: &Ui, login: &Login) -> gpui::AnyElement {

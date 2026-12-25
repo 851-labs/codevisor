@@ -100,7 +100,12 @@ impl Blank {
                 Item::new(*title, "").icon(*icon).terms(aliases)
             })
             .collect();
-        let picker = cx.new(|cx| Picker::for_tab(items, window, cx));
+        let labels = desktop_ui::choices::Labels {
+            prompt: "Search",
+            search: "Search new tab options",
+            empty: "No results",
+        };
+        let picker = cx.new(|cx| Picker::new(items, labels, window, cx));
         cx.subscribe(&picker, |this, _, pick, cx| {
             if let Pick::Selected(index) = pick
                 && let Some(choice) = this.choices.get(*index)

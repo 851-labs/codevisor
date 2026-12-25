@@ -1,5 +1,6 @@
 mod activate;
 pub mod browser_sign_in;
+pub mod choices;
 pub use activate::{ActionButton, Activate, Toggle};
 #[cfg(target_os = "macos")]
 mod native;

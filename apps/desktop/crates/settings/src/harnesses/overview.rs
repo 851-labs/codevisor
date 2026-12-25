@@ -1,6 +1,11 @@
 use super::*;
+use desktop_ui::choices::Item;
 
 impl Harness {
+    fn can_add(&self) -> bool {
+        !self.installed() && valid_id(&self.id) && !self.name.trim().is_empty()
+    }
+
     fn row(&self, ui: &Ui, fleet: &Fleet) -> Div {
         let go = Action::go(Page::Harness(self.id.clone()));
         let show_machines = self.installed() && self.on() && fleet.machines.len() > 1;
@@ -45,26 +50,42 @@ impl Harness {
     }
 }
 
+impl chooser::Source for Harnesses {
+    fn items(&self) -> Vec<(String, Item)> {
+        self.all
+            .iter()
+            .filter(|h| h.can_add())
+            .map(|h| {
+                let item = Item::new(&h.name, "")
+                    .terms(&h.id)
+                    .icon(desktop_icons::harness(&h.id, 15.));
+                (h.id.clone(), item)
+            })
+            .collect()
+    }
+
+    fn select(&self, page: &Page, id: &str) -> Option<Action> {
+        let mut matches = self.all.iter().filter(|h| h.id == id);
+        (matches!(page, Page::Tab(SettingsTab::Harnesses))
+            && matches.next()?.can_add()
+            && matches.next().is_none())
+        .then(|| Action::go(Page::Harness(id.to_owned())))
+    }
+}
+
 impl Screen for Harnesses {
+    fn choices(&self) -> Option<&dyn chooser::Source> {
+        Some(self)
+    }
     fn in_progress(&self) -> bool {
         self.all.iter().any(Harness::busy)
     }
     fn body(&self, ui: &Ui) -> Div {
         let scan = Call::Post("/v1/harnesses/rescan".into(), json!({})).save();
         let refresh = Call::Post("/v1/harnesses/auth/refresh?mode=settle".into(), json!({})).save();
-        let available: Vec<_> = self
-            .all
-            .iter()
-            .filter(|h| !h.installed())
-            .map(|h| {
-                (
-                    h.name.clone(),
-                    false,
-                    Action::go(Page::Harness(h.id.clone())),
-                )
-            })
-            .collect();
-        let show_available = !ui.query.is_empty() || available.len() == self.all.len();
+        let available = self.all.iter().any(Harness::can_add);
+        let show_available = !ui.query.is_empty() || !self.all.iter().any(Harness::installed);
+
         let mut view = ui
             .stack()
             .when_some(
@@ -77,7 +98,7 @@ impl Screen for Harnesses {
                 ui.actions()
                     .child(ui.button("scan", "Rescan", scan))
                     .child(ui.button("refresh-auth", "Refresh Accounts", refresh))
-                    .child(ui.menu("add-harness", "Add Harness", available)),
+                    .child(chooser::add_harness(ui, available)),
             )
             .child(ui.search());
         let mut any = false;
@@ -97,5 +118,41 @@ impl Screen for Harnesses {
             }
         }
         view.when(!any, |col| col.child(ui.empty("No matching harnesses")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(state: &str, installed: Option<bool>) -> Harness {
+        serde_json::from_value(json!({
+            "id":"muse-code","name":"Muse","enabled":true,"symbolName":"sparkles",
+            "settings":{"global":{"installed":installed}},
+            "readiness":{"state":state}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn add_harness_respects_the_installation_preference_before_local_availability() {
+        for (state, installed, visible) in [
+            ("ready", None, false),
+            ("unavailable", None, true),
+            ("ready", Some(false), true),
+            ("unavailable", Some(true), false),
+        ] {
+            assert_eq!(fixture(state, installed).can_add(), visible);
+        }
+    }
+
+    #[test]
+    fn a_blank_label_or_invalid_id_cannot_open_an_installation() {
+        let mut harness = fixture("unavailable", None);
+        harness.id = "..".into();
+        assert!(!harness.can_add());
+        harness.id = "valid".into();
+        harness.name = "  ".into();
+        assert!(!harness.can_add());
     }
 }

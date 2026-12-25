@@ -3,6 +3,7 @@ use SettingsTab::*;
 
 impl SettingsPane {
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.chooser = None;
         self.error = None;
         self.poll = None;
         let page = self.history.current.clone();

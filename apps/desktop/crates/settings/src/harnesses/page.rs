@@ -6,7 +6,7 @@ pub(crate) struct AccountPage {
     pub(super) host: Host,
     id: String,
     pub(super) scope: Scope,
-    pub(super) adding_provider: bool,
+    pub(crate) adding_provider: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +60,10 @@ impl AccountPage {
 
     pub fn shared(&self) -> bool {
         self.scope == Scope::Shared
+    }
+
+    pub(super) fn same_account(&self, other: &Self) -> bool {
+        self.host == other.host && self.id == other.id && self.scope == other.scope
     }
 
     pub(super) fn connected_to(&self, client: &Client) -> bool {
@@ -240,6 +244,13 @@ impl Sheet {
 }
 
 impl Screen for Sheet {
+    fn choices(&self) -> Option<&dyn chooser::Source> {
+        match &self.content {
+            Content::Providers(providers) if self.page.host.connected() => providers.choices(),
+            _ => None,
+        }
+    }
+
     fn title(&self) -> Option<&str> {
         Some(&self.title)
     }
