@@ -3,6 +3,7 @@ mod text;
 use crate::{
     TranscriptPane,
     drag::{Endpoint, Extent},
+    question::Request,
     rows::{Line, Row},
 };
 use desktop_media::clipboard;
@@ -99,13 +100,15 @@ pub(crate) enum Target {
 }
 
 impl TranscriptPane {
-    pub fn allows_typing(&self, window: &Window, cx: &App) -> bool {
+    pub fn allows_chat_input(&self, question: Option<&Request>, window: &Window, cx: &App) -> bool {
         self.interactive()
             && window.is_window_active()
             && !window.has_active_prompt()
             && !self.plugins.covered
             && !self.plugin_obscured()
-            && self.pending_question().is_none()
+            && self.pending_question() == question
+            && !self.question_focused(window, cx)
+            && self.selection.extent.is_none()
             && !self.selection.interacting()
             && (self.focus.is_focused(window)
                 || self

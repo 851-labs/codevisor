@@ -9,6 +9,7 @@ use std::ops::Range;
 
 pub(super) fn transcript_surface(cx: &Context<ChatPane>) -> Div {
     div()
+        .capture_key_down(cx.listener(ChatPane::question_from_transcript))
         .on_action(cx.listener(|pane, _: &Paste, window, cx| {
             pane.paste_from_transcript(window, cx);
         }))
@@ -76,20 +77,48 @@ impl ChatPane {
             && self.editor.read(cx).is_editable()
     }
 
-    fn allows_transcript_input(&self, window: &Window, cx: &App) -> bool {
+    fn question_from_transcript(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = &self.question else {
+            return;
+        };
+        if !draft.request.inline()
+            || window.default_prevented()
+            || !self.question_focus.is_rendered(window)
+            || self.composing_answer(cx)
+            || !self.can_receive_input(window, cx)
+            || modal_open(window, cx)
+        {
+            return;
+        }
+        self.apply_question_key(event, window, cx);
+    }
+
+    fn can_receive_input(&self, window: &Window, cx: &App) -> bool {
         let editor = self.editor.read(cx);
         !editor.focus_handle(cx).is_focused(window)
             && !self.composer_readonly(cx)
             && editor.is_editable()
             && !editor.is_composing()
-            && self.question.is_none()
             && self.setup.is_none()
             && self.plugin.is_none()
             && self.menu.picker.is_none()
             && !self.menu.visible()
             && !self.loading_commands()
             && !cx.has_active_drag()
-            && self.transcript.read(cx).allows_typing(window, cx)
+            && self.transcript.read(cx).allows_chat_input(
+                self.question.as_ref().map(|draft| &draft.request),
+                window,
+                cx,
+            )
+    }
+
+    fn allows_transcript_input(&self, window: &Window, cx: &App) -> bool {
+        self.question.is_none() && self.can_receive_input(window, cx)
     }
 
     fn focus_from_transcript(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
