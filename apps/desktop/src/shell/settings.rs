@@ -204,6 +204,23 @@ impl Shell {
                     self.show_account(w, cx);
                 }
                 SettingsEvent::MenuBarMode(enabled) => self.menu_bar_mode(*enabled, w, cx),
+                SettingsEvent::DirectPathsChanged(allowed) => {
+                    let network = self.profile.update(cx, |profile, _| {
+                        profile.preferences.choose_direct_paths(*allowed);
+                        profile.save();
+                        profile.preferences.local_network()
+                    });
+                    view.update(cx, |view, cx| view.set_local_network(network, cx));
+                    for server in &self.desks {
+                        server
+                            .desk
+                            .update(cx, |desk, cx| desk.set_local_network(network, cx));
+                    }
+                    #[cfg(feature = "relay")]
+                    if let Some(account) = &self.account {
+                        account.update(cx, |pane, cx| pane.set_direct_paths_allowed(*allowed, cx));
+                    }
+                }
                 SettingsEvent::Changed | SettingsEvent::Theme(_) => {
                     let preferences = view.read(cx).preferences().clone();
                     if let SettingsEvent::Theme(theme) = event {

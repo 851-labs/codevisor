@@ -25,6 +25,17 @@ impl Desk {
         }
     }
 
+    pub(crate) fn set_local_network(
+        &mut self,
+        network: desktop_ui::LocalNetwork,
+        cx: &mut Context<Self>,
+    ) {
+        self.routes.network = network;
+        if let Some(view) = self.machines_view.as_ref().and_then(|pane| pane.upgrade()) {
+            view.update(cx, |pane, cx| pane.set_local_network(network, cx));
+        }
+    }
+
     pub(crate) fn refresh_machine_settings(&self, cx: &mut Context<Self>) {
         if let Some(view) = self.machines_view.as_ref().and_then(|pane| pane.upgrade()) {
             view.update(cx, |pane, cx| pane.refresh(cx));
@@ -178,7 +189,7 @@ impl Desk {
                 },
                 cx,
             );
-            pane.set_direct_paths_allowed(routes.direct, cx);
+            pane.set_local_network(routes.network, cx);
             pane.set_sandbox_hosts(Vec::new(), cx);
         });
         self.host_fetch = None;

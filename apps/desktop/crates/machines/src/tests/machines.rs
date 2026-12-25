@@ -310,3 +310,30 @@ fn enrollment_survives_a_new_server_id_and_joins_roles_by_cloud_device_id() {
     data.presence.machines[1].server_id = Some("cloud:my-device".into());
     assert!(data.presence.validate().is_err());
 }
+
+#[test]
+fn local_network_rejects_unknown_tunnel_policy_instead_of_assuming_success() {
+    use crate::machine::PathPolicy;
+    for unknown in [
+        json!(""),
+        json!("unknown"),
+        json!("direct"),
+        json!(null),
+        json!("pending"),
+    ] {
+        assert!(serde_json::from_value::<PathPolicy>(json!({"pathPolicy":unknown})).is_err());
+    }
+}
+
+#[test]
+fn local_network_requires_the_server_to_honor_the_requested_policy() {
+    use crate::machine::PathPolicy;
+    for (policy, allowed) in [("auto", true), ("direct-only", true), ("relay-only", false)] {
+        let reply: PathPolicy = serde_json::from_value(json!({"pathPolicy":policy})).unwrap();
+        assert!(reply.accepts(allowed));
+        assert!(!reply.accepts(!allowed));
+    }
+    let no_tunnel: PathPolicy = serde_json::from_value(json!({})).unwrap();
+    assert!(no_tunnel.accepts(false));
+    assert!(no_tunnel.accepts(true));
+}

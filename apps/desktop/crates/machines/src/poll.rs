@@ -50,7 +50,8 @@ impl MachinesPane {
     fn load_data(&mut self, cx: &mut Context<Self>) {
         let api = self.api.clone();
         let sandboxes = self.sandboxes;
-        let check_network = !sandboxes && self.lan.as_ref().is_some_and(|lan| lan.enabled);
+        let target = self.network_target();
+        let check_network = !sandboxes && target.check_permission(self.network_status);
         self.read = Some(desktop_ui::run(
             cx,
             async move {
@@ -63,16 +64,12 @@ impl MachinesPane {
                 });
                 Ok((data?, denied))
             },
-            |pane, result, cx| {
+            move |pane, result, cx| {
                 pane.read = None;
                 match result {
                     Ok((mut data, denied)) => {
-                        if let Some(denied) = denied
-                            && let Some(lan) = &mut pane.lan
-                            && lan.enabled
-                        {
-                            lan.denied = denied;
-                        }
+                        pane.network_status =
+                            target.observe(pane.network_target(), pane.network_status, denied);
                         pane.reconcile_sandboxes(&mut data.sandboxes);
                         data.hosts = std::mem::take(&mut pane.data.hosts);
                         pane.data = data;
