@@ -244,7 +244,7 @@ impl View<'_, '_> {
                     .focus_visible(|s| s.bg(theme.list_hover))
                     .cursor_pointer()
                     .hover(|s| s.bg(theme.list_hover))
-                    .on_click(
+                    .on_activate(
                         self.cx
                             .listener(move |pane, _, _, cx| pane.open_machine(id.clone(), cx)),
                     )
@@ -257,7 +257,7 @@ impl View<'_, '_> {
             .child(menu)
     }
 
-    pub(super) fn review_key_button(&self, machine: &Machine) -> Button {
+    pub(super) fn review_key_button(&self, machine: &Machine) -> ActionButton {
         let id = machine.id.clone();
         self.button(format!("review-{id}"), "Key Changed", move |pane, cx| {
             pane.review_key(&id, cx)

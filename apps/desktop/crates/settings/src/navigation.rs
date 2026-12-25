@@ -2,6 +2,7 @@ mod local;
 pub use local::LocalNavigation;
 
 use super::*;
+use desktop_ui::Activate;
 use gpui::{FontWeight, KeyDownEvent, rgb};
 use gpui_component::{IconName, button::Button};
 use gpui_kit_assets::IconName as Glyph;
@@ -276,7 +277,7 @@ impl SettingsPane {
                                         .focus_visible(|s| s.bg(theme.sidebar_accent))
                                         .cursor_pointer()
                                         .hover(|s| s.bg(theme.sidebar_accent))
-                                        .on_click(
+                                        .on_activate(
                                             cx.listener(move |pane, _, _, cx| pane.show(tab, cx)),
                                         )
                                 })

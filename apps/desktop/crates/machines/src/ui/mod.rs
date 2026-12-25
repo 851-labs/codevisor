@@ -15,7 +15,7 @@ use crate::{
     fields::Value,
     operation::Operation,
 };
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{ActionButton, Activate, column, icon, muted, row};
 use gpui::{
     Anchor, AnyElement, App, Context, Div, FontWeight, SharedString, div, prelude::*, px, relative,
 };

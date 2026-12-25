@@ -1,4 +1,4 @@
-use super::keyboard::{Controls, Frame, Key};
+use super::keyboard::{Controls, Frame, Key, SidebarButton};
 use super::{Action, Desk, Id, Menu, Row, Target, git, groups, tabs::SidebarTab};
 use crate::{
     appearance,
@@ -100,7 +100,9 @@ fn pending_row(
     .group("pending-draft")
     .map(|line| keys.primary(line, cx))
     .aria_description(pending.status)
-    .on_click(cx.listener(move |desk, _, w, cx| desk.open_pending(owner, id, w, cx)))
+    .on_sidebar_action(cx, move |desk, _, w, cx| {
+        desk.open_pending(owner, id, w, cx)
+    })
     .when_some(machine, |line, desk| {
         line.child(desk.machine_detail(id, cx))
     })
@@ -125,10 +127,10 @@ fn pending_row(
                         .text_color(cx.theme().danger)
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |desk, _, w, cx| {
+                .on_sidebar_action(cx, move |desk, _, w, cx| {
                     cx.stop_propagation();
                     desk.discard_pending(owner, id, w, cx);
-                }))
+                })
                 .child(icon(IconName::X, 14.)),
         )
     })
@@ -210,9 +212,9 @@ impl Desk {
                             .primary(line, cx)
                             .aria_label(label)
                             .tooltip(|w, cx| Tooltip::new("View in Sandboxes").build(w, cx))
-                            .on_click(cx.listener(move |desk, _, w, cx| {
+                            .on_sidebar_action(cx, move |desk, _, w, cx| {
                                 desk.open_cloud_archive(&target, w, cx)
-                            }));
+                            });
                         elements.push(position(line).into_any_element());
                         continue;
                     }
@@ -329,7 +331,7 @@ impl Desk {
                         .flex_none()
                         .cursor_pointer()
                         .child(muted("Show More", cx))
-                        .on_click(cx.listener(|desk, _, _, cx| {
+                        .on_sidebar_action(cx, |desk, _, _, cx| {
                             let Some(archive) = desk.listing(cx).groups.into_iter().find(|group| {
                                 group.id == Id::Archive && group.more && !group.closed
                             }) else {
@@ -337,7 +339,7 @@ impl Desk {
                             };
                             desk.sections.limit = archive.roots.len() + groups::PAGE;
                             cx.notify();
-                        }))
+                        })
                         .into_any_element(),
                 );
             }
@@ -389,9 +391,9 @@ impl Desk {
             mark,
             cx,
         )
-        .on_click(cx.listener(move |this, _, window, cx| {
+        .on_sidebar_action(cx, move |this, _, window, cx| {
             target.perform(Action::Select { keep: false }, this, window, cx);
-        }))
+        })
         .when_some(pr, |d, pr| d.child(git::badge(&id, pr, cx)))
     }
 
@@ -441,10 +443,10 @@ impl Desk {
             .rounded(px(8.))
             .when(selected, |d| d.bg(appearance::selected(cx)))
             .when(!selected, |d| d.hover(move |d| d.bg(hover)))
-            .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
+            .on_sidebar_action(cx, move |this, e: &gpui::ClickEvent, window, cx| {
                 let keep = e.click_count() == 2 && preview;
                 open.perform(Action::Select { keep }, this, window, cx);
-            }))
+            })
             .child(
                 row()
                     .flex_none()
@@ -475,10 +477,10 @@ impl Desk {
                             .child(
                                 tool(format!("close-tab-{id}"), "Close tab", IconName::X, cx)
                                     .map(|button| keys.action(button, cx))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                    .on_sidebar_action(cx, move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         close.perform(Action::Close, this, window, cx);
-                                    })),
+                                    }),
                             ),
                     )
                 },

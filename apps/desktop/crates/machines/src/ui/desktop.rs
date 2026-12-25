@@ -184,7 +184,12 @@ impl View<'_, '_> {
         section
     }
 
-    fn desktop_button(&self, id: &'static str, action: Action, label: &'static str) -> Button {
+    fn desktop_button(
+        &self,
+        id: &'static str,
+        action: Action,
+        label: &'static str,
+    ) -> ActionButton {
         self.button(id, label, move |pane, cx| {
             pane.request(Operation::Desktop(action), cx)
         })

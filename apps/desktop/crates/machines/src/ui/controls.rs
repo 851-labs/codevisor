@@ -19,13 +19,14 @@ impl View<'_, '_> {
         id: impl Into<SharedString>,
         title: impl Into<SharedString>,
         action: impl Fn(&mut MachinesPane, &mut Context<MachinesPane>) + 'static,
-    ) -> Button {
-        Button::new(id.into())
-            .small()
-            .compact()
-            .label(title)
-            .disabled(self.pane.write.is_some())
-            .on_click(self.cx.listener(move |pane, _, _, cx| action(pane, cx)))
+    ) -> ActionButton {
+        ActionButton::new(
+            id.into(),
+            self.cx.listener(move |pane, _, _, cx| action(pane, cx)),
+        )
+        .compact()
+        .label(title)
+        .disabled(self.pane.write.is_some())
     }
 
     pub(super) fn icon_button(
@@ -34,15 +35,16 @@ impl View<'_, '_> {
         symbol: IconName,
         title: &'static str,
         action: impl Fn(&mut MachinesPane, &mut Context<MachinesPane>) + 'static,
-    ) -> Button {
-        Button::new(id.into())
-            .small()
-            .ghost()
-            .icon(symbol)
-            .accessibility_label(title)
-            .tooltip(title)
-            .disabled(self.pane.write.is_some())
-            .on_click(self.cx.listener(move |pane, _, _, cx| action(pane, cx)))
+    ) -> ActionButton {
+        ActionButton::new(
+            id.into(),
+            self.cx.listener(move |pane, _, _, cx| action(pane, cx)),
+        )
+        .ghost()
+        .icon(symbol)
+        .accessibility_label(title)
+        .tooltip(title)
+        .disabled(self.pane.write.is_some())
     }
 
     pub(super) fn item(
@@ -191,7 +193,7 @@ impl View<'_, '_> {
                         .focus_visible(|s| s.bg(theme.list_hover))
                         .cursor_pointer()
                         .hover(|s| s.bg(theme.list_hover))
-                        .on_click(self.cx.listener(move |pane, _, _, cx| action(pane, cx)))
+                        .on_activate(self.cx.listener(move |pane, _, _, cx| action(pane, cx)))
                 })
                 .child(content.flex_1().min_w_0())
                 .child(icon(IconName::ChevronRight, 14.).text_color(theme.muted_foreground)),

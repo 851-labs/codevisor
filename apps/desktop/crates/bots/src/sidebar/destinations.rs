@@ -224,7 +224,7 @@ impl BotSidebar {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.keystroke.modifiers;
-        if self.search.is_some()
+        if !self.can_activate(window, cx)
             || modifiers.control
             || modifiers.platform
             || modifiers.alt

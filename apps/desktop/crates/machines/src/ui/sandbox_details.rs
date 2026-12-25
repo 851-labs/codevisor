@@ -241,7 +241,7 @@ impl View<'_, '_> {
         row
     }
 
-    pub(super) fn runner_button(&self, sandbox: &Sandbox) -> Option<Button> {
+    pub(super) fn runner_button(&self, sandbox: &Sandbox) -> Option<ActionButton> {
         let data = &self.pane.data;
         let access = self.pane.remote.as_ref()?;
         let destination = sandbox.project_destination()?;

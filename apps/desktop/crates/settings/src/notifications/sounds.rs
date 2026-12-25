@@ -140,18 +140,23 @@ pub(super) fn custom_section(ui: &Ui, sounds: &[String]) -> Div {
     )
 }
 
-fn tool(ui: &Ui, id: String, icon: IconName, label: String, action: Action) -> Button {
-    Button::new(gpui::SharedString::from(id))
-        .ghost()
-        .small()
-        .icon(icon)
-        .accessibility_label(label.clone())
-        .tooltip(label)
-        .disabled(ui.busy())
-        .on_click(
-            ui.cx
-                .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
-        )
+fn tool(
+    ui: &Ui,
+    id: String,
+    icon: IconName,
+    label: String,
+    action: Action,
+) -> desktop_ui::ActionButton {
+    desktop_ui::ActionButton::new(
+        gpui::SharedString::from(id),
+        ui.cx
+            .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
+    )
+    .ghost()
+    .icon(icon)
+    .accessibility_label(label.clone())
+    .tooltip(label)
+    .disabled(ui.busy())
 }
 
 fn sample(path: String) -> Action {
