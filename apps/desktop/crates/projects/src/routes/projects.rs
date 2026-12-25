@@ -73,6 +73,10 @@ impl Route {
     }
 
     async fn verify_project_machine(&self) -> Result<()> {
+        if self.authorization.is_some() {
+            self.verified().await?;
+            return Ok(());
+        }
         let client = self.checked()?;
         ensure!(
             !client.is_runner() && (!client.is_relayed() || self.name.is_some()),

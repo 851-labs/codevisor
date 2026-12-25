@@ -74,6 +74,8 @@ pub(super) struct Plan {
     pub default_run_location: Option<Location>,
     pub(super) source_id: String,
     pub(super) folder: String,
+    folder_id: Option<String>,
+    created_at: Option<chrono::DateTime<chrono::Utc>>,
     repository: String,
 }
 
@@ -166,6 +168,8 @@ impl Plan {
             source: source.clone(),
             source_id: project.id.clone(),
             folder: project.path().to_owned(),
+            folder_id: project.folder_id().map(str::to_owned),
+            created_at: project.created_at,
             repository: project
                 .repository()
                 .context("Missing Git repository.")?
@@ -180,6 +184,8 @@ impl Plan {
         project.id.eq_ignore_ascii_case(&self.source_id)
             && project.machine() == self.source.id.as_deref()
             && project.path() == self.folder
+            && project.folder_id() == self.folder_id.as_deref()
+            && project.created_at == self.created_at
             && project.is_git()
             && project.repository() == Some(&self.repository)
             && project.remote() == Some(&self.url)

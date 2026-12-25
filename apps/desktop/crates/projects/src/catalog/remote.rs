@@ -1,23 +1,45 @@
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use url::Url;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Remote {
-    Unsupported,
-    Usable { key: String, url: String },
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(from = "String")]
+pub struct Remote(Option<Endpoint>);
+
+#[derive(Clone, PartialEq, Eq)]
+struct Endpoint {
+    key: String,
+    url: String,
 }
 
-pub(super) fn deserialize<'de, D: Deserializer<'de>>(
-    decoder: D,
-) -> Result<Option<Remote>, D::Error> {
-    let url = Option::<String>::deserialize(decoder)?;
-    Ok(url.map(|url| {
+impl From<String> for Remote {
+    fn from(url: String) -> Self {
         let url = url.trim();
-        repository(url).map_or(Remote::Unsupported, |key| Remote::Usable {
+        Self(repository(url).map(|key| Endpoint {
             key,
             url: url.to_owned(),
+        }))
+    }
+}
+
+impl std::fmt::Debug for Remote {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "Git remote"
+        } else {
+            "Unsupported remote"
         })
-    }))
+    }
+}
+
+impl Remote {
+    pub fn matching_url(&self, key: &str) -> Option<&str> {
+        let endpoint = self.0.as_ref()?;
+        (endpoint.key == key).then_some(endpoint.url.as_str())
+    }
+
+    pub(super) fn conflicts(&self, key: &str) -> bool {
+        self.0.as_ref().is_some_and(|endpoint| endpoint.key != key)
+    }
 }
 
 pub(super) fn sign_in_key(raw: &str) -> Option<String> {

@@ -153,12 +153,9 @@ impl Editor {
                     let mut label = name.clone();
                     let mut enabled = true;
                     if let Some(source) = choice.source.as_deref().and_then(|id| view.source(id)) {
-                        enabled = choice.project.remote().is_some();
-                        let action = if enabled {
-                            "Set Up…"
-                        } else {
-                            "No shareable Git remote"
-                        };
+                        let setup = choice.project.setup_label();
+                        enabled = setup.is_some();
+                        let action = setup.unwrap_or("No shareable Git remote");
                         label = format!("{name} · {} · {action}", source.name());
                     }
                     menu = menu.item(PopupMenuItem::new(label).disabled(!enabled).on_click(
@@ -208,7 +205,7 @@ impl Editor {
         let (Some(route), Some(target)) = (self.source(&source), self.machine.clone()) else {
             return;
         };
-        if self.operation.is_some() || choice.project.remote().is_none() {
+        if self.operation.is_some() || choice.project.setup_label().is_none() {
             return;
         }
         if let Err(error) = route.check_transfer_to(&target) {
@@ -221,6 +218,11 @@ impl Editor {
             project: choice.project,
         };
         let sheet = CloneRepository::open(target, Some(transfer), window, cx);
+        cx.subscribe(&sheet, |editor, _, _: &gpui::DismissEvent, cx| {
+            editor.load_peer_projects(cx);
+            cx.notify();
+        })
+        .detach();
         cx.subscribe_in(
             &sheet,
             window,

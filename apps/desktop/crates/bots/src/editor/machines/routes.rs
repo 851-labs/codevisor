@@ -228,6 +228,15 @@ impl Route {
         &self.target().client
     }
 
+    pub(crate) fn installation(&self) -> Result<&str> {
+        self.target()
+            .instance
+            .0
+            .get()
+            .map(String::as_str)
+            .context(CHANGED)
+    }
+
     pub(crate) fn check(&self) -> Result<()> {
         ensure!(self.live.current.has_changed().is_ok(), "{CHANGED}");
         let connections = self.live.current.borrow();

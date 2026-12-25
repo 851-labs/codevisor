@@ -5,6 +5,7 @@ mod remote;
 pub(crate) use checkout::ActiveCheckout;
 pub(crate) use project::Project;
 use project::folder_keys;
+pub use remote::Remote;
 pub(crate) use remote::repository;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;

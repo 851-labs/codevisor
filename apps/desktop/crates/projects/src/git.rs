@@ -3,6 +3,7 @@ mod checkout;
 mod job;
 mod progress;
 mod publish;
+mod repository;
 mod sandbox;
 mod source;
 mod view;
@@ -32,6 +33,7 @@ use crate::{
 };
 
 pub(crate) use checkout::Checkout;
+pub use repository::{RepositoryCheckout, RepositoryEvent, RepositorySetup, RepositorySheet};
 pub use sandbox::{SandboxGit, SandboxSignIn, SandboxSignInEvent};
 
 pub(crate) struct CloneSheet {

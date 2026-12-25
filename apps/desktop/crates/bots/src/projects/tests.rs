@@ -160,7 +160,7 @@ fn only_matching_published_remotes_can_be_forwarded_to_another_machine() {
         ("file:///team/widget", false),
         ("/team/widget", false),
     ] {
-        source.repo_url = Some(url.to_owned());
+        source.repo_url = Some(url.to_owned().into());
         assert_eq!(source.remote().is_some(), valid, "{url}");
     }
 }
@@ -190,4 +190,45 @@ fn a_project_confirmation_is_bound_to_the_reviewed_bot_session_and_checkouts() {
     let mut archived = bot.clone();
     archived.is_archived = true;
     assert!(bot.require_same_projects(&archived).is_err());
+}
+
+#[test]
+fn unpublished_git_checkouts_offer_publication_before_bot_setup() {
+    let mut source = project("peer", "widget", "widget");
+    assert_eq!(source.setup_label(), Some("Set Up…"));
+    source.repo_key = None;
+    source.repo_url = None;
+    assert_eq!(source.setup_label(), Some("Publish & Set Up…"));
+    source.locations[0].is_git_repository = false;
+    assert!(source.setup_label().is_none());
+    source.locations[0].is_git_repository = true;
+    source.locations.push(source.locations[0].clone());
+    assert!(source.setup_label().is_none());
+}
+
+#[test]
+fn unsafe_or_incomplete_remote_metadata_never_offers_publication() {
+    let mut source = project("peer", "widget", "widget");
+    source.repo_url = None;
+    assert!(source.setup_label().is_none());
+    source.repo_key = None;
+    for url in [
+        "",
+        "file:///opt/source",
+        "https://name:token@example.org/widget",
+    ] {
+        source.repo_url = Some(url.to_owned().into());
+        assert!(source.setup_label().is_none());
+    }
+}
+
+#[test]
+fn bot_membership_confirmation_rejects_a_recreated_or_repointed_source() {
+    let original = project("home", "widget", "widget");
+    let mut recreated = original.clone();
+    recreated.created_at = "2026-02-01".into();
+    assert!(original.require_current(&[recreated]).is_err());
+    let mut changed = original.clone();
+    changed.repo_url = Some("https://git.example/team/widget".to_owned().into());
+    assert!(original.require_current(&[changed]).is_err());
 }

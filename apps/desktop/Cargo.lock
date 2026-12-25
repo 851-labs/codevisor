@@ -1851,6 +1851,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "desktop-core",
+ "desktop-projects",
  "desktop-ui",
  "gpui",
  "gpui-component",

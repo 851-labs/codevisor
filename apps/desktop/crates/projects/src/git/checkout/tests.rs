@@ -210,3 +210,17 @@ fn revoking_the_source_invalidates_both_preflight_and_late_results() {
     assert!(target.checked().is_err());
     assert!(target.accept(project("to", "late", REMOTE)).is_err());
 }
+
+#[test]
+fn replacing_a_checkout_at_the_same_path_invalidates_the_clone_plan() {
+    let routes = routes();
+    let plan = checkout(&routes).plan.unwrap();
+    let mut recreated = project("from", "source", REMOTE);
+    recreated.created_at = Some("2026-02-02T00:00:00Z".parse().unwrap());
+    assert!(!plan.matches_source(&recreated));
+    let registered_again = serde_json::from_value(json!({
+        "id":"source", "name":"Site", "createdAt":"2026-02-01", "repoKey":KEY, "repoUrl":REMOTE,
+        "locations":[{"id":"new","serverId":"from","folderPath":"/src/source","isGitRepository":true}]
+    })).unwrap();
+    assert!(!plan.matches_source(&registered_again));
+}
