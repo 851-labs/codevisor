@@ -210,6 +210,7 @@ impl Shell {
         )
         .detach();
         cx.set_global(profile.preferences.project_choices.clone());
+        Self::listen_for_project_defaults(cx);
         cx.observe_global::<desktop_projects::ProjectPreferences>(|shell, cx| {
             let projects = cx.global::<desktop_projects::ProjectPreferences>().clone();
             shell.profile.update(cx, |profile, _| {

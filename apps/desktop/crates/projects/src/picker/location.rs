@@ -3,6 +3,8 @@ mod options;
 mod view;
 
 use anyhow::Context as _;
+use desktop_core::navigation::{DefaultChange, WorktreeBase};
+use desktop_ui::project_defaults::{Edit, Member};
 use desktop_ui::{run, run_in};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, Pixels, Point, Task, Window,
@@ -89,6 +91,35 @@ impl RunLocation {
         cx.notify();
     }
 
+    fn saved_defaults(&self, draft: &crate::setup::Draft) -> Option<Edit> {
+        let members = draft
+            .members()
+            .filter(|member| member.is_git())
+            .map(|member| {
+                Some(Member {
+                    connection: self.routes.checked(member.machine()?).ok()?.connection_id(),
+                    project: member.id.clone(),
+                    repository: member.repository()?.into(),
+                    folder: member.folder_id()?.into(),
+                    path: member.path().into(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let mut changes = Vec::new();
+        if draft.changes_base() {
+            changes.push(DefaultChange::WorktreeBase(Some(WorktreeBase {
+                remote: draft.base().remote.clone(),
+                branch: draft.base().branch.clone(),
+            })));
+        }
+        if draft.remember && draft.location_changed() {
+            changes.push(DefaultChange::DefaultRunLocation(
+                draft.location.key().into(),
+            ));
+        }
+        (!changes.is_empty() && !members.is_empty()).then_some(Edit::Saved { members, changes })
+    }
+
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.panel, Panel::Options) {
             return;
@@ -98,6 +129,7 @@ impl RunLocation {
         };
 
         self.error = None;
+        let defaults = self.saved_defaults(draft);
         let task = run_in(
             window,
             cx,
@@ -121,6 +153,9 @@ impl RunLocation {
                 });
                 this.error = result.unwrap_or_else(|err| Some(err.to_string()));
                 if this.error.is_none() {
+                    if let Some(defaults) = defaults {
+                        defaults.submit(cx);
+                    }
                     this.finish(cx);
                 } else {
                     if this.options.direct {

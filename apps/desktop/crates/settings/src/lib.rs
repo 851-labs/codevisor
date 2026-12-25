@@ -82,6 +82,7 @@ pub struct SettingsPane {
     plugin_callback_scheme: Option<String>,
     harness_routes: harnesses::HarnessRoutes,
     project_routes: projects::ProjectRoutes,
+    projects_dirty: bool,
     update_routes: updates::UpdateRoutes,
     notification_state: notifications::NotificationState,
     voice: VoiceState,
@@ -155,6 +156,7 @@ impl SettingsPane {
             plugin_callback_scheme: None,
             harness_routes: Default::default(),
             project_routes: Default::default(),
+            projects_dirty: false,
             update_routes: Default::default(),
             notification_state: Default::default(),
             offered_setups: Default::default(),
@@ -388,6 +390,7 @@ impl SettingsPane {
                 self.run(cx, cancel, |pane, (), cx| pane.saved(cx));
             }
         }
+        self.refresh_changed_projects(cx);
         cx.notify();
         false
     }

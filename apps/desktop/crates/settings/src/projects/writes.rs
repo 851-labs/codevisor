@@ -1,5 +1,7 @@
 use super::*;
 use anyhow::{Context as _, ensure};
+use desktop_core::navigation::{DefaultChange, WorktreeBase};
+use desktop_ui::project_defaults::{Edit, Member};
 use model::Base;
 use std::collections::BTreeMap;
 
@@ -30,11 +32,48 @@ impl Change {
             };
             let change = self.clone();
             let deleting = matches!(change, Self::Delete { .. });
+            let edit = change.shared_edit(&group);
             pane.run(
                 cx,
                 async move { Ok(change.apply(&group).await) },
-                move |pane, outcome, cx| outcome.finish(pane, deleting, cx),
+                move |pane, outcome, cx| {
+                    if matches!(outcome, Outcome::Saved)
+                        && let Some(edit) = edit
+                    {
+                        edit.submit(cx);
+                    }
+                    outcome.finish(pane, deleting, cx)
+                },
             );
+        })
+    }
+
+    fn shared_edit(&self, group: &Group) -> Option<Edit> {
+        let change = match self {
+            Self::Base(base) => {
+                DefaultChange::WorktreeBase(base.as_ref().map(|base| WorktreeBase {
+                    remote: base.remote.clone(),
+                    branch: base.branch.clone(),
+                }))
+            }
+            Self::RunLocation(key) => DefaultChange::DefaultRunLocation((*key).into()),
+            _ => return None,
+        };
+        let members = group
+            .git()
+            .map(|checkout| {
+                Some(Member {
+                    connection: checkout.machine.connection(),
+                    project: checkout.project.id.clone(),
+                    repository: checkout.project.repo_key.clone()?,
+                    folder: checkout.location.id.clone(),
+                    path: checkout.location.folder_path.clone(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        (!members.is_empty()).then_some(Edit::Saved {
+            members,
+            changes: vec![change],
         })
     }
 

@@ -198,3 +198,42 @@ fn repository_display_omits_secrets() {
         "host:org/repo.git"
     );
 }
+
+#[test]
+fn machine_labels_show_only_conflicting_defaults_in_a_shared_repository() {
+    let routes = ProjectRoutes::default();
+    let repo = Some("example.test/desktop");
+    let mut group = active(
+        &Machine::fixture(&routes, "local"),
+        vec![project("local", "app", repo)],
+    );
+    let mut remote = project("peer", "peer-app", repo);
+    remote["worktreeBase"] = json!({"remote":"origin","branch":"release/candidate"});
+    remote["defaultRunLocation"] = json!("newWorktree");
+    group.extend(active(&Machine::fixture(&routes, "peer"), vec![remote]));
+    let mut group = Group::by_repository(group).remove(0);
+    let labels = |group: &Group| {
+        group
+            .members
+            .iter()
+            .map(|row| row.different_defaults(group.differences()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        labels(&group),
+        [
+            Some("origin/main (default) · Project directory".into()),
+            Some("origin/release/candidate · New worktree".into())
+        ]
+    );
+    group.members[0].project.default_run_location = Some("newWorktree".into());
+    assert_eq!(
+        labels(&group),
+        [
+            Some("origin/main (default)".into()),
+            Some("origin/release/candidate".into())
+        ]
+    );
+    group.members[1].project.worktree_base = None;
+    assert_eq!(labels(&group), [None, None]);
+}

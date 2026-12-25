@@ -220,6 +220,10 @@ impl Route {
                 && client.machine_scope(&expected).is_some(),
             "{CHANGED}"
         );
+        self.identify(Identity {
+            id: expected.id.clone(),
+            machine_id: expected.machine_id.clone(),
+        })?;
         self.expected = Some(Arc::new(expected));
         Ok(())
     }

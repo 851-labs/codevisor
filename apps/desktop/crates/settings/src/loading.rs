@@ -3,6 +3,7 @@ use SettingsTab::*;
 
 impl SettingsPane {
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.projects_dirty = false;
         self.chooser = None;
         self.error = None;
         self.poll = None;

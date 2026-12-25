@@ -308,8 +308,12 @@ fn filter_imports(projects: &mut Vec<Project>, sessions: Vec<Session>) {
 
 fn date<'de, D: Deserializer<'de>>(decoder: D) -> Result<Option<DateTime<Utc>>, D::Error> {
     let value = String::deserialize(decoder)?;
-    Ok(value.parse().ok().or_else(|| {
+    Ok(created(&value))
+}
+
+pub(crate) fn created(value: &str) -> Option<DateTime<Utc>> {
+    value.parse().ok().or_else(|| {
         let date = value.parse::<NaiveDate>().ok()?;
         Some(date.and_hms_opt(0, 0, 0)?.and_utc())
-    }))
+    })
 }

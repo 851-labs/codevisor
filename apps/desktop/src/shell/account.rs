@@ -179,6 +179,7 @@ impl Shell {
                 desktop_chat::model_picker::Catalog::expire(None, cx);
                 self.profile.update(cx, |profile, _| {
                     profile.preferences.sidebar.signed_out();
+                    profile.preferences.shared_projects = Default::default();
                     profile.save();
                 });
                 if let Some(index) = self.current {
@@ -188,6 +189,7 @@ impl Shell {
                 }
 
                 self.machines = Default::default();
+                desktop_ui::project_defaults::publish(Default::default(), cx);
                 self.forget_cloud(cx);
                 self.drop_relays(None, w, cx);
                 self.update_cloud(None, w, cx);

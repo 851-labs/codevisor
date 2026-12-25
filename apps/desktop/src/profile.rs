@@ -40,6 +40,11 @@ pub struct Preferences {
     direct_paths_requested: bool,
     pub preference_device: Option<uuid::Uuid>,
     pub project_choices: desktop_projects::ProjectPreferences,
+    #[serde(
+        deserialize_with = "sidebar::preference",
+        skip_serializing_if = "sidebar::projects::Registry::is_empty"
+    )]
+    pub(crate) shared_projects: sidebar::projects::Registry,
     pub last_server: Option<String>,
     pub pending_credentials: restoration::PendingCredentials,
     pub remembered: BTreeMap<String, SavedServer>,

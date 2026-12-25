@@ -18,6 +18,15 @@ pub(crate) enum Location {
     NewWorktree,
 }
 
+impl Location {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::ProjectDirectory => "projectDirectory",
+            Self::NewWorktree => "newWorktree",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 pub(crate) struct Base {
     pub remote: String,
