@@ -1,6 +1,6 @@
 use super::Selection;
 use crate::x11;
-use anyhow::Context;
+use anyhow::{Context, Result};
 use gpui::{AnyWindowHandle, App, AsyncApp, PathPromptOptions, Subscription, Task, Window};
 use gtk::{
     FileChooserAction, FileChooserDialog, ResponseType, gdk,
@@ -11,27 +11,53 @@ use gtk::{
     prelude::*,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::rc::Rc;
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 pub(super) async fn choose(
     cx: &mut AsyncApp,
     owner: Option<AnyWindowHandle>,
     options: PathPromptOptions,
 ) -> Selection {
-    let pump = cx
-        .update(x11::pump)
-        .context("Could not start the GTK file picker")?;
-    let mut dialog = Dialog::new(&options, pump);
-    let _closed = if let Some(owner) = owner {
-        let Ok(subscription) = owner.update(cx, |_, window, cx| dialog.attach(window, cx)) else {
-            return Ok(None);
-        };
-        Some(subscription)
-    } else {
-        None
+    let (title, action) = match (options.files, options.directories) {
+        (true, true) => ("Open Files or Folders", FileChooserAction::Open),
+        (false, true) => ("Open Folder", FileChooserAction::SelectFolder),
+        _ => ("Open File", FileChooserAction::Open),
     };
-    let response = dialog.chooser.run_future().await;
-    Ok((response == ResponseType::Accept).then(|| dialog.chooser.filenames()))
+    let accept = options.prompt.as_deref().unwrap_or("Open");
+    let mut dialog = Dialog::new(cx, title, action, accept)?;
+    dialog.chooser.set_select_multiple(options.multiple);
+    if options.files && options.directories {
+        add_mode_switch(&dialog.chooser, options.multiple);
+    }
+    Ok(dialog
+        .accepted(cx, owner)
+        .await
+        .then(|| dialog.chooser.filenames()))
+}
+
+pub(super) async fn save(
+    cx: &mut AsyncApp,
+    owner: Option<AnyWindowHandle>,
+    directory: &Path,
+    name: &str,
+) -> Selection<PathBuf> {
+    let mut dialog = Dialog::new(cx, "Save File", FileChooserAction::Save, "Save")?;
+    dialog.chooser.set_do_overwrite_confirmation(true);
+    if directory.is_absolute() {
+        dialog.chooser.set_current_folder(directory);
+    }
+    dialog.chooser.set_current_name(name);
+    if !dialog.accepted(cx, owner).await {
+        return Ok(None);
+    }
+    let file = dialog
+        .chooser
+        .filename()
+        .context("Choose a local destination")?;
+    Ok(Some(file))
 }
 
 struct Dialog {
@@ -41,13 +67,15 @@ struct Dialog {
 }
 
 impl Dialog {
-    fn new(options: &PathPromptOptions, pump: Rc<Task<()>>) -> Self {
-        let (title, action) = match (options.files, options.directories) {
-            (true, true) => ("Open Files or Folders", FileChooserAction::Open),
-            (false, true) => ("Open Folder", FileChooserAction::SelectFolder),
-            _ => ("Open File", FileChooserAction::Open),
-        };
-        let accept = options.prompt.as_deref().unwrap_or("Open");
+    fn new(
+        cx: &mut AsyncApp,
+        title: &str,
+        action: FileChooserAction,
+        accept: &str,
+    ) -> Result<Self> {
+        let pump = cx
+            .update(x11::pump)
+            .context("Could not start the GTK file picker")?;
         let dialog = FileChooserDialog::with_buttons(
             Some(title),
             None::<&gtk::Window>,
@@ -59,20 +87,28 @@ impl Dialog {
         );
         dialog.set_modal(true);
         dialog.set_local_only(true);
-        dialog.set_select_multiple(options.multiple);
         dialog.set_default_response(ResponseType::Accept);
-        if options.files && options.directories {
-            add_mode_switch(&dialog, options.multiple);
-        }
         dialog.connect_delete_event(|dialog, _| {
             dialog.response(ResponseType::Cancel);
             glib::Propagation::Stop
         });
-        Self {
+        Ok(Self {
             chooser: dialog,
             parent: None,
             pump,
-        }
+        })
+    }
+
+    async fn accepted(&mut self, cx: &mut AsyncApp, owner: Option<AnyWindowHandle>) -> bool {
+        let _closed = if let Some(owner) = owner {
+            let Ok(subscription) = owner.update(cx, |_, window, cx| self.attach(window, cx)) else {
+                return false;
+            };
+            Some(subscription)
+        } else {
+            None
+        };
+        self.chooser.run_future().await == ResponseType::Accept
     }
 
     fn attach(&mut self, window: &Window, cx: &App) -> Subscription {

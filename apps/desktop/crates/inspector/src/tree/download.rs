@@ -69,7 +69,15 @@ impl Tree {
                     &item.name,
                     cx,
                     |tree, result, cx| {
-                        tree.message = transfer::reveal(result, cx);
+                        tree.message = match result {
+                            Ok(Some(path)) => {
+                                cx.reveal_path(&path);
+                                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                                Some(format!("Saved {name}"))
+                            }
+                            Ok(None) => None,
+                            Err(error) => Some(error.to_string()),
+                        };
                     },
                 );
             }

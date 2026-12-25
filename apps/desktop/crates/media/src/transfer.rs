@@ -21,7 +21,7 @@ pub fn download<T: 'static>(
     done: impl FnOnce(&mut T, Result<Option<PathBuf>>, &mut Context<T>) + 'static,
 ) {
     let name = suggested_name(name);
-    let selected = cx.prompt_for_new_path(Path::new("."), Some(&name));
+    let selected = desktop_ui::prompt_for_new_path(cx, Path::new("."), &name);
     cx.spawn(async move |weak, cx| {
         let result = match selected.await {
             Ok(Ok(Some(path))) => desktop_core::background(save(client, url, path))

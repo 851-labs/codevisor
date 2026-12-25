@@ -131,7 +131,7 @@ impl TranscriptPane {
         if file.source.local_data() {
             let source = file.source.clone();
             let name = transfer::suggested_name(file.download_name());
-            let picker = cx.prompt_for_new_path(Path::new("."), Some(&name));
+            let picker = desktop_ui::prompt_for_new_path(cx, Path::new("."), &name);
             let work = async move {
                 let Ok(selected) = picker.await else {
                     return Ok(None);
