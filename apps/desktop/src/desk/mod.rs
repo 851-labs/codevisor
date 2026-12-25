@@ -131,7 +131,7 @@ pub struct Desk {
     account_visible: bool,
     plugin_sign_in: Option<(String, desktop_chat::PluginCloudSignInRequested)>,
     context_menu: Option<gpui::EntityId>,
-    split_drop: Option<(String, Direction)>,
+    split_drop: Option<crate::layout::SplitDrop>,
     floats: floating::Positioning,
     control_task: Option<Task<()>>,
     _feed: Task<()>,

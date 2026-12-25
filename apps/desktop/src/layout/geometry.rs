@@ -1,8 +1,8 @@
 use super::{DIVIDER, Direction, Layout, Tree, floating::Size};
 use std::borrow::Cow;
 
-const MIN_WIDTH: f32 = 320.;
-const MIN_HEIGHT: f32 = 280.;
+pub(super) const MIN_WIDTH: f32 = 320.;
+pub(super) const MIN_HEIGHT: f32 = 280.;
 
 pub(super) fn valid_ratio(value: f32) -> Option<f32> {
     (value > 0. && value < 1.).then_some(value)

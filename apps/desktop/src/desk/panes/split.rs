@@ -1,12 +1,13 @@
 mod activity;
 
 use super::{Desk, Pane};
-use crate::layout::{Direction, LocalTab, floating::Size};
+use crate::layout::{Direction, LocalTab};
 use desktop_core::{ConnectionId, navigation::Session};
 use desktop_inspector::tool_icons::{self, ToolIcon};
 use desktop_ui::{icon, row};
 use gpui::{
-    Context, Div, EntityId, FontWeight, Render, Role, Stateful, Window, div, prelude::*, px,
+    Context, Div, FontWeight, Render, Role, Stateful, Subscription, WeakEntity, Window, div,
+    prelude::*, px, relative,
 };
 use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
@@ -104,36 +105,53 @@ impl Desk {
 
 #[derive(Clone)]
 struct SplitDrag {
-    owner: EntityId,
+    owner: WeakEntity<Desk>,
+    workspace: String,
     source: String,
     label: String,
 }
 
-impl Render for SplitDrag {
+struct SplitPreview {
+    drag: SplitDrag,
+    _cancel: Subscription,
+}
+
+impl Render for SplitPreview {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let glyph = self.drag.owner.upgrade().and_then(|owner| {
+            let desk = owner.read(cx);
+            let pane = desk.nav.pane(&self.drag.source)?;
+            Some(desk.pane_icon(pane, 13., cx))
+        });
+        row()
+            .gap(px(7.))
+            .max_w(px(280.))
             .rounded(px(8.))
             .py(px(5.))
             .px(px(10.))
             .bg(cx.theme().background)
             .shadow_md()
             .text_size(px(12.))
-            .child(self.label.clone())
+            .children(glyph)
+            .child(div().min_w_0().truncate().child(self.drag.label.clone()))
     }
 }
 
-fn edge(x: f32, y: f32) -> Direction {
-    if x.min(1. - x) < y.min(1. - y) {
-        if x < 0.5 {
-            Direction::Left
-        } else {
-            Direction::Right
-        }
-    } else if y < 0.5 {
-        Direction::Up
-    } else {
-        Direction::Down
-    }
+fn preview(edge: Direction, cx: &Context<Desk>) -> Div {
+    let color = cx.theme().ring;
+    let region = div()
+        .absolute()
+        .rounded(px(6.))
+        .bg(color.opacity(0.12))
+        .border_1()
+        .border_color(color.opacity(0.4));
+    let half = relative(0.5);
+    div().absolute().inset_0().m(px(2.)).child(match edge {
+        Direction::Left => region.left_0().w(half).h_full(),
+        Direction::Right => region.right_0().w(half).h_full(),
+        Direction::Up => region.top_0().h(half).w_full(),
+        Direction::Down => region.bottom_0().h(half).w_full(),
+    })
 }
 
 impl Desk {
@@ -147,7 +165,8 @@ impl Desk {
         let name = pane.id.clone();
         let activate = name.clone();
         let drag = SplitDrag {
-            owner: cx.entity_id(),
+            owner: cx.weak_entity(),
+            workspace: pane.workspace_id.clone(),
             source: name.clone(),
             label: title.clone(),
         };
@@ -171,7 +190,22 @@ impl Desk {
                     .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                         window.prevent_default()
                     })
-                    .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+                    .on_drag(drag, |drag, _, window, cx| {
+                        let source = window.window_handle();
+                        let cancel = cx.intercept_keystrokes(move |event, window, cx| {
+                            if event.keystroke.key == "escape"
+                                && source == window.window_handle()
+                                && cx.stop_active_drag(window)
+                            {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        });
+                        cx.new(|_| SplitPreview {
+                            drag: drag.clone(),
+                            _cancel: cancel,
+                        })
+                    })
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if this.current().is_none_or(|pane| pane.id != activate) {
                             this.select_pane(&activate, w, cx);
@@ -201,6 +235,17 @@ impl Desk {
             .child(self.pane_actions(&name, cx))
     }
 
+    fn accepts_split_drag(&self, drag: &SplitDrag, window: &Window, cx: &Context<Self>) -> bool {
+        drag.owner == cx.weak_entity()
+            && self.state.selected.as_ref() == Some(&drag.workspace)
+            && !self.archived()
+            && self.bot_pages.layout(&drag.workspace).is_none()
+            && !window.has_active_prompt()
+            && !self.modal_open()
+            && self.context_menu.is_none()
+            && self.panels.drawer.is_none()
+    }
+
     pub(super) fn split_target(
         &self,
         element: Stateful<Div>,
@@ -209,91 +254,58 @@ impl Desk {
     ) -> Stateful<Div> {
         let target = id.to_owned();
         let accept = target.clone();
-        let owner = cx.entity_id();
         let highlight = self
             .split_drop
             .as_ref()
-            .filter(|(leaf, _)| leaf == id && cx.has_active_drag());
+            .filter(|drop| drop.target == id && cx.has_active_drag());
         element
+            .relative()
             .on_drag_move::<SplitDrag>(cx.listener(
-                move |desk, e: &gpui::DragMoveEvent<SplitDrag>, _, cx| {
-                    let drag = e.drag(cx);
-                    if drag.owner != owner
-                        || drag.source == target
-                        || !e.bounds.contains(&e.event.position)
-                    {
-                        return;
-                    }
-                    let delta = e.event.position - e.bounds.origin;
-                    let next = edge(
-                        delta.x / e.bounds.size.width,
-                        delta.y / e.bounds.size.height,
-                    );
-                    let area = Size {
-                        width: e.bounds.size.width.into(),
-                        height: e.bounds.size.height.into(),
-                    };
-                    if !next.can_split(area) {
-                        if desk.split_drop.take().is_some() {
+                move |desk, e: &gpui::DragMoveEvent<SplitDrag>, window, cx| {
+                    if !e.bounds.contains(&e.event.position) {
+                        if desk
+                            .split_drop
+                            .as_ref()
+                            .is_some_and(|drop| drop.target == target)
+                        {
+                            desk.split_drop = None;
                             cx.notify();
                         }
                         return;
                     }
-                    if desk
-                        .split_drop
-                        .as_ref()
-                        .is_none_or(|(leaf, d)| leaf != &target || *d != next)
-                    {
-                        desk.split_drop = Some((target.clone(), next));
+                    let drag = e.drag(cx);
+                    let delta = e.event.position - e.bounds.origin;
+                    let point = [
+                        delta.x / e.bounds.size.width,
+                        delta.y / e.bounds.size.height,
+                    ];
+                    let next = desk
+                        .layout()
+                        .filter(|_| desk.accepts_split_drag(drag, window, cx))
+                        .and_then(|layout| {
+                            layout.split_drop(&drag.source, &target, desk.floats.area, point)
+                        });
+                    if desk.split_drop != next {
+                        desk.split_drop = next;
                         cx.notify();
                     }
                 },
             ))
-            .when_some(highlight, |d, (_, edge)| {
-                let color = cx.theme().ring;
-                match edge {
-                    Direction::Left => d.border_l_2().border_color(color),
-                    Direction::Right => d.border_r_2().border_color(color),
-                    Direction::Up => d.border_t_2().border_color(color),
-                    Direction::Down => d.border_b_2().border_color(color),
-                }
-            })
+            .when_some(highlight, |d, drop| d.child(preview(drop.edge, cx)))
             .on_drop(cx.listener(move |desk, drag: &SplitDrag, window, cx| {
-                let Some((target, direction)) = desk.split_drop.take() else {
+                let Some(drop) = desk.split_drop.take() else {
                     return;
                 };
-                if owner != drag.owner || target != accept || drag.source == target {
+                cx.notify();
+                if drop.target != accept || !desk.accepts_split_drag(drag, window, cx) {
                     return;
                 }
-                let Some(layout) = desk
-                    .state
-                    .selected
-                    .as_ref()
-                    .and_then(|id| desk.state.layouts.get_mut(id))
-                else {
-                    return;
-                };
-                if !layout
-                    .active()
-                    .is_some_and(|tree| tree.contains(&target) && tree.contains(&drag.source))
+                if let Some(layout) = desk.state.layouts.get_mut(&drag.workspace)
+                    && drop.apply(layout, &drag.source, desk.floats.area)
                 {
-                    return;
+                    desk.show(true, window, cx);
+                    desk.save(cx);
                 }
-                layout.group(&drag.source, &target, direction);
-                desk.show(true, window, cx);
-                desk.save(cx);
             }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn a_drop_chooses_the_nearest_edge_in_normalized_pane_coordinates() {
-        assert_eq!(edge(0.1, 0.3), Direction::Left);
-        assert_eq!(edge(0.8, 0.5), Direction::Right);
-        assert_eq!(edge(0.7, 0.2), Direction::Up);
-        assert_eq!(edge(0.85, 0.91), Direction::Down);
     }
 }
