@@ -24,6 +24,7 @@ use gpui_kit_assets::IconName;
 
 impl Render for TranscriptPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.restore_find(window, cx);
         if self.media.viewer.is_none()
             && let Some(display) = self.cached_display()
         {

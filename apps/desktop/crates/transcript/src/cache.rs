@@ -120,6 +120,7 @@ struct Recent {
 
 struct Entry {
     session: Rc<str>,
+    archived: bool,
     latest: RefCell<Option<Rc<Snapshot>>>,
     place: RefCell<reading::Saved>,
 }
@@ -133,14 +134,18 @@ impl Recent {
         self.entries.remove(index)
     }
 
-    fn open(&mut self, session: Rc<str>) -> Rc<Entry> {
-        let entry = self.take(&session).unwrap_or_else(|| {
-            Rc::new(Entry {
-                session,
-                latest: RefCell::default(),
-                place: RefCell::default(),
-            })
-        });
+    fn open(&mut self, session: Rc<str>, archived: bool) -> Rc<Entry> {
+        let entry = self
+            .take(&session)
+            .filter(|entry| entry.archived == archived)
+            .unwrap_or_else(|| {
+                Rc::new(Entry {
+                    session,
+                    archived,
+                    latest: RefCell::default(),
+                    place: RefCell::default(),
+                })
+            });
         self.entries.push_front(entry.clone());
         self.entries.truncate(MAX_SESSIONS);
         entry
@@ -178,15 +183,9 @@ impl SessionCache {
     }
 
     fn restore(&mut self, store: &mut Connections) {
-        let Some(owner) = self.owner.upgrade() else {
+        let Some(entry) = self.bind(store, false) else {
             return;
         };
-        let Some(recent) = store.0.get_mut(owner.as_ref()) else {
-            return;
-        };
-        let entry = recent.open(self.session.clone());
-        self.entry = Some(Rc::downgrade(&entry));
-        self.reader.open(&entry);
         let Some(snapshot) = entry.latest.borrow().clone() else {
             return;
         };
@@ -196,6 +195,15 @@ impl SessionCache {
         self.display = Some(self.reader.preview(snapshot));
     }
 
+    fn bind(&mut self, store: &mut Connections, archived: bool) -> Option<Rc<Entry>> {
+        let owner = self.owner.upgrade()?;
+        let recent = store.0.get_mut(owner.as_ref())?;
+        let entry = recent.open(self.session.clone(), archived);
+        self.entry = Some(Rc::downgrade(&entry));
+        self.reader.open(&entry);
+        Some(entry)
+    }
+
     pub fn display(&self) -> Option<&Display> {
         self.entry.as_ref()?.upgrade()?;
         self.display.as_ref()
@@ -203,7 +211,9 @@ impl SessionCache {
 
     pub fn record(&mut self, snapshot: Snapshot) {
         self.finish_preview();
-        if let Some(entry) = self.entry.as_ref().and_then(Weak::upgrade) {
+        if let Some(entry) = self.entry.as_ref().and_then(Weak::upgrade)
+            && !entry.archived
+        {
             let mut latest = entry.latest.borrow_mut();
             if latest
                 .as_ref()
@@ -229,6 +239,20 @@ impl SessionCache {
 }
 
 impl TranscriptPane {
+    pub fn archived(
+        client: Client,
+        session_id: String,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut pane = Self::new(client, session_id, window, cx);
+        if let Some(mut cache) = SessionCache::pending(&pane.client, &pane.session_id, cx) {
+            cache.bind(cx.global_mut::<Connections>(), true);
+            pane.cache = Some(cache);
+        }
+        pane
+    }
+
     pub(crate) fn cached_display(&self) -> Option<&Display> {
         if self.ready || !self.rows.is_empty() {
             return None;

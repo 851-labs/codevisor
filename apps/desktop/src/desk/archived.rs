@@ -54,7 +54,7 @@ impl Desk {
             self.archived_chat = session.map(|(client, session)| Archive {
                 connection: client.connection_id(),
                 id: session.id.clone(),
-                transcript: cx.new(|cx| TranscriptPane::new(client, session.id, w, cx)),
+                transcript: cx.new(|cx| TranscriptPane::archived(client, session.id, w, cx)),
             });
         }
     }

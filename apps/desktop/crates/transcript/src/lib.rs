@@ -197,7 +197,7 @@ impl TranscriptPane {
         };
         let feed = source.map(|source| source.subscribe(&client, &session_id, cx));
         cx.on_release(|pane, cx| {
-            pane.remember_position();
+            pane.remember_position(cx);
             if let Some(conversation) = &mut pane.conversation {
                 conversation.typing.release(cx);
             }
