@@ -4,8 +4,10 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=src/preview/macos.m");
+    println!("cargo:rerun-if-changed=src/drag/macos.m");
     cc::Build::new()
         .file("src/preview/macos.m")
+        .file("src/drag/macos.m")
         .flag("-fobjc-arc")
         .compile("desktop_media");
     for name in [

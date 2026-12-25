@@ -1,6 +1,8 @@
 pub mod attachment;
 pub mod clipboard;
 pub mod document;
+#[cfg(target_os = "macos")]
+pub mod drag;
 pub mod keyboard;
 pub mod paths;
 pub mod preview;
