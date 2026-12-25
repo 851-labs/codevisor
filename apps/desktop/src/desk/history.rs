@@ -56,8 +56,8 @@ impl Row {
                 let ws = nav.workspace(&target.workspace)?;
                 (ws.server_id == server
                     && ws.is_archived == *archived
-                    && !nav.project(&ws.project_id)?.is_bot)
-                    .then_some(Reopen::Workspace(target))
+                    && !super::bots::in_bot_sidebar(ws, nav.project(&ws.project_id)?))
+                .then_some(Reopen::Workspace(target))
             }
         }
     }

@@ -180,11 +180,12 @@ impl Delta {
         self.changes.event_cursor
     }
 
-    pub fn archives_workspace(&self, id: &str) -> bool {
+    pub fn workspace_archive_state(&self, id: &str) -> Option<bool> {
         self.changes
             .workspaces
             .iter()
-            .any(|ws| ws.id.eq_ignore_ascii_case(id) && ws.is_archived)
+            .find(|ws| ws.id.eq_ignore_ascii_case(id))
+            .map(|ws| ws.is_archived)
     }
 
     pub fn affects_bot_navigation(&self) -> bool {

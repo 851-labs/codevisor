@@ -207,3 +207,23 @@ fn a_replacement_guest_or_stale_layout_cannot_focus_a_foreign_chat() {
     nav.panes.remove(0);
     assert!(workspace(&nav, "home", &saved, None, Some("guest")).is_none());
 }
+
+#[test]
+fn code_memory_accepts_an_archived_helper_without_claiming_its_bot() {
+    let nav = crate::desk::archived::archived_helper();
+    let mut saved = Workspace {
+        chat: None,
+        archived: true,
+        ..selection()
+    };
+    assert_eq!(
+        workspace(&nav, "home", &saved, None, None)
+            .unwrap()
+            .workspace,
+        "workspace"
+    );
+    assert!(workspace(&nav, "other", &saved, None, None).is_none());
+    saved.id = "home".into();
+    saved.archived = false;
+    assert!(workspace(&nav, "home", &saved, None, None).is_none());
+}

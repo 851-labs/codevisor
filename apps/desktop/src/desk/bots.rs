@@ -14,12 +14,19 @@ use super::{
 };
 use crate::profile::Profile;
 use desktop_bots::{BotEditorOptions, BotEvent, BotSidebar, BotsHome};
-use desktop_core::{Client, ConnectionId, navigation::Machine};
+use desktop_core::{
+    Client, ConnectionId,
+    navigation::{Machine, Project, Workspace},
+};
 use gpui::{Context, Entity, Window, prelude::*};
 
 pub(super) struct Bots {
     pub home: Entity<BotsHome>,
     pub sidebar: Entity<BotSidebar>,
+}
+
+pub(super) fn in_bot_sidebar(workspace: &Workspace, project: &Project) -> bool {
+    project.is_bot && !workspace.is_archived
 }
 
 impl Desk {
@@ -82,6 +89,9 @@ impl Desk {
             this.sync_bot_outboxes(cx);
             if this.bot_sources_changed(cx) {
                 this.refresh_agent_sources(w, cx);
+            }
+            if this.visible && this.archived() {
+                this.sync_archive_chat(w, cx);
             }
             if this.bots.is_some() && this.workspace().is_some() {
                 if this.visible && !this.restoring_selection() {
@@ -227,7 +237,7 @@ impl Desk {
         if let Some(workspace) = self.workspace()
             && let Some(project) = self.nav.project(&workspace.project_id)
         {
-            self.configure_mode(project.is_bot, w, cx);
+            self.configure_mode(in_bot_sidebar(workspace, project), w, cx);
         }
         if let Some(bots) = &self.bots {
             let id = self.workspace().and_then(|ws| ws.main_session_id.clone());

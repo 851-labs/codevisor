@@ -258,3 +258,25 @@ fn navigating_inside_a_bot_preserves_forward_but_a_different_bot_starts_a_new_pa
     assert_eq!(h.index(false, |_| true), None);
     assert_eq!(h.visits.len(), 3);
 }
+
+#[test]
+fn history_reopens_an_archived_helper_only_while_it_remains_archived() {
+    let mut nav = crate::desk::archived::archived_helper();
+    let entry = Row::Workspace {
+        target: Destination {
+            workspace: "workspace".into(),
+            pane: "main".into(),
+        },
+        archived: true,
+    };
+    let resolves = |server, nav: &Navigation| {
+        matches!(
+            entry.resolve(server, nav, |_| false, |_, _| false),
+            Some(Reopen::Workspace(target)) if target.pane == "main"
+        )
+    };
+    assert!(resolves("home", &nav));
+    assert!(!resolves("other", &nav));
+    nav.workspaces[1].is_archived = false;
+    assert!(!resolves("home", &nav));
+}

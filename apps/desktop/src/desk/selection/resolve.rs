@@ -273,7 +273,7 @@ fn workspace(
     if ws.server_id != server
         || ws.is_archived != saved.archived
         || ws.project_id != saved.project
-        || nav.project(&ws.project_id)?.is_bot
+        || crate::desk::bots::in_bot_sidebar(ws, nav.project(&ws.project_id)?)
     {
         return None;
     }

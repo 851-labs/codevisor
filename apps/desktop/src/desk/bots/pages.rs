@@ -197,6 +197,48 @@ impl Desk {
         changed
     }
 
+    pub(in crate::desk) fn restored_agent_page(
+        &mut self,
+        session: &str,
+        home: &str,
+        cx: &App,
+    ) -> Option<Destination> {
+        let ws = self.workspace()?;
+        if !self.helper_home(ws, cx)?.eq_ignore_ascii_case(home) {
+            return None;
+        }
+        let path = self.bot_path(&self.machine.id, session, cx)?;
+        if path.agents.is_empty() || !path.home.session.eq_ignore_ascii_case(home) {
+            return None;
+        }
+        let target = Destination {
+            pane: self.page_primary(&path)?.id.clone(),
+            workspace: path.workspace.clone(),
+        };
+        self.install_agent(&target.pane, self.client.connection_id(), path, cx)
+            .then_some(target)
+    }
+
+    fn install_agent(&mut self, id: &str, source: ConnectionId, path: BotPath, cx: &App) -> bool {
+        if self
+            .bot_pages
+            .agents
+            .get(id)
+            .is_some_and(|page| page.path == path && page.connection == source)
+        {
+            return true;
+        }
+        let Some(agent) = self
+            .agent_page(path, cx)
+            .filter(|page| page.connection == source && page.pane.id == id)
+        else {
+            return false;
+        };
+        self.bot_pages.agents.insert(id.to_owned(), agent);
+        self.views.remove(id);
+        true
+    }
+
     pub(in crate::desk) fn route_bot_page(
         &mut self,
         source: ConnectionId,
@@ -244,22 +286,10 @@ impl Desk {
             if self.bot_pages.agents.remove(&id).is_some() {
                 self.views.remove(&id);
             }
-        } else if !self
-            .bot_pages
-            .agents
-            .get(&id)
-            .is_some_and(|page| page.path == path && page.connection == source)
-        {
-            let Some(agent) = self
-                .agent_page(path, cx)
-                .filter(|page| page.connection == source)
-            else {
-                self.notice = Some("Couldn’t open the agent’s project on this machine.".into());
-                cx.notify();
-                return true;
-            };
-            self.bot_pages.agents.insert(id.clone(), agent);
-            self.views.remove(&id);
+        } else if !self.install_agent(&id, source, path, cx) {
+            self.notice = Some("Couldn’t open the agent’s project on this machine.".into());
+            cx.notify();
+            return true;
         }
         let tool = self.pending_tool.take().filter(|(chat, _)| chat == session);
         self.navigate(Some(target), w, cx);

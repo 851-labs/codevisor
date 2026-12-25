@@ -283,6 +283,29 @@ mod tests {
     }
 
     #[test]
+    fn archived_helper_has_a_separate_live_bot_home_only_when_both_records_agree() {
+        let mut nav = same_project();
+        let home = |nav: &Navigation| {
+            nav.bot_helper_home("desk", &nav.workspaces[1], ["Root"])
+                .map(|s| s.id.clone())
+        };
+        nav.workspaces[1].is_archived = true;
+        assert!(home(&nav).is_none());
+        nav.sessions[1].is_archived = true;
+        assert_eq!(home(&nav).as_deref(), Some("Root"));
+        assert!(
+            nav.bot_helper_home("desk", &nav.workspaces[1], ["child"])
+                .is_none()
+        );
+        nav.sessions[1].is_archived = false;
+        assert!(home(&nav).is_none());
+        nav.sessions[1].is_archived = true;
+        nav.sessions[0].is_archived = true;
+        nav.workspaces[0].is_archived = true;
+        assert!(home(&nav).is_none());
+    }
+
+    #[test]
     fn a_separate_helper_requires_a_single_confirmed_live_bot_home() {
         let nav = same_project();
         let lookup = |nav: &Navigation| {

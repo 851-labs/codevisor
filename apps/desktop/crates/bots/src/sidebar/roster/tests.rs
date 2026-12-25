@@ -364,3 +364,17 @@ fn section_drags_treat_the_header_and_its_visible_bots_as_a_single_block() {
     assert_eq!(over(4, false), None);
     assert_eq!(over(5, false), None);
 }
+
+#[test]
+fn a_bot_project_has_one_owner_on_its_machine_even_after_bot_archive() {
+    let mut roster = roster();
+    for row in &mut roster.conversations {
+        row.bot.server_id = if row.bot.id == "d" { "mac" } else { "linux" }.into();
+        row.bot.project_id = "Shared".into();
+    }
+    assert!(roster.project_bot("mac", "shared").unwrap().is_archived);
+    assert!(roster.project_bot("linux", "shared").is_none());
+    assert!(roster.project_bot("mac", "other").is_none());
+    assert!(roster.project_bot("unknown", "shared").is_none());
+    assert!(roster.project_bot("mac", "").is_none());
+}

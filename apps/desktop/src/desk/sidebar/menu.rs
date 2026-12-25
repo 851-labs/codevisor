@@ -177,6 +177,8 @@ impl Menu {
         let archived = ws.is_archived;
         let runner = desk.client.is_runner();
         let runner_project = runner && desk.runner_project().is_some();
+        let rename = !archived || !desk.nav.project(&ws.project_id).is_some_and(|p| p.is_bot);
+        let restore = archived && desk.restore_target(id, cx).is_some();
         if !archived {
             menu = menu
                 .item(
@@ -251,11 +253,12 @@ impl Menu {
             if archived || !runner_project {
                 return menu;
             }
-        } else {
+        } else if rename {
             menu = menu.item(self.rename_item(row));
         }
         let archive = if archived {
             self.row_item("Restore", row, Action::Restore)
+                .disabled(!restore)
         } else {
             let target = row.clone();
             self.item("Archive…", move |desk, w, cx| {

@@ -485,7 +485,8 @@ impl Desk {
                     .state
                     .selected
                     .as_deref()
-                    .is_some_and(|id| delta.archives_workspace(id))
+                    .and_then(|id| delta.workspace_archive_state(id))
+                    .is_some_and(|archived| archived != self.archived())
                 {
                     self.archive_selection(cx)
                 } else {

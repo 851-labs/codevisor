@@ -153,3 +153,16 @@ fn runner_snapshots_replace_all_tables_even_when_only_a_session_remains() {
         ["a", "b"]
     );
 }
+
+#[test]
+fn workspace_archive_state_exposes_both_transitions_without_unrelated_refreshes() {
+    let mut item = workspace("target", "a");
+    for archived in [true, false] {
+        item["isArchived"] = json!(archived);
+        let edit = batch(2, json!({"workspaces":[item]}));
+        assert_eq!(edit.workspace_archive_state("TARGET"), Some(archived));
+        assert_eq!(edit.workspace_archive_state("other"), None);
+    }
+    let session = batch(3, json!({"sessions":[session("one","renamed")]}));
+    assert_eq!(session.workspace_archive_state("target"), None);
+}

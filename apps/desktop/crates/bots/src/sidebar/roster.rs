@@ -119,6 +119,19 @@ impl Roster {
         self.conversations.iter().find(|c| c.bot.matches(id))
     }
 
+    pub fn project_bot(&self, machine: &str, project: &str) -> Option<&Bot> {
+        if machine.trim().is_empty() || project.trim().is_empty() {
+            return None;
+        }
+        let mut matches = self
+            .conversations
+            .iter()
+            .map(|entry| &entry.bot)
+            .filter(|bot| bot.server_id == machine && bot.project_id.eq_ignore_ascii_case(project));
+        let owner = matches.next()?;
+        matches.next().is_none().then_some(owner)
+    }
+
     pub fn active(&self) -> impl Iterator<Item = &Bot> {
         self.conversations
             .iter()

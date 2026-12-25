@@ -199,19 +199,29 @@ impl Desk {
                     && !self.archived(),
                 |d| d.child(self.tab_button(cx)),
             )
-            .when(self.archived() && !self.client.is_runner(), |d| {
-                d.child(
-                    crate::controls::pill("restore-workspace", "Restore workspace", cx)
-                        .map(|d| keyboard_button(d, cx))
-                        .map(desktop_ui::titlebar_control)
-                        .child("Restore workspace")
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            if let Some(ws) = this.workspace().filter(|ws| ws.is_archived) {
-                                this.change_archive(ws.id.clone(), false, w, cx);
-                            }
-                        })),
-                )
-            })
+            .when_some(
+                self.workspace()
+                    .filter(|ws| ws.is_archived)
+                    .and_then(|ws| self.restore_target(&ws.id, cx)),
+                |d, edit| {
+                    d.child(
+                        crate::controls::pill("restore-workspace", "Restore workspace", cx)
+                            .map(|d| keyboard_button(d, cx))
+                            .map(desktop_ui::titlebar_control)
+                            .child("Restore workspace")
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                if this
+                                    .workspace()
+                                    .is_some_and(|ws| ws.id == edit.workspace.id)
+                                    && this.visible
+                                    && !this.modal_open()
+                                {
+                                    this.restore_workspace(edit.clone(), w, cx);
+                                }
+                            })),
+                    )
+                },
+            )
             .when(
                 !self.docked_inspector() && self.workspace().is_some() && !self.archived(),
                 |d| d.child(self.inspector_toggle(cx)),

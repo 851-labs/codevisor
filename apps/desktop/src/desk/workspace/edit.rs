@@ -1,4 +1,5 @@
 mod archive;
+mod restore;
 mod runner;
 use super::Desk;
 use archive::Archive;
@@ -6,11 +7,10 @@ pub(in crate::desk) use archive::Archives;
 use desktop_core::{
     ConnectionId,
     navigation::{Navigation, Workspace},
-    segment,
 };
-use desktop_ui::run_in;
 use gpui::{Context, PromptButton, PromptLevel, Window};
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::json;
 
 const REVIEW: &str = "The workspace or its owner changed. Reopen Archive to review it.";
 
@@ -20,6 +20,11 @@ impl Desk {
         id: &str,
         cx: &gpui::App,
     ) -> Option<WorkspaceEdit> {
+        self.workspace_edit(id, cx)
+            .filter(|edit| !edit.workspace.is_archived || edit.bot.is_none())
+    }
+
+    fn workspace_edit(&self, id: &str, cx: &gpui::App) -> Option<WorkspaceEdit> {
         if self.loading || self.offline.is_some() || self.client.is_runner() {
             return None;
         }
@@ -42,14 +47,11 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !archive {
-            if !self.client.is_runner() && self.nav.workspace(&id).is_some_and(|ws| ws.is_archived)
-            {
-                self.restore_workspace(id, window, cx);
-            }
-            return;
+        if archive {
+            self.archive_workspace_on(self.client.connection_id(), &id, window, cx);
+        } else if let Some(edit) = self.restore_target(&id, cx) {
+            self.restore_workspace(edit, window, cx);
         }
-        self.archive_workspace_on(self.client.connection_id(), &id, window, cx);
     }
 
     pub(in crate::desk) fn archive_workspace_on(
@@ -105,28 +107,6 @@ impl Desk {
         })
         .detach();
     }
-
-    fn restore_workspace(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let path = format!("/v1/workspaces/{}", segment(&id));
-        let client = self.client.clone();
-        run_in(
-            window,
-            cx,
-            async move {
-                client
-                    .patch::<Value>(&path, &json!({"isArchived":false}))
-                    .await
-            },
-            move |this, result, _, _| {
-                if let Err(e) = result {
-                    this.notice = Some(format!("{e:#}"));
-                    return;
-                }
-                this.refresh();
-            },
-        )
-        .detach();
-    }
 }
 
 fn archive_message(workspace: &str, machine: &str) -> String {
@@ -151,6 +131,7 @@ fn code_workspace<'a>(nav: &'a Navigation, machine: &str, id: &str) -> Option<&'
     (ws.server_id == machine && !project.is_bot).then_some(ws)
 }
 
+#[derive(Clone)]
 pub(in crate::desk) struct WorkspaceEdit {
     pub(in crate::desk) workspace: Workspace,
     machine: String,
@@ -178,6 +159,7 @@ fn same_workspace(original: &Workspace, current: &Workspace) -> bool {
         && original.name == current.name
         && original.project_id == current.project_id
         && original.is_archived == current.is_archived
+        && original.archived_at == current.archived_at
         && original.root_directory == current.root_directory
         && original.default_checkout_id == current.default_checkout_id
 }

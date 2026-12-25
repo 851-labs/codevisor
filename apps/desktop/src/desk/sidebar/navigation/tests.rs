@@ -134,3 +134,17 @@ fn stepping_opens_the_launch_owner_and_skips_replaced_tabs_until_delivery() {
     assert!(matches!(destination(vec![starting], false),
         Some(Stop::Workspace(row)) if row.at == workspace.at && row.pane_id() == Some("side")));
 }
+
+#[test]
+fn archived_helper_actions_require_the_original_workspace_and_main_session() {
+    let (row, _) = fixture();
+    let mut nav = crate::desk::archived::archived_helper();
+    let archived = Row::new(row.at.connection, &nav.workspaces[1], None);
+    assert!(archived.matches("home", &nav));
+    assert!(!archived.matches("peer", &nav));
+    nav.workspaces[1].main_session_id = Some("another".into());
+    assert!(!archived.matches("home", &nav));
+    nav.workspaces[1].main_session_id = Some("session".into());
+    nav.workspaces[1].is_archived = false;
+    assert!(!archived.matches("home", &nav));
+}
