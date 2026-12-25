@@ -7,10 +7,12 @@ fn main() {
     println!("cargo:rerun-if-changed=src/preview/frames.h");
     println!("cargo:rerun-if-changed=src/drag/macos.m");
     println!("cargo:rerun-if-changed=src/sharing/macos.m");
+    println!("cargo:rerun-if-changed=src/photos/macos.m");
     cc::Build::new()
         .file("src/preview/macos.m")
         .file("src/drag/macos.m")
         .file("src/sharing/macos.m")
+        .file("src/photos/macos.m")
         .flag("-fobjc-arc")
         .compile("desktop_media");
     for name in [
@@ -18,7 +20,9 @@ fn main() {
         "AVFoundation",
         "AVKit",
         "CoreMedia",
+        "ImageIO",
         "PDFKit",
+        "PhotosUI",
         "Quartz",
         "UniformTypeIdentifiers",
     ] {

@@ -216,7 +216,7 @@ impl Launcher {
         let mut seen = std::collections::HashSet::new();
         sources.retain(|source| match source {
             Source::File(path) => seen.insert(path.clone()),
-            Source::Image(_) | Source::Annotation(..) | Source::Workspace(_) => true,
+            Source::Image(_) | Source::NamedImage(..) | Source::Workspace(_) => true,
         });
         if !self.attachments.fits(self.occupied(), sources.len()) {
             self.attachments.error = Some(format!("Attach up to {LIMIT} files per message."));

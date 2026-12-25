@@ -89,7 +89,7 @@ impl Launcher {
                     this.attachments.error = None;
                     this.attachments
                         .queued
-                        .push(Source::Annotation(name, image));
+                        .push(Source::NamedImage(name, image));
                     this.stage_next(field, cx);
                     Ok(())
                 })?

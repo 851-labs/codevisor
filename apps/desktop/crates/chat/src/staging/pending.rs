@@ -93,7 +93,7 @@ impl PendingFiles {
                     "The chosen file changed."
                 );
             }
-            Source::Annotation(name, image) => {
+            Source::NamedImage(name, image) => {
                 validate_name(&name)?;
                 self.copy(
                     root,

@@ -1,3 +1,4 @@
+mod choose;
 mod compose;
 mod gallery;
 mod pending;
@@ -10,6 +11,7 @@ mod tests;
 pub(crate) mod thumbnail;
 mod transfer;
 
+pub use choose::{PickedAttachments, PickedFile, pick_attachments};
 pub use compose::is_photo;
 use picker::{MissingFile, Reattach};
 pub(crate) use recovery::FileRetry;

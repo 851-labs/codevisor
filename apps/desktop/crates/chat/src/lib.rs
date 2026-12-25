@@ -1,7 +1,7 @@
 mod action;
 mod attachments;
 pub use attachments::{
-    FileStore as AttachmentStore, is_photo,
+    FileStore as AttachmentStore, PickedAttachments, PickedFile, is_photo, pick_attachments,
     thumbnail::{
         attachment_strip, attachment_tile, remove_attachment_button, staged_attachment_face,
     },
