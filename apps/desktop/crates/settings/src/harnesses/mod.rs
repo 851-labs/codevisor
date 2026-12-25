@@ -4,6 +4,7 @@ mod claude;
 mod credentials;
 mod devin;
 mod installation;
+mod installer;
 mod machines;
 mod overview;
 mod page;
@@ -57,7 +58,7 @@ struct Readiness {
     path: Option<String>,
     detail: Option<String>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 struct Install {
     id: String,
     label: String,
@@ -69,6 +70,7 @@ struct Install {
 #[serde(rename_all = "camelCase")]
 struct Lifecycle {
     phase: String,
+    method_id: Option<String>,
     failed_phase: Option<String>,
     terminal_id: Option<String>,
 }
@@ -151,7 +153,7 @@ impl Harness {
     fn status(&self) -> String {
         if let Some(l) = &self.lifecycle {
             match l.phase.as_str() {
-                "installing" => return "Installing…".into(),
+                "installing" => return self.installing(l.method_id.as_deref()),
                 "uninstalling" => return "Uninstalling…".into(),
                 "pendingUpdate" | "updating" => return "Updating…".into(),
                 "failed" => {
@@ -240,41 +242,10 @@ impl Screen for Detail {
                 |view, section| view.child(section),
             )
             .child(ui.section("", rows));
-        if !h.ready() {
-            let mut options = vec![];
-            for method in &h.install_methods {
-                let command = &method.command;
-                let install = Call::Post(format!("{}/install", h.path()), json!({"methodId":method.id}))
-                    .save()
-                    .review(
-                        format!("Install {}?", h.name),
-                        format!("This runs the following command on the connected machine and enables the harness on machines using global settings.\n\n{command}"),
-                        "Install",
-                    );
-                let help = if !method.available {
-                    "Unavailable on the connected machine"
-                } else if method.recommended {
-                    "Recommended"
-                } else {
-                    ""
-                };
-                options.push(
-                    ui.line(method.label.clone(), help).child(
-                        ui.button(method.id.clone(), "Install…", install)
-                            .accessibility_label(format!(
-                                "Install {} using {}",
-                                h.name, method.label
-                            ))
-                            .disabled(!method.available || h.busy() || ui.busy()),
-                    ),
-                );
-            }
-            if let Some(hint) = h.install_hint.as_ref().or(h.readiness.detail.as_ref()) {
-                options.push(ui.note(hint.clone()));
-            }
-            if !options.is_empty() {
-                view = view.child(ui.section("Installation", options));
-            }
+        if !h.ready()
+            && let Some(installer) = self.installer(ui)
+        {
+            view = view.child(installer);
         }
         if h.supports_accounts()
             || self.fleet.machines.len() > 1

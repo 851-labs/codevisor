@@ -129,7 +129,8 @@ impl Harness {
             .client()
             .and_then(|client| ui.pane.harness_routes.destination(client, machine));
         let waiting = self.waiting_for_sign_in();
-        let status = machine_status(machine.online, host.is_some(), report, self.on(), waiting);
+        let enabled = self.installed() && self.on();
+        let status = machine_status(machine.online, host.is_some(), report, enabled, waiting);
         let version = report
             .and_then(|r| r["version"].as_str())
             .filter(|_| machine.online && host.is_some());
@@ -205,7 +206,8 @@ fn machine_status(
         Some("uninstalling") => "Removing…",
         Some("disabled") if !enabled => "Off",
         Some("blocked") => "Needs attention",
-        Some("notInstalled") => "Waiting to install",
+        Some("notInstalled") if enabled => "Waiting to install",
+        Some("notInstalled") => "Not installed",
         Some("signInRequired") if awaiting_account(row, waiting) => "Waiting for sign-in",
         Some("signInRequired") if row["reason"].as_str().is_some_and(|s| !s.trim().is_empty()) => {
             "Couldn’t check sign-in"
@@ -218,6 +220,24 @@ fn machine_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_inactive_uninstalled_harness_is_not_waiting_for_an_installer() {
+        let absent = json!({"state":"notInstalled","installed":false});
+        assert_eq!(
+            machine_status(true, true, Some(&absent), false, false),
+            "Not installed"
+        );
+        assert_eq!(
+            machine_status(true, true, Some(&absent), true, false),
+            "Waiting to install"
+        );
+        let active = json!({"state":"installing"});
+        assert_eq!(
+            machine_status(true, true, Some(&active), false, false),
+            "Installing…"
+        );
+    }
 
     #[test]
     fn local_availability_and_account_scope_override_ambiguous_sign_in_states() {
