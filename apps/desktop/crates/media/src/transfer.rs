@@ -53,14 +53,41 @@ pub async fn save(client: Client, url: String, path: PathBuf) -> Result<PathBuf>
 }
 
 pub async fn stage(client: Client, url: String, parent: PathBuf) -> Result<TempPath> {
-    let mut response = checked(client.request(Method::GET, &url)?.send().await?).await?;
+    let response = checked(client.request(Method::GET, &url)?.send().await?).await?;
+    stage_response(response, parent, u64::MAX).await
+}
+
+pub(super) async fn stage_response(
+    mut response: reqwest::Response,
+    parent: PathBuf,
+    limit: u64,
+) -> Result<TempPath> {
+    let length = response.content_length();
+    ensure!(
+        length.is_none_or(|size| size <= limit),
+        "This file is too large."
+    );
     let temporary =
         tokio::task::spawn_blocking(move || tempfile::NamedTempFile::new_in(parent)).await??;
     let (file, temp_path) = temporary.into_parts();
     let mut output = tokio::fs::File::from_std(file);
-    while let Some(chunk) = response.chunk().await? {
+    let mut total = 0u64;
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(reqwest::Error::without_url)?
+    {
+        ensure!(
+            (chunk.len() as u64) <= limit - total,
+            "This file is too large."
+        );
+        total += chunk.len() as u64;
         output.write_all(&chunk).await?;
     }
+    ensure!(
+        length.is_none_or(|size| size == total),
+        "The file transfer was incomplete."
+    );
     output.flush().await?;
     drop(output);
     Ok(temp_path)

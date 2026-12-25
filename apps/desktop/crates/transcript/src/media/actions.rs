@@ -25,6 +25,8 @@ enum Action {
     Download,
     SaveAs,
     Copy,
+    #[cfg(target_os = "macos")]
+    Share,
 }
 
 impl TranscriptPane {
@@ -92,6 +94,8 @@ impl TranscriptPane {
             Action::Download => self.download_file(file, window, cx),
             Action::SaveAs => self.save_file(file, window, cx),
             Action::Copy => self.copy_file(file, cx),
+            #[cfg(target_os = "macos")]
+            Action::Share => self.share_file(selection, window, cx),
         }
     }
 
@@ -196,6 +200,11 @@ impl FileActions {
             }
             menu = menu.item(item("Save As…", I::Save, Action::SaveAs));
         }
-        menu.item(item("Copy", I::Copy, Action::Copy))
+        let menu = menu.item(item("Copy", I::Copy, Action::Copy));
+        #[cfg(target_os = "macos")]
+        let menu = menu.when(self.save, |menu| {
+            menu.item(item("Share…", I::Share, Action::Share))
+        });
+        menu
     }
 }

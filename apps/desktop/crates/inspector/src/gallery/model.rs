@@ -17,7 +17,7 @@ pub enum Item {
     Link(Link),
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Media {
     pub attachment: Attachment,
@@ -25,7 +25,7 @@ pub struct Media {
     pub duration_seconds: Option<f64>,
 }
 
-#[derive(Deserialize, Clone)]
+#[derive(Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
     pub name: String,
