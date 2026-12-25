@@ -135,3 +135,21 @@ async fn removing_the_checkout_keeps_the_draft_blocked_until_a_destination_is_ch
     writer.await?;
     Ok(())
 }
+
+#[test]
+fn follow_up_owned_by_the_pending_launch_survives_a_restart() {
+    let next = serde_json::json!({
+        "text": "Continue here",
+        "queued": [{
+            "id": "35ef44e7-84db-41c8-9d44-9922f63a6d21",
+            "action": "02039140-f741-454f-b727-782a295c9d68",
+            "text": "One more thing"
+        }]
+    });
+    let draft: super::LaunchDraft =
+        serde_json::from_value(serde_json::json!({"next": next})).unwrap();
+    assert!(draft.has_content());
+    assert_eq!(serde_json::to_value(&draft).unwrap()["next"], next);
+    let recovered = serde_json::to_value(draft.follow_up("side")).unwrap();
+    assert_eq!(recovered["prompt"], "One more thing\n\nContinue here");
+}

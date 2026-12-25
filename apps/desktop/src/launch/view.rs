@@ -96,20 +96,27 @@ impl Render for Launcher {
         }
         let launcher = cx.weak_entity();
         let current_height = self.popup_height;
+        let writing = self.writing_follow_up();
+        let following = self.following_view(cx);
+        let scroll = following.is_some() || self.worktree.is_some();
         let form = column()
             .w_full()
             .min_w_0()
             .max_w(px(720.))
             .gap(px(8.))
-            .child(
-                div()
-                    .text_center()
-                    .text_size(px(26.))
-                    .line_height(px(30.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .mb(px(14.))
-                    .child("What should we build?"),
-            )
+            .when(writing, |form| form.child(self.opening(cx)))
+            .when(!writing, |form| {
+                form.child(
+                    div()
+                        .text_center()
+                        .text_size(px(26.))
+                        .line_height(px(30.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .mb(px(14.))
+                        .child("What should we build?"),
+                )
+            })
+            .when(scroll, |form| form.flex_none())
             .when_some(self.worktree.clone(), |d, view| d.flex_none().child(view))
             .when_some(self.notice(cx), |d, notice| d.child(notice))
             .when_some(self.runner_help(cx), |d, help| d.child(help))
@@ -124,10 +131,11 @@ impl Render for Launcher {
                     ),
                 )
             })
-            .child(self.composer(cx))
-            .when(self.draft.target.pane().is_none(), |d| {
+            .when(!writing, |d| d.child(self.composer(cx)))
+            .when(!writing && self.draft.target.pane().is_none(), |d| {
                 d.child(self.project_bar(cx))
-            });
+            })
+            .children(following);
         column()
             .id("new-chat")
             .track_focus(&self.focus)
@@ -159,7 +167,7 @@ impl Render for Launcher {
                         }
                     })
                     .id("launch-form")
-                    .when(self.worktree.is_some(), |d| d.overflow_y_scroll())
+                    .when(scroll, |d| d.overflow_y_scroll())
                     .child(div().flex_grow(2.))
                     .child(form)
                     .child(div().flex_grow(3.)),

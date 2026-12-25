@@ -1,6 +1,8 @@
 mod attachments;
 mod chat;
+mod finish;
 pub(crate) use chat::chat_storage;
+pub(crate) use finish::{CompletedLaunch, LaunchSource};
 mod outbox;
 mod paths;
 mod pending;

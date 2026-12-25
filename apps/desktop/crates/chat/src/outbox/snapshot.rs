@@ -1,3 +1,4 @@
+mod opening;
 use super::{Deliveries, Outbox};
 use crate::{
     ChatPane,
@@ -7,6 +8,7 @@ use crate::{
     upload::MAX_FILES,
 };
 use gpui::{App, AppContext, Context, Entity};
+pub use opening::{OpeningBatch, OpeningMessage};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

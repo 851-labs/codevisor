@@ -3,7 +3,7 @@ use super::{
     start::{Prepared, Start},
     updates::Hold,
 };
-use desktop_chat::{ComposerDraft, composer, model_picker::PickerKind};
+use desktop_chat::{composer, model_picker::PickerKind};
 use desktop_core::navigation::Pane;
 use desktop_machines::CloudSession;
 use desktop_ui::run_in;
@@ -131,6 +131,7 @@ impl Launcher {
         self.worktree = None;
         self.send_error = None;
         self.error = None;
+        self.begin_following(window, cx);
         if self.draft.sandbox.is_some() {
             self.review_sandbox(request, window, cx);
         } else {
@@ -366,25 +367,15 @@ impl Launcher {
         }
     }
 
-    pub(super) fn sent(
+    pub(super) fn finish_launch(
         &mut self,
         pane: Pane,
-        follow_up: Option<ComposerDraft>,
         connection: desktop_core::ConnectionId,
+        transferred: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.stop_sending();
-        if let (Some(draft), Some(session)) = (follow_up, pane.session_id()) {
-            let scope = self
-                .draft
-                .identity
-                .execution
-                .as_ref()
-                .map_or(&self.scope, |target| &target.scope);
-            let storage = crate::drafts::chat_storage(scope);
-            self.draft.store.save_chat(&storage, session, &draft);
-        }
         self.editor
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.attachments.release(cx);
@@ -395,11 +386,15 @@ impl Launcher {
         self.draft.goal = false;
         let files = std::mem::take(&mut self.draft.files);
         if self.draft.slot.is_some() {
-            self.draft.finish();
+            if !transferred {
+                self.draft.finish();
+            }
         } else if let Some(id) = self.draft.target.pane() {
-            self.draft
-                .store
-                .save_launcher(&self.draft.storage, Some(id), None);
+            if !transferred {
+                self.draft
+                    .store
+                    .save_launcher(&self.draft.storage, Some(id), None);
+            }
             self.lock_pane(cx);
         } else {
             self.save_draft(cx);

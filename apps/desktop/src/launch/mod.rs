@@ -7,6 +7,7 @@ pub(crate) use destination::RememberedDestination;
 mod draft;
 mod files;
 mod fleet;
+mod following;
 mod machine_picker;
 pub(crate) use machine_picker::sandbox_icon;
 mod menus;
@@ -87,11 +88,13 @@ pub struct Launcher {
     reconsider_after_staging: bool,
     last_check: Option<promotion::Activity>,
     pane_cwd: Option<String>,
+    side_instance: Option<String>,
     popup_height: f32,
     send_error: Option<String>,
     client: Client,
     focus: FocusHandle,
     editor: Entity<TextareaState>,
+    following: Option<following::Following>,
     selection: ModelSelection,
     catalog: Catalog,
     loading: Option<Task<()>>,
@@ -171,6 +174,7 @@ impl Launcher {
             client,
             focus: cx.focus_handle(),
             editor,
+            following: None,
             scope: owner.pending_scope(),
             draft,
             fleet: Default::default(),
@@ -182,6 +186,7 @@ impl Launcher {
             reconsider_after_staging: false,
             last_check: None,
             pane_cwd: None,
+            side_instance: owner.instance().map(str::to_owned),
             popup_height: 208.,
             send_error: None,
             selection: ModelSelection::Empty,
@@ -197,6 +202,9 @@ impl Launcher {
         cx.on_release(|launcher, cx| launcher.attachments.release(cx))
             .detach();
         launcher.observe_pickers(window, cx);
+        if !launcher.draft.next.is_empty() {
+            launcher.prepare_following(window, cx);
+        }
         launcher.reserve_pane(cx);
         launcher.load_previews(&launcher.draft.files, cx);
         launcher.sync_commands(cx);
@@ -219,12 +227,24 @@ impl Launcher {
             preview.update(cx, |view, cx| view.focus_attachment(window, cx));
         } else if let Some(picker) = self.model_picker() {
             picker.focus_handle(cx).focus(window, cx);
+        } else if self.writing_follow_up()
+            && let Some(next) = &self.following
+        {
+            next.editor.update(cx, |input, cx| input.focus(window, cx));
         } else {
             self.editor.update(cx, |input, cx| input.focus(window, cx));
         }
     }
 
     pub fn insert(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.writing_follow_up()
+            && let Some(next) = &self.following
+        {
+            next.editor
+                .update(cx, |input, cx| composer::insert(input, text, window, cx));
+            self.focus(window, cx);
+            return;
+        }
         if self.readonly() {
             return;
         }

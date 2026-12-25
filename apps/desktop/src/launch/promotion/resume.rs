@@ -60,6 +60,9 @@ impl Launcher {
             .goal
             .then(|| composer::prompt(self.editor.read(cx)));
         let pane = pane.clone();
+        if let Some(next) = self.following.as_mut() {
+            next.authorized = false;
+        }
         self.sending =
             Some(desktop_ui::run_in(
                 window,

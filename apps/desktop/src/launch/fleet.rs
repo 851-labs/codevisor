@@ -103,6 +103,14 @@ impl Fleet {
         routes::unique(&self.routes, machine)
     }
 
+    pub(super) fn execution(&self, scope: &str, connection: ConnectionId) -> Option<&Route> {
+        let route = self
+            .routes
+            .iter()
+            .find(|r| r.scope == scope && r.client.connection_id() == connection)?;
+        self.route(&route.machine.id)
+    }
+
     pub fn device(&self, id: &str) -> Option<&Route> {
         let mut candidates = self
             .routes
