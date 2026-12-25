@@ -2,6 +2,8 @@ use crate::{screen::Prompt, selection::Adjustment};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Action {
+    Sequence(std::sync::Arc<super::Bindings>),
+    EndSequence,
     Ignore,
     Unbind,
     Send(String),
@@ -42,6 +44,7 @@ impl Action {
             .map_or((source, None), |(name, arg)| (name, Some(arg)));
         Some(match (name, arg) {
             ("ignore", None) => Self::Ignore,
+            ("end_key_sequence", None) => Self::EndSequence,
             ("unbind", None) => Self::Unbind,
             ("text", Some(text)) => Self::Send(unescape(text)?),
             ("esc", Some(tail)) if !tail.is_empty() => Self::Send(format!("\x1b{tail}")),

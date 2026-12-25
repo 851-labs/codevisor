@@ -134,6 +134,9 @@ impl EntityInputHandler for TerminalPane {
         if !self.writable() || !self.focused(window) {
             return;
         }
+        if let Some(prefix) = self.keyboard.flush_sequence() {
+            self.input(prefix);
+        }
         if let Some(committed) = self.ime.commit(range, text) {
             self.input(committed);
         }
@@ -151,6 +154,9 @@ impl EntityInputHandler for TerminalPane {
     ) {
         if !self.writable() || !self.focused(window) {
             return;
+        }
+        if let Some(prefix) = self.keyboard.flush_sequence() {
+            self.input(prefix);
         }
         self.ime.replace(range, text, selection);
         window.notify_text_input_changed(&self.handle);

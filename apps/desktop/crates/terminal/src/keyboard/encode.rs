@@ -5,6 +5,54 @@ use gpui::{Keystroke, Modifiers};
 
 use super::Phase;
 
+#[derive(Default)]
+pub(super) struct Pressed(Vec<Keystroke>);
+
+impl Pressed {
+    fn remember(&mut self, key: &Keystroke) {
+        if !self.0.iter().any(|held| held.key == key.key) {
+            self.0.push(key.clone());
+        }
+    }
+
+    pub(super) fn press(
+        &mut self,
+        key: &Keystroke,
+        mode: TermMode,
+        phase: Phase,
+        caps: bool,
+    ) -> Option<String> {
+        let text = encode(key, mode, phase, caps);
+        if mode.contains(TermMode::REPORT_EVENT_TYPES) && (text.is_some() || key.key_char.is_some())
+        {
+            self.remember(key);
+        }
+        text
+    }
+
+    pub(super) fn release(
+        &mut self,
+        key: &Keystroke,
+        mode: TermMode,
+        caps: bool,
+    ) -> Option<String> {
+        let index = self.0.iter().position(|held| held.key == key.key)?;
+        let mut pressed = self.0.swap_remove(index);
+        pressed.modifiers = key.modifiers;
+        encode(&pressed, mode, Phase::Release, caps)
+    }
+
+    pub(super) fn merge(&mut self, other: Self) {
+        for held in other.0 {
+            self.remember(&held);
+        }
+    }
+
+    pub(super) fn drain(&mut self) -> impl Iterator<Item = Keystroke> {
+        self.0.drain(..)
+    }
+}
+
 pub(super) fn encode(key: &Keystroke, mode: TermMode, phase: Phase, caps: bool) -> Option<String> {
     let kitty = mode.intersects(TermMode::KITTY_KEYBOARD_PROTOCOL);
     let events = mode.contains(TermMode::REPORT_EVENT_TYPES);

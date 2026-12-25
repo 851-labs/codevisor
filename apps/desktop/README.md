@@ -102,11 +102,18 @@ keybind = alt+left=esc:b
 keybind = ctrl+shift+y=text:\x15
 keybind = f8=scroll_to_top
 keybind = f9=scroll_to_bottom
+keybind = ctrl+g>t=scroll_to_top
+keybind = ctrl+g>b=scroll_to_bottom
+keybind = ctrl+g>escape=ignore
 ```
 
 The first example copies a selection when there is one. Otherwise Ctrl+C reaches the shell. The third sends Ctrl+U. Only use configuration you trust since mapped keys can send input to the connected machine.
 
-The Rust client supports individual key combinations for text, ESC and CSI input, selection, clipboard, scrolling, prompt navigation, font size, clear and reload. Multi-key sequences, global shortcuts, chained actions and key tables are unsupported. Codevisor's window, pane, palette and built-in editing shortcuts take precedence. `unbind` and `clear` apply to the terminal mappings. Multiline text uses the same safeguards as paste.
+The Rust client supports individual key combinations and sequences for text, ESC and CSI input, selection, clipboard, scrolling, prompt navigation, font size, clear and reload. Codevisor's window, pane, palette and built-in editing shortcuts take precedence. `unbind` and `clear` apply to the terminal mappings. Multiline text uses the same safeguards as paste.
+
+Separate sequence steps with `>`. The example above waits after Ctrl+G. Press T for the top, B for the bottom or Escape to discard the sequence. An unmatched key sends the buffered keys and the unmatched key to the shell. Use `end_key_sequence` to send only the buffered keys or finish with `catch_all=ignore` to discard unknown combinations. Focus changes and configuration reloads cancel pending sequences.
+
+The client accepts up to 512 bindings with up to 32 steps each. Global shortcuts, chained actions and key tables are unsupported.
 
 ## Local verification
 

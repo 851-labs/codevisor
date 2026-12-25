@@ -147,6 +147,7 @@ impl TerminalPane {
         let Some((cell, side)) = self.cell_at(e.position) else {
             return;
         };
+        self.keyboard.cancel_sequence();
         let transferring_focus = window.is_window_active() && !self.handle.is_focused(window);
         self.focus(window, cx);
         let Some(action) =

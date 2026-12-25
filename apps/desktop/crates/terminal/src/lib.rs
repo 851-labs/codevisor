@@ -480,6 +480,7 @@ impl TerminalPane {
                 }
             }
             Update::Status(status) => {
+                self.keyboard.cancel_sequence();
                 self.clipboard_prompt = None;
                 self.status = status;
             }
