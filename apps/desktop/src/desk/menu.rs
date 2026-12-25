@@ -78,7 +78,7 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
             KeyBinding::new("ctrl-shift-w", Close, Some("Desktop")),
         ]);
     }
-    keys.extend(pairs.into_iter().map(|(apple, other, action)| {
+    for (apple, other, action) in pairs {
         let context = if !action.supported_on_runner() {
             "Desktop && !Runner"
         } else if matches!(action, FindNext | FindPrevious) {
@@ -96,8 +96,22 @@ fn bindings(mac: bool) -> Vec<KeyBinding> {
         } else {
             "Desktop"
         };
-        KeyBinding::new(if mac { apple } else { other }, action, Some(context))
-    }));
+        keys.push(KeyBinding::new(
+            if mac { apple } else { other },
+            action,
+            Some(context),
+        ));
+        if cfg!(target_os = "linux") && !mac {
+            let alternate = match action {
+                PreviousWorkspace => "ctrl-alt-pageup",
+                NextWorkspace => "ctrl-alt-pagedown",
+                Bots => "ctrl-shift-pageup",
+                Code => "ctrl-shift-pagedown",
+                _ => continue,
+            };
+            keys.push(KeyBinding::new(alternate, action, Some(context)));
+        }
+    }
     if mac {
         keys.push(KeyBinding::new("cmd-shift-k", Palette, Some("Desktop")));
     }
@@ -116,6 +130,47 @@ fn reserved_for_terminal(command: Command, mac: bool) -> bool {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    #[test]
+    fn linux_page_keys_follow_the_same_navigation_rules_as_the_arrow_shortcuts() {
+        use gpui::{KeyContext, Keymap, Keystroke};
+        for mac in [true, false] {
+            let map = Keymap::new(bindings(mac));
+            for (alternate, arrow, command) in [
+                ("ctrl-alt-pageup", "ctrl-alt-up", PreviousWorkspace),
+                ("ctrl-alt-pagedown", "ctrl-alt-down", NextWorkspace),
+                ("ctrl-shift-pageup", "ctrl-alt-left", Bots),
+                ("ctrl-shift-pagedown", "ctrl-alt-right", Code),
+            ] {
+                for names in [
+                    &["Root"][..],
+                    &["Root", "Desktop"],
+                    &["Root", "Desktop Runner"],
+                    &["Root", "Desktop", "BrowserPane"],
+                    &["Root", "Desktop", "Input mode=multiLine"],
+                ] {
+                    let stack: Vec<_> = names
+                        .iter()
+                        .map(|name| KeyContext::parse(name).unwrap())
+                        .collect();
+                    let bound = |chord| {
+                        map.bindings_for_input(&[Keystroke::parse(chord).unwrap()], &stack)
+                            .0
+                            .iter()
+                            .any(|entry| entry.action().partial_eq(&command))
+                    };
+                    assert_eq!(
+                        bound(alternate),
+                        !mac && cfg!(target_os = "linux") && bound(arrow),
+                        "{alternate} {names:?}"
+                    );
+                    for scroll in ["pageup", "shift-pageup", "ctrl-pagedown", "alt-pageup"] {
+                        assert!(!bound(scroll));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn runner_shortcuts_preserve_chat_search_navigation_and_local_tabs() {

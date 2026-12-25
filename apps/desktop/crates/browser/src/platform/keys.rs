@@ -48,6 +48,9 @@ pub(crate) fn shortcut(
         | (true, false, _, "t" | "d" | "[" | "]")
         | (true, false, true, "a" | "w" | "p")
         | (true, true, false, "b" | "[" | "]" | "up" | "down" | "left" | "right") => {}
+        #[cfg(target_os = "linux")]
+        (true, true, false, "pageup" | "pagedown") | (true, false, true, "pageup" | "pagedown") => {
+        }
         _ => return None,
     }
     Some(desktop(key, control, alt, shift))

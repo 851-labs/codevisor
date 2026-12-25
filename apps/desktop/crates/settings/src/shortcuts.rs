@@ -108,6 +108,17 @@ fn display(keys: &str, mac: bool) -> String {
     } else if keys == PALETTE_KEYS {
         "Ctrl+K / Ctrl+Shift+P".into()
     } else {
+        let keys = if cfg!(target_os = "linux") {
+            match keys {
+                "⌥⌘↑" => "⌥⌘↑ / Ctrl+Alt+PgUp",
+                "⌥⌘↓" => "⌥⌘↓ / Ctrl+Alt+PgDn",
+                "⌥⌘←" => "⌥⌘← / Ctrl+Shift+PgUp",
+                "⌥⌘→" => "⌥⌘→ / Ctrl+Shift+PgDn",
+                _ => keys,
+            }
+        } else {
+            keys
+        };
         keys.replace("⇧⌘", "Ctrl+Shift+")
             .replace("⌥⌘", "Ctrl+Alt+")
             .replace('⌘', "Ctrl+")
@@ -123,6 +134,8 @@ fn key_names(keys: &str) -> String {
         .replace("Alt+", "Alt-")
         .replace("Shift+", "Shift-")
         .replace("Esc", "Escape")
+        .replace("PgUp", "Page Up")
+        .replace("PgDn", "Page Down")
         .replace('⌘', "Command-")
         .replace('⌥', "Option-")
         .replace('⇧', "Shift-")
@@ -140,6 +153,10 @@ fn search_text(text: &str) -> String {
         .trim()
         .to_lowercase()
         .replace("cmd", "command")
+        .replace("pgup", "page up")
+        .replace("pgdn", "page down")
+        .replace("pageup", "page up")
+        .replace("pagedown", "page down")
         .replace("ctrl", "control");
     for modifier in ["command", "control", "option", "alt", "shift"] {
         if normalized.contains(modifier) {
@@ -283,6 +300,24 @@ const DEFINITIONS: &[(&str, &[Definition])] = &[
 mod tests {
     use super::*;
 
+    #[test]
+    fn linux_page_keys_are_searchable_by_name_or_keycap() {
+        for (query, title) in [
+            ("ctrl-alt-page up", "Previous Workspace"),
+            ("ctrl+alt+pgdn", "Next Workspace"),
+            ("ctrl-shift-pageup", "Switch to Bots"),
+            ("Control Shift Page Down", "Switch to Code"),
+        ] {
+            assert!(matches(&catalog(true), query).is_empty());
+            let pc = catalog(false);
+            if cfg!(target_os = "linux") {
+                assert_eq!(matches(&pc, query), [title], "{query}");
+            } else {
+                assert!(matches(&pc, query).is_empty());
+            }
+        }
+    }
+
     fn matches(groups: &[Section], query: &str) -> Vec<&'static str> {
         let query = search_text(query);
         groups
@@ -342,7 +377,15 @@ mod tests {
         let other_platforms = catalog(false);
         for (title, apple, other) in [
             ("Split Down", "⇧⌘D", "Ctrl+Shift+D"),
-            ("Previous Workspace", "⌥⌘↑", "Ctrl+Alt+↑"),
+            (
+                "Previous Workspace",
+                "⌥⌘↑",
+                if cfg!(target_os = "linux") {
+                    "Ctrl+Alt+↑ / Ctrl+Alt+PgUp"
+                } else {
+                    "Ctrl+Alt+↑"
+                },
+            ),
             ("Settings…", "⌘,", "Ctrl+,"),
             ("Find…", "⌘F", "Ctrl+F"),
             ("Command Palette…", "⌘K / ⇧⌘K", "Ctrl+K / Ctrl+Shift+P"),
