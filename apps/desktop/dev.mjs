@@ -1,14 +1,6 @@
 import { spawnSync } from "node:child_process"
-import {
-  constants,
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync
-} from "node:fs"
-import { basename, dirname, join, resolve } from "node:path"
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs"
+import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
@@ -106,7 +98,8 @@ async function startDesktop(product, environment) {
       environment.CODEVISOR_DESKTOP_CLOUD
     )
     environment.CODEVISOR_DESKTOP_CALLBACK = appBundle.scheme
-    executable = await macApp(product, appBundle)
+    const { stageMacApp } = await import("./dev-stage.mjs")
+    executable = stageMacApp(join(cwd, ".artifacts"), product, appBundle)
     parameters.push("--codevisor-desktop-development")
   }
   console.log("Rust desktop executable", executable)
@@ -162,46 +155,19 @@ function developmentServer() {
   }
 }
 
-async function includeDesktopResources(root, identity) {
-  const { desktopResources } = await import("./packaging/resources.mjs")
-  for (const [relative, contents] of desktopResources(process.platform, identity)) {
-    const path = join(root, relative)
-    mkdirSync(dirname(path), { recursive: true })
-    replaceMetadata(path, contents)
-  }
-}
-
-async function macApp(binary, { name, identifier, scheme, launch: metadata }) {
-  const artifacts = join(cwd, ".artifacts")
-  const app = join(artifacts, name + ".app", "Contents")
-  const executable = join(app, "MacOS", name)
-  mkdirSync(join(app, "MacOS"), { recursive: true })
-  await includeDesktopResources(dirname(app), { name, identifier, scheme })
-  const staged = executable + "." + process.pid
-  copyFileSync(binary, staged, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
-  if (metadata) replaceMetadata(join(artifacts, identifier + ".json"), JSON.stringify(metadata))
-  renameSync(staged, executable)
-  return executable
-}
-
-function replaceMetadata(path, data) {
-  const staged = path + "." + process.pid
-  writeFileSync(staged, data, { flag: "wx" })
-  renameSync(staged, path)
-}
-
 async function bundle() {
+  const { stageMacApp, stageResources } = await import("./dev-stage.mjs")
   const binary = build(
     true,
     parseArgs({ args, options: { features: { type: "string" } } }).values.features
   )
   if (process.platform === "darwin") {
-    console.log(await macApp(binary, alpha))
+    console.log(stageMacApp(join(cwd, ".artifacts"), binary, alpha))
     return
   }
   const dir = join(cwd, ".artifacts", process.platform + "-" + process.arch)
   mkdirSync(dir, { recursive: true })
-  await includeDesktopResources(dir)
+  stageResources(dir, process.platform)
   copyFileSync(binary, join(dir, basename(binary)))
   console.log(dir)
 }
