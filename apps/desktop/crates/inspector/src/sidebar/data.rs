@@ -1,3 +1,4 @@
+use super::mirrors::Mirror;
 use desktop_core::navigation::Machine;
 use serde::Deserialize;
 
@@ -83,19 +84,11 @@ pub struct Items<T> {
     pub items: Vec<T>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Target {
     pub machine_id: String,
     pub name: String,
-}
-
-#[derive(Deserialize)]
-pub struct Mirror {
-    pub machine: Target,
-    pub state: String,
-    pub path: Option<String>,
-    pub error: Option<String>,
 }
 
 #[derive(Deserialize)]

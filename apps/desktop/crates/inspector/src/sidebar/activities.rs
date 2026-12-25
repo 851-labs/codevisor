@@ -275,7 +275,7 @@ impl Inspector {
                     .text_color(cx.theme().danger)
                     .on_click(cx.listener(move |this, _, win, cx| {
                         if this.can_stop(&key) {
-                            this.confirm(Some(key.clone()), url.clone(), title, win, cx)
+                            this.confirm(key.clone(), url.clone(), title, win, cx)
                         }
                     })),
             );
