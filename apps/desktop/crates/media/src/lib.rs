@@ -9,5 +9,6 @@ pub mod preview;
 pub mod tool_icons;
 pub mod transfer;
 pub mod widgets;
+pub mod workspace;
 
 pub use attachment::attachment_target;

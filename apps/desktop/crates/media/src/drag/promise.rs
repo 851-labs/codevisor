@@ -1,18 +1,12 @@
-use crate::clipboard;
+use crate::workspace::Staged;
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::{WorkspaceFile, download_name};
 use std::{
     ffi::{CString, c_char},
-    fs::{self, File},
-    io::Seek,
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    os::unix::ffi::OsStrExt,
     path::{Component, Path},
-    time::Duration,
 };
 use tokio::runtime::Handle;
-
-const MAX_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_ENTRIES: usize = 10_000;
 
 pub(super) struct Promise {
     file: WorkspaceFile,
@@ -26,39 +20,9 @@ impl Promise {
 
     pub(super) fn deliver(&self, target: &Path) -> Result<()> {
         let parent = destination(target)?;
+        let staged = self.runtime.block_on(Staged::fetch(&self.file, parent))?;
         ensure!(self.file.available(), "The source is no longer available.");
-        let stage = tempfile::Builder::new()
-            .prefix(".codevisor-drop-")
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir_in(parent)?;
-        let name = self.file.name();
-        ensure!(
-            download_name::is_portable_component(name),
-            "Invalid source name."
-        );
-        let output = stage.path().join(name);
-        if self.file.is_directory() {
-            let mut archive = tempfile::tempfile_in(stage.path())?;
-            self.download(&archive)?;
-            archive.rewind()?;
-            clipboard::extract_folder(archive, stage.path(), name, MAX_ENTRIES, MAX_BYTES)?;
-        } else {
-            let file = File::create_new(&output)?;
-            self.download(&file)?;
-        }
-        ensure!(self.file.available(), "The source is no longer available.");
-        publish(&output, target)
-    }
-
-    fn download(&self, file: &File) -> Result<()> {
-        let output = tokio::fs::File::from_std(file.try_clone()?);
-        self.runtime.block_on(async {
-            tokio::time::timeout(
-                Duration::from_secs(180),
-                self.file.write_to(output, MAX_BYTES),
-            )
-            .await?
-        })
+        publish(staged.path(), target)
     }
 }
 

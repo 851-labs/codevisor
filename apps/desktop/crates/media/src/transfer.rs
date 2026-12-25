@@ -111,23 +111,43 @@ pub fn download_original(
     .detach();
 }
 
-pub fn place(mut staged: TempPath, directory: &Path, name: &str) -> Result<PathBuf> {
-    let name = suggested_name(name);
-    let path = Path::new(&name);
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .context("Missing file name")?;
+pub fn place(staged: TempPath, directory: &Path, name: &str) -> Result<PathBuf> {
+    place_item(staged, directory, &suggested_name(name), false)
+}
+
+pub(super) fn place_item(
+    mut staged: TempPath,
+    directory: &Path,
+    name: &str,
+    folder: bool,
+) -> Result<PathBuf> {
+    ensure!(
+        download_name::is_portable_component(name),
+        "Invalid download name."
+    );
+    let stem = if folder {
+        name
+    } else {
+        Path::new(name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .context("Missing file name")?
+    };
     let extension = &name[stem.len()..];
     for copy in 1..=10_000 {
         let target = if copy == 1 {
-            directory.join(&name)
+            directory.join(name)
         } else {
             directory.join(format!("{stem} {copy}{extension}"))
         };
         match staged.persist_noclobber(&target) {
             Ok(()) => return Ok(target),
-            Err(error) if error.error.kind() == ErrorKind::AlreadyExists => staged = error.path,
+            Err(error)
+                if error.error.kind() == ErrorKind::AlreadyExists
+                    || target.symlink_metadata().is_ok() =>
+            {
+                staged = error.path
+            }
             Err(error) => return Err(error.error.into()),
         }
     }
