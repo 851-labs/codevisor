@@ -1,8 +1,8 @@
 use super::{Call, CallLauncher, CallOrigin, CallTarget, OpenChat, Status, VoiceCallCenter};
 use desktop_core::Client;
-use desktop_ui::{column, row};
+use desktop_ui::{Activate, column, row};
 use gpui::{prelude::*, *};
-use gpui_component::{ActiveTheme, tooltip::Tooltip};
+use gpui_component::{ActiveTheme, Icon, tooltip::Tooltip};
 use std::sync::Arc;
 
 pub fn toolbar(
@@ -76,7 +76,7 @@ impl CallOrigin {
             .map(desktop_ui::titlebar_control)
             .child(symbol("phone", 15.))
             .hover(|s| s.bg(cx.theme().muted))
-            .on_click(move |_, _, cx| {
+            .on_activate(move |_, _, cx| {
                 let Some(current) = self.revalidate(calls.read(cx), resolve(cx)) else {
                     return;
                 };
@@ -139,7 +139,7 @@ fn notice(
         .child(
             button("voice.call.dismiss", "Dismiss", 20., 20.)
                 .child(symbol("x", 12.))
-                .on_click(move |_, _, cx| {
+                .on_activate(move |_, _, cx| {
                     let center = calls.read(cx);
                     if center.is_current_failure(&failure) && current(center, cx) {
                         calls.update(cx, |this, cx| this.dismiss_failure(cx));
@@ -149,15 +149,14 @@ fn notice(
         .into_any_element()
 }
 
-fn symbol(name: &str, width: f32) -> Svg {
-    svg()
+fn symbol(name: &str, width: f32) -> Icon {
+    Icon::default()
         .path(format!("icons/{name}.svg"))
         .size(px(width))
-        .flex_shrink_0()
 }
 
-fn handset() -> Svg {
-    symbol("phone", 15.).with_transformation(Transformation::rotate(Radians(
+fn handset() -> Icon {
+    symbol("phone", 15.).transform(Transformation::rotate(Radians(
         3. * std::f32::consts::FRAC_PI_4,
     )))
 }
@@ -280,7 +279,7 @@ impl VoiceCallCenter {
                     }
                 }
             }))
-            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+            .on_activate(cx.listener(|this, event: &ClickEvent, _, cx| {
                 if matches!(event, ClickEvent::Mouse(_)) && this.drag.take().is_none() {
                     return;
                 }
@@ -311,7 +310,7 @@ impl Render for VoiceCallCenter {
             .when(muted, |b| b.text_color(cx.theme().red))
             .child(symbol(mic, 14.));
         let mute = if call.session.since().is_some() {
-            mute.on_click(cx.listener(|this, _, _, cx| this.toggle_mute(cx)))
+            mute.on_activate(cx.listener(|this, _, _, cx| this.toggle_mute(cx)))
         } else {
             mute.tab_stop(false).opacity(0.45).cursor_default()
         };
@@ -319,7 +318,7 @@ impl Render for VoiceCallCenter {
             .bg(cx.theme().red)
             .text_color(white())
             .child(handset())
-            .on_click(cx.listener(|this, _, _, cx| this.end(cx)));
+            .on_activate(cx.listener(|this, _, _, cx| this.end(cx)));
         let pill = row()
             .id("voice.call.pill")
             .role(Role::Group)

@@ -239,3 +239,42 @@ fn activity_from_a_peer_without_bots_only_affects_the_qualified_parent_until_dis
     r.remove("worker");
     assert_eq!(motion(&r, "remote|b"), Motion::Sleeping);
 }
+
+#[test]
+fn selected_home_requires_the_parent_workspace_on_the_selected_machine() {
+    let mut roster = combined();
+    let mut display = Display::new("local");
+    let mut home: desktop_core::navigation::Workspace = serde_json::from_value(json!({
+        "id": workspace("B"), "projectId": "bot", "serverId": "remote", "mainSessionId": "SB",
+        "name": "Bot", "handle": "bot", "createdAt": "", "isArchived": false
+    }))
+    .unwrap();
+    assert!(roster.selected_home(&display, &home).is_none());
+    display.select(Some(qualified("local", "sb")));
+    assert!(roster.selected_home(&display, &home).is_none());
+    display.select(Some(qualified("remote", "sb")));
+    let bot = roster.selected_home(&display, &home).unwrap();
+    assert_eq!((bot.id.as_str(), bot.server_id.as_str()), ("b", "remote"));
+    home.id = workspace("a");
+    assert!(roster.selected_home(&display, &home).is_none());
+    home.id = workspace("b");
+    home.main_session_id = Some("helper".into());
+    assert!(roster.selected_home(&display, &home).is_none());
+    home.main_session_id = Some("sb".into());
+    home.is_archived = true;
+    assert!(roster.selected_home(&display, &home).is_none());
+    home.is_archived = false;
+    let item = roster
+        .conversations
+        .iter_mut()
+        .find(|c| c.bot.owns("remote|sb"))
+        .unwrap();
+    item.bot.project_id = "another".into();
+    assert!(roster.selected_home(&display, &home).is_none());
+    home.project_id = "ANOTHER".into();
+    assert!(roster.selected_home(&display, &home).is_some());
+    display.select(Some(qualified("remote", "sd")));
+    home.id = workspace("d");
+    home.main_session_id = Some("sd".into());
+    assert!(roster.selected_home(&display, &home).is_none());
+}
