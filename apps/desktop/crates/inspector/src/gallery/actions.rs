@@ -17,6 +17,8 @@ pub(super) enum FileAction {
     Download,
     SaveAs,
     Copy,
+    #[cfg(target_os = "macos")]
+    Share(Option<EntityId>),
     ShowInChat,
 }
 
@@ -36,6 +38,8 @@ pub(super) struct FileMenu {
     owner: WeakEntity<Gallery>,
     media: Media,
     can_open_in_tab: bool,
+    #[cfg(target_os = "macos")]
+    preview: Option<EntityId>,
 }
 
 impl FileMenu {
@@ -65,14 +69,16 @@ impl FileMenu {
         if tile {
             menu = menu.item(item("Download", I::Download, FileAction::Download));
         }
-        menu.item(item("Save As…", I::Save, FileAction::SaveAs))
-            .item(item("Copy", I::Copy, FileAction::Copy))
-            .separator()
-            .item(item(
-                "Show in Chat",
-                I::MessageSquare,
-                FileAction::ShowInChat,
-            ))
+        let menu = menu
+            .item(item("Save As…", I::Save, FileAction::SaveAs))
+            .item(item("Copy", I::Copy, FileAction::Copy));
+        #[cfg(target_os = "macos")]
+        let menu = menu.item(item("Share…", I::Share, FileAction::Share(self.preview)));
+        menu.separator().item(item(
+            "Show in Chat",
+            I::MessageSquare,
+            FileAction::ShowInChat,
+        ))
     }
 }
 
@@ -82,6 +88,8 @@ impl Gallery {
             owner: cx.weak_entity(),
             media: media.clone(),
             can_open_in_tab: self.can_open_in_tab,
+            #[cfg(target_os = "macos")]
+            preview: self.showing_media().map(|(id, _)| id),
         }
     }
 
@@ -147,6 +155,29 @@ impl Gallery {
                 );
             }
             FileAction::Copy => self.copy_media(media, cx),
+            #[cfg(target_os = "macos")]
+            FileAction::Share(preview) => {
+                let selected = media.clone();
+                let current = move |gallery: &Self, window: &Window, _: &App| {
+                    gallery.focus.is_rendered(window)
+                        && gallery.showing_media() == preview.map(|id| (id, &selected))
+                        && gallery
+                            .page
+                            .items
+                            .iter()
+                            .any(|item| matches!(item, super::Item::Media(m) if *m == selected))
+                };
+                if current(self, window, cx) && media.target().is_some() {
+                    desktop_media::sharing::remote(
+                        self.client.clone(),
+                        media.url(),
+                        name,
+                        current,
+                        window,
+                        cx,
+                    );
+                }
+            }
         }
     }
 

@@ -25,6 +25,13 @@ pub(super) struct Lightbox {
 }
 
 impl Gallery {
+    #[cfg(target_os = "macos")]
+    pub(super) fn showing_media(&self) -> Option<(EntityId, &Media)> {
+        self.lightbox
+            .as_ref()
+            .map(|preview| (preview.viewer.entity_id(), preview.group.current()))
+    }
+
     pub(super) fn present(&mut self, media: &Media, window: &mut Window, cx: &mut Context<Self>) {
         if self.lightbox.is_some() {
             return;

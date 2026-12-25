@@ -127,6 +127,34 @@ impl TranscriptPane {
         cx.notify();
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn share_file(
+        &mut self,
+        selection: std::rc::Rc<super::selection::Selection>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let source = selection.file.source.clone();
+        let name = selection.file.download_name().to_owned();
+        let current =
+            move |pane: &Self, window: &Window, _: &gpui::App| selection.current(pane, window);
+        if source.local_data() {
+            return desktop_media::sharing::start(
+                &name,
+                move |dir| source.stage_local(dir),
+                current,
+                window,
+                cx,
+            );
+        }
+        match source.url() {
+            Ok(url) => {
+                desktop_media::sharing::remote(self.client.clone(), url, &name, current, window, cx)
+            }
+            Err(error) => window.push_notification(Notification::error(error.to_string()), cx),
+        }
+    }
+
     pub(crate) fn save_file(&mut self, file: &File, window: &mut Window, cx: &mut Context<Self>) {
         if file.source.local_data() {
             let source = file.source.clone();

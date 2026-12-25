@@ -120,7 +120,8 @@ impl Source {
         } else {
             "Reload from Machine"
         };
-        menu.item(item(refresh, I::RefreshCw, Self::refresh))
+        let menu = menu
+            .item(item(refresh, I::RefreshCw, Self::refresh))
             .item(item("Download", I::Download, |this, window, cx| {
                 transfer::download_original(
                     this.client.clone(),
@@ -131,7 +132,55 @@ impl Source {
                 )
             }))
             .item(item("Save As…", I::Save, |this, _, cx| this.download(cx)))
-            .item(item("Copy", I::Copy, |this, _, cx| this.copy_file(cx)))
+            .item(item("Copy", I::Copy, |this, _, cx| this.copy_file(cx)));
+        #[cfg(target_os = "macos")]
+        let menu = menu.item(state.share_item(owner, cx));
+        menu
+    }
+
+    #[cfg(target_os = "macos")]
+    fn share_revision(&self, cx: &App) -> Option<u64> {
+        let doc = self.document.read(cx);
+        let buffer = &doc.content.buffer;
+        (doc.active()
+            && doc.location.path == self.location.path
+            && !buffer.dirty
+            && !matches!(buffer.issue, Some(Issue::Missing | Issue::Conflict(_))))
+        .then_some(doc.content.revision)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn share_item(&self, owner: &Entity<Self>, cx: &App) -> PopupMenuItem {
+        let owner = owner.downgrade();
+        let url = self.location.url();
+        let revision = self.share_revision(cx);
+        let connection = self.client.connection_id();
+        PopupMenuItem::new("Share…")
+            .icon(I::Share)
+            .disabled(revision.is_none())
+            .on_click(move |_, window, cx| {
+                let _ = owner.update(cx, |source, cx| {
+                    let url = url.clone();
+                    let current = move |this: &Self, window: &Window, cx: &App| {
+                        this.focus.is_rendered(window)
+                            && this.current_page(cx)
+                            && this.client.connection_id() == connection
+                            && this.location.url() == url
+                            && revision.is_some()
+                            && this.share_revision(cx) == revision
+                    };
+                    if current(source, window, cx) {
+                        desktop_media::sharing::remote(
+                            source.client.clone(),
+                            source.location.url(),
+                            source.location.name(),
+                            current,
+                            window,
+                            cx,
+                        );
+                    }
+                });
+            })
     }
 
     fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
