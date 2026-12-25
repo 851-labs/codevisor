@@ -99,6 +99,29 @@ impl Shell {
         );
     }
 
+    pub(super) fn resume_notification(
+        &mut self,
+        origin: &Entity<Desk>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.current else {
+            return;
+        };
+        let connection = origin.read(cx).connected_client().connection_id();
+        let pending = self.desks[index]
+            .desk
+            .update(cx, |desk, _| desk.take_notification(connection, w));
+        if !self.showing_account
+            && self.connecting.is_none()
+            && self.desks.iter().any(|entry| &entry.desk == origin)
+            && let Some(chat) = pending.and_then(|p| p.resolve(origin.read(cx)))
+        {
+            let machine = origin.read(cx).machine_id().to_owned();
+            self.open_session(&machine, &chat, w, cx);
+        }
+    }
+
     pub(super) fn open_session(
         &mut self,
         machine: &str,
@@ -118,12 +141,31 @@ impl Shell {
         ) else {
             return false;
         };
-        let desk = self.desks[index].desk.clone();
-        let Some(chat) = desk.read(cx).notification_session(session) else {
+        let server = &self.desks[index];
+        let desk = server.desk.clone();
+        let client = desk.read(cx).connected_client();
+        if client.is_relayed()
+            && !server
+                .device
+                .as_deref()
+                .is_some_and(|device| self.owns_relay(device, &client, cx))
+        {
             return false;
+        }
+        let Some(chat) = desk.read(cx).notification_session(session) else {
+            let Some(click) = desk.read(cx).offline_notification(session) else {
+                return false;
+            };
+            return !self.showing_account
+                && self.connecting.is_none()
+                && self.current.is_some_and(|active| {
+                    self.desks[active]
+                        .desk
+                        .update(cx, |host, _| host.defer_notification(click, w))
+                });
         };
         let id = chat.id.clone();
-        let source = desk.read(cx).connected_client().connection_id();
+        let source = client.connection_id();
         if let Some(host) = self.current.filter(|active| *active != index)
             && self.desks[host].desk.update(cx, |host, cx| {
                 host.open_guest_notification(source, &id, w, cx)

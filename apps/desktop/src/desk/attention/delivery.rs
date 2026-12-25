@@ -65,11 +65,18 @@ impl Desk {
         }
     }
 
-    pub(crate) fn notification_session(&self, id: &str) -> Option<&Session> {
-        if self.loading || self.offline.is_some() || Uuid::try_parse(id).is_err() {
+    pub(in crate::desk) fn known_notification(&self, id: &str) -> Option<&Session> {
+        if self.loading || Uuid::try_parse(id).is_err() {
             return None;
         }
         available(&self.machine.id, &self.nav, id)
+    }
+
+    pub(crate) fn notification_session(&self, id: &str) -> Option<&Session> {
+        if self.offline.is_some() {
+            return None;
+        }
+        self.known_notification(id)
     }
 
     pub(crate) fn notification_event(

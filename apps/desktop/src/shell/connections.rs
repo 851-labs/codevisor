@@ -221,6 +221,10 @@ impl Shell {
                 return;
             }
             if matches!(event, DeskEvent::Reconnected) {
+                this.resume_notification(desk, w, cx);
+                if desk.read(cx).connected_client().is_remote() {
+                    return;
+                }
                 this.network_changed(cx);
             }
             if !this

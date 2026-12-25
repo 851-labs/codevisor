@@ -453,9 +453,7 @@ impl Desk {
                     cx.emit(DeskEvent::SandboxProfilesChanged);
                     self.configure_bots(cx);
                     cx.emit(fleet::PeerUpdate::Bots);
-                    if !self.client.is_remote() {
-                        cx.emit(DeskEvent::Reconnected);
-                    }
+                    cx.emit(DeskEvent::Reconnected);
                 }
                 self.loading = false;
                 selection = self.archive_selection(cx);

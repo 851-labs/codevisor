@@ -38,8 +38,11 @@ impl Desk {
         request: &FocusRequest,
         window: &Window,
     ) -> bool {
+        !self.archived() && self.still_selected(request, window)
+    }
+
+    pub(in crate::desk) fn still_selected(&self, request: &FocusRequest, window: &Window) -> bool {
         self.visible
-            && !self.archived()
             && !self.modal_open()
             && !window.has_active_prompt()
             && self.context_menu.is_none()

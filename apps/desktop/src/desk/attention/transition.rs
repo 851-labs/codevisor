@@ -39,22 +39,28 @@ fn owner(s: &Session, machine: &str) -> bool {
 }
 
 pub(super) fn available<'a>(machine: &str, nav: &'a Navigation, id: &str) -> Option<&'a Session> {
-    let chat = nav.session(id)?;
-    if !owner(chat, machine) || chat.is_archived {
+    let mut chats = nav
+        .sessions
+        .iter()
+        .filter(|session| session.id.eq_ignore_ascii_case(id));
+    let chat = chats.next()?;
+    if !owner(chat, machine) || chat.is_archived || chats.next().is_some() {
         return None;
     }
-    let workspace = chat
-        .workspace_id
-        .as_deref()
-        .and_then(|id| nav.workspace(id))
-        .or_else(|| {
-            nav.workspaces.iter().find(|ws| {
-                ws.main_session_id
-                    .as_deref()
-                    .is_some_and(|main| main.eq_ignore_ascii_case(id))
-            })
-        });
-    if workspace.is_some_and(|ws| ws.is_archived || ws.server_id != machine) {
+    let mut workspaces = nav.workspaces.iter().filter(|ws| {
+        chat.workspace_id
+            .as_deref()
+            .is_some_and(|workspace| ws.id.eq_ignore_ascii_case(workspace))
+            || ws
+                .main_session_id
+                .as_deref()
+                .is_some_and(|main| main.eq_ignore_ascii_case(id))
+    });
+    if workspaces
+        .next()
+        .is_some_and(|ws| ws.is_archived || ws.server_id != machine)
+        || workspaces.next().is_some()
+    {
         return None;
     }
     Some(chat)
