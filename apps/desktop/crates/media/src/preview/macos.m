@@ -340,7 +340,7 @@ static bool usableTime(CMTime time) {
     return CMTIME_IS_NUMERIC(time) && time.timescale > 0 && time.epoch == 0;
 }
 
-#include "frames.inc"
+#include "frames.h"
 
 bool cv_inspector_pause(void *handle, void *asset, CVInspectorTime *time, CVInspectorTime *length) {
     if (!cv_inspector_video_ready(handle, asset)) return false;

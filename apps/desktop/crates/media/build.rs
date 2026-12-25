@@ -4,7 +4,7 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=src/preview/macos.m");
-    println!("cargo:rerun-if-changed=src/preview/frames.inc");
+    println!("cargo:rerun-if-changed=src/preview/frames.h");
     println!("cargo:rerun-if-changed=src/drag/macos.m");
     println!("cargo:rerun-if-changed=src/sharing/macos.m");
     cc::Build::new()
