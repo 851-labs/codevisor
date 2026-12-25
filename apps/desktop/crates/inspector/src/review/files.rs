@@ -37,6 +37,13 @@ pub struct Prepared {
 }
 
 impl Prepared {
+    pub(super) fn line_totals(&self) -> Option<(usize, usize)> {
+        self.files
+            .iter()
+            .map(|file| (file.diff.additions(), file.diff.deletions()))
+            .reduce(|(a, d), (add, del)| (a + add, d + del))
+    }
+
     pub fn build(changes: &[Change], previous: Option<(&Self, &[Change])>) -> anyhow::Result<Self> {
         let mut files = Vec::with_capacity(changes.len());
         for change in changes {
@@ -127,6 +134,29 @@ impl Viewed {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn totals_count_only_lines_in_the_active_file_filter_including_viewed_files() {
+        let data: Snapshot = serde_json::from_value(json!({
+            "repositoryRoot":"/repo","revision":"one","truncated":true,
+            "files":[
+                {"path":"modified","status":"modified","fingerprint":"a..b","oldText":"x\ny\n","newText":"x\nz\nextra\n"},
+                {"path":"renamed","status":"renamed","oldPath":"old","oldText":"moved","newText":"moved"},
+                {"path":"deleted","status":"deleted","oldText":"one\ntwo\n"},
+                {"path":"binary","status":"added","omitted":"binary"},
+                {"path":"large","status":"modified","omitted":"tooLarge"}
+            ]
+        })).unwrap();
+        let all = Prepared::build(&data.files, None).unwrap();
+        assert_eq!(all.line_totals(), Some((2, 3)));
+        assert!(Viewed::default().toggle(all.find("modified").unwrap(), &data));
+        assert_eq!(all.line_totals(), Some((2, 3)));
+        let selected = Prepared::build(&data.files[..1], Some((&all, &data.files))).unwrap();
+        assert_eq!(selected.line_totals(), Some((2, 1)));
+        let notices = Prepared::build(&data.files[3..], None).unwrap();
+        assert_eq!(notices.line_totals(), Some((0, 0)));
+        assert_eq!(Prepared::default().line_totals(), None);
+    }
 
     #[test]
     fn viewed_state_tracks_fingerprint_including_binary_files() {
