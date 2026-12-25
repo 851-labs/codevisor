@@ -25,6 +25,15 @@ pub(super) enum FolderAction {
 }
 
 impl Action {
+    pub(super) fn changes_files(self) -> bool {
+        matches!(
+            self,
+            Self::Rename
+                | Self::Delete
+                | Self::InFolder(FolderAction::NewFile | FolderAction::NewFolder)
+        )
+    }
+
     pub(super) fn menu(
         directory: bool,
         multiple: bool,

@@ -139,6 +139,8 @@ impl Tree {
 
     pub(super) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.message = None;
+        self.transfers.error = None;
+        self.saved = None;
         if self.form.take().is_none() {
             self.show_search = false;
             if self.model.searching {

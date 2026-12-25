@@ -11,6 +11,7 @@ mod picker;
 mod removal;
 mod scope;
 mod spring;
+mod transfers;
 mod view;
 
 use crate::{FileRoute, InspectorEvent, paths};
@@ -44,7 +45,7 @@ pub(super) struct Tree {
     query_task: Option<Task<()>>,
     removal: Option<removal::Removal>,
     busy: bool,
-    downloading: Option<String>,
+    transfers: transfers::Transfers,
     saved: Option<(String, Task<()>)>,
     message: Option<String>,
     typed: TypeSelect,
@@ -104,7 +105,7 @@ impl Tree {
             query_task: None,
             removal: None,
             busy: false,
-            downloading: None,
+            transfers: transfers::Transfers::default(),
             saved: None,
             message: None,
             typed: TypeSelect::default(),
@@ -151,6 +152,8 @@ impl Tree {
 
     pub fn refresh_when_idle(&mut self, cx: &mut Context<Self>) -> bool {
         if self.busy
+            || self.transfers.running()
+            || self.transfers.selecting()
             || self.form.is_some()
             || self.query_task.is_some()
             || !self.loading.is_empty()

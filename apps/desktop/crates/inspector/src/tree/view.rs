@@ -24,6 +24,7 @@ impl Tree {
         let dropped = entry.clone();
         let tooltip = entry.path.clone();
         let delete_title = self.delete_title();
+        let transferring = self.transfers.running();
         self.entry_row(index, focused, cx)
             .when_some(self.workspace_file(&entry), |row, file| {
                 let row = row.on_drag(file, drag::preview);
@@ -58,9 +59,13 @@ impl Tree {
                 cx.stop_propagation();
                 if this.model.row_index(&dropped).is_some() {
                     this.upload(dropped.directory().to_owned(), files.paths().to_vec(), cx);
+                } else {
+                    this.missing_folder(cx);
                 }
             }))
-            .context_menu(move |mut menu, _, _| {
+            .context_menu(move |mut menu, _, cx| {
+                let popup = cx.entity();
+                let _ = weak.update(cx, |tree, cx| tree.hold_menu(&popup, cx));
                 for (action, title) in Action::menu(entry.is_directory, multiple, delete_title) {
                     let weak = weak.clone();
                     let entry = entry.clone();
@@ -71,6 +76,7 @@ impl Tree {
                         PopupMenuItem::new(title)
                             .disabled(
                                 multiple && matches!(action, Action::Rename | Action::Search)
+                                    || transferring && action.changes_files()
                                     || entry.is_symbolic_link && matches!(action, Action::Search),
                             )
                             .on_click(move |_, win, cx| {
@@ -110,7 +116,9 @@ impl Tree {
                 ]
                 .map(|(id, glyph, title, action)| {
                     tool(id, glyph, title, cx).when_else(
-                        self.model.search_root().is_some(),
+                        self.model.search_root().is_some()
+                            && (!self.transfers.running()
+                                || matches!(action, FolderAction::Upload)),
                         |button| {
                             button.on_click(cx.listener(move |this, _, win, cx| {
                                 let Some(folder) = this.folder() else { return };
@@ -118,10 +126,13 @@ impl Tree {
                             }))
                         },
                         |button| {
-                            button
-                                .opacity(0.4)
-                                .cursor_default()
-                                .aria_description("Folder unavailable")
+                            button.opacity(0.4).cursor_default().aria_description(
+                                if self.transfers.running() {
+                                    "Wait for file transfers to finish"
+                                } else {
+                                    "Folder unavailable"
+                                },
+                            )
                         },
                     )
                 }),
@@ -246,6 +257,8 @@ impl Render for Tree {
                 this.hover = None;
                 if let Some(directory) = this.model.search_root() {
                     this.upload(directory.to_owned(), files.paths().to_vec(), cx)
+                } else {
+                    this.missing_folder(cx);
                 }
             }))
             .when(self.compact, |s| s.pt(px(6.)))
@@ -295,20 +308,16 @@ impl Render for Tree {
                 },
             )
             .child(self.contents(cx))
-            .when(self.busy, |s| {
-                s.child(
-                    muted(
-                        self.downloading
-                            .clone()
-                            .unwrap_or_else(|| "Working…".to_owned()),
-                        cx,
-                    )
-                    .p(px(8.)),
-                )
-            })
+            .when_some(
+                self.transfers
+                    .status()
+                    .or_else(|| self.busy.then(|| "Working…".to_owned())),
+                |s, text| s.child(muted(text, cx).p(px(8.)).w_full().truncate().flex_none()),
+            )
             .when_some(
                 self.message
                     .clone()
+                    .or_else(|| self.transfers.error.clone())
                     .or_else(|| self.saved.as_ref().map(|(text, _)| text.clone())),
                 |s, msg| {
                     s.child(
@@ -318,7 +327,9 @@ impl Render for Tree {
                             .child(muted(msg, cx).flex_1().min_w_0())
                             .child(tool("dismiss", I::X, "Dismiss", cx).on_click(cx.listener(
                                 |this, _, _, cx| {
-                                    this.message = None;
+                                    if this.message.take().is_none() {
+                                        this.transfers.error = None;
+                                    }
                                     this.saved = None;
                                     cx.notify();
                                 },

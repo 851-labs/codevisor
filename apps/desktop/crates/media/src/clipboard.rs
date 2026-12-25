@@ -9,6 +9,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 use tempfile::TempDir;
+use tokio::sync::Semaphore;
 
 pub struct Item {
     source: Source,
@@ -78,12 +79,32 @@ pub fn copy<T: 'static>(
     cx: &mut Context<T>,
     finish: impl FnOnce(&mut T, Option<String>) + 'static,
 ) {
+    copy_queued(client, items, None, cx, finish);
+}
+
+pub fn copy_queued<T: 'static>(
+    client: Client,
+    items: Vec<Item>,
+    permits: Option<std::sync::Arc<Semaphore>>,
+    cx: &mut Context<T>,
+    finish: impl FnOnce(&mut T, Option<String>) + 'static,
+) {
     if items.is_empty() {
         return;
     }
     invalidate(cx);
     let generation = cx.global::<Clipboard>().generation;
-    desktop_ui::run(cx, stage(client, items), move |view, result, cx| {
+    let work = async move {
+        let _permit = if let Some(permits) = permits {
+            let permit = permits.acquire_owned().await?;
+            client.verify_connection().await?;
+            Some(permit)
+        } else {
+            None
+        };
+        stage(client, items).await
+    };
+    desktop_ui::run(cx, work, move |view, result, cx| {
         let state = cx.global_mut::<Clipboard>();
         let result = if state.generation == generation {
             result.and_then(|files| state.publish(files))
