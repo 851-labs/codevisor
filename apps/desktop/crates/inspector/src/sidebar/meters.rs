@@ -1,15 +1,10 @@
 use super::{Inspector, data::*};
 use crate::widgets::{bytes, label};
-use chrono::{DateTime, Local};
 use desktop_ui::{column, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::ActiveTheme;
 
-pub(super) fn date(value: &str) -> String {
-    DateTime::parse_from_rfc3339(value)
-        .map(|t| t.with_timezone(&Local).format("%b %-d, %H:%M").to_string())
-        .unwrap_or_else(|_| value.into())
-}
+mod usage;
 
 fn tokens(n: f64) -> String {
     let (value, suffix) = if n >= 1_000_000. {
@@ -71,17 +66,67 @@ fn rank(category: &Category) -> u8 {
     }
 }
 
-fn category_color(category: &Category, index: usize, cx: &App) -> Hsla {
+fn categories(input: &[Category]) -> Vec<&Category> {
+    let mut categories = input.iter().collect::<Vec<_>>();
+    categories.sort_by(|a, b| {
+        rank(a).cmp(&rank(b)).then_with(|| {
+            if a.is_deferred {
+                std::cmp::Ordering::Equal
+            } else {
+                b.tokens.total_cmp(&a.tokens)
+            }
+        })
+    });
+    categories
+}
+
+fn category_color(category: &Category, cx: &App) -> Hsla {
     let t = cx.theme();
     match category.name.as_str() {
         _ if category.is_deferred => t.muted_foreground.opacity(0.35),
-        "Free space" => t.foreground.opacity(0.1),
+        "Free space" => t.muted_foreground.opacity(0.15),
+        "Autocompact buffer" => t.muted_foreground.opacity(0.35),
         "Messages" | "Input" => t.blue,
-        "Cached input" => t.cyan,
-        "Output" => t.success,
-        "Autocompact buffer" => t.muted_foreground,
-        _ => [t.chart_1, t.chart_2, t.chart_3, t.chart_4, t.chart_5][index % 5],
+        "Cached input" | "Custom agents" => gpui_component::teal_500(),
+        "Output" | "MCP tools" => t.green,
+        "Reasoning" => gpui_component::indigo_500(),
+        "System tools" => gpui_component::orange_500(),
+        "System prompt" => t.yellow,
+        "Memory files" => gpui_component::purple_500(),
+        "Skills" | "MCP server instructions" | "Slash commands" => t.muted_foreground,
+        _ => match category.color.as_deref() {
+            Some("claude") => gpui_component::orange_500(),
+            Some("warning") => t.yellow,
+            Some("success") => t.green,
+            Some("permission" | "suggestion") => t.blue,
+            _ => t.muted_foreground,
+        },
     }
+}
+
+fn usage_meter(reading: &usage::Reading, cx: &App) -> Div {
+    div()
+        .relative()
+        .w_full()
+        .py(px(2.))
+        .child(meter([(reading.used / 100., tint(reading.used, cx))], cx))
+        .when_some(reading.pace.as_ref(), |bar, pace| {
+            let color = if pace.reserve >= 0. {
+                cx.theme().green
+            } else {
+                cx.theme().red
+            };
+            bar.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(relative((pace.expected / 100.) as f32))
+                    .ml(px(-2.))
+                    .px(px(1.))
+                    .bg(cx.theme().sidebar)
+                    .child(div().w(px(2.)).h(px(12.)).rounded_full().bg(color)),
+            )
+        })
 }
 
 impl Inspector {
@@ -99,15 +144,25 @@ impl Inspector {
             if let Some(plan) = &limits.plan {
                 rows.push(pair("Plan", plan.clone(), cx).into_any_element());
             }
-            for window in &limits.windows {
-                let used = window.used_percent.clamp(0., 100.);
+            let now = chrono::Utc::now();
+            for (index, window) in limits.windows.iter().enumerate() {
+                let reading = window.reading(now);
+                let used = format!("{:.0}%", reading.used);
+                let mut description = format!("{}, {used} used", window.label);
+                if let Some(caption) = &reading.caption {
+                    description.push_str(", ");
+                    description.push_str(&caption.replace('\u{a0}', " "));
+                }
                 rows.push(
                     column()
+                        .id(("usage-window", index))
+                        .role(Role::Label)
+                        .aria_label(description)
                         .gap(px(5.))
-                        .child(pair(window.label.clone(), format!("{used:.0}%"), cx))
-                        .child(meter([(used / 100., tint(used, cx))], cx))
-                        .when_some(window.resets_at.as_deref(), |s, at| {
-                            s.child(muted(format!("Resets {}", date(at)), cx).text_size(px(11.)))
+                        .child(pair(window.label.clone(), used, cx))
+                        .child(usage_meter(&reading, cx))
+                        .when_some(reading.caption, |s, caption| {
+                            s.child(muted(caption, cx).text_size(px(11.)).w_full())
                         })
                         .into_any_element(),
                 );
@@ -115,12 +170,7 @@ impl Inspector {
             if let Some(credit) = &limits.credits
                 && (credit.has_credits || credit.unlimited)
             {
-                let balance = if credit.unlimited {
-                    "Unlimited"
-                } else {
-                    credit.balance.as_deref().unwrap_or("Available")
-                };
-                rows.push(pair("Credits", balance.to_owned(), cx).into_any_element());
+                rows.push(pair("Credits", credit.display(), cx).into_any_element());
             }
             if limits.state == "unavailable"
                 && let Some(msg) = &limits.detail
@@ -195,31 +245,45 @@ impl Inspector {
         let mut rows = Vec::new();
         let mut segments = Vec::new();
         if let Some(context) = &self.data.context {
-            let mut categories = context.categories.iter().collect::<Vec<_>>();
-            categories.sort_by(|a, b| {
-                rank(a)
-                    .cmp(&rank(b))
-                    .then_with(|| b.tokens.total_cmp(&a.tokens))
-            });
-            for (ix, category) in categories.into_iter().enumerate() {
-                let color = category_color(category, ix, cx);
+            for category in categories(&context.categories) {
+                let color = category_color(category, cx);
                 if !category.is_deferred && category.name != "Free space" {
                     segments.push((category.tokens / max, color));
                 }
-                let value = if category.is_deferred {
-                    format!("{} · Deferred", tokens(category.tokens))
+                let count = tokens(category.tokens);
+                let percent = if category.is_deferred {
+                    "Deferred".to_owned()
                 } else {
-                    format!(
-                        "{} · {:.1}%",
-                        tokens(category.tokens),
-                        category.tokens / max * 100.
-                    )
+                    format!("{:.1}%", category.tokens / max * 100.)
                 };
                 rows.push(
                     row()
+                        .id(("context-category", rows.len()))
+                        .role(Role::Label)
+                        .aria_label(format!("{}, {count} tokens, {percent}", category.name))
                         .gap(px(6.))
-                        .child(div().size(px(8.)).rounded_full().bg(color))
-                        .child(pair(category.name.clone(), value, cx).min_w_0().flex_1())
+                        .child(div().size(px(10.)).flex_none().rounded(px(2.)).bg(color))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .line_clamp(2)
+                                .when(category.is_deferred, |s| {
+                                    s.text_color(cx.theme().muted_foreground)
+                                })
+                                .child(category.name.clone()),
+                        )
+                        .child(muted(count, cx).flex_none())
+                        .child(
+                            div()
+                                .min_w(px(44.))
+                                .flex_none()
+                                .text_right()
+                                .when(category.is_deferred, |s| {
+                                    s.text_color(cx.theme().muted_foreground)
+                                })
+                                .child(percent),
+                        )
                         .into_any_element(),
                 );
             }
@@ -227,14 +291,24 @@ impl Inspector {
         if segments.is_empty() {
             segments.push((used / max, cx.theme().link));
         }
+        let pct = (used / max * 100.).round();
         let summary = column()
             .gap(px(9.))
             .child(pair(
-                format!("{:.0}% used", used / max * 100.),
+                format!("{pct:.0}% used"),
                 format!("{} / {}", tokens(used), tokens(max)),
                 cx,
             ))
-            .child(meter(segments, cx))
+            .child(
+                meter(segments, cx)
+                    .id("context-used")
+                    .role(Role::Label)
+                    .aria_label(format!(
+                        "Context used, {pct:.0}%, {} of {} tokens",
+                        tokens(used),
+                        tokens(max)
+                    )),
+            )
             .when_some(
                 self.data.context.as_ref().and_then(|c| c.model.clone()),
                 |s, name| s.child(muted(name, cx).text_size(px(11.))),
@@ -327,18 +401,4 @@ fn storage(title: &'static str, usage: &Storage, cx: &App) -> AnyElement {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Category, rank, tokens, uptime};
-    #[test]
-    fn compact_counts_preserve_units() {
-        assert_eq!(tokens(995.), "995");
-        assert_eq!(tokens(15320.), "15.3k");
-        assert_eq!(tokens(2_000_000.), "2M");
-        assert_eq!(uptime(90060), "1d 1h");
-    }
-    #[test]
-    fn free_space_and_deferred_tools_follow_actual_usage() {
-        let categories:[Category;4]=serde_json::from_str(r#"[{"name":"Messages","tokens":42},{"name":"Autocompact buffer","tokens":2},{"name":"Free space","tokens":10},{"name":"Tools","tokens":5,"isDeferred":true}]"#).unwrap();
-        assert_eq!(categories.each_ref().map(rank), [0, 1, 2, 3]);
-    }
-}
+mod tests;

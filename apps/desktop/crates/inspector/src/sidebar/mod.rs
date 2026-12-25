@@ -425,6 +425,9 @@ impl Inspector {
                 }
             }
             Tab::Harness if self.tick.is_multiple_of(120) => self.load_harness(cx),
+            Tab::Harness if self.tick.is_multiple_of(60) && self.data.limits.is_some() => {
+                cx.notify()
+            }
             _ => {}
         }
     }

@@ -195,6 +195,7 @@ pub struct Limits {
 pub struct Period {
     pub label: String,
     pub used_percent: f64,
+    pub duration_minutes: Option<f64>,
     pub resets_at: Option<String>,
 }
 
@@ -213,6 +214,7 @@ pub struct SessionContext {
 pub struct Category {
     pub name: String,
     pub tokens: f64,
+    pub color: Option<String>,
     #[serde(default)]
     pub is_deferred: bool,
 }
