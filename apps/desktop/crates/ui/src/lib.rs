@@ -11,6 +11,7 @@ mod native;
 mod picker;
 #[cfg(feature = "pointer")]
 pub mod pointer;
+pub mod project_defaults;
 pub mod raster;
 mod spinner;
 mod titlebar;

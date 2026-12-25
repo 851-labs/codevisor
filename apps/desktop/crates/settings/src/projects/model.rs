@@ -19,7 +19,7 @@ pub(super) struct Project {
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Location {
-    id: String,
+    pub id: String,
     server_id: String,
     project_id: String,
     pub folder_path: String,

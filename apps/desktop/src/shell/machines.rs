@@ -1,5 +1,6 @@
 mod archives;
 mod bots;
+mod projects;
 mod reconnect;
 mod recovery;
 mod runner;
@@ -21,6 +22,7 @@ pub(super) struct Machines {
     groups: sandboxes::Catalog,
     archives: archives::Catalog,
     bot_guests: bots::Catalog,
+    projects: projects::Delivery,
     refresh: Option<gpui::Task<()>>,
 }
 
@@ -134,6 +136,7 @@ impl Shell {
             })
         }) {
             self.forget_bot_lists(|owner| owner.device() == Some(device), cx);
+            self.forget_project_machine(device, cx);
             self.publish_saved_bots(cx);
             self.machines.reconnect.reject_identity(device);
             self.machines.recovery.forget(device);
@@ -222,6 +225,7 @@ impl Shell {
                 desk.set_routes(routes.clone(), &candidates, w, cx)
             });
         }
+        self.configure_project_defaults(&routes, cx);
         self.configure_archives(cx);
         self.configure_guest_bots(endpoints, cx);
         self.publish_saved_bots(cx);
@@ -300,6 +304,7 @@ impl Shell {
             }
             MachineRequest::Disconnected { device_id } => {
                 self.forget_bot_lists(|owner| owner.device() == Some(device_id), cx);
+                self.forget_project_machine(device_id, cx);
                 account.update(cx, |pane, cx| pane.forget_machine(device_id, cx));
                 self.machines.recovery.forget(device_id);
                 self.remote_disconnected(device_id, w, cx);

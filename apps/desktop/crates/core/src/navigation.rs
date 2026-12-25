@@ -60,15 +60,28 @@ pub struct Project {
     pub worktree_base: Option<WorktreeBase>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
 pub struct WorktreeBase {
     pub remote: String,
     pub branch: String,
 }
 
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum DefaultChange {
+    WorktreeBase(Option<WorktreeBase>),
+    DefaultRunLocation(String),
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Location {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub is_git_repository: bool,
     pub server_id: String,
     pub folder_path: String,
 }

@@ -1,5 +1,6 @@
 mod browser;
 mod catalog;
+pub mod defaults;
 mod folder;
 mod git;
 mod menu;

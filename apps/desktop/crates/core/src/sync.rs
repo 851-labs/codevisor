@@ -160,6 +160,12 @@ fn discard_replaced<T>(
 }
 
 impl Delta {
+    pub fn affects_projects(&self) -> bool {
+        self.complete
+            || !self.changes.projects.is_empty()
+            || self.deleted.iter().any(|row| row.table == Table::Projects)
+    }
+
     pub fn sessions_only(&self) -> bool {
         !self.complete
             && self.changes.projects.is_empty()

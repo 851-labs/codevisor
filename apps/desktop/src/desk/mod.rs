@@ -193,6 +193,9 @@ impl Open {
 
 impl EventEmitter<DeskEvent> for Desk {}
 
+pub(crate) struct ProjectUpdate;
+impl EventEmitter<ProjectUpdate> for Desk {}
+
 impl Desk {
     pub fn new(
         connection: Connection,
@@ -418,6 +421,7 @@ impl Desk {
                 } else {
                     format!("Reconnecting to {name}…")
                 });
+                cx.emit(ProjectUpdate);
                 cx.emit(fleet::PeerUpdate::Sidebar);
                 self.refresh_agent_sources(window, cx);
                 self.configure_bots(cx);
@@ -465,6 +469,7 @@ impl Desk {
                 );
                 self.sync_runner_settings(&nav.sessions, window, cx);
                 self.nav = *nav;
+                cx.emit(ProjectUpdate);
                 self.publish_attention(changes, cx);
                 self.publish_bot_navigation(cx);
                 self.inspector_activity(cx);
@@ -504,6 +509,9 @@ impl Desk {
                     self.inspector_activity(cx);
                 }
                 let refresh_bots = delta.affects_bot_navigation();
+                if delta.affects_projects() {
+                    cx.emit(ProjectUpdate);
+                }
                 let unchanged = self.bot_navigation.as_mut().is_some_and(|bots| {
                     bots.advance_if_unchanged(
                         self.client.connection_id(),
@@ -887,6 +895,11 @@ impl Desk {
 
     pub fn machine(&self) -> &Machine {
         &self.machine
+    }
+
+    pub(crate) fn verified_projects(&self) -> Option<&[desktop_core::navigation::Project]> {
+        (!self.loading && self.offline.is_none() && !self.client.is_runner())
+            .then_some(&self.nav.projects)
     }
 
     pub fn machine_id(&self) -> &str {

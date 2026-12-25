@@ -27,6 +27,44 @@ struct Projects {
 struct Unavailable;
 
 impl SettingsPane {
+    pub fn project_changed(
+        &mut self,
+        connection: desktop_core::ConnectionId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_tab() != SettingsTab::Projects
+            || !self
+                .client()
+                .is_some_and(|client| self.project_routes.watches(client, connection))
+        {
+            return;
+        }
+        self.projects_dirty = true;
+        if self.busy() || self.chooser.is_some() {
+            return;
+        }
+        self.loading = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(140))
+                .await;
+            let _ = weak.update(cx, |pane, cx| {
+                pane.loading = None;
+                pane.refresh_changed_projects(cx);
+                cx.notify()
+            });
+        }));
+    }
+
+    pub(super) fn refresh_changed_projects(&mut self, cx: &mut Context<Self>) {
+        if self.projects_dirty
+            && self.current_tab() == SettingsTab::Projects
+            && !self.busy()
+            && self.chooser.is_none()
+        {
+            self.reload(cx);
+        }
+    }
+
     pub fn show_checkout(&mut self, machine: &str, project: &str, cx: &mut Context<Self>) {
         self.show_project(model::checkout_route(machine, project), cx);
     }

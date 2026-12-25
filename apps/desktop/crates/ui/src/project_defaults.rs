@@ -1,0 +1,71 @@
+use desktop_core::{ConnectionId, navigation::DefaultChange};
+use gpui::{App, Global};
+use std::{collections::HashMap, rc::Rc};
+
+#[derive(Clone)]
+pub struct Member {
+    pub connection: ConnectionId,
+    pub project: String,
+    pub folder: String,
+    pub path: String,
+    pub repository: String,
+}
+
+pub enum Edit {
+    Saved {
+        members: Vec<Member>,
+        changes: Vec<DefaultChange>,
+    },
+    Cancel(Vec<u128>),
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Status {
+    pub offline: bool,
+    pub waiting: Vec<u128>,
+    pub conflicts: Vec<u128>,
+    pub saving: bool,
+}
+
+pub type Overview = HashMap<ConnectionId, HashMap<String, Status>>;
+type Handler = Rc<dyn Fn(Edit, &mut App)>;
+
+struct Sharing {
+    on_edit: Handler,
+    overview: Overview,
+}
+
+impl Global for Sharing {}
+
+pub fn listen(cx: &mut App, on_edit: impl Fn(Edit, &mut App) + 'static) {
+    cx.set_global(Sharing {
+        on_edit: Rc::new(on_edit),
+        overview: Overview::default(),
+    });
+}
+
+pub fn publish(overview: Overview, cx: &mut App) {
+    if cx
+        .try_global::<Sharing>()
+        .is_some_and(|state| state.overview != overview)
+    {
+        cx.global_mut::<Sharing>().overview = overview;
+        cx.refresh_windows();
+    }
+}
+
+pub fn status<'a>(connection: ConnectionId, repository: &str, cx: &'a App) -> Option<&'a Status> {
+    cx.try_global::<Sharing>()?
+        .overview
+        .get(&connection)?
+        .get(repository)
+}
+
+impl Edit {
+    pub fn submit(self, cx: &mut App) {
+        if let Some(sharing) = cx.try_global::<Sharing>() {
+            let handler = sharing.on_edit.clone();
+            cx.defer(move |cx| handler(self, cx));
+        }
+    }
+}

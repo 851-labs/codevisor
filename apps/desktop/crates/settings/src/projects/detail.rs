@@ -1,4 +1,5 @@
 use super::*;
+use desktop_ui::project_defaults::{self, Edit};
 use gpui_component::{button::Button, label::Label, menu::DropdownMenu, tooltip::Tooltip};
 use writes::Change;
 
@@ -32,14 +33,15 @@ impl Screen for Detail {
         let repository = project.repo_url.as_deref().or(project.repo_key.as_deref());
         let git = group.git().next().is_some();
         let multiple = group.members.len() > 1;
+        let differences = group.differences();
         let locations = group
             .members
             .iter()
             .enumerate()
-            .map(|(index, checkout)| checkout.row(group, index, ui))
+            .map(|(index, checkout)| checkout.row(group, index, differences, ui))
             .collect();
         body.when(git || repository.is_some(), |body| {
-            body.child(project_section(ui, group, repository, git))
+            body.child(project_section(ui, group, repository, git, differences))
         })
         .child(
             ui.section(if multiple { "Machines" } else { "Location" }, locations)
@@ -48,7 +50,13 @@ impl Screen for Detail {
     }
 }
 
-fn project_section(ui: &Ui, group: &Arc<Group>, repository: Option<&str>, git: bool) -> Div {
+fn project_section(
+    ui: &Ui,
+    group: &Arc<Group>,
+    repository: Option<&str>,
+    git: bool,
+    differences: Differences,
+) -> Div {
     let mut rows = Vec::new();
     if let Some(repo) = repository {
         rows.push(
@@ -72,22 +80,57 @@ fn project_section(ui: &Ui, group: &Arc<Group>, repository: Option<&str>, git: b
                 )
             }),
     );
-    if let Some(base) = group.chosen_base()
-        && group
-            .git()
-            .any(|c| c.project.worktree_base.as_ref() != Some(base))
+    if differences.base
+        && let Some(base) = group.chosen_base()
     {
         let align = Change::Base(Some(base.clone())).action(group);
         rows.push(
             ui.line(
                 "Checkouts use different base branches",
-                format!("Use {} on all listed Git checkouts.", base.name()),
+                format!("Use {} on all linked Git checkouts.", base.name()),
             )
             .child(ui.button("align-base", "Apply to All", align)),
         );
     }
-    rows.push(run_location(ui, group));
-    let note = if group.git().count() > 1 {
+    rows.push(run_location(ui, group, differences.location));
+    let status = group.git().find_map(|checkout| {
+        project_defaults::status(
+            checkout.machine.connection(),
+            checkout.project.repo_key.as_deref()?,
+            ui.cx,
+        )
+    });
+    if let Some(status) = status {
+        if !status.conflicts.is_empty() {
+            let ids = status.conflicts.clone();
+            let dismiss = Action::new(move |_, cx| Edit::Cancel(ids.clone()).submit(cx));
+            rows.push(ui.line("Couldn’t sync all project defaults","A checkout or its settings changed. Review the machines before applying changes again.")
+                .child(ui.button("dismiss-project-conflict","Dismiss",dismiss)));
+        }
+        if status.saving {
+            rows.push(ui.line(
+                "Updating project defaults",
+                "Checking reconnected machines.",
+            ));
+        } else if !status.waiting.is_empty() {
+            let ids = status.waiting.clone();
+            rows.push(
+                ui.line(
+                    "Waiting to sync project defaults",
+                    "Changes will sync when both machines are connected.",
+                )
+                .child(ui.button(
+                    "cancel-project-sync",
+                    "Cancel Sync",
+                    Action::new(move |_, cx| Edit::Cancel(ids.clone()).submit(cx)),
+                )),
+            );
+        }
+    }
+
+    let note = if status.is_some_and(|s| s.offline) {
+        "New worktrees start from the latest commit on the base branch. Saved defaults also apply to previously connected Git checkouts when they reconnect."
+    } else if group.git().count() > 1 {
         "New worktrees start from the latest commit on the base branch. These settings apply to all listed Git checkouts."
     } else {
         "New worktrees start from the latest commit on the base branch."
@@ -95,15 +138,29 @@ fn project_section(ui: &Ui, group: &Arc<Group>, repository: Option<&str>, git: b
     ui.section("", rows).child(ui.note(note))
 }
 
-fn run_location(ui: &Ui, group: &Arc<Group>) -> Div {
+#[derive(Clone, Copy, Default)]
+pub(super) struct Differences {
+    base: bool,
+    location: bool,
+}
+
+impl Group {
+    pub(super) fn differences(&self) -> Differences {
+        let mut git = self.git();
+        let Some(first) = git.next() else {
+            return Differences::default();
+        };
+        let mut changes = Differences::default();
+        for checkout in git {
+            changes.base |= first.project.worktree_base != checkout.project.worktree_base;
+            changes.location |= first.run_location() != checkout.run_location();
+        }
+        changes
+    }
+}
+
+fn run_location(ui: &Ui, group: &Arc<Group>, mixed: bool) -> Div {
     let selected = group.run_location().unwrap_or("projectDirectory");
-    let mixed = group.git().any(|c| {
-        c.project
-            .default_run_location
-            .as_deref()
-            .unwrap_or("projectDirectory")
-            != selected
-    });
     let options = [
         ("Project directory", "projectDirectory"),
         ("New worktree", "newWorktree"),
@@ -132,13 +189,53 @@ fn run_location(ui: &Ui, group: &Arc<Group>) -> Div {
 }
 
 impl Checkout {
-    fn row(&self, group: &Arc<Group>, index: usize, ui: &Ui) -> Div {
+    fn run_location(&self) -> &str {
+        self.project
+            .default_run_location
+            .as_deref()
+            .unwrap_or("projectDirectory")
+    }
+
+    pub(super) fn different_defaults(&self, differences: Differences) -> Option<String> {
+        if !self.location.is_git_repository {
+            return None;
+        }
+        let base = differences.base.then(|| {
+            self.project
+                .worktree_base
+                .as_ref()
+                .map_or_else(|| "origin/main (default)".into(), model::Base::name)
+        });
+        let location = differences.location.then(|| {
+            if self.run_location() == "newWorktree" {
+                "New worktree"
+            } else {
+                "Project directory"
+            }
+        });
+        match (base, location) {
+            (Some(base), Some(location)) => Some(format!("{base} · {location}")),
+            (None, Some(location)) => Some(location.to_owned()),
+            (base, None) => base,
+        }
+    }
+
+    fn row(&self, group: &Arc<Group>, index: usize, differences: Differences, ui: &Ui) -> Div {
         let multiple = group.members.len() > 1;
         let mut name = column()
             .min_w_0()
             .child(div().truncate().child(self.machine.name().to_owned()));
         if multiple && self.project.name != group.primary().project.name {
             name = name.child(ui.note(self.project.name.clone()).truncate());
+        }
+        if let Some(description) = self.different_defaults(differences) {
+            name = name.child(
+                ui.note(description.clone())
+                    .id(format!("defaults-{}", self.route()))
+                    .max_w(px(220.))
+                    .truncate()
+                    .tooltip(move |window, cx| Tooltip::new(description.clone()).build(window, cx)),
+            );
         }
         let line = row()
             .gap(px(10.))

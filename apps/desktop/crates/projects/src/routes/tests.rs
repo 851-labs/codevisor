@@ -127,6 +127,8 @@ fn a_sandbox_can_share_the_composer_connection_or_use_one_distinct_host() {
         target.1.connection_id()
     );
     assert_eq!(remote.name.as_deref(), Some("Laptop (host)"));
+    assert_eq!(source.installation(), Some("first"));
+    assert_eq!(remote.installation(), Some("second"));
     drop(routes);
     assert!(source.checked().is_err());
     assert!(remote.checked().is_err());

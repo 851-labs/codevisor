@@ -84,6 +84,18 @@ impl SettingsPane {
 }
 
 impl ProjectRoutes {
+    pub(super) fn watches(&self, client: &Client, connection: desktop_core::ConnectionId) -> bool {
+        let includes = |id| {
+            self.snapshot
+                .peers
+                .iter()
+                .any(|peer| peer.client.connection_id() == id)
+        };
+        self.check().is_ok()
+            && (client.connection_id() == connection
+                || includes(connection) && includes(client.connection_id()))
+    }
+
     fn replace(&mut self, mut peers: Vec<(String, Client)>) -> bool {
         peers.sort_by(|a, b| a.0.cmp(&b.0));
         let old = &self.snapshot.peers;
@@ -354,6 +366,10 @@ impl Machine {
 
     pub(super) fn current(&self) -> bool {
         Arc::ptr_eq(&self.source, &self.target)
+    }
+
+    pub(super) fn connection(&self) -> desktop_core::ConnectionId {
+        self.target.client.connection_id()
     }
 
     fn disambiguate(machines: &mut Vec<Self>, warnings: &mut Vec<String>) {

@@ -1,4 +1,5 @@
 mod bots;
+pub(crate) mod projects;
 pub(crate) use bots::BotAccess;
 use desktop_core::navigation::Machine;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};

@@ -124,3 +124,22 @@ fn duplicate_instances_are_excluded_and_identical_machine_names_are_disambiguate
     );
     assert!(!warnings.is_empty());
 }
+
+#[test]
+fn live_project_events_only_refresh_the_current_client_or_a_configured_checkout_peer() {
+    let mut routes = ProjectRoutes::default();
+    let home = Client::new("http://localhost:4001", None).unwrap();
+    let peer = relay(4002);
+    assert!(routes.watches(&home, home.connection_id()));
+    assert!(!routes.watches(&home, peer.connection_id()));
+    routes.replace(vec![
+        ("home".into(), home.clone()),
+        ("peer".into(), peer.clone()),
+    ]);
+    assert!(routes.watches(&home, peer.connection_id()));
+    assert!(!routes.watches(&home, relay(4002).connection_id()));
+    let old = routes.clone();
+    routes.replace(vec![("home".into(), home.clone())]);
+    assert!(!routes.watches(&home, peer.connection_id()));
+    assert!(!old.watches(&home, peer.connection_id()));
+}
