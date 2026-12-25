@@ -31,7 +31,7 @@ pub use lifecycle::{disconnect_outboxes, reset_outboxes};
 use queue::QueueState;
 pub use retry::first_prompt_received;
 use snapshot::Persistence;
-pub use snapshot::{OpeningBatch, OpeningMessage, OutboxSnapshot};
+pub use snapshot::{OpeningBatch, OpeningMessage, OutboxSnapshot, WakeMessage};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -282,6 +282,7 @@ impl Outbox {
             self.persistence.rewind();
         }
         self.install_gate(detail);
+        self.entries.finish_wake(Some(detail));
         true
     }
 

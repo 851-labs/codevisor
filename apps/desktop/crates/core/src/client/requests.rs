@@ -30,6 +30,12 @@ impl Client {
         validate_length(serde_json::to_vec(&self.prompt(body))?.len(), 0)
     }
 
+    pub fn validate_offline_runner_prompt(body: &impl Serialize) -> Result<()> {
+        let window = uuid::Uuid::nil().to_string();
+        let request = Self::prompt_with_window(body, Some(&window));
+        validate_length(serde_json::to_vec(&request)?.len(), 0)
+    }
+
     pub(super) fn json_request(
         &self,
         method: Method,

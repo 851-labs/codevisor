@@ -46,7 +46,7 @@ impl Shell {
         let device = &target.device;
         let account = account.read(cx);
         let access = registration(
-            self.machines.access.as_ref(),
+            account.machine_access().as_ref(),
             &pending.route.provider,
             device,
             &target.public_key,

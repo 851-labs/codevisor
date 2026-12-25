@@ -126,6 +126,7 @@ impl Desk {
             content.set_visible(visible.iter().any(|pane| &pane.id == id), cx);
         }
         super::chats::trim_idle(cx);
+        self.reconnect_message(window, cx);
         if let Some(pane) = self.current() {
             window.set_window_title(self.pane_title(pane));
         } else {

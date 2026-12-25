@@ -101,10 +101,12 @@ impl Shell {
             .as_ref()
             .is_some_and(|opening| !matches!(opening.target, machines::OpenTarget::Show(_)));
         let mut resume = false;
+        let mut returning = None;
         if let Some(request) = &opening {
             let owner =
                 crate::profile::sidebar::Owner::for_connection(&machine, &client, route.clone());
-            match self.machines.arrival(&owner, !background) {
+            let (arrival, message) = self.machines.arrival(&owner, !background);
+            match arrival {
                 machines::Arrival::Reject => {
                     self.retire_relay(&request.device, client.connection_id(), cx);
                     let message =
@@ -120,6 +122,9 @@ impl Shell {
                     resume = self.current.is_none()
                         && self.can_return_to_machine()
                         && matches!(request.target, machines::OpenTarget::Restore);
+                    if resume {
+                        returning = message;
+                    }
                 }
                 machines::Arrival::Background => {}
             }
@@ -182,6 +187,9 @@ impl Shell {
         desk.update(cx, |view, cx| {
             view.history = self.history.clone();
             view.set_cloud(self.cloud.as_ref(), cx);
+            if let Some(message) = returning {
+                view.expect_return(message);
+            }
         });
         cx.observe_in(&desk, w, |this, desk, w, cx| {
             if this.current.is_some_and(|i| this.desks[i].desk == desk) {

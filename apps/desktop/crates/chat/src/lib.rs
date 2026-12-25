@@ -62,8 +62,8 @@ pub use desktop_transcript::OpenDocument;
 pub use draft::ComposerDraft;
 pub use model_picker::ManageHarnesses;
 pub use outbox::{
-    OpeningBatch, OpeningMessage, OutboxSnapshot, disconnect_outboxes, first_prompt_received,
-    reset_outboxes, sync_bot_states,
+    OpeningBatch, OpeningMessage, OutboxSnapshot, WakeMessage, disconnect_outboxes,
+    first_prompt_received, reset_outboxes, sync_bot_states,
 };
 pub use plugin::PluginCloudSignInRequested;
 pub use preview::ChatPreview;

@@ -1,5 +1,6 @@
 mod archives;
 mod bots;
+mod offline;
 mod projects;
 mod reconnect;
 mod recovery;
@@ -452,7 +453,7 @@ impl Shell {
     }
 
     pub(super) fn remote_disconnected(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.relay_interrupted(id, cx) {
+        if !self.relay_interrupted(id, w, cx) {
             return;
         }
         let background = self.machines.reconnect.verifying.remove(id);

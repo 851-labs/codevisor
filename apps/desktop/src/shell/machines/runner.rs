@@ -1,26 +1,30 @@
 mod access;
+mod composer;
 mod view;
+mod wake;
 
-use super::{Machines, Shell};
+use super::{Machines, Shell, offline::Composer};
 use crate::desk::{RunnerChat, RunnerChatState};
 use desktop_account::SandboxInterruption;
 use desktop_core::{Client, ConnectionId};
-use desktop_machines::{CloudSession, RunnerLocation, RunnerRecovery, RunnerTarget};
+use desktop_machines::{CloudSession, PausedRunner, RunnerLocation, RunnerRecovery, RunnerTarget};
 use desktop_ui::run_in;
 use gpui::{App, Context, Task, Window};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const UNAVAILABLE: &str =
     "This sandbox chat is no longer available. Check its status in Sandboxes.";
 const VERIFY: &str = "Couldn’t verify the sandbox. Review Machines before reconnecting.";
 const POLL: Duration = Duration::from_secs(2);
+const WAIT: Duration = Duration::from_secs(180);
 
 pub(super) struct Recovery {
     id: Uuid,
     cloud: CloudSession,
     route: RunnerRecovery,
     chat: RunnerChat,
+    composer: Composer,
     progress: Progress,
     status: Status,
     task: Option<Task<()>>,
@@ -28,15 +32,20 @@ pub(super) struct Recovery {
 
 enum Status {
     Working,
+    Paused(Box<PausedRunner>),
+    Saving(Box<PausedRunner>),
+    Waking,
     Review(RunnerTarget),
     Retry,
 }
 
 #[derive(Default)]
 struct Progress {
+    started: Option<Instant>,
     polls: u8,
     errors: u8,
     target: Option<RunnerTarget>,
+    waking: Option<RunnerTarget>,
     dialing: bool,
     opened: Option<ConnectionId>,
 }
@@ -80,7 +89,7 @@ impl Shell {
                     return None;
                 }
                 let cloud = self.cloud.as_ref()?.machines.clone();
-                let chat = desk.interrupted_runner_chat()?;
+                let (chat, address) = desk.interrupted_runner_chat()?;
                 let route = RunnerRecovery {
                     sandbox: lost.sandbox.clone(),
                     device: device.clone(),
@@ -94,6 +103,7 @@ impl Shell {
                     route,
                     cloud,
                     chat,
+                    composer: Composer::new(address),
                     progress: Progress::default(),
                     status: Status::Working,
                     task: None,
@@ -119,7 +129,7 @@ impl Shell {
                     && self
                         .cloud
                         .as_ref()
-                        .is_some_and(|access| access.machines.same_session(&pending.cloud))
+                        .is_some_and(|access| access.machines.same_login(&pending.cloud))
             })
     }
 
@@ -127,7 +137,9 @@ impl Shell {
         let Some(pending) = self.machines.runner.as_mut() else {
             return;
         };
-        if pending.progress.polls >= 90 {
+        let start = pending.progress.started.get_or_insert_with(Instant::now);
+        let remaining = WAIT.saturating_sub(start.elapsed());
+        if pending.progress.polls >= 90 || remaining.is_zero() {
             pending.status = Status::Retry;
             return;
         }
@@ -139,10 +151,13 @@ impl Shell {
             w,
             cx,
             async move {
-                if delay {
-                    tokio::time::sleep(POLL).await;
-                }
-                route.locate(&cloud).await
+                tokio::time::timeout(remaining, async move {
+                    if delay {
+                        tokio::time::sleep(POLL).await;
+                    }
+                    route.locate(&cloud).await
+                })
+                .await?
             },
             move |shell, result, w, cx| {
                 if shell.returning_to_runner(id) {
@@ -179,8 +194,12 @@ impl Shell {
         let candidate = match location {
             RunnerLocation::Waiting => return self.poll_runner(true, w, cx),
             RunnerLocation::Removed => return self.exit_runner(UNAVAILABLE, w, cx),
+            RunnerLocation::Paused(paused) => return self.paused_runner(paused, w, cx),
             RunnerLocation::Ready(next) => next,
         };
+        if !progress.accepts(&candidate) {
+            return self.exit_runner(VERIFY, w, cx);
+        }
         match pending
             .route
             .may_resume(&candidate, progress.target.as_ref())
@@ -230,7 +249,7 @@ impl Shell {
             .desk
             .update(cx, |desk, cx| desk.stage_runner_chat(&pending.chat, w, cx));
         match status {
-            RunnerChatState::Selected => self.select(Some(index), w, cx),
+            RunnerChatState::Selected => self.finish_runner_return(index, w, cx),
             RunnerChatState::Pending => self.poll_runner(true, w, cx),
             RunnerChatState::Rejected => self.exit_runner(UNAVAILABLE, w, cx),
             RunnerChatState::Missing if opened.is_some() => self.poll_runner(true, w, cx),

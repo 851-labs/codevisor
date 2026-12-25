@@ -333,7 +333,7 @@ impl Render for Shell {
         } else if let Some(panel) = self.runner_return_panel(cx) {
             panel.into_any_element()
         } else if let Some(title) = self.machines.interrupted_machine() {
-            self.reconnecting(title, cx).into_any_element()
+            self.interrupted_panel(title, cx).into_any_element()
         } else {
             self.form(cx).into_any_element()
         };

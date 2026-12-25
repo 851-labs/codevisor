@@ -76,7 +76,7 @@ impl Pending {
 impl Outgoing {
     pub(super) fn message(&self) -> Message<'_> {
         let notice = match &self.state {
-            Attempt::Waiting => Notice::Waiting,
+            Attempt::Waiting | Attempt::Resuming => Notice::Waiting,
             Attempt::Accepted => Notice::Accepted,
             Attempt::Checking(start) | Attempt::Sending(start) => Notice::Sending(*start),
             Attempt::Failed(error) => Notice::Failed(error),

@@ -2,10 +2,12 @@
 mod tests;
 mod view;
 
-use super::{Machines, Shell};
+use super::{Machines, Shell, offline::Composer};
+use crate::desk::{InterruptedChat, ReconnectMessage};
 use crate::profile::sidebar::Owner;
-use gpui::{App, Context};
+use gpui::{Context, Task, Window};
 use std::collections::HashMap;
+use uuid::Uuid;
 
 const UNAVAILABLE: &str = "The machine is no longer available. Review Machines to reconnect.";
 
@@ -18,6 +20,14 @@ pub(super) struct Recovery {
 struct Interrupted {
     device: String,
     title: String,
+    chat: Option<ReturnChat>,
+}
+
+struct ReturnChat {
+    id: Uuid,
+    chat: InterruptedChat,
+    composer: Composer,
+    saving: Option<Task<()>>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -37,8 +47,21 @@ impl Recovery {
             self.selected = Some(Interrupted {
                 device: device.into(),
                 title: title.into(),
+                chat: None,
             });
         }
+    }
+
+    fn active_chat(&mut self, id: Uuid) -> Option<&mut ReturnChat> {
+        self.selected
+            .as_mut()?
+            .chat
+            .as_mut()
+            .filter(|chat| chat.id == id)
+    }
+
+    pub(super) fn active_composer(&mut self, id: Uuid) -> Option<&mut Composer> {
+        Some(&mut self.active_chat(id)?.composer)
     }
 
     pub(super) fn selected_device(&self, device: &str) -> bool {
@@ -69,8 +92,25 @@ impl Recovery {
 }
 
 impl Machines {
-    pub(in crate::shell) fn arrival(&mut self, owner: &Owner, explicit: bool) -> Arrival {
-        self.recovery.arrival(owner, explicit)
+    pub(in crate::shell) fn arrival(
+        &mut self,
+        owner: &Owner,
+        explicit: bool,
+    ) -> (Arrival, Option<ReconnectMessage>) {
+        let selected = self
+            .recovery
+            .selected
+            .as_mut()
+            .filter(|lost| Some(lost.device.as_str()) == owner.device())
+            .and_then(|lost| lost.chat.take());
+        let arrival = self.recovery.arrival(owner, explicit);
+        let message = selected
+            .filter(|active| arrival == Arrival::Resume && active.composer.queued())
+            .map(|active| ReconnectMessage {
+                chat: active.chat,
+                messages: active.composer.queued,
+            });
+        (arrival, message)
     }
 
     pub(in crate::shell) fn interrupted_machine(&self) -> Option<&str> {
@@ -95,7 +135,12 @@ impl Shell {
             && self.machines.opening.is_none()
     }
 
-    pub(super) fn relay_interrupted(&mut self, device: &str, cx: &App) -> bool {
+    pub(super) fn relay_interrupted(
+        &mut self,
+        device: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let entry = self
             .desks
             .iter()
@@ -121,8 +166,68 @@ impl Shell {
                 server.desk.read(cx).owner(),
                 selected.then_some(server.title.as_str()),
             );
+            if selected
+                && let Some(chat) = server.desk.read(cx).interrupted_chat(cx)
+                && let Some(offer) = self.machines.recovery.selected.as_mut()
+            {
+                let id = Uuid::new_v4();
+                let mut composer = Composer::new(chat.address.clone());
+                let drafts = self.profile.read(cx).drafts.clone();
+                composer.mount(id, &drafts, w, cx);
+                offer.chat = Some(ReturnChat {
+                    id,
+                    chat,
+                    composer,
+                    saving: None,
+                });
+            }
         }
         true
+    }
+
+    pub(super) fn queue_return_message(
+        &mut self,
+        id: Uuid,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current.is_some()
+            || !self.can_return_to_machine()
+            || self.machines.runner.is_some()
+            || self.cloud.is_none()
+        {
+            return;
+        }
+        let Some(lost) = &self.machines.recovery.selected else {
+            return;
+        };
+        if !self
+            .account
+            .as_ref()
+            .is_some_and(|a| a.read(cx).can_resume_machine(&lost.device))
+        {
+            return;
+        }
+        let Some(active) = self.machines.recovery.active_chat(id) else {
+            return;
+        };
+        let drafts = self.profile.read(cx).drafts.clone();
+        if active.composer.queue(&drafts, cx) {
+            active.composer.mount(id, &drafts, w, cx);
+            active.composer.focus(w, cx);
+            active.saving = Some(desktop_ui::run(
+                cx,
+                drafts.checkpoint(),
+                move |shell, result, _| {
+                    if result.is_err()
+                        && let Some(composer) = shell.machines.recovery.active_composer(id)
+                    {
+                        composer.error = Some("Couldn’t save your message on this device. Keep the app open until it reconnects.".into());
+                    }
+                },
+            ));
+        }
+        cx.notify();
     }
 
     pub(in crate::shell) fn reconcile_recovery(&mut self, cx: &mut Context<Self>) {

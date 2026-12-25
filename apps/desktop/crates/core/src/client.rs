@@ -131,6 +131,13 @@ impl Client {
     }
 
     fn prompt<'a>(&'a self, body: &'a impl Serialize) -> impl Serialize + 'a {
+        Self::prompt_with_window(body, self.0.window_id.get())
+    }
+
+    fn prompt_with_window<'a>(
+        body: &'a impl Serialize,
+        window: Option<&'a String>,
+    ) -> impl Serialize + 'a {
         #[derive(Serialize)]
         struct WithWindow<'a, T> {
             #[serde(flatten)]
@@ -138,10 +145,7 @@ impl Client {
             #[serde(rename = "clientId", skip_serializing_if = "Option::is_none")]
             window: Option<&'a String>,
         }
-        WithWindow {
-            body,
-            window: self.0.window_id.get(),
-        }
+        WithWindow { body, window }
     }
 
     pub fn base_url(&self) -> &str {

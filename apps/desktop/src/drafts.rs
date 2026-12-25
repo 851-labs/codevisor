@@ -12,7 +12,9 @@ mod pending_tests;
 mod previews;
 mod recovery;
 mod side;
+mod wake;
 pub(crate) use side::{local_session, side_storage};
+pub(crate) use wake::SuspendedChat;
 #[cfg(test)]
 mod recovery_tests;
 

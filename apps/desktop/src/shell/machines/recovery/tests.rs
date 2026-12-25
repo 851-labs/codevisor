@@ -37,7 +37,7 @@ fn an_interrupted_selection_returns_only_once_and_only_on_its_own_arrival() {
     let mut machines = Machines::default();
     machines.recovery.remember(&selected, Some("Linux"));
     machines.recovery.remember(&peer, None);
-    assert_eq!(machines.arrival(&peer, false), Arrival::Background);
+    assert_eq!(machines.recovery.arrival(&peer, false), Arrival::Background);
     assert_eq!(machines.interrupted_machine(), Some("Linux"));
     let renamed = Machine {
         name: "New name".into(),
@@ -45,11 +45,16 @@ fn an_interrupted_selection_returns_only_once_and_only_on_its_own_arrival() {
         ..machine()
     };
     assert_eq!(
-        machines.arrival(&relay(&renamed, "account", "primary"), false),
+        machines
+            .recovery
+            .arrival(&relay(&renamed, "account", "primary"), false),
         Arrival::Resume
     );
     assert_eq!(machines.interrupted_machine(), None);
-    assert_eq!(machines.arrival(&selected, false), Arrival::Background);
+    assert_eq!(
+        machines.recovery.arrival(&selected, false),
+        Arrival::Background
+    );
 }
 
 #[test]
@@ -59,7 +64,10 @@ fn leaving_the_connection_screen_preserves_identity_checks_without_stealing_focu
     machines.recovery.remember(&selected, Some("Linux"));
     machines.cancel_return();
     assert_eq!(machines.interrupted_machine(), None);
-    assert_eq!(machines.arrival(&selected, false), Arrival::Background);
+    assert_eq!(
+        machines.recovery.arrival(&selected, false),
+        Arrival::Background
+    );
 
     machines.recovery.remember(&selected, Some("Linux"));
     machines.cancel_return();
@@ -68,7 +76,9 @@ fn leaving_the_connection_screen_preserves_identity_checks_without_stealing_focu
         ..machine()
     };
     assert_eq!(
-        machines.arrival(&relay(&changed, "account", "device"), false),
+        machines
+            .recovery
+            .arrival(&relay(&changed, "account", "device"), false),
         Arrival::Reject
     );
 }
@@ -106,7 +116,7 @@ fn automatic_reconnects_reject_changed_owners_even_when_the_device_key_is_still_
         for title in [None, Some("Linux")] {
             let mut machines = Machines::default();
             machines.recovery.remember(&selected, title);
-            assert_eq!(machines.arrival(&changed, false), Arrival::Reject);
+            assert_eq!(machines.recovery.arrival(&changed, false), Arrival::Reject);
             assert_eq!(machines.interrupted_machine(), None);
         }
     }
@@ -119,9 +129,15 @@ fn a_revoked_approval_or_manual_connection_never_restores_the_interrupted_worksp
     machines.recovery.remember(&selected, Some("Linux"));
     assert!(!machines.recovery.forget("other"));
     assert!(machines.recovery.forget("device"));
-    assert_eq!(machines.arrival(&selected, false), Arrival::Background);
+    assert_eq!(
+        machines.recovery.arrival(&selected, false),
+        Arrival::Background
+    );
     machines.recovery.remember(&selected, Some("Linux"));
-    assert_eq!(machines.arrival(&selected, true), Arrival::Background);
+    assert_eq!(
+        machines.recovery.arrival(&selected, true),
+        Arrival::Background
+    );
     assert_eq!(machines.interrupted_machine(), None);
 }
 
@@ -135,6 +151,9 @@ fn direct_and_development_connections_never_trigger_remote_recovery() {
         let mut machines = Machines::default();
         machines.recovery.remember(&owner, Some("Local"));
         assert_eq!(machines.interrupted_machine(), None);
-        assert_eq!(machines.arrival(&owner, false), Arrival::Background);
+        assert_eq!(
+            machines.recovery.arrival(&owner, false),
+            Arrival::Background
+        );
     }
 }

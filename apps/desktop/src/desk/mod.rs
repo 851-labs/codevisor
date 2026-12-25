@@ -25,6 +25,8 @@ mod pending;
 mod popup;
 mod preferences;
 mod reconcile;
+mod recovery;
+pub(crate) use recovery::{InterruptedChat, ReconnectMessage};
 mod remote;
 mod rename;
 mod runner;
@@ -145,6 +147,7 @@ pub struct Desk {
     update_fetch: Option<Task<()>>,
     sent_sessions: std::collections::HashSet<String>,
     pending_session: Option<Task<()>>,
+    returning_message: Option<ReconnectMessage>,
     pending_tool: Option<(String, String)>,
     pending: Option<Open>,
     open_focus: workspace::OpenFocus,
@@ -342,6 +345,7 @@ impl Desk {
             update_fetch: None,
             sent_sessions: Default::default(),
             pending_session: None,
+            returning_message: None,
             pending_tool: None,
             pending: None,
             open_focus: Default::default(),
@@ -859,6 +863,7 @@ impl Desk {
         self.configure_bots(cx);
         if !visible {
             self.manual_unread = None;
+            self.returning_message = None;
             self.cancel_selection();
             self.plugin_sign_in = None;
             self.control_task = None;

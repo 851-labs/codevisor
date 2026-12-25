@@ -1,5 +1,6 @@
 mod echo;
 mod message;
+mod wake;
 
 pub(crate) use message::{Message, Notice};
 
@@ -18,6 +19,7 @@ use std::{
 #[derive(Default)]
 pub(crate) struct Deliveries {
     runner: bool,
+    resume: Option<Box<wake::Target>>,
     next_order: u64,
     sending: VecDeque<Outgoing>,
     pending: Vec<Pending>,
@@ -34,6 +36,7 @@ pub(super) struct Outgoing {
 }
 
 pub(super) enum Attempt {
+    Resuming,
     Waiting,
     Sending(Instant),
     Checking(Instant),
@@ -145,7 +148,9 @@ impl Deliveries {
         for entry in &mut self.sending {
             match entry.state {
                 Attempt::Waiting => return Some(entry),
-                Attempt::Checking(_) if !entry.delivery().is_bot() => return None,
+                Attempt::Checking(_) | Attempt::Resuming if !entry.delivery().is_bot() => {
+                    return None;
+                }
                 _ => {}
             }
         }
@@ -202,7 +207,10 @@ impl Deliveries {
 
     pub(super) fn archived(&mut self) {
         for entry in &mut self.sending {
-            if matches!(entry.state, Attempt::Waiting | Attempt::Checking(_)) {
+            if matches!(
+                entry.state,
+                Attempt::Waiting | Attempt::Checking(_) | Attempt::Resuming
+            ) {
                 entry.state = Attempt::Failed("The bot was archived before delivery.".into());
             }
         }
@@ -281,7 +289,8 @@ impl Deliveries {
 
     pub(super) fn cancel_waiting(&mut self, id: &str) {
         self.sending.retain(|entry| {
-            entry.prompt.message_id != id || !matches!(entry.state, Attempt::Waiting)
+            entry.prompt.message_id != id
+                || !matches!(entry.state, Attempt::Waiting | Attempt::Resuming)
         });
     }
 

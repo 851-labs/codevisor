@@ -181,6 +181,9 @@ pub(crate) struct Summary {
     title_baseline: Option<Box<summary::TitleBaseline>>,
     pub id: String,
     pub server_id: String,
+    pub created_at: Option<String>,
+    pub workspace_id: Option<String>,
+    pub is_archived: Option<bool>,
     pub harness_id: String,
     pub harness_account_id: Option<String>,
     #[serde(deserialize_with = "crate::nullable")]
