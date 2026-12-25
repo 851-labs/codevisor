@@ -334,7 +334,11 @@ impl Render for Scene {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(overlay.render(cx, cx.listener(|scene, _, w, cx| scene.dismiss(w, cx))))
+                    .child(overlay.render(
+                        w,
+                        cx.listener(|scene, _, w, cx| scene.dismiss(w, cx)),
+                        cx,
+                    ))
             })
     }
 }

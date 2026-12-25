@@ -393,9 +393,11 @@ impl Render for Shell {
                 self.account.as_ref().filter(|_| self.showing_account),
                 |d, account| {
                     let modal = Overlay::new(account.clone(), 620., 560.);
-                    d.child(
-                        modal.render(cx, cx.listener(|this, _, w, cx| this.close_account(w, cx))),
-                    )
+                    d.child(modal.render(
+                        window,
+                        cx.listener(|this, _, w, cx| this.close_account(w, cx)),
+                        cx,
+                    ))
                 },
             )
             .children(self.metrics.clone())

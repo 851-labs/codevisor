@@ -2,6 +2,7 @@ mod drag;
 mod git;
 mod groups;
 mod headings;
+mod keyboard;
 mod menu;
 mod navigation;
 pub(super) mod order;
@@ -21,7 +22,10 @@ use groups::{Id, Listing};
 pub(super) use sections::SectionState;
 
 use super::{Desk, commands::Command};
-use crate::{appearance, controls::tool};
+use crate::{
+    appearance,
+    controls::{keyboard_button, tool},
+};
 
 use desktop_ui::{column, icon, muted, row};
 use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, rgb};
@@ -30,7 +34,7 @@ use gpui_kit_assets::IconName;
 use tabs::TabIndex;
 
 impl Desk {
-    pub(super) fn sidebar(&self, width: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn sidebar(&self, width: f32, window: &gpui::Window, cx: &Context<Self>) -> Div {
         let menu = Menu::new(cx);
         if let Some(b) = &self.bots {
             return column()
@@ -44,7 +48,9 @@ impl Desk {
         }
         let worktree = std::env::var("CODEVISOR_DESKTOP_WORKTREE").ok();
         let new_chat_index = usize::from(worktree.is_some());
-        column()
+        let mut keyboard = self.sections.keyboard.borrow_mut();
+        let mut frame = keyboard.frame(window, new_chat_index);
+        let sidebar = column()
             .flex_none()
             .w(px(width))
             .h_full()
@@ -53,6 +59,7 @@ impl Desk {
             .child(
                 column()
                     .id("sidebar")
+                    .on_key_down(cx.listener(Self::sidebar_key))
                     .track_scroll(&self.sections.scroll)
                     .flex_1()
                     .min_h_0()
@@ -66,6 +73,7 @@ impl Desk {
                                 .id("dev-instance")
                                 .role(Role::Button)
                                 .aria_label("Switch server")
+                                .map(|d| frame.row(keyboard::Key::Server, false, cx).primary(d, cx))
                                 .w_full()
                                 .h(px(30.))
                                 .flex_none()
@@ -82,11 +90,17 @@ impl Desk {
                                 .child(div().truncate().child(name)),
                         )
                     })
-                    .child(self.new_chat(cx))
-                    .children(self.groups(new_chat_index, cx))
+                    .child(
+                        frame
+                            .row(keyboard::Key::NewChat, true, cx)
+                            .primary(self.new_chat(cx), cx),
+                    )
+                    .children(self.groups(new_chat_index, &mut frame, cx))
                     .context_menu(move |m, w, cx| menu.sidebar(m, w, cx)),
             )
-            .children(self.footer(cx))
+            .children(self.footer(cx));
+        frame.finish(&self.sections.scroll);
+        sidebar
     }
 
     fn sidebar_header(&self, cx: &Context<Self>) -> Div {
@@ -116,6 +130,7 @@ impl Desk {
                                 .id(label)
                                 .role(Role::Button)
                                 .aria_label(label)
+                                .map(|button| keyboard_button(button, cx))
                                 .flex_1()
                                 .h_full()
                                 .justify_center()
@@ -134,7 +149,7 @@ impl Desk {
             .child(self.sidebar_toggle(cx))
     }
 
-    fn new_chat(&self, cx: &Context<Self>) -> impl IntoElement {
+    fn new_chat(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let selected = self.workspace().is_none() && self.selected_launch().is_none();
         let hover = cx.theme().foreground.opacity(0.06);
         row()
@@ -168,9 +183,14 @@ impl Desk {
         self.workspace_listing(Some(self.sections.limit), cx)
     }
 
-    fn section_header(&self, group: &groups::Group<'_>, cx: &Context<Self>) -> gpui::AnyElement {
+    fn section_header(
+        &self,
+        group: &groups::Group<'_>,
+        keys: &mut keyboard::Controls,
+        cx: &Context<Self>,
+    ) -> gpui::AnyElement {
         if group.id.nested() {
-            return self.group_header(group, cx);
+            return self.group_header(group, keys, cx);
         }
         let key = group.id.key();
         let closed = group.closed;
@@ -178,6 +198,9 @@ impl Desk {
             .id(format!("group-{key}"))
             .role(Role::Button)
             .aria_label(group.title.clone())
+            .aria_expanded(!closed)
+            .map(|header| keys.primary(header, cx))
+            .rounded(px(6.))
             .cursor_pointer()
             .w_full()
             .h(px(25.))
@@ -226,6 +249,7 @@ impl Desk {
                 .id("updates")
                 .role(Role::Button)
                 .aria_label(format!("{label}. Open Settings, Updates"))
+                .map(|button| keyboard_button(button, cx))
                 .cursor_pointer()
                 .h(px(32.))
                 .w_full()
@@ -262,6 +286,7 @@ impl Desk {
             .gap_1()
             .child(
                 tool("server", "Connect to Server", IconName::Monitor, cx)
+                    .map(|button| keyboard_button(button, cx))
                     .on_click(cx.listener(|this, _, w, cx| this.perform(Command::Connect, w, cx))),
             )
             .child(
@@ -273,10 +298,12 @@ impl Desk {
             )
             .child(
                 tool("commands", "Command Palette", IconName::Search, cx)
+                    .map(|button| keyboard_button(button, cx))
                     .on_click(cx.listener(|this, _, w, cx| this.perform(Command::Palette, w, cx))),
             )
             .child(
                 tool("preferences", "Settings", IconName::Settings, cx)
+                    .map(|button| keyboard_button(button, cx))
                     .on_click(cx.listener(|this, _, w, cx| this.perform(Command::Settings, w, cx))),
             )
     }

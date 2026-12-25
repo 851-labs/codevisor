@@ -3,6 +3,14 @@ use gpui::{App, Div, ElementId, Role, Stateful, prelude::*, px};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
+pub fn focus_ring(control: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    control.focus_visible(|s| s.opacity(1.).border_2().border_color(cx.theme().ring))
+}
+
+pub fn keyboard_button(control: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    focus_ring(control.tab_index(0), cx)
+}
+
 pub fn tool(
     id: impl Into<ElementId>,
     label: &'static str,

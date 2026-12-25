@@ -2,6 +2,7 @@ use super::{
     Desk,
     drag::Target,
     groups::{Group, Id},
+    keyboard::Controls,
 };
 use crate::desk::{
     fleet::{PeerAction, PeerTarget},
@@ -29,7 +30,12 @@ const HEADER: &str = "sidebar-group";
 const ICON_SLOT: f32 = 18.;
 
 impl Desk {
-    pub(super) fn group_header(&self, group: &Group<'_>, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn group_header(
+        &self,
+        group: &Group<'_>,
+        keys: &mut Controls,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let (title, glyph) = match &group.id {
             Id::Project(_) => (group.title.as_str(), IconName::Folder),
             Id::SandboxProfile(_) => (
@@ -53,7 +59,6 @@ impl Desk {
         let header = row()
             .id(format!("group-{}", id.key()))
             .group(HEADER)
-            .tab_group()
             .w_full()
             .h(px(28.))
             .flex_none()
@@ -62,9 +67,12 @@ impl Desk {
             .gap(px(6.))
             .rounded(px(9.))
             .hover(|s| s.bg(cx.theme().foreground.opacity(0.06)))
-            .child(disclosure(group, title, glyph, cx))
+            .child(keys.primary(disclosure(group, title, glyph, cx), cx))
             .when_some(self.group_chat(group, cx), |header, chat| {
-                header.child(chat.button(id.clone(), title, cx))
+                let button = chat
+                    .button(id.clone(), title, cx)
+                    .when(keys.show_action(), |b| b.w(px(ICON_SLOT)));
+                header.child(keys.action(button, cx))
             });
 
         self.draggable(header, Target::Header(id.clone()), title.to_owned(), cx)
@@ -237,8 +245,7 @@ fn disclosure(
         .aria_description(format!("{action} {title}"))
         .aria_expanded(!closed)
         .aria_value(if closed { "Collapsed" } else { "Expanded" })
-        .tab_index(0)
-        .focus_visible(|s| s.text_color(cx.theme().primary))
+        .rounded(px(6.))
         .cursor_pointer()
         .flex_1()
         .min_w_0()
@@ -429,7 +436,7 @@ impl NewChatTarget {
             .role(Role::Button)
             .aria_label(label.clone())
             .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
-            .tab_index(0)
+            .rounded(px(5.))
             .cursor_pointer()
             .flex_none()
             .h(px(ICON_SLOT))
@@ -438,7 +445,6 @@ impl NewChatTarget {
             .justify_center()
             .text_color(cx.theme().muted_foreground)
             .group_hover(HEADER, |s| s.w(px(ICON_SLOT)))
-            .focus_visible(|s| s.w(px(ICON_SLOT)).text_color(cx.theme().primary))
             .hover(|s| s.text_color(cx.theme().foreground))
             .on_a11y_action(AccessibleAction::Click, move |_, w, cx| {
                 accessible(&(), w, cx)
