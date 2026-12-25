@@ -6,7 +6,7 @@ use crate::{
     desk::pending::PendingRow,
     profile::{RowDetail, ServerState},
 };
-use desktop_core::navigation::{PullRequest, Workspace};
+use desktop_core::navigation::Workspace;
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
     Animation, AnimationExt, App, Context, Div, FontWeight, MouseButton, Role, Stateful, div,
@@ -248,16 +248,19 @@ impl Desk {
                     matches!(group.id, Id::Project(_)),
                     git.branch.as_deref(),
                 );
-                let line = desk
-                    .workspace_row(workspace, selected, &tabs, subtitle, git.pull_request, cx)
-                    .when(show_machine, |line| {
-                        line.child(desk.machine_detail(&workspace.id, cx))
-                    });
                 let keys = frame.row(
                     Key::Workspace(connection, workspace.id.clone()),
                     selected,
                     cx,
                 );
+                let line = desk
+                    .workspace_row(workspace, selected, &tabs, subtitle, cx)
+                    .when_some(git.pull_request, |line, pr| {
+                        line.child(git::badge(&target, pr, keys, cx))
+                    })
+                    .when(show_machine, |line| {
+                        line.child(desk.machine_detail(&workspace.id, cx))
+                    });
                 let line = position(keys.primary(line, cx));
                 let line = if workspace.is_archived || depth != 0 || desk.client.is_runner() {
                     line
@@ -357,7 +360,6 @@ impl Desk {
         selected: bool,
         tabs: &super::tabs::WorkspaceTabs<'_>,
         subtitle: String,
-        pr: Option<&PullRequest>,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let target = Row::new(self.client.connection_id(), workspace, tabs.main);
@@ -394,7 +396,6 @@ impl Desk {
         .on_sidebar_action(cx, move |this, _, window, cx| {
             target.perform(Action::Select { keep: false }, this, window, cx);
         })
-        .when_some(pr, |d, pr| d.child(git::badge(&id, pr, cx)))
     }
 
     fn machine_detail(&self, id: impl std::fmt::Display, cx: &App) -> Stateful<Div> {
