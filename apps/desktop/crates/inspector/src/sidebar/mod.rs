@@ -9,6 +9,7 @@ mod disclosure;
 mod fetch;
 mod info;
 mod meters;
+mod mirrors;
 mod place;
 mod refresh;
 mod runner;
@@ -380,6 +381,8 @@ impl Inspector {
                 }
                 if self.tick.is_multiple_of(15) {
                     self.load_changes(cx);
+                } else if self.tick.is_multiple_of(5) {
+                    self.load_mirrors(cx);
                 }
                 if self.tick.is_multiple_of(3) {
                     self.load_session_activity(cx);

@@ -1,6 +1,6 @@
 use super::{Inspector, InspectorEvent, clients::Scope, place::Place};
 use crate::{WorkspaceChange, paths, widgets::*};
-use desktop_core::{navigation::PullRequestState, segment};
+use desktop_core::navigation::PullRequestState;
 use desktop_ui::{column, icon, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
@@ -50,7 +50,7 @@ impl Inspector {
         if !details.is_empty() {
             cards.push(self.card("Details", details, cx));
         }
-        self.connections(&mut cards, cx);
+        self.mirrors(&mut cards, cx);
         self.automations(&mut cards, cx);
         self.activities(&mut cards, cx);
         self.agents(&mut cards, cx);
@@ -252,43 +252,5 @@ impl Inspector {
             );
         }
         self.card("Changes", rows, cx)
-    }
-
-    fn connections(&self, cards: &mut Vec<Div>, cx: &Context<Self>) {
-        if !self.data.mirrors.is_empty() {
-            let rows = self
-                .data
-                .mirrors
-                .iter()
-                .enumerate()
-                .map(|(ix, mirror)| {
-                    let url = paths::workspace(
-                        &self.workspace_id,
-                        &format!("mirrors/{}", segment(&mirror.machine.machine_id)),
-                    );
-                    let state = mirror.error.as_deref().unwrap_or(&mirror.state);
-                    row()
-                        .gap(px(6.))
-                        .w_full()
-                        .child(icon(I::Monitor, 14.))
-                        .child(
-                            column()
-                                .flex_1()
-                                .min_w_0()
-                                .child(label(mirror.machine.name.clone()))
-                                .child(muted(state.to_owned(), cx).text_size(px(11.))),
-                        )
-                        .when_some(mirror.path.clone(), |s, path| {
-                            s.child(
-                                tool(("copy", ix), I::Copy, "Copy mirror path", cx)
-                                    .on_click(move |_, _, cx| copy(path.clone(), cx)),
-                            )
-                        })
-                        .child(self.remove(url, "Remove mirrored files from this machine?", cx))
-                        .into_any_element()
-                })
-                .collect();
-            cards.push(self.card("Mirrors", rows, cx));
-        }
     }
 }

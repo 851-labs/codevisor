@@ -143,13 +143,7 @@ impl Inspector {
             cx,
             |data, value| data.changes = value,
         );
-        self.fetch(
-            Scope::Workspace,
-            "Mirrors",
-            workspace(&self.workspace_id, "mirrors"),
-            cx,
-            |data, value: Items<Mirror>| data.mirrors = value.items,
-        );
+        self.load_mirrors(cx);
     }
 
     pub(super) fn load_tasks(&mut self, cx: &mut Context<Self>) {
