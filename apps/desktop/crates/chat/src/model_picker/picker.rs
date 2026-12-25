@@ -15,6 +15,13 @@ pub struct ModelPicker {
     pub(super) results: Results,
     pub(super) scroll: ListState,
     pub(super) parked_pointer: Option<Point<Pixels>>,
+    pub(super) discovery: Discovery,
+}
+
+pub(super) enum Discovery {
+    Complete,
+    Loading { _task: gpui::Task<()> },
+    Failed,
 }
 
 impl EventEmitter<PickerEvent> for ModelPicker {}
@@ -58,6 +65,7 @@ impl ModelPicker {
             results,
             scroll: ListState::new(0, ListAlignment::Top, px(48.)),
             parked_pointer: None,
+            discovery: Discovery::Complete,
         };
         picker.reset_scroll();
         picker
@@ -65,6 +73,20 @@ impl ModelPicker {
 
     pub fn kind(&self) -> PickerKind {
         self.results.menu.kind
+    }
+
+    pub fn load_alternatives(&mut self, task: gpui::Task<()>, cx: &mut Context<Self>) {
+        self.discovery = Discovery::Loading { _task: task };
+        cx.notify();
+    }
+
+    pub fn finish_discovery(&mut self, failed: bool, cx: &mut Context<Self>) {
+        self.discovery = if failed {
+            Discovery::Failed
+        } else {
+            Discovery::Complete
+        };
+        cx.notify();
     }
 
     pub fn update_menu(&mut self, menu: PickerMenu, cx: &mut Context<Self>) {

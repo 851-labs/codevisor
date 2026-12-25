@@ -77,6 +77,25 @@ impl Catalog {
         }
     }
 
+    pub fn retains_settings(&self, expanded: &Self, model: &Model) -> bool {
+        let Some(before) = self.capability(&model.harness) else {
+            return false;
+        };
+        let Some(next) = expanded.capability(&model.harness) else {
+            return false;
+        };
+        self.current()
+            && expanded.current()
+            && !next.inspection_failed
+            && next.harness.same_account(&before.harness)
+            && expanded.find(&model.key()).as_ref() == Some(model)
+            && next.config_options == before.config_options
+            && next.modes == before.modes
+            && next.supports_goals == before.supports_goals
+            && next.supports_steering == before.supports_steering
+            && next.unapplied_config_selections == before.unapplied_config_selections
+    }
+
     pub fn default_settings(&self, model: &Model) -> Option<&[Setting]> {
         let capability = self.capability(&model.harness)?;
         if !capability.offers_models() {

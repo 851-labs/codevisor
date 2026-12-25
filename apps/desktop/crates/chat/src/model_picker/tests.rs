@@ -247,3 +247,19 @@ fn empty_and_failed_inspections_do_not_offer_fake_defaults_or_carry_models_acros
     assert!(!catalog.has_models());
     assert!(catalog.model_menu(None).rows.is_empty());
 }
+
+#[test]
+fn searching_during_discovery_never_treats_management_as_a_match() {
+    let mut partial = catalog();
+    partial.harnesses.truncate(1);
+    let prefs = Saved::default();
+    let mut results = Results::new(partial.model_menu(None), &prefs);
+    results.search("Gamma");
+    assert!(results.visible.is_empty());
+    assert_eq!(results.index(), None);
+    results.refresh(Some(catalog().model_menu(None)), &prefs);
+    assert_eq!(results.visible.len(), 1);
+    assert_eq!(results.active().unwrap().title, "Gamma");
+    results.navigate(Move::Last);
+    assert!(results.footer_active());
+}

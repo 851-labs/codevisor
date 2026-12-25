@@ -95,7 +95,7 @@ impl Results {
             }));
         self.cursor.reset();
         self.cursor
-            .reconcile(Navigation::Menu, self.count(), !self.query.is_empty());
+            .reconcile(Navigation::Menu, self.visible.len(), !self.query.is_empty());
     }
 
     pub fn highlight(&mut self, key: &ModelKey) {
