@@ -65,10 +65,13 @@ impl Draft {
                     .key_char
                     .as_deref()
                     .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))?;
-                if self.type_answer(text) {
-                    Command::Edit
-                } else if self.request.inline() && !self.current().is_secret {
+                if self.request.inline()
+                    && !self.current().is_secret
+                    && !self.current().options.is_empty()
+                {
                     Command::Composer(text)
+                } else if self.type_answer(text) {
+                    Command::Edit
                 } else {
                     return None;
                 }
@@ -130,6 +133,46 @@ mod tests {
         modified.keystroke.key_char = Some("ä".into());
         assert_eq!(q.key(&modified), Some(Command::Composer("ä")));
         assert_eq!(q.answers(), None);
+    }
+
+    #[test]
+    fn typing_after_leaving_other_keeps_the_answer_and_edits_the_chat() {
+        for multi in [false, true] {
+            let mut q = draft(json!({
+                "id":"color","options":[{"label":"Green"}],"allowsOther":true,"multiSelect":multi
+            }));
+            q.choose(1, false);
+            q.set_text("amber".into());
+            assert_eq!(q.key(&key("escape")), Some(Command::Escape));
+            assert_eq!(q.key(&key("n")), Some(Command::Composer("n")));
+            assert_eq!(q.text(), "amber");
+            assert_eq!(q.answers().unwrap()["color"].answers, ["amber"]);
+            assert_eq!(q.key(&key("1")), Some(Command::Toggle(0)));
+        }
+    }
+
+    #[test]
+    fn moving_and_toggling_before_return_sends_only_the_marked_colors() {
+        let mut q = draft(json!({"id":"colors","multiSelect":true,"allowsOther":true,
+            "options":[{"label":"Red"},{"label":"Green"},{"label":"Blue"}]}));
+        assert_eq!(q.key(&key("down")), Some(Command::Highlight));
+        assert_eq!(q.key(&key("space")), Some(Command::Toggle(1)));
+        q.choose(1, true);
+        assert_eq!(q.key(&key("up")), Some(Command::Highlight));
+        assert_eq!(q.key(&key("enter")), Some(Command::Advance));
+        assert_eq!(q.answers().unwrap()["colors"].answers, ["Green"]);
+    }
+
+    #[test]
+    fn leaving_a_secret_choice_never_redirects_the_next_character_into_chat() {
+        let mut q = draft(json!({"id":"code","isSecret":true,"allowsOther":true,
+            "options":[{"label":"Skip"}]}));
+        q.choose(1, false);
+        assert_eq!(q.key(&key("escape")), Some(Command::Escape));
+        assert_eq!(q.key(&key("1")), Some(Command::Edit));
+        assert_eq!(q.text(), "1");
+        assert_eq!(q.key(&key("s")), Some(Command::Edit));
+        assert_eq!(q.text(), "1s");
     }
 
     #[test]

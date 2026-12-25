@@ -265,32 +265,50 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.question_focus.is_focused(window) || self.busy.is_some() {
+        if self.question_focus.is_focused(window) {
+            self.apply_question_key(event, window, cx);
+        }
+    }
+
+    pub(crate) fn apply_question_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy.is_some() {
             return;
         }
         let Some(draft) = &mut self.question else {
             return;
         };
-        match draft.key(event) {
-            Some(Command::Highlight) => {
+        let Some(command) = draft.key(event) else {
+            return;
+        };
+        if !self.question_focus.is_focused(window)
+            && !matches!(command, Command::Composer(_) | Command::Handled)
+        {
+            self.question_focus.focus(window, cx);
+        }
+        match command {
+            Command::Highlight => {
                 self.reveal_option.set(true);
                 self.option_scroll.scroll_to_item(draft.highlight);
             }
-            Some(Command::Back) => self.back(window, cx),
-            Some(Command::Forward) => self.page(true, window, cx),
-            Some(Command::Escape) => self.escape_question(window, cx),
-            Some(Command::Toggle(index)) => self.toggle(index, window, cx),
-            Some(Command::Advance) => self.next_answer(window, cx),
-            Some(Command::Edit) => {
+            Command::Back => self.back(window, cx),
+            Command::Forward => self.page(true, window, cx),
+            Command::Escape => self.escape_question(window, cx),
+            Command::Toggle(index) => self.toggle(index, window, cx),
+            Command::Advance => self.next_answer(window, cx),
+            Command::Edit => {
                 self.advance = None;
                 self.update_answer(true, window, cx);
             }
-            Some(Command::Composer(text)) => {
+            Command::Composer(text) => {
                 self.advance = None;
                 self.insert(text.into(), window, cx);
             }
-            Some(Command::Handled) => {}
-            None => return,
+            Command::Handled => {}
         }
         cx.stop_propagation();
         window.prevent_default();
