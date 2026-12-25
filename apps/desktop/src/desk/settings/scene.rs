@@ -205,11 +205,13 @@ impl Scene {
             )
             .detach();
             let preferences = self.profile.read(cx).preferences.settings.clone();
+            let network = self.profile.read(cx).preferences.local_network();
             page.view.update(cx, |v, cx| {
                 if let Some(scheme) = desktop_ui::browser_sign_in::scheme(cx) {
                     v.set_plugin_callback_scheme(&scheme);
                 }
                 v.set_preferences(preferences, cx);
+                v.set_local_network(network, cx);
                 v.set_cloud_session(self.cloud.clone(), cx);
                 if let Some(saved) = self.navigation.take() {
                     v.restore_navigation(saved, w, cx);

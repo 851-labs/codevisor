@@ -12,6 +12,7 @@ mod groups;
 mod hosts;
 mod invite;
 mod machine;
+mod network;
 mod operation;
 mod poll;
 mod remote;
@@ -50,6 +51,7 @@ pub enum MachineEvent {
     Forward,
     Close,
     Changed,
+    DirectPathsChanged(bool),
     Connect(String, Option<String>),
     OpenWorkspace(String),
     Desktop(String),
@@ -62,6 +64,9 @@ impl fmt::Debug for MachineEvent {
             Self::Forward => f.write_str("Forward"),
             Self::Close => f.write_str("Close"),
             Self::Changed => f.write_str("Changed"),
+            Self::DirectPathsChanged(enabled) => {
+                f.debug_tuple("DirectPathsChanged").field(enabled).finish()
+            }
             Self::Connect(origin, _) => f
                 .debug_tuple("Connect")
                 .field(origin)
@@ -90,7 +95,8 @@ pub struct MachinesPane {
     open_current: bool,
     open_archive: Option<CloudArchive>,
     detail: LocalDetail,
-    lan: Option<Lan>,
+    network: desktop_ui::LocalNetwork,
+    network_status: network::ServerStatus,
     remote: Option<RemoteAccess>,
     confirmation: Option<Confirmation>,
     write: Option<Write>,
@@ -118,11 +124,6 @@ enum Page {
     },
 }
 
-struct Lan {
-    enabled: bool,
-    denied: bool,
-}
-
 impl MachinesPane {
     pub fn new(
         client: Client,
@@ -145,7 +146,8 @@ impl MachinesPane {
             open_current: false,
             open_archive: None,
             detail: LocalDetail::default(),
-            lan: None,
+            network: Default::default(),
+            network_status: Default::default(),
             remote: None,
             confirmation: None,
             write: None,

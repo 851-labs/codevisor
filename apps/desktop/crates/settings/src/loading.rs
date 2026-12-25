@@ -112,10 +112,31 @@ impl Screen for Connect {
     fn body(&self, ui: &Ui) -> Div {
         let detail = if ui.pane.machine.is_some() {
             "This sandbox runs chats and workspace tools. Choose a machine to manage these settings."
+        } else if ui.pane.current_tab() == Machines {
+            "See your machines and manage their settings."
         } else {
             "These settings apply to a connected machine."
         };
         ui.stack()
+            .when(
+                ui.pane.current_tab() == Machines
+                    && ui.pane.machine.is_none()
+                    && ui.pane.network.available(false),
+                |body| {
+                    let network = ui.pane.network;
+                    let row = ui
+                        .line("Connect over LAN", network.description(false))
+                        .child(network.control(false, ui.cx, move |pane, allowed, cx| {
+                            if pane.current_tab() == Machines
+                                && pane.machine.is_none()
+                                && pane.network == network
+                            {
+                                cx.emit(SettingsEvent::DirectPathsChanged(allowed));
+                            }
+                        }));
+                    body.child(ui.section("", vec![row]))
+                },
+            )
             .when(
                 ui.pane.current_tab() == Plugins && ui.pane.cloud.is_some(),
                 |body| body.child(plugins::publishers::manage(ui)),

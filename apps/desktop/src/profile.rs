@@ -31,6 +31,7 @@ pub struct Preferences {
     pub welcomed: bool,
     pub voice_panel: Option<[f32; 2]>,
     pub direct_paths: bool,
+    direct_paths_requested: bool,
     pub preference_device: Option<uuid::Uuid>,
     pub project_choices: desktop_projects::ProjectPreferences,
     pub last_server: Option<String>,
@@ -39,6 +40,20 @@ pub struct Preferences {
     pub cloud_origin: Option<String>,
     pub device_origins: BTreeSet<String>,
     pub servers: BTreeMap<String, ServerState>,
+}
+
+impl Preferences {
+    pub(crate) fn local_network(&self) -> desktop_ui::LocalNetwork {
+        desktop_ui::LocalNetwork {
+            choice: (self.direct_paths_requested || self.direct_paths).then_some(self.direct_paths),
+            relay: cfg!(feature = "relay"),
+        }
+    }
+
+    pub(crate) fn choose_direct_paths(&mut self, enabled: bool) {
+        self.direct_paths_requested = true;
+        self.direct_paths = enabled;
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -240,6 +255,25 @@ pub(crate) fn write(data: &impl Serialize, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_network_is_opt_in_and_distinguishes_first_use_from_disabling() {
+        for stored in ["{}", r#"{"direct_paths":false}"#] {
+            let prefs: Preferences = serde_json::from_str(stored).unwrap();
+            assert_eq!(prefs.local_network().choice, None);
+            assert!(!prefs.direct_paths);
+        }
+        let mut prefs: Preferences = serde_json::from_str(r#"{"direct_paths":true}"#).unwrap();
+        assert_eq!(prefs.local_network().choice, Some(true));
+        for enabled in [false, true, false] {
+            prefs.choose_direct_paths(enabled);
+            prefs = serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+            assert_eq!(prefs.local_network().choice, Some(enabled));
+            assert_eq!(prefs.direct_paths, enabled);
+            assert!(prefs.cloud_origin.is_none());
+        }
+        assert_eq!(Preferences::default().local_network().choice, None);
+    }
 
     #[test]
     fn harness_notices_are_remembered_across_reconnects_per_installation() {

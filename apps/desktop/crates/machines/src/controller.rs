@@ -1,5 +1,5 @@
 use crate::{
-    Lan, MachineEvent, MachineRequest, MachinesPane, Page,
+    MachineEvent, MachineRequest, MachinesPane, Page,
     enrollment::{Installing, enrollment_failure},
     fields::Values,
     operation::{Done, Operation, failure},
@@ -56,6 +56,7 @@ pub(crate) struct Write {
 }
 
 enum Work {
+    LocalNetwork,
     SaveProfile(Values),
     Install(Installing),
     WaitingForPackages,
@@ -201,6 +202,16 @@ impl MachinesPane {
         })
     }
 
+    pub(super) fn withdraw_network_update(&mut self) {
+        if self
+            .write
+            .as_ref()
+            .is_some_and(|work| matches!(work.kind, Work::LocalNetwork))
+        {
+            self.write = None;
+        }
+    }
+
     pub(super) fn request(&mut self, operation: Operation, cx: &mut Context<Self>) {
         if self.write.is_some()
             || self.confirmation.is_some()
@@ -208,8 +219,15 @@ impl MachinesPane {
         {
             return;
         }
+        if let Operation::Lan(allowed) = operation
+            && !self.begin_network_update(allowed, cx)
+        {
+            return;
+        }
         self.error = None;
-        self.read_error = None;
+        if !matches!(operation, Operation::Lan(_)) {
+            self.read_error = None;
+        }
         self.message = None;
         self.read = None;
         if let Some(q) = self.question(&operation) {
@@ -259,6 +277,7 @@ impl MachinesPane {
         };
         let label = operation.progress();
         let kind = match (&self.page, &operation) {
+            (_, Operation::Lan(_)) => Work::LocalNetwork,
             (Page::Editor(editor), Operation::Save(_)) if editor.editing_profile() => {
                 Work::SaveProfile(editor.draft.clone())
             }
@@ -299,6 +318,9 @@ impl MachinesPane {
                 };
                 pane.ticker = None;
                 match result {
+                    Err(_) if matches!(work.kind, Work::LocalNetwork) => {
+                        pane.network_status = crate::network::ServerStatus::Unconfirmed;
+                    }
                     Err(error) => {
                         pane.focus_pending = true;
                         pane.error = Some(match work.kind {
@@ -359,9 +381,10 @@ impl MachinesPane {
                 self.home(cx);
                 self.message = Some(format!("Disconnected {}.", target.name));
             }
-            Done::Lan { enabled, denied } => {
-                self.lan = Some(Lan { enabled, denied });
-                cx.emit(MachineRequest::DirectPathsChanged(enabled));
+            Done::Lan { denied } => {
+                self.network_status = crate::network::ServerStatus::permission(denied);
+                cx.notify();
+                return;
             }
             Done::Desktop(outcome) => {
                 self.detail.desktop = Some(outcome.status);

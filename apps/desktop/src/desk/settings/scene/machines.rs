@@ -1,6 +1,6 @@
 use super::{Event, Request, Scene};
 use desktop_machines::{MachineEvent, MachineRequest, MachinesPane};
-use desktop_settings::SettingsTab;
+use desktop_settings::{SettingsEvent, SettingsTab};
 use gpui::{Context, Entity, Focusable, WeakEntity, Window, prelude::*};
 
 impl Request {
@@ -83,6 +83,9 @@ impl Scene {
                             _ => pane.dismiss(cx),
                         });
                     }
+                }
+                MachineEvent::DirectPathsChanged(enabled) => {
+                    cx.emit(Event::Settings(SettingsEvent::DirectPathsChanged(*enabled)));
                 }
                 MachineEvent::Changed => {
                     if let Some(desk) = scene.owner().and_then(WeakEntity::upgrade) {

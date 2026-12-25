@@ -133,9 +133,17 @@ impl Api {
         }
     }
 
-    pub async fn network_denied(&self) -> Option<bool> {
+    pub(crate) fn local_connection(&self) -> Option<desktop_core::ConnectionId> {
         self.local
-            .as_ref()?
+            .as_ref()
+            .filter(|c| !c.is_remote())
+            .map(Client::connection_id)
+    }
+
+    pub async fn network_denied(&self) -> Option<bool> {
+        let server = self.local.as_ref().filter(|client| !client.is_remote())?;
+        server.verify_connection().await.ok()?;
+        server
             .get::<NetworkAccess>("/v1/cloud/local-network")
             .await
             .ok()

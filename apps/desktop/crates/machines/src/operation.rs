@@ -52,7 +52,7 @@ pub(crate) enum Done {
     Added(Added),
     Joined,
     Disconnected(Removal),
-    Lan { enabled: bool, denied: bool },
+    Lan { denied: bool },
     Desktop(Box<setup::Outcome>),
     Enabled(Consent),
     Choose(Box<Field>),
@@ -163,16 +163,16 @@ impl Operation {
                     .as_ref()
                     .filter(|client| !client.is_remote())
                     .ok_or_else(|| anyhow::anyhow!("A local Codevisor server is required."))?;
+                local.verify_connection().await?;
                 let policy: PathPolicy = local
                     .put("/v1/cloud/direct-paths", &json!({"allowed":allowed}))
                     .await?;
-                let enabled = match policy.path_policy.as_deref() {
-                    Some("auto" | "direct-only") => true,
-                    Some("relay-only") => false,
-                    _ => allowed,
-                };
-                let denied = enabled && api.network_denied().await == Some(true);
-                Ok(Done::Lan { enabled, denied })
+                ensure!(
+                    policy.accepts(allowed),
+                    "The server retained another tunnel policy."
+                );
+                let denied = allowed && api.network_denied().await == Some(true);
+                Ok(Done::Lan { denied })
             }
             Self::Desktop(action) => Ok(Done::Desktop(Box::new(
                 setup::change(client, action).await?,

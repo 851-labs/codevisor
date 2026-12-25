@@ -131,7 +131,29 @@ pub(crate) struct NetworkAccess {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PathPolicy {
-    pub path_policy: Option<String>,
+    #[serde(default)]
+    path_policy: TunnelPolicy,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+enum TunnelPolicy {
+    #[default]
+    #[serde(skip)]
+    Pending,
+    Auto,
+    RelayOnly,
+    DirectOnly,
+}
+
+impl PathPolicy {
+    pub(crate) fn accepts(&self, allowed: bool) -> bool {
+        match self.path_policy {
+            TunnelPolicy::Pending => true,
+            TunnelPolicy::Auto | TunnelPolicy::DirectOnly => allowed,
+            TunnelPolicy::RelayOnly => !allowed,
+        }
+    }
 }
 
 #[derive(Deserialize)]

@@ -75,7 +75,9 @@ impl View<'_, '_> {
             body = body.child(self.section("Sandbox Runners", runners));
         }
         if self.pane.api.server.is_runner() {
-            return body;
+            return body.when(self.pane.network.relay, |body| {
+                body.child(self.section("", vec![self.network()]))
+            });
         }
         let cloud = data
             .link
@@ -100,9 +102,7 @@ impl View<'_, '_> {
             },
         ));
         settings.push(self.line("Codevisor Cloud", cloud.to_owned()));
-        body.child(self.section("", settings).child(
-            self.note("Connect to your machines directly over the local network when available."),
-        ))
+        body.child(self.section("", settings))
     }
 
     pub(super) fn machine_menu(&self) -> AnyElement {
@@ -273,45 +273,59 @@ impl View<'_, '_> {
     }
 
     fn network(&self) -> Div {
-        if self.pane.api.local.is_none() {
-            return self.pair(
-                "Connect over LAN",
-                "Connect to your local Codevisor server to change this setting.",
-            );
-        }
-        let mut line = row().gap(px(10.)).child(self.pair(
-            "Connect over LAN",
-            if self.pane.lan.as_ref().is_some_and(|lan| lan.denied) {
-                if cfg!(target_os = "macos") {
-                    "Allow node in System Settings › Privacy & Security › Local Network."
-                } else {
-                    "Allow the local Codevisor server to access your network."
-                }
-            } else {
-                ""
-            },
-        ));
-        if let Some(lan) = &self.pane.lan {
-            if lan.denied && cfg!(target_os = "macos") {
-                line = line.child(self.button("network-settings","Open System Settings",|_,cx| {
-                    cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork");
-                }));
+        use crate::network::ServerStatus;
+        let target = self.pane.network_target();
+        let network = self.pane.network;
+        let local = self.pane.api.local_connection().is_some();
+        let detail = match self.pane.network_status {
+            ServerStatus::Unconfirmed => "App preference changed. Local server update unconfirmed.",
+            ServerStatus::Denied if cfg!(target_os = "macos") => {
+                "Allow node in System Settings › Privacy & Security › Local Network."
             }
-            return line.child(
-                desktop_ui::Toggle::new(
-                    "lan",
-                    "Connect over LAN",
-                    lan.enabled,
-                    self.cx.listener(|pane, enabled, _, cx| {
-                        pane.request(Operation::Lan(*enabled), cx)
-                    }),
-                )
-                .disabled(self.pane.write.is_some()),
-            );
+            ServerStatus::Denied => "Allow the local Codevisor server to access your network.",
+            ServerStatus::Normal => network.description(local),
+        };
+        let description = if self.pane.network_status == ServerStatus::Normal {
+            self.note(detail)
+        } else {
+            self.note(detail).text_color(self.cx.theme().warning)
+        };
+        let mut line = row().gap(px(10.)).child(
+            column()
+                .min_w_0()
+                .flex_1()
+                .gap(px(2.))
+                .child("Connect over LAN")
+                .child(description.id("lan-description").when(
+                    self.pane.network_status != ServerStatus::Normal,
+                    |message| message.role(gpui::Role::Alert),
+                )),
+        );
+        if self.pane.network_status == ServerStatus::Denied && cfg!(target_os = "macos") {
+            line = line.child(self.button("network-settings", "Open System Settings", |_, cx| {
+                cx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork");
+            }));
         }
-        line.child(self.button("lan-setup", "Set Up…", |pane, cx| {
-            pane.request(Operation::Lan(true), cx)
-        }))
+        if self.pane.network_status == ServerStatus::Unconfirmed
+            && let Some(enabled) = network.choice
+        {
+            line = line.child(self.button("lan-retry", "Retry", move |pane, cx| {
+                if target.current(pane) && pane.network_status == ServerStatus::Unconfirmed {
+                    pane.request(Operation::Lan(enabled), cx);
+                }
+            }));
+        }
+        line.when(network.available(local), |line| {
+            line.child(network.control(
+                self.pane.write.is_some(),
+                self.cx,
+                move |pane, enabled, cx| {
+                    if target.current(pane) {
+                        pane.request(Operation::Lan(enabled), cx);
+                    }
+                },
+            ))
+        })
     }
 
     pub(super) fn machine_details(&self, id: &str) -> Div {

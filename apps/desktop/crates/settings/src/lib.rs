@@ -62,6 +62,7 @@ pub enum SettingsEvent {
     Theme(String),
     TestNotification,
     MenuBarMode(bool),
+    DirectPathsChanged(bool),
     AddProject,
     Setup,
     DeleteAppData,
@@ -87,6 +88,7 @@ pub struct SettingsPane {
     offered_setups: std::collections::HashSet<String>,
     cloud: Option<CloudSession>,
     preferences: SettingsPreferences,
+    network: desktop_ui::LocalNetwork,
     history: History,
     focus: FocusHandle,
     search: Entity<InputState>,
@@ -158,6 +160,7 @@ impl SettingsPane {
             offered_setups: Default::default(),
             cloud: None,
             preferences: SettingsPreferences::default(),
+            network: Default::default(),
             history: History::default(),
             focus: cx.focus_handle(),
             search,
@@ -236,6 +239,13 @@ impl SettingsPane {
         peers.retain(|(_, client)| !client.is_runner());
         self.set_harness_routes(peers.clone(), cx);
         self.set_project_routes(peers, cx);
+    }
+
+    pub fn set_local_network(&mut self, network: desktop_ui::LocalNetwork, cx: &mut Context<Self>) {
+        if network != self.network {
+            self.network = network;
+            cx.notify();
+        }
     }
 
     pub fn set_preferences(

@@ -1,5 +1,5 @@
 use crate::{
-    Lan, MachineEvent, MachinesPane, Page,
+    MachineEvent, MachinesPane, Page,
     cloud::{Device, Presence},
     machine::{Machine, ServerInfo},
     sandbox::{Sandbox, valid_id},
@@ -26,7 +26,6 @@ pub enum MachineRequest {
     Disconnected {
         device_id: String,
     },
-    DirectPathsChanged(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,7 +184,12 @@ impl MachinesPane {
         client: Option<desktop_core::Client>,
         cx: &mut Context<Self>,
     ) {
-        self.api.local = client.filter(|c| !c.is_remote());
+        let local = client.filter(|c| !c.is_remote());
+        if self.api.local_connection() != local.as_ref().map(desktop_core::Client::connection_id) {
+            self.network_status = Default::default();
+            self.withdraw_network_update();
+        }
+        self.api.local = local;
         let source = settings_source(&self.primary, self.api.local.as_ref(), self.sandboxes);
         if self.settings_connection() != source.connection_id() {
             self.api.server = source.clone();
@@ -224,12 +228,11 @@ impl MachinesPane {
         true
     }
 
-    pub fn set_direct_paths_allowed(&mut self, allowed: Option<bool>, cx: &mut Context<Self>) {
-        if self.lan.as_ref().map(|lan| lan.enabled) != allowed {
-            self.lan = allowed.map(|enabled| Lan {
-                enabled,
-                denied: false,
-            });
+    pub fn set_local_network(&mut self, network: desktop_ui::LocalNetwork, cx: &mut Context<Self>) {
+        if self.network != network {
+            self.withdraw_network_update();
+            self.network = network;
+            self.network_status = Default::default();
             cx.notify();
         }
     }
