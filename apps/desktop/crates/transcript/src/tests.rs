@@ -8,6 +8,8 @@ use crate::{
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+mod activity;
+
 pub(crate) fn assistant(id: &str, sequence: u64) -> Value {
     json!({"role":"assistant","id":id,"text":"","sequence":sequence,"revision":1,
         "isGenerating":true,"hasDetails":false})
@@ -245,7 +247,7 @@ fn tool_details_include_sources_diffs_and_command_output() {
         {"type":"diff","path":"file.rs","oldText":"one\ntwo\n","newText":"one\nthree\nfour\n"}]}),
     );
     assert_eq!(t.parts.len(), 5);
-    assert!(matches!(&t.parts[0],Part::Code(output) if output.text=="$ echo ok"));
+    assert!(matches!(&t.parts[0],Part::Code(output) if output.text=="echo ok"));
     assert!(
         matches!(&t.parts[2],Part::Source{label,uri} if label=="Docs" && uri.ends_with("/docs"))
     );
@@ -365,7 +367,7 @@ fn shell_argv_and_typed_content_replace_wrapper_and_raw_output() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(outputs, ["$ echo ok", "ok"]);
+    assert_eq!(outputs, ["echo ok", "ok"]);
 }
 
 #[test]

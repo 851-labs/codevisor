@@ -447,7 +447,10 @@ impl Row {
             },
             Kind::Block(key) => match &self.turn.blocks[key].content {
                 Content::Text(msg) => Some(&msg.text),
-                Content::Tool(tool) => Some(&tool.title),
+                Content::Tool(tool) => Some(match self.image_activity(tool) {
+                    Some(image) => image.label(),
+                    None => &tool.title,
+                }),
                 _ => None,
             },
             Kind::Group { label, .. } => Some(label),

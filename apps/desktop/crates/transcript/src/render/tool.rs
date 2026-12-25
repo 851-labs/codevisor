@@ -20,7 +20,9 @@ impl TranscriptPane {
         let expanded = self.disclosure.tools.contains(&id);
         let has_children = r.turn.has_children(tool);
         let expandable = tool.deferred.is_some() || !tool.parts.is_empty() || has_children;
-        let title = if (self.host.is_some() || self.subagent.is_some())
+        let title = if let Some(image) = r.image_activity(tool) {
+            super::cards::generation(image, id, expandable.then_some(expanded), cx)
+        } else if (self.host.is_some() || self.subagent.is_some())
             && let Some(agent) = self.history.open_agent(&r.turn, tool)
         {
             self.subagent_header(r, tool, agent, expandable.then_some(expanded), cx)
@@ -33,6 +35,9 @@ impl TranscriptPane {
                 .id("tool")
                 .role(Role::Button)
                 .aria_label(tool.title.clone())
+                .when_some(tool.exit_code, |title, exit| {
+                    title.aria_value(format!("Exit {exit}"))
+                })
                 .aria_expanded(expanded)
                 .cursor_pointer()
                 .hover(|s| s.text_color(cx.theme().foreground))
@@ -48,6 +53,9 @@ impl TranscriptPane {
             }
             for (i, part) in tool.parts.iter().enumerate() {
                 detail = detail.child(self.part(part, i, &r.id, !tool.settled(), cx));
+            }
+            if tool.silent_command() {
+                detail = detail.child(muted("No output", cx).text_size(px(12.)).italic());
             }
             stack = stack.child(detail);
         }
