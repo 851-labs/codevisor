@@ -1,7 +1,7 @@
 use super::Shell;
-use desktop_ui::column;
+use desktop_ui::{Spinner, column};
 use gpui::{Context, Div, KeyDownEvent, Role, div, prelude::*, px};
-use gpui_component::{ActiveTheme, button::Button, spinner::Spinner};
+use gpui_component::{ActiveTheme, button::Button};
 
 impl Shell {
     pub(in crate::shell) fn reconnecting(&self, title: &str, cx: &Context<Self>) -> Div {

@@ -93,16 +93,14 @@ impl Markup {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .child(gpui_component::spinner::Spinner::new())
+                .child(desktop_ui::Spinner::new())
                 .into_any_element();
         }
         if let Some(image) = self.background.image() {
             return self.canvas(image.clone(), cx).into_any_element();
         }
         let status = match self.background {
-            Background::Loading { .. } => {
-                gpui_component::spinner::Spinner::new().into_any_element()
-            }
+            Background::Loading { .. } => desktop_ui::Spinner::new().into_any_element(),
             _ => desktop_ui::muted(
                 "Couldn’t capture this preview. Cancel to return to the file.",
                 cx,

@@ -4,12 +4,11 @@ use crate::{
     pictures::Source,
 };
 use desktop_media::preview::Kind;
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{Context, Div, FontWeight, ObjectFit, Stateful, black, div, img, prelude::*, px, white};
 use gpui_component::{
     ActiveTheme, Sizable,
     diff::{Diff, DiffFile, DiffState},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
 use std::sync::Arc;

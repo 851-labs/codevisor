@@ -28,7 +28,7 @@ use crate::{
     controls::{keyboard_button, tool},
 };
 
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, rgb};
 use gpui_component::{ActiveTheme, menu::ContextMenuExt};
 use gpui_kit_assets::IconName;
@@ -248,7 +248,7 @@ impl Desk {
     fn footer(&self, cx: &Context<Self>) -> Vec<gpui::AnyElement> {
         let mut buttons = Vec::new();
         if let Some(label) = self.updates.label() {
-            use gpui_component::{Sizable, spinner::Spinner};
+            use gpui_component::Sizable;
             let active = cx.theme().foreground;
             let button = row()
                 .id("updates")

@@ -1,12 +1,11 @@
 use super::*;
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{Anchor, Div, FontWeight, Render, div, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputContentType},
     menu::{DropdownMenu, PopupMenuItem},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName as I;
 

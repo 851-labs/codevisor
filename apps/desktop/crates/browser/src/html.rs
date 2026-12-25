@@ -2,10 +2,10 @@ mod document;
 mod reload;
 mod surface;
 
-use desktop_ui::{column, muted};
+use desktop_ui::{Spinner, column, muted};
 use document::Document;
 use gpui::{Context, Render, SharedString, Task, Window, div, prelude::*, px};
-use gpui_component::{Sizable, spinner::Spinner, text::TextView};
+use gpui_component::{Sizable, text::TextView};
 use std::time::Duration;
 use surface::Surface;
 

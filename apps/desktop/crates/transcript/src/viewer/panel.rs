@@ -1,12 +1,11 @@
 use super::{Phase, Viewer};
 use crate::TranscriptPane;
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, FocusTrapElement, Sizable,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName as I;
 

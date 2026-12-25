@@ -4,14 +4,13 @@ use crate::{
     search::SearchMenu,
     sheet,
 };
-use desktop_ui::{muted, row};
+use desktop_ui::{Spinner, muted, row};
 use gpui::{Anchor, Context, Div, WeakEntity, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
     input::Input,
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
 

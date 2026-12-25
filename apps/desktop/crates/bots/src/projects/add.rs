@@ -8,7 +8,7 @@ use crate::{
     search::{Choice, Kind, Picked, SearchMenu},
     sheet::{self, Sheet},
 };
-use desktop_ui::{column, icon, muted, row, run};
+use desktop_ui::{Spinner, column, icon, muted, row, run};
 use gpui::{
     App, Context, DismissEvent, Div, Entity, EventEmitter, IntoElement, PathPromptOptions, Render,
     Role, Task, Window, div, prelude::*, px,
@@ -16,7 +16,6 @@ use gpui::{
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
-    spinner::Spinner,
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;

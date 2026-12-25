@@ -1,13 +1,12 @@
 use super::{Change, Device, List, catalog::Creation};
 use crate::ScreenPane;
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
     menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName as Icon;
 

@@ -1,13 +1,12 @@
 use super::{SimulatorCommand, SimulatorCommandItem, commands::DeviceControls};
 use crate::ScreenPane;
-use desktop_ui::{icon, row};
+use desktop_ui::{Spinner, icon, row};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     kbd::Kbd,
     menu::{ContextMenuExt, PopupMenuItem},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName as Icon;
 

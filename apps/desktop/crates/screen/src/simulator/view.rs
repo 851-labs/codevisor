@@ -3,12 +3,11 @@ use crate::{
     ScreenEvent, ScreenPane,
     view::{item, menu_button, named_item, tool},
 };
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName as Icon;
 

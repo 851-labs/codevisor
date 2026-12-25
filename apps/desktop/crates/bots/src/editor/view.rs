@@ -3,12 +3,11 @@ use crate::{
     avatar::{avatar, symbol},
     sheet,
 };
-use desktop_ui::{Toggle, column, muted, row};
+use desktop_ui::{Spinner, Toggle, column, muted, row};
 use gpui::{Context, Div, FontWeight, IntoElement, Render, Role, Window, div, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
-    spinner::Spinner,
     tooltip::Tooltip,
 };
 

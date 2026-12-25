@@ -1,8 +1,8 @@
 use super::model::{Media, duration};
 use super::*;
 use crate::widgets::*;
-use desktop_ui::{column, icon, muted, row};
-use gpui_component::{ActiveTheme, spinner::Spinner, tooltip::Tooltip};
+use desktop_ui::{Spinner, column, icon, muted, row};
+use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use gpui_kit_assets::IconName as I;
 use std::sync::LazyLock;
 

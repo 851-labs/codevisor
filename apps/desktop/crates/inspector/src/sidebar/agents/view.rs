@@ -1,9 +1,7 @@
 use super::{Agent, AgentHost, Agents, Badge, Inspector, InspectorEvent, Mark, Route, Target};
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{prelude::*, *};
-use gpui_component::{
-    ActiveTheme, Sizable, menu::ContextMenuExt, spinner::Spinner, tooltip::Tooltip,
-};
+use gpui_component::{ActiveTheme, Sizable, menu::ContextMenuExt, tooltip::Tooltip};
 use gpui_kit_assets::IconName as I;
 use std::{rc::Rc, time::Duration};
 

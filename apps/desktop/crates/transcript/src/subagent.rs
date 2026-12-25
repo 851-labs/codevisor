@@ -7,12 +7,11 @@ mod tests;
 use crate::{TranscriptPane, render::chevron, rows::Row, tool::Tool};
 pub(crate) use activity::{ActiveAgents, Waiting};
 use desktop_core::Client;
-use desktop_ui::{icon, row};
+use desktop_ui::{Spinner, icon, row};
 use gpui::{AnyElement, Context, Role, Window, div, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Sizable,
     menu::{ContextMenuExt, PopupMenuItem},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
 pub(crate) use mirror::{Availability, Mirror, Update};

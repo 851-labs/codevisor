@@ -10,7 +10,7 @@ mod view;
 use desktop_bots::MachineFavorites;
 use desktop_chat::model_picker::PickerTrigger;
 use desktop_machines::ChatMachines;
-use desktop_ui::{icon, row};
+use desktop_ui::{Spinner, icon, row};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListOffset,
     ListState, Pixels, Point, Window, div, prelude::*, px,
@@ -19,7 +19,6 @@ use gpui_component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     input::{InputEvent, InputState},
-    spinner::Spinner,
 };
 use results::{Action, Results, Target};
 

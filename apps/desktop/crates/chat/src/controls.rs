@@ -1,6 +1,6 @@
-use desktop_ui::{column, icon, row};
+use desktop_ui::{Spinner, column, icon, row};
 use gpui::{App, Div, ElementId, Role, Stateful, div, prelude::*, px};
-use gpui_component::{ActiveTheme, Icon, Sizable, spinner::Spinner, tooltip::Tooltip};
+use gpui_component::{ActiveTheme, Icon, Sizable, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
 pub fn surface(cx: &App) -> Div {

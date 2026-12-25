@@ -6,9 +6,9 @@ use super::{
     },
     shortcuts,
 };
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{App, Context, Div, IntoElement, Render, Role, Window, div, list, prelude::*, px};
-use gpui_component::{ActiveTheme, Sizable, input::Input, scroll::Scrollbar, spinner::Spinner};
+use gpui_component::{ActiveTheme, Sizable, input::Input, scroll::Scrollbar};
 use gpui_kit_assets::IconName;
 
 const LABEL: &str = "Command palette";

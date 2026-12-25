@@ -1,7 +1,7 @@
 use crate::editor::Route;
 use crate::sheet::{self, Sheet};
 use desktop_core::segment;
-use desktop_ui::{column, icon, muted, row, run};
+use desktop_ui::{Spinner, column, icon, muted, row, run};
 use gpui::{
     App, Context, DismissEvent, Entity, EventEmitter, IntoElement, Render, Role, Task, Window, div,
     prelude::*, px,
@@ -9,7 +9,6 @@ use gpui::{
 use gpui_component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonVariants},
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
 use serde::Deserialize;

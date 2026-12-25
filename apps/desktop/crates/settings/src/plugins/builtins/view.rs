@@ -1,7 +1,8 @@
 use super::*;
 use actions::Request;
+use desktop_ui::Spinner;
 use general::{ACCESSIBILITY, PermissionLink, SCREEN_RECORDING};
-use gpui_component::{spinner::Spinner, tooltip::Tooltip};
+use gpui_component::tooltip::Tooltip;
 use gpui_kit_assets::IconName;
 
 impl Screen for Builtin {

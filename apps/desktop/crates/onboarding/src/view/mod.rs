@@ -7,7 +7,7 @@ mod sheet;
 use crate::{
     Account, FailureStage, Onboarding, OnboardingEvent as Event, SPINNER_DELAY, Screen, Setup,
 };
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, ElementId, FontWeight, Role,
     SharedString, Window, div, prelude::*, px, relative,
@@ -16,7 +16,6 @@ use gpui_component::{
     ActiveTheme, Disableable, Icon, Sizable,
     button::{Button, ButtonVariants},
     label::Label,
-    spinner::Spinner,
 };
 use gpui_kit_assets::IconName;
 use std::time::Duration;
