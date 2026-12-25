@@ -47,6 +47,7 @@ impl Desk {
             return;
         }
         if focus {
+            self.open_focus.cancel();
             self.browser_tabs.selected();
             self.sections.reveal.request();
         }

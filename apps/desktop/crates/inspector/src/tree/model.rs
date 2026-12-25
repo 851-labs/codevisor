@@ -44,6 +44,19 @@ impl Entry {
         };
         (nested || relative == self.name) && paths::name(&self.path) == self.name
     }
+
+    fn scoped(entries: Vec<Entry>, root: &str, nested: bool) -> impl Iterator<Item = Arc<Entry>> {
+        let mut paths = HashSet::with_capacity(entries.len());
+        let keep = entries
+            .iter()
+            .map(|entry| entry.belongs_to(root, nested) && paths.insert(entry.path.as_str()))
+            .collect::<Vec<_>>();
+        entries
+            .into_iter()
+            .zip(keep)
+            .filter(|(_, keep)| *keep)
+            .map(|(entry, _)| Arc::new(entry))
+    }
 }
 
 pub struct Row {
@@ -101,12 +114,7 @@ impl Model {
             self.root = resolved.clone();
             folder = resolved;
         }
-        let children: Vec<_> = listing
-            .entries
-            .into_iter()
-            .filter(|entry| entry.belongs_to(&folder, false))
-            .map(Arc::new)
-            .collect();
+        let children: Vec<_> = Entry::scoped(listing.entries, &folder, false).collect();
         let removed = if let Some(previous) = self.folders.get(&folder) {
             let current: HashMap<_, _> = children.iter().map(|e| (&e.path, e)).collect();
             let lost = previous.iter().filter(|old| {

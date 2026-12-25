@@ -1,4 +1,4 @@
-use super::Checkout;
+use super::{Checkout, FocusRequest};
 use crate::{
     layout::{Layout, LocalTab, Tree},
     profile::{Preview, ServerState},
@@ -64,6 +64,7 @@ pub(super) enum Request {
         path: String,
         mode: Mode,
         checkout: Checkout,
+        focus: FocusRequest,
     },
     Rename {
         from: String,
@@ -104,15 +105,6 @@ impl Queue {
                 self.0.remove(ws);
             }
         }
-    }
-
-    pub(super) fn newer_open(&self, ws: &str) -> bool {
-        self.0.get(ws).is_some_and(|queue| {
-            queue
-                .iter()
-                .skip(1)
-                .any(|r| matches!(r, Request::Open { .. }))
-        })
     }
 }
 

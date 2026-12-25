@@ -192,6 +192,7 @@ impl Desk {
     }
 
     pub(crate) fn cancel_selection(&mut self) {
+        self.open_focus.cancel();
         self.selection = Selection::default();
     }
 

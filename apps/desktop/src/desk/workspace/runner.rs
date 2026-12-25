@@ -56,7 +56,7 @@ impl Desk {
             return;
         };
         self.reconcile(window, cx);
-        self.place_pane(&pane, placement, window, cx);
+        self.place_pane(&pane, placement, true, window, cx);
     }
 
     pub(in crate::desk) fn write_runner_file(
