@@ -5,8 +5,8 @@ use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, Sizable, input::Input};
 use gpui_kit_assets::IconName as I;
 
-const ROW_HEIGHT: Pixels = px(22.);
 const ROW_GAP: Pixels = px(1.);
+pub(super) const ROW_STEP: Pixels = px(23.);
 
 impl Entry {
     pub(super) fn row_id(&self) -> ElementId {
@@ -49,7 +49,7 @@ impl Tree {
             .when(entry.is_directory, |s| s.aria_expanded(open))
             .relative()
             .w_full()
-            .h(ROW_HEIGHT + ROW_GAP)
+            .h(ROW_STEP)
             .min_w_0()
             .pl(px(4. + 14. * item.depth as f32))
             .pr(px(6.))

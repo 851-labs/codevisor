@@ -171,7 +171,7 @@ impl Desk {
             .with_activation_guard(move |cx| {
                 owner.upgrade().is_some_and(|owner| {
                     let desk = owner.read(cx);
-                    desk.can_use_sidebar(cx)
+                    desk.panels_available()
                         && desk
                             .inspector
                             .as_ref()

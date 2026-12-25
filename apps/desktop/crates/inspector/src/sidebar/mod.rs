@@ -216,7 +216,7 @@ impl Inspector {
     }
 
     fn can_activate(&self, cx: &App) -> bool {
-        (self.active)(cx)
+        !cx.has_active_drag() && (self.active)(cx)
     }
 
     pub fn tab(&self) -> InspectorTab {
@@ -345,7 +345,7 @@ impl Inspector {
                             .tree
                             .as_ref()
                             .is_some_and(|tree| tree.entity_id() == id)
-                        && inspector.can_activate(cx)
+                        && (inspector.active)(cx)
                 })
             });
         });

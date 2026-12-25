@@ -54,6 +54,7 @@ impl Tree {
             }))
             .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().accent))
             .on_drop(cx.listener(move |this, files: &ExternalPaths, _, cx| {
+                this.hover = None;
                 cx.stop_propagation();
                 if this.model.row_index(&dropped).is_some() {
                     this.upload(dropped.directory().to_owned(), files.paths().to_vec(), cx);
@@ -184,13 +185,15 @@ impl Tree {
         )
         .track_scroll(&self.scroll)
         .size_full()
-        .px(px(10.));
+        .px(spring::GUTTER);
         div()
             .id("tree-rows")
             .flex_1()
             .min_h_0()
             .w_full()
             .child(rows)
+            .on_drag_move::<ExternalPaths>(cx.listener(Self::drag_files))
+            .on_file_drop_exit(cx.listener(|this, _, _, _| this.hover = None))
             .on_click(cx.listener(|this, _: &ClickEvent, win, cx| {
                 this.focus.focus(win, cx);
                 this.model.clear_selection();
@@ -240,6 +243,7 @@ impl Render for Tree {
             }))
             .capture_key_down(cx.listener(Self::key))
             .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
+                this.hover = None;
                 if let Some(directory) = this.model.search_root() {
                     this.upload(directory.to_owned(), files.paths().to_vec(), cx)
                 }

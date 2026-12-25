@@ -10,6 +10,7 @@ mod model;
 mod picker;
 mod removal;
 mod scope;
+mod spring;
 mod view;
 
 use crate::{FileRoute, InspectorEvent, paths};
@@ -27,6 +28,7 @@ use tokio::sync::Semaphore;
 
 pub(super) struct Tree {
     active: Box<dyn Fn(&App) -> bool>,
+    hover: Option<spring::Hover>,
     client: Client,
     file_source: Arc<Client>,
     model: Model,
@@ -88,6 +90,7 @@ impl Tree {
         .detach();
         let mut tree = Self {
             active: Box::new(|_| true),
+            hover: None,
             file_source: Arc::new(client.clone()),
             client,
             model: Model::new(root),
@@ -128,7 +131,11 @@ impl Tree {
     }
 
     fn can_activate(&self, window: &mut Window, cx: &mut App) -> bool {
-        !window.has_active_dialog(cx) && (self.active)(cx)
+        !cx.has_active_drag() && self.interactive(window, cx)
+    }
+
+    fn interactive(&self, window: &mut Window, cx: &mut App) -> bool {
+        !window.has_active_prompt() && !window.has_active_dialog(cx) && (self.active)(cx)
     }
 
     pub fn compact(mut self) -> Self {
@@ -157,6 +164,7 @@ impl Tree {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.hover = None;
         if self.model.root.is_empty() {
             return;
         }
