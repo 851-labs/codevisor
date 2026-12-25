@@ -222,3 +222,89 @@ fn changing_the_expected_session_or_withdrawing_a_message_during_reopen_does_not
     assert!(!entries.finish_wake(Some(&snapshot(json!({})))));
     assert!(entries.ready().is_none());
 }
+
+fn with_uploads(prompt: &str) -> ComposerDraft {
+    serde_json::from_value(json!({
+        "prompt":prompt, "attachments":[
+            {"fileId":"first","mimeType":"text/plain","name":"Field notes.txt","sizeBytes":144,"kind":"file"},
+            {"fileId":"second","mimeType":"image/png","name":"Shoreline.png","sizeBytes":200,"kind":"image"}
+        ]
+    })).unwrap()
+}
+
+#[test]
+fn verified_chats_can_send_uploaded_files_with_or_without_text_after_reconnect() {
+    for text in ["", "Confirm the route"] {
+        let mut saved = OutboxSnapshot::default();
+        let message = saved
+            .queue_wake("machine", "chat", &with_uploads(text), false)
+            .unwrap();
+        let original = message.saved.clone();
+        let snapshot_bytes = serde_json::to_vec(&saved).unwrap();
+        let recovered: OutboxSnapshot = serde_json::from_slice(&snapshot_bytes).unwrap();
+        let mut entries = Deliveries::new(false);
+        let restored = recovered.messages[0].restore(false, None).unwrap();
+        assert!(restored.files.is_empty());
+        assert!(entries.insert(restored.prompt, Vec::new(), Some(restored.reason)));
+        let session = serde_json::from_value(conversation()).unwrap();
+        assert!(message.activate(&mut entries, &session));
+        assert!(entries.ready().is_none());
+        let mut current = snapshot(json!({}));
+        current.runner = false;
+        assert!(entries.finish_wake(Some(&current)));
+        let prompt = entries.ready().unwrap().start(vec![]);
+        assert_eq!(SavedPrompt::capture(&prompt, std::iter::empty()), original);
+        assert_eq!(prompt.text, text);
+        let files = &prompt.attachments;
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[0].file_id, "first");
+        assert_eq!(files[1].file_id, "second");
+    }
+}
+
+#[test]
+fn a_runner_cannot_queue_files_even_with_a_nonempty_text_prompt() {
+    let mut saved = OutboxSnapshot::default();
+    assert!(
+        saved
+            .queue_wake("runner", "chat", &with_uploads("try"), true)
+            .is_err()
+    );
+    assert!(saved.is_empty());
+}
+
+#[test]
+fn removing_a_file_keeps_the_other_reference_and_rejects_late_clicks() {
+    let both = with_uploads("");
+    assert_eq!(both.wake_files().count(), 2);
+    assert!(both.without_wake_file(1, "first").is_none());
+    let one = both.without_wake_file(0, "first").unwrap();
+    assert!(one.without_wake_file(0, "first").is_none());
+    let mut saved = OutboxSnapshot::default();
+    let message = saved.queue_wake("machine", "chat", &one, false).unwrap();
+    assert_eq!(message.preview(), "Shoreline.png");
+    assert!(message.withdraw(&mut saved));
+    let empty = one.without_wake_file(0, "second").unwrap();
+    assert!(saved.queue_wake("machine", "chat", &empty, false).is_err());
+    assert!(saved.is_empty());
+}
+
+#[test]
+fn a_partial_or_invalid_upload_set_is_never_silently_truncated() {
+    let original = serde_json::to_value(with_uploads("stay attached")).unwrap();
+    let first = original["attachments"][0].clone();
+    let mut invalid = first.clone();
+    invalid["fileId"] = json!(" ");
+    let mut saved = OutboxSnapshot::default();
+    for attachments in [
+        json!([first,{"interrupted":"missing.png"}]),
+        json!([first, invalid]),
+        json!(vec![first; crate::upload::MAX_FILES + 1]),
+    ] {
+        let draft =
+            serde_json::from_value(json!({"prompt":"stay attached","attachments":attachments}))
+                .unwrap();
+        assert!(saved.queue_wake("machine", "chat", &draft, false).is_err());
+        assert!(saved.is_empty());
+    }
+}

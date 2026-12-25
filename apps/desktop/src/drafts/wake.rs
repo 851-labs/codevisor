@@ -44,8 +44,8 @@ impl SuspendedChat {
 
     pub fn save(&self, drafts: &Drafts, previous: &ComposerDraft, current: &ComposerDraft) -> bool {
         if self.draft(drafts) != *previous
-            || current.wake_text().is_none()
-            || previous.wake_text().is_none()
+            || current.wake_text(self.runner).is_none()
+            || previous.wake_text(self.runner).is_none()
         {
             return false;
         }

@@ -39,6 +39,36 @@ pub(super) fn attachment_notice(count: usize) -> Option<&'static str> {
 }
 
 impl ComposerDraft {
+    pub(super) fn wake_uploads_ready(&self) -> bool {
+        attachment_notice(self.attachments.len()).is_none()
+            && self.attachments.iter().all(|file| {
+                matches!(file, Upload::Completed(attachment)
+                if !attachment.file_id.trim().is_empty() && !attachment.name.trim().is_empty())
+            })
+    }
+
+    pub(crate) fn wake_uploads(&self) -> impl Iterator<Item = &Attachment> {
+        self.attachments.iter().filter_map(|file| match file {
+            Upload::Completed(file) => Some(file),
+            _ => None,
+        })
+    }
+
+    pub fn wake_files(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.wake_uploads()
+            .map(|file| (file.file_id.as_str(), file.name.as_str()))
+    }
+
+    pub fn without_wake_file(&self, index: usize, id: &str) -> Option<Self> {
+        if !matches!(self.attachments.get(index),Some(Upload::Completed(file)) if file.file_id==id)
+        {
+            return None;
+        }
+        let mut edited = self.clone();
+        edited.attachments.remove(index);
+        Some(edited)
+    }
+
     pub fn with_staged_files(
         mut self,
         files: &[StagedFile],

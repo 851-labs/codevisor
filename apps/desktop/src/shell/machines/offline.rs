@@ -7,7 +7,7 @@ use desktop_chat::{
 use desktop_ui::{column, row};
 use gpui::{App, AppContext, Context, Div, Entity, Window, div, prelude::*, px};
 use gpui_component::{
-    ActiveTheme, Disableable,
+    ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
     input::{InputEvent, TextareaState},
 };
@@ -60,7 +60,11 @@ impl Composer {
             return false;
         };
         let (text, links) = QuoteLinks::capture(editor.read(cx));
-        let draft = ComposerDraft::default().with_prompt(text, links);
+        let draft = self.saved.clone().with_prompt(text, links);
+        self.replace(store, draft)
+    }
+
+    fn replace(&mut self, store: &Drafts, draft: ComposerDraft) -> bool {
         if !self.address.save(store, &self.saved, &draft) {
             self.error = Some("The saved draft changed. Reopen the chat to review it.".into());
             return false;
@@ -73,7 +77,9 @@ impl Composer {
     fn can_send(&self, cx: &App) -> bool {
         self.editor.as_ref().is_some_and(|editor| {
             let field = editor.read(cx);
-            !field.is_composing() && field.text().chars().any(|ch| !ch.is_whitespace())
+            !field.is_composing()
+                && (self.saved.wake_files().next().is_some()
+                    || field.text().chars().any(|ch| !ch.is_whitespace()))
         }) && !self.pending_wake()
     }
 }
@@ -91,7 +97,7 @@ impl Composer {
         }
         self.saved = self.address.draft(drafts);
         self.error = None;
-        let Some((prompt, links)) = self.saved.wake_text() else {
+        let Some((prompt, links)) = self.saved.wake_text(self.address.runner) else {
             self.editor = None;
             return;
         };
@@ -151,6 +157,62 @@ impl Composer {
             }
         }
     }
+
+    fn uploads(
+        &self,
+        id: Uuid,
+        editor: &Entity<TextareaState>,
+        cx: &Context<Shell>,
+    ) -> impl IntoElement + use<> {
+        let editor = editor.entity_id();
+        let rows = self
+            .saved
+            .wake_files()
+            .enumerate()
+            .map(|(index, (key, name))| {
+                let key = key.to_owned();
+                let remove = Button::new(("wake-remove", index))
+                    .ghost()
+                    .small()
+                    .label("Remove")
+                    .accessibility_label(format!("Remove {name}"))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        let Some(composer) = shell.machines.active_composer(id) else {
+                            return;
+                        };
+                        if composer
+                            .editor
+                            .as_ref()
+                            .is_some_and(|input| input.entity_id() == editor)
+                            && !composer.pending_wake()
+                            && let Some(draft) = composer.saved.without_wake_file(index, &key)
+                        {
+                            composer.replace(&shell.profile.read(cx).drafts, draft);
+                            composer.focus(window, cx);
+                            cx.notify();
+                        }
+                    }));
+                row()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .child(name.to_owned()),
+                    )
+                    .child(remove)
+            });
+        column()
+            .id("wake-uploads")
+            .max_h(px(114.))
+            .overflow_y_scroll()
+            .gap_1()
+            .children(rows)
+    }
+
     pub(super) fn panel(
         &self,
         id: Uuid,
@@ -207,6 +269,9 @@ impl Composer {
                 desktop_chat::composer_surface(cx)
                     .p(px(12.))
                     .gap_2()
+                    .when(self.saved.wake_files().next().is_some(), |form| {
+                        form.child(self.uploads(id, editor, cx))
+                    })
                     .child(
                         composer::quote_clipboard(editor)
                             .max_h(px(130.))

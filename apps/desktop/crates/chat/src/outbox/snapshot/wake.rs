@@ -25,11 +25,14 @@ impl OutboxSnapshot {
         draft: &ComposerDraft,
         runner: bool,
     ) -> Result<WakeMessage> {
-        let Some((text, _)) = draft.wake_text() else {
+        let Some((text, _)) = draft.wake_text(runner) else {
             anyhow::bail!("Reconnect before editing this draft.")
         };
+        let files = draft.wake_uploads().cloned().collect::<Vec<_>>();
         ensure!(
-            !machine.is_empty() && !session.is_empty() && !text.trim().is_empty(),
+            !machine.is_empty()
+                && !session.is_empty()
+                && (!text.trim().is_empty() || !files.is_empty()),
             CHANGED
         );
         ensure!(
@@ -37,14 +40,26 @@ impl OutboxSnapshot {
                 || self.belongs_to(machine, session),
             CHANGED
         );
-        let prompt = Prompt::new(text.trim().to_owned(), Vec::new(), Delivery::Queue);
+        let prompt = Prompt::new(text.trim().to_owned(), files, Delivery::Queue);
         if runner {
             desktop_core::Client::validate_offline_runner_prompt(&super::Runner::prompt(&prompt)?)?;
         }
         let saved = SavedPrompt::capture(&prompt, std::iter::empty());
-        let preview = desktop_transcript::QuotedPrompt::from_prompt(&saved.text)
-            .text()
+        let text = desktop_transcript::QuotedPrompt::from_prompt(&saved.text);
+        let summary = match prompt.attachments.as_slice() {
+            [] => String::new(),
+            [only] => only.name.clone(),
+            many => format!("{} attachments", many.len()),
+        };
+        let separator = if !summary.is_empty() && !text.text().is_empty() {
+            " · "
+        } else {
+            ""
+        };
+        let preview = summary
             .chars()
+            .chain(separator.chars())
+            .chain(text.text().chars())
             .take(180)
             .map(|ch| if ch.is_whitespace() { ' ' } else { ch })
             .collect();
