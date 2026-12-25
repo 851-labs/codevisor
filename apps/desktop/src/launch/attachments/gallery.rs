@@ -1,4 +1,4 @@
-use super::{Attachments, LIMIT, Launcher, Owner, Preview, Source, StagedFile};
+use super::{Attachments, LIMIT, Launcher, Owner, Preview, Source, thumbnail::Item};
 use anyhow::ensure;
 use desktop_transcript::StagedAttachments;
 use gpui::{App, Context, DismissEvent, Window, prelude::*};
@@ -25,14 +25,17 @@ impl Launcher {
     pub(super) fn preview_attachment(
         &mut self,
         owner: &Owner,
-        expected: &StagedFile,
+        expected: &Item,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.readonly() || !self.attachments.current(owner, &self.draft) {
+        if self.readonly()
+            || self.attachments.preview.is_some()
+            || !self.attachments.current(owner, &self.draft)
+        {
             return;
         }
-        let Some(selected) = self.draft.files.iter().position(|item| item == expected) else {
+        let Some(selected) = expected.position(&self.draft.files) else {
             return;
         };
         let files = self
@@ -41,7 +44,7 @@ impl Launcher {
             .iter()
             .map(|item| self.draft.store.preview_file(item));
         let Some(group) = StagedAttachments::new(files, selected) else {
-            self.attachments.error = Some(expected.reattach_message());
+            self.attachments.error = Some(expected.file.reattach_message());
             cx.notify();
             return;
         };

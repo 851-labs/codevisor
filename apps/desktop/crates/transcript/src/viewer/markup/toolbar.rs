@@ -52,6 +52,8 @@ impl Markup {
                     .role(Role::Button)
                     .aria_selected(self.drawing.ink == index)
                     .aria_label(name)
+                    .tab_index(0)
+                    .focus_visible(|s| s.border_2().border_color(cx.theme().ring))
                     .cursor_pointer()
                     .justify_center()
                     .size(px(24.))

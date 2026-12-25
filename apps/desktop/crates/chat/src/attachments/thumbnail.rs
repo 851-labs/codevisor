@@ -1,3 +1,4 @@
+mod tile;
 use super::{
     Chip, Transfer,
     poster::{Poster, Visual},
@@ -12,6 +13,7 @@ use gpui::{
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 use std::sync::Arc;
+pub use tile::attachment_tile;
 
 pub fn attachment_strip(scroll: &gpui::ScrollHandle) -> Stateful<Div> {
     row()
@@ -29,7 +31,7 @@ impl ChatPane {
             self.files
                 .iter()
                 .enumerate()
-                .map(|(index, file)| thumbnail(index, file, runner, cx)),
+                .map(|(index, file)| thumbnail(index, file, runner, &self.attachment_scroll, cx)),
         )
     }
 }
@@ -38,35 +40,34 @@ fn thumbnail(
     index: usize,
     file: &Entity<Chip>,
     runner: bool,
+    scroll: &gpui::ScrollHandle,
     cx: &Context<ChatPane>,
-) -> Stateful<Div> {
+) -> impl IntoElement + use<> {
     let chip = file.read(cx);
     let id = file.entity_id();
-    let failed = !runner && chip.error().is_some();
-    let focus = cx.theme().primary;
-    div()
-        .id(("file", index))
-        .relative()
-        .flex_none()
-        .when(failed, |tile| tile.tab_group())
-        .child(if runner {
-            document_face(&chip.name, cx).id(("unavailable-file", index))
-        } else {
-            activate(index, id, chip, cx)
-        })
-        .child(
-            remove_attachment_button(index, &chip.name)
-                .when(failed, |button| {
-                    button.tab_index(1).focus(move |s| s.border_color(focus))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if this.can_compose(cx) && !this.saving() {
-                        this.files.retain(|file| file.entity_id() != id);
-                        this.attachments_changed(cx);
-                    }
-                })),
-        )
+    let face = if runner {
+        document_face(&chip.name, cx).id(("unavailable-file", index))
+    } else {
+        activate(index, id, chip, cx)
+    };
+    let remove = remove_attachment_button(index, &chip.name, cx).on_click(cx.listener(
+        move |this, _, window, cx| {
+            cx.stop_propagation();
+            if this.can_compose(cx)
+                && !this.saving()
+                && !this.transcript.read(cx).attachment_preview_open()
+                && this
+                    .files
+                    .get(index)
+                    .is_some_and(|file| file.entity_id() == id)
+            {
+                this.files.remove(index);
+                this.attachments_changed(cx);
+                this.focus_editor(window, cx);
+            }
+        },
+    ));
+    attachment_tile(("file", id).into(), index, scroll, face, Some(remove))
 }
 
 fn activate(index: usize, id: EntityId, chip: &Chip, cx: &Context<ChatPane>) -> Stateful<Div> {
@@ -91,7 +92,9 @@ fn activate(index: usize, id: EntityId, chip: &Chip, cx: &Context<ChatPane>) -> 
             .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
             .on_click(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.retry_file(id, window, cx);
+                if !this.transcript.read(cx).attachment_preview_open() {
+                    this.retry_file(id, window, cx);
+                }
             }));
     }
 
@@ -106,13 +109,17 @@ fn activate(index: usize, id: EntityId, chip: &Chip, cx: &Context<ChatPane>) -> 
         .id(("preview-file", index))
         .role(Role::Button)
         .aria_label(format!("Attachment {name}"))
+        .tab_index(0)
+        .focus_visible(|s| s.border_2().border_color(cx.theme().ring))
         .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
         .when(matches!(chip.state, Transfer::Uploading), |face| {
             face.child(overlay(0.25).child(controls::spinner()))
         })
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
-            this.open_composer_attachment(id, window, cx);
+            if !this.transcript.read(cx).attachment_preview_open() {
+                this.open_composer_attachment(id, window, cx);
+            }
         }))
 }
 
@@ -258,11 +265,13 @@ fn retry_face(action: &'static str, name: &str, visual: bool, cx: &App) -> Div {
     )
 }
 
-pub fn remove_attachment_button(index: usize, name: &str) -> Stateful<Div> {
+pub fn remove_attachment_button(index: usize, name: &str, cx: &App) -> Stateful<Div> {
     row()
         .id(("remove-file", index))
         .role(Role::Button)
         .aria_label(format!("Remove {name}"))
+        .tab_index(0)
+        .focus_visible(|s| s.opacity(1.).border_2().border_color(cx.theme().ring))
         .absolute()
         .top(px(4.))
         .right(px(4.))

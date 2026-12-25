@@ -2,7 +2,9 @@ mod action;
 mod attachments;
 pub use attachments::{
     is_photo,
-    thumbnail::{attachment_strip, remove_attachment_button, staged_attachment_face},
+    thumbnail::{
+        attachment_strip, attachment_tile, remove_attachment_button, staged_attachment_face,
+    },
 };
 mod bot;
 pub mod composer;

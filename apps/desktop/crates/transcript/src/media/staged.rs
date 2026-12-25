@@ -32,9 +32,15 @@ impl StagedAttachments {
 impl EventEmitter<DismissEvent> for TranscriptPane {}
 
 impl TranscriptPane {
+    pub fn attachment_preview_open(&self) -> bool {
+        self.media.viewer.is_some()
+    }
+
     pub fn focus_attachment(&self, window: &mut Window, cx: &mut App) {
-        if self.media.viewer.is_some() && !self.focus.contains_focused(window, cx) {
-            window.focus(&self.focus, cx);
+        if let Some(viewer) = &self.media.viewer
+            && !viewer.focus.contains_focused(window, cx)
+        {
+            window.focus(&viewer.focus, cx);
         }
     }
 }
