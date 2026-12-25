@@ -44,6 +44,15 @@ impl Field {
     pub fn area(mut self, height: f32) -> Self {
         self.kind = Kind::Area {
             height,
+            read_only: false,
+            input: None,
+        };
+        self
+    }
+    pub fn preview_area(mut self, height: f32) -> Self {
+        self.kind = Kind::Area {
+            height,
+            read_only: true,
             input: None,
         };
         self
@@ -169,8 +178,10 @@ impl Field {
             Kind::Area {
                 input: Some(input),
                 height,
+                read_only,
             } => Textarea::new(input)
                 .small()
+                .readonly(*read_only)
                 .disabled(disabled)
                 .font_family(ui.cx.theme().mono_font_family.clone())
                 .h(px(*height))

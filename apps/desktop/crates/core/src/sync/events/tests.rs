@@ -324,8 +324,12 @@ fn messages_and_unrelated_sync_events_leave_the_roster_alone() {
         apply("sync.changed", "bot-sections"),
         Some(Update::BotSections)
     ));
+    assert!(matches!(
+        apply("sync.changed", "codevisor-skills"),
+        Some(Update::Skills)
+    ));
     assert!(matches!(apply("bot.updated", ""), Some(Update::Bots)));
-    assert_eq!(events.cursor, 5);
+    assert_eq!(events.cursor, 6);
 }
 
 #[test]

@@ -141,6 +141,7 @@ impl SettingsPane {
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         Self::observe_search(&search, cx);
+        Self::observe_skill_sync(cx);
         let mut pane = Self {
             voice: VoiceState::new(machine.as_ref().map(|m| m.client.clone())),
             machine,

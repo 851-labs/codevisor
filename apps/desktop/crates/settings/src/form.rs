@@ -31,6 +31,7 @@ enum Kind {
     },
     Area {
         height: f32,
+        read_only: bool,
         input: Option<Entity<TextareaState>>,
     },
     Toggle,
@@ -189,7 +190,9 @@ impl Form {
                     input: Some(input), ..
                 } => Some(input.focus_handle(cx)),
                 Kind::Area {
-                    input: Some(input), ..
+                    read_only: false,
+                    input: Some(input),
+                    ..
                 } => Some(input.focus_handle(cx)),
                 _ => None,
             })
@@ -228,7 +231,15 @@ impl Form {
     fn collect(&self, read: impl Fn(&Field) -> String) -> Values {
         let mut data = BTreeMap::new();
         for field in self.fields.iter().filter(|f| self.applies(f, &read)) {
-            if !matches!(field.kind, Kind::Info | Kind::Button(..)) {
+            if !matches!(
+                field.kind,
+                Kind::Info
+                    | Kind::Button(..)
+                    | Kind::Area {
+                        read_only: true,
+                        ..
+                    }
+            ) {
                 data.insert(field.key.clone(), read(field));
             }
         }

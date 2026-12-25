@@ -95,3 +95,21 @@ fn select_all_only_reflects_importable_checkboxes() {
     let form = form.field(Field::new("next", "Another").checkbox(false));
     assert_eq!(form.selection_action().unwrap().0, "Select All");
 }
+
+#[test]
+fn reviewing_a_previous_version_only_submits_the_edited_document() {
+    let form = form()
+        .field(
+            Field::new("current", "Current version")
+                .preview_area(120.)
+                .initial("remote"),
+        )
+        .field(
+            Field::new("content", "Your edits")
+                .area(120.)
+                .initial("local"),
+        );
+    let submitted = values(&form);
+    assert_eq!(submitted.raw("content"), "local");
+    assert!(!submitted.0.contains_key("current"));
+}
