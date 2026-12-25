@@ -39,6 +39,7 @@ struct Connection {
     window_id: OnceLock<String>,
     sandbox: Option<identity::CloudSandbox>,
     verified: OnceLock<identity::Identity>,
+    development: Option<development::Development>,
     endpoint: Endpoint,
     relayed: bool,
     http: reqwest::Client,
@@ -47,7 +48,9 @@ struct Connection {
 
 impl Client {
     pub fn new(base: &str, token: Option<String>) -> Result<Self> {
-        Self::connect(Endpoint::new(base)?, token, false)
+        let endpoint = Endpoint::new(base)?;
+        let development = development::Development::launched(&endpoint)?;
+        Self::connect(endpoint, token, false, development)
     }
 
     pub fn remote(base: &str, token: String) -> Result<Self> {
@@ -56,7 +59,7 @@ impl Client {
             endpoint.origin().starts_with("http://127.0.0.1:") && !token.trim().is_empty(),
             "Expected an authenticated local relay"
         );
-        Self::connect(endpoint, Some(token), true)
+        Self::connect(endpoint, Some(token), true, None)
     }
 
     pub fn is_relayed(&self) -> bool {
@@ -67,7 +70,12 @@ impl Client {
         self.is_relayed() || !self.0.endpoint.loopback
     }
 
-    fn connect(endpoint: Endpoint, token: Option<String>, relayed: bool) -> Result<Self> {
+    fn connect(
+        endpoint: Endpoint,
+        token: Option<String>,
+        relayed: bool,
+        development: Option<development::Development>,
+    ) -> Result<Self> {
         let authorization = token
             .as_deref()
             .map(str::trim)
@@ -98,6 +106,7 @@ impl Client {
             window_id: OnceLock::new(),
             sandbox: None,
             verified: OnceLock::new(),
+            development,
             endpoint,
             relayed,
             http,

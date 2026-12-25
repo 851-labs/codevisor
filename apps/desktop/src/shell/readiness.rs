@@ -4,7 +4,7 @@ use desktop_core::{Client, ServerError, navigation::Machine};
 use health::Health;
 pub(super) use health::Migration;
 use serde::Deserialize;
-use std::{env, io, time::Duration};
+use std::{io, time::Duration};
 use tokio::time::{error::Elapsed, timeout};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
@@ -44,20 +44,18 @@ pub(super) async fn probe(client: &Client) -> Status {
     status
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Boot {
-    origin: String,
     boot_id: String,
     pid: u32,
 }
 
 impl Boot {
     fn current(client: &Client) -> Option<Self> {
-        let record = env::var("CODEVISOR_DESKTOP_DEVELOPMENT_BOOT").ok()?;
-        let boot: Self = serde_json::from_str(&record).ok()?;
-        (boot.origin == client.base_url() && boot.pid != 0 && !boot.boot_id.trim().is_empty())
-            .then_some(boot)
+        let (pid, boot_id) = client.development_boot()?;
+        Some(Self {
+            pid,
+            boot_id: boot_id.to_owned(),
+        })
     }
 
     async fn inspect(
@@ -127,7 +125,7 @@ fn valid_id(id: &str) -> bool {
 
 fn changed_server() -> Status {
     Status::Failed(
-        "Couldn’t verify this worktree’s server. Relaunch the desktop client from the same worktree to pick up the current server.".into(),
+        "Couldn’t verify this worktree’s server. If you restarted it, choose Change Server and connect to this worktree again.".into(),
     )
 }
 

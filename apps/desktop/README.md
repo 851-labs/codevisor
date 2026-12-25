@@ -6,6 +6,8 @@ An independent GPUI client for Codevisor Server. It shares the server's data and
 
 On macOS start `bun run dev` in the worktree, then run `node apps/desktop/dev.mjs run` in another terminal. The launcher looks for this worktree's development server and uses a separate app identifier and profile. It never reads the Swift client's saved credentials.
 
+If the server starts later or restarts, choose **File → Connect to Server… → Connect to Worktree Server**. The development client checks the local process and boot identity, shows startup progress, and waits for a healthy server. Escape returns to the picker. The worktree action leaves server startup to `bun run dev` and ignores the manual address and token.
+
 On Linux and Windows use `node apps/desktop/dev.mjs run --connect` and enter the address and optional token of a reachable development server. An existing server is required. For a repeatable launch use `--server https://your-server` or set `CODEVISOR_DESKTOP_SERVER` and `CODEVISOR_DESKTOP_TOKEN` together. Keep tokens out of arguments and version control. Use `--profile PATH` for a fresh test profile.
 
 On Linux, a virtual GPU can produce a black window even after the server connects. Use `node apps/desktop/dev.mjs run --connect --software-rendering` with Mesa OpenGL for an Xvfb session or to diagnose rendering problems.
