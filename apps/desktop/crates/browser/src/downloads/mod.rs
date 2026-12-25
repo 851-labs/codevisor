@@ -198,7 +198,7 @@ impl Prompts {
                 .await;
             while let Ok((name, transfer)) = requests.recv().await {
                 let selected = cx
-                    .update(|app| app.prompt_for_new_path(&directory, Some(&name)))
+                    .update(|app| desktop_ui::prompt_for_new_path(app, &directory, &name))
                     .await;
                 let destination = match selected {
                     Ok(Ok(Some(path))) => {

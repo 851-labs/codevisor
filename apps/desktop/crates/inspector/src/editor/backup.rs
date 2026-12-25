@@ -93,7 +93,7 @@ impl Source {
             return;
         };
         let generation = document.rename.generation;
-        let picker = cx.prompt_for_new_path(Path::new("."), Some("Recovered draft.txt"));
+        let picker = desktop_ui::prompt_for_new_path(cx, Path::new("."), "Recovered draft.txt");
         let work = async move {
             let Ok(selected) = picker.await else {
                 return Ok(None);

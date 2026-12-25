@@ -6,7 +6,7 @@ mod picker;
 pub mod x11;
 #[cfg(target_os = "macos")]
 pub use native::EmbeddedView;
-pub use picker::prompt_for_paths;
+pub use picker::{prompt_for_new_path, prompt_for_paths};
 
 use gpui::{App, Context, Div, SharedString, Styled, Task, div, prelude::*, px};
 use gpui_component::{ActiveTheme, Icon, IconNamed};
