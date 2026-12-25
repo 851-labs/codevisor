@@ -60,7 +60,7 @@ impl TranscriptPane {
         FileActions {
             owner: cx.weak_entity(),
             origin: Origin::capture(self, row),
-            new_tab: self.host.is_some() || self.bot_thread.is_reader(),
+            new_tab: self.can_open_document(),
             images: ImageActions::available(self),
             save: self.subagent.is_none(),
         }
@@ -87,7 +87,9 @@ impl TranscriptPane {
                 }
             }
             Action::NewTab => {
-                if let Some(target) = file.target() {
+                if self.can_open_document()
+                    && let Some(target) = file.target()
+                {
                     self.open_in_tab(target, file.line, window, cx);
                 }
             }

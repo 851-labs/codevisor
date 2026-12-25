@@ -3,6 +3,10 @@ use super::{
     fleet::{PeerAction, PeerTarget},
 };
 use crate::layout::{Direction, Layout, LocalTab, Subagent};
+use desktop_core::{
+    Client, ConnectionId,
+    navigation::{Navigation, Session},
+};
 use desktop_transcript::{
     OpenDocument, OpenMarkdownLink, OpenSubagent, TranscriptEvent, TranscriptPane,
 };
@@ -60,6 +64,48 @@ fn placement(
     let id = tab.id.clone();
     tabs.push(tab);
     Ok(id)
+}
+
+fn viewer_parent<'a>(
+    nav: &'a Navigation,
+    tabs: &[LocalTab],
+    workspace: &str,
+    id: &str,
+    agent: &Subagent,
+) -> Option<&'a Pane> {
+    let viewer = nav.pane(id)?;
+    if viewer.workspace_id != workspace
+        || tabs.iter().find_map(|tab| tab.subagent_for(viewer)) != Some(agent)
+    {
+        return None;
+    }
+    let mut candidates = nav.panes_for(&viewer.workspace_id).filter(|p| {
+        p.session_id() == Some(agent.parent.as_str()) && p.resource_server_id == agent.server
+    });
+    let parent = candidates.next()?;
+    candidates.next().is_none().then_some(parent)
+}
+
+fn valid_owner(
+    parent: &Pane,
+    host: &str,
+    session: &Session,
+    expected: ConnectionId,
+    current: ConnectionId,
+) -> bool {
+    let server = parent.resource_server_id.as_deref().unwrap_or(host);
+    expected == current
+        && !session.is_archived
+        && parent.session_id() == Some(session.id.as_str())
+        && session
+            .server_id
+            .as_deref()
+            .is_none_or(|owner| owner == server)
+        && (server != host
+            || session
+                .workspace_id
+                .as_ref()
+                .is_none_or(|id| *id == parent.workspace_id))
 }
 
 impl Desk {
@@ -166,14 +212,7 @@ impl Desk {
         }
         let parent = match self.views.get(source) {
             Some(Content::Chat(_, view)) if view.entity_id() == key => self.nav.pane(source),
-            Some(Content::Subagent(agent, _, view)) if view.entity_id() == key => {
-                self.workspace().and_then(|ws| {
-                    self.nav.panes_for(&ws.id).find(|pane| {
-                        pane.session_id() == Some(agent.parent.as_str())
-                            && pane.resource_server_id == agent.server
-                    })
-                })
-            }
+            Some(Content::Subagent(..)) => self.viewer(source, key, cx).map(|(parent, _)| parent),
             _ => None,
         };
         let Some(parent) = parent.cloned() else {
@@ -264,19 +303,13 @@ impl Desk {
                     cx,
                 ),
                 TranscriptEvent::Quote(text) => {
-                    if let Some(agent) = desk.viewer(&source, view)
-                        && let Some(parent) = desk
-                            .workspace()
-                            .and_then(|ws| {
-                                desk.nav.panes_for(&ws.id).find(|p| {
-                                    p.session_id() == Some(&agent.parent)
-                                        && p.resource_server_id == agent.server
-                                })
-                            })
-                            .cloned()
-                    {
+                    if let Some((parent, owner)) = desk.viewer(&source, view.entity_id(), cx) {
+                        let parent = parent.clone();
                         desk.reveal_pane(&parent, None, w, cx);
-                        if let Some(Content::Chat(_, chat)) = desk.views.get(&parent.id) {
+                        if let Some(Content::Chat(session, chat)) = desk.views.get(&parent.id)
+                            && parent.session_id() == Some(session.as_str())
+                            && chat.read(cx).connection_id() == owner.connection_id()
+                        {
                             chat.update(cx, |chat, cx| chat.insert(text.clone(), w, cx));
                         }
                     }
@@ -288,14 +321,32 @@ impl Desk {
         Some(Content::Subagent(agent, connection, view))
     }
 
-    fn viewer(&self, id: &str, view: &Entity<TranscriptPane>) -> Option<&Subagent> {
-        if !self.visible || self.modal_open() || !self.layout()?.active()?.contains(id) {
+    fn viewer(&self, id: &str, key: EntityId, cx: &gpui::App) -> Option<(&Pane, Client)> {
+        if !self.visible
+            || self.modal_open()
+            || self.offline.is_some()
+            || self.bots.is_some()
+            || !self.layout()?.active()?.contains(id)
+        {
             return None;
         }
-        match self.views.get(id)? {
-            Content::Subagent(agent, _, current) if current == view => Some(agent),
-            _ => None,
+        let Content::Subagent(agent, connection, view) = self.views.get(id)? else {
+            return None;
+        };
+        if view.entity_id() != key {
+            return None;
         }
+        let workspace = self.workspace().filter(|ws| !ws.is_archived)?;
+        let parent = viewer_parent(&self.nav, &self.state.local_tabs, &workspace.id, id, agent)?;
+        let (owner, session) = self.chat_owner(parent, cx)?;
+        valid_owner(
+            parent,
+            &self.machine.id,
+            &session,
+            *connection,
+            owner.connection_id(),
+        )
+        .then_some((parent, owner))
     }
 
     fn subagent_document(
@@ -306,13 +357,12 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(agent) = self.viewer(id, view) else {
+        let Some((parent, owner)) = self.viewer(id, view.entity_id(), cx) else {
             return;
         };
-        let Some(owner) = self.session_client(agent.server.as_deref()) else {
+        let Some(session) = parent.session_id().map(str::to_owned) else {
             return;
         };
-        let session = agent.parent.clone();
         if owner.connection_id() == self.client.connection_id() {
             self.open_chat_document(&session, target, w, cx);
         } else {
@@ -331,114 +381,4 @@ impl Desk {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use desktop_core::navigation::Navigation;
-    use serde_json::json;
-
-    fn parent() -> Pane {
-        serde_json::from_value(json!({
-            "id":"parent","providerId":"codevisor","paneType":"chat","workspaceId":"w",
-            "title":"Parent","resourceKind":"session","resourceId":"s","resourceServerId":"peer","revision":1,"createdAt":""
-        })).unwrap()
-    }
-    fn request(tool: &str, new_tab: bool) -> OpenSubagent {
-        OpenSubagent {
-            tool_call_id: tool.into(),
-            task_id: Some(format!("task-{tool}")),
-            title: format!("Agent {tool}"),
-            new_tab,
-        }
-    }
-    #[test]
-    fn opening_nested_agents_reuses_the_split_but_new_tabs_stay_separate() {
-        let mut layout = Layout::default();
-        let mut tabs = vec![];
-        let parent = parent();
-        layout.reconcile([parent.id.as_str()]);
-        let first = placement(
-            &mut layout,
-            &mut tabs,
-            &parent,
-            &request("one", false),
-            true,
-        )
-        .unwrap();
-        assert_eq!(layout.tabs.len(), 1);
-        assert_eq!(layout.focus, first);
-        assert!(layout.active().unwrap().contains(&parent.id));
-        let mut update = request("one", false);
-        update.tool_call_id = "followup".into();
-        assert_eq!(
-            placement(&mut layout, &mut tabs, &parent, &update, false).unwrap(),
-            first
-        );
-        assert_eq!(tabs[0].subagent.as_ref().unwrap().tool_call_id, "one");
-        let second = placement(
-            &mut layout,
-            &mut tabs,
-            &parent,
-            &request("two", false),
-            false,
-        )
-        .unwrap();
-        assert_eq!(first, second);
-        assert_eq!(tabs[0].subagent.as_ref().unwrap().tool_call_id, "two");
-        let third = placement(
-            &mut layout,
-            &mut tabs,
-            &parent,
-            &request("three", true),
-            true,
-        )
-        .unwrap();
-        assert_ne!(second, third);
-        assert_eq!(layout.tabs.len(), 2);
-        assert_eq!(layout.focus, third);
-        assert_eq!(
-            placement(&mut layout, &mut tabs, &parent, &request("two", true), true).unwrap(),
-            second
-        );
-        assert_eq!(tabs.len(), 2);
-        assert_eq!(layout.focus, second);
-    }
-
-    #[test]
-    fn restored_viewer_is_local_and_cannot_switch_to_a_different_machine_or_survive_its_parent() {
-        let mut nav: Navigation = serde_json::from_value(json!({
-            "eventCursor":1,"sessions":[],"projects":[],"panes":[],"checkouts":[],
-            "workspaces":[{"id":"w","name":"Project","serverId":"host","handle":"one","projectId":"p","isArchived":false,"createdAt":""}]
-        })).unwrap();
-        nav.panes.push(parent());
-        let mut layout = Layout::default();
-        layout.reconcile(["parent"]);
-        let mut tabs = vec![];
-        let id = placement(
-            &mut layout,
-            &mut tabs,
-            &parent(),
-            &request("task", false),
-            false,
-        )
-        .unwrap();
-        assert_eq!(layout.tabs.len(), 2);
-        assert!(layout.active().unwrap().contains(&id));
-        let mut restored: Vec<LocalTab> =
-            serde_json::from_value(serde_json::to_value(tabs).unwrap()).unwrap();
-        LocalTab::project(&mut restored, &mut nav);
-        LocalTab::project(&mut restored, &mut nav);
-        let viewer = nav.pane(&id).unwrap();
-        assert!(LocalTab::is_subagent(viewer));
-        assert!(!LocalTab::is_blank(viewer));
-        assert!(viewer.session_id().is_none());
-        assert_eq!(nav.panes.len(), 2);
-        let mut without = nav.clone();
-        without.panes.retain(|p| p.id != "parent");
-        LocalTab::project(&mut restored.clone(), &mut without);
-        assert!(without.panes.is_empty());
-        nav.panes[0].resource_server_id = None;
-        LocalTab::project(&mut restored, &mut nav);
-        assert!(restored.is_empty());
-        assert_eq!(nav.panes.len(), 1);
-    }
-}
+mod tests;

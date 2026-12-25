@@ -16,6 +16,7 @@ use crate::{
     api::Attachment,
     attachment_group::Group,
     previews::{TextPreviews, Thumbnails},
+    subagent::Availability,
     viewer::Viewer,
 };
 pub use composer::ComposerFile;
@@ -86,7 +87,21 @@ pub(crate) fn copy_text(text: String, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text));
 }
 
+fn document_tabs(hosted: bool, subagent: Option<Availability>) -> bool {
+    match subagent {
+        Some(state) => state == Availability::Available,
+        None => hosted,
+    }
+}
+
 impl TranscriptPane {
+    fn can_open_document(&self) -> bool {
+        document_tabs(
+            self.host.is_some() || self.bot_thread.is_reader(),
+            self.subagent,
+        )
+    }
+
     pub fn with_add_markup(
         mut self,
         add: impl Fn(String, std::sync::Arc<gpui::Image>, &mut Window, &mut App) -> anyhow::Result<()>
@@ -148,7 +163,7 @@ impl TranscriptPane {
         match self.link_destination(row, target) {
             Some(Destination::External(url)) => cx.open_url(&url),
             Some(Destination::File(file)) => self.open_attachment(row, file, window, cx),
-            Some(Destination::Folder(path)) if self.subagent.is_none() => {
+            Some(Destination::Folder(path)) if self.can_open_document() => {
                 self.dismiss_viewer(window, cx);
                 cx.emit(TranscriptEvent::OpenFile(path));
             }
@@ -192,7 +207,7 @@ impl TranscriptPane {
         cx: &mut Context<Self>,
     ) -> bool {
         if window.modifiers().secondary(cx)
-            && (self.host.is_some() || self.bot_thread.is_reader())
+            && self.can_open_document()
             && let Some(target) = file.target()
         {
             self.open_in_tab(target, file.line, window, cx);
@@ -214,5 +229,21 @@ impl TranscriptPane {
     ) {
         self.dismiss_viewer(window, cx);
         cx.emit(OpenDocument { path, line });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::document_tabs;
+    use crate::subagent::Availability::{Available, Loading, Unavailable};
+    #[test]
+    fn only_ready_subagent_projections_can_open_tabs_on_their_parent() {
+        assert!(document_tabs(false, Some(Available)));
+        for state in [Loading, Unavailable] {
+            assert!(!document_tabs(false, Some(state)));
+            assert!(!document_tabs(true, Some(state)));
+        }
+        assert!(document_tabs(true, None));
+        assert!(!document_tabs(false, None));
     }
 }
