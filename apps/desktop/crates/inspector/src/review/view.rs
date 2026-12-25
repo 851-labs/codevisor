@@ -266,7 +266,7 @@ impl Review {
 }
 
 impl Render for Review {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let weak = cx.weak_entity();
         let notices = self.changes.page().map(|page| page.prepared.clone());
         column()
@@ -291,10 +291,22 @@ impl Render for Review {
             })
             .children(self.placeholder(cx))
             .when_some(self.state.as_ref(), |view, state| {
+                let reading = self.reading.clone();
+                if let Some(current) = notices.as_ref() {
+                    viewport::Reading::record(&reading, state, current, window);
+                }
+                let current = notices.clone();
                 view.child(
                     div().min_h_0().flex_1().w_full().child(
                         Diff::new(state)
                             .sticky_header(true)
+                            .on_line_hover(move |position, _, _| {
+                                if let (Some(position), Some(current)) =
+                                    (position, current.as_ref())
+                                {
+                                    reading.borrow_mut().observe(current, position);
+                                }
+                            })
                             .notice(move |file, _, cx| {
                                 notices
                                     .as_ref()?

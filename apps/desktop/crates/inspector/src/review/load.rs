@@ -1,4 +1,4 @@
-use super::{Preferences, failure::Failure, files::Prepared, snapshot::Page};
+use super::{Preferences, failure::Failure, snapshot::Page};
 use crate::git::{Scope, Snapshot};
 use anyhow::{Result, ensure};
 use desktop_core::Client;
@@ -33,7 +33,7 @@ pub(super) struct Request {
     pub ticket: Ticket,
     target: Option<String>,
     pending_pick: Option<Option<String>>,
-    previous: Arc<Prepared>,
+    previous: Option<Page>,
     known: Option<Arc<Snapshot>>,
     local: Option<Arc<Snapshot>>,
 }
@@ -81,7 +81,7 @@ impl Changes {
             },
             target: self.preferences.path.clone(),
             pending_pick: self.pending_pick.clone(),
-            previous: page.map(|page| page.prepared.clone()).unwrap_or_default(),
+            previous: page.cloned(),
             known: page.filter(|_| quiet).map(|page| page.data.clone()),
             local,
         })
@@ -168,12 +168,12 @@ impl Request {
             return Ok(None);
         }
         if let Some(pick) = self.pending_pick {
-            let page = Page::prepare(data.clone(), pick, &self.previous)?;
+            let page = Page::prepare(data.clone(), pick, self.previous.as_ref())?;
             if page.target.is_none() || page.selected().is_some() {
                 return Ok(Some(page));
             }
         }
-        Page::prepare(data, self.target, &self.previous).map(Some)
+        Page::prepare(data, self.target, self.previous.as_ref()).map(Some)
     }
 }
 
