@@ -1,4 +1,6 @@
+mod archives;
 mod placement;
+mod rows;
 
 use super::{
     Desk,
@@ -99,6 +101,7 @@ impl<'a> Group<'a> {
 }
 
 pub(super) struct Listing<'a> {
+    archived: Vec<archives::Row<'a>>,
     pub tree: Tree<'a>,
     pub groups: Vec<Group<'a>>,
     pub new_chat_selected: bool,
@@ -108,6 +111,7 @@ pub(super) struct Listing<'a> {
 }
 
 pub(super) enum Entry<'a, 'p> {
+    CloudArchive(&'a desktop_machines::CloudArchive),
     Workspace(&'a Workspace),
     Pending(&'p PendingRow),
 }
@@ -184,7 +188,13 @@ impl Desk {
         } else {
             Vec::new()
         };
-        Listing::fleet(&sources, state, limit, pending)
+        let mut listing = Listing::fleet(&sources, state, limit, pending);
+        if let Some(limit) = limit
+            && !self.cloud_archives.is_empty()
+        {
+            listing.merge_kept(self, &sources, state, limit);
+        }
+        listing
     }
 }
 
@@ -322,6 +332,7 @@ impl<'a> Listing<'a> {
             groups.push(archive);
         }
         Self {
+            archived: Vec::new(),
             tree,
             groups,
             new_chat_selected,
@@ -329,70 +340,6 @@ impl<'a> Listing<'a> {
             pending: by_group,
             replacements,
         }
-    }
-
-    fn destinations(&self) -> Vec<&'a Workspace> {
-        let mut seen = HashSet::new();
-        self.groups
-            .iter()
-            .filter(|g| g.id != Id::Archive)
-            .flat_map(|g| self.tree.rows(&g.roots))
-            .filter_map(|(ws, _)| {
-                seen.insert((ws.server_id.as_str(), ws.id.to_ascii_lowercase()))
-                    .then_some(ws)
-            })
-            .collect()
-    }
-
-    pub(super) fn visible_rows<'p>(
-        &'p self,
-        group: &Group<'a>,
-    ) -> impl Iterator<Item = VisibleRow<'a, 'p>> {
-        let pending = self
-            .pending
-            .get(&group.id)
-            .into_iter()
-            .flatten()
-            .map(|row| (Entry::Pending(row), 0));
-        let roots = if group.closed && self.new_chat_selected {
-            &[][..]
-        } else {
-            group.roots.as_slice()
-        };
-        let workspaces = self.tree.rows(roots).into_iter().map(|(ws, depth)| {
-            let entry = self
-                .replacements
-                .get(&tree::key(ws))
-                .map_or(Entry::Workspace(ws), Entry::Pending);
-            (entry, depth)
-        });
-        pending.chain(workspaces).filter_map(move |(entry, depth)| {
-            let selected = match &entry {
-                Entry::Workspace(ws) => self.selected == Some(tree::key(ws)),
-                Entry::Pending(row) => row.selected,
-            };
-            (!group.closed || selected).then_some(VisibleRow {
-                entry,
-                depth: if group.closed { 0 } else { depth },
-                selected,
-            })
-        })
-    }
-
-    fn sections(&self) -> Vec<Vec<&'a Workspace>> {
-        self.groups
-            .iter()
-            .filter(|group| group.id != Id::Archive)
-            .map(|group| {
-                self.visible_rows(group)
-                    .filter_map(|row| match row.entry {
-                        Entry::Workspace(ws) => Some(ws),
-                        Entry::Pending(_) => None,
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .filter(|rows| !rows.is_empty())
-            .collect()
     }
 }
 

@@ -51,6 +51,7 @@ impl Host {
 fn titles(list: &Listing<'_>, group: &Group<'_>) -> Vec<String> {
     list.visible_rows(group)
         .map(|row| match row.entry {
+            Entry::CloudArchive(archive) => archive.title().to_owned(),
             Entry::Pending(draft) => draft.title.clone(),
             Entry::Workspace(ws) => ws.name.clone(),
         })
@@ -122,6 +123,7 @@ fn an_unfinished_send_replaces_only_its_matching_row_and_keeps_the_subtree_in_pl
         .visible_rows(&list.groups[0])
         .map(|row| {
             let label = match row.entry {
+                Entry::CloudArchive(archive) => ("cloud", archive.id()),
                 Entry::Workspace(ws) => (ws.server_id.as_str(), ws.id.as_str()),
                 Entry::Pending(draft) => (draft.server.as_str(), draft.title.as_str()),
             };

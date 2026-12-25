@@ -16,6 +16,7 @@ pub(super) enum Key {
     NewChat,
     Header(Id),
     Pending(ConnectionId, Uuid),
+    CloudArchive(String),
     Workspace(ConnectionId, String),
     Tab(ConnectionId, String, String),
     More,

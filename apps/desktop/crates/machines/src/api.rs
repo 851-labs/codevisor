@@ -36,7 +36,9 @@ impl Data {
     }
 
     pub fn sandbox(&self, id: &str) -> Option<&Sandbox> {
-        self.sandboxes.iter().find(|s| s.id == id)
+        let mut matches = self.sandboxes.iter().filter(|s| s.id == id);
+        let item = matches.next()?;
+        matches.next().is_none().then_some(item)
     }
 
     pub fn current(&self) -> Option<&Machine> {

@@ -304,6 +304,7 @@ fn step<'a>(
                 selected = Some(stops.len());
             }
             let ws = match row.entry {
+                Entry::CloudArchive(_) => continue,
                 Entry::Pending(pending) => {
                     stops.push(Stop::Pending {
                         owner: pending.owner,

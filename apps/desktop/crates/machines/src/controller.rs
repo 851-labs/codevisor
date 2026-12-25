@@ -175,11 +175,18 @@ impl MachinesPane {
                     "Create Sandbox",
                 )
             }
-            Operation::Lifecycle { id, action } => {
-                let name = self.data.sandbox(id).map_or(id, |s| &s.name);
+            Operation::Lifecycle { target, action, profile } => {
+                let name = &target.name;
+                let detail = match (action, profile) {
+                    (Lifecycle::Restore, Some(profile)) => format!(
+                        "Workspace “{}” · Profile “{}”\n\n{}",
+                        target.workspace_name.as_ref().unwrap_or(name), profile.name, action.warning()
+                    ),
+                    _ => action.warning().to_owned(),
+                };
                 let mut question = Question::new(
                     format!("{} “{name}”?", action.verb()),
-                    action.warning(),
+                    detail,
                     action.verb(),
                 );
                 question.destructive = matches!(action, Lifecycle::Destroy | Lifecycle::Pause);
@@ -272,6 +279,15 @@ impl MachinesPane {
                 "Couldn’t disconnect this machine. Refresh its details before trying again."
             }
             Operation::Create(_) => "Couldn’t create the sandbox. Check the profile and project.",
+            Operation::Lifecycle {
+                action: Lifecycle::Restore,
+                ..
+            } => {
+                "Couldn’t confirm this restore. Refresh Sandboxes and check the archive and profile before retrying."
+            }
+            Operation::Lifecycle { .. } => {
+                "Couldn’t confirm the action on this sandbox. Refresh to check its current status."
+            }
             _ => "Couldn’t complete this action.",
         };
         let task = desktop_ui::run(
@@ -363,7 +379,11 @@ impl MachinesPane {
             }
             Done::Enabled(consent) => {
                 self.data.consent = Some(consent);
-                self.home(cx);
+                if let Some(archive) = self.open_archive.take() {
+                    self.show_archive(archive, cx);
+                } else {
+                    self.home(cx);
+                }
             }
             Done::AddedProvider(account) => {
                 let id = account.id.clone();

@@ -40,7 +40,7 @@ pub(crate) struct Scene {
     navigation: Option<LocalNavigation>,
     page: Option<Page>,
     overlay: Option<Overlay>,
-    desktop_setup: bool,
+    machine_target: Option<Request>,
     closing: bool,
 }
 
@@ -54,7 +54,7 @@ impl Scene {
             navigation: None,
             page: None,
             overlay: None,
-            desktop_setup: false,
+            machine_target: None,
             closing: false,
         }
     }
@@ -220,13 +220,15 @@ impl Scene {
         let Some(page) = &self.page else {
             return;
         };
-        self.desktop_setup = matches!(request, Request::DesktopSetup);
-        if self.desktop_setup
-            && page.view.read(cx).current_tab() == SettingsTab::Machines
+        self.machine_target = match &request {
+            Request::DesktopSetup | Request::Archive(_) => Some(request.clone()),
+            _ => None,
+        };
+        let tab = page.view.read(cx).current_tab();
+        if self.machine_target.as_ref().and_then(Request::target_tab) == Some(tab)
             && let Some(view) = self.machine_page(cx)
         {
-            self.desktop_setup = false;
-            view.update(cx, |pane, cx| pane.show_connected_machine(cx));
+            Self::open_target(&mut self.machine_target, &view, tab, cx);
             view.read(cx).focus_handle(cx).focus(w, cx);
             return;
         }
@@ -239,6 +241,7 @@ impl Scene {
                 pane.open_harness_accounts(&machine, &harness, w, cx)
             }
             Request::DesktopSetup => pane.show(SettingsTab::Machines, cx),
+            Request::Archive(_) => pane.show(SettingsTab::Sandboxes, cx),
         });
         if !recovering {
             page.view.read(cx).focus_handle(cx).focus(w, cx);

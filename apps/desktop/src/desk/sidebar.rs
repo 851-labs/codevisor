@@ -194,6 +194,7 @@ impl Desk {
         }
         let key = group.id.key();
         let closed = group.closed;
+        let opening_archives = closed && group.id == Id::Archive;
         let header = row()
             .id(format!("group-{key}"))
             .role(Role::Button)
@@ -212,6 +213,9 @@ impl Desk {
             .text_size(px(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .on_click(cx.listener(move |this, _, _, cx| {
+                if opening_archives && this.can_connect_draft() {
+                    cx.emit(super::DeskEvent::CheckCloudArchives);
+                }
                 this.edit_sidebar(cx, |state| {
                     if !state.collapsed.remove(&key) {
                         state.collapsed.insert(key.clone());

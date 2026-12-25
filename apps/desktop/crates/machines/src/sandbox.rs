@@ -3,6 +3,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+mod review;
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Sandbox {
@@ -67,6 +69,7 @@ pub(crate) struct Sandbox {
     pub chats_lost: Option<String>,
     #[serde(default)]
     pub restores_workspace: bool,
+    pub restore_from: Option<String>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]

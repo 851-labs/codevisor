@@ -81,7 +81,9 @@ impl MachinesPane {
                         if pane.suspend_if_key_changed(cx) {
                             return;
                         }
-                        if std::mem::take(&mut pane.open_current) {
+                        if let Some(archive) = pane.open_archive.take() {
+                            pane.resolve_archive(archive, cx);
+                        } else if std::mem::take(&mut pane.open_current) {
                             if let Some(current) = pane.data.current() {
                                 pane.open_machine(current.id.clone(), cx);
                             } else {

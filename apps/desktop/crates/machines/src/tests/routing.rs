@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::Lifecycle;
+use crate::{cloud::Consent, sandbox::Lifecycle};
 use serde_json::{from_value, json};
 
 #[test]
@@ -117,7 +117,8 @@ fn cloud_precedes_forwarded_copies_and_preserves_local_capabilities_and_limits()
             Operation::DeleteProvider(id.into()),
             Operation::DeleteProfile(id.into()),
             Operation::Lifecycle {
-                id: id.into(),
+                target: data.sandbox(id).unwrap().clone().into(),
+                profile: None,
                 action: Lifecycle::Destroy,
             },
         ] {
@@ -137,11 +138,13 @@ fn a_cloud_only_catalog_on_a_runner_keeps_writes_on_the_cloud_origin() {
         .with_cloud_sources()
         .apply(&mut data)
         .unwrap();
+    data.sandboxes[0].power = Some(crate::sandbox::Power::Paused);
     for operation in [
         Operation::DeleteProvider("daytona".into()),
         Operation::DeleteProfile("daytona".into()),
         Operation::Lifecycle {
-            id: "daytona".into(),
+            target: data.sandbox("daytona").unwrap().clone().into(),
+            profile: None,
             action: Lifecycle::Wake,
         },
     ] {
@@ -256,4 +259,93 @@ fn cloud_only_machine_has_no_local_outage_and_drops_cached_local_sandboxes() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].source, Source::Cloud);
     assert!(SandboxUpdate::combine(Err(unavailable()), Err(anyhow::anyhow!("offline"))).is_err());
+}
+
+#[test]
+fn lifecycle_review_cannot_move_to_a_replacement_or_another_owner() {
+    let mut data = Data::default();
+    snapshot(Source::Cloud)
+        .with_cloud_sources()
+        .apply(&mut data)
+        .unwrap();
+    let old = data.sandboxes[0].clone();
+    let operation = Operation::Lifecycle {
+        target: old.clone().into(),
+        profile: None,
+        action: Lifecycle::Destroy,
+    };
+    assert_eq!(
+        Source::for_operation(&operation, &data, true),
+        Some(Source::Cloud)
+    );
+    assert_eq!(Source::for_operation(&operation, &data, false), None);
+    data.sandboxes[0].device_id = Some("new-device".into());
+    assert_eq!(Source::for_operation(&operation, &data, true), None);
+    data.sandboxes[0] = old.clone();
+    data.sandboxes[0].source = Source::Server;
+    assert_eq!(Source::for_operation(&operation, &data, true), None);
+    data.sandboxes.push(old);
+    assert_eq!(Source::for_operation(&operation, &data, true), None);
+}
+
+#[test]
+fn restore_binds_the_profile_provider_and_current_options() {
+    let mut data = Data::default();
+    snapshot(Source::Cloud)
+        .with_cloud_sources()
+        .apply(&mut data)
+        .unwrap();
+    let item = &mut data.sandboxes[0];
+    item.state = crate::sandbox::State::Archived;
+    item.kept_in_cloud = true;
+    item.cloud_recovery = true;
+    item.workspace_id = Some("workspace".into());
+    let original = item.clone();
+    let profile = original
+        .restore_profile(&data.catalog.profiles)
+        .unwrap()
+        .clone();
+    let review = Operation::Lifecycle {
+        target: original.clone().into(),
+        profile: Some(profile.clone().into()),
+        action: Lifecycle::Restore,
+    };
+    assert_eq!(Source::for_operation(&review, &data, true), None);
+    data.consent = Some(Consent {
+        agreed: false,
+        statement_version: Consent::VERSION + 1,
+    });
+    assert!(data.enablement_required());
+    assert_eq!(Source::for_operation(&review, &data, true), None);
+    data.consent = Some(Consent {
+        agreed: true,
+        statement_version: Consent::VERSION,
+    });
+    assert!(!data.enablement_required());
+    assert_eq!(
+        Source::for_operation(&review, &data, true),
+        Some(Source::Cloud)
+    );
+    let mut live = profile.clone();
+    live.account_id = Some("other".into());
+    data.catalog.profiles = vec![live];
+    assert_eq!(Source::for_operation(&review, &data, true), None);
+    let mut live = profile.clone();
+    live.values
+        .insert("cpu".into(), crate::fields::Value::Number(8.));
+    data.catalog.profiles = vec![live];
+    assert_eq!(Source::for_operation(&review, &data, true), None);
+    let mut live = profile.clone();
+    live.source = Source::Server;
+    assert!(original.restore_profile(&[live]).is_none());
+    let mut live = profile.clone();
+    live.provider = "other".into();
+    assert!(original.restore_profile(&[live]).is_none());
+    assert!(
+        original
+            .restore_profile(&[profile.clone(), profile])
+            .is_none()
+    );
+    data.catalog.profiles.clear();
+    assert_eq!(Source::for_operation(&review, &data, true), None);
 }

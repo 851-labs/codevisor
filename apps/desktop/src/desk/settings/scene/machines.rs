@@ -1,9 +1,37 @@
-use super::{Event, Scene};
+use super::{Event, Request, Scene};
 use desktop_machines::{MachineEvent, MachineRequest, MachinesPane};
 use desktop_settings::SettingsTab;
 use gpui::{Context, Entity, Focusable, WeakEntity, Window, prelude::*};
 
+impl Request {
+    pub(super) fn target_tab(&self) -> Option<SettingsTab> {
+        match self {
+            Self::Archive(_) => Some(SettingsTab::Sandboxes),
+            Self::DesktopSetup => Some(SettingsTab::Machines),
+            _ => None,
+        }
+    }
+}
+
 impl Scene {
+    pub(super) fn open_target(
+        target: &mut Option<Request>,
+        view: &Entity<MachinesPane>,
+        tab: SettingsTab,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(request) = target
+            .take()
+            .filter(|request| request.target_tab() == Some(tab))
+        else {
+            return;
+        };
+        view.update(cx, |v, cx| match request {
+            Request::DesktopSetup => v.show_connected_machine(cx),
+            Request::Archive(archive) => v.show_archive(archive, cx),
+            _ => {}
+        });
+    }
     pub(super) fn machine_page(&self, cx: &gpui::App) -> Option<Entity<MachinesPane>> {
         let desk = self.owner()?.upgrade()?;
         desk.read(cx).machines_view.as_ref()?.upgrade()
@@ -41,9 +69,7 @@ impl Scene {
                 view.update(cx, |v, cx| v.set_cloud_session(Some(cloud.clone()), cx));
             }
         });
-        if !sandboxes && std::mem::take(&mut self.desktop_setup) {
-            view.update(cx, |v, cx| v.show_connected_machine(cx));
-        }
+        Self::open_target(&mut self.machine_target, &view, tab, cx);
         cx.subscribe(&view, |scene, source, event: &MachineEvent, cx| {
             if scene.machine_page(cx).as_ref() != Some(&source) {
                 return;

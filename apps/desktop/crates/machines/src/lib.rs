@@ -1,4 +1,5 @@
 mod api;
+mod archives;
 mod catalog;
 mod chat;
 mod cloud;
@@ -22,6 +23,7 @@ mod sandbox_api;
 mod setup;
 mod ui;
 
+pub use archives::CloudArchive;
 pub use chat::{ChatAvailability, ChatMachine, ChatMachines, SandboxProfile};
 pub use cloud::CloudSession;
 pub use groups::{BotGuest, BotResume, BotSandbox, BotSandboxPower, SandboxGroup, SandboxGroups};
@@ -86,6 +88,7 @@ pub struct MachinesPane {
     data: Data,
     loaded: bool,
     open_current: bool,
+    open_archive: Option<CloudArchive>,
     detail: LocalDetail,
     lan: Option<Lan>,
     remote: Option<RemoteAccess>,
@@ -140,6 +143,7 @@ impl MachinesPane {
             data: Data::default(),
             loaded: false,
             open_current: false,
+            open_archive: None,
             detail: LocalDetail::default(),
             lan: None,
             remote: None,
@@ -171,7 +175,7 @@ impl MachinesPane {
 
     pub fn set_cloud_session(&mut self, session: Option<CloudSession>, cx: &mut Context<Self>) {
         if let (Some(current), Some(next)) = (&self.api.cloud, &session)
-            && current.same_session(next)
+            && current.same_login(next)
         {
             return;
         }
@@ -201,6 +205,7 @@ impl MachinesPane {
         self.scroll = ScrollHandle::new();
         self.focus_pending = true;
         self.open_current = false;
+        self.open_archive = None;
         self.page = page;
         cx.notify();
     }

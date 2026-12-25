@@ -188,6 +188,34 @@ impl Desk {
                         .ml(px(indent))
                 };
                 let workspace = match item.entry {
+                    groups::Entry::CloudArchive(archive) => {
+                        let keys = frame.row(Key::CloudArchive(archive.id().to_owned()), false, cx);
+                        let subtitle = archive.project().map_or_else(
+                            || "Saved in Cloud".to_owned(),
+                            |name| format!("{name} · Saved in Cloud"),
+                        );
+                        let id = format!("cloud-archive-{}", archive.id());
+                        let label =
+                            format!("View archived workspace {} in Sandboxes", archive.title());
+                        let line = sidebar_row(
+                            id,
+                            archive.title(),
+                            subtitle,
+                            false,
+                            icon(IconName::Cloud, 14.).text_color(cx.theme().muted_foreground),
+                            cx,
+                        );
+                        let target = archive.clone();
+                        let line = keys
+                            .primary(line, cx)
+                            .aria_label(label)
+                            .tooltip(|w, cx| Tooltip::new("View in Sandboxes").build(w, cx))
+                            .on_click(cx.listener(move |desk, _, w, cx| {
+                                desk.open_cloud_archive(&target, w, cx)
+                            }));
+                        elements.push(position(line).into_any_element());
+                        continue;
+                    }
                     groups::Entry::Pending(pending) => {
                         if focused {
                             target_index = Some(offset + elements.len());

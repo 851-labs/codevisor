@@ -10,6 +10,7 @@ impl Request {
             Self::Project(_) => SettingsTab::Projects,
             Self::Accounts { .. } | Self::Claude => SettingsTab::Harnesses,
             Self::DesktopSetup => SettingsTab::Machines,
+            Self::Archive(_) => SettingsTab::Sandboxes,
         };
         Self::Tab(tab)
     }
@@ -29,7 +30,7 @@ impl Scene {
         if let Some(page) = self.page.take_if(|page| page.owner.as_ref() == Some(owner)) {
             self.navigation = Some(page.view.update(cx, |pane, cx| pane.retire_machine(cx)));
             self.overlay = None;
-            self.desktop_setup = false;
+            self.machine_target = None;
             self.pending.get_or_insert((None, Request::Open));
             cx.notify();
         }
