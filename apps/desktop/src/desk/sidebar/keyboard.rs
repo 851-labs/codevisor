@@ -188,7 +188,11 @@ fn reveal(previous: Option<usize>, next: Option<usize>) -> bool {
 
 impl Desk {
     pub(in crate::desk) fn can_use_sidebar(&self, cx: &App) -> bool {
-        self.visible && !self.modal_open() && self.context_menu.is_none() && !cx.has_active_drag()
+        self.panels_available() && !cx.has_active_drag()
+    }
+
+    pub(in crate::desk) fn panels_available(&self) -> bool {
+        self.visible && !self.modal_open() && self.context_menu.is_none()
     }
 
     pub(super) fn sidebar_key(
