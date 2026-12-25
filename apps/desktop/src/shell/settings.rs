@@ -50,10 +50,26 @@ impl Shell {
         if self.resetting || crate::confirm::active(cx) {
             return;
         }
-        let owner = self
+        let active = self
             .current
             .and_then(|i| self.desks.get(i))
-            .map(|s| s.desk.downgrade());
+            .map(|s| &s.desk);
+        let owner = if let Request::Plugin { connection, .. } = &request {
+            let Some(active) = active else { return };
+            let mut eligible = self.desks.iter().filter(|server| {
+                let target = &server.desk;
+                target.read(cx).accepts_plugin_settings(*connection)
+                    && (target == active
+                        || active.read(cx).recognizes_peer(*connection, target, cx))
+            });
+            let Some(owner) = eligible.next() else { return };
+            if eligible.next().is_some() {
+                return;
+            }
+            Some(owner.desk.downgrade())
+        } else {
+            active.map(Entity::downgrade)
+        };
         if let Some(scene) = self.settings().filter(|scene| !scene.read(cx).closing()) {
             scene.update(cx, |scene, cx| scene.request(owner, request, cx));
             return;

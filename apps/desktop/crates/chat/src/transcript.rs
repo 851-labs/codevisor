@@ -2,6 +2,8 @@ use super::{ChatEvent, ChatPane, OpenDocument};
 use desktop_transcript::{TranscriptEvent, TranscriptPane};
 use gpui::{Context, Entity, Window};
 
+impl gpui::EventEmitter<desktop_browser::PluginSettings> for ChatPane {}
+
 impl ChatPane {
     pub(super) fn observe_transcript(
         transcript: &Entity<TranscriptPane>,
@@ -9,6 +11,11 @@ impl ChatPane {
         cx: &mut Context<Self>,
     ) {
         Self::wire_retry(transcript, window, cx);
+        cx.subscribe(
+            transcript,
+            |_, _, request: &desktop_browser::PluginSettings, cx| cx.emit(request.clone()),
+        )
+        .detach();
         cx.subscribe_in(transcript, window, Self::session_progress)
             .detach();
         cx.subscribe_in(transcript, window, Self::queue_update)

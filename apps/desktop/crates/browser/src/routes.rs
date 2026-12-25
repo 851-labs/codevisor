@@ -19,6 +19,7 @@ pub enum BrowserRoute {
     Close,
     DeveloperTools,
     SignInReturn,
+    PluginSettings(crate::PluginSettings),
     PluginMessage {
         view_id: String,
         text: String,
@@ -60,6 +61,11 @@ impl BrowserPane {
         window.defer(cx, move |window, cx| {
             let Some(pane) = weak.upgrade() else { return };
             if pane.read(cx).session_revision != revision {
+                return;
+            }
+            if matches!(route, BrowserRoute::PluginSettings(_))
+                && !pane.read(cx).can_open_plugin_settings()
+            {
                 return;
             }
             if let BrowserRoute::Favicon { page, reference } = &route

@@ -154,6 +154,14 @@ impl Desk {
         Self::connect_harness_settings(&chat, |pane| Some(pane.connection_id()), window, cx);
         Self::watch_transcript(&chat, &pane.id, window, cx);
         let source = pane.id.clone();
+        cx.subscribe_in(&chat, window, move |this, chat, request:&desktop_browser::PluginSettings, window, cx| {
+            if matches!(this.views.get(&source), Some(Content::Chat(_, current)) if current == chat)
+                && (this.layout().and_then(crate::layout::Layout::active).is_some_and(|tab| tab.contains(&source))
+                    || this.presented_agent().is_some_and(|p| p.id==source)) {
+                this.show_plugin_settings(request,window,cx);
+            }
+        }).detach();
+        let source = pane.id.clone();
         cx.subscribe_in(&chat, window, move |this, chat, request:&desktop_chat::PluginCloudSignInRequested, window, cx| {
             if !this.visible || this.modal_open() || this.archived() || this.offline.is_some()
                 || !matches!(this.views.get(&source), Some(Content::Chat(_, current)) if current == chat)

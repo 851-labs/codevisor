@@ -126,6 +126,14 @@ impl Desk {
                 Some(super::panes::Content::File(_, view)) => {
                     view.update(cx, |file, cx| (file.title(), file.controls(cx)))
                 }
+                Some(super::panes::Content::Browser(_, view))
+                    if p.provider_id.starts_with("plugin:") =>
+                {
+                    (
+                        self.pane_title(p).to_owned(),
+                        view.update(cx, |browser, cx| browser.plugin_controls(cx)),
+                    )
+                }
                 _ => (self.pane_title(p).to_owned(), None),
             },
             _ if self.bots.is_some() => ("Bots".into(), None),

@@ -23,7 +23,7 @@ pub(super) struct Page {
     pub app: PluginApp,
     pub browser: Entity<BrowserPane>,
     pub visible: Rc<Cell<bool>>,
-    connection: ConnectionId,
+    pub(super) connection: ConnectionId,
     _observation: Subscription,
 }
 

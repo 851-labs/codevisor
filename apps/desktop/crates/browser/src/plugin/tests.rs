@@ -222,6 +222,15 @@ fn only_the_launched_shell_can_update_a_title_or_open_a_link() {
     let title = r#"{"type":"setTitle","value":"  Board  "}"#;
     let source = launch.url.as_str();
     assert!(matches!(launch.message(source, title), Some(Message::Title(s)) if s == "Board"));
+    for kind in [
+        "openPluginSettings",
+        "pluginSettings",
+        "managePublisher",
+        "blockPublisher",
+    ] {
+        let payload = json!({"type":kind, "serverId":"example", "publisher":"test.example"});
+        assert!(launch.message(source, &payload.to_string()).is_none());
+    }
     for other in [
         "http://localhost:4332/",
         "http://localhost:4332/v1/plugins/panes/other/",
@@ -388,4 +397,47 @@ fn only_the_expected_loopback_twin_can_serve_a_scoped_app_frame() {
         assert!(!events.allow(&wrong, Frame::Child), "{wrong}");
     }
     assert!(receiver.is_empty());
+}
+
+#[test]
+fn settings_do_not_follow_a_replaced_plugin_or_its_reconnected_machine() {
+    let client = Client::new(BASE, None).unwrap();
+    let changed = Client::new(BASE, None).unwrap();
+    let mut descriptor = tab();
+    let app = PluginAppResource::from_tab(&descriptor).unwrap();
+    let target = PluginSettings::from_tab(&client, &descriptor).unwrap();
+    assert!(target.matches_app(&app, client.connection_id()));
+    assert!(!target.matches_app(&app, changed.connection_id()));
+    assert!(target.matches_tab(&client, &descriptor));
+    assert!(!target.matches_tab(&changed, &descriptor));
+    let mut other = app.clone();
+    other.server_id = "other".into();
+    assert!(!target.matches_app(&other, client.connection_id()));
+    descriptor.metadata = Some(serde_json::to_string(&other).unwrap());
+    assert!(!target.matches_tab(&client, &descriptor));
+    other.server_id = app.server_id.clone();
+    other.view_id = "replacement".into();
+    assert!(!target.matches_app(&other, client.connection_id()));
+}
+
+#[test]
+fn plugin_pane_controls_exclude_ordinary_browsers_and_unbound_app_views() {
+    let client = Client::new(BASE, None).unwrap();
+    let mut descriptor = tab();
+    descriptor.metadata = None;
+    assert!(PluginSettings::from_tab(&client, &descriptor).is_none());
+    descriptor.provider_id = "codevisor".into();
+    descriptor.pane_type = "browser".into();
+    assert!(PluginSettings::from_tab(&client, &descriptor).is_none());
+    descriptor.provider_id = "plugin:events".into();
+    descriptor.pane_type = "log".into();
+    let target = PluginSettings::from_tab(&client, &descriptor).unwrap();
+    assert_eq!(target.server_id(), "events");
+    assert!(target.matches_tab(&client, &descriptor));
+    descriptor.pane_type = "other".into();
+    assert!(!target.matches_tab(&client, &descriptor));
+    assert!(!target.matches_app(
+        &PluginAppResource::from_tab(&tab()).unwrap(),
+        client.connection_id()
+    ));
 }
