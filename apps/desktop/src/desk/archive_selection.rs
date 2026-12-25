@@ -11,6 +11,10 @@ type Neighbor = (Option<ConnectionId>, String);
 
 pub(super) enum ArchiveSelection {
     Inactive,
+    ArchivedHelper {
+        workspace: Box<Workspace>,
+        bot: Option<String>,
+    },
     Active {
         workspace: String,
         server: String,
@@ -25,6 +29,14 @@ enum SelectionChange {
 
 impl Desk {
     pub(super) fn archive_selection(&self, cx: &gpui::App) -> ArchiveSelection {
+        if let Some(ws) = self.workspace().filter(|ws| ws.is_archived)
+            && self.nav.project(&ws.project_id).is_some_and(|p| p.is_bot)
+        {
+            return ArchiveSelection::ArchivedHelper {
+                workspace: Box::new(ws.clone()),
+                bot: self.helper_home(ws, cx).map(str::to_owned),
+            };
+        }
         ArchiveSelection::capture(self.workspace(), || self.active_workspace_sections(cx))
     }
 
@@ -50,6 +62,29 @@ impl Desk {
         selection: ArchiveSelection,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let ArchiveSelection::ArchivedHelper { workspace, bot } = &selection
+            && let Some(current) = self
+                .workspace()
+                .filter(|current| current.id == workspace.id && !current.is_archived)
+        {
+            let page = super::archived::restored_helper(workspace, current)
+                .zip(bot.as_deref())
+                .and_then(|(session, bot)| self.restored_agent_page(session, bot, cx));
+            self.state.selected = page.map(|target| {
+                self.state
+                    .layouts
+                    .entry(target.workspace.clone())
+                    .or_default()
+                    .select(&target.pane);
+                target.workspace
+            });
+            if self.state.selected.is_none() && self.visible {
+                self.notice = Some("The restored agent isn’t available from its bot yet.".into());
+            }
+            self.unpin_archived(cx);
+            self.forget_archived_sections(cx);
+            return true;
+        }
         let change = selection.after_sync(self.workspace(), || self.active_workspace_sections(cx));
         if let SelectionChange::Replace(Some((Some(connection), id))) = &change
             && self.visible

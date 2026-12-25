@@ -41,11 +41,38 @@ fn classify(nav: &Navigation, id: &str, available: bool, archived: Option<bool>)
 }
 
 impl Desk {
+    pub(in crate::desk) fn archived_helper_bot<'a>(
+        &'a self,
+        workspace: &Workspace,
+        cx: &App,
+    ) -> Option<(&'a str, bool)> {
+        if !workspace.is_archived || self.loading || self.offline.is_some() {
+            return None;
+        }
+        let sidebar = self.bot_sidebar.read(cx);
+        let owner = sidebar.project_bot(&self.machine.id, &workspace.project_id)?;
+        if owner.connection != self.client.connection_id()
+            || sidebar
+                .is_archived_on(&self.machine.id, workspace.main_session_id.as_deref()?)
+                .is_some()
+        {
+            return None;
+        }
+        let home = self
+            .nav
+            .bot_helper_home(&self.machine.id, workspace, [owner.session_id])?;
+        Some((&home.id, owner.is_archived))
+    }
+
     pub(in crate::desk) fn helper_home<'a>(
         &'a self,
         workspace: &Workspace,
         cx: &App,
     ) -> Option<&'a str> {
+        if workspace.is_archived {
+            let (id, archived) = self.archived_helper_bot(workspace, cx)?;
+            return (!archived).then_some(id);
+        }
         if self.loading || self.offline.is_some() {
             return None;
         }
@@ -67,6 +94,7 @@ impl Desk {
             .is_archived_on(&self.machine.id, session);
         if archived.is_none()
             && let Some(chat) = self.nav.session(session)
+            && !chat.is_archived
             && let Some(workspace) = chat
                 .workspace_id
                 .as_deref()

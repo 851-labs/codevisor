@@ -50,15 +50,12 @@ impl<'a> Tree<'a> {
                 .collect();
             let mut seen = HashSet::new();
             for ws in &nav.workspaces {
-                if ws.server_id != machine
-                    || bots.contains(ws.project_id.as_str())
-                    || !seen.insert(ws.id.as_str())
-                {
+                if ws.server_id != machine || !seen.insert(ws.id.as_str()) {
                     continue;
                 }
                 if ws.is_archived {
                     tree.archived.push(ws);
-                } else {
+                } else if !bots.contains(ws.project_id.as_str()) {
                     if state.pinned.contains(&ws.id) {
                         pinned.insert(key(ws));
                     }
@@ -215,6 +212,30 @@ fn cyclic<'a>(parents: &HashMap<Key<'a>, Key<'a>>) -> Vec<Key<'a>> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn archived_helper_shares_a_project_with_its_hidden_live_bot_home() {
+        let mut nav = crate::desk::archived::archived_helper();
+        let state = ServerState::default();
+        let tree = Tree::new(&nav, &state);
+        assert!(tree.roots.is_empty());
+        assert_eq!(
+            tree.archived
+                .iter()
+                .map(|ws| ws.id.as_str())
+                .collect::<Vec<_>>(),
+            ["workspace"]
+        );
+        assert!(
+            Tree::build(&[("other", &nav, &state)], None)
+                .archived
+                .is_empty()
+        );
+        nav.workspaces[1].is_archived = false;
+        nav.sessions[1].is_archived = false;
+        let tree = Tree::new(&nav, &state);
+        assert!(tree.roots.is_empty() && tree.archived.is_empty());
+    }
 
     #[test]
     fn archives_use_creation_time_when_missing_and_break_equal_instants_by_id() {

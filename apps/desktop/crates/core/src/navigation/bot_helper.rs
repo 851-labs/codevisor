@@ -16,7 +16,7 @@ impl Navigation {
             return None;
         }
         let main = workspace.main_session_id.as_deref()?;
-        let helper = self.unique_main(server, main, &project.id)?;
+        let helper = self.unique_main(server, main, &project.id, workspace.is_archived)?;
         if helper.is_detached
             || !helper
                 .workspace_id
@@ -36,7 +36,7 @@ impl Navigation {
         if owners.next().is_some() || owner.eq_ignore_ascii_case(main) {
             return None;
         }
-        let home = self.unique_main(server, owner, &project.id)?;
+        let home = self.unique_main(server, owner, &project.id, false)?;
         (!home
             .workspace_id
             .as_deref()?
@@ -44,7 +44,13 @@ impl Navigation {
         .then_some(home)
     }
 
-    fn unique_main(&self, server: &str, id: &str, project: &str) -> Option<&Session> {
+    fn unique_main(
+        &self,
+        server: &str,
+        id: &str,
+        project: &str,
+        archived: bool,
+    ) -> Option<&Session> {
         if id.trim().is_empty() {
             return None;
         }
@@ -61,8 +67,8 @@ impl Navigation {
                     .as_deref()
                     .is_some_and(|main| main.eq_ignore_ascii_case(id))
         }))?;
-        let valid = !chat.is_archived
-            && !ws.is_archived
+        let valid = chat.is_archived == archived
+            && ws.is_archived == archived
             && !workspace.trim().is_empty()
             && ws.id.eq_ignore_ascii_case(workspace)
             && ws.main_session_id.as_deref()?.eq_ignore_ascii_case(id)

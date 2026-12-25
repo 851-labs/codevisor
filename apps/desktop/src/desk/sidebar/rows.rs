@@ -468,7 +468,7 @@ impl Desk {
                 d.child(icon(IconName::PanelRight, 12.).text_color(cx.theme().muted_foreground))
             })
             .when(
-                !target.archived && !(self.client.is_runner() && pane.session_id().is_some()),
+                !target.archived() && !(self.client.is_runner() && pane.session_id().is_some()),
                 |d| {
                     d.child(
                         div()

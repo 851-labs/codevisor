@@ -28,7 +28,13 @@ pub(super) struct Row {
     pub at: Location,
     project: Option<String>,
     pane: Option<Arc<PaneTarget>>,
-    pub archived: bool,
+    archive: Option<Arc<ArchiveTarget>>,
+}
+
+struct ArchiveTarget {
+    main: Option<String>,
+    created_at: String,
+    archived_at: Option<String>,
 }
 
 struct PaneTarget {
@@ -83,7 +89,7 @@ impl Location {
             at: self.clone(),
             project: None,
             pane: None,
-            archived: false,
+            archive: None,
         }
     }
 }
@@ -100,8 +106,18 @@ impl Row {
                     revision: p.revision,
                 })
             }),
-            archived: ws.is_archived,
+            archive: ws.is_archived.then(|| {
+                Arc::new(ArchiveTarget {
+                    main: ws.main_session_id.clone(),
+                    created_at: ws.created_at.clone(),
+                    archived_at: ws.archived_at.clone(),
+                })
+            }),
         }
+    }
+
+    pub fn archived(&self) -> bool {
+        self.archive.is_some()
     }
 
     pub fn pane_id(&self) -> Option<&str> {
@@ -133,12 +149,19 @@ impl Row {
         };
         ws.id == self.at.workspace
             && ws.server_id == machine
-            && ws.is_archived == self.archived
+            && ws.is_archived == self.archived()
+            && self.archive.as_ref().is_none_or(|target| {
+                target.main == ws.main_session_id
+                    && target.created_at == ws.created_at
+                    && target.archived_at == ws.archived_at
+            })
             && self
                 .project
                 .as_ref()
                 .is_none_or(|project| project == &ws.project_id)
-            && !nav.project(&ws.project_id).is_some_and(|p| p.is_bot)
+            && !nav
+                .project(&ws.project_id)
+                .is_some_and(|p| crate::desk::bots::in_bot_sidebar(ws, p))
             && self.pane.as_ref().is_none_or(|target| {
                 nav.pane(&target.id).is_some_and(|p| {
                     p.id == target.id
@@ -214,11 +237,11 @@ impl Request {
             Action::Restore | Action::Move(..) | Action::CreateSection(_)
                 if desk.client.is_runner() => {}
             Action::Restore => {
-                if self.row.archived {
+                if self.row.archived() {
                     desk.change_archive(id.clone(), false, window, cx)
                 }
             }
-            _ if self.row.archived => {}
+            _ if self.row.archived() => {}
             Action::NewTab => {
                 desk.pick_workspace(id, window, cx);
                 desk.new_tab(None, window, cx);

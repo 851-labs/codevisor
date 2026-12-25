@@ -29,7 +29,7 @@ impl Archives {
             .is_some_and(|lease| lease.strong_count() > 0)
     }
 
-    fn begin(&self, id: &str) -> Result<Rc<()>> {
+    pub(super) fn begin(&self, id: &str) -> Result<Rc<()>> {
         let mut active = self.0.borrow_mut();
         active.retain(|_, lease| lease.strong_count() > 0);
         ensure!(!active.contains_key(id), IN_PROGRESS);

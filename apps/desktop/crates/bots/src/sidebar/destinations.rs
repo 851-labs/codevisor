@@ -89,6 +89,10 @@ impl BotSidebar {
             .archive_state(bot.is_archived)
     }
 
+    pub fn project_bot(&self, machine_id: &str, project_id: &str) -> Option<BotDestination<'_>> {
+        self.destination(self.roster.project_bot(machine_id, project_id)?)
+    }
+
     pub fn bot_destination(&self, machine_id: &str, bot_id: &str) -> Option<BotDestination<'_>> {
         if !valid_id(machine_id) || !valid_id(bot_id) {
             return None;
