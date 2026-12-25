@@ -585,6 +585,15 @@ impl Desk {
                 self.refresh_preferences(cx);
                 return;
             }
+            Update::Skills => {
+                desktop_settings::SettingsPane::skills_changed(self.client.connection_id(), cx);
+                if let Some(view) = self.settings_pane()
+                    && view.read(cx).current_tab() == desktop_settings::SettingsTab::Skills
+                {
+                    view.update(cx, |pane, cx| pane.refresh(cx));
+                }
+                return;
+            }
             Update::Settings | Update::LegacySettings | Update::HarnessSettings => {
                 if !self.client.is_remote() {
                     cx.emit(fleet::PeerUpdate::LocalSettings);

@@ -29,6 +29,7 @@ pub enum Update {
     Bots,
     BotSections,
     WorkspaceSections,
+    Skills,
     Preferences,
     Settings,
     LegacySettings,

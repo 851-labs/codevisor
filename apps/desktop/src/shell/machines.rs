@@ -177,6 +177,20 @@ impl Shell {
                 peers.push((desk.machine_id().to_owned(), client));
             }
         }
+        let skill_peers = peers
+            .iter()
+            .filter(|(_, client)| {
+                !devices
+                    .get(&client.connection_id())
+                    .is_some_and(|device| access.is_some_and(|a| a.sandboxes.contains_key(device)))
+            })
+            .cloned()
+            .collect();
+        desktop_settings::SettingsPane::set_skill_connections(
+            self.cloud.as_ref().map(|c| &c.settings),
+            skill_peers,
+            cx,
+        );
         let routes = Routes {
             local,
             devices,

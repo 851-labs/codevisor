@@ -68,6 +68,24 @@ struct Identity {
 }
 
 impl MachineRoutes {
+    pub(super) fn retain_host(&self, host: &Host) -> Option<Host> {
+        let retained = |old: &Weak<Route>| {
+            let old = old.upgrade()?;
+            let new = self.clients.get(&old.id)?;
+            same(&old.client, &new.client).then(|| Arc::downgrade(new))
+        };
+        Some(Host {
+            id: host.id.clone(),
+            name: host.name.clone(),
+            source: retained(&host.source)?,
+            target: retained(&host.target)?,
+        })
+    }
+
+    pub(super) fn has_peer(&self, client: &Client) -> bool {
+        self.clients.len() > 1 && self.current(client).is_some()
+    }
+
     pub(super) fn replace(&mut self, peers: Vec<(String, Client)>) -> bool {
         let duplicate_ids = duplicates(peers.iter().map(|(id, _)| id.to_lowercase()));
         let duplicate_connections = duplicates(peers.iter().map(|(_, c)| c.connection_id()));
@@ -261,6 +279,12 @@ impl Host {
         self.source
             .upgrade()
             .is_some_and(|c| c.client.connection_id() == source)
+    }
+
+    pub(super) fn targets(&self, connection: ConnectionId) -> bool {
+        self.target
+            .upgrade()
+            .is_some_and(|r| r.client.connection_id() == connection)
     }
 
     pub async fn roster(&self) -> Result<Roster> {

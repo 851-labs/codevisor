@@ -177,6 +177,7 @@ fn settings(bytes: &[u8]) -> Update {
     {
         Some("feature-flags") => Update::FeatureFlags,
         Some("harnesses") => Update::HarnessSettings,
+        Some("codevisor-skills") => Update::Skills,
         Some("sandbox-accounts" | "sandbox-profiles") => Update::SandboxProfiles,
         Some("client-preferences") => Update::Preferences,
         Some("workspace-sections") => Update::WorkspaceSections,

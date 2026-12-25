@@ -1,3 +1,6 @@
+mod editor;
+mod sync;
+
 use super::*;
 use anyhow::ensure;
 use gpui_kit_assets::IconName as Glyph;
@@ -35,51 +38,71 @@ impl Skills {
     }
 }
 
-fn save(call: Call) -> Action {
-    let adding = matches!(call, Call::Post(..));
+fn show_saved(
+    pane: &mut SettingsPane,
+    updated: Skills,
+    adding: bool,
+    cx: &mut Context<SettingsPane>,
+) {
+    pane.form = None;
+    pane.clear_search = adding;
+    pane.focus_pending = true;
+    pane.scroll = gpui::ScrollHandle::new();
+    pane.display(updated.screen(), cx);
+    pane.changed(cx);
+}
+
+fn add(call: Call) -> Action {
     Action::with_client(move |pane, client, cx| {
         let call = call.clone();
         pane.run(
             cx,
             async move {
+                client.verify_connection().await?;
                 let result = call.send::<Skills>(&client).await;
                 Ok(result.map_err(|error| save_error(&call, &error)))
             },
             move |pane, result, cx| match result {
-                Ok(updated) => {
-                    pane.form = None;
-                    pane.clear_search = adding;
-                    pane.focus_pending = true;
-                    pane.scroll = gpui::ScrollHandle::new();
-                    pane.display(updated.screen(), cx);
-                    pane.changed(cx);
-                }
+                Ok(updated) => show_saved(pane, updated, true, cx),
                 Err(message) => pane.error = Some(message),
             },
         );
     })
 }
 
-fn save_error(call: &Call, error: &anyhow::Error) -> String {
-    let status = error
+fn status(error: &anyhow::Error) -> Option<u16> {
+    error
         .downcast_ref::<desktop_core::ServerError>()
-        .map(|e| e.status.as_u16());
-    match (call, status) {
-        (Call::Put(..), Some(400)) =>
-            "Check the YAML front matter in SKILL.md. Include both a name and a description.".into(),
+        .map(|e| e.status.as_u16())
+}
+
+fn edit_error(error: &anyhow::Error) -> String {
+    match status(error) {
+        Some(404) => {
+            "This skill is no longer available. Copy your edits before leaving this screen.".into()
+        }
+        Some(400) => {
+            "Check the YAML front matter in SKILL.md. Include both a name and a description.".into()
+        }
+        _ => action::failure(error, "save the skill"),
+    }
+}
+
+fn save_error(call: &Call, error: &anyhow::Error) -> String {
+    match (call, status(error)) {
         (Call::Post(path, _), Some(400)) if path == "/v1/skills" =>
             "Check the skill name and the YAML front matter in any pasted SKILL.md.".into(),
         (Call::Post(path, _), Some(409)) if path == "/v1/skills" =>
             "That skill name is already in use. Choose another name, including in any pasted SKILL.md.".into(),
         (Call::Post(_, _), Some(404 | 409)) =>
             "No selected skills could be imported. Go back and find skills again.".into(),
-        (Call::Delete(_), _) => action::failure(error, "remove the skill"),
         _ => action::failure(error, "save the skill"),
     }
 }
 
 impl Screen for Skills {
     fn body(&self, ui: &Ui) -> Div {
+        let link = sync::controls(ui);
         let add = ui.menu(
             "add-skill",
             "Add Skill",
@@ -119,10 +142,11 @@ impl Screen for Skills {
                                 col.child(ui.search())
                             }),
                     )
+                    .children(link.buttons)
                     .child(add),
             )
             .child(ui.section("Skills", rows))
-            .child(ui.note("Skills are shared across your machines."))
+            .child(ui.note(link.note))
     }
 }
 
@@ -131,17 +155,8 @@ impl Skill {
         format!("/v1/skills/{}", segment(&self.directory_name))
     }
     fn row(&self, ui: &Ui) -> Div {
-        let path = self.path();
-        let title = self.name.clone();
-        let edit = Call::Get(path.clone()).then(move |pane, document: Content, cx| {
-            let target = path.clone();
-            pane.edit(editor(title.clone(), target, document.content), cx);
-        });
-        let remove = save(Call::Delete(self.path())).confirm(
-            format!("Remove “{}”?", self.name),
-            format!("The folder “{}”, including SKILL.md and all supporting files, will be removed from every device.", self.directory_name),
-            "Remove Skill",
-        );
+        let edit = editor::open(self);
+        let remove = editor::remove(self);
         let detail = if self.invalid {
             "Invalid SKILL.md".into()
         } else {
@@ -172,25 +187,8 @@ impl Skill {
     }
 }
 
-fn editor(title: String, path: String, original: String) -> Form {
-    Form::new("Edit Skill", "Save", move |v| {
-        Ok(save(update_request(&path, v)))
-    })
-    .note(title)
-    .field(
-        Field::new("content", "SKILL.md")
-            .area(300.)
-            .initial(original.clone())
-            .help("Include name and description in the YAML front matter."),
-    )
-    .primary(move |values| {
-        let content = values.raw("content");
-        (!content.trim().is_empty() && content != original).then(|| "Save".into())
-    })
-}
-
-fn update_request(path: &str, values: &Values) -> Call {
-    Call::Put(path.into(), json!({"content":values.raw("content")}))
+fn update_request(path: &str, draft: &str) -> Call {
+    Call::Put(path.into(), json!({"content":draft}))
 }
 
 fn create_request(values: &Values) -> Call {
@@ -202,7 +200,7 @@ fn create_request(values: &Values) -> Call {
 }
 
 fn create() -> Form {
-    Form::new("Add Skill", "Create", |v| Ok(save(create_request(v))))
+    Form::new("Add Skill", "Create", |v| Ok(add(create_request(v))))
         .primary(|v| v.optional("name").map(|_| "Create".into()))
         .field(
             Field::new("name", "Name")
@@ -294,7 +292,7 @@ fn candidates(source: String, mut found: Vec<Skill>) -> Option<Form> {
     let mut form = Form::new(
         format!("Skills Found ({})", found.len()),
         "Import",
-        move |v| Ok(save(import(&source, &names, v)?)),
+        move |v| Ok(add(import(&source, &names, v)?)),
     )
     .back(Action::edit(move || discover(previous.clone())))
     .note(note);
@@ -325,119 +323,4 @@ fn import(source: &str, names: &[String], v: &Values) -> Result<Call> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn creation_uses_a_template_for_blank_content_and_preserves_pasted_front_matter() {
-        let mut values = Values(
-            [
-                ("name".into(), " Deploy ".into()),
-                ("description".into(), " Release guide ".into()),
-                ("content".into(), "  \n".into()),
-            ]
-            .into(),
-        );
-        let Call::Post(route, body) = create_request(&values) else {
-            panic!()
-        };
-        assert_eq!(route, "/v1/skills");
-        assert_eq!(body, json!({"name":"Deploy","description":"Release guide"}));
-        let pasted = "---\nname: other\ndescription: Checklist\n---\n\n  Step";
-        values.0.insert("content".into(), format!("\n{pasted}\n"));
-        let Call::Post(_, body) = create_request(&values) else {
-            panic!()
-        };
-        assert_eq!(body["content"], pasted);
-    }
-
-    #[test]
-    fn edits_keep_raw_markdown_and_explain_validation_errors_without_quoting_the_file() {
-        let document = "  ---\nname: deploy\n---\n\n  Step\n";
-        let values = Values([("content".into(), document.into())].into());
-        let call = update_request("/v1/skills/deploy", &values);
-        let Call::Put(route, body) = &call else {
-            panic!()
-        };
-        assert_eq!(route, "/v1/skills/deploy");
-        assert_eq!(body, &json!({"content":document}));
-        let error = desktop_core::ServerError {
-            status: reqwest::StatusCode::BAD_REQUEST,
-            message: document.into(),
-        }
-        .into();
-        let message = save_error(&call, &error);
-        assert!(message.contains("description"));
-        assert!(!message.contains("deploy"));
-    }
-    #[test]
-    fn accepts_supported_repositories_and_refs_but_rejects_embedded_credentials() {
-        for source in [
-            "github:org/repo/path#tag",
-            "gitlab:org/repo",
-            "git@example.test:org/repo.git",
-            "ssh://git@example.test/repo",
-            "https://example.test/org/repo.git#dev",
-        ] {
-            assert_eq!(skill_source(&format!("  {source}  ")).unwrap(), source);
-        }
-        for source in [
-            "github:https://user@example.test/repo.git",
-            "ssh://git:key@example.test/repo",
-            "https://example.test/repo?access_token=fake",
-            "owner/repo\nmore",
-        ] {
-            assert!(skill_source(source).is_err());
-        }
-    }
-    #[test]
-    fn uses_the_directory_identity_for_read_update_and_removal() {
-        let skill: Skill =
-            serde_json::from_value(json!({"name":"Title","directoryName":"a b/#?"})).unwrap();
-        assert_eq!(skill.path(), "/v1/skills/a%20b%2F%23%3F");
-    }
-    #[test]
-    fn discovery_keeps_installed_skills_visible_next_to_new_ones() {
-        let found = serde_json::from_value(json!([
-            {"name":"Existing","directoryName":"old","alreadyExists":true},
-            {"name":"New","directoryName":"new","alreadyExists":false}
-        ]))
-        .unwrap();
-        let form = candidates("owner/repo".into(), found).unwrap();
-        assert_eq!(form.fields.len(), 2);
-    }
-    #[test]
-    fn already_installed_skills_cannot_be_reimported() {
-        let skill: Skill = serde_json::from_value(
-            json!({"name":"Title","directoryName":"title","alreadyExists":true}),
-        )
-        .unwrap();
-        let form = candidates("owner/repo".into(), vec![skill]).unwrap();
-        assert!(
-            form.action(&Values([("title".into(), "true".into())].into()))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn import_sends_only_selected_directory_names_and_never_an_empty_selection() {
-        let names = ["one".to_owned(), "two".to_owned()];
-        let mut input = Values(
-            [
-                ("one".into(), "false".into()),
-                ("installed".into(), "true".into()),
-            ]
-            .into(),
-        );
-        assert!(import("gitlab:owner/repo", &names, &input).is_err());
-        input.0.insert("two".into(), "true".into());
-        let Call::Post(route, body) = import("gitlab:owner/repo", &names, &input).unwrap() else {
-            panic!()
-        };
-        assert_eq!(route, "/v1/skills/import-remote");
-        assert_eq!(
-            body,
-            json!({"source":"gitlab:owner/repo","skillNames":["two"]})
-        );
-    }
-}
+mod tests;

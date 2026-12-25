@@ -69,6 +69,10 @@ impl CloudSession {
         Arc::ptr_eq(&self.login, &other.login)
     }
 
+    pub(super) fn login_key(&self) -> Weak<()> {
+        Arc::downgrade(&self.login)
+    }
+
     fn expired(&self) -> CloudSessionExpired {
         CloudSessionExpired {
             login: Arc::downgrade(&self.login),
