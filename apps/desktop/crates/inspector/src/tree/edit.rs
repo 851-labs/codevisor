@@ -192,9 +192,10 @@ impl Tree {
         run(
             cx,
             async move {
+                let upload = transfer::Upload::prepare(files, &destination).await?;
                 verify_write(&client).await?;
                 directory.check(&client, &destination).await?;
-                transfer::upload(client, destination, files).await
+                upload.send(client).await
             },
             move |this, result, cx| {
                 this.busy = false;
