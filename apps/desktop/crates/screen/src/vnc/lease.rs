@@ -46,11 +46,12 @@ impl Lease {
         }
     }
 
+    pub fn deadline(&self) -> Option<Instant> {
+        self.requested.map(|sent| sent + Duration::from_secs(3))
+    }
+
     pub fn expire(&mut self, now: Instant) -> bool {
-        if self
-            .requested
-            .is_some_and(|sent| now.duration_since(sent) >= Duration::from_secs(3))
-        {
+        if self.deadline().is_some_and(|deadline| now >= deadline) {
             self.release();
             return true;
         }

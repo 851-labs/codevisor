@@ -4,6 +4,7 @@ use super::{
     lease::Lease,
     output::Output,
     quality::{Reporter, Traffic},
+    refresh::Refresh,
     resize::{self, Requested},
 };
 use crate::{
@@ -47,6 +48,7 @@ pub(super) struct Viewer<'a> {
     changes: watch::Sender<Requested>,
     initial: Option<(u16, u16)>,
     frame: Frame,
+    refresh: Refresh,
     quality: Reporter,
     control: Lease,
     buttons: u8,
@@ -73,6 +75,7 @@ impl<'a> Viewer<'a> {
             changes,
             initial: None,
             frame: Frame::default(),
+            refresh: Refresh::new(Instant::now()),
             quality: Reporter::new(),
             control: Lease::default(),
             buttons: 0,
@@ -105,6 +108,7 @@ impl<'a> Viewer<'a> {
             event,
             VncEvent::SetResolution(_) | VncEvent::DesktopUpdate(_)
         );
+        self.refresh.received(&event);
         self.frame.update(event)?;
         if layout && self.mode != Mode::Preview {
             let (w, h) = self.frame.pixels.dimensions();
@@ -126,15 +130,34 @@ impl<'a> Viewer<'a> {
         Ok(())
     }
 
-    pub async fn tick(&mut self, traffic: &Mutex<Traffic>, pictures: &Pictures) -> Result<()> {
-        if let Some(cancel) = Transfer::expire(&mut self.transfer, self.updates) {
+    pub fn next_tick(&self) -> Instant {
+        let mut next = self.refresh.next();
+        if let Some(deadline) = self.control.deadline() {
+            next = next.min(deadline);
+        }
+        if let Some(transfer) = &self.transfer {
+            next = next.min(transfer.deadline());
+        }
+        next
+    }
+
+    pub async fn tick(
+        &mut self,
+        traffic: &Mutex<Traffic>,
+        pictures: &Pictures,
+        now: Instant,
+    ) -> Result<()> {
+        if let Some(cancel) = Transfer::expire(&mut self.transfer, self.updates, now) {
             self.wire.send(clipboard_frame(cancel)).await?;
         }
-        if self.control.expire(Instant::now()) {
+        if self.control.expire(now) {
             self.wire.send(json!({"type":"release"})).await?;
             self.updates.send_modify(|s| {
                 s.access = Access::Denied("The host did not grant control. Try again.".into())
             });
+        }
+        if !self.refresh.take(now) {
+            return Ok(());
         }
         let picture = self.frame.snapshot();
         let stats = traffic.lock().unwrap().snapshot(picture.is_some());
