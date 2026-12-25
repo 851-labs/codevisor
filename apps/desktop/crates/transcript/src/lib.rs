@@ -50,7 +50,7 @@ pub use feed::{ModelFallback, QueueUpdate, SessionProgress, SessionSummaryUpdate
 use feed::{Request, Source, Update};
 use gpui::{Context, EventEmitter, FollowMode, ListAlignment, ListState, Task, Window, px};
 use model::History;
-pub use plugin::AppAttribution;
+pub use plugin::{AppAttribution, PluginAppRequest, PluginPlacement, PluginTab};
 pub use quote::QuotedPrompt;
 pub use retry::RetryTurn;
 use rows::{Disclosure, Kind, Line, Row};

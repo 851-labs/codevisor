@@ -5,13 +5,11 @@ use gpui::{Context, Window};
 impl BrowserPane {
     pub(crate) fn plugin_to_launch(&self) -> Option<Result<Plugin, Failure>> {
         let mut plugin = self.plugin.clone()?;
-        if let Ok(Plugin::App {
-            mode, switchable, ..
-        }) = &mut plugin
+        if let Ok(Plugin::App { mode, host, .. }) = &mut plugin
             && let Some(display) = self.plugin_display()
         {
             *mode = display.mode;
-            *switchable = self.handler.is_some();
+            *host = display.host_modes(self.handler.is_some());
         }
         Some(plugin)
     }

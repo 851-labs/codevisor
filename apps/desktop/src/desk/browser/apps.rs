@@ -1,8 +1,10 @@
+mod placement;
 use super::{BrowserRoute, Content, Desk, Direction, Pane, Placement, Tab};
 use crate::shell::Routes;
 use desktop_browser::{PluginAppResource as Resource, PluginDisplayMode as Mode};
 use desktop_chat::ChatPane;
 use desktop_core::Client;
+use desktop_transcript::{PluginAppRequest, PluginTab};
 use gpui::{Context, Entity, EntityId, Window};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -124,7 +126,7 @@ impl Desk {
         &mut self,
         source: &str,
         key: EntityId,
-        resource: Resource,
+        request: PluginAppRequest,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -144,26 +146,33 @@ impl Desk {
             || !self
                 .displayed_pane(source)
                 .is_some_and(|p| p.workspace_id == ws.id && p.session_id() == Some(session))
-            || client_for(&self.client, &self.machine.id, &self.routes, &resource).is_none()
         {
             return false;
         }
+        let resource = request.resource();
+        let Some(client) = client_for(&self.client, &self.machine.id, &self.routes, resource)
+        else {
+            return false;
+        };
+        let Some(destination) = placement::destination(
+            self.nav.panes_for(&ws.id),
+            &self.machine.id,
+            &request,
+            client.connection_id(),
+        ) else {
+            return false;
+        };
         let apps = &self.browser_tabs.apps;
-        let existing = self.nav.panes_for(&ws.id).find(|p| {
-            p.provider_id == "plugin-app" && p.resource_id.as_deref() == Some(&resource.view_id)
-        });
-        if let Some(pane) = existing {
-            if apps.returning.contains_key(&pane.id)
-                || resource_for(pane, &self.machine.id).as_ref() != Some(&resource)
+        if let placement::Destination::Existing(id) = destination {
+            if apps.returning.contains_key(&id)
                 || self
                     .state
                     .plugin_owners
-                    .get(&pane.id)
+                    .get(&id)
                     .is_some_and(|id| id != session)
             {
                 return false;
             }
-            let id = pane.id.clone();
             self.state.plugin_owners.insert(id.clone(), session.clone());
             self.defer_reveal_plugin(id, w, cx);
             return true;
@@ -173,18 +182,18 @@ impl Desk {
             .values()
             .find(|item| item.workspace == ws.id && item.resource.view_id == resource.view_id)
         {
-            return request.owner == *session && request.resource == resource;
+            return request.owner == *session && &request.resource == resource;
         }
         let workspace = ws.id.clone();
         let split = self.app_split(source);
         let id = Uuid::new_v4().to_string();
-        let tab = Tab::app(&resource);
+        let tab = Tab::app(resource);
         self.browser_tabs.apps.opening.insert(
             id.clone(),
             Opening {
                 workspace: workspace.clone(),
                 owner: session.clone(),
-                resource,
+                resource: resource.clone(),
             },
         );
         self.upsert(workspace, id, tab, Placement::Focus(split), w, cx);
@@ -192,14 +201,27 @@ impl Desk {
     }
 
     fn defer_reveal_plugin(&self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.nav.pane(&id).cloned() else {
+            return;
+        };
+        let Some(client) = self.browser_client(&target) else {
+            return;
+        };
         let weak = cx.weak_entity();
         window.defer(cx, move |w, cx| {
             let _ = weak.update(cx, |desk, cx| {
-                if let Some(pane) = desk.nav.pane(&id).cloned()
-                    && desk.visible
-                    && desk.state.selected.as_ref() == Some(&pane.workspace_id)
+                if desk.visible
+                    && !desk.modal_open()
+                    && desk.nav.pane(&id) == Some(&target)
+                    && desk
+                        .workspace()
+                        .is_some_and(|ws| !ws.is_archived && ws.id == target.workspace_id)
+                    && desk
+                        .browser_client(&target)
+                        .is_some_and(|current| current.connection_id() == client.connection_id())
+                    && !desk.browser_tabs.apps.returning.contains_key(&id)
                 {
-                    desk.reveal_pane(&pane, None, w, cx);
+                    desk.reveal_pane(&target, None, w, cx);
                 }
             });
         });
@@ -278,17 +300,20 @@ impl Desk {
             if pane.provider_id == "plugin-app"
                 && !apps.returning.contains_key(&pane.id)
                 && let Some(resource) = resource_for(pane, &self.machine.id)
-                && client_for(&self.client, &self.machine.id, &self.routes, &resource).is_some()
+                && let Some(client) =
+                    client_for(&self.client, &self.machine.id, &self.routes, &resource)
             {
                 let owner = self
                     .state
                     .plugin_owners
                     .get(&pane.id)
                     .or_else(|| apps.opening.get(&pane.id).map(|o| &o.owner));
-                by_workspace
-                    .entry(&pane.workspace_id)
-                    .or_default()
-                    .push((owner, resource));
+                by_workspace.entry(&pane.workspace_id).or_default().push((
+                    owner,
+                    &pane.id,
+                    client.connection_id(),
+                    resource,
+                ));
             }
         }
         for (key, content) in &self.views {
@@ -302,8 +327,17 @@ impl Desk {
                 .get(&chat.workspace_id)
                 .into_iter()
                 .flatten()
-                .filter(|(owner, _)| owner.is_none_or(|owner| owner == session))
-                .map(|(_, resource)| resource.clone())
+                .filter(|(owner, ..)| owner.is_none_or(|owner| owner == session))
+                .map(|(_, id, connection, resource)| PluginTab {
+                    resource: resource.clone(),
+                    pane: (*id).clone(),
+                    connection: *connection,
+                    placement: placement::position(
+                        self.state.layouts.get(&chat.workspace_id),
+                        key,
+                        id,
+                    ),
+                })
                 .collect();
             view.update(cx, |chat, cx| chat.set_plugin_tabs(resources, w, cx));
         }
@@ -345,7 +379,7 @@ impl Desk {
             (chat.workspace_id == pane.workspace_id
                 && chat.session_id() == Some(session)
                 && owner.is_none_or(|o| o == session)
-                && view.read(cx).has_plugin_tab(&resource, cx))
+                && view.read(cx).owns_plugin_pane(&resource, id, cx))
             .then_some((key.clone(), view.clone()))
         });
         let Some((source, view)) = matches.next() else {

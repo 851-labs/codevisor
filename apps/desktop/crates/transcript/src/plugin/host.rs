@@ -7,7 +7,7 @@ use std::{cell::Cell, rc::Rc};
 
 const CACHE_CAPACITY: usize = 6;
 
-type Open = dyn Fn(PluginAppResource, &mut Window, &mut App) -> bool;
+type Open = dyn Fn(super::PluginAppRequest, &mut Window, &mut App) -> bool;
 type SendMessage = dyn Fn(&PluginAppResource, String, &mut Window, &mut App);
 type Resolver = dyn Fn(&str, &App) -> Option<Client>;
 
@@ -138,6 +138,7 @@ impl Page {
         let browser = cx.new(|cx| {
             let source = cx.entity_id();
             BrowserPane::plugin_app(client, app, mode, window, cx)
+                .with_plugin_panes(!owner.bot_conversation())
                 .with_pip_session(owner.client.connection_id(), &owner.session_id, cx)
                 .on_browser_route(move |route, window, cx| {
                     let Some(pane) = host.upgrade() else {
@@ -173,7 +174,7 @@ impl Page {
 impl TranscriptPane {
     pub fn with_plugin_apps(
         mut self,
-        open: impl Fn(PluginAppResource, &mut Window, &mut App) -> bool + 'static,
+        open: impl Fn(super::PluginAppRequest, &mut Window, &mut App) -> bool + 'static,
         send: impl Fn(&PluginAppResource, String, &mut Window, &mut App) + 'static,
     ) -> Self {
         if self.subagent.is_some() {

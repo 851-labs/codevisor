@@ -1,4 +1,4 @@
-use super::PluginApp;
+use super::{PluginApp, PluginAppRequest, PluginPlacement, PluginTab};
 use crate::{DismissLivePreview, TranscriptPane};
 use desktop_browser::{BrowserPane, PluginDisplayMode};
 use desktop_ui::{column, icon, row};
@@ -79,7 +79,7 @@ impl TranscriptPane {
             ),
             Inline => self.inline_app(&entry.app, window, cx),
             Pip => self.pip_placeholder(entry.app, cx),
-            Fullscreen => self.tab_placeholder(entry.app, cx),
+            Fullscreen => self.tab_placeholder(entry.tab, cx),
         };
         card.child(content).into_any_element()
     }
@@ -127,22 +127,31 @@ impl TranscriptPane {
         )
     }
 
-    fn tab_placeholder(&self, app: PluginApp, cx: &Context<Self>) -> Div {
+    fn tab_placeholder(&self, tab: Option<PluginTab>, cx: &Context<Self>) -> Div {
+        let Some(tab) = tab else {
+            return placeholder(IconName::Maximize2, "Opening app…", cx);
+        };
+        let (icon, label, reveal) = match tab.placement {
+            PluginPlacement::Tab => (IconName::Maximize2, "Open in its own tab.", "Show Tab"),
+            PluginPlacement::Split => (IconName::PanelRight, "Open beside the chat.", "Show"),
+            PluginPlacement::Floating => (
+                IconName::PictureInPicture2,
+                "Open in a floating pane.",
+                "Show",
+            ),
+        };
         let host = cx.weak_entity();
-        placeholder(IconName::Maximize2, "Open in another pane.", cx).child(
-            action("Show").on_click(move |_, window, cx| {
-                let Some(pane) = host.upgrade() else { return };
-                let apps = &pane.read(cx).plugins;
-                if apps
-                    .registry
-                    .get(&app)
-                    .is_some_and(|entry| entry.mode == Fullscreen)
-                    && let Some(handler) = apps.host.clone()
-                {
-                    (handler.open)((*app).clone(), window, cx);
-                }
-            }),
-        )
+        placeholder(icon, label, cx).child(action(reveal).on_click(move |_, window, cx| {
+            let Some(pane) = host.upgrade() else { return };
+            let pane = pane.read(cx);
+            if !pane.plugin_obscured()
+                && !pane.plugins.covered
+                && pane.bound_plugin_tab(&tab)
+                && let Some(handler) = pane.plugins.host.clone()
+            {
+                (handler.open)(PluginAppRequest::Reveal(tab.clone()), window, cx);
+            }
+        }))
     }
 }
 

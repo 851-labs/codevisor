@@ -122,3 +122,65 @@ fn horizontal_ancestors_reserve_the_minimum_width_for_a_side_by_side_app() {
     assert_eq!(width("lower"), Some(680.));
     assert_eq!(width("other"), None);
 }
+
+#[test]
+fn expansion_tracks_the_owning_chat_after_splitting_floating_and_detaching() {
+    use crate::layout::Layout;
+    use desktop_transcript::PluginPlacement::*;
+    let mut layout = Layout::default();
+    layout.reconcile(["chat", "app", "other"]);
+    let position = |layout: &Layout| placement::position(Some(layout), "chat", "app");
+    assert_eq!(position(&layout), Tab);
+    layout.group("app", "chat", Direction::Right);
+    assert_eq!(position(&layout), Split);
+    assert_eq!(placement::position(Some(&layout), "other", "app"), Tab);
+    assert!(layout.float("app"));
+    assert_eq!(position(&layout), Floating);
+    assert!(layout.dock("app"));
+    assert_eq!(position(&layout), Split);
+    layout.detach("app");
+    assert_eq!(position(&layout), Tab);
+}
+
+#[test]
+fn revealing_never_creates_a_pane_or_picks_an_ambiguous_or_replaced_target() {
+    use desktop_transcript::PluginPlacement;
+    use placement::Destination::*;
+    let connection = || {
+        Client::new("http://127.0.0.1:8976", None)
+            .unwrap()
+            .connection_id()
+    };
+    let original = connection();
+    let resource = app(Some("host"));
+    let tab = pane(Tab::app(&resource));
+    let expand = PluginAppRequest::Expand(resource.clone());
+    let reveal = PluginAppRequest::Reveal(PluginTab {
+        resource,
+        placement: PluginPlacement::Tab,
+        pane: tab.id.clone(),
+        connection: original,
+    });
+    let route = |panes: &[Pane], request: &PluginAppRequest, current| {
+        placement::destination(panes.iter(), "host", request, current)
+    };
+    assert_eq!(route(&[], &expand, original), Some(Expand));
+    assert_eq!(route(&[], &reveal, original), None);
+    assert_eq!(
+        route(std::slice::from_ref(&tab), &reveal, original),
+        Some(Existing(tab.id.clone()))
+    );
+    assert_eq!(
+        route(std::slice::from_ref(&tab), &reveal, connection()),
+        None
+    );
+    let mut duplicate = tab.clone();
+    duplicate.id = "new".into();
+    assert_eq!(
+        route(std::slice::from_ref(&duplicate), &reveal, original),
+        None
+    );
+    assert_eq!(route(&[tab, duplicate], &expand, original), None);
+    let remote = pane(Tab::app(&app(Some("remote"))));
+    assert_eq!(route(&[remote], &reveal, original), None);
+}

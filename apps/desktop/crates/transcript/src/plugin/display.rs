@@ -1,4 +1,4 @@
-use super::{PluginApp, host::PipOwner, registry::Request};
+use super::{PluginApp, PluginAppRequest, PluginTab, host::PipOwner, registry::Request};
 use crate::TranscriptPane;
 use desktop_browser::{BrowserRoute, PluginAppResource, PluginDisplayMode};
 use gpui::{App, Context, Entity, EntityId, Window};
@@ -25,6 +25,27 @@ impl TranscriptPane {
     pub fn dismiss_plugin_pip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(entry) = self.plugins.registry.pip().cloned() {
             self.present_app(&entry.app, Inline, false, window, cx);
+        }
+    }
+
+    pub fn bound_plugin_tab(&self, tab: &PluginTab) -> bool {
+        self.plugins
+            .registry
+            .get(&tab.resource)
+            .is_some_and(|entry| entry.tab.as_ref() == Some(tab))
+    }
+
+    pub fn bind_plugin_tab(
+        &mut self,
+        tab: &PluginTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.set_plugin_display(&tab.resource, Fullscreen, window, cx)
+            && let Some(row) = self.plugins.registry.bind(tab)
+        {
+            self.list.remeasure_items(row..row + 1);
+            cx.notify();
         }
     }
 
@@ -83,7 +104,8 @@ impl TranscriptPane {
             }
             Request::Display(mode) => {
                 if mode == Fullscreen
-                    && (current.bot_conversation() || !(host.open)((**app).clone(), window, cx))
+                    && (current.bot_conversation()
+                        || !(host.open)(PluginAppRequest::Expand((**app).clone()), window, cx))
                 {
                     return false;
                 }

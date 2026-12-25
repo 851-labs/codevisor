@@ -12,6 +12,35 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::{fmt, ops::Deref, sync::Arc};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PluginPlacement {
+    Tab,
+    Split,
+    Floating,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct PluginTab {
+    pub resource: PluginAppResource,
+    pub pane: String,
+    pub connection: desktop_core::ConnectionId,
+    pub placement: PluginPlacement,
+}
+
+pub enum PluginAppRequest {
+    Expand(PluginAppResource),
+    Reveal(PluginTab),
+}
+
+impl PluginAppRequest {
+    pub fn resource(&self) -> &PluginAppResource {
+        match self {
+            Self::Expand(resource) => resource,
+            Self::Reveal(tab) => &tab.resource,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppAttribution {

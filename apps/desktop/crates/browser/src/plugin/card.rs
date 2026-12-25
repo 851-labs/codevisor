@@ -1,7 +1,7 @@
 use super::{PluginDisplay, PluginDisplayMode};
 use crate::pip::{Content, Floating, HEADER, Placement, control};
 use crate::{BrowserPane, Phase};
-use desktop_ui::row;
+use desktop_ui::{Activate, row};
 use gpui::{Context, Div, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
@@ -63,7 +63,7 @@ impl BrowserPane {
         let ready =
             self.handler.is_some() && matches!(self.phase, Phase::Showing) && !self.page.loading;
         let button = |label, glyph, destination| {
-            control(label, glyph, cx).on_click(cx.listener(move |pane, _, window, cx| {
+            control(label, glyph, cx).on_activate(cx.listener(move |pane, _, window, cx| {
                 pane.request_plugin_display(destination, window, cx);
             }))
         };
@@ -76,7 +76,7 @@ impl BrowserPane {
             let close = if self.handler.is_some() {
                 button("Show in Chat", IconName::X, Inline)
             } else {
-                control("Close", IconName::X, cx).on_click(cx.listener(|pane, _, window, cx| {
+                control("Close", IconName::X, cx).on_activate(cx.listener(|pane, _, window, cx| {
                     pane.close_plugin(window, cx);
                     cx.notify();
                 }))
@@ -100,7 +100,7 @@ impl BrowserPane {
         };
         controls
             .children(self.plugin_settings_button(cx))
-            .child(control("Refresh", IconName::RotateCw, cx).on_click(
+            .child(control("Refresh", IconName::RotateCw, cx).on_activate(
                 cx.listener(|pane, _, window, cx| pane.start(crate::Start::Load, window, cx)),
             ))
             .when(ready && mode != Pip && display.supports(Pip), |d| {
@@ -112,7 +112,7 @@ impl BrowserPane {
             })
             .when(
                 ready && mode != Fullscreen && display.supports(Fullscreen),
-                |d| d.child(button("Open in Tab", IconName::Maximize2, Fullscreen)),
+                |d| d.child(button("Expand App", IconName::Maximize2, Fullscreen)),
             )
     }
 }

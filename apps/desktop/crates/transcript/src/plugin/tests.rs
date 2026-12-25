@@ -285,3 +285,41 @@ fn a_refresh_can_restore_app_attribution_without_a_new_message_revision() {
         Some("Charts")
     );
 }
+
+#[test]
+fn a_plugin_card_tracks_its_pane_across_reprojection_and_drops_it_on_return() {
+    use super::{PluginPlacement, PluginTab};
+    let local = desktop_core::Client::new("http://127.0.0.1:2222", None).unwrap();
+    let source = summary("turn", 4, json!([resource("a")]));
+    let rows = lines(vec![source.clone()]);
+    let app = rows
+        .iter()
+        .find_map(Line::plugin)
+        .unwrap()
+        .on_machine("local");
+    let mut registry = Registry::default();
+    registry.reconcile(&rows, "local");
+    let mut tab = PluginTab {
+        resource: (*app).clone(),
+        connection: local.connection_id(),
+        pane: "app-pane".into(),
+        placement: PluginPlacement::Split,
+    };
+    assert!(registry.bind(&tab).is_none());
+    let opened = registry.show(&app, Fullscreen).unwrap();
+    assert!(registry.get(&app).unwrap().tab.is_none());
+    assert_eq!(registry.bind(&tab), Some(opened.row));
+    assert!(registry.bind(&tab).is_none());
+    registry.reconcile(&lines(vec![assistant("older", 2), source]), "local");
+    assert!(registry.get(&app).unwrap().row > opened.row);
+    assert!(registry.get(&app).unwrap().tab.as_ref() == Some(&tab));
+    tab.placement = PluginPlacement::Tab;
+    assert!(registry.bind(&tab).is_some());
+    let mut other = tab.clone();
+    other.resource.machine_id = Some("other".into());
+    assert!(registry.bind(&other).is_none());
+    assert!(registry.get(&app).unwrap().tab.as_ref() == Some(&tab));
+    registry.show(&app, Inline).unwrap();
+    assert!(registry.get(&app).unwrap().tab.is_none());
+    assert!(registry.bind(&tab).is_none());
+}

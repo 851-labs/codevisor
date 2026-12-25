@@ -101,7 +101,7 @@ pub struct ChatPane {
     session_id: String,
     transcript: Entity<TranscriptPane>,
     child_agents: Option<gpui::AnyView>,
-    plugin_tabs: Vec<desktop_browser::PluginAppResource>,
+    plugin_tabs: Vec<desktop_transcript::PluginTab>,
     open_plugin_app: Option<std::rc::Rc<plugin_app::OpenApp>>,
     previews: preview::Previews,
     editor: Entity<TextareaState>,

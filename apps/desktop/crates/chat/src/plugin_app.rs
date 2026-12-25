@@ -1,13 +1,13 @@
 use crate::ChatPane;
 use desktop_browser::{PluginAppResource, PluginDisplayMode};
 use desktop_core::Client;
-use desktop_transcript::AppAttribution;
+use desktop_transcript::{AppAttribution, PluginAppRequest, PluginTab};
 use gpui::{App, Context, Window};
 use serde::Serialize;
 use std::rc::Rc;
 use uuid::Uuid;
 
-pub(crate) type OpenApp = dyn Fn(PluginAppResource, &mut Window, &mut App) -> bool;
+pub(crate) type OpenApp = dyn Fn(PluginAppRequest, &mut Window, &mut App) -> bool;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,7 +20,7 @@ pub(crate) struct AppPrompt {
 impl ChatPane {
     pub fn on_plugin_app(
         mut self,
-        open: impl Fn(PluginAppResource, &mut Window, &mut App) -> bool + 'static,
+        open: impl Fn(PluginAppRequest, &mut Window, &mut App) -> bool + 'static,
     ) -> Self {
         self.open_plugin_app = Some(Rc::new(open));
         self
@@ -37,33 +37,42 @@ impl ChatPane {
 
     pub fn set_plugin_tabs(
         &mut self,
-        tabs: Vec<PluginAppResource>,
+        tabs: Vec<PluginTab>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let tabs = unambiguous(tabs);
         if self.plugin_tabs == tabs {
             return;
         }
         for old in std::mem::replace(&mut self.plugin_tabs, tabs) {
-            if !self.plugin_tabs.contains(&old) {
-                self.set_plugin_display(&old, PluginDisplayMode::Inline, window, cx);
+            if !self
+                .plugin_tabs
+                .iter()
+                .any(|tab| tab.resource == old.resource)
+            {
+                self.set_plugin_display(&old.resource, PluginDisplayMode::Inline, window, cx);
             }
         }
         self.restore_plugin_tabs(window, cx);
     }
 
     pub(crate) fn restore_plugin_tabs(&self, window: &mut Window, cx: &mut Context<Self>) {
-        for resource in &self.plugin_tabs {
-            if !self.has_plugin_tab(resource, cx) {
+        for tab in &self.plugin_tabs {
+            if !self.transcript.read(cx).bound_plugin_tab(tab) {
                 self.transcript.update(cx, |pane, cx| {
-                    pane.set_plugin_display(resource, PluginDisplayMode::Fullscreen, window, cx)
+                    pane.bind_plugin_tab(tab, window, cx);
                 });
             }
         }
     }
 
-    pub fn has_plugin_tab(&self, resource: &PluginAppResource, cx: &App) -> bool {
-        self.transcript.read(cx).has_plugin_tab(resource)
+    pub fn owns_plugin_pane(&self, resource: &PluginAppResource, id: &str, cx: &App) -> bool {
+        self.plugin_tabs.iter().any(|tab| {
+            tab.pane == id
+                && &tab.resource == resource
+                && self.transcript.read(cx).bound_plugin_tab(tab)
+        })
     }
 
     pub fn set_plugin_display(
@@ -117,6 +126,17 @@ impl ChatPane {
     }
 }
 
+fn unambiguous(mut tabs: Vec<PluginTab>) -> Vec<PluginTab> {
+    if tabs.len() > 1 {
+        let mut counts = std::collections::HashMap::new();
+        for tab in &tabs {
+            *counts.entry(tab.resource.view_id.clone()).or_insert(0usize) += 1;
+        }
+        tabs.retain(|tab| counts[&tab.resource.view_id] == 1);
+    }
+    tabs
+}
+
 impl AppPrompt {
     fn new(resource: &PluginAppResource, text: &str) -> Option<Self> {
         let text = text.trim();
@@ -147,6 +167,22 @@ mod tests {
             "serverName":"Charts","toolName":"show","resourceUri":"ui://charts/view"
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn only_unique_view_ids_bind_an_app_to_a_pane() {
+        let client = Client::new("http://127.0.0.1:2222", None).unwrap();
+        let tab = |pane: &str| PluginTab {
+            resource: app(),
+            pane: pane.into(),
+            placement: desktop_transcript::PluginPlacement::Tab,
+            connection: client.connection_id(),
+        };
+        let mut other = tab("other");
+        other.resource.view_id = "card-2".into();
+        let unique = unambiguous(vec![tab("first"), other.clone(), tab("last")]);
+        assert!(unique == vec![other]);
+        assert!(unambiguous(vec![tab("first")]) == vec![tab("first")]);
     }
 
     #[test]

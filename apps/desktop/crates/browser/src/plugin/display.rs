@@ -36,6 +36,7 @@ pub struct PluginDisplay {
     pub mode: PluginDisplayMode,
     pub height: u16,
     pub prefers_border: Option<bool>,
+    panes: bool,
     modes: Option<Vec<PluginDisplayMode>>,
 }
 
@@ -45,6 +46,7 @@ impl Default for PluginDisplay {
             mode: PluginDisplayMode::Fullscreen,
             height: 240,
             prefers_border: None,
+            panes: true,
             modes: None,
         }
     }
@@ -61,10 +63,22 @@ impl PluginDisplay {
         })
     }
 
+    pub(super) fn host_modes(&self, switchable: bool) -> super::HostModes {
+        if !switchable {
+            super::HostModes::Fixed
+        } else if self.panes {
+            super::HostModes::Workspace
+        } else {
+            super::HostModes::Conversation
+        }
+    }
+
     pub fn supports(&self, mode: PluginDisplayMode) -> bool {
-        self.modes
-            .as_ref()
-            .is_none_or(|modes| modes.contains(&mode))
+        (self.panes || mode != PluginDisplayMode::Fullscreen)
+            && self
+                .modes
+                .as_ref()
+                .is_none_or(|modes| modes.contains(&mode))
     }
 
     pub(super) fn update(&mut self, update: DisplayUpdate) {
@@ -90,6 +104,13 @@ impl PluginDisplay {
 }
 
 impl BrowserPane {
+    pub fn with_plugin_panes(mut self, enabled: bool) -> Self {
+        if let Some(display) = &mut self.plugin_display {
+            display.panes = enabled;
+        }
+        self
+    }
+
     pub fn plugin_display(&self) -> Option<&PluginDisplay> {
         self.plugin_display.as_ref()
     }
@@ -176,6 +197,30 @@ fn reply(mode: PluginDisplayMode, request_id: Option<String>) -> String {
 mod tests {
     use super::*;
     use PluginDisplayMode::*;
+
+    #[test]
+    fn conversation_apps_cannot_enable_unavailable_workspace_panes() {
+        let mut display = PluginDisplay {
+            mode: Inline,
+            panes: false,
+            ..Default::default()
+        };
+        assert_eq!(display.host_modes(false).names(Inline), "inline");
+        assert_eq!(display.host_modes(true).names(Inline), "inline,pip");
+        display.update(DisplayUpdate::Modes(vec![Inline, Pip, Fullscreen]));
+        assert!(!display.supports(Fullscreen));
+        assert_eq!(
+            display.request(Fullscreen, || panic!("tabless chat")),
+            Inline
+        );
+        assert_eq!(display.request(Pip, || true), Pip);
+        display.mode = Pip;
+        assert_eq!(display.request(Fullscreen, || panic!("still tabless")), Pip);
+        assert_eq!(display.request(Inline, || true), Inline);
+        display.panes = true;
+        assert_eq!(display.host_modes(true).names(Pip), "inline,fullscreen,pip");
+        assert_eq!(display.request(Fullscreen, || true), Fullscreen);
+    }
 
     #[test]
     fn settling_a_display_request_requires_an_available_mode_and_a_willing_host() {
