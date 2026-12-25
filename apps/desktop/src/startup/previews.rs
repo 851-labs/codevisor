@@ -30,6 +30,14 @@ impl preview::ModelSurface for Model {
     fn capture(&self) -> preview::ModelImage {
         Box::pin(self.0.capture())
     }
+
+    fn show_marks(&self, png: &[u8]) -> preview::ModelTask<()> {
+        Box::pin(self.0.show_marks(png))
+    }
+
+    fn clear_marks(&self) {
+        self.0.clear_marks();
+    }
 }
 
 struct EditorPreview(Entity<HtmlPreview>);

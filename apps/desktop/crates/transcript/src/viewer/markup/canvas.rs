@@ -96,6 +96,8 @@ impl Markup {
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
                     if this.exporting.is_none()
+                        && !this.model_busy()
+                        && !this.moving()
                         && let Some(fit) = this.fit()
                         && fit.bounds.contains(&event.position)
                     {

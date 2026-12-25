@@ -86,6 +86,17 @@ impl Background {
 
 impl Markup {
     pub(super) fn surface(&self, cx: &Context<Self>) -> AnyElement {
+        if let Some(scene) = self.moving_view() {
+            return scene.into_any_element();
+        }
+        if self.model_busy() {
+            return desktop_ui::column()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .child(gpui_component::spinner::Spinner::new())
+                .into_any_element();
+        }
         if let Some(image) = self.background.image() {
             return self.canvas(image.clone(), cx).into_any_element();
         }

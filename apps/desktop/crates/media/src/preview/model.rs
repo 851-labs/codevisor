@@ -9,18 +9,21 @@ pub(super) use software::Software;
 use super::Phase;
 use super::{Kind, Request, Snapshot, Source, Viewer, bytes, fetch, load::check_size, picture};
 use anyhow::{Result, ensure};
-use gpui::{AnyElement, App, Context, Global, RenderImage, Window};
+use gpui::{AnyElement, App, Context, Global, Image, RenderImage, Window};
 use std::{pin::Pin, sync::Arc};
 
 const MODEL_LIMIT: u64 = 32 * 1024 * 1024;
 
-pub type ModelImage = Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send>>;
+pub type ModelTask<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
+pub type ModelImage = ModelTask<Vec<u8>>;
 
 pub trait ModelSurface {
     fn element(&self, cx: &App) -> AnyElement;
     fn ready(&self) -> bool;
     fn failure(&self) -> Option<&'static str>;
     fn capture(&self) -> ModelImage;
+    fn show_marks(&self, png: &[u8]) -> ModelTask<()>;
+    fn clear_marks(&self);
 }
 
 type Create =
@@ -77,7 +80,7 @@ impl Asset {
 
 pub enum ModelCapture {
     Native(ModelImage),
-    Software(Arc<RenderImage>),
+    Software(ModelTask<Arc<RenderImage>>),
 }
 
 impl Viewer {
@@ -96,8 +99,27 @@ impl Viewer {
     pub fn capture_model(&self) -> Option<ModelCapture> {
         match &self.phase {
             Phase::Model(view, _) if view.ready() => Some(ModelCapture::Native(view.capture())),
-            Phase::Mesh(view) => Some(ModelCapture::Software(view.image.clone())),
+            Phase::Mesh(view) => Some(ModelCapture::Software(view.capture())),
             _ => None,
+        }
+    }
+
+    pub fn show_model_marks(&mut self, layer: Image, cx: &mut Context<Self>) -> ModelTask<()> {
+        match &mut self.phase {
+            Phase::Model(view, _) if view.ready() => view.show_marks(&layer.bytes),
+            Phase::Mesh(scene) => {
+                scene.set_marks(Some(Arc::new(layer)), cx);
+                Box::pin(async { Ok(()) })
+            }
+            _ => Box::pin(async { anyhow::bail!("The 3D preview is no longer available.") }),
+        }
+    }
+
+    pub fn clear_model_marks(&mut self, cx: &mut Context<Self>) {
+        match &mut self.phase {
+            Phase::Model(view, _) => view.clear_marks(),
+            Phase::Mesh(scene) => scene.set_marks(None, cx),
+            _ => {}
         }
     }
 }
@@ -113,7 +135,7 @@ impl ModelCapture {
                 );
                 tokio::task::spawn_blocking(move || picture::thumbnail(&bytes, 2048)).await??
             }
-            Self::Software(image) => image,
+            Self::Software(capture) => capture.await?,
         };
         Ok(Snapshot {
             image,

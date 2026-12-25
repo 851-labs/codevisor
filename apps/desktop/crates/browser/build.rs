@@ -42,7 +42,7 @@ fn bundle_viewer() {
         fs::copy(path, output).expect("Cannot read 3D preview script");
         return;
     }
-    for file in ["build.mjs", "stage.js", "resources.mjs"] {
+    for file in ["build.mjs", "stage.js", "resources.mjs", "markup.mjs"] {
         println!("cargo:rerun-if-changed=src/model/{file}");
     }
     for file in [
