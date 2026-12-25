@@ -21,6 +21,31 @@ fn keys(choices: &Choices) -> Vec<&str> {
     choices.rows.iter().map(|row| row.key.as_str()).collect()
 }
 
+#[test]
+fn a_verified_folder_can_be_selected_for_setup_without_merging_same_named_folders() {
+    let mut catalog = Catalog::default();
+    for (machine, git) in [("mac", false), ("linux", true)] {
+        let mut peer = Catalog::default();
+        peer.adopt(
+            &serde_json::from_value(json!({
+                "id":"site", "name":"Website", "createdAt":"2026-02-01",
+                "locations":[{"id":"location","projectId":"site","serverId":machine,
+                    "folderPath":"/src/site","isGitRepository":git}]
+            }))
+            .unwrap(),
+        );
+        catalog.include_peer(machine, peer);
+    }
+    let prefs = ProjectPreferences::default();
+    let choices = Choices::new(&catalog, "windows", None, &prefs, "website");
+    assert_eq!(choices.matches.len(), 2);
+    for machine in ["mac", "linux"] {
+        let row = &choices.rows[choices.index(&format!("project|{machine}|SITE")).unwrap()];
+        assert!(row.pick("windows", &prefs).is_some());
+        assert!(matches!(row.pick(machine, &prefs), Some(Pick::Project(_))));
+    }
+}
+
 fn checkout(machine: &str, id: &str, name: &str, created: &str) -> Project {
     serde_json::from_value(json!({
         "id": id, "name": name, "createdAt": created, "repoKey": "git/org/site",
@@ -87,6 +112,7 @@ fn a_peer_id_collision_never_marks_or_selects_the_wrong_checkout_or_scratch() {
         MissingCheckout {
             machine_id: "mac".into(),
             name: "Site".into(),
+            source: None,
             repo_key: "git/org/site".into(),
             new_worktree: true,
         }

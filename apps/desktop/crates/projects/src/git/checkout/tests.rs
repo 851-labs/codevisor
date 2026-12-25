@@ -19,6 +19,7 @@ fn routes() -> Routes {
 fn pending() -> MissingCheckout {
     MissingCheckout {
         machine_id: "to".into(),
+        source: None,
         repo_key: KEY.into(),
         name: "Old display name".into(),
         new_worktree: true,

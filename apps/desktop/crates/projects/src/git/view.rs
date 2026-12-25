@@ -1,3 +1,4 @@
+mod publish;
 mod setup;
 
 use desktop_ui::{column, icon, row};
@@ -384,7 +385,10 @@ impl Render for CloneSheet {
         let content = match &self.phase {
             Phase::Confirm(status) => self.sign_in_confirmation(status, cx),
             Phase::Running(job) => self.running(job, cx),
-            _ => self.form(cx),
+            _ => self
+                .publish
+                .as_ref()
+                .map_or_else(|| self.form(cx), |plan| self.publish_form(plan, cx)),
         };
         content
             .track_focus(&self.focus)

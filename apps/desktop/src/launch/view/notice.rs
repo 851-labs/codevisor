@@ -30,6 +30,9 @@ impl Launcher {
             _ if self.attachments.error.is_some() => {
                 (self.attachments.error.as_deref()?, Notice::Attachment)
             }
+            _ if self.checkout_blocker().is_some() && self.routed() => {
+                (self.checkout_blocker()?, Notice::Info)
+            }
             _ if self.fleet.notice.is_some() => (
                 self.fleet.notice.as_deref()?,
                 if self.sandbox_unavailable().is_some() && !self.fleet.waiting_for_connection() {
@@ -63,10 +66,10 @@ impl Launcher {
                 .draft
                 .target
                 .missing()
-                .is_some_and(|m| m.repo_key.is_empty()) =>
+                .is_some_and(|m| m.source.is_some()) =>
             {
                 (
-                    "This folder is only available on its original machine. Choose a project or No Project.",
+                    "You’ll review Git setup on the original machine before sending.",
                     Notice::Info,
                 )
             }

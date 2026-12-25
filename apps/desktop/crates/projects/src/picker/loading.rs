@@ -12,6 +12,18 @@ use crate::{
 const PEER_TIMEOUT: Duration = Duration::from_secs(8);
 
 impl Entry {
+    fn disconnect_notice(&self) -> Option<&'static str> {
+        match self {
+            Self::Checkout(_) => Some(
+                "A machine disconnected. Your draft was kept. Check any Git operation you started, then reconnect and reopen project setup.",
+            ),
+            Self::AddProject { .. } | Self::Combined => {
+                Some("The machine disconnected. Reconnect and reopen the project picker.")
+            }
+            Self::Menu(_) | Self::PendingLocation(_) => None,
+        }
+    }
+
     fn needs_peers(&self, catalog: &Catalog) -> bool {
         match self {
             Self::Combined | Self::Menu(PickerTarget::Projects(_)) => true,
@@ -39,9 +51,12 @@ impl ProjectPicker {
         self.page = Page::Opening;
         self.catalog = Rc::default();
         self.reindex(cx);
-        self.error = Some("A machine is no longer available. Reopen the project picker.".into());
         window.focus(&self.opening_focus, cx);
-        cx.emit(ProjectEvent::Close);
+        if let Some(message) = self.entry.disconnect_notice() {
+            self.error = Some(message.to_owned());
+        } else {
+            cx.emit(ProjectEvent::Close);
+        }
         cx.notify();
     }
 
@@ -199,7 +214,7 @@ async fn load_peer(route: Route, ordered: bool) -> Option<(Route, Catalog)> {
     route.checked().ok()?;
     catalog
         .projects
-        .retain(|project| project.verified_checkout());
+        .retain(|project| project.verified_checkout() || project.can_publish());
     Some((route, catalog))
 }
 
@@ -210,9 +225,42 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn losing_a_machine_retains_modal_focus_but_closes_transient_menus() {
+        let selection = MissingCheckout {
+            machine_id: "linux".into(),
+            repo_key: "server/team/app".into(),
+            name: "App".into(),
+            source: None,
+            new_worktree: false,
+        };
+        assert!(
+            Entry::Checkout(selection.clone())
+                .disconnect_notice()
+                .is_some()
+        );
+        assert!(
+            Entry::AddProject { added_id: None }
+                .disconnect_notice()
+                .is_some()
+        );
+        assert!(Entry::Combined.disconnect_notice().is_some());
+        assert!(
+            Entry::PendingLocation(selection)
+                .disconnect_notice()
+                .is_none()
+        );
+        assert!(
+            Entry::Menu(PickerTarget::Projects(None))
+                .disconnect_notice()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn both_run_location_menus_load_linked_projects_even_after_a_pending_checkout_appears() {
         let missing = MissingCheckout {
             machine_id: "mac".into(),
+            source: None,
             repo_key: "server/team/app".into(),
             name: "App".into(),
             new_worktree: false,

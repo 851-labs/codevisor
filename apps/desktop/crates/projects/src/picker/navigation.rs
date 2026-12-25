@@ -64,15 +64,18 @@ impl ProjectPicker {
         let Some(choice) = self.choices.rows.get(index) else {
             return;
         };
-        match choice.pick(self.machine_id(), cx.global::<ProjectPreferences>()) {
-            Some(Pick::Project(draft)) => self.use_project(draft, window, cx),
-            Some(Pick::Missing(missing)) => cx.emit(missing),
-            Some(Pick::NoProject) => self.selected(None, cx),
-            None => {
-                self.error =
-                    Some("This project is unavailable. Reload projects to try again.".into());
-                cx.notify();
-            }
+        let missing = match choice.pick(self.machine_id(), cx.global::<ProjectPreferences>()) {
+            Some(Pick::Project(draft)) => return self.use_project(draft, window, cx),
+            Some(Pick::NoProject) => return self.selected(None, cx),
+            Some(Pick::Folder(project)) => MissingCheckout::from_peer(&self.routes, &project),
+            Some(Pick::Missing(missing)) => Some(missing),
+            None => None,
+        };
+        if let Some(missing) = missing {
+            cx.emit(missing);
+        } else {
+            self.error = Some("This project is unavailable. Reload projects to try again.".into());
+            cx.notify();
         }
     }
 

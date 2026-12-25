@@ -28,6 +28,7 @@ pub(super) struct Choice {
 pub(super) enum Pick {
     NoProject,
     Project(Draft),
+    Folder(Project),
     Missing(MissingCheckout),
 }
 
@@ -90,7 +91,10 @@ impl Choices {
     pub fn mark_missing(&mut self, missing: &MissingCheckout) {
         let key = format!("repo|{}", missing.repo_key);
         for row in &mut self.rows {
-            row.selected = row.key == key;
+            row.selected = match &missing.source {
+                Some(source) => row.members.iter().any(|p| source.matches(p)),
+                None => row.key == key,
+            };
         }
     }
 
@@ -216,9 +220,16 @@ impl Choice {
             }
             return Some(Pick::Project(draft));
         }
-        let primary = self.project().filter(|project| project.is_git())?;
+        let primary = self.project()?;
+        if primary.can_publish() {
+            return Some(Pick::Folder(primary.clone()));
+        }
+        if !primary.is_git() {
+            return None;
+        }
         Some(Pick::Missing(MissingCheckout {
             machine_id: machine.into(),
+            source: None,
             repo_key: primary.repository()?.into(),
             name: primary.name.clone(),
             new_worktree: shared.map_or_else(

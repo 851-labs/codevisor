@@ -1,4 +1,95 @@
 use super::*;
+use crate::{
+    MissingCheckout,
+    catalog::{Catalog, Project},
+    git::Checkout,
+};
+
+fn folder(machine: &str, published: bool) -> Project {
+    serde_json::from_value(serde_json::json!({
+        "id":"site", "name":"Site", "createdAt":"2026-01-01",
+        "repoKey": published.then_some("host/team/site"),
+        "repoUrl": published.then_some("git@host:team/site.git"),
+        "locations":[{"serverId":machine,"id":"l", "projectId":"site","folderPath":"/folder","isGitRepository":published}]
+    })).unwrap()
+}
+
+fn catalog(machine: &str, project: Project) -> Catalog {
+    let mut catalog = Catalog::default();
+    let mut peer = Catalog::default();
+    peer.adopt(&project);
+    catalog.include_peer(machine, peer);
+    catalog
+}
+
+fn setup_routes(instance: &str) -> Routes {
+    let local = client("to");
+    let mut routes = Routes::new(local.clone(), Some("to".to_owned()));
+    routes.replace(vec![entry("to", &local), entry("from", &client("from"))]);
+    routes.peers()[0]
+        .identify(Identity {
+            id: "from".into(),
+            machine_id: Some(instance.into()),
+        })
+        .unwrap();
+    routes
+}
+
+#[test]
+fn reopening_after_a_lost_push_reply_offers_clone_review_without_publishing_again() {
+    let routes = setup_routes("one");
+    let source = folder("from", false);
+    let missing = MissingCheckout::from_peer(&routes, &source).unwrap();
+    let projects = catalog("from", source);
+    assert!(matches!(
+        Checkout::resolve(&missing, &projects, &routes),
+        Ok(Checkout::Publish(_))
+    ));
+    let saved = serde_json::to_value(&missing).unwrap();
+    let restored = serde_json::from_value(saved).unwrap();
+    let published = catalog("from", folder("from", true));
+    let Ok(Checkout::Clone(target)) = Checkout::resolve(&restored, &published, &routes) else {
+        panic!("Expected a fresh clone review")
+    };
+    assert!(target.checked().is_ok());
+    assert!(Checkout::resolve(&missing, &published, &setup_routes("replaced")).is_err());
+}
+
+#[test]
+fn saved_folder_setup_cannot_be_redirected_to_a_similar_machine_or_project() {
+    let mut routes = setup_routes("one");
+    let source = folder("from", false);
+    let mut missing = MissingCheckout::from_peer(&routes, &source).unwrap();
+    assert!(
+        Checkout::resolve(&missing, &catalog("other", folder("other", false)), &routes).is_err()
+    );
+    let mut changed = source.clone();
+    changed.id = "another".into();
+    assert!(Checkout::resolve(&missing, &catalog("from", changed), &routes).is_err());
+    let projects = catalog("from", source);
+    missing.repo_key = "host/team/site".into();
+    assert!(Checkout::resolve(&missing, &projects, &routes).is_err());
+    missing.repo_key.clear();
+    routes.revoke();
+    assert!(Checkout::resolve(&missing, &projects, &routes).is_err());
+}
+
+#[test]
+fn a_legacy_folder_without_source_proof_stays_unavailable() {
+    let mut missing: MissingCheckout = serde_json::from_value(serde_json::json!({
+        "name":"Site","machine_id":"to","repo_key":"","new_worktree":false
+    }))
+    .unwrap();
+    assert!(!missing.can_setup());
+    missing.repo_key = "host/team/site".into();
+    assert!(missing.can_setup());
+    assert!(
+        serde_json::to_value(missing)
+            .unwrap()
+            .get("source")
+            .is_none()
+    );
+}
 
 fn entry(id: &str, client: &Client) -> (String, String, Client) {
     (id.into(), format!("Machine {id}"), client.clone())

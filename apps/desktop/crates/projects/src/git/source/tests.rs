@@ -237,6 +237,7 @@ fn missing_checkout() -> (Routes, Destination) {
     catalog.include_peer("source", peer);
     let missing = MissingCheckout {
         machine_id: "dest".into(),
+        source: None,
         repo_key: "git.example/team/site".into(),
         name: "Site".into(),
         new_worktree: false,

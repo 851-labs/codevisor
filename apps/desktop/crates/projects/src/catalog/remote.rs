@@ -2,19 +2,19 @@ use serde::{Deserialize, Deserializer};
 use url::Url;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Remote {
-    pub key: String,
-    pub url: String,
+pub(super) enum Remote {
+    Unsupported,
+    Usable { key: String, url: String },
 }
 
 pub(super) fn deserialize<'de, D: Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<Remote>, D::Error> {
     let url = Option::<String>::deserialize(decoder)?;
-    Ok(url.and_then(|url| {
+    Ok(url.map(|url| {
         let url = url.trim();
-        Some(Remote {
-            key: repository(url)?,
+        repository(url).map_or(Remote::Unsupported, |key| Remote::Usable {
+            key,
             url: url.to_owned(),
         })
     }))
@@ -50,7 +50,7 @@ pub(super) fn sign_in_key(raw: &str) -> Option<String> {
     repository(&format!("git@{host}:{path}"))
 }
 
-fn repository(remote: &str) -> Option<String> {
+pub(crate) fn repository(remote: &str) -> Option<String> {
     if remote.contains(['?', '#', '\\'])
         || remote.contains(char::is_control)
         || remote.contains(char::is_whitespace)

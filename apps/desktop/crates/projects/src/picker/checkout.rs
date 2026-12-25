@@ -14,15 +14,17 @@ impl ProjectPicker {
         let Entry::Checkout(missing) = &self.entry else {
             return;
         };
-        let destination = match Checkout::resolve(missing, &self.catalog, &self.routes) {
+        let sheet = match Checkout::resolve(missing, &self.catalog, &self.routes) {
             Ok(Checkout::Existing(project)) => return self.use_checkout(&project, cx),
-            Ok(Checkout::Clone(destination)) => destination,
+            Ok(Checkout::Clone(destination)) => {
+                cx.new(|cx| CloneSheet::new(destination, window, cx))
+            }
+            Ok(Checkout::Publish(plan)) => cx.new(|cx| CloneSheet::publishing(plan, window, cx)),
             Err(error) => {
                 self.error = Some(error.to_string());
                 return;
             }
         };
-        let sheet = cx.new(|cx| CloneSheet::new(destination, window, cx));
         cx.subscribe(&sheet, Self::checkout_event).detach();
         self.page = Page::Checkout(sheet);
         cx.notify();

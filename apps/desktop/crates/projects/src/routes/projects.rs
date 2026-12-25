@@ -89,7 +89,7 @@ impl Route {
         })
     }
 
-    fn installation(&self) -> Option<&str> {
+    pub(crate) fn installation(&self) -> Option<&str> {
         self.instance.get()?.machine_id.as_deref()
     }
 }

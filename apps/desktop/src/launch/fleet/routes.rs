@@ -4,7 +4,7 @@ use desktop_core::{
     navigation::{Navigation, Project},
     sync,
 };
-use desktop_projects::{MissingCheckout, Selection};
+use desktop_projects::{FolderSource, MissingCheckout, Selection};
 
 #[derive(Clone)]
 pub(crate) struct Route {
@@ -71,8 +71,30 @@ fn member<'a>(nav: &'a Navigation, server: &str, key: &str) -> Result<Option<&'a
     Ok(first)
 }
 
-fn destination(mut missing: MissingCheckout, machine: &str, nav: &Navigation) -> Result<Target> {
-    if let Some(project) = member(nav, machine, &missing.repo_key)? {
+fn destination(
+    mut missing: MissingCheckout,
+    machine: &str,
+    instance: Option<&str>,
+    nav: &Navigation,
+) -> Result<Target> {
+    let project = if let Some(source) = &missing.source {
+        ensure!(
+            missing.repo_key.is_empty(),
+            "Choose the source folder again."
+        );
+        if source.on_machine(machine) {
+            Some(
+                instance
+                    .and_then(|id| source.original(nav, machine, id))
+                    .context("The original project changed. Choose the folder again.")?,
+            )
+        } else {
+            None
+        }
+    } else {
+        member(nav, machine, &missing.repo_key)?
+    };
+    if let Some(project) = project {
         return Ok(Target::Pending(Selection {
             id: project.id.clone(),
             name: project.name.clone(),
@@ -95,20 +117,26 @@ pub(super) async fn retarget(from: Option<Route>, to: Route, target: Target) -> 
                 to.verify().await?;
                 return Ok(Target::Missing(MissingCheckout {
                     machine_id: to.machine.id,
+                    source: None,
                     repo_key: String::new(),
                     name: selection.name,
                     new_worktree: selection.new_worktree,
                 }));
             };
             let nav = from.navigation().await?;
-            let key = nav
+            let project = nav
                 .project(&selection.id)
-                .filter(|project| !project.is_scratch && !project.is_bot)
-                .and_then(|p| p.repo_key.clone())
-                .unwrap_or_default();
+                .filter(|project| !project.is_scratch && !project.is_bot);
+            let source = project
+                .filter(|_| !from.client.is_runner())
+                .and_then(|project| {
+                    let instance = from.client.machine_scope(&from.machine)?;
+                    FolderSource::from_navigation(project, &from.machine.id, &instance)
+                });
             MissingCheckout {
                 machine_id: from.machine.id,
-                repo_key: key,
+                source,
+                repo_key: project.and_then(|p| p.repo_key.clone()).unwrap_or_default(),
                 name: selection.name,
                 new_worktree: selection.new_worktree,
             }
@@ -123,7 +151,12 @@ pub(super) async fn retarget(from: Option<Route>, to: Route, target: Target) -> 
         .navigation()
         .await
         .context("Couldn’t load projects on the destination machine.")?;
-    let target = destination(missing, &to.machine.id, &nav)?;
+    let target = destination(
+        missing,
+        &to.machine.id,
+        to.client.machine_scope(&to.machine).as_deref(),
+        &nav,
+    )?;
     if to.client.is_runner() {
         ensure!(
             matches!(target, Target::Pending(_)),
@@ -175,6 +208,7 @@ mod tests {
     fn missing(key: &str) -> MissingCheckout {
         MissingCheckout {
             machine_id: "a".into(),
+            source: None,
             repo_key: key.into(),
             name: "Example".into(),
             new_worktree: true,
@@ -190,7 +224,7 @@ mod tests {
             ],
             ..Navigation::default()
         };
-        let target = destination(missing("repo"), "b", &nav).unwrap();
+        let target = destination(missing("repo"), "b", None, &nav).unwrap();
         assert_eq!(target.selection().unwrap().id, "matched");
         assert!(target.selection().unwrap().new_worktree);
         assert!(target.pending());
@@ -206,7 +240,7 @@ mod tests {
             ..Navigation::default()
         };
         for key in ["", "repo"] {
-            let target = destination(missing(key), "b", &nav).unwrap();
+            let target = destination(missing(key), "b", None, &nav).unwrap();
             let missing = target.missing().unwrap();
             assert_eq!(missing.machine_id, "b");
             assert_eq!(missing.repo_key, key);
@@ -215,7 +249,7 @@ mod tests {
             project("one", Some("repo"), "b"),
             project("two", Some("repo"), "b"),
         ]);
-        assert!(destination(missing("repo"), "b", &nav).is_err());
+        assert!(destination(missing("repo"), "b", None, &nav).is_err());
     }
 
     fn route(server: &str, instance: &str) -> Route {
@@ -224,6 +258,55 @@ mod tests {
             scope: format!("{server}/{instance}"),
             client:Client::new("http://127.0.0.1:22345",None).unwrap(), device:None,
         }
+    }
+
+    #[test]
+    fn unpublished_folders_restore_only_the_original_installation_project_and_path() {
+        let mut source = Navigation {
+            projects: vec![project("folder", None, "a")],
+            ..Navigation::default()
+        };
+        let mut choice = missing("");
+        assert!(!choice.can_setup());
+        choice.source = FolderSource::from_navigation(&source.projects[0], "a", "install");
+        let peer = Navigation {
+            projects: vec![project("folder", None, "b")],
+            ..Navigation::default()
+        };
+        let target = destination(choice, "b", Some("peer"), &peer).unwrap();
+        let missing = target.missing().unwrap().clone();
+        assert!(missing.can_setup());
+        let restored = serde_json::from_slice(&serde_json::to_vec(&missing).unwrap()).unwrap();
+        assert_eq!(missing, restored);
+        assert!(destination(missing.clone(), "a", Some("other"), &source).is_err());
+        assert!(destination(missing.clone(), "a", None, &source).is_err());
+        source.projects[0].repo_key = Some("git/new".into());
+        let original = destination(restored, "a", Some("install"), &source).unwrap();
+        assert_eq!(original.selection().unwrap().id, "folder");
+        source.projects[0].locations[0].folder_path = "/another".into();
+        assert!(destination(missing, "a", Some("install"), &source).is_err());
+    }
+
+    #[test]
+    fn only_a_single_ordinary_project_folder_can_start_new_git_setup() {
+        let eligible = |p: &Project| FolderSource::from_navigation(p, "a", "original").is_some();
+        let mut item = project("site", None, "a");
+        assert!(eligible(&item));
+        item.is_bot = true;
+        assert!(!eligible(&item));
+        item.is_bot = false;
+        item.is_scratch = true;
+        assert!(!eligible(&item));
+        item.is_scratch = false;
+        item.locations.push(item.locations[0].clone());
+        assert!(!eligible(&item));
+        item.locations.remove(1);
+        for invalid in ["", "/", "project", "/root/../escape", "/bad\nname"] {
+            item.locations[0].folder_path = invalid.into();
+            assert!(!eligible(&item));
+        }
+        assert!(!eligible(&project("other", None, "b")));
+        assert!(!eligible(&project("git", Some("repo"), "a")));
     }
 
     #[test]
