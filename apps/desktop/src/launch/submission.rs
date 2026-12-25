@@ -48,7 +48,8 @@ impl Launcher {
         if self.show_commands() {
             return true;
         }
-        if self.attachments.staging()
+        if self.attachments.pending()
+            || self.follow_up_too_large()
             || self.runner_blocker().is_some()
             || self.unsupported_goal()
             || (self.draft.goal && self.updating().is_some())
@@ -166,6 +167,16 @@ impl Launcher {
         }
         if !request.client.is_runner() {
             self.prepare_send(request, None, window, cx);
+            return;
+        }
+        if self.draft.next.staged_files().next().is_some() {
+            self.failed(
+                anyhow::anyhow!(
+                    "This sandbox accepts text only. Remove the follow-up attachments to send."
+                ),
+                window,
+                cx,
+            );
             return;
         }
         let Some(cloud) = self.fleet.cloud.clone().filter(|_| {

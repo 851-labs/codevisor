@@ -34,7 +34,7 @@ fn referenced_ids(data: &Database) -> impl Iterator<Item = Uuid> + '_ {
             .iter()
             .chain(machine.panes.values())
             .chain(pending)
-            .flat_map(|draft| &draft.files);
+            .flat_map(|draft| draft.staged_files());
         let drafts = machine
             .chats
             .values()
@@ -48,7 +48,22 @@ fn referenced_ids(data: &Database) -> impl Iterator<Item = Uuid> + '_ {
     })
 }
 
+pub(crate) fn attachment_scope(installation: &str, session: &str) -> String {
+    format!("{installation}\0{session}")
+}
+
 impl Drafts {
+    pub(crate) fn attachment_store(&self, scope: String) -> desktop_chat::AttachmentStore {
+        let guard = self.clone();
+        let previews = self.clone();
+        desktop_chat::AttachmentStore::new(
+            scope,
+            self.attachments.clone(),
+            move || guard.verify_attachments(),
+            move |file| previews.preview_file(file),
+        )
+    }
+
     pub(crate) fn verify_attachments(&self) -> Result<()> {
         self.profile.checked()?;
         ensure!(

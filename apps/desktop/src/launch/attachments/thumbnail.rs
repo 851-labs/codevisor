@@ -21,24 +21,28 @@ impl Item {
 
 impl Launcher {
     fn remove(&mut self, owner: &Owner, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
-        if self.readonly()
+        if !self.can_edit_files()
             || self.attachments.preview.is_some()
             || !self.attachments.current(owner, &self.draft)
         {
             return;
         }
-        let Some(index) = item.position(&self.draft.files) else {
+        let Some(index) = item.position(self.active_files()) else {
             return;
         };
-        let file = self.draft.files.remove(index);
-        if !self.draft.files.contains(&file) {
-            self.attachments.loading.get_mut().remove(&file);
-            if let Some((_, Preview::Picture(image))) = self.attachments.previews.remove(&file) {
-                cx.drop_image(image, None);
-            }
+        let file = self
+            .attachment_field()
+            .files_mut(&mut self.draft)
+            .remove(index);
+        if !self.active_files().contains(&file) {
+            self.attachments.forget_preview(&file, cx);
         }
         self.save_draft(cx);
-        if !self.draft.files.iter().any(|current| current.id == file.id) {
+        if !self
+            .active_files()
+            .iter()
+            .any(|current| current.id == file.id)
+        {
             self.send_error
                 .take_if(|error| *error == file.reattach_message());
             files::discard_staged(&self.draft.store, vec![file]);
@@ -49,8 +53,7 @@ impl Launcher {
 
     pub(in crate::launch) fn thumbnails(&self, cx: &Context<Self>) -> Stateful<Div> {
         desktop_chat::attachment_strip(&self.attachments.scroll).children(
-            self.draft
-                .files
+            self.active_files()
                 .iter()
                 .enumerate()
                 .map(|(i, file)| self.thumbnail(i, file, cx)),
@@ -82,7 +85,7 @@ impl Launcher {
             .role(Role::Button)
             .aria_label(format!("Preview {name}"))
             .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
-            .when(!self.readonly(), |d| {
+            .when(self.can_edit_files(), |d| {
                 d.cursor_pointer()
                     .tab_index(0)
                     .focus_visible(|s| s.border_2().border_color(cx.theme().ring))
@@ -91,7 +94,7 @@ impl Launcher {
                         this.preview_attachment(&preview_owner, &expected, window, cx);
                     }))
             });
-        let remove = (!self.readonly()).then(|| {
+        let remove = self.can_edit_files().then(|| {
             remove_attachment_button(index, file.label(), cx).on_click(cx.listener(
                 move |this, _, window, cx| {
                     cx.stop_propagation();

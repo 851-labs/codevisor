@@ -1,7 +1,8 @@
 use super::{Delivery, Outbox, OutboxSnapshot, Persistence, Prompt, SavedPrompt};
+use crate::{AttachmentStore, attachments::Chip, staging::StagedFile, upload::MAX_FILES};
 use crate::{BotState, action::SessionApi, composer::QuoteLinks};
 use desktop_core::Client;
-use gpui::App;
+use gpui::{App, AppContext};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -13,6 +14,8 @@ pub struct OpeningMessage {
     pub text: String,
     #[serde(default, skip_serializing_if = "QuoteLinks::is_implicit")]
     pub links: QuoteLinks,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<StagedFile>,
 }
 
 impl OpeningMessage {
@@ -22,6 +25,7 @@ impl OpeningMessage {
             action: Uuid::new_v4(),
             text,
             links,
+            files: Vec::new(),
         }
     }
 
@@ -43,6 +47,7 @@ impl OpeningMessage {
 
 pub struct OpeningBatch {
     api: SessionApi,
+    store: Option<AttachmentStore>,
     snapshot: OutboxSnapshot,
     prompts: Vec<Prompt>,
 }
@@ -52,8 +57,10 @@ fn messages(queue: &[OpeningMessage], runner: bool) -> Option<Vec<Prompt>> {
     let mut prompts = Vec::with_capacity(queue.len());
     for entry in queue {
         let prompt = entry.prompt();
-        if prompt.text.is_empty()
-            || runner && crate::validate_runner_message(&prompt.text, false).is_err()
+        if prompt.text.is_empty() && entry.files.is_empty()
+            || entry.files.len() > MAX_FILES
+            || runner
+                && crate::validate_runner_message(&prompt.text, !entry.files.is_empty()).is_err()
             || [entry.id, entry.action]
                 .into_iter()
                 .any(|id| id.is_nil() || !ids.insert(id))
@@ -71,6 +78,7 @@ impl OpeningBatch {
         machine: String,
         session: &str,
         queue: &[OpeningMessage],
+        store: Option<AttachmentStore>,
     ) -> Option<Self> {
         if machine.is_empty() || session.is_empty() || queue.is_empty() {
             return None;
@@ -81,12 +89,21 @@ impl OpeningBatch {
             session: session.to_owned(),
             messages: prompts
                 .iter()
-                .map(|p| SavedPrompt::capture(p, std::iter::empty()))
-                .collect(),
+                .zip(queue)
+                .map(|(prompt, entry)| {
+                    let uploads = entry
+                        .files
+                        .iter()
+                        .map(|file| store.as_ref()?.staged(file))
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(SavedPrompt::capture(prompt, uploads.into_iter()))
+                })
+                .collect::<Option<Vec<_>>>()?,
             ..Default::default()
         };
         Some(Self {
             api: SessionApi::new(client, session),
+            store,
             snapshot,
             prompts,
         })
@@ -99,6 +116,7 @@ impl OpeningBatch {
     pub fn submit(self, save: impl Fn(&OutboxSnapshot) + 'static, cx: &mut App) {
         let Self {
             api,
+            store,
             snapshot,
             prompts,
         } = self;
@@ -112,14 +130,24 @@ impl OpeningBatch {
         }
         super::super::retire_replaced(&snapshot.machine, &api, cx);
         outbox.update(cx, |outbox, cx| {
+            for (prompt, saved) in prompts.into_iter().zip(&snapshot.messages) {
+                let chips = saved
+                    .uploads
+                    .iter()
+                    .map(|upload| {
+                        let chip = cx.new(|_| upload.restore(store.as_ref(), false));
+                        Chip::resume_staged(&chip, &api.client, cx);
+                        Outbox::observe_upload(&chip, cx);
+                        chip
+                    })
+                    .collect();
+                outbox.entries.push(prompt, chips);
+            }
             outbox.persistence = Persistence::Bound {
                 snapshot,
                 save: Box::new(save),
             };
             outbox.bot = BotState::Ordinary;
-            for prompt in prompts {
-                outbox.entries.push(prompt, Vec::new());
-            }
             outbox.scroll.scroll_to_bottom();
             outbox.drain(cx);
         });
@@ -132,6 +160,23 @@ mod tests {
 
     fn message(text: &str) -> OpeningMessage {
         OpeningMessage::new(text.to_owned(), QuoteLinks::default())
+    }
+
+    #[test]
+    fn attachment_only_follow_ups_require_a_file_store_and_an_ordinary_chat() {
+        let mut entry = message("");
+        let file = StagedFile {
+            id: Uuid::from_u128(3),
+            name: "file.txt".into(),
+        };
+        entry.files.push(file.clone());
+        let mut entries = [message("first"), entry];
+        assert!(messages(&entries, true).is_none());
+        assert_eq!(messages(&entries, false).unwrap().len(), 2);
+        let client = Client::new("https://example.invalid", None).unwrap();
+        assert!(OpeningBatch::new(client, "peer".into(), "session", &entries, None).is_none());
+        entries[1].files.resize(MAX_FILES + 1, file);
+        assert!(messages(&entries, false).is_none());
     }
 
     #[test]

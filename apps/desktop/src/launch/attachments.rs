@@ -1,22 +1,16 @@
+mod field;
 mod gallery;
+mod picker;
 mod thumbnail;
+use field::Field;
 
 use super::{
     ActiveDraft, Launcher, Promotion,
     files::{self, PendingFiles, Preview, Source, StagedFile},
 };
 use desktop_transcript::TranscriptPane;
-use desktop_ui::{icon, run};
-use gpui::Entity;
-use gpui::{
-    Anchor, ClipboardEntry, ClipboardItem, Context, PathPromptOptions, Task, Window, prelude::*, px,
-};
-use gpui_component::{
-    ActiveTheme, Disableable, Sizable,
-    button::{Button, ButtonVariants},
-    menu::{DropdownMenu, PopupMenuItem},
-};
-use gpui_kit_assets::IconName;
+use desktop_ui::run;
+use gpui::{ClipboardEntry, ClipboardItem, Context, Entity, Task, Window};
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc};
 
 use desktop_chat::composer::MAX_FILES as LIMIT;
@@ -27,6 +21,8 @@ const RUNNER_ATTACHMENTS_UNAVAILABLE: &str =
 pub(super) struct Attachments {
     session: Arc<()>,
     staging: Option<Batch>,
+    picking: bool,
+    ready: Option<tokio::sync::oneshot::Sender<()>>,
     scroll: gpui::ScrollHandle,
     pub error: Option<String>,
     queued: Vec<Source>,
@@ -42,6 +38,7 @@ struct Owner {
 }
 
 struct Batch {
+    field: Field,
     _task: Task<()>,
     count: usize,
 }
@@ -71,7 +68,9 @@ impl Attachments {
         file: StagedFile,
         preview: Preview,
     ) {
-        if !self.current(owner, draft) || !draft.files.contains(&file) {
+        if !self.current(owner, draft)
+            || !(draft.files.contains(&file) || draft.next.files.contains(&file))
+        {
             return;
         }
         self.loading.get_mut().remove(&file);
@@ -88,8 +87,14 @@ impl Attachments {
 impl ActiveDraft {
     fn owns_attachments(&self) -> bool {
         match self.saved() {
-            Some(saved) => saved.files == self.files,
-            None => self.slot.is_none() && self.files.is_empty(),
+            Some(saved) => {
+                saved.files == self.files && saved.next.staged_files().eq(self.next.staged_files())
+            }
+            None => {
+                self.slot.is_none()
+                    && self.files.is_empty()
+                    && self.next.staged_files().next().is_none()
+            }
         }
     }
 }
@@ -110,102 +115,25 @@ fn clipboard_files(item: &ClipboardItem, runner: bool) -> Result<Vec<Source>, &'
 }
 
 impl Launcher {
-    pub(super) fn attach_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let owner = cx.weak_entity();
-        Button::new("attach")
-            .ghost()
-            .xsmall()
-            .size(px(26.))
-            .rounded(px(13.))
-            .accessibility_label("Attach")
-            .tooltip("Attach")
-            .child(icon(IconName::Plus, 14.).text_color(cx.theme().muted_foreground))
-            .disabled(self.readonly())
-            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-                let choice = |label: &'static str, glyph: IconName, photos| {
-                    let owner = owner.clone();
-                    PopupMenuItem::new(label)
-                        .icon(glyph)
-                        .on_click(move |_, window, cx| {
-                            let _ = owner.update(cx, |this, cx| this.attach(photos, window, cx));
-                        })
-                };
-                menu.item(choice("Photos", IconName::Image, true))
-                    .item(choice("Files", IconName::File, false))
-            })
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                if *open {
-                    this.dismiss_commands(cx);
-                }
-            }))
-    }
-
-    fn attach(&mut self, photos: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.readonly() || self.runner_destination() {
-            return;
-        }
-        let owner = self.attachments.owner(&self.draft);
-        let slot = self.draft.slot.as_ref().map(|slot| slot.id);
-        let paths = desktop_ui::prompt_for_paths(
-            cx,
-            PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: true,
-                prompt: Some(
-                    if photos {
-                        "Attach Photos"
-                    } else {
-                        "Attach Files"
-                    }
-                    .into(),
-                ),
-            },
-        );
-        cx.spawn_in(window, async move |weak, cx| {
-            let Ok(result) = paths.await else { return };
-            let _ = weak.update_in(cx, |this, window, cx| {
-                if !this.attachments.current(&owner, &this.draft)
-                    || slot != this.draft.slot.as_ref().map(|slot| slot.id)
-                    || this.readonly()
-                {
-                    return;
-                }
-                match result {
-                    Ok(Some(paths)) => {
-                        let (valid, rejected): (Vec<_>, Vec<_>) = paths
-                            .into_iter()
-                            .partition(|path| !photos || desktop_chat::is_photo(path));
-                        this.add_files(valid, window, cx);
-                        if !rejected.is_empty() && !this.runner_destination() {
-                            this.attachments.error =
-                                Some("Choose an image or use Files to attach other items.".into());
-                            cx.notify();
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        this.attachments.error = Some(error.to_string());
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-
     #[cfg(target_os = "linux")]
     pub(super) fn clipboard(&self, cx: &Context<Self>) -> gpui::Div {
         let owner = self.attachments.owner(&self.draft);
+        let field = self.attachment_field();
+        let editor = self
+            .following
+            .as_ref()
+            .filter(|_| field == Field::FollowUp)
+            .map_or(&self.editor, |next| &next.editor);
         let slot = self.draft.slot.as_ref().map(|slot| slot.id);
         desktop_chat::composer::file_paste(
-            desktop_chat::composer::quote_clipboard(&self.editor),
-            &self.editor,
+            desktop_chat::composer::quote_clipboard(editor),
+            editor,
             cx,
             move |this, item, _, cx| {
                 if this.attachments.current(&owner, &this.draft)
                     && slot == this.draft.slot.as_ref().map(|slot| slot.id)
-                    && !this.readonly()
+                    && field == this.attachment_field()
+                    && this.can_edit_files()
                 {
                     this.paste(item, cx);
                 }
@@ -236,10 +164,10 @@ impl Launcher {
     }
 
     pub(super) fn drop_slots(&self) -> usize {
-        if self.readonly() || self.runner_destination() || !self.draft.owns_attachments() {
+        if !self.accepts_files() || !self.draft.owns_attachments() {
             return 0;
         }
-        self.attachments.slots(self.draft.files.len())
+        self.attachments.slots(self.occupied())
     }
 
     pub(super) fn drop_files(
@@ -248,7 +176,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.readonly() || self.runner_destination() {
+        if !self.accepts_files() {
             return;
         }
         match desktop_chat::composer::dropped_paths(files.paths(), self.drop_slots()) {
@@ -282,7 +210,7 @@ impl Launcher {
             cx.notify();
             return;
         }
-        if self.readonly() || sources.is_empty() || !self.draft.owns_attachments() {
+        if !self.accepts_files() || sources.is_empty() || !self.draft.owns_attachments() {
             return;
         }
         let mut seen = std::collections::HashSet::new();
@@ -290,17 +218,17 @@ impl Launcher {
             Source::File(path) => seen.insert(path.clone()),
             Source::Image(_) | Source::Annotation(..) | Source::Workspace(_) => true,
         });
-        if !self.attachments.fits(self.draft.files.len(), sources.len()) {
+        if !self.attachments.fits(self.occupied(), sources.len()) {
             self.attachments.error = Some(format!("Attach up to {LIMIT} files per message."));
             cx.notify();
             return;
         }
         self.attachments.error = None;
         self.attachments.queued.extend(sources);
-        self.stage_next(cx);
+        self.stage_next(self.attachment_field(), cx);
     }
 
-    fn stage_next(&mut self, cx: &mut Context<Self>) {
+    fn stage_next(&mut self, field: Field, cx: &mut Context<Self>) {
         if self.attachments.staging() || self.attachments.queued.is_empty() {
             return;
         }
@@ -319,39 +247,47 @@ impl Launcher {
                     || matches!(this.promotion, Promotion::Locked)
                 {
                     this.attachments.queued.clear();
+                    this.attachments.resume_chat();
                     return;
                 }
-                if let Err(error) = result.and_then(|pending| this.accept_files(pending, cx)) {
+                if let Err(error) = result.and_then(|pending| this.accept_files(pending, field, cx))
+                {
                     this.attachments.error = Some(error.to_string());
                 }
-                this.stage_next(cx);
+                this.stage_next(field, cx);
                 if !this.attachments.staging() {
+                    this.attachments.resume_chat();
                     this.resume_after_staging(cx);
                 }
             },
         );
-        self.attachments.staging = Some(Batch { _task: task, count });
+        self.attachments.staging = Some(Batch {
+            _task: task,
+            count,
+            field,
+        });
         cx.notify();
     }
 
     fn accept_files(
         &mut self,
         pending: PendingFiles,
+        field: Field,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         let files = pending.files()?;
-        let count = self.draft.files.len();
-        self.draft.files.extend_from_slice(&files);
+        let count = field.files(&self.draft).len();
+        field.files_mut(&mut self.draft).extend_from_slice(&files);
         self.save_draft(cx);
         if !self.draft.owns_attachments() {
-            self.draft.files.truncate(count);
+            field.files_mut(&mut self.draft).truncate(count);
             anyhow::bail!("This draft has changed.");
         }
         pending.keep();
         if !files.is_empty() {
             self.attachments
                 .scroll
-                .scroll_to_item(self.draft.files.len() - 1);
+                .scroll_to_item(field.files(&self.draft).len() - 1);
         }
         self.load_previews(&files, cx);
         Ok(())

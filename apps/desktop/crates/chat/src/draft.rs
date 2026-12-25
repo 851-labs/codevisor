@@ -191,10 +191,10 @@ impl DraftState {
 
 impl ChatPane {
     pub(crate) fn draft_notice(&self) -> Option<&'static str> {
-        if !self.api.client.is_runner() {
-            return None;
+        if self.api.client.is_runner() {
+            return self.draft.runner_notice(!self.files.is_empty());
         }
-        self.draft.runner_notice(!self.files.is_empty())
+        files::attachment_notice(self.files.len())
     }
 
     pub fn restore_draft(

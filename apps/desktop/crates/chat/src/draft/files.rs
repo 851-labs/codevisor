@@ -33,7 +33,26 @@ pub(super) fn serialize<S: Serializer>(files: &[Upload], serializer: S) -> Resul
     list.end()
 }
 
+pub(super) fn attachment_notice(count: usize) -> Option<&'static str> {
+    (count > crate::upload::MAX_FILES)
+        .then_some("This draft has too many attachments. Remove some files before sending.")
+}
+
 impl ComposerDraft {
+    pub fn with_staged_files(
+        mut self,
+        files: &[StagedFile],
+        store: &crate::AttachmentStore,
+    ) -> Option<Self> {
+        if attachment_notice(self.attachments.len().saturating_add(files.len())).is_some() {
+            return None;
+        }
+        for file in files {
+            self.attachments.push(store.staged(file)?);
+        }
+        Some(self)
+    }
+
     pub fn unsent(prompt: String, goal: bool, files: &[StagedFile], scope: &str) -> Self {
         Self {
             prompt,

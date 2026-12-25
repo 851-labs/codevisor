@@ -61,6 +61,15 @@ impl Owner {
         self.instance.as_deref().filter(|id| !id.trim().is_empty())
     }
 
+    pub(crate) fn launch_installation(scope: &str, server: &str, instance: &str) -> Option<String> {
+        let owner: Self = serde_json::from_str(scope).ok()?;
+        (owner.runner.is_none()
+            && owner.server == server
+            && owner.instance() == Some(instance)
+            && owner.pending_scope() == scope)
+            .then(|| owner.installation_key())
+    }
+
     pub fn direct_origin(&self) -> Option<&str> {
         if let Route::Direct(origin) = &self.route {
             Some(origin)
