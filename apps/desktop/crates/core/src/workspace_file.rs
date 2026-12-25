@@ -61,7 +61,7 @@ impl WorkspaceFile {
         Ok(())
     }
 
-    pub async fn write_to(&self, mut output: impl AsyncWrite + Unpin, limit: u64) -> Result<()> {
+    pub async fn write_to(&self, mut output: impl AsyncWrite + Unpin, limit: u64) -> Result<u64> {
         let client = self
             .origin
             .upgrade()
@@ -96,14 +96,14 @@ impl WorkspaceFile {
             bytes.accept(chunk.len() as u64)?;
             output.write_all(&chunk).await?;
         }
-        bytes.finish()?;
+        let size = bytes.finish()?;
         output.flush().await?;
         client
             .verify_connection()
             .await
             .context("Couldn’t verify the file source.")?;
         ensure!(self.available(), "The file source changed.");
-        Ok(())
+        Ok(size)
     }
 }
 
@@ -154,12 +154,12 @@ impl Transfer {
         Ok(())
     }
 
-    fn finish(self) -> Result<()> {
+    fn finish(self) -> Result<u64> {
         ensure!(
             self.expected.is_none_or(|size| self.received == size),
             "The file transfer was incomplete."
         );
-        Ok(())
+        Ok(self.received)
     }
 }
 

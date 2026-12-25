@@ -1,6 +1,9 @@
 pub mod attachment;
 pub mod clipboard;
 pub mod document;
+#[cfg(target_os = "linux")]
+#[path = "drag/linux.rs"]
+pub mod drag;
 #[cfg(target_os = "macos")]
 pub mod drag;
 pub mod keyboard;

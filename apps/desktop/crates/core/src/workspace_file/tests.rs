@@ -77,7 +77,7 @@ fn streamed_copies_require_complete_bounded_data_including_for_unknown_lengths()
         let mut transfer = Transfer::new(4, total).unwrap();
         transfer.accept(1).unwrap();
         transfer.accept(3).unwrap();
-        transfer.finish().unwrap();
+        assert_eq!(transfer.finish().unwrap(), 4);
     }
-    Transfer::new(1, Some(0)).unwrap().finish().unwrap();
+    assert_eq!(Transfer::new(1, Some(0)).unwrap().finish().unwrap(), 0);
 }

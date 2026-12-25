@@ -26,16 +26,22 @@ fn draggable(root: &str, entry: &Entry) -> bool {
 pub(super) fn preview(
     file: &WorkspaceFile,
     _: Point<Pixels>,
-    _: &mut Window,
+    _window: &mut Window,
     cx: &mut App,
 ) -> Entity<Preview> {
+    #[cfg(target_os = "linux")]
+    let export = desktop_media::drag::Export::begin(file, _window, cx);
     cx.new(|_| Preview {
+        #[cfg(target_os = "linux")]
+        export,
         name: file.name().to_owned(),
         folder: file.is_directory(),
     })
 }
 
 pub(super) struct Preview {
+    #[cfg(target_os = "linux")]
+    export: Option<Entity<desktop_media::drag::Export>>,
     name: String,
     folder: bool,
 }
@@ -47,7 +53,7 @@ impl Render for Preview {
         } else {
             IconName::File
         };
-        row()
+        let preview = row()
             .gap_1()
             .px_2()
             .py_1()
@@ -60,7 +66,12 @@ impl Render for Preview {
             .text_sm()
             .shadow_md()
             .child(icon(glyph, 14.))
-            .child(gpui::div().min_w_0().truncate().child(self.name.clone()))
+            .child(gpui::div().min_w_0().truncate().child(self.name.clone()));
+        #[cfg(target_os = "linux")]
+        let preview = preview.when_some(self.export.as_ref(), |preview, export| {
+            desktop_media::drag::Export::track(export, preview)
+        });
+        preview
     }
 }
 
