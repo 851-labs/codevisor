@@ -79,6 +79,7 @@ static void CVBSetFormURL(void *context, const char *url) {
 
 @interface CVBWebView ()
 @property(nonatomic, copy) NSURL *openingLink;
+@property(nonatomic, strong) WKNavigation *activeNavigation;
 @end
 
 @implementation CVBWebView
@@ -253,7 +254,7 @@ static void CVBSetFormURL(void *context, const char *url) {
             NSInteger status = ((NSHTTPURLResponse *)response.response).statusCode;
             if ((_plugin && status >= 400) || (!_plugin && status == 502 && response.response.expectedContentLength == 0)) {
                 _failed = YES;
-                cvb_error(_context, (int)status);
+                cvb_load_error(_context, (int)status, _plugin ? NULL : response.response.URL.absoluteString.UTF8String);
                 reply(WKNavigationResponsePolicyCancel);
                 return;
             }
@@ -281,6 +282,7 @@ static void CVBSetFormURL(void *context, const char *url) {
 
 - (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
     _openingLink = nil;
+    _activeNavigation = navigation;
     _failed = NO;
     _loading = YES;
     [self publish];
@@ -291,23 +293,29 @@ static void CVBSetFormURL(void *context, const char *url) {
 }
 
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
+    if (_activeNavigation && _activeNavigation != navigation) return;
+    _activeNavigation = nil;
     _loading = NO;
     [self publish];
 }
 
-- (void)fail:(NSError *)error {
+- (void)fail:(NSError *)error navigation:(WKNavigation *)navigation {
+    if (_activeNavigation && _activeNavigation != navigation) return;
+    _activeNavigation = nil;
     if (!_context || CVBNavigationCancelled(error)) return;
     _loading = NO;
     _failed = YES;
-    cvb_error(_context, [error.domain isEqualToString:NSURLErrorDomain] ? (int)error.code : -1);
+    NSURL *url = error.userInfo[NSURLErrorFailingURLErrorKey];
+    cvb_load_error(_context, [error.domain isEqualToString:NSURLErrorDomain] ? (int)error.code : -1,
+                   !_plugin && [url isKindOfClass:NSURL.class] ? url.absoluteString.UTF8String : NULL);
 }
 
 - (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    [self fail:error];
+    [self fail:error navigation:navigation];
 }
 
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
-    [self fail:error];
+    [self fail:error navigation:navigation];
 }
 
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {

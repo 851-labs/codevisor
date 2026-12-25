@@ -104,6 +104,18 @@ fn browsing(web: &webkit2gtk::WebView, sender: &Events, initial: Option<popup::N
                 return true;
             }
             let status = http.status_code();
+            if !plugin
+                && Failure::empty_gateway(
+                    status,
+                    http.http_headers()
+                        .and_then(|headers| headers.one("Content-Length"))
+                        .as_deref(),
+                )
+            {
+                events.failed_load(Failure::Http(502), &uri);
+                decision.ignore();
+                return true;
+            }
             let attachment = http
                 .http_headers()
                 .and_then(|headers| headers.one("Content-Disposition"))
@@ -160,14 +172,13 @@ fn load_failed(events: &Events, uri: &str, error: &glib::Error) {
     use gtk::gio::IOErrorEnum;
 
     if error.matches(NetworkError::Cancelled)
+        || error.matches(IOErrorEnum::Cancelled)
         || error.matches(PolicyError::FrameLoadInterruptedByPolicyChange)
     {
         return;
     }
     let reason = if events.is_preview() {
-        if error.matches(IOErrorEnum::Cancelled)
-            || (!uri.is_empty() && !events.allow(uri, Frame::Main))
-        {
+        if !uri.is_empty() && !events.allow(uri, Frame::Main) {
             return;
         }
         Failure::Unavailable
@@ -177,12 +188,16 @@ fn load_failed(events: &Events, uri: &str, error: &glib::Error) {
         match error.kind::<IOErrorEnum>() {
             Some(IOErrorEnum::TimedOut) => Failure::Timeout,
             Some(IOErrorEnum::HostNotFound) => Failure::Dns,
-            Some(IOErrorEnum::NetworkUnreachable) => Failure::Offline,
+            Some(IOErrorEnum::NotConnected) => Failure::Offline,
+            Some(IOErrorEnum::HostUnreachable | IOErrorEnum::NetworkUnreachable) => {
+                Failure::Unreachable
+            }
+            Some(IOErrorEnum::BrokenPipe) => Failure::Interrupted,
             Some(IOErrorEnum::ConnectionRefused) => Failure::Refused,
             _ => Failure::Network,
         }
     };
-    events.send(Event::Failed(reason));
+    events.failed_load(reason, uri);
 }
 
 fn link_menu(web: &webkit2gtk::WebView, events: Events) {
@@ -237,6 +252,35 @@ fn snapshot(view: &webkit2gtk::WebView, events: &Events, loading: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_current_navigation_failures_have_retry_addresses() {
+        let (sender, messages) = async_channel::unbounded();
+        let events = Events {
+            sender,
+            plugin: None,
+            password: None,
+            popup: None,
+            preview: None,
+        };
+        let url = "http://proxy.localhost:4312/second";
+        let failure = |kind| load_failed(&events, url, &glib::Error::new(kind, "network"));
+        use gtk::gio::IOErrorEnum;
+        failure(IOErrorEnum::Cancelled);
+        assert!(messages.is_empty());
+        for (kind, failure_type) in [
+            (IOErrorEnum::ConnectionRefused, Failure::Refused),
+            (IOErrorEnum::NetworkUnreachable, Failure::Unreachable),
+            (IOErrorEnum::BrokenPipe, Failure::Interrupted),
+        ] {
+            failure(kind);
+            let Ok(Event::FailedAt(reason, url)) = messages.try_recv() else {
+                panic!()
+            };
+            assert_eq!(reason, failure_type);
+            assert_eq!(url.as_str(), "http://localhost:4312/second");
+        }
+    }
 
     #[test]
     fn preview_replacements_and_blocked_navigations_do_not_fail_the_current_document() {

@@ -345,24 +345,34 @@ extern "C" fn cvb_model_loaded(events: &Events) {
 
 #[unsafe(no_mangle)]
 extern "C" fn cvb_error(events: &Events, code: i32) {
+    events.send(Event::Failed(web_failure(events, code)));
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn cvb_load_error(events: &Events, code: i32, url: *const c_char) {
+    events.failed_load(web_failure(events, code), &unsafe { string(url) });
+}
+
+fn web_failure(events: &Events, code: i32) -> Failure {
     #[cfg(debug_assertions)]
     if std::env::var("CODEVISOR_DESKTOP_PROXY_TRACE").as_deref() == Ok("1") {
         eprintln!("WebKit navigation failure {code}");
     }
-    let failure = match code {
+    match code {
         -2 => Failure::Terminated,
         -1 if events.is_preview() => Failure::Unavailable,
         -1001 => Failure::Timeout,
         -1003 | -1006 => Failure::Dns,
         -1004 => Failure::Refused,
+        -1005 => Failure::Interrupted,
         -1007 => Failure::Redirects,
         -1009 => Failure::Offline,
-        -1206..=-1200 => Failure::Certificate,
+        -1206..=-1201 => Failure::Certificate,
+        -1200 => Failure::Insecure,
         401 => Failure::Unauthorized,
         400..=599 => Failure::Http(code as u16),
         _ => Failure::Network,
-    };
-    events.send(Event::Failed(failure));
+    }
 }
 
 #[unsafe(no_mangle)]

@@ -1,4 +1,4 @@
-use super::super::{cvb_error, cvb_page_closed};
+use super::super::{cvb_error, cvb_load_error, cvb_page_closed};
 use super::{cvb_allow, cvb_allow_popup, cvb_redirect_form, string};
 use crate::{
     BrowserLinkDestination, BrowserRoute,
@@ -49,6 +49,27 @@ fn webkit_preview_allows_only_about_blank_main_frame_actions_and_responses() {
     }
     assert!(!unsafe { cvb_allow(&events, ptr::null(), 0, false, false, false) });
     assert!(inbox.is_empty());
+}
+
+#[test]
+fn failed_provisional_navigation_reports_its_own_address_for_retry() {
+    let (_profiles, browser, inbox) = browser();
+    unsafe {
+        cvb_load_error(
+            &browser,
+            -1005,
+            c"http://proxy.localhost:4500/second".as_ptr(),
+        );
+    }
+    let Ok(Event::FailedAt(Failure::Interrupted, target)) = inbox.try_recv() else {
+        panic!();
+    };
+    assert_eq!(target.as_str(), "http://localhost:4500/second");
+    unsafe { cvb_load_error(&browser, -1200, ptr::null()) };
+    assert!(matches!(
+        inbox.try_recv(),
+        Ok(Event::Failed(Failure::Insecure))
+    ));
 }
 
 #[test]

@@ -38,9 +38,11 @@ impl BrowserPane {
             Event::Popup(..) | Event::Route(crate::BrowserRoute::DeveloperTools) => {
                 self.retention.protect()
             }
-            Event::State(_) | Event::Navigate(_) | Event::Failed(_) | Event::Download(..) => {
-                self.retention.invalidate()
-            }
+            Event::State(_)
+            | Event::Navigate(_)
+            | Event::Failed(_)
+            | Event::FailedAt(..)
+            | Event::Download(..) => self.retention.invalidate(),
             _ => {}
         }
         match event {
@@ -139,7 +141,11 @@ impl BrowserPane {
                     }
                 }
             }
-            Event::Failed(reason) => {
+            Event::Failed(reason) | Event::FailedAt(reason, _) => {
+                if let Event::FailedAt(_, url) = event {
+                    self.page.url = url;
+                    self.update_address(window, cx);
+                }
                 #[cfg(target_os = "macos")]
                 if self
                     .session
@@ -245,6 +251,7 @@ impl BrowserPane {
     }
 
     pub(super) fn show_error(&mut self, error: PageError, cx: &mut Context<Self>) {
+        self.diagnosis = None;
         self.activation.cancel();
         if let Some(c) = &mut self.controls {
             c.zoom_popover = None;
@@ -265,17 +272,16 @@ impl BrowserPane {
             return;
         }
         self.show_error(PageError::load(reason, &self.page.url), cx);
-        if matches!(
-            reason,
-            Failure::Network | Failure::Http(502) | Failure::Refused
-        ) {
+        if reason.needs_diagnosis() {
             let client = self.client.clone();
             let url = self.page.url.clone();
+            let target = url.clone();
             self.diagnosis = Some(desktop_ui::run(
                 cx,
                 async move { Ok(PageError::diagnose(client, url).await) },
-                |pane, response, cx| {
+                move |pane, response, cx| {
                     if let Ok(Some(error)) = response
+                        && pane.page.url == target
                         && matches!(pane.phase, Phase::Failed(_))
                     {
                         pane.show_error(error, cx);

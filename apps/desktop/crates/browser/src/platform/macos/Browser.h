@@ -12,6 +12,7 @@ extern void cvb_page_closed(const void *context);
 extern bool cvb_link(const void *context, const char *url, int index, bool shift);
 extern void cvb_state(const void *context, const char *url, const char *title, bool loading, bool back, bool forward);
 extern void cvb_error(const void *context, int code);
+extern void cvb_load_error(const void *context, int code, const char *url);
 extern void cvb_message(const void *context, const char *source, const char *json);
 extern void cvb_evaluated(const void *context, uint8_t query, uint64_t revision, const char *json);
 
