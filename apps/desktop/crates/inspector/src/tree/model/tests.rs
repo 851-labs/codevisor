@@ -328,3 +328,29 @@ fn a_known_link_is_not_a_transfer_folder_or_parent() {
     assert!(!model.available("/repo/src/nested", true));
     assert!(model.available("/repo", true));
 }
+
+#[test]
+fn repeated_entries_cannot_produce_duplicate_rows_in_a_directory_or_search() {
+    let mut model = Model::new("/repo".into());
+    let entries = || {
+        listing(
+            r#"{"entries":[
+        {"name":"one.md","path":"/repo/one.md","isDirectory":false},
+        {"name":"two.md","path":"/repo/two.md","isDirectory":false},
+        {"name":"one.md","path":"/repo/one.md","isDirectory":false}
+    ]}"#,
+        )
+    };
+    let check = |model: &Model| {
+        let names = model
+            .rows
+            .iter()
+            .map(|row| row.entry.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(names, ["one.md", "two.md"]);
+    };
+    model.list("/repo".into(), entries());
+    check(&model);
+    model.search(Some(entries().entries));
+    check(&model);
+}

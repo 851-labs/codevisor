@@ -10,7 +10,21 @@ use std::collections::HashSet;
 
 enum Choice {
     Header(String),
-    Entry(Arc<Entry>),
+    Entry(Arc<Entry>, Section),
+}
+
+enum Section {
+    Recent,
+    Workspace,
+}
+
+impl Section {
+    fn row_id(&self, entry: &Entry) -> ElementId {
+        match self {
+            Self::Recent => format!("recent-file-{}", entry.path).into(),
+            Self::Workspace => entry.row_id(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -42,16 +56,23 @@ impl Picker {
         self.choices.clear();
         self.retired.retain(|path| model.index(path).is_none());
         if !model.searching {
+            let mut seen = HashSet::new();
             let mut recent = self
                 .recent
                 .iter()
                 .filter(|entry| {
-                    !self.retired.contains(&entry.path) && model.available(&entry.path, false)
+                    !self.retired.contains(&entry.path)
+                        && model.available(&entry.path, false)
+                        && seen.insert(entry.path.as_str())
                 })
                 .peekable();
             if recent.peek().is_some() {
                 self.choices.push(Choice::Header("Recent".into()));
-                self.choices.extend(recent.cloned().map(Choice::Entry));
+                self.choices.extend(
+                    recent
+                        .cloned()
+                        .map(|file| Choice::Entry(file, Section::Recent)),
+                );
             }
             if !model.rows.is_empty() {
                 let root = paths::name(model.root.trim_end_matches(['/', '\\']));
@@ -66,19 +87,19 @@ impl Picker {
             model
                 .rows
                 .iter()
-                .map(|row| Choice::Entry(row.entry.clone())),
+                .map(|row| Choice::Entry(row.entry.clone(), Section::Workspace)),
         );
         self.cursor = self
             .choices
             .iter()
-            .position(|c| matches!(c, Choice::Entry(_)));
+            .position(|c| matches!(c, Choice::Entry(..)));
     }
 
     fn step(&mut self, forward: bool) -> Option<usize> {
         let mut index = self.cursor?;
         loop {
             index = index.checked_add_signed(if forward { 1 } else { -1 })?;
-            if let Choice::Entry(_) = self.choices.get(index)? {
+            if let Choice::Entry(..) = self.choices.get(index)? {
                 self.cursor = Some(index);
                 return Some(index);
             }
@@ -87,7 +108,7 @@ impl Picker {
 
     fn choose(&mut self, entry: &Arc<Entry>) -> bool {
         let Some(index) = self.choices.iter().position(
-            |choice| matches!(choice, Choice::Entry(current) if Arc::ptr_eq(current, entry)),
+            |choice| matches!(choice, Choice::Entry(current, _) if Arc::ptr_eq(current, entry)),
         ) else {
             return false;
         };
@@ -96,7 +117,7 @@ impl Picker {
     }
 
     fn selection(&self, new_tab: bool) -> Option<Selection> {
-        let Choice::Entry(entry) = self.choices.get(self.cursor?)? else {
+        let Choice::Entry(entry, _) = self.choices.get(self.cursor?)? else {
             return None;
         };
         Some(if entry.is_directory {
@@ -188,7 +209,7 @@ impl Tree {
         let Some(choice) = picker.choices.get(index) else {
             return div().into_any_element();
         };
-        let entry = match choice {
+        let (entry, section) = match choice {
             Choice::Header(title) => {
                 return line
                     .child(
@@ -199,14 +220,14 @@ impl Tree {
                     )
                     .into_any_element();
             }
-            Choice::Entry(entry) => entry,
+            Choice::Entry(entry, section) => (entry, section),
         };
         let relative = paths::relative(&self.model.root, &entry.path);
         let parent = paths::parent(&relative);
         let active = picker.cursor == Some(index);
         let tip = entry.path.clone();
         let clicked = entry.clone();
-        line.id(entry.row_id())
+        line.id(section.row_id(entry))
             .role(Role::Button)
             .aria_label(relative.clone())
             .rounded(px(6.))
@@ -337,106 +358,4 @@ impl Tree {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Choice, Entry, Model, Picker, Selection};
-    use std::sync::Arc;
-
-    fn entry(name: &str, folder: bool) -> Entry {
-        Entry {
-            path: format!("/repo/{name}"),
-            name: crate::paths::name(name).into(),
-            is_directory: folder,
-            is_symbolic_link: false,
-        }
-    }
-
-    #[test]
-    fn arrows_skip_headers_and_return_uses_the_requested_destination() {
-        let mut model = Model::new("/repo".into());
-        model.list(
-            "/repo".into(),
-            super::Listing {
-                path: Some("/repo".into()),
-                entries: vec![entry("src", true), entry("main.rs", false)],
-                skipped_directories: 0,
-                truncated: false,
-            },
-        );
-        let mut picker = Picker {
-            recent: vec![
-                Arc::new(entry("gone.md", false)),
-                Arc::new(entry("src/notes.md", false)),
-            ],
-            ..Picker::default()
-        };
-        picker.rebuild(&model);
-        assert!(matches!(picker.choices[0], Choice::Header(_)));
-        assert_eq!(
-            picker.selection(false),
-            Some(Selection::Current("/repo/src/notes.md".into()))
-        );
-        assert_eq!(picker.step(true), Some(3));
-        assert_eq!(
-            picker.selection(false),
-            Some(Selection::Search("/repo/src".into()))
-        );
-        assert_eq!(picker.step(true), Some(4));
-        assert_eq!(picker.step(true), None);
-        assert_eq!(
-            picker.selection(true),
-            Some(Selection::NewTab("/repo/main.rs".into()))
-        );
-        assert_eq!(picker.step(false), Some(3));
-        assert_eq!(picker.step(false), Some(1));
-        model.search(Some(vec![entry("matched.rs", false)]));
-        picker.rebuild(&model);
-        assert_eq!(picker.cursor, Some(0));
-        assert_eq!(picker.choices.len(), 1);
-        model.search(Some(Vec::new()));
-        picker.rebuild(&model);
-        assert_eq!(picker.selection(false), None);
-    }
-
-    #[test]
-    fn a_removed_recent_under_an_unlisted_folder_stays_hidden_until_seen_again() {
-        let mut model = Model::new("/repo".into());
-        let mut picker = Picker {
-            recent: vec![
-                Arc::new(entry("src/old.md", false)),
-                Arc::new(entry("src2/other.md", false)),
-            ],
-            ..Picker::default()
-        };
-        picker.retire(&model.invalidate(["/repo/src"]));
-        picker.rebuild(&model);
-        assert_eq!(
-            picker.selection(false),
-            Some(Selection::Current("/repo/src2/other.md".into()))
-        );
-        model.search(Some(vec![entry("src/old.md", false)]));
-        picker.rebuild(&model);
-        model.search(None);
-        picker.rebuild(&model);
-        assert_eq!(
-            picker.selection(false),
-            Some(Selection::Current("/repo/src/old.md".into()))
-        );
-    }
-
-    #[test]
-    fn an_old_click_cannot_open_the_new_result_at_the_same_position() {
-        let mut model = Model::new("/repo".into());
-        let mut picker = Picker::default();
-        model.search(Some(vec![entry("before", false)]));
-        picker.rebuild(&model);
-        let before = model.rows[0].entry.clone();
-        model.search(Some(vec![entry("after", false)]));
-        picker.rebuild(&model);
-        assert!(!picker.choose(&before));
-        assert!(picker.choose(&model.rows[0].entry));
-        assert_eq!(
-            picker.selection(false),
-            Some(Selection::Current("/repo/after".into()))
-        );
-    }
-}
+mod tests;

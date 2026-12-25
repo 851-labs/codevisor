@@ -1,0 +1,86 @@
+use crate::desk::{Desk, Destination};
+use gpui::Window;
+
+#[derive(Default)]
+pub(in crate::desk) struct OpenFocus(u64);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::desk) struct FocusRequest {
+    source: Option<Destination>,
+    revision: u64,
+}
+
+impl OpenFocus {
+    pub(in crate::desk) fn cancel(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+    }
+
+    pub(in crate::desk) fn begin(&mut self, source: Option<Destination>) -> FocusRequest {
+        self.cancel();
+        FocusRequest {
+            source,
+            revision: self.0,
+        }
+    }
+
+    fn accepts(&self, request: &FocusRequest, current: Option<Destination>) -> bool {
+        self.0 == request.revision && request.source == current
+    }
+}
+
+impl Desk {
+    pub(in crate::desk) fn claim_open_focus(&mut self) -> FocusRequest {
+        self.open_focus.begin(self.destination())
+    }
+
+    pub(in crate::desk) fn retains_open_focus(
+        &self,
+        request: &FocusRequest,
+        window: &Window,
+    ) -> bool {
+        self.visible
+            && !self.archived()
+            && !self.modal_open()
+            && !window.has_active_prompt()
+            && self.context_menu.is_none()
+            && self.open_focus.accepts(request, self.destination())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tab(pane: &str) -> Option<Destination> {
+        Some(Destination {
+            workspace: "wren".into(),
+            pane: pane.into(),
+        })
+    }
+
+    #[test]
+    fn a_delayed_file_picker_cannot_pull_the_user_off_chat() {
+        let mut focus = OpenFocus::default();
+        let request = focus.begin(tab("blank"));
+        assert!(focus.accepts(&request, tab("blank")));
+        assert!(!focus.accepts(&request, tab("chat")));
+        assert!(!focus.accepts(&request, None));
+    }
+
+    #[test]
+    fn returning_to_the_same_tab_after_navigation_or_hiding_does_not_revive_focus() {
+        let mut focus = OpenFocus::default();
+        let request = focus.begin(tab("maple"));
+        focus.cancel();
+        assert!(!focus.accepts(&request, tab("maple")));
+    }
+
+    #[test]
+    fn the_latest_request_wins_even_when_replies_arrive_out_of_order() {
+        let mut focus = OpenFocus::default();
+        let reopen = focus.begin(tab("maple"));
+        let file = focus.begin(tab("maple"));
+        assert!(focus.accepts(&file, tab("maple")));
+        assert!(!focus.accepts(&reopen, tab("maple")));
+    }
+}

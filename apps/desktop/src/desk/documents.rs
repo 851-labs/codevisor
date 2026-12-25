@@ -4,9 +4,9 @@ pub(super) use peer::PreviewTarget;
 mod rename;
 
 use super::{
-    Desk, Destination,
+    Desk,
     panes::Content,
-    workspace::{Checkout, Tab},
+    workspace::{Checkout, FocusRequest, Tab},
 };
 use crate::profile::Preview;
 use desktop_core::{navigation::Pane, segment};
@@ -205,12 +205,14 @@ impl Desk {
             return;
         }
         let ws = ws.id.clone();
+        let focus = self.claim_open_focus();
         self.request_file(
             &ws,
             Request::Open {
                 path,
                 mode,
                 checkout,
+                focus,
             },
             window,
             cx,
@@ -241,6 +243,7 @@ impl Desk {
                     path,
                     mode,
                     checkout,
+                    focus,
                 } if self.state.selected.as_deref() == Some(ws)
                     && self
                         .nav
@@ -258,13 +261,14 @@ impl Desk {
                     let target = match plan {
                         Plan::Select(id) => {
                             let id = id.to_owned();
-                            self.activate_document(ws, &id, mode.clone(), window, cx);
+                            self.activate_document(ws, &id, mode.clone(), &focus, window, cx);
                             None
                         }
                         Plan::Ignore => None,
                         Plan::Retarget(pane) => Some((pane.id.clone(), Some(pane.clone()))),
                         Plan::Create(id) => Some((
-                            id.map(str::to_owned)
+                            id.filter(|_| self.retains_open_focus(&focus, window))
+                                .map(str::to_owned)
                                 .unwrap_or_else(|| Uuid::new_v4().to_string()),
                             None,
                         )),
@@ -277,7 +281,7 @@ impl Desk {
                             checkout,
                             path,
                             mode,
-                            previous: self.destination(),
+                            focus,
                         };
                         if self.client.is_runner() {
                             if let Some(pane) = self.write_runner_file(
@@ -309,13 +313,15 @@ impl Desk {
         ws: &str,
         id: &str,
         mode: Mode,
+        focus: &FocusRequest,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if mode != Mode::Preview {
             self.keep_document(ws, id, cx);
         }
-        if self.documents.newer_open(ws) || self.state.selected.as_deref() != Some(ws) {
+        if self.state.selected.as_deref() != Some(ws) || !self.retains_open_focus(focus, window) {
+            self.show(false, window, cx);
             return;
         }
         self.pending = None;
@@ -403,11 +409,14 @@ impl Desk {
             );
             self.prune_previews();
         }
-        if self.destination() == write.previous && !self.modal_open() {
-            self.activate_document(&write.ws, &write.id, write.mode.clone(), w, cx);
-        } else {
-            self.show(false, w, cx);
-        }
+        self.activate_document(
+            &write.ws,
+            &write.id,
+            write.mode.clone(),
+            &write.focus,
+            w,
+            cx,
+        );
         self.save(cx);
     }
 }
@@ -421,7 +430,7 @@ struct Write {
     id: String,
     original: Option<Pane>,
     checkout: Checkout,
-    previous: Option<Destination>,
+    focus: FocusRequest,
     path: String,
     mode: Mode,
 }

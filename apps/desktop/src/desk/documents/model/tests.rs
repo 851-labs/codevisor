@@ -143,6 +143,7 @@ fn clicks_while_opening_coalesce_only_queued_previews_and_keep_rename_order() {
         path: name.into(),
         mode,
         checkout: checkout.clone(),
+        focus: crate::desk::workspace::OpenFocus::default().begin(None),
     };
     let rename = Request::Rename {
         from: "a".into(),
@@ -161,10 +162,6 @@ fn clicks_while_opening_coalesce_only_queued_previews_and_keep_rename_order() {
         request("d", Mode::Preview),
     ] {
         assert_eq!(queue.first("ws"), Some(&expected));
-        assert_eq!(
-            queue.newer_open("ws"),
-            expected != request("d", Mode::Preview)
-        );
         queue.finish("ws");
     }
     assert_eq!(queue.first("ws"), None);

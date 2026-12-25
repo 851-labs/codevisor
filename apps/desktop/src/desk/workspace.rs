@@ -1,6 +1,8 @@
 mod checkout;
 mod closing;
 mod edit;
+mod focus;
+pub(super) use focus::{FocusRequest, OpenFocus};
 mod missing;
 pub(super) use edit::Archives;
 pub(super) use missing::Reset;
@@ -213,6 +215,8 @@ impl Desk {
             self.open_runner_tab(&workspace, &id, tab, placement, window, cx);
             return;
         }
+        let focus = matches!(placement, Placement::Focus(_) | Placement::Reopen(_))
+            .then(|| self.claim_open_focus());
         let link = tab.link.take();
         let body = tab.body();
         let client = self.client.clone();
@@ -272,7 +276,10 @@ impl Desk {
                                     .insert(pane.id.clone(), Content::Browser(pane.clone(), view));
                             }
                         }
-                        this.place_pane(&pane, placement, window, cx);
+                        let activate = focus
+                            .as_ref()
+                            .is_some_and(|request| this.retains_open_focus(request, window));
+                        this.place_pane(&pane, placement, activate, window, cx);
                     }
                     Ok(_) => this.refresh(),
                     Err(error) => {
@@ -291,10 +298,11 @@ impl Desk {
         &mut self,
         pane: &Pane,
         placement: Placement,
+        activate: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let selected = self.state.selected.as_ref() == Some(&pane.workspace_id);
+        let selected = activate && self.state.selected.as_ref() == Some(&pane.workspace_id);
         match placement {
             Placement::Focus(split) if selected => self.reveal_pane(pane, split, window, cx),
             Placement::Reopen(closed) => {
@@ -303,6 +311,7 @@ impl Desk {
                     self.reveal_pane(pane, None, window, cx);
                 } else {
                     self.save(cx);
+                    cx.notify();
                 }
             }
             Placement::Window => self.show_browser_window(&pane.id, window, cx),

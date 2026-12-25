@@ -1,7 +1,6 @@
 use super::super::directory::{Directory, FOLDER_CHANGED, entries};
 use super::{Entry, Listing, Model, Row, Subtrees, paths, scope};
 use desktop_core::segment;
-use std::sync::Arc;
 
 pub(super) struct Folder {
     path: String,
@@ -138,13 +137,8 @@ impl Model {
         self.searching = results.is_some();
         self.reset_selection();
         if let Some(results) = results {
-            self.rows = results
-                .into_iter()
-                .filter(|entry| entry.belongs_to(&self.root, true))
-                .map(|e| Row {
-                    entry: Arc::new(e),
-                    depth: 0,
-                })
+            self.rows = Entry::scoped(results, &self.root, true)
+                .map(|entry| Row { entry, depth: 0 })
                 .collect();
             self.select_pending();
         } else {
