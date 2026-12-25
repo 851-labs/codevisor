@@ -1,5 +1,6 @@
 mod account;
 mod attention;
+mod callbacks;
 mod connections;
 mod form;
 mod machines;
@@ -88,11 +89,7 @@ impl Shell {
         cx.spawn_in(window, async move |weak, cx| {
             while let Some(url) = callbacks.recv().await {
                 let result = cx.update(|w, cx| {
-                    weak.update(cx, |shell, cx| {
-                        if shell.receive_callback(&url, w, cx) {
-                            tray::show(w, cx);
-                        }
-                    })
+                    weak.update(cx, |shell, cx| shell.receive_callback(&url, w, cx))
                 });
                 if !matches!(result, Ok(Ok(()))) {
                     break;

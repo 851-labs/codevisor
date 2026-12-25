@@ -131,50 +131,6 @@ impl Shell {
         }
     }
 
-    pub(super) fn receive_callback(
-        &mut self,
-        url: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.resetting {
-            return false;
-        }
-        if let Some(scheme) = desktop_ui::browser_sign_in::scheme(cx)
-            && let Some(destination) = url
-                .strip_prefix(&scheme)
-                .and_then(|tail| tail.strip_prefix("://"))
-        {
-            if matches!(destination, "signed-in" | "signed-in/") {
-                if let Some(index) = self.current {
-                    self.desks[index].desk.read(cx).refresh();
-                    return true;
-                }
-                return false;
-            }
-            if destination.starts_with("plugin-oauth") {
-                if let Some(scene) = self.settings()
-                    && let Some(view) = scene.read(cx).view().cloned()
-                    && view.update(cx, |pane, cx| pane.handle_plugin_callback(url, cx))
-                {
-                    scene.update(cx, |scene, cx| scene.activate(cx));
-                    return true;
-                }
-                return false;
-            }
-        } else if !url.starts_with("https://") && !url.starts_with("http://") {
-            return false;
-        }
-        let consumed = self
-            .account
-            .as_ref()
-            .is_some_and(|view| view.update(cx, |v, cx| v.handle_url(url, cx)));
-        if consumed {
-            self.show_account(window, cx);
-        }
-        consumed
-    }
-
     pub(super) fn close_account(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.account_visibility(false, cx);
         self.restore_focus(w, cx);
