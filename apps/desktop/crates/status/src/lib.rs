@@ -22,6 +22,8 @@ use menu::Actions;
 pub use menu::MenuBarAction;
 #[cfg(target_os = "macos")]
 pub use platform::MainWindow;
+#[cfg(target_os = "linux")]
+pub use platform::{restore_after_map, window_bounds};
 
 #[must_use]
 pub struct MenuBarMode {

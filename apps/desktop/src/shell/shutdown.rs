@@ -1,9 +1,40 @@
 use super::{Shell, tray};
 use crate::desk::menu::Quit;
+use crate::profile::window::Placement;
 use gpui::{App, Context, Window};
+use std::time::Duration;
 
 impl Shell {
+    fn remember_window(&self, window: &Window, cx: &mut Context<Self>) {
+        if self.resetting {
+            return;
+        }
+        let previous = self.profile.read(cx).preferences.main_window;
+        if let Some(current) = Placement::read(previous, window, cx)
+            && previous != Some(current)
+        {
+            self.profile.update(cx, |profile, _| {
+                profile.preferences.main_window = Some(current);
+                profile.save();
+            });
+        }
+    }
+
     pub(super) fn route_shutdown(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_bounds(window, |shell, window, cx| {
+            if shell.resetting {
+                return;
+            }
+            shell.save_bounds = Some(cx.spawn_in(window, async move |weak, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                let _ = cx.update(|window, cx| {
+                    let _ = weak.update(cx, |shell, cx| shell.remember_window(window, cx));
+                });
+            }));
+        })
+        .detach();
         let main = window.window_handle();
         let owner = cx.weak_entity();
         App::on_action(cx, move |_: &Quit, cx| {
@@ -83,6 +114,7 @@ impl Shell {
         if crate::confirm::active(cx) {
             return false;
         }
+        self.remember_window(w, cx);
         let preferences = &self.profile.read(cx).preferences;
         if !crate::confirm::confirm_quit(
             cfg!(debug_assertions),
@@ -96,6 +128,7 @@ impl Shell {
             w,
             cx,
             |shell, suppress, w, cx| {
+                shell.remember_window(w, cx);
                 if suppress {
                     shell.profile.update(cx, |profile, _| {
                         profile.preferences.settings.confirm_before_quitting = false;

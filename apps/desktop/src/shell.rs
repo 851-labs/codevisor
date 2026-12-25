@@ -42,6 +42,7 @@ pub struct Shell {
     guide: onboarding::Guide,
     metrics: Option<Entity<crate::metrics::DebugMetrics>>,
     tray: Option<Task<()>>,
+    save_bounds: Option<Task<()>>,
     #[cfg(feature = "voice")]
     calls: Entity<desktop_voice::VoiceCallCenter>,
     notifications: desktop_notifications::ChatNotificationManager,
@@ -227,6 +228,7 @@ impl Shell {
             settings: None,
             guide: onboarding::Guide::default(),
             tray: None,
+            save_bounds: None,
             metrics: None,
             #[cfg(feature = "voice")]
             calls,
