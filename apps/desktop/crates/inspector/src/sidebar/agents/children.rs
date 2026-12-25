@@ -67,6 +67,10 @@ impl ChildAgents {
 }
 
 impl AgentHost for ChildAgents {
+    fn agent_list(&self) -> &Agents {
+        &self.agents
+    }
+
     fn agents_mut(&mut self) -> &mut Agents {
         &mut self.agents
     }

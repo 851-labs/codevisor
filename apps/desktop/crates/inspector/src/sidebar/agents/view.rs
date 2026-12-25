@@ -128,7 +128,7 @@ impl Agent {
         let agent = self.clone();
         let weak = cx.weak_entity();
         let busy = agents.pending.is_some();
-        row.context_menu(move |menu, _, _| agent.menu(menu, &weak, busy))
+        row.context_menu(move |menu, w, cx| agent.menu(menu, &weak, busy, w, cx))
             .into_any_element()
     }
 

@@ -13,6 +13,20 @@ use gpui::{Context, Task, Window};
 use std::time::SystemTime;
 use uuid::Uuid;
 
+pub(super) enum Placement {
+    Drop(Id),
+    Assign(Option<Uuid>),
+}
+
+impl Placement {
+    fn target(&self) -> Id {
+        match self {
+            Self::Drop(target) => target.clone(),
+            Self::Assign(section) => section.map_or(Id::List, Id::Custom),
+        }
+    }
+}
+
 pub(in crate::desk) struct SectionState {
     pub(super) data: Sections,
     device: Uuid,
@@ -185,16 +199,22 @@ impl Desk {
         let changes = self
             .sidebar_sections(cx)
             .create(id, name, moving.as_deref());
-        self.commit_sections(changes, None, moving.map(|ws| (ws, Id::Custom(id))), cx);
+        self.commit_sections(
+            changes,
+            None,
+            moving.map(|ws| (ws, Placement::Assign(Some(id)))),
+            cx,
+        );
     }
 
     pub(super) fn place_workspace(
         &mut self,
         id: String,
-        target: Id,
+        placement: Placement,
         order: Option<Order>,
         cx: &mut Context<Self>,
     ) {
+        let target = placement.target();
         if target == Id::Archive || !self.nav.workspace(&id).is_some_and(|w| !w.is_archived) {
             return;
         }
@@ -206,7 +226,9 @@ impl Desk {
         }
         if target != Id::Pinned
             && !self.unambiguous_member(&id, cx)
-            && (target.section().is_some() || data.membership(&id).is_some())
+            && (matches!(placement, Placement::Assign(_))
+                || target.section().is_some()
+                || data.membership(&id).is_some())
         {
             return;
         }
@@ -215,14 +237,14 @@ impl Desk {
         } else {
             data.move_member(&id, target.section())
         };
-        self.commit_sections(Ok(changes), order, Some((id, target)), cx);
+        self.commit_sections(Ok(changes), order, Some((id, placement)), cx);
     }
 
     pub(super) fn commit_sections(
         &mut self,
         changes: anyhow::Result<Changes>,
         order: Option<Order>,
-        placement: Option<(String, Id)>,
+        placement: Option<(String, Placement)>,
         cx: &mut Context<Self>,
     ) {
         if !self.editable() {
@@ -243,10 +265,11 @@ impl Desk {
         self.write_sections(vec![changes], order, placement, cx);
     }
 
-    fn confirm_placement(&mut self, ws: String, target: Id, cx: &mut Context<Self>) {
+    fn confirm_placement(&mut self, ws: String, placement: Placement, cx: &mut Context<Self>) {
+        let target = placement.target();
         let section = target.key();
         let nested = target.nested();
-        if !apply_placement(&mut self.state, &self.nav, ws, target) {
+        if !apply_placement(&mut self.state, &self.nav, ws, placement) {
             return;
         }
         let collapsed = &self.sidebar_host(cx).state.collapsed;
@@ -259,7 +282,7 @@ impl Desk {
         &mut self,
         mut changes: Vec<Changes>,
         order: Option<Order>,
-        placement: Option<(String, Id)>,
+        placement: Option<(String, Placement)>,
         cx: &mut Context<Self>,
     ) {
         let now = SystemTime::now()
@@ -319,14 +342,25 @@ impl Desk {
     }
 }
 
-fn apply_placement(state: &mut ServerState, nav: &Navigation, ws: String, target: Id) -> bool {
+fn apply_placement(
+    state: &mut ServerState,
+    nav: &Navigation,
+    ws: String,
+    placement: Placement,
+) -> bool {
     if nav.workspace(&ws).is_none_or(|w| w.is_archived) {
         return false;
     }
-    if target == Id::Pinned {
-        state.pinned.insert(ws);
-    } else {
-        state.pinned.remove(&ws);
+    let target = placement.target();
+    match placement {
+        Placement::Assign(_) if state.pinned.contains(&ws) => return false,
+        Placement::Assign(_) => {}
+        Placement::Drop(Id::Pinned) => {
+            state.pinned.insert(ws);
+        }
+        Placement::Drop(_) => {
+            state.pinned.remove(&ws);
+        }
     }
     expand_target(state, &target.key(), target.nested());
     true
@@ -400,14 +434,46 @@ mod tests {
     }
 
     #[test]
+    fn assigning_section_membership_never_changes_a_local_pin() {
+        let nav = navigation();
+        let mut state = ServerState::default();
+        let id = Uuid::from_u128(34);
+        let key = Id::Custom(id).key();
+        state.pinned.insert("live".into());
+        state.collapsed.insert(key.clone());
+        apply_placement(&mut state, &nav, "live".into(), Placement::Assign(Some(id)));
+        assert!(state.pinned.contains("live"));
+        assert!(state.collapsed.contains(&key));
+        apply_placement(&mut state, &nav, "live".into(), Placement::Assign(None));
+        assert!(state.pinned.contains("live"));
+        apply_placement(
+            &mut state,
+            &nav,
+            "live".into(),
+            Placement::Drop(Id::Custom(id)),
+        );
+        assert!(!state.pinned.contains("live"));
+        assert!(!state.collapsed.contains(&key));
+        state.collapsed.insert(key.clone());
+        apply_placement(&mut state, &nav, "live".into(), Placement::Assign(Some(id)));
+        assert!(!state.pinned.contains("live"));
+        assert!(!state.collapsed.contains(&key));
+    }
+
+    #[test]
     fn a_late_drop_cannot_repin_an_archived_workspace_or_expand_its_target() {
         let nav = navigation();
         let mut state = ServerState::default();
         state.collapsed.insert(Id::Pinned.key());
-        apply_placement(&mut state, &nav, "archived".into(), Id::Pinned);
+        apply_placement(
+            &mut state,
+            &nav,
+            "archived".into(),
+            Placement::Drop(Id::Pinned),
+        );
         assert!(state.pinned.is_empty());
         assert!(state.collapsed.contains(&Id::Pinned.key()));
-        apply_placement(&mut state, &nav, "live".into(), Id::Pinned);
+        apply_placement(&mut state, &nav, "live".into(), Placement::Drop(Id::Pinned));
         assert!(state.pinned.contains("live"));
         assert!(!state.collapsed.contains(&Id::Pinned.key()));
     }

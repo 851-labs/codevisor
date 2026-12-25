@@ -31,6 +31,8 @@ impl Agent {
         mut menu: PopupMenu,
         owner: &WeakEntity<T>,
         busy: bool,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let item = |title: &'static str, action: Action| {
             let owner = owner.clone();
@@ -54,6 +56,9 @@ impl Agent {
         }
         if self.route.target == Target::Unmanaged {
             return menu;
+        }
+        if !busy && matches!(self.route.target, Target::Workspace(_)) {
+            menu = super::AgentWorkspace::append(&self.route, owner, menu, window, cx);
         }
         let menu = menu.item(item("Rename", Action::Rename).icon(I::Pencil));
         if matches!(self.route.target, Target::Chat { can_archive: false }) {
