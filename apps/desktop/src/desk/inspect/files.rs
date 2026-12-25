@@ -1,7 +1,7 @@
 use super::{Desk, Inspector, InspectorEvent, InspectorTab};
 use crate::desk::{Content, documents::PreviewTarget};
 use desktop_core::ConnectionId;
-use desktop_inspector::{FilePane, FileRoute};
+use desktop_inspector::{FilePane, FileRoute, InspectorFiles};
 use gpui::{App, Context, WeakEntity, Window};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -10,6 +10,39 @@ pub(crate) struct FileSource {
     pub(in crate::desk) root: String,
     checkout: Option<String>,
     agent: Option<String>,
+}
+
+struct FilesScope {
+    workspace: String,
+    source: FileSource,
+}
+
+impl FilesScope {
+    fn new(workspace: &str, source: FileSource) -> Option<Self> {
+        (!workspace.is_empty() && !source.root.is_empty()).then(|| Self {
+            workspace: workspace.to_owned(),
+            source,
+        })
+    }
+
+    fn matches(&self, workspace: &str, source: Option<&FileSource>) -> bool {
+        self.workspace == workspace && source == Some(&self.source)
+    }
+}
+
+pub(in crate::desk) struct HiddenFiles {
+    scope: FilesScope,
+    files: InspectorFiles,
+}
+
+impl HiddenFiles {
+    pub(super) fn restore(
+        self,
+        workspace: &str,
+        source: Option<&FileSource>,
+    ) -> Option<InspectorFiles> {
+        self.scope.matches(workspace, source).then_some(self.files)
+    }
 }
 
 impl FileSource {
@@ -52,6 +85,27 @@ impl FileSource {
 }
 
 impl Desk {
+    pub(super) fn hide_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(details) = &self.inspector {
+            self.hidden_files = details.files.clone().and_then(|source| {
+                let scope = FilesScope::new(&details.workspace, source)?;
+                let files = details.view.update(cx, Inspector::hide_files)?;
+                Some(HiddenFiles { scope, files })
+            });
+            self.release_inspector(window, cx);
+        }
+        if let Some(hidden) = &self.hidden_files
+            && self.workspace().is_none_or(|ws| {
+                ws.is_archived
+                    || !hidden
+                        .scope
+                        .matches(&ws.id, self.inspector_files(cx).as_ref())
+            })
+        {
+            self.hidden_files = None;
+        }
+    }
+
     pub(in crate::desk) fn agent_files(&self, cx: &App) -> Option<FileSource> {
         let pane = self.presented_agent()?;
         let connection = self
@@ -208,6 +262,63 @@ mod tests {
         assert_ne!(
             files,
             FileSource::document(files.connection, files.root.clone())
+        );
+    }
+}
+
+#[cfg(test)]
+mod retained {
+    use super::{FileSource, FilesScope};
+
+    fn root() -> FileSource {
+        FileSource {
+            connection: desktop_core::Client::new("http://127.0.0.1:9102", None)
+                .unwrap()
+                .connection_id(),
+            root: "/checkout".into(),
+            checkout: Some("branch".into()),
+            agent: Some("helper".into()),
+        }
+    }
+
+    #[test]
+    fn hidden_files_stay_with_the_current_workspace_and_verified_source() {
+        let source = root();
+        let scope = FilesScope::new("workspace", source.clone()).unwrap();
+        assert!(scope.matches("workspace", Some(&source)));
+        assert!(!scope.matches("another", Some(&source)));
+        assert!(!scope.matches("workspace", None));
+        assert!(!scope.matches("workspace", Some(&root())));
+        for mismatch in [
+            FileSource {
+                checkout: Some("new-checkout".into()),
+                ..source.clone()
+            },
+            FileSource {
+                agent: None,
+                ..source.clone()
+            },
+            FileSource {
+                root: "/new".into(),
+                ..source.clone()
+            },
+        ] {
+            assert!(!scope.matches("workspace", Some(&mismatch)));
+        }
+    }
+
+    #[test]
+    fn missing_workspace_or_folder_never_preserves_a_hidden_tree() {
+        assert!(FilesScope::new("", root()).is_none());
+        assert!(
+            FilesScope::new(
+                "w",
+                FileSource {
+                    root: String::new(),
+                    ..root()
+                }
+            )
+            .is_none()
         );
     }
 }

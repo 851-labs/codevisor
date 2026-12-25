@@ -1,5 +1,6 @@
 mod files;
 pub(crate) use files::FileSource;
+pub(super) use files::HiddenFiles;
 mod updates;
 use super::{
     Desk,
@@ -67,7 +68,7 @@ impl Desk {
                     .panels
                     .visible(super::panels::Side::Inspector, &self.state)
         }) else {
-            self.release_inspector(w, cx);
+            self.hide_inspector(w, cx);
             self.sync_child_agents(None, w, cx);
             return;
         };
@@ -94,6 +95,7 @@ impl Desk {
             .and_then(|p| p.resource_id.clone());
         let chat_active = self.current().and_then(Pane::session_id).is_some();
         let task_source = self.task_source(ws);
+        let hidden = self.hidden_files.take();
         let families = self.sync_child_agents(session.as_deref().map(|id| (connection, id)), w, cx);
         let update = |inspector: &mut Inspector, w: &mut Window, cx: &mut Context<Inspector>| {
             if agent {
@@ -141,7 +143,8 @@ impl Desk {
             .filter(|details| {
                 files.is_some() && details.files == files && details.workspace == workspace
             })
-            .map(|details| &details.view);
+            .and_then(|details| details.view.update(cx, |view, _| view.take_files()))
+            .or_else(|| hidden?.restore(&workspace, files.as_ref()));
         let desk = cx.weak_entity();
         let route = Self::document_handler(&workspace, None, cx);
         let mut clients = InspectorClients::new(self.client.clone(), client.clone());

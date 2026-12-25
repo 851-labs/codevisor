@@ -155,6 +155,7 @@ pub struct Desk {
     bot_sandboxes: bots::SandboxService,
     bot_pages: bots::Pages,
     inspector: Option<inspect::Details>,
+    hidden_files: Option<inspect::HiddenFiles>,
     transcripts: bots::Transcripts,
     #[cfg(feature = "screen")]
     desktop_window: Option<screen::DesktopWindow>,
@@ -347,6 +348,7 @@ impl Desk {
             bot_sandboxes: bots::SandboxService::new(window, cx),
             bot_pages: Default::default(),
             inspector: None,
+            hidden_files: None,
             transcripts: Default::default(),
             #[cfg(feature = "screen")]
             desktop_window: None,

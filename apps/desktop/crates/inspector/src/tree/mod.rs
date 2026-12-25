@@ -29,6 +29,7 @@ use tokio::sync::Semaphore;
 
 pub(super) struct Tree {
     active: Box<dyn Fn(&App) -> bool>,
+    hidden: bool,
     hover: Option<spring::Hover>,
     client: Client,
     file_source: Arc<Client>,
@@ -91,6 +92,7 @@ impl Tree {
         .detach();
         let mut tree = Self {
             active: Box::new(|_| true),
+            hidden: false,
             hover: None,
             file_source: Arc::new(client.clone()),
             client,
@@ -131,6 +133,21 @@ impl Tree {
         self.active = Box::new(guard);
     }
 
+    pub(super) fn hide(&mut self) -> bool {
+        self.hidden = true;
+        self.hover = None;
+        self.set_activation_guard(|_| false);
+        !self.busy && self.form.is_none() && !self.transfers.selecting()
+    }
+
+    pub(super) fn refresh_on_show(&mut self, cx: &mut Context<Self>) -> bool {
+        if !std::mem::take(&mut self.hidden) || self.transfers.running() {
+            return false;
+        }
+        self.refresh(cx);
+        true
+    }
+
     fn can_activate(&self, window: &mut Window, cx: &mut App) -> bool {
         !cx.has_active_drag() && self.interactive(window, cx)
     }
@@ -168,7 +185,7 @@ impl Tree {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.hover = None;
-        if self.model.root.is_empty() {
+        if self.hidden || self.model.root.is_empty() {
             return;
         }
         self.loading.clear();

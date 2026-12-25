@@ -241,6 +241,7 @@ impl Tree {
         cx.spawn(async move |weak, cx| {
             let result = selected.await;
             let _ = weak.update(cx, |this, cx| match result {
+                _ if this.hidden => {}
                 Ok(Ok(Some(files)))
                     if directory == this.model.directory()
                         && this.model.search_root().is_some() =>
