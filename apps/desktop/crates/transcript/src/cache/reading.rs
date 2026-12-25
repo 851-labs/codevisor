@@ -5,6 +5,7 @@ use crate::{
     TranscriptPane,
     api::Item,
     feed::Request,
+    find_index::Bookmark,
     model::History,
     rows::{Kind, Line},
 };
@@ -100,6 +101,7 @@ impl Position {
 pub(super) struct Saved {
     owner: Weak<()>,
     position: Option<Position>,
+    find: Option<Bookmark>,
 }
 
 struct Resume {
@@ -136,6 +138,7 @@ pub(super) struct Reader {
     token: Rc<()>,
     resume: Option<Resume>,
     cancelled: bool,
+    restore_find: bool,
 }
 
 impl Reader {
@@ -144,6 +147,7 @@ impl Reader {
         place.owner = Rc::downgrade(&self.token);
         if !self.cancelled {
             self.resume = place.position.clone().map(Resume::new);
+            self.restore_find = place.find.is_some();
         }
     }
 
@@ -200,6 +204,7 @@ impl Display {
 impl SessionCache {
     fn cancel_restore(&mut self) {
         self.reader.resume = None;
+        self.reader.restore_find = false;
         self.reader.cancelled = true;
     }
 
@@ -238,6 +243,23 @@ impl SessionCache {
         {
             entry.place.borrow_mut().position = Position::capture(list, rows);
         }
+    }
+
+    fn remember_find(&self, bookmark: impl FnOnce() -> Option<Bookmark>) {
+        if !self.reader.restore_find
+            && let Some(entry) = self.current()
+            && entry.archived
+        {
+            entry.place.borrow_mut().find = bookmark();
+        }
+    }
+
+    pub(crate) fn take_find(&mut self) -> Option<Bookmark> {
+        if !self.reader.restore_find || self.reader.resume.is_some() {
+            return None;
+        }
+        self.reader.restore_find = false;
+        self.current()?.place.borrow().find.clone()
     }
 
     fn restore_position(
@@ -285,11 +307,12 @@ impl Drop for SessionCache {
 }
 
 impl TranscriptPane {
-    pub(crate) fn remember_position(&self) {
+    pub(crate) fn remember_position(&self, cx: &gpui::App) {
         if self.ready
             && let Some(cache) = &self.cache
         {
             cache.remember(&self.list, &self.rows);
+            cache.remember_find(|| self.search.bookmark(cx));
         }
     }
 

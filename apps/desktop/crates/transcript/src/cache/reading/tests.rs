@@ -175,3 +175,94 @@ fn a_local_send_during_reopen_cancels_both_the_preview_and_delayed_history_resto
     assert!(another.restore_position(&list, &rows, &history).is_none());
     assert!(list.is_following_tail());
 }
+
+fn archive(store: &mut Connections, client: &Client, session: &str) -> SessionCache {
+    let mut cache = store.session(client, session).unwrap();
+    cache.bind(store, true).unwrap();
+    cache
+}
+
+fn mark(query: &str) -> Option<Bookmark> {
+    Bookmark::capture(query, &Default::default())
+}
+
+#[test]
+fn archive_reopens_find_once_after_the_saved_page_and_offset_have_returned() {
+    let mut store = Connections::default();
+    let client = client();
+    store.register(client.connection_id());
+    let mut first = archive(&mut store, &client, "a");
+    let (_, rows, list) = loaded(&mut first, messages(1..4));
+    list.scroll_to(ListOffset {
+        item_ix: 1,
+        offset_in_item: px(9.),
+    });
+    first.remember(&list, &rows);
+    first.remember_find(|| mark("Note"));
+    let mut back = archive(&mut store, &client, "a");
+    assert!(back.display().is_none());
+    assert!(back.current().unwrap().latest.borrow().is_none());
+    let (mut history, rows, list) = loaded(&mut back, messages(4..7));
+    let request = back.restore_position(&list, &rows, &history).unwrap();
+    assert!(back.take_find().is_none());
+    history.prepend(messages(1..4));
+    back.loaded(&request, history.before.as_deref(), false);
+    let rows = timeline(&history, &Disclosure::default());
+    list.splice(0..list.item_count(), rows.len());
+    assert!(back.restore_position(&list, &rows, &history).is_none());
+    assert_eq!(list.logical_scroll_top().offset_in_item, px(9.));
+    assert_eq!(&*back.take_find().unwrap().query, "Note");
+    assert!(back.take_find().is_none());
+}
+
+#[test]
+fn archived_find_is_private_to_the_current_session_and_connection() {
+    let mut store = Connections::default();
+    let a = client();
+    let b = client();
+    store.register(a.connection_id());
+    store.register(b.connection_id());
+    archive(&mut store, &a, "a").remember_find(|| mark("Note"));
+    assert!(archive(&mut store, &b, "a").take_find().is_none());
+    assert!(archive(&mut store, &a, "b").take_find().is_none());
+    let mut retired = archive(&mut store, &a, "a");
+    store.retire(Some(a.connection_id()));
+    assert!(retired.take_find().is_none());
+    store.register(a.connection_id());
+    assert!(archive(&mut store, &a, "a").take_find().is_none());
+}
+
+#[test]
+fn closing_find_and_newer_readers_supersede_late_archive_releases() {
+    let mut store = Connections::default();
+    let client = client();
+    store.register(client.connection_id());
+    let old = archive(&mut store, &client, "a");
+    old.remember_find(|| mark("Note"));
+    let mut next = archive(&mut store, &client, "a");
+    next.cancel_restore();
+    assert!(next.take_find().is_none());
+    next.remember_find(|| None);
+    old.remember_find(|| mark("Old"));
+    assert!(archive(&mut store, &client, "a").take_find().is_none());
+}
+
+#[test]
+fn archive_search_and_live_previews_never_cross_classification_or_access_changes() {
+    let mut store = Connections::default();
+    let client = client();
+    store.register(client.connection_id());
+    let mut live = reopen(&mut store, &client, "a");
+    loaded(&mut live, messages(1..4));
+    let first = archive(&mut store, &client, "a");
+    first.remember_find(|| mark("Note"));
+    assert!(live.retired());
+    let live = reopen(&mut store, &client, "a");
+    assert!(live.display().is_none());
+    assert!(first.retired());
+    let mut cleared = archive(&mut store, &client, "a");
+    assert!(cleared.take_find().is_none());
+    cleared.remember_find(|| mark("Archived"));
+    cleared.forget(crate::cache::Revocation::Chat, &mut store);
+    assert!(archive(&mut store, &client, "a").take_find().is_none());
+}

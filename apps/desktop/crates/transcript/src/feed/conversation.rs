@@ -6,7 +6,7 @@ use serde_json::Value;
 
 impl Session {
     pub(super) fn load_failure(&self, error: anyhow::Error) -> Update {
-        if self.capture
+        if (self.capture || self.chat_connection.is_some())
             && let Some(scope) = crate::cache::revocation(&error)
         {
             return Update::ForgetSnapshot(scope);

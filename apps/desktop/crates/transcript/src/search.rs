@@ -1,6 +1,6 @@
 use crate::{
     TranscriptPane,
-    find_index::{Index, Navigation, Results},
+    find_index::{Bookmark, Index, Navigation, Results},
 };
 use desktop_ui::{muted, row};
 use gpui::{
@@ -47,7 +47,22 @@ pub(crate) struct Search {
 
 impl Search {
     pub fn new(window: &mut Window, cx: &mut Context<TranscriptPane>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in chat"));
+        Self::from_bookmark(None, window, cx)
+    }
+
+    fn from_bookmark(
+        mark: Option<Bookmark>,
+        window: &mut Window,
+        cx: &mut Context<TranscriptPane>,
+    ) -> Self {
+        let input = cx.new(|cx| {
+            let state = InputState::new(window, cx).placeholder("Find in chat");
+            if let Some(mark) = &mark {
+                state.default_value(mark.query.to_string())
+            } else {
+                state
+            }
+        });
         cx.subscribe_in(&input, window, |pane, _, event: &InputEvent, window, cx| {
             if !pane.search.open {
                 return;
@@ -61,14 +76,27 @@ impl Search {
         .detach();
         Self {
             input,
-            open: false,
+            open: mark.is_some(),
             results: Results::default(),
             index: Index::default(),
-            navigation: Navigation::Idle,
+            navigation: mark.map_or(Navigation::Idle, |mark| Navigation::Restoring(mark, 0)),
             dirty_from: None,
             task: None,
             generation: 0,
         }
+    }
+
+    pub(crate) fn bookmark(&self, cx: &App) -> Option<Bookmark> {
+        if !self.open {
+            return None;
+        }
+        let query = self.input.read(cx).value();
+        if let Navigation::Restoring(saved, _) = &self.navigation
+            && saved.query.as_ref() == query.as_ref()
+        {
+            return Some(saved.clone());
+        }
+        Bookmark::capture(&query, &self.results)
     }
 
     pub fn take_reveal(&mut self) -> bool {
@@ -111,6 +139,17 @@ impl Search {
 }
 
 impl TranscriptPane {
+    pub(crate) fn restore_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ready
+            && !self.search.open
+            && let Some(cache) = &mut self.cache
+            && let Some(mark) = cache.take_find()
+        {
+            self.search = Search::from_bookmark(Some(mark), window, cx);
+            self.refresh_search(0, cx);
+        }
+    }
+
     fn cancel_target_reveals(&mut self) {
         self.quote = Default::default();
         self.tool_reveal = None;
