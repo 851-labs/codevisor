@@ -1,6 +1,6 @@
 use crate::{
     ScreenPane,
-    native::audio::{Control, Settings},
+    audio::{Control, Settings},
     session::{Command, Snapshot},
 };
 use desktop_ui::{Toggle, column, icon, muted, row};

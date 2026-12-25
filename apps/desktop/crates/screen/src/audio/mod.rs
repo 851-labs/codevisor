@@ -1,28 +1,21 @@
 mod buffer;
+mod native;
+pub(crate) use native::run as run_native;
 mod output;
 #[cfg(test)]
 mod tests;
 
 use crate::session::Updates;
 use anyhow::Result;
-use codevisor_net::{MessageKind, MessageStream, NetConnection};
-use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU8, Ordering},
-    },
-    time::Duration,
+use base64::{Engine, engine::general_purpose::STANDARD};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU8, Ordering},
 };
-use tokio::{
-    sync::{mpsc, watch},
-    time::timeout,
-};
+use tokio::sync::{mpsc, watch};
 
-const CHANNEL: u8 = 7;
-const SUBSCRIBE: [u8; 2] = [1, 0];
-const UNSUBSCRIBE: [u8; 2] = [1, 1];
-const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const PACKET_FRAMES: usize = 960;
+const MAX_PACKET: usize = 4096;
 const RATE: u32 = 48_000;
 
 #[derive(Clone)]
@@ -84,10 +77,26 @@ pub(super) struct Sink(Mutex<Option<mpsc::Sender<Packet>>>);
 
 impl Sink {
     pub(super) fn receive(&self, bytes: &[u8]) {
+        self.offer(|| Packet::parse(bytes));
+    }
+
+    pub(super) fn receive_encoded(&self, text: &str) {
+        const ENCODED_LIMIT: usize = MAX_PACKET.div_ceil(3) * 4;
+        if text.len() > ENCODED_LIMIT {
+            return;
+        }
+        self.offer(|| {
+            let mut bytes = [0; MAX_PACKET];
+            let length = STANDARD.decode_slice(text, &mut bytes).ok()?;
+            Packet::parse(&bytes[..length])
+        });
+    }
+
+    fn offer(&self, packet: impl FnOnce() -> Option<Packet>) {
         if let Ok(slot) = self.0.try_lock()
             && let Some(sender) = slot.as_ref()
             && let Ok(permit) = sender.try_reserve()
-            && let Some(packet) = Packet::parse(bytes)
+            && let Some(packet) = packet()
         {
             permit.send(packet);
         }
@@ -101,7 +110,7 @@ struct Packet {
 
 impl Packet {
     fn parse(bytes: &[u8]) -> Option<Self> {
-        if !(17..=4096).contains(&bytes.len()) || bytes[..2] != [1, 2] {
+        if !(17..=MAX_PACKET).contains(&bytes.len()) || bytes[..2] != [1, 2] {
             return None;
         }
         let frames = u16::from_be_bytes([bytes[14], bytes[15]]);
@@ -115,25 +124,41 @@ impl Packet {
     }
 }
 
-pub(super) async fn run(connection: &NetConnection, sink: &Sink, updates: &Updates) {
-    let (control, mut settings) = Control::new();
-    updates.send_modify(|s| s.sound = Some(control.clone()));
-    if enabled(&mut settings).await.is_ok() {
-        let open = async {
-            let stream = connection.open_message_stream().await?;
-            stream.send(MessageKind::Binary, &[CHANNEL]).await?;
-            Ok::<_, anyhow::Error>(stream)
-        };
-        if let Ok(Ok(stream)) = timeout(IO_TIMEOUT, open).await {
-            tokio::select! {
-                _ = read(&stream, sink) => {},
-                _ = playback(&stream, sink, &control, &mut settings, updates) => {},
-            }
+struct Player<'a> {
+    control: Control,
+    settings: watch::Receiver<Settings>,
+    updates: &'a Updates,
+}
+
+impl<'a> Player<'a> {
+    fn new(updates: &'a Updates) -> Self {
+        let (control, settings) = Control::new();
+        updates.send_modify(|s| s.sound = Some(control.clone()));
+        Self {
+            control,
+            settings,
+            updates,
         }
-        control.failed("Sound is unavailable over this connection.");
-        drop(settings);
-        updates.send_modify(|s| s.sound = Some(control));
     }
+
+    fn fail(&self, message: &'static str) {
+        self.control.failed(message);
+        self.updates
+            .send_modify(|s| s.sound = Some(self.control.clone()));
+    }
+
+    fn unavailable(self) {
+        drop(self.settings);
+        self.control
+            .failed("Sound is unavailable over this connection.");
+        self.updates.send_modify(|s| s.sound = Some(self.control));
+    }
+}
+
+pub(super) async fn run_vnc(stream: impl Subscription, sink: &Sink, updates: &Updates) {
+    let mut player = Player::new(updates);
+    let _ = player.playback(stream, sink).await;
+    player.unavailable();
 }
 
 async fn enabled(settings: &mut watch::Receiver<Settings>) -> Result<()> {
@@ -143,53 +168,33 @@ async fn enabled(settings: &mut watch::Receiver<Settings>) -> Result<()> {
     Ok(())
 }
 
-async fn read(stream: &MessageStream, sink: &Sink) -> Result<()> {
-    while let Some(message) = stream.recv().await? {
-        if message.kind == MessageKind::Binary {
-            sink.receive(&message.payload);
+impl Player<'_> {
+    async fn playback(&mut self, mut stream: impl Subscription, sink: &Sink) -> Result<()> {
+        loop {
+            enabled(&mut self.settings).await?;
+            let (sender, packets) = mpsc::channel(4);
+            let (events, mut status) = mpsc::channel(2);
+            let volume = Arc::new(AtomicU8::new(0));
+            let output = output::Output {
+                packets,
+                events,
+                volume: volume.clone(),
+            };
+            let worker = tokio::task::spawn_blocking(move || output.run());
+            let listener = Listener { sink, volume };
+            let failed = listener
+                .listen(&mut self.settings, sender, &mut status, &mut stream)
+                .await?;
+            if failed {
+                self.fail("Couldn’t play sound. Check your audio output and try again.");
+            }
+            let _ = worker.await;
         }
     }
-    Ok(())
 }
 
-async fn playback(
-    stream: &MessageStream,
-    sink: &Sink,
-    control: &Control,
-    settings: &mut watch::Receiver<Settings>,
-    updates: &Updates,
-) -> Result<()> {
-    loop {
-        enabled(settings).await?;
-        let (sender, packets) = mpsc::channel(4);
-        let (events, mut status) = mpsc::channel(2);
-        let volume = Arc::new(AtomicU8::new(0));
-        let output = output::Output {
-            packets,
-            events,
-            volume: volume.clone(),
-        };
-        let worker = tokio::task::spawn_blocking(move || output.run());
-        let listener = Listener { sink, volume };
-        let failed = listener
-            .listen(settings, sender, &mut status, stream)
-            .await?;
-        if failed {
-            control.failed("Couldn’t play sound. Check your audio output and try again.");
-            updates.send_modify(|s| s.sound = Some(control.clone()));
-        }
-        let _ = worker.await;
-    }
-}
-
-trait Subscription: Sync {
-    fn send_audio(&self, message: [u8; 2]) -> impl Future<Output = Result<()>> + Send;
-}
-
-impl Subscription for MessageStream {
-    async fn send_audio(&self, message: [u8; 2]) -> Result<()> {
-        timeout(IO_TIMEOUT, self.send(MessageKind::Binary, &message)).await?
-    }
+pub(super) trait Subscription: Send {
+    fn set_audio(&mut self, enabled: bool) -> impl Future<Output = Result<()>> + Send;
 }
 
 enum Event {
@@ -208,7 +213,7 @@ impl Listener<'_> {
         settings: &mut watch::Receiver<Settings>,
         sender: mpsc::Sender<Packet>,
         status: &mut mpsc::Receiver<Event>,
-        stream: &impl Subscription,
+        stream: &mut impl Subscription,
     ) -> Result<bool> {
         let mut pending = Some(sender);
         let failed = loop {
@@ -222,7 +227,7 @@ impl Listener<'_> {
                 changed = settings.changed() => changed?,
                 event = status.recv() => {
                     let Some(Event::Ready) = event else { break true };
-                    stream.send_audio(SUBSCRIBE).await?;
+                    stream.set_audio(true).await?;
                     *self.sink.0.lock().unwrap() = pending.take();
                 }
             }
@@ -230,7 +235,7 @@ impl Listener<'_> {
         let subscribed = pending.is_none();
         drop(self);
         if subscribed {
-            stream.send_audio(UNSUBSCRIBE).await?;
+            stream.set_audio(false).await?;
         }
         Ok(failed)
     }

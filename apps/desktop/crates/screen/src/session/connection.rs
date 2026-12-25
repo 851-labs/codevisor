@@ -84,15 +84,7 @@ pub(super) async fn connect(
             }
             .into());
         };
-        vnc::view(
-            host,
-            &display,
-            reply.control_lease,
-            commands,
-            updates,
-            pictures,
-        )
-        .await?;
+        vnc::view(host, &display, &reply, commands, updates, pictures).await?;
     } else {
         native::view(host, reply, open, commands, updates, pictures).await?;
     }
