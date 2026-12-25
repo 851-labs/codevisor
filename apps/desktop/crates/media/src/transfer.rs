@@ -1,10 +1,9 @@
-use crate::paths;
+mod upload;
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::{Client, checked, download_name};
 use gpui::{App, AppContext, Context, Global, SharedString, Window};
 use gpui_component::{WindowExt, notification::Notification};
 use reqwest::Method;
-use serde::Deserialize;
 use std::{
     collections::HashSet,
     io::ErrorKind,
@@ -12,6 +11,7 @@ use std::{
 };
 use tempfile::TempPath;
 use tokio::io::AsyncWriteExt;
+pub use upload::Upload;
 
 pub fn download<T: 'static>(
     client: Client,
@@ -179,55 +179,6 @@ pub(super) fn place_item(
         }
     }
     anyhow::bail!("No free file name. Use Save As instead.")
-}
-
-#[derive(Deserialize)]
-struct Uploaded {
-    path: String,
-}
-
-pub async fn upload(client: Client, folder: String, files: Vec<PathBuf>) -> Result<usize> {
-    let mut count = 0;
-    let mut pending: Vec<_> = files
-        .into_iter()
-        .map(|path| (folder.clone(), path))
-        .collect();
-    while let Some((folder, file)) = pending.pop() {
-        let name = file
-            .file_name()
-            .and_then(|s| s.to_str())
-            .context("Invalid file name")?;
-        ensure!(paths::valid_leaf(name), "Unsupported name: {name}");
-        let target = paths::absolute(&folder, name);
-        let info = tokio::fs::symlink_metadata(&file).await?;
-        if info.is_dir() {
-            let created: Uploaded = client
-                .post(
-                    "/v1/fs/mkdir",
-                    &serde_json::json!({"path":target,"conflict":"keepBoth"}),
-                )
-                .await?;
-            let mut entries = tokio::fs::read_dir(file).await?;
-            while let Some(entry) = entries.next_entry().await? {
-                pending.push((created.path.clone(), entry.path()));
-            }
-        } else if info.is_file() {
-            let url = paths::fs("file", &target);
-            let source = tokio::fs::File::open(file).await?;
-            checked(
-                client
-                    .request(Method::PUT, &url)?
-                    .body(source)
-                    .send()
-                    .await?,
-            )
-            .await?;
-            count += 1;
-        } else {
-            anyhow::bail!("Can't upload a symlink or special file: {name}");
-        }
-    }
-    Ok(count)
 }
 
 pub fn reveal(result: Result<Option<PathBuf>>, cx: &App) -> Option<String> {

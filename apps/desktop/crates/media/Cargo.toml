@@ -61,5 +61,7 @@ windows = { version = "0.62", features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
 javascriptcore = { package = "javascriptcore-rs", version = "2" }
-libc = "0.2"
 webkit2gtk = { version = "3.1", features = ["v2_40"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
