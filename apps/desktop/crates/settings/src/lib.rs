@@ -92,6 +92,7 @@ pub struct SettingsPane {
     clear_search: bool,
     screen: Option<Box<dyn Screen>>,
     form: Option<Form>,
+    install_method: Option<String>,
     confirmation: Option<Confirmation>,
     error: Option<String>,
     message: Option<String>,
@@ -161,6 +162,7 @@ impl SettingsPane {
             clear_search: false,
             screen: None,
             form: None,
+            install_method: None,
             confirmation: None,
             error: None,
             message: None,
@@ -289,6 +291,7 @@ impl SettingsPane {
         self.loading = None;
         self.poll = None;
         self.machine_page = MachinePage::Inactive;
+        self.install_method = None;
         self.confirmation = None;
         self.screen = None;
         self.focus_pending = true;

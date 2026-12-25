@@ -1,6 +1,7 @@
 use super::*;
 use desktop_notifications::DeliveryPreferences;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 const APPEARANCES: [(&str, &str); 3] = [("system", "System"), ("light", "Light"), ("dark", "Dark")];
 
@@ -19,6 +20,8 @@ pub struct SettingsPreferences {
     pub action_required_sound_path: String,
     pub custom_sounds: Vec<String>,
     pub alpha_updates_enabled: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub harness_install_methods: BTreeMap<String, String>,
 }
 
 fn appearance(theme: &str) -> (&'static str, &'static str) {
@@ -67,6 +70,7 @@ impl Default for SettingsPreferences {
             action_required_sound_path: delivery.action_required.to_owned(),
             custom_sounds: vec![],
             alpha_updates_enabled: false,
+            harness_install_methods: BTreeMap::new(),
         }
     }
 }
