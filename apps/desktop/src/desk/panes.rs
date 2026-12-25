@@ -56,7 +56,7 @@ impl Desk {
         self.present_bot_page(cx);
         self.close_unavailable_preview(window, cx);
         if !self.restoring_selection() {
-            self.visit_selection();
+            self.visit_selection(cx);
             self.remember_selection(cx);
         }
         if self.archived() {

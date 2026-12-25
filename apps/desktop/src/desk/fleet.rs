@@ -40,7 +40,7 @@ impl PeerAction {
         }
     }
 
-    pub(crate) fn available(&self, desk: &Desk) -> bool {
+    pub(crate) fn available(&self, desk: &Desk, cx: &App) -> bool {
         match self {
             Self::Sidebar(request) => request.available(desk),
             Self::Pending(id) => desk.has_launch(*id) && !desk.loading && desk.offline.is_none(),
@@ -54,7 +54,7 @@ impl PeerAction {
             }
             Self::RunnerChat(project) => desk.runner_project() == Some(project),
             Self::SandboxChat(profile) => desk.sandbox_owner(profile),
-            Self::History(_, entry) => entry.available(desk),
+            Self::History(_, entry) => entry.available(desk, cx),
             _ => true,
         }
     }

@@ -1,6 +1,7 @@
 use super::{
     Desk, Destination,
     fleet::{PeerAction, PeerTarget},
+    selection::bot_workspace,
 };
 use desktop_core::{ConnectionId, navigation::Navigation};
 use gpui::{App, Context, Window};
@@ -11,22 +12,53 @@ const LIMIT: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Row {
-    Workspace { target: Destination, archived: bool },
+    Workspace {
+        target: Destination,
+        archived: bool,
+    },
+    Bot {
+        id: String,
+        session: String,
+        workspace: String,
+    },
+    Pending(Uuid),
+}
+
+enum Reopen<'a> {
+    Workspace(&'a Destination),
+    Bot(Destination),
     Pending(Uuid),
 }
 
 impl Row {
-    fn available(
+    fn resolve(
         &self,
         server: &str,
         nav: &Navigation,
         has_launch: impl FnOnce(Uuid) -> bool,
-    ) -> bool {
+        has_bot: impl FnOnce(&str, &str) -> bool,
+    ) -> Option<Reopen<'_>> {
         match self {
-            Self::Pending(id) => has_launch(*id),
-            Self::Workspace { target, archived } => nav
-                .workspace(&target.workspace)
-                .is_some_and(|ws| ws.server_id == server && ws.is_archived == *archived),
+            Self::Pending(id) => has_launch(*id).then_some(Reopen::Pending(*id)),
+            Self::Bot {
+                id,
+                session,
+                workspace,
+            } => {
+                if !has_bot(id, session) {
+                    return None;
+                }
+                bot_workspace(nav, server, session)
+                    .filter(|target| target.workspace == *workspace)
+                    .map(Reopen::Bot)
+            }
+            Self::Workspace { target, archived } => {
+                let ws = nav.workspace(&target.workspace)?;
+                (ws.server_id == server
+                    && ws.is_archived == *archived
+                    && !nav.project(&ws.project_id)?.is_bot)
+                    .then_some(Reopen::Workspace(target))
+            }
         }
     }
 }
@@ -43,7 +75,6 @@ impl Visit {
             return false;
         }
         match (&self.row, &other.row) {
-            (Row::Pending(a), Row::Pending(b)) => a == b,
             (
                 Row::Workspace {
                     target: a,
@@ -54,17 +85,21 @@ impl Visit {
                     archived: b_archived,
                 },
             ) => a.workspace == b.workspace && a_archived == b_archived,
-            _ => false,
+            _ => self.row == other.row,
         }
     }
 
-    fn available(&self, desk: &Desk) -> bool {
-        desk.client.connection_id() == self.connection
-            && !desk.loading
-            && desk.offline.is_none()
-            && self
-                .row
-                .available(&desk.machine.id, &desk.nav, |id| desk.has_launch(id))
+    fn resolve(&self, desk: &Desk, cx: &App) -> Option<Reopen<'_>> {
+        if desk.client.connection_id() != self.connection || desk.loading || desk.offline.is_some()
+        {
+            return None;
+        }
+        self.row.resolve(
+            &desk.machine.id,
+            &desk.nav,
+            |id| desk.has_launch(id),
+            |id, session| desk.active_bot_id(session, cx) == Some(id),
+        )
     }
 }
 
@@ -79,8 +114,8 @@ impl Selection {
         !history.switching && self.revision == history.revision
     }
 
-    pub(super) fn available(&self, desk: &Desk) -> bool {
-        self.current(&desk.history.0.borrow()) && self.visit.available(desk)
+    pub(super) fn available(&self, desk: &Desk, cx: &App) -> bool {
+        self.current(&desk.history.0.borrow()) && self.visit.resolve(desk, cx).is_some()
     }
 }
 
@@ -96,7 +131,7 @@ impl WindowHistory {
         self.0.borrow_mut().switching = switching;
     }
 
-    fn reopen(&self, index: usize, entry: &Selection, open: impl FnOnce(&Row) -> bool) {
+    fn reopen(&self, index: usize, entry: &Selection, open: impl FnOnce() -> bool) {
         let previous = {
             let mut history = self.0.borrow_mut();
             if !entry.current(&history) || history.visits.get(index) != Some(&entry.visit) {
@@ -105,7 +140,7 @@ impl WindowHistory {
             history.revision += 1;
             history.position.replace(index)
         };
-        if !open(&entry.visit.row) {
+        if !open() {
             self.0.borrow_mut().position = previous;
         }
     }
@@ -169,19 +204,37 @@ impl History {
 }
 
 impl Desk {
-    pub(super) fn visit_selection(&mut self) {
+    pub(super) fn visit_selection(&self, cx: &App) {
         if self.loading {
             return;
         }
-        let row = self.selected_launch().map(Row::Pending).or_else(|| {
-            self.workspace().map(|ws| Row::Workspace {
-                target: Destination {
+        let row = if let Some(id) = self.selected_launch() {
+            Some(Row::Pending(id))
+        } else if let Some(ws) = self.workspace() {
+            if self.bots.is_some() {
+                let Some(session) = ws.main_session_id.as_ref().filter(|_| !ws.is_archived) else {
+                    return;
+                };
+                let Some(id) = self.active_bot_id(session, cx) else {
+                    return;
+                };
+                Some(Row::Bot {
+                    id: id.to_owned(),
+                    session: session.clone(),
                     workspace: ws.id.clone(),
-                    pane: self.layout().map(|l| l.focus.clone()).unwrap_or_default(),
-                },
-                archived: ws.is_archived,
-            })
-        });
+                })
+            } else {
+                Some(Row::Workspace {
+                    target: Destination {
+                        workspace: ws.id.clone(),
+                        pane: self.layout().map(|l| l.focus.clone()).unwrap_or_default(),
+                    },
+                    archived: ws.is_archived,
+                })
+            }
+        } else {
+            None
+        };
         let visit = row.map(|row| Visit {
             connection: self.client.connection_id(),
             row,
@@ -192,7 +245,7 @@ impl Desk {
     pub(super) fn history_index(&self, back: bool, cx: &App) -> Option<usize> {
         self.history.0.borrow().index(back, |entry| {
             self.sidebar_desk(entry.connection, cx)
-                .is_some_and(|desk| entry.available(desk))
+                .is_some_and(|desk| entry.resolve(desk, cx).is_some())
         })
     }
 
@@ -221,15 +274,19 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !entry.available(self) {
+        let Some(target) = entry.visit.resolve(self, cx) else {
             return;
-        }
-        self.history.clone().reopen(index, entry, |row| match row {
-            Row::Pending(id) => {
-                self.select_launch(*id, window, cx);
-                self.selected_launch() == Some(*id)
+        };
+        self.history.clone().reopen(index, entry, || match target {
+            Reopen::Pending(id) => {
+                self.select_launch(id, window, cx);
+                self.selected_launch() == Some(id)
             }
-            Row::Workspace { target, .. } => {
+            Reopen::Bot(destination) => {
+                self.navigate(Some(destination), window, cx);
+                true
+            }
+            Reopen::Workspace(target) => {
                 if self
                     .nav
                     .pane(&target.pane)
@@ -246,168 +303,4 @@ impl Desk {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn connection() -> ConnectionId {
-        desktop_core::Client::new("http://127.0.0.1:1234", None)
-            .unwrap()
-            .connection_id()
-    }
-
-    fn row(workspace: &str, pane: &str) -> Visit {
-        static ID: std::sync::OnceLock<ConnectionId> = std::sync::OnceLock::new();
-        Visit {
-            connection: *ID.get_or_init(connection),
-            row: Row::Workspace {
-                target: Destination {
-                    workspace: workspace.into(),
-                    pane: pane.into(),
-                },
-                archived: false,
-            },
-        }
-    }
-
-    fn launch(connection: ConnectionId, id: Uuid) -> Visit {
-        Visit {
-            connection,
-            row: Row::Pending(id),
-        }
-    }
-
-    #[test]
-    fn launch_ids_are_distinct_from_workspace_ids_and_scoped_to_the_initiating_connection() {
-        let id = Uuid::from_u128(7);
-        let workspace = row(&id.to_string(), "main");
-        let local = launch(workspace.connection, id);
-        let peer = launch(connection(), id);
-        let mut history = History::default();
-        for visit in [&workspace, &local, &local, &peer] {
-            history.visit(Some(visit.clone()));
-        }
-        assert_eq!(history.visits, [workspace, local, peer]);
-    }
-
-    #[test]
-    fn reopening_a_pending_launch_keeps_forward_and_skips_finished_launches_both_ways() {
-        let window = WindowHistory::default();
-        let owner = connection();
-        let first = launch(owner, Uuid::from_u128(1));
-        let finished = Uuid::from_u128(2);
-        let last = launch(owner, Uuid::from_u128(3));
-        for visit in [first.clone(), launch(owner, finished), last.clone()] {
-            window.0.borrow_mut().visit(Some(visit));
-        }
-        let nav = Navigation::default();
-        let available = |visit: &Visit| visit.row.available("server", &nav, |id| id != finished);
-        for (back, index, expected) in [(true, 0, first), (false, 2, last)] {
-            assert_eq!(window.0.borrow().index(back, available), Some(index));
-            let request = window.0.borrow().selection(index);
-            window.reopen(index, &request, |row| {
-                assert_eq!(row, &expected.row);
-                window.0.borrow_mut().visit(Some(expected));
-                true
-            });
-            assert_eq!(window.0.borrow().position, Some(index));
-        }
-        assert_eq!(window.0.borrow().visits.len(), 3);
-    }
-
-    #[test]
-    fn failed_or_superseded_peer_selections_do_not_move_the_cursor() {
-        let window = WindowHistory::default();
-        window
-            .0
-            .borrow_mut()
-            .visit(Some(launch(connection(), Uuid::from_u128(1))));
-        window.0.borrow_mut().visit(Some(row("current", "main")));
-        let failed = window.0.borrow().selection(0);
-        window.reopen(0, &failed, |_| false);
-        assert_eq!(window.0.borrow().position, Some(1));
-
-        let queued = window.0.borrow().selection(0);
-        window.0.borrow_mut().visit(Some(row("newer", "main")));
-        window.reopen(0, &queued, |_| panic!("stale history changed desks"));
-        assert_eq!(window.0.borrow().position, Some(2));
-    }
-
-    #[test]
-    fn matching_workspace_ids_on_two_connections_are_distinct_and_switching_skips_the_previous_selection()
-     {
-        let mut history = History::default();
-        let first = row("same", "main");
-        let mut second = first.clone();
-        second.connection = connection();
-        history.visit(Some(first.clone()));
-        history.switching = true;
-        history.visit(Some(row("intermediate", "main")));
-        history.switching = false;
-        history.visit(Some(second.clone()));
-        assert_eq!(history.visits, [first, second]);
-        history.visit(None);
-        assert_eq!(history.index(true, |_| true), Some(1));
-        assert_eq!(
-            history.index(true, |item| item.connection
-                == row("same", "main").connection),
-            Some(0)
-        );
-    }
-
-    #[test]
-    fn returning_to_a_workspace_reopens_its_last_split_without_losing_forward() {
-        let mut history = History::default();
-        history.visit(Some(row("start", "main")));
-        history.visit(Some(row("one", "main")));
-        history.visit(Some(row("one", "terminal")));
-        history.visit(Some(row("two", "main")));
-        assert_eq!(history.visits.len(), 3);
-        history.position = history.index(true, |_| true);
-        assert_eq!(
-            history.visits[history.position.unwrap()],
-            row("one", "terminal")
-        );
-        history.visit(Some(row("one", "file")));
-        assert_eq!(history.index(false, |_| true), Some(2));
-        history.visit(Some(row("three", "main")));
-        assert!(history.index(false, |_| true).is_none());
-        assert_eq!(history.visits[1], row("one", "file"));
-        assert_eq!(history.visits[2], row("three", "main"));
-    }
-
-    #[test]
-    fn history_skips_unavailable_targets_in_both_directions_and_after_leaving() {
-        let mut h = History::default();
-        h.visit(Some(row("start", "main")));
-        h.visit(Some(row("closed", "tool")));
-        h.visit(Some(row("open", "main")));
-        h.visit(None);
-        let valid = |s: &Visit| *s != row("closed", "tool");
-        assert_eq!(h.index(true, valid), Some(2));
-        assert!(h.index(false, valid).is_none());
-        h.position = Some(2);
-        assert_eq!(h.index(true, valid), Some(0));
-        h.position = Some(0);
-        assert_eq!(h.index(false, valid), Some(2));
-        assert!(h.index(false, |_| false).is_none());
-        h.visit(None);
-        assert_eq!(h.visits, [row("start", "main")]);
-    }
-
-    #[test]
-    fn active_and_archived_destinations_are_distinct_and_history_is_bounded() {
-        let mut h = History::default();
-        for n in 0..LIMIT + 4 {
-            h.visit(Some(row(&n.to_string(), "main")));
-        }
-        let mut archived = h.visits.last().unwrap().clone();
-        let Row::Workspace { archived: flag, .. } = &mut archived.row else {
-            unreachable!()
-        };
-        *flag = true;
-        h.visit(Some(archived));
-        assert_eq!(h.visits.len(), LIMIT);
-        assert_eq!(h.visits[0], row("5", "main"));
-        assert_eq!(h.position, Some(LIMIT - 1));
-    }
-}
+mod tests;

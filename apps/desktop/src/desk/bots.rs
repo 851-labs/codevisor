@@ -84,6 +84,9 @@ impl Desk {
                 this.refresh_agent_sources(w, cx);
             }
             if this.bots.is_some() && this.workspace().is_some() {
+                if this.visible && !this.restoring_selection() {
+                    this.visit_selection(cx);
+                }
                 this.remember_selection(cx);
             }
             cx.notify();

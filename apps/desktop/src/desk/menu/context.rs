@@ -169,9 +169,7 @@ impl Desk {
             debug: self.debug_visible,
             sidebar: self.panels.visible(Side::Sidebar, &self.state),
             inspector: self.panels.visible(Side::Inspector, &self.state),
-            back: self.thread(cx).is_some()
-                || self.presented_agent().is_some()
-                || self.history_index(true, cx).is_some(),
+            back: self.history_index(true, cx).is_some(),
             forward: self.history_index(false, cx).is_some(),
         }
     }

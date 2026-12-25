@@ -168,6 +168,11 @@ fn bots_require_a_unique_live_home_and_a_local_primary_pane() {
     nav.projects[0].is_bot = true;
     assert!(workspace(&nav, "home", &selection(), None, None).is_none());
     assert_eq!(bot_workspace(&nav, "home", "session").unwrap().pane, "main");
+    let mut duplicate = nav.panes[0].clone();
+    duplicate.id = "other".into();
+    nav.panes.push(duplicate);
+    assert!(bot_workspace(&nav, "home", "session").is_none());
+    nav.panes.pop();
     nav.workspaces.push(nav.workspaces[0].clone());
     assert!(bot_workspace(&nav, "home", "session").is_none());
     nav.workspaces.pop();

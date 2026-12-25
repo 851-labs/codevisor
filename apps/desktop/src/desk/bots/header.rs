@@ -61,20 +61,35 @@ impl Desk {
         if self.thread(cx).is_some() {
             return None;
         }
-        let (label, icon, command) = if self.presented_agent().is_some() {
-            ("Back to conversation", IconName::ChevronLeft, Command::Back)
+        let agent = self.presented_agent().cloned();
+        let (label, icon) = if agent.is_some() {
+            ("Back to conversation", IconName::ChevronLeft)
         } else if !self.docked_sidebar()
             && (self.workspace().is_some()
                 || self.bot_sidebar.read(cx).destinations().next().is_some())
         {
-            ("New Bot", IconName::MessageSquarePlus, Command::NewBot)
+            ("New Bot", IconName::MessageSquarePlus)
         } else {
             return None;
         };
         Some(
             tool("bot-page-navigation", label, icon, cx)
                 .map(desktop_ui::titlebar_control)
-                .on_click(cx.listener(move |desk, _, w, cx| desk.perform(command, w, cx)))
+                .on_click(cx.listener(move |desk, _, w, cx| {
+                    if !desk.can_use_sidebar(cx)
+                        || desk.panels.drawer.is_some()
+                        || desk.bots.is_none()
+                        || desk.thread(cx).is_some()
+                        || desk.presented_agent() != agent.as_ref()
+                    {
+                        return;
+                    }
+                    if agent.is_some() {
+                        desk.close_agent_page(w, cx);
+                    } else {
+                        desk.perform(Command::NewBot, w, cx);
+                    }
+                }))
                 .into_any_element(),
         )
     }
