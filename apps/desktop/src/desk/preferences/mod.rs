@@ -29,14 +29,13 @@ impl Replica {
         profile: &Entity<Profile>,
         cx: &mut Context<Desk>,
     ) -> Option<Self> {
-        let origin = std::env::var("CODEVISOR_DESKTOP_DEVELOPMENT_ORIGIN").ok()?;
         let existing = profile
             .read(cx)
             .preferences
             .preference_device
             .filter(|id| !id.is_nil());
         let device = existing.unwrap_or_else(Uuid::new_v4);
-        let sync = PreferenceSync::for_development(client, &origin, device).ok()?;
+        let sync = PreferenceSync::for_development(client, device).ok()?;
         if existing.is_none() {
             profile.update(cx, |profile, _| {
                 profile.preferences.preference_device = Some(device);

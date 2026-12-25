@@ -1,20 +1,11 @@
+mod attempt;
 mod preparation;
 mod runner;
-use super::remember::Persistence;
+mod worktree;
+
 use super::*;
-
-pub(super) struct ConnectionAttempt {
-    device: Option<String>,
-    _task: Task<()>,
-    _progress: Task<()>,
-    wake: std::sync::Arc<tokio::sync::Notify>,
-}
-
-impl ConnectionAttempt {
-    pub(super) fn retry(&self) {
-        self.wake.notify_one();
-    }
-}
+pub(super) use attempt::ConnectionAttempt;
+pub(super) use worktree::Worktree;
 
 pub(super) struct Server {
     pub origin: Option<String>,
@@ -35,97 +26,26 @@ fn matches_relay(device: Option<&str>, disconnect: Option<&str>) -> bool {
     device.is_some_and(|device| disconnect.is_none_or(|id| id == device))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum IdentityNotice {
+    Picker,
+    Warning,
+    Verifying,
+}
+
+fn identity_notice(
+    selected: bool,
+    pending_worktree: Option<bool>,
+    previous: &Client,
+) -> IdentityNotice {
+    match pending_worktree {
+        Some(true) if previous.development_boot().is_some() => IdentityNotice::Verifying,
+        None if !selected => IdentityNotice::Picker,
+        _ => IdentityNotice::Warning,
+    }
+}
+
 impl Shell {
-    pub(super) fn connect(
-        &mut self,
-        address: String,
-        token: Option<String>,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.start_connection(
-            async move { Client::new(&address, token) },
-            None,
-            Persistence::Temporary,
-            w,
-            cx,
-        );
-    }
-
-    pub(super) fn start_connection(
-        &mut self,
-        client: impl Future<Output = anyhow::Result<Client>> + Send + 'static,
-        relay: Option<(machines::Opening, desktop_core::ConnectionId)>,
-        persistence: Persistence,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.select(None, w, cx);
-        self.error = None;
-        self.connecting_setup(w, cx);
-        let device = relay.as_ref().map(|(opening, _)| opening.device.clone());
-        let expected_device = device.clone();
-        let wake = std::sync::Arc::new(tokio::sync::Notify::new());
-        let retry = wake.clone();
-        let (send, mut progress) = tokio::sync::watch::channel(None);
-        let observer = cx.spawn_in(w, async move |weak, cx| {
-            while progress.changed().await.is_ok() {
-                let Some(phase) = progress.borrow_and_update().clone() else {
-                    continue;
-                };
-                let _ = cx.update(|w, cx| {
-                    let _ = weak.update(cx, |shell, cx| {
-                        if shell.connecting.is_some() {
-                            shell.preparing_server(phase, w, cx);
-                        }
-                    });
-                });
-            }
-        });
-        let task = run_in(
-            w,
-            cx,
-            async move {
-                let client = client.await?;
-                preparation::prepare(client, expected_device, send, retry).await
-            },
-            move |this, result, window, cx| {
-                this.connecting = None;
-                match result {
-                    Ok((client, machine)) => {
-                        if let Err(error) = this.save_connection(persistence, &client, &machine, cx)
-                        {
-                            this.connection_failed(error.to_string(), window, cx);
-                            return;
-                        }
-                        this.connected(
-                            client,
-                            machine,
-                            relay.map(|(opening, _)| opening),
-                            window,
-                            cx,
-                        );
-                    }
-                    Err(e) => {
-                        if let Some((opening, connection)) = relay
-                            && desktop_core::sync::is_identity_mismatch(&e)
-                        {
-                            this.retire_relay(&opening.device, connection, cx);
-                        }
-                        this.connection_failed(format!("{e:#}"), window, cx);
-                    }
-                }
-            },
-        );
-        self.connecting = Some(ConnectionAttempt {
-            device,
-            _task: task,
-            _progress: observer,
-            wake,
-        });
-        cx.notify();
-    }
-
     pub(super) fn connected(
         &mut self,
         client: Client,
@@ -172,10 +92,7 @@ impl Shell {
                 account,
                 device: request.device.clone(),
             }
-        } else if !client.is_remote()
-            && std::env::var("CODEVISOR_DESKTOP_DEVELOPMENT_ORIGIN").as_deref()
-                == Ok(client.base_url())
-        {
+        } else if client.development_boot().is_some() {
             Route::Development
         } else {
             Route::Direct(client.base_url().to_owned())
@@ -230,6 +147,13 @@ impl Shell {
             .iter()
             .filter(|entry| {
                 entry.desk.read(cx).machine_id() == machine.id
+                    || (client.development_boot().is_some()
+                        && entry
+                            .desk
+                            .read(cx)
+                            .connected_client()
+                            .development_boot()
+                            .is_some())
                     || device.is_some() && device == entry.device
             })
             .map(|entry| entry.desk.entity_id())
@@ -457,12 +381,21 @@ impl Shell {
                 }
             });
         }
+        let previous = desk.read(cx).connected_client();
         self.disconnect_matching(|entry| &entry.desk == desk, w, cx);
-        self.warning = Some(format!(
-            "{title} changed its server identity. Reconnect to verify the new machine."
-        ));
-        if self.current.is_none() {
-            self.show_connections(w, cx);
+        let message =
+            format!("{title} changed its server identity. Reconnect to verify the new machine.");
+        match identity_notice(
+            self.current.is_some(),
+            self.connecting.as_ref().map(|pending| pending.worktree),
+            &previous,
+        ) {
+            IdentityNotice::Verifying => (),
+            IdentityNotice::Warning => self.warning = Some(message),
+            IdentityNotice::Picker => {
+                self.show_connections(w, cx);
+                self.error = Some(message);
+            }
         }
         cx.notify();
     }
@@ -514,6 +447,26 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_retired_worktree_feed_cannot_cancel_a_fresh_verification() {
+        let old = Client::worktree(4321, 41, "old".into()).unwrap();
+        let remote = Client::remote(old.base_url(), "fixture".into()).unwrap();
+        assert_eq!(
+            identity_notice(false, Some(true), &old),
+            IdentityNotice::Verifying
+        );
+        assert_eq!(
+            identity_notice(false, Some(true), &remote),
+            IdentityNotice::Warning
+        );
+        assert_eq!(
+            identity_notice(false, Some(false), &old),
+            IdentityNotice::Warning
+        );
+        assert_eq!(identity_notice(true, None, &old), IdentityNotice::Warning);
+        assert_eq!(identity_notice(false, None, &old), IdentityNotice::Picker);
+    }
 
     #[test]
     fn revocation_only_removes_matching_cloud_routes_and_signout_preserves_direct_servers() {

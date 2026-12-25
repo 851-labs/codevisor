@@ -139,11 +139,10 @@ impl Shell {
     }
 
     pub(super) fn dev_client(&self, cx: &App) -> Option<Client> {
-        let origin = std::env::var("CODEVISOR_DESKTOP_DEVELOPMENT_ORIGIN").ok()?;
         self.desks
             .iter()
             .map(|s| s.desk.read(cx).connected_client())
-            .find(|client| !client.is_remote() && client.base_url() == origin)
+            .find(|client| client.development_boot().is_some())
     }
 
     pub(super) fn configure_machines(&mut self, w: &mut Window, cx: &mut Context<Self>) {

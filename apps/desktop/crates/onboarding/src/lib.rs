@@ -31,7 +31,14 @@ pub struct Onboarding {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Preparation {
+    WaitingForProcess,
     Waiting(String),
+    Starting {
+        stage: &'static str,
+        completed: u64,
+        total: u64,
+        work: Option<(u64, u64)>,
+    },
     Migrating {
         step: String,
         name: String,
@@ -107,11 +114,8 @@ impl Onboarding {
 
     pub fn show(&mut self, screen: impl Into<Screen>, cx: &mut Context<Self>) {
         let new = screen.into();
-        if let (
-            Screen::Preparing(Preparation::Migrating { step, .. }),
-            Screen::Preparing(Preparation::Migrating { step: next, .. }),
-        ) = (&self.screen, &new)
-            && step == next
+        if let (Screen::Preparing(current), Screen::Preparing(next)) = (&self.screen, &new)
+            && current.same_step(next)
         {
             self.screen = new;
             cx.notify();
@@ -265,9 +269,12 @@ impl Screen {
     fn default_action(&self) -> Option<OnboardingEvent> {
         match self {
             Self::Welcome(_) => Some(OnboardingEvent::Connect),
-            Self::Preparing(Preparation::Failed(_) | Preparation::Waiting(_)) => {
-                Some(OnboardingEvent::RetryServer)
-            }
+            Self::Preparing(
+                Preparation::Failed(_)
+                | Preparation::WaitingForProcess
+                | Preparation::Waiting(_)
+                | Preparation::Starting { .. },
+            ) => Some(OnboardingEvent::RetryServer),
             Self::Failure { stage, .. } => Some(OnboardingEvent::TryAgain(*stage)),
             Self::SetupUnavailable(connection) => Some(OnboardingEvent::RefreshSetup(*connection)),
             Self::Setup(setup) if !setup.busy() && setup.question().is_none() => {
@@ -333,3 +340,13 @@ impl Render for Onboarding {
 
 #[cfg(test)]
 mod tests;
+
+impl Preparation {
+    fn same_step(&self, next: &Self) -> bool {
+        match (self, next) {
+            (Self::Migrating { step: a, .. }, Self::Migrating { step: b, .. }) => a == b,
+            (Self::Starting { .. }, Self::Starting { .. }) => true,
+            _ => false,
+        }
+    }
+}

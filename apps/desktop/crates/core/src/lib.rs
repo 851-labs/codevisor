@@ -6,6 +6,7 @@ pub mod navigation;
 pub mod preferences;
 pub mod profile_path;
 pub mod sections;
+pub mod startup;
 mod workspace_file;
 
 pub use client::identity::Discovery;

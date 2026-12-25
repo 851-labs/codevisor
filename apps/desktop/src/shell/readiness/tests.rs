@@ -185,10 +185,7 @@ async fn an_interrupted_health_request_can_be_retried_without_opening_the_machin
 }
 
 fn boot() -> Boot {
-    serde_json::from_value(json!({
-        "origin": "http://127.0.0.1:4321", "bootId": "current", "pid": 41
-    }))
-    .unwrap()
+    Boot::current(&Client::worktree(4321, 41, "current".into()).unwrap()).unwrap()
 }
 
 fn health(database: &str) -> Value {

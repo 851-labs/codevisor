@@ -21,6 +21,12 @@ pub(super) struct Guide {
 }
 
 impl Guide {
+    fn change_server(&mut self, connecting: bool, has_desk: bool) {
+        if !connecting {
+            self.walkthrough = !has_desk;
+        }
+    }
+
     fn clear(&mut self) {
         self.pane = None;
         self.task = None;
@@ -396,7 +402,8 @@ impl Shell {
                 }
             }
             Event::Connect => {
-                self.guide.walkthrough = self.current.is_none();
+                self.guide
+                    .change_server(self.connecting.is_some(), self.current.is_some());
                 self.show_connections(w, cx);
             }
             Event::Account => self.show_account(w, cx),
@@ -459,5 +466,23 @@ impl Shell {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Guide;
+
+    #[test]
+    fn cancelling_preparation_preserves_the_original_setup_request() {
+        let mut guide = Guide::default();
+        guide.change_server(true, false);
+        assert!(!guide.walkthrough);
+        guide.change_server(false, false);
+        assert!(guide.walkthrough);
+        guide.change_server(true, false);
+        assert!(guide.walkthrough);
+        guide.change_server(false, true);
+        assert!(!guide.walkthrough);
     }
 }
