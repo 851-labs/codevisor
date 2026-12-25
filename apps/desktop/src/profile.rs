@@ -8,6 +8,7 @@ mod reset;
 mod restoration;
 pub(crate) mod sidebar;
 mod storage;
+pub(crate) mod window;
 use crate::{drafts::Drafts, layout::Layout};
 use anyhow::{Context, Result};
 use credentials::Credentials;
@@ -30,6 +31,11 @@ pub struct Preferences {
     pub(crate) sidebar: sidebar::Selections,
     pub welcomed: bool,
     pub voice_panel: Option<[f32; 2]>,
+    #[serde(
+        deserialize_with = "sidebar::preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) main_window: Option<window::Placement>,
     pub direct_paths: bool,
     direct_paths_requested: bool,
     pub preference_device: Option<uuid::Uuid>,

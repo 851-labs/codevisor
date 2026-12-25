@@ -2,13 +2,14 @@ use crate::{
     menu::Actions,
     notifier::{Item, MENU_PATH, Menu},
 };
-use anyhow::{Context, Result, bail, ensure};
+mod windows;
+use anyhow::{Context, Result, ensure};
 use futures_util::StreamExt;
 use gpui::{AsyncApp, Task, Window};
-use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use std::time::Duration;
 use tokio::time::timeout;
-use x11rb::{connection::Connection, protocol::xproto::ConnectionExt, xcb_ffi::XCBConnection};
+use windows::set_mapped;
+pub use windows::{restore_after_map, window_bounds};
 use zbus::{Proxy, connection::Builder, proxy::CacheProperties};
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -86,31 +87,4 @@ impl Tray {
 
 async fn host_present(watcher: &Proxy<'_>) -> zbus::Result<bool> {
     watcher.get_property("IsStatusNotifierHostRegistered").await
-}
-
-fn set_mapped(window: &Window, show: bool) -> Result<()> {
-    let handle = HasWindowHandle::window_handle(window)?;
-    let display = window.display_handle()?;
-    match (handle.as_raw(), display.as_raw()) {
-        (RawWindowHandle::Xcb(xid), RawDisplayHandle::Xcb(display)) => {
-            let connection = display
-                .connection
-                .context("Missing X11 display connection")?;
-            let xcb =
-                unsafe { XCBConnection::from_raw_xcb_connection(connection.as_ptr(), false)? };
-            if show {
-                xcb.map_window(xid.window.get())?;
-            } else {
-                xcb.unmap_window(xid.window.get())?;
-            }
-            xcb.flush()?;
-        }
-        (RawWindowHandle::Wayland(_), RawDisplayHandle::Wayland(_)) => {
-            if !show {
-                window.minimize_window();
-            }
-        }
-        _ => bail!("Unsupported Linux window handle"),
-    }
-    Ok(())
 }

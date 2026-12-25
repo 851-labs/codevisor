@@ -8,6 +8,7 @@ impl Shell {
         }
         self.close_settings(cx);
         self.resetting = true;
+        self.save_bounds = None;
         self.restoring_cloud = None;
         if let Some(account) = &self.account {
             account.update(cx, |account, cx| account.cancel_restore(cx));

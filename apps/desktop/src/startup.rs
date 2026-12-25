@@ -5,10 +5,7 @@ use crate::{
 };
 use anyhow::Result;
 use desktop_onboarding::{Recovery, RecoveryEvent};
-use gpui::{
-    App, Bounds, Context, TitlebarOptions, Window, WindowBounds, WindowOptions, point, prelude::*,
-    px, size,
-};
+use gpui::{App, Context, TitlebarOptions, Window, WindowOptions, point, prelude::*, px};
 use gpui_component::Root;
 use std::{cell::Cell, rc::Rc};
 use tokio::sync::mpsc;
@@ -135,25 +132,36 @@ fn listen(profile: &std::path::Path, sender: tokio::sync::mpsc::Sender<String>, 
 
 impl Startup {
     fn open(self, loaded: Result<(Profile, Writer)>, tray: bool, cx: &mut App) {
+        let frame = loaded
+            .as_ref()
+            .ok()
+            .and_then(|(profile, _)| profile.preferences.main_window);
         let options = WindowOptions {
             app_owns_titlebar_drag: cfg!(target_os = "macos"),
             show: !tray || cfg!(target_os = "linux"),
             focus: !tray,
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(1280.), px(820.)),
-                cx,
-            ))),
-            window_min_size: Some(size(px(480.), px(600.))),
             app_id: Some("dev.codevisor.desktop.alpha".into()),
             titlebar: Some(TitlebarOptions {
                 title: Some("Codevisor Rust Alpha".into()),
                 appears_transparent: cfg!(target_os = "macos"),
                 traffic_light_position: Some(point(px(18.), px(18.))),
             }),
-            ..Default::default()
+            ..crate::profile::window::options(frame, cx)
+        };
+        #[cfg(target_os = "linux")]
+        let saved = frame.and(options.window_bounds);
+        #[cfg(target_os = "linux")]
+        let options = WindowOptions {
+            window_bounds: options
+                .window_bounds
+                .map(|bounds| gpui::WindowBounds::Windowed(bounds.get_bounds())),
+            ..options
         };
         let opened = cx.open_window(options, move |window, cx| {
+            #[cfg(target_os = "linux")]
+            if let Some(bounds) = saved {
+                desktop_status::restore_after_map(window, bounds);
+            }
             cx.new(|cx| match loaded {
                 Ok((profile, writer)) => self.shell(profile, writer, window, cx),
                 Err(error) => self.recover(error, window, cx),
@@ -182,7 +190,19 @@ impl Startup {
     ) -> Root {
         self.writer.set(Some(writer));
         #[cfg(target_os = "macos")]
-        self.activation.listen(&profile, cx);
+        {
+            self.activation.listen(&profile, cx);
+            let pending = self.writer;
+            App::on_app_quit(cx, move |_| {
+                let writer = pending.take();
+                async move {
+                    if let Some(writer) = writer {
+                        writer.finish().await;
+                    }
+                }
+            })
+            .detach();
+        }
         #[cfg(any(target_os = "linux", windows))]
         listen(&profile.dir, self.sender, cx);
         let shell = cx.new(|cx| Shell::new(profile, self.callbacks, window, cx));
