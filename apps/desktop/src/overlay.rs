@@ -4,7 +4,7 @@ use gpui::{
     AnyView, App, Context, Div, Entity, IntoElement, MouseButton, Styled, Subscription, Window,
     div, prelude::*, px, rgba,
 };
-use gpui_component::ActiveTheme;
+use gpui_component::{ActiveTheme, FocusTrapElement};
 
 pub struct Overlay(Surface);
 
@@ -77,9 +77,11 @@ impl Overlay {
 
     pub fn render(
         &self,
-        cx: &App,
+        window: &mut Window,
         dismiss: impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static,
+        cx: &mut App,
     ) -> impl IntoElement {
+        let container = window.use_keyed_state("overlay-focus", cx, |_, cx| cx.focus_handle());
         match &self.0 {
             Surface::Palette { picker, .. } => column()
                 .absolute()
@@ -118,6 +120,9 @@ impl Overlay {
                         .child(view.clone()),
                 ),
         }
+        .id("desktop-overlay")
+        .role(gpui::Role::Dialog)
+        .focus_trap("desktop-overlay", container.read(cx))
     }
 }
 

@@ -1,5 +1,5 @@
 use super::{Desk, Overlay, Pane, workspace::is_primary};
-use crate::controls::pill;
+use crate::controls::{keyboard_button, pill};
 use desktop_core::{Client, ConnectionId, navigation::Session, segment};
 use desktop_ui::{column, row, run_in};
 use gpui::{Context, Entity, EventEmitter, Window, prelude::*};
@@ -76,6 +76,7 @@ impl Render for Rename {
                     .gap_2()
                     .child(
                         pill("cancel", "Cancel", cx)
+                            .map(|d| keyboard_button(d, cx))
                             .child("Cancel")
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Decision::Cancel))),
                     )
@@ -84,7 +85,8 @@ impl Render for Rename {
                             .child(self.submit_label)
                             .when(!enabled, |button| button.opacity(0.45).cursor_default())
                             .when(enabled, |button| {
-                                button.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
+                                keyboard_button(button, cx)
+                                    .on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
                             }),
                     ),
             )

@@ -1,3 +1,4 @@
+use super::keyboard::{Controls, Frame, Key};
 use super::{Action, Desk, Id, Menu, Row, Target, git, groups, tabs::SidebarTab};
 use crate::{
     appearance,
@@ -66,6 +67,7 @@ fn pending_row(
     group: &Id,
     settings: &ServerState,
     machine: Option<&Desk>,
+    keys: &mut Controls,
     cx: &Context<Desk>,
 ) -> Stateful<Div> {
     let (owner, id) = (pending.owner, pending.id);
@@ -96,6 +98,7 @@ fn pending_row(
         cx,
     )
     .group("pending-draft")
+    .map(|line| keys.primary(line, cx))
     .aria_description(pending.status)
     .on_click(cx.listener(move |desk, _, w, cx| desk.open_pending(owner, id, w, cx)))
     .when_some(machine, |line, desk| {
@@ -113,6 +116,7 @@ fn pending_row(
                 .justify_center()
                 .rounded(px(6.))
                 .opacity(if pending.selected { 1. } else { 0. })
+                .map(|button| keys.action(button, cx))
                 .group_hover("pending-draft", |d| d.opacity(1.))
                 .tooltip(|w, cx| Tooltip::new("Discard draft…").build(w, cx))
                 .text_color(cx.theme().muted_foreground)
@@ -158,6 +162,7 @@ impl Desk {
     pub(super) fn groups(
         &self,
         new_chat_index: usize,
+        frame: &mut Frame<'_>,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let mut elements = Vec::new();
@@ -171,7 +176,9 @@ impl Desk {
             let closed = group.closed;
             let show_machine =
                 state.row_details.contains(&RowDetail::Machine) && !listing.names_machine(group);
-            elements.push(self.section_header(group, cx));
+            let enter = elements.is_empty() && listing.new_chat_selected;
+            let keys = frame.row(Key::Header(group.id.clone()), enter, cx);
+            elements.push(self.section_header(group, keys, cx));
             for (row_index, item) in listing.visible_rows(group).enumerate() {
                 let focused = item.selected;
                 let depth = item.depth;
@@ -186,7 +193,8 @@ impl Desk {
                             target_index = Some(offset + elements.len());
                         }
                         let machine = show_machine.then(|| indices[pending.server.as_str()].0);
-                        let line = pending_row(pending, &group.id, state, machine, cx);
+                        let keys = frame.row(Key::Pending(pending.owner, pending.id), focused, cx);
+                        let line = pending_row(pending, &group.id, state, machine, keys, cx);
                         elements.push(position(line).into_any_element());
                         continue;
                     }
@@ -215,7 +223,12 @@ impl Desk {
                     .when(show_machine, |line| {
                         line.child(desk.machine_detail(&workspace.id, cx))
                     });
-                let line = position(line);
+                let keys = frame.row(
+                    Key::Workspace(connection, workspace.id.clone()),
+                    selected,
+                    cx,
+                );
+                let line = position(keys.primary(line, cx));
                 let line = if workspace.is_archived || depth != 0 || desk.client.is_runner() {
                     line
                 } else {
@@ -243,8 +256,13 @@ impl Desk {
                         }
                         index.session(server, id)
                     });
+                    let keys = frame.row(
+                        Key::Tab(connection, workspace.id.clone(), tab.pane.id.clone()),
+                        focused && tab.selected,
+                        cx,
+                    );
                     let line = desk
-                        .tab_row(&tab, focused, &row, glyph, cx)
+                        .tab_row(&tab, focused, &row, glyph, keys, cx)
                         .ml(px(indent + 8.));
                     let line = if !workspace.is_archived
                         && let Some(layout) = desk.state.layouts.get(&workspace.id)
@@ -277,6 +295,7 @@ impl Desk {
                         .id("more-archived")
                         .role(Role::Button)
                         .aria_label("Show More")
+                        .map(|line| frame.row(Key::More, false, cx).primary(line, cx))
                         .h(px(28.))
                         .px_3()
                         .flex_none()
@@ -364,6 +383,7 @@ impl Desk {
         focused: bool,
         target: &Row,
         glyph: gpui::AnyElement,
+        keys: &mut Controls,
         cx: &Context<Self>,
     ) -> gpui::Stateful<Div> {
         let pane = tab.pane;
@@ -382,6 +402,7 @@ impl Desk {
             .role(Role::Button)
             .aria_label(title.clone())
             .group("sidebar-tab")
+            .map(|line| keys.primary(line, cx))
             .mt(px(1.))
             .pl(px(10.))
             .pr(px(4.))
@@ -421,10 +442,11 @@ impl Desk {
                 |d| {
                     d.child(
                         div()
-                            .opacity(0.)
+                            .opacity(if keys.show_action() { 1. } else { 0. })
                             .group_hover("sidebar-tab", |style| style.opacity(1.))
                             .child(
                                 tool(format!("close-tab-{id}"), "Close tab", IconName::X, cx)
+                                    .map(|button| keys.action(button, cx))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         close.perform(Action::Close, this, window, cx);

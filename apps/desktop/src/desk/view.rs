@@ -2,7 +2,7 @@
 mod calls;
 
 use super::{Desk, commands::Command, panels::Side};
-use crate::controls::{panel_toggle, tool};
+use crate::controls::{keyboard_button, panel_toggle, tool};
 use desktop_ui::{column, row};
 use gpui::{Context, FontWeight, Window, WindowControlArea, div, prelude::*, px};
 use gpui_component::ActiveTheme;
@@ -10,10 +10,12 @@ use gpui_kit_assets::IconName;
 impl Desk {
     pub(super) fn sidebar_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
         panel_toggle("sidebar-toggle", "Toggle sidebar", IconName::PanelLeft, cx)
+            .map(|d| keyboard_button(d, cx))
             .on_click(cx.listener(|this, _, w, cx| this.perform(Command::ToggleSidebar, w, cx)))
     }
     fn inspector_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
         panel_toggle("inspector", "Toggle inspector", IconName::PanelRight, cx)
+            .map(|d| keyboard_button(d, cx))
             .on_click(cx.listener(|this, _, w, cx| this.perform(Command::ToggleInspector, w, cx)))
     }
 
@@ -41,6 +43,7 @@ impl Desk {
                         cx,
                     )
                     .opacity(0.)
+                    .map(|d| keyboard_button(d, cx))
                     .group_hover("inspector-header", |style| style.opacity(1.))
                     .on_click(cx.listener(|desk, _, window, cx| {
                         if let Some(i) = &desk.inspector {
@@ -53,6 +56,7 @@ impl Desk {
 
     fn tab_button(&self, cx: &Context<Self>) -> impl IntoElement {
         tool("tab", "New tab", IconName::Plus, cx)
+            .map(|d| keyboard_button(d, cx))
             .map(desktop_ui::titlebar_control)
             .on_click(cx.listener(|this, _, w, cx| this.perform(Command::NewTab, w, cx)))
     }
@@ -168,6 +172,7 @@ impl Desk {
             .when(self.archived() && !self.client.is_runner(), |d| {
                 d.child(
                     crate::controls::pill("restore-workspace", "Restore workspace", cx)
+                        .map(|d| keyboard_button(d, cx))
                         .map(desktop_ui::titlebar_control)
                         .child("Restore workspace")
                         .on_click(cx.listener(|this, _, w, cx| {
@@ -240,7 +245,7 @@ impl Render for Desk {
             .text_size(px(13.))
             .on_drag_move::<super::panels::Resize>(cx.listener(Self::resize_column))
             .when(self.docked_sidebar(), |d| {
-                d.child(self.sidebar(Side::Sidebar.width(&self.state), cx))
+                d.child(self.sidebar(Side::Sidebar.width(&self.state), window, cx))
             })
             .child(
                 column()
@@ -261,7 +266,11 @@ impl Render for Desk {
                                     .gap_2()
                                     .child(div().flex_1().text_color(cx.theme().danger).child(msg))
                                     .child(
-                                        tool("retry", "Refresh", IconName::RefreshCw, cx).on_click(
+                                        keyboard_button(
+                                            tool("retry", "Refresh", IconName::RefreshCw, cx),
+                                            cx,
+                                        )
+                                        .on_click(
                                             cx.listener(|this, _, _, cx| {
                                                 this.notice = None;
                                                 this.refresh();
@@ -316,11 +325,16 @@ impl Render for Desk {
             .when(self.docked_sidebar(), |d| {
                 d.child(self.resize_handle(Side::Sidebar, cx))
             })
-            .children(self.panels.drawer.and_then(|side| self.drawer(side, cx)))
+            .children(
+                self.panels
+                    .drawer
+                    .and_then(|side| self.drawer(side, window, cx)),
+            )
             .when_some(self.overlay.as_ref(), |d, o| {
                 d.child(o.render(
-                    cx,
+                    window,
                     cx.listener(|this, _, w, cx| this.dismiss_overlay(w, cx)),
+                    cx,
                 ))
             });
         column()

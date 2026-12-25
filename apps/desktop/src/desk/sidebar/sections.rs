@@ -24,6 +24,7 @@ pub(in crate::desk) struct SectionState {
     pub(super) limit: usize,
     pub(in crate::desk) reveal: super::reveal::Reveal,
     pub(super) scroll: gpui::ScrollHandle,
+    pub(super) keyboard: std::cell::RefCell<super::keyboard::Keyboard>,
     pub(super) drop_target: Option<(Target, bool)>,
 }
 
@@ -40,6 +41,7 @@ impl Default for SectionState {
             limit: PAGE,
             reveal: Default::default(),
             scroll: gpui::ScrollHandle::new(),
+            keyboard: Default::default(),
             drop_target: None,
         }
     }
