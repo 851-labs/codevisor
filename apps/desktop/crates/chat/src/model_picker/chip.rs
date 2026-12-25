@@ -1,62 +1,17 @@
 use std::rc::Rc;
 
-use desktop_ui::{icon, row};
+use desktop_ui::{choices::PickerTrigger, icon, row};
 use gpui::{
-    AccessibleAction, Anchor, App, Entity, Focusable, Interactivity, SharedString, StyleRefinement,
-    Window, div, prelude::*, px, relative,
+    Anchor, App, Entity, Focusable, StyleRefinement, Window, div, prelude::*, px, relative,
 };
 use gpui_component::{
-    ActiveTheme, Disableable, Selectable, Sizable,
+    ActiveTheme, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     popover::Popover,
 };
 use gpui_kit_assets::IconName;
 
 use super::{ModelPicker, PickerEvent, PickerKind};
-
-#[derive(IntoElement)]
-pub struct PickerTrigger(Button);
-
-impl PickerTrigger {
-    pub fn new(
-        button: Button,
-        value: impl Into<SharedString>,
-        disabled: bool,
-        press: impl Fn(&(), &mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self(button.disabled(disabled))
-            .aria_value(value)
-            .when(!disabled, |trigger| {
-                trigger.on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-                    press(&(), window, cx);
-                })
-            })
-    }
-}
-
-impl InteractiveElement for PickerTrigger {
-    fn interactivity(&mut self) -> &mut Interactivity {
-        self.0.interactivity()
-    }
-}
-
-impl StatefulInteractiveElement for PickerTrigger {}
-
-impl Selectable for PickerTrigger {
-    fn selected(self, open: bool) -> Self {
-        Self(self.0.open(open).aria_expanded(open))
-    }
-
-    fn is_selected(&self) -> bool {
-        self.0.is_open()
-    }
-}
-
-impl RenderOnce for PickerTrigger {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        self.0
-    }
-}
 
 pub enum PickerChip<'a> {
     Model(Option<(&'a str, &'a str)>),

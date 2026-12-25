@@ -76,6 +76,7 @@ impl SettingsPane {
         if let Page::HarnessAccounts(page) = &self.history.current
             && !page.host.connected()
         {
+            self.chooser = None;
             self.form = None;
             self.confirmation = None;
             self.loading = None;

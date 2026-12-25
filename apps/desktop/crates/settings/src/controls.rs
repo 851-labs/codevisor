@@ -10,6 +10,9 @@ use gpui_component::{
 
 pub(super) trait Screen: Send {
     fn body(&self, ui: &Ui) -> Div;
+    fn choices(&self) -> Option<&dyn chooser::Source> {
+        None
+    }
     fn in_progress(&self) -> bool {
         false
     }

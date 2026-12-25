@@ -1,5 +1,6 @@
 mod account;
 mod action;
+mod chooser;
 mod controls;
 mod diagnostics;
 mod features;
@@ -89,6 +90,7 @@ pub struct SettingsPane {
     history: History,
     focus: FocusHandle,
     search: Entity<InputState>,
+    chooser: Option<Entity<desktop_ui::choices::Picker>>,
     clear_search: bool,
     screen: Option<Box<dyn Screen>>,
     form: Option<Form>,
@@ -159,6 +161,7 @@ impl SettingsPane {
             history: History::default(),
             focus: cx.focus_handle(),
             search,
+            chooser: None,
             clear_search: false,
             screen: None,
             form: None,
@@ -286,6 +289,7 @@ impl SettingsPane {
     }
 
     fn reset_page(&mut self) {
+        self.chooser = None;
         self.leave_voice();
         self.leave_form();
         self.loading = None;
@@ -301,6 +305,7 @@ impl SettingsPane {
     }
 
     fn display(&mut self, screen: Box<dyn Screen>, cx: &mut Context<Self>) {
+        self.chooser = None;
         if let Some(count) = screen.update_count() {
             self.updates = count;
         }
@@ -408,6 +413,7 @@ impl Render for SettingsPane {
                 .and_then(|f| f.initial_focus(cx));
             window.focus(field.as_ref().unwrap_or(&self.focus), cx);
         }
+        self.mount_provider_search(window, cx);
         self.layout(cx)
     }
 }
