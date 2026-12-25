@@ -18,12 +18,11 @@ pub(crate) struct Project {
     #[serde(default, deserialize_with = "run_location")]
     pub default_run_location: Option<Location>,
     repo_key: Option<String>,
-    #[serde(default, deserialize_with = "remote::deserialize")]
     repo_url: Option<remote::Remote>,
     #[serde(skip)]
     pub(super) last_workspace: Option<DateTime<Utc>>,
     #[serde(deserialize_with = "date")]
-    pub(super) created_at: Option<DateTime<Utc>>,
+    pub(crate) created_at: Option<DateTime<Utc>>,
     pub(super) origin: Option<String>,
     locations: Vec<Folder>,
     #[serde(default)]
@@ -62,6 +61,10 @@ impl Project {
         self.folder()?.server_id.as_deref()
     }
 
+    pub(crate) fn folder_id(&self) -> Option<&str> {
+        self.folder()?.id.as_deref()
+    }
+
     pub fn repository(&self) -> Option<&str> {
         self.repo_key
             .as_deref()
@@ -69,10 +72,7 @@ impl Project {
     }
 
     pub fn remote(&self) -> Option<&str> {
-        let remote::Remote::Usable { key, url } = self.repo_url.as_ref()? else {
-            return None;
-        };
-        (key == self.repository()?).then_some(url.as_str())
+        self.repo_url.as_ref()?.matching_url(self.repository()?)
     }
 
     pub fn belongs_to(&self, machine: &str) -> bool {
@@ -106,8 +106,11 @@ impl Project {
                 .as_deref()
                 .is_some_and(|id| id.eq_ignore_ascii_case(&self.id))
             && !folder.folder_path.contains(char::is_control)
-            && !matches!((&self.repo_url,self.repository()),
-                (Some(remote::Remote::Usable{key,..}),Some(repo)) if key != repo)
+            && !self
+                .repo_url
+                .as_ref()
+                .zip(self.repository())
+                .is_some_and(|(remote, key)| remote.conflicts(key))
     }
 
     pub fn same_project(&self, other: &Self) -> bool {

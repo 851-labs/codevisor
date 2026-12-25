@@ -1,99 +1,104 @@
 use super::{Project, Transfer};
-use crate::editor::Route;
-use crate::sheet::{self, Sheet};
-use anyhow::{Result, ensure};
-use desktop_ui::{column, muted, row, run};
+use crate::{
+    editor::Route,
+    sheet::{self, Sheet},
+};
+use anyhow::{Context as _, Result, ensure};
+use desktop_projects::{
+    RepositoryCheckout, RepositoryEvent, RepositoryHost, RepositorySetup, RepositorySheet,
+};
+use desktop_ui::{run, run_in};
 use gpui::{
-    App, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-    Task, Window, div, prelude::*, px,
+    Context, DismissEvent, Entity, EventEmitter, IntoElement, Render, Task, Window, div,
+    prelude::*, px,
 };
-use gpui_component::{
-    Disableable, Sizable,
-    button::{Button, ButtonVariants},
-    input::{Input, InputEvent, InputState},
-};
-use serde::Deserialize;
-use serde_json::json;
-use std::time::Duration;
-use uuid::Uuid;
+use gpui_component::{Sizable as _, button::Button};
+use std::{future::Future, pin::Pin};
+
+#[cfg(test)]
+mod tests;
+
+const CHANGED: &str = "The project changed. Reopen bot settings to refresh it.";
 
 pub(crate) struct CloneRepository {
     target: Route,
     transfer: Option<Transfer>,
-    url: Entity<InputState>,
-    name: Entity<InputState>,
-    derived: Option<String>,
     state: State,
-    request: Option<Task<()>>,
-    error: Option<String>,
 }
 
 enum State {
-    Idle,
-    Checking,
-    Starting {
-        id: Uuid,
-        cancel: bool,
-    },
-    Running {
-        id: Uuid,
-        progress: Option<Progress>,
-    },
-    Cancelling,
+    Loading { _task: Task<()> },
+    Ready(Entity<RepositorySheet>),
+    Error(String),
+    Closed,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Reply {
-    Pending {
-        #[serde(rename = "cloneId")]
-        id: String,
-        progress: Option<Progress>,
-    },
-    Done(Project),
-}
+impl RepositoryHost for Route {
+    fn server_id(&self) -> &str {
+        self.id()
+    }
 
-#[derive(Deserialize)]
-struct Progress {
-    stage: String,
-    percent: Option<f64>,
-}
+    fn name(&self) -> &str {
+        self.name()
+    }
 
-impl Reply {
-    fn validated(self, id: Uuid, machine: &str, source: Option<&Project>) -> Result<Self> {
-        match self {
-            Self::Pending { id: job, progress } => {
-                ensure!(
-                    job.eq_ignore_ascii_case(&id.to_string()),
-                    "Unexpected clone job."
-                );
-                Ok(Self::Pending { id: job, progress })
-            }
-            Self::Done(project) => {
-                let project = project.registered(machine, None)?;
-                if let Some(source) = source {
-                    source.validate_clone(&project)?;
-                }
-                Ok(Self::Done(project))
-            }
-        }
+    fn client(&self) -> &desktop_core::Client {
+        self.client()
+    }
+
+    fn available(&self) -> bool {
+        self.check().is_ok()
+    }
+
+    fn verify_installation(&self) -> Pin<Box<dyn Future<Output = Result<String>> + Send + '_>> {
+        Box::pin(async {
+            self.verified().await?;
+            Ok(self.installation()?.to_owned())
+        })
     }
 }
 
-impl Progress {
-    fn label(&self) -> String {
-        let step = match self.stage.as_str() {
-            "counting" => "Counting objects",
-            "receiving" => "Receiving objects",
-            "resolving" => "Resolving deltas",
-            "checkout" => "Checking out files",
-            "copying" => "Copying files",
-            _ => "Connecting",
+impl Project {
+    fn checkout(&self) -> Result<RepositoryCheckout> {
+        let [location] = self.locations.as_slice() else {
+            anyhow::bail!(CHANGED);
         };
-        match self.percent {
-            Some(percent) => format!("{step} · {percent:.0}%"),
-            None => format!("{step}…"),
-        }
+        ensure!(
+            self.eligible()
+                && !location.id.is_empty()
+                && self.id.eq_ignore_ascii_case(&location.project_id),
+            "{CHANGED}"
+        );
+        Ok(RepositoryCheckout {
+            id: self.id.clone(),
+            machine: location.server_id.clone(),
+            folder: location.folder_path.clone(),
+            location: location.id.clone(),
+            created_at: self.created_at.parse().context(CHANGED)?,
+            repository: self.repository().map(str::to_owned),
+            remote: self.remote().map(str::to_owned),
+        })
+    }
+
+    fn cloned_project(mut projects: Vec<Project>, receipt: &RepositoryCheckout) -> Result<Project> {
+        projects.retain(|p| p.id.eq_ignore_ascii_case(&receipt.id));
+        let project = projects.pop().context(CHANGED)?;
+        ensure!(
+            projects.is_empty() && project.checkout()? == *receipt,
+            "{CHANGED}"
+        );
+        Ok(project)
+    }
+}
+
+impl Transfer {
+    async fn prepare(&self, target: &Route) -> Result<(Route, RepositoryCheckout)> {
+        self.source.check_transfer_to(target)?;
+        let list = Project::list(&self.source).await?;
+        let current = self.project.require_current(&list)?;
+        ensure!(current.setup_label().is_some(), "{CHANGED}");
+        self.source.check_transfer_to(target)?;
+        Ok((self.source.clone(), current.checkout()?))
     }
 }
 
@@ -105,359 +110,155 @@ impl CloneRepository {
         target: Route,
         transfer: Option<Transfer>,
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut gpui::App,
     ) -> Entity<Self> {
-        let view = cx.new(|cx: &mut Context<Self>| {
-            let remote = transfer
-                .as_ref()
-                .and_then(|t| t.project.remote())
-                .unwrap_or_default();
-            let url = sheet::input(remote, "https://github.com/you/project.git", window, cx);
-            let name = sheet::input(derived_name(remote), "Optional", window, cx);
-            cx.subscribe_in(&url, window, |view, _, event, window, cx| {
-                if matches!(event, InputEvent::Change) {
-                    view.suggest_name(window, cx);
-                }
-            })
-            .detach();
-            cx.subscribe(&name, |view, _, event, cx| {
-                if matches!(event, InputEvent::Change)
-                    && view.derived.as_deref() != Some(view.name.read(cx).value().as_ref())
-                {
-                    view.derived = None;
-                }
-            })
-            .detach();
-            Self {
+        let view = cx.new(|cx| {
+            let mut view = Self {
                 target,
                 transfer,
-                url,
-                name,
-                state: State::Idle,
-                derived: Some(String::new()),
-                request: None,
-                error: None,
-            }
+                state: State::Closed,
+            };
+            view.load(window, cx);
+            view
         });
         sheet::present(&view, window, cx);
         view
     }
 
-    fn suggest_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.derived.is_some() {
-            let name = derived_name(&self.url.read(cx).value()).to_owned();
-            self.derived = Some(name.clone());
-            self.name
-                .update(cx, |input, cx| input.set_value(name, window, cx));
-        }
-    }
-
-    fn start(&mut self, id: Uuid, body: serde_json::Value, cx: &mut Context<Self>) {
+    fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.target.clone();
-        let source = self.transfer.as_ref().map(|t| t.source.clone());
-        self.state = State::Starting { id, cancel: false };
-        self.request = Some(run(
+        let transfer = self.transfer.clone();
+        let task = run_in(
+            window,
             cx,
             async move {
-                if let Some(source) = source {
-                    source.check()?;
-                }
-                target.check()?;
-                target
-                    .client()
-                    .post("/v1/projects/from-git?background=1", &body)
-                    .await
+                let from = match transfer {
+                    Some(transfer) => Some(transfer.prepare(&target).await?),
+                    None => None,
+                };
+                RepositorySetup::prepare(target, from).await
             },
-            Self::receive,
-        ));
+            |view, result, window, cx| {
+                if matches!(view.state, State::Closed) {
+                    return;
+                }
+                view.state = match result.and_then(|setup| setup.mount(window, cx)) {
+                    Ok(sheet) => {
+                        cx.subscribe(&sheet, Self::event).detach();
+                        State::Ready(sheet)
+                    }
+                    Err(error) => State::Error(error.to_string()),
+                };
+            },
+        );
+        self.state = State::Loading { _task: task };
     }
 
-    fn receive(&mut self, result: Result<Reply>, cx: &mut Context<Self>) {
-        let (id, cancel) = match &self.state {
-            State::Starting { id, cancel } => (*id, *cancel),
-            State::Running { id, .. } => (*id, false),
-            _ => return,
+    fn event(
+        &mut self,
+        sheet: Entity<RepositorySheet>,
+        event: &RepositoryEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(&self.state, State::Ready(active) if active == &sheet) {
+            return;
+        }
+        let receipt = match event {
+            RepositoryEvent::Cancel => return self.close(cx),
+            RepositoryEvent::Added(None) => {
+                self.state = State::Error(CHANGED.into());
+                cx.notify();
+                return;
+            }
+            RepositoryEvent::Added(Some(receipt)) => receipt.clone(),
         };
-        let reply = result.and_then(|reply| {
-            self.target.check()?;
-            reply.validated(
-                id,
-                self.target.id(),
-                self.transfer.as_ref().map(|t| &t.project),
-            )
-        });
-        match reply {
-            Ok(Reply::Done(project)) => {
-                if !cancel {
-                    cx.emit(project);
+        let target = self.target.clone();
+        let source = self
+            .transfer
+            .as_ref()
+            .map(|transfer| transfer.source.clone());
+        let task = run(
+            cx,
+            async move {
+                let projects = Project::list(&target).await?;
+                if let Some(source) = source {
+                    source.check_transfer_to(&target)?;
                 }
-                cx.emit(DismissEvent);
+                Project::cloned_project(projects, &receipt)
+            },
+            Self::verified,
+        );
+        self.state = State::Loading { _task: task };
+        cx.notify();
+    }
+
+    fn verified(&mut self, result: Result<Project>, cx: &mut Context<Self>) {
+        if matches!(self.state, State::Closed) {
+            return;
+        }
+        let current = self.transfer.as_ref().map_or_else(
+            || self.target.check(),
+            |transfer| transfer.source.check_transfer_to(&self.target),
+        );
+        match current.and(result) {
+            Ok(project) => {
+                cx.emit(project);
+                self.close(cx);
             }
-            Ok(Reply::Pending { progress, .. }) => {
-                if cancel {
-                    self.stop(id, cx);
-                } else {
-                    self.poll(id, progress, cx);
-                }
-            }
-            Err(error) => {
-                self.state = State::Idle;
-                self.error = Some(error.to_string());
+            Err(_) => {
+                self.state = State::Error(
+                    "The clone finished but its folder couldn’t be verified. Reopen bot settings to check it.".into()
+                );
             }
         }
     }
 
-    fn poll(&mut self, id: Uuid, progress: Option<Progress>, cx: &mut Context<Self>) {
-        let target = self.target.clone();
-        let path = job_path(id);
-        self.state = State::Running { id, progress };
-        self.request = Some(run(
-            cx,
-            async move {
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                target.check()?;
-                target.client().get(&path).await
-            },
-            Self::receive,
-        ));
-    }
-
-    fn stop(&mut self, id: Uuid, cx: &mut Context<Self>) {
-        self.state = State::Cancelling;
-        let target = self.target.clone();
-        let path = job_path(id);
-        self.request = Some(run(
-            cx,
-            async move { target.verified().await?.delete::<()>(&path).await },
-            move |view, result, cx| match result {
-                Ok(()) => cx.emit(DismissEvent),
-                Err(error) => {
-                    view.error = Some(error.to_string());
-                    view.poll(id, None, cx);
-                }
-            },
-        ));
+    fn close(&mut self, cx: &mut Context<Self>) {
+        self.state = State::Closed;
+        cx.emit(DismissEvent);
     }
 }
 
 impl Sheet for CloneRepository {
-    fn focus(&self, cx: &App) -> Option<FocusHandle> {
-        self.transfer
-            .is_none()
-            .then(|| self.url.read(cx).focus_handle(cx))
-    }
+    const WIDTH: f32 = 520.;
 
-    fn submit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.state, State::Idle) {
-            return;
-        }
-        let input = self.url.read(cx).value();
-        let entered_name = self.name.read(cx).value();
-        let (url, name) = match &self.transfer {
-            Some(transfer) => {
-                let Some(remote) = transfer.project.remote() else {
-                    return;
-                };
-                (remote, derived_name(remote))
-            }
-            None => (input.trim(), entered_name.trim()),
-        };
-        if url.is_empty() {
-            return;
-        }
-        let id = Uuid::new_v4();
-        let mut body = json!({"id":id, "url":url});
-        if !name.is_empty() {
-            body["name"] = json!(name);
-        }
-        self.error = None;
-        self.state = State::Checking;
-        let target = self.target.clone();
-        let transfer = self.transfer.clone();
-        self.request = Some(run(
-            cx,
-            async move {
-                if let Some(transfer) = transfer {
-                    transfer.verify(&target).await?;
-                }
-                target.verified().await?;
-                Ok(())
-            },
-            move |view, result, cx| match result {
-                Ok(()) => view.start(id, body, cx),
-                Err(error) => {
-                    view.state = State::Idle;
-                    view.error = Some(error.to_string());
-                }
-            },
-        ));
-        cx.notify();
-    }
+    fn submit(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 
-    fn cancel(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        match &mut self.state {
-            State::Idle => cx.emit(DismissEvent),
-            State::Checking => {
-                self.request = None;
-                cx.emit(DismissEvent);
-            }
-            State::Starting { cancel, .. } => *cancel = true,
-            State::Running { id, .. } => {
-                let id = *id;
-                self.stop(id, cx);
-            }
-            State::Cancelling => {}
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let State::Ready(sheet) = &self.state
+            && sheet.read(cx).connected(cx)
+        {
+            sheet.update(cx, |view, cx| view.cancel(window, cx));
+        } else {
+            self.close(cx);
         }
-        cx.notify();
     }
 }
 
 impl Render for CloneRepository {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = !matches!(self.state, State::Idle);
-        let can_clone = !busy && !self.url.read(cx).value().trim().is_empty();
-        let stopping = matches!(
-            self.state,
-            State::Cancelling | State::Starting { cancel: true, .. }
-        );
-        let setup = self.transfer.is_some();
-        let field = |label, state| {
-            sheet::field(label).child(
-                Input::new(state)
-                    .aria_label(label)
-                    .appearance(false)
-                    .small()
-                    .w(px(260.))
-                    .disabled(busy || setup),
-            )
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = match &self.state {
+            State::Ready(sheet) if sheet.read(cx).connected(cx) => {
+                let height = (window.viewport_size().height - px(100.)).clamp(px(250.), px(492.));
+                return div()
+                    .w_full()
+                    .h(height)
+                    .child(sheet.clone())
+                    .into_any_element();
+            }
+            State::Ready(_) => sheet::error(CHANGED, cx),
+            State::Error(message) => sheet::error(message.clone(), cx),
+            State::Loading { .. } => div().child("Checking project and machine…"),
+            State::Closed => return div().into_any_element(),
         };
-        let fields = sheet::card(cx)
-            .child(field("Repository URL", &self.url))
-            .child(sheet::divider(cx))
-            .child(field("Project Name", &self.name));
         sheet::body()
+            .child(content)
             .child(
-                column()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(sheet::title(if setup { "Set Up Project" } else { "Clone Repository" }))
-                    .child(muted(format!("On {}", self.target.name()), cx)),
+                Button::new("cancel-clone")
+                    .small()
+                    .label("Close")
+                    .on_click(cx.listener(|view, _, _, cx| view.close(cx))),
             )
-            .when_some(self.transfer.as_ref(), |d, transfer| {
-                d.child(muted(format!(
-                    "Set up {} from {} using its Git remote. Local changes and environment files stay on {}. You can review the project before adding it to the bot.",
-                    transfer.project.name, transfer.source.name(), transfer.source.name()
-                ), cx))
-            })
-            .child(fields)
-            .when(busy, |d| {
-                let progress = match &self.state {
-                    State::Running {
-                        progress: Some(p), ..
-                    } => p.label(),
-                    _ if stopping => "Cancelling…".to_owned(),
-                    _ => "Connecting…".to_owned(),
-                };
-                d.child(muted(progress, cx))
-            })
-            .when_some(self.error.clone(), |d, error| {
-                d.child(sheet::error(error, cx))
-            })
-            .child(
-                row()
-                    .child(
-                        Button::new("cancel")
-                            .label("Cancel")
-                            .disabled(stopping)
-                            .on_click(cx.listener(|view, _, window, cx| view.cancel(window, cx))),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("clone")
-                            .primary()
-                            .label(if setup { "Set Up" } else { "Clone" })
-                            .loading(busy)
-                            .disabled(!can_clone)
-                            .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
-                    ),
-            )
-    }
-}
-
-fn job_path(id: Uuid) -> String {
-    format!("/v1/projects/from-git/{id}")
-}
-
-fn derived_name(url: &str) -> &str {
-    let last = url
-        .trim()
-        .trim_end_matches('/')
-        .rsplit(['/', ':'])
-        .next()
-        .unwrap_or_default();
-    let name = last.strip_suffix(".git").unwrap_or(last);
-    if name
-        .as_bytes()
-        .first()
-        .is_some_and(u8::is_ascii_alphanumeric)
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    {
-        name
-    } else {
-        ""
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn clone_status_rejects_foreign_jobs_and_accepts_the_destinations_own_project_id() {
-        let id = Uuid::from_u128(12);
-        let pending = |id: Uuid| Reply::Pending {
-            id: id.to_string(),
-            progress: None,
-        };
-        assert!(pending(id).validated(id, "home", None).is_ok());
-        assert!(
-            pending(Uuid::from_u128(13))
-                .validated(id, "home", None)
-                .is_err()
-        );
-
-        let source = super::super::tests::project("peer", "remote", "repo");
-        let reply =
-            |machine, repo| Reply::Done(super::super::tests::project(machine, "adopted", repo));
-        let done = reply("home", "repo")
-            .validated(id, "home", Some(&source))
-            .unwrap();
-        assert!(matches!(done, Reply::Done(p) if p.id == "adopted"));
-        assert!(
-            reply("peer", "repo")
-                .validated(id, "home", Some(&source))
-                .is_err()
-        );
-        assert!(
-            reply("home", "different")
-                .validated(id, "home", Some(&source))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn derives_a_safe_suggested_name_for_http_and_scp_style_remotes() {
-        for (url, expected) in [
-            (" https://host/a/Foo_b.3.git/ ", "Foo_b.3"),
-            ("git@host:team/code-visor.git", "code-visor"),
-            ("git@host:project", "project"),
-            ("https://host/a/..", ""),
-            ("git@host:-flag.git", ""),
-            ("https://host/more?token=x", ""),
-        ] {
-            assert_eq!(derived_name(url), expected);
-        }
+            .into_any_element()
     }
 }

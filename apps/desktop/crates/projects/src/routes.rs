@@ -1,4 +1,8 @@
-use std::sync::{Arc, OnceLock, Weak};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{Arc, OnceLock, Weak},
+};
 
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::{Client, ConnectionId, navigation, sync};
@@ -15,6 +19,14 @@ const CHANGED: &str = "The machine connection changed. Reopen the project picker
 type Instance = OnceLock<Identity>;
 type Machine = (String, String, Client);
 
+pub trait RepositoryHost: Send + Sync + 'static {
+    fn server_id(&self) -> &str;
+    fn name(&self) -> &str;
+    fn client(&self) -> &Client;
+    fn available(&self) -> bool;
+    fn verify_installation(&self) -> Pin<Box<dyn Future<Output = Result<String>> + Send + '_>>;
+}
+
 #[derive(Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Identity {
@@ -29,6 +41,7 @@ pub(crate) struct Route {
     pub client: Client,
     instance: Arc<Instance>,
     expected: Option<Arc<navigation::Machine>>,
+    authorization: Option<Arc<dyn RepositoryHost>>,
     grant: Weak<()>,
 }
 
@@ -39,8 +52,8 @@ pub(crate) struct Routes {
 }
 
 #[derive(Clone)]
-struct Host {
-    route: Route,
+pub(crate) struct Host {
+    pub route: Route,
     grant: Arc<()>,
 }
 
@@ -166,6 +179,22 @@ impl Routes {
 }
 
 impl Host {
+    pub(crate) fn repository(access: impl RepositoryHost) -> Result<Self> {
+        let client = access.client();
+        let id = access.server_id();
+        ensure!(
+            access.available() && valid_id(id) && !client.is_runner(),
+            "{CHANGED}"
+        );
+        let mut host = Self::new(
+            client.clone(),
+            Some(id.to_owned()),
+            Some(access.name().to_owned()),
+        );
+        host.route.authorization = Some(Arc::new(access));
+        Ok(host)
+    }
+
     fn new(client: Client, id: Option<String>, name: Option<String>) -> Self {
         let grant = Arc::new(());
         let route = Route {
@@ -174,6 +203,7 @@ impl Host {
             name,
             instance: Arc::new(Instance::new()),
             expected: None,
+            authorization: None,
             grant: Arc::downgrade(&grant),
         };
         Self { route, grant }
@@ -200,6 +230,10 @@ impl Route {
 
     pub fn live(&self) -> bool {
         self.grant.strong_count() > 0
+            && self
+                .authorization
+                .as_ref()
+                .is_none_or(|host| host.available())
     }
 
     pub fn checked(&self) -> Result<&Client> {
@@ -214,7 +248,14 @@ impl Route {
     }
 
     pub async fn verified(&self) -> Result<&Client> {
-        if let Some(expected) = &self.expected {
+        if let Some(access) = &self.authorization {
+            self.checked()?;
+            let installation = access.verify_installation().await?;
+            self.identify(Identity {
+                id: access.server_id().to_owned(),
+                machine_id: Some(installation),
+            })?;
+        } else if let Some(expected) = &self.expected {
             sync::verify_machine(self.checked()?.clone(), expected).await?;
         } else if self.name.is_some() {
             let identity = self.checked()?.get::<Identity>("/v1/info").await?;

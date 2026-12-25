@@ -23,7 +23,7 @@ pub(crate) struct Project {
     created_at: String,
     origin: String,
     repo_key: Option<String>,
-    repo_url: Option<String>,
+    repo_url: Option<desktop_projects::RepositoryRemote>,
     #[serde(skip)]
     last_workspace: String,
     #[serde(default)]
@@ -37,6 +37,8 @@ pub(crate) struct Project {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Location {
+    #[serde(default)]
+    id: String,
     #[serde(default)]
     server_id: String,
     #[serde(default)]

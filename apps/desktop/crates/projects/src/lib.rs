@@ -12,10 +12,15 @@ mod setup;
 mod widgets;
 mod worktree;
 
+pub use catalog::Remote as RepositoryRemote;
 pub use folder::FolderSource;
-pub use git::{SandboxGit, SandboxSignIn, SandboxSignInEvent};
+pub use git::{
+    RepositoryCheckout, RepositoryEvent, RepositorySetup, RepositorySheet, SandboxGit,
+    SandboxSignIn, SandboxSignInEvent,
+};
 pub use picker::ProjectPicker;
 pub use preferences::ProjectPreferences;
+pub use routes::RepositoryHost;
 pub use session_import::offer_session_import;
 pub use worktree::{
     PreparedWorktree, WorktreeAttempt, WorktreeLog, WorktreeSetupFailure, prepare,
