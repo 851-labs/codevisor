@@ -1,8 +1,13 @@
+use super::super::{
+    Desk, Row,
+    keyboard::{Controls, SidebarButton},
+};
+use desktop_browser::BrowserLink;
 use desktop_core::navigation::{
     PullRequest, PullRequestChecks as Checks, PullRequestState as State,
 };
 use desktop_ui::row;
-use gpui::{App, Div, Role, Stateful, prelude::*, px, rgb, svg};
+use gpui::{App, Context, Div, MouseButton, Role, Stateful, prelude::*, px, rgb, svg};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,7 +21,39 @@ enum Status {
     Closed,
 }
 
-pub(in crate::desk::sidebar) fn badge(id: &str, pr: &PullRequest, cx: &App) -> Stateful<Div> {
+#[derive(PartialEq)]
+struct RequestLink {
+    number: u64,
+    url: BrowserLink,
+}
+
+impl RequestLink {
+    fn new(pr: &PullRequest) -> Option<Self> {
+        Some(Self {
+            number: pr.number,
+            url: BrowserLink::parse(&pr.url)?,
+        })
+    }
+
+    fn address(&self, current: &PullRequest) -> Option<String> {
+        let link = Self::new(current)?;
+        (link == *self).then(|| link.url.into_address())
+    }
+
+    fn resolve(&self, target: &Row, desk: &Desk, cx: &App) -> Option<String> {
+        let owner = target.owner(desk, cx)?;
+        let ws = owner.nav.workspace(&target.at.workspace)?;
+        let mut rows = desk.git_rows(&desk.sidebar_host(cx).state);
+        self.address(rows.get(owner, ws).pull_request?)
+    }
+}
+
+pub(in crate::desk::sidebar) fn badge(
+    target: &Row,
+    pr: &PullRequest,
+    keys: &mut Controls,
+    cx: &Context<Desk>,
+) -> Stateful<Div> {
     let status = Status::of(pr);
     let summary = status.summary(pr.checks);
     let title = pr.title.trim();
@@ -25,9 +62,11 @@ pub(in crate::desk::sidebar) fn badge(id: &str, pr: &PullRequest, cx: &App) -> S
     } else {
         format!("#{} · {title} ({summary})", pr.number)
     };
-    row()
-        .id(format!("pr-{id}"))
-        .role(Role::Label)
+    let status_icon = row()
+        .id(format!(
+            "pr-{:?}-{}",
+            target.at.connection, target.at.workspace
+        ))
         .aria_label(format!("Pull request {}, {summary}", pr.number))
         .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
         .flex_none()
@@ -38,7 +77,24 @@ pub(in crate::desk::sidebar) fn badge(id: &str, pr: &PullRequest, cx: &App) -> S
                 .data(status.symbol())
                 .text_color(rgb(status.color(cx.theme().is_dark())))
                 .size(px(12.)),
-        )
+        );
+    let Some(link) = RequestLink::new(pr) else {
+        return status_icon.role(Role::Label);
+    };
+    let target = target.clone();
+    let hover = cx.theme().foreground.opacity(0.1);
+    keys.action(status_icon, cx)
+        .role(Role::Button)
+        .rounded(px(4.))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_sidebar_action(cx, move |desk, _, _, cx| {
+            cx.stop_propagation();
+            if let Some(address) = link.resolve(&target, desk, cx) {
+                cx.open_url(&address);
+            }
+        })
 }
 
 impl Status {
@@ -108,6 +164,40 @@ impl Status {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn request(number: u64, url: &str) -> PullRequest {
+        serde_json::from_value(json!({"number": number, "state":"open", "url":url})).unwrap()
+    }
+
+    #[test]
+    fn only_the_displayed_request_can_open_its_web_page() {
+        let url = "https://git.example.com/team/project/pull/23?tab=checks#result";
+        let mut pr = request(23, url);
+        let link = RequestLink::new(&pr).unwrap();
+        pr.checks = Checks::Passing;
+        assert_eq!(link.address(&pr).as_deref(), Some(url));
+        assert_eq!(link.address(&request(24, url)), None);
+        assert_eq!(
+            link.address(&request(23, "https://other.example.com/pull/23")),
+            None
+        );
+        assert_eq!(link.address(&request(23, "file:///docs")), None);
+    }
+
+    #[test]
+    fn missing_or_unsafe_urls_leave_a_status_only_badge() {
+        for url in [
+            "",
+            "github.com/team/project/pull/22",
+            "file:///tmp/file",
+            "javascript:void(0)",
+            "https://user:pass@host/pull/22",
+            "https://git.example.com/\npull/22",
+            "codevisor://action",
+        ] {
+            assert!(RequestLink::new(&request(22, url)).is_none());
+        }
+    }
 
     #[test]
     fn final_and_draft_states_choose_the_symbol_while_checks_stay_in_the_summary() {
