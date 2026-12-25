@@ -1,6 +1,6 @@
 use super::{BotAccess, BotLists, BotMachine, Owner, SandboxDevice, SavedBots, Stored};
 use desktop_bots::SandboxLink;
-use desktop_machines::{BotGuest, BotSandboxPower};
+use desktop_machines::{SandboxPower, WorkspaceGuest};
 
 impl BotAccess<'_> {
     pub(super) fn sandbox(&self, owner: &Owner) -> Option<&SandboxDevice> {
@@ -25,7 +25,7 @@ impl BotAccess<'_> {
             sandbox: Some(SandboxLink {
                 id: target.id().into(),
                 workspace: target.workspace().into(),
-                wake: target.power() == BotSandboxPower::Paused,
+                wake: target.power() == SandboxPower::Paused,
             }),
         };
         let list = saved.list.clone().with_connection(machine);
@@ -38,7 +38,7 @@ impl BotLists {
         &self,
         scope: &BotAccess<'_>,
         registered_key: impl Fn(&str) -> Option<String>,
-    ) -> Vec<BotGuest> {
+    ) -> Vec<WorkspaceGuest> {
         let Some(home) = scope
             .connected
             .iter()
@@ -58,13 +58,14 @@ impl BotLists {
                 if workspaces.is_empty() {
                     return None;
                 }
-                Some(BotGuest {
+                Some(WorkspaceGuest {
                     server: saved.list.server.clone(),
                     installation: saved.list.installation.clone(),
                     device: device.into(),
                     public_key: registered_key(device)?,
                     provider: origin.provider.clone(),
                     owner_device: origin.owner_device_id.clone(),
+                    checkout: None,
                     workspaces,
                 })
             })

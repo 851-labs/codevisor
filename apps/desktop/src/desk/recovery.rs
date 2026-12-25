@@ -13,6 +13,15 @@ pub(crate) struct InterruptedChat {
     binding: Binding,
 }
 
+impl InterruptedChat {
+    pub fn workspace(&self) -> &str {
+        &self.binding.workspace
+    }
+    pub fn project(&self) -> &str {
+        &self.binding.project
+    }
+}
+
 pub(crate) struct ReconnectMessage {
     pub chat: InterruptedChat,
     pub messages: Vec<WakeMessage>,

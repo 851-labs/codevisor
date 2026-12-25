@@ -27,7 +27,9 @@ mod ui;
 pub use archives::CloudArchive;
 pub use chat::{ChatAvailability, ChatMachine, ChatMachines, SandboxProfile};
 pub use cloud::CloudSession;
-pub use groups::{BotGuest, BotResume, BotSandbox, BotSandboxPower, SandboxGroup, SandboxGroups};
+pub use groups::{
+    SandboxGroup, SandboxGroups, SandboxPower, WorkspaceGuest, WorkspaceResume, WorkspaceSandbox,
+};
 pub use hosts::SandboxHost;
 pub use remote::{MachineRequest, RemoteAccess, RemoteDestination};
 pub use reservation::{ReadySandbox, SandboxRequest, SandboxReservation};

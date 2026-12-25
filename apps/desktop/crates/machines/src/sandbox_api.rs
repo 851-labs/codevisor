@@ -156,6 +156,16 @@ impl Source {
 }
 
 impl crate::CloudSession {
+    pub(crate) async fn sandbox(&self, id: &str) -> Result<Sandbox> {
+        let response = self
+            .request(Method::GET, &format!("sandboxes/{}", path_id(id)?))
+            .send()
+            .await?;
+        let row = Source::Cloud.record(checked(response).await?).await?;
+        ensure!(row.id == id, "Unexpected sandbox identifier.");
+        Ok(row)
+    }
+
     pub(crate) async fn wake_sandbox(&self, id: &str) -> Result<Sandbox> {
         let response = self
             .request(Method::POST, &format!("sandboxes/{}/wake", path_id(id)?))

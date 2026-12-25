@@ -213,7 +213,7 @@ impl Shell {
             access.as_ref().map(|access| &access.settings),
             cx,
         );
-        self.machines.cancel_runner_return();
+        self.machines.cancel_sandbox_return();
         self.cloud = access;
         if let Some(scene) = self.settings() {
             scene.update(cx, |scene, cx| {

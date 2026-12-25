@@ -1,6 +1,6 @@
 use super::{Owner, Route};
 use desktop_account::{MachineAccess, SandboxDevice};
-use desktop_machines::BotSandbox;
+use desktop_machines::WorkspaceSandbox;
 mod guests;
 use desktop_bots::{BotMachine, ConnectBot, SavedBots};
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ pub(crate) struct BotAccess<'a> {
     pub account: Option<&'a str>,
     pub access: Option<&'a MachineAccess>,
     pub connected: &'a [&'a Owner],
-    pub sandboxes: &'a [BotSandbox],
+    pub sandboxes: &'a [WorkspaceSandbox],
 }
 
 impl BotAccess<'_> {

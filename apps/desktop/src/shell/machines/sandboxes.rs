@@ -1,3 +1,4 @@
+pub(super) mod proof;
 use super::{Routes, Shell};
 use desktop_account::{MachineAccess, SandboxDevice};
 use desktop_core::{Client, ConnectionId, navigation::Machine};

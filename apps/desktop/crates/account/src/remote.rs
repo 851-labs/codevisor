@@ -213,6 +213,18 @@ impl Remotes {
                 .is_some_and(|machine| link.attempt.matches(machine, &self.pins))
     }
 
+    pub fn connection_sandbox(
+        &self,
+        roster: &Roster,
+        device: &str,
+        connection: desktop_core::ConnectionId,
+    ) -> Option<&str> {
+        if !self.owns_connection(roster, device, connection) {
+            return None;
+        }
+        self.links.get(device)?.attempt.sandbox_id.as_deref()
+    }
+
     pub fn reject_identity(
         &mut self,
         device: &str,

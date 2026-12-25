@@ -1,6 +1,6 @@
 use super::{super::sandboxes::Endpoint, Shell};
 use desktop_core::ConnectionId;
-use desktop_machines::{BotGuest, BotSandbox, CloudSession};
+use desktop_machines::{CloudSession, WorkspaceGuest, WorkspaceSandbox};
 use gpui::{App, Context, Task};
 use std::rc::Rc;
 
@@ -8,7 +8,7 @@ use std::rc::Rc;
 pub(in crate::shell::machines) struct Catalog {
     current: Option<Rc<Scope>>,
     loading: Option<Task<()>>,
-    pub(super) offers: Vec<BotSandbox>,
+    pub(super) offers: Vec<WorkspaceSandbox>,
     invalidate: bool,
 }
 
@@ -16,7 +16,7 @@ struct Scope {
     account: String,
     cloud: CloudSession,
     devices: Vec<(ConnectionId, String)>,
-    guests: Vec<BotGuest>,
+    guests: Vec<WorkspaceGuest>,
 }
 
 impl Scope {
@@ -51,7 +51,11 @@ impl Catalog {
         Some(scope)
     }
 
-    fn receive(&mut self, scope: &Rc<Scope>, offers: anyhow::Result<Vec<BotSandbox>>) -> bool {
+    fn receive(
+        &mut self,
+        scope: &Rc<Scope>,
+        offers: anyhow::Result<Vec<WorkspaceSandbox>>,
+    ) -> bool {
         if !self
             .current
             .as_ref()
@@ -109,7 +113,7 @@ impl Shell {
         let Some(scope) = self.machines.bot_guests.begin(next) else {
             return;
         };
-        let load = BotSandbox::load(scope.cloud.clone(), endpoints, scope.guests.clone());
+        let load = WorkspaceSandbox::load(scope.cloud.clone(), endpoints, scope.guests.clone());
         self.machines.bot_guests.loading =
             Some(desktop_ui::run(cx, load, move |shell, result, cx| {
                 if shell.machines.bot_guests.receive(&scope, result) {

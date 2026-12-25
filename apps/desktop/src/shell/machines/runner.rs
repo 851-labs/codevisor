@@ -51,8 +51,9 @@ struct Progress {
 }
 
 impl Machines {
-    pub(in crate::shell) fn cancel_runner_return(&mut self) {
+    pub(in crate::shell) fn cancel_sandbox_return(&mut self) {
         self.runner = None;
+        self.guest = None;
     }
 }
 
@@ -78,12 +79,23 @@ impl Shell {
         {
             return;
         }
+        if let Some(index) = active
+            && !self.desks[index]
+                .desk
+                .read(cx)
+                .connected_client()
+                .is_runner()
+        {
+            return self.guest_interrupted(index, lost, window, cx);
+        }
         let recovery = active
             .filter(|i| self.current == Some(*i) && self.can_return_to_machine())
             .and_then(|i| {
                 let desk = self.desks[i].desk.read(cx);
                 let client = desk.connected_client();
-                if client.runner_device() != Some(device.as_str())
+                if lost.server != *device
+                    || lost.owner_device != "codevisor-cloud"
+                    || client.runner_device() != Some(device.as_str())
                     || client.runner_sandbox_id() != Some(lost.sandbox.as_str())
                 {
                     return None;
@@ -103,7 +115,7 @@ impl Shell {
                     route,
                     cloud,
                     chat,
-                    composer: Composer::new(address),
+                    composer: Composer::for_wake(address),
                     progress: Progress::default(),
                     status: Status::Working,
                     task: None,

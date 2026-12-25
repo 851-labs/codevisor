@@ -122,7 +122,7 @@ impl Machines {
 
     pub(in crate::shell) fn cancel_return(&mut self) {
         self.recovery.selected = None;
-        self.runner = None;
+        self.cancel_sandbox_return();
     }
 }
 
@@ -231,6 +231,7 @@ impl Shell {
     }
 
     pub(in crate::shell) fn reconcile_recovery(&mut self, cx: &mut Context<Self>) {
+        self.reconcile_guest(cx);
         let Some(account) = self.account.as_ref().map(|a| a.read(cx)) else {
             return;
         };

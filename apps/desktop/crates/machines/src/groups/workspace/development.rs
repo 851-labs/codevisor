@@ -62,8 +62,7 @@ async fn inspect(cloud: &CloudSession, server: Route) -> Result<()> {
     let routes = [server];
     let local = Owner::new(cloud.clone(), &routes[0].device, &routes, &presence)
         .context("Invalid worktree host.")?;
-    let hosted =
-        Owner::new(cloud.clone(), CLOUD, &routes, &presence).context("Invalid Cloud host.")?;
+    let hosted = Owner::new(cloud.clone(), CLOUD, &[], &presence).context("Invalid Cloud host.")?;
     for owner in [local, hosted] {
         let rows = owner.list().await?;
         ensure!(

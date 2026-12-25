@@ -41,6 +41,17 @@ impl AccountPane {
         })
     }
 
+    pub fn connection_sandbox(
+        &self,
+        device: &str,
+        connection: desktop_core::ConnectionId,
+    ) -> Option<&str> {
+        let session = self.session.as_ref()?;
+        session
+            .remotes
+            .connection_sandbox(&session.roster, device, connection)
+    }
+
     pub fn reject_relay_identity(
         &mut self,
         device: &str,

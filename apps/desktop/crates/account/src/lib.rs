@@ -75,6 +75,10 @@ impl AccountPane {
         false
     }
 
+    pub fn connection_sandbox(&self, _: &str, _: desktop_core::ConnectionId) -> Option<&str> {
+        None
+    }
+
     pub fn reject_relay_identity(
         &mut self,
         _: &str,
@@ -113,6 +117,8 @@ impl AccountPane {
 pub struct SandboxInterruption {
     pub connection: desktop_core::ConnectionId,
     pub device: String,
+    pub server: String,
+    pub owner_device: String,
     pub sandbox: String,
     pub provider: String,
     pub public_key: String,

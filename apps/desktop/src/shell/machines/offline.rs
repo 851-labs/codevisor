@@ -19,11 +19,13 @@ pub(super) struct Composer {
     saved: ComposerDraft,
     pub(super) queued: Vec<WakeMessage>,
     pub(super) error: Option<String>,
+    single: bool,
 }
 
 impl Composer {
     pub(super) fn new(address: SuspendedChat) -> Self {
         Self {
+            single: false,
             address,
             saved: ComposerDraft::default(),
             editor: None,
@@ -37,7 +39,14 @@ impl Composer {
     }
 
     fn pending_wake(&self) -> bool {
-        self.address.runner && self.queued()
+        self.single && self.queued()
+    }
+
+    pub(super) fn for_wake(address: SuspendedChat) -> Self {
+        Self {
+            single: true,
+            ..Self::new(address)
+        }
     }
 
     pub(super) fn focus(&self, w: &mut Window, cx: &mut Context<Shell>) {
@@ -232,6 +241,8 @@ impl Machines {
     fn active_composer(&mut self, id: Uuid) -> Option<&mut Composer> {
         if let Some(runner) = self.runner.as_mut() {
             runner.active_composer(id)
+        } else if let Some(guest) = self.guest.as_mut() {
+            guest.active_composer(id)
         } else {
             self.recovery.active_composer(id)
         }
@@ -242,6 +253,8 @@ impl Shell {
     fn queue_offline(&mut self, id: Uuid, w: &mut Window, cx: &mut Context<Self>) {
         if self.machines.runner.is_some() {
             self.send_to_runner(id, w, cx);
+        } else if self.machines.guest.is_some() {
+            self.resume_guest(id, true, w, cx);
         } else {
             self.queue_return_message(id, w, cx);
         }
