@@ -164,6 +164,15 @@ impl ChatPane {
         same_store.then(|| file.clone())
     }
 
+    pub(crate) fn can_drop_attachments(&self, cx: &App) -> bool {
+        self.can_compose(cx)
+            && !self.api.client.is_runner()
+            && self.setup.is_none()
+            && self.plugin.is_none()
+            && !self.transcript.read(cx).plugin_obscured()
+            && self.question.as_ref().is_none_or(|q| q.request.in_turn())
+    }
+
     pub(crate) fn drop_workspace_file(
         &mut self,
         file: &desktop_core::WorkspaceFile,
@@ -171,7 +180,7 @@ impl ChatPane {
         cx: &mut Context<Self>,
     ) {
         cx.stop_propagation();
-        if !self.can_compose(cx) {
+        if !self.can_drop_attachments(cx) {
             return;
         }
         if let Err(error) = self
@@ -209,7 +218,7 @@ impl ChatPane {
                 if this.api.client.connection_id() == target
                     && this.bot == bot
                     && this.draft.queue_id() == queue.as_deref()
-                    && this.can_compose(cx)
+                    && this.can_drop_attachments(cx)
                 {
                     this.add(Source::Workspace(file), window, cx);
                     this.focus_editor(window, cx);
@@ -225,9 +234,20 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_compose(cx) {
+        if !self.can_drop_attachments(cx) {
             return;
         }
+        let available = self.attachment_available(cx).and_then(|_| {
+            crate::composer::dropped_paths(paths, MAX_FILES.saturating_sub(self.files.len()))
+        });
+        let paths = match available {
+            Ok(paths) => paths,
+            Err(error) => {
+                self.error = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
         for path in paths {
             self.add(Source::Path(path.clone()), window, cx);
         }
@@ -252,7 +272,7 @@ impl ChatPane {
         }
     }
 
-    fn attachment_available(&self, cx: &gpui::App) -> anyhow::Result<()> {
+    pub(crate) fn attachment_available(&self, cx: &gpui::App) -> anyhow::Result<()> {
         anyhow::ensure!(self.can_compose(cx), "This chat is read-only.");
         anyhow::ensure!(!self.api.client.is_runner(), RUNNER_ATTACHMENTS_UNAVAILABLE);
         anyhow::ensure!(
@@ -338,47 +358,4 @@ impl ChatPane {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn both_photo_pickers_accept_camera_images_without_accepting_other_files() {
-        for name in [
-            "camera.HEIC",
-            "portrait.heif",
-            "web.avif",
-            "image.PNG",
-            "crop.tiff",
-        ] {
-            assert!(is_photo(name.as_ref()), "{name}");
-        }
-        for name in ["document.pdf", "movie.mp4", "image.jpg.txt", "no-extension"] {
-            assert!(!is_photo(name.as_ref()), "{name}");
-        }
-    }
-
-    #[test]
-    fn text_paste_falls_through_but_runner_attachments_never_start_uploads() {
-        let mut clipboard = ClipboardItem::new_string("keep typing".into());
-        let mut added = Vec::new();
-        let mut paste = |item: &ClipboardItem, runner| {
-            paste_attachments(item, runner, |source| added.push(source))
-        };
-        assert_eq!(paste(&clipboard, true), Ok(false));
-        clipboard
-            .entries
-            .push(ClipboardEntry::Image(Image::empty()));
-        assert!(paste(&clipboard, true).is_err());
-        let path = PathBuf::from("example.txt");
-        clipboard.entries.insert(
-            0,
-            ClipboardEntry::ExternalPaths(gpui::ExternalPaths(vec![path.clone()].into())),
-        );
-        assert!(paste(&clipboard, true).is_err());
-        assert_eq!(paste(&clipboard, false), Ok(true));
-        assert!(matches!(
-            added.as_slice(),
-            [Source::Path(file), Source::Image(..)] if file == &path
-        ));
-    }
-}
+mod tests;

@@ -1,9 +1,12 @@
 mod commands;
+mod drop_target;
 #[cfg(target_os = "linux")]
 mod file_paste;
 mod focus;
 pub use crate::quotes::{QuoteLinks, clipboard as quote_clipboard, paste as paste_quote};
+pub use crate::upload::MAX_FILES;
 pub use commands::{ComposerConfig, ComposerSkills, Selection, Suggestions};
+pub use drop_target::{drop_overlay, dropped_paths};
 #[cfg(target_os = "linux")]
 pub use file_paste::file_paste;
 
@@ -161,23 +164,17 @@ impl Render for ChatPane {
             .child(dock)
             .children(self.setup_sheet(cx))
             .children(self.plugin.clone())
-            .when(!self.api.client.is_runner(), |pane| {
-                pane.drag_over::<ExternalPaths>(|style, _, _, cx| {
-                    style.border_2().border_color(cx.theme().primary)
-                })
-                .drag_over::<desktop_core::WorkspaceFile>(|style, file, _, cx| {
-                    if file.attachable().is_ok() {
-                        style.border_2().border_color(cx.theme().primary)
-                    } else {
-                        style
-                    }
-                })
+            .when(self.can_drop_attachments(cx), |pane| {
+                pane.when(
+                    cx.has_active_drag() && self.attachment_available(cx).is_ok(),
+                    |pane| pane.child(drop_overlay(MAX_FILES.saturating_sub(self.files.len()), cx)),
+                )
+                .on_drag_move::<ExternalPaths>(cx.listener(Self::drag_over_chat))
+                .on_drag_move::<desktop_core::WorkspaceFile>(cx.listener(Self::drag_over_chat))
                 .on_drop(cx.listener(Self::drop_workspace_file))
-                .on_drop(cx.listener(
-                    |this, paths: &ExternalPaths, window, cx| {
-                        this.dropped(paths.paths(), window, cx)
-                    },
-                ))
+                .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                    this.dropped(paths.paths(), window, cx)
+                }))
             })
     }
 }

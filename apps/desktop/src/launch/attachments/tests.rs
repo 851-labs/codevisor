@@ -30,6 +30,13 @@ fn runner_pastes_leave_text_to_the_editor_and_reject_files_and_images() {
 }
 
 #[test]
+fn no_drop_can_fit_after_a_corrupt_or_full_staged_count() {
+    let attachments = Attachments::default();
+    assert!(!attachments.fits(LIMIT, 1));
+    assert!(!attachments.fits(usize::MAX, 1));
+}
+
+#[test]
 fn annotations_share_slots_with_queued_and_staging_files() {
     let mut attachments = Attachments::default();
     assert!(attachments.fits(LIMIT - 1, 1));

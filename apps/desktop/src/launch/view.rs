@@ -6,7 +6,7 @@ use desktop_chat::{
     model_picker::{PickerChip, PickerEvent, parameter_summary},
 };
 use desktop_ui::{Spinner, column, row};
-use gpui::{Context, Div, ExternalPaths, FontWeight, Render, Role, Window, div, prelude::*, px};
+use gpui::{Context, Div, FontWeight, Render, Role, Window, div, prelude::*, px};
 use gpui_component::{ActiveTheme, Sizable};
 use gpui_kit_assets::IconName;
 use std::collections::BTreeMap;
@@ -137,22 +137,6 @@ impl Render for Launcher {
             .relative()
             .size_full()
             .items_center()
-            .when(!self.runner_destination(), |d| {
-                d.on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| {
-                    this.add_files(files.paths().to_vec(), window, cx)
-                }))
-                .on_drop(cx.listener(Self::drop_workspace_file))
-                .drag_over::<desktop_core::WorkspaceFile>(|d, file, _, cx| {
-                    if file.attachable().is_ok() {
-                        d.border_2().border_color(cx.theme().primary)
-                    } else {
-                        d
-                    }
-                })
-                .drag_over::<ExternalPaths>(|d, _, _, cx| {
-                    d.border_2().border_color(cx.theme().primary)
-                })
-            })
             .child(
                 column()
                     .w_full()
@@ -181,6 +165,13 @@ impl Render for Launcher {
                     .child(div().flex_grow(3.)),
             )
             .children(self.attachments.preview.clone())
+            .when(!self.runner_destination() && !self.readonly(), |pane| {
+                pane.when(cx.has_active_drag(), |pane| {
+                    pane.child(composer::drop_overlay(self.drop_slots(), cx))
+                })
+                .on_drop(cx.listener(Self::drop_files))
+                .on_drop(cx.listener(Self::drop_workspace_file))
+            })
     }
 }
 

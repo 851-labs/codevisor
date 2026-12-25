@@ -29,11 +29,12 @@ pub(crate) struct Previews {
     pub(super) hidden_since: Option<std::time::Instant>,
     thread: bool,
     covered: bool,
+    file_drag: bool,
 }
 
 impl Previews {
     fn obscured(&self, overlay: bool) -> bool {
-        self.hidden_since.is_some() || self.thread || self.covered || overlay
+        self.hidden_since.is_some() || self.thread || self.covered || self.file_drag || overlay
     }
 
     fn pause_browser(&self) -> bool {
@@ -72,6 +73,19 @@ impl Previews {
 }
 
 impl ChatPane {
+    pub(crate) fn drag_over_chat<T: 'static>(
+        &mut self,
+        event: &gpui::DragMoveEvent<T>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let inside = event.bounds.contains(&event.event.position);
+        if self.previews.file_drag != inside {
+            self.previews.file_drag = inside;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn sync_thread(&mut self, open: bool, cx: &mut Context<Self>) {
         if self.previews.thread != open {
             self.previews.thread = open;
@@ -207,6 +221,9 @@ impl ChatPane {
     }
 
     fn cover_transcript(&mut self, cx: &mut Context<Self>) {
+        if !cx.has_active_drag() {
+            self.previews.file_drag = false;
+        }
         let overlay = !self.bot.writable()
             || self.plugin.is_some()
             || self.setup.is_some()
@@ -272,6 +289,20 @@ mod tests {
         previews.thread = false;
         assert!(!previews.pause_browser());
         assert_eq!(previews.present(false), Some(ChatPreview::Browser));
+    }
+
+    #[test]
+    fn file_drags_cover_a_plugin_and_leave_other_overlays_in_charge_after_drop() {
+        let mut previews = Previews {
+            shown: ChatPreview::PluginApp,
+            ..Default::default()
+        };
+        assert_eq!(previews.present(false), Some(ChatPreview::PluginApp));
+        previews.file_drag = true;
+        assert_eq!(previews.present(false), Some(ChatPreview::None));
+        previews.file_drag = false;
+        assert_eq!(previews.present(true), None);
+        assert_eq!(previews.present(false), Some(ChatPreview::PluginApp));
     }
 
     #[test]
