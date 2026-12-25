@@ -24,6 +24,8 @@ fn tree() -> Model {
     tree
 }
 
+mod search;
+
 #[test]
 fn expansion_and_search_preserve_order_and_hide_git() {
     let mut tree = tree();

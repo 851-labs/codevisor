@@ -19,7 +19,7 @@ impl Tree {
     pub(super) fn entry_row(&self, index: usize, focused: bool, cx: &App) -> Stateful<Div> {
         let item = &self.model.rows[index];
         let entry = &item.entry;
-        let open = self.model.open.contains(&entry.path);
+        let open = !self.model.searching && self.model.open.contains(&entry.path);
         let selection = self.selection_look(index, focused);
         let highlighted = selection.is_some_and(|look| look.emphasized);
         let secondary = if highlighted {

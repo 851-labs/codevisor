@@ -193,7 +193,14 @@ impl Tree {
             return;
         }
         self.busy = true;
-        let work = action.execute(self.client.clone(), self.model.root.clone(), entries);
+        let client = self.client.clone();
+        let root = self.model.root.clone();
+        let directory = self.model.directory();
+        let original = directory.clone();
+        let work = async move {
+            directory.recheck(&client).await?;
+            action.execute(client, root, entries).await
+        };
         run(cx, work, move |tree, result, cx| {
             tree.busy = false;
             match result {
@@ -203,10 +210,12 @@ impl Tree {
                     tree.message = removed.message;
                 }
                 Err(error) => {
-                    if action == Operation::DeletePermanently {
+                    if action == Operation::DeletePermanently
+                        && !error.is::<super::directory::Changed>()
+                    {
                         tree.refresh(cx);
                     }
-                    tree.message = Some(error.to_string());
+                    tree.operation_failed(&original, error);
                 }
             }
         })

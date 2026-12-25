@@ -105,13 +105,19 @@ impl Tree {
         self.reveal(next, extend, cx);
     }
 
-    fn step(&mut self, key: &str, cx: &mut Context<Self>) {
+    fn step(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.model.position() else {
             return;
         };
         let row = &self.model.rows[index];
         let expanded = self.model.open.contains(&row.entry.path);
         let enter = key == "right";
+        if self.model.searching {
+            if enter && row.entry.is_directory {
+                self.activate(index, Open::Keep, window, cx);
+            }
+            return;
+        }
         if row.entry.is_directory && ((enter && !expanded) || (key == "left" && expanded)) {
             self.toggle(row.entry.path.clone(), cx);
         } else if enter {
@@ -188,13 +194,13 @@ impl Tree {
         match command {
             Command::Activate(open) => {
                 if let Some(index) = self.model.position() {
-                    self.activate(index, open, cx);
+                    self.activate(index, open, window, cx);
                 }
             }
             Command::SelectAll => self.model.select_all(),
             Command::Search => self.focus_search(window, cx),
             Command::Copy => self.copy_selection(cx),
-            Command::Step(key) => self.step(key, cx),
+            Command::Step(key) => self.step(key, window, cx),
             Command::Navigate(key, extend) => self.navigate(key, extend, cx),
             Command::Rename => {
                 if let Some(path) = self.model.single() {
