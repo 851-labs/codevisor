@@ -32,7 +32,11 @@ impl PageError {
     }
 
     pub fn load(reason: Failure, target: &Url) -> Self {
-        let host = target.host_str().unwrap_or("the server");
+        let host = match (target.host_str(), target.port()) {
+            (Some(name), Some(port)) => format!("{name}:{port}"),
+            (Some(name), None) => name.to_owned(),
+            _ => "the server".into(),
+        };
         let (title, detail) = match reason {
             Failure::Dns => (
                 "Can’t Find Server",
@@ -47,6 +51,23 @@ impl PageError {
                 format!("{host} took too long to respond."),
             ),
             Failure::Offline => ("You’re Offline", "Check your internet connection.".into()),
+            Failure::Unreachable => (
+                "Can’t Connect to Server",
+                format!("Your machine can’t reach {host}."),
+            ),
+            Failure::Interrupted => (
+                "Connection Interrupted",
+                format!("The connection to {host} was lost."),
+            ),
+            #[cfg(target_os = "macos")]
+            Failure::Insecure => (
+                "Can’t Connect Securely",
+                format!("A secure connection to {host} couldn’t be established."),
+            ),
+            Failure::Http(502) => (
+                "Page Isn’t Working",
+                format!("{host} can’t handle this request right now."),
+            ),
             Failure::Certificate => (
                 "Connection Not Private",
                 format!("The certificate for {host} isn’t valid."),
@@ -87,12 +108,27 @@ impl PageError {
             .await
             .ok()?
             .ok()?;
-        let reason = match response.failure.as_deref()? {
-            "dns" => Failure::Dns,
-            "refused" => Failure::Refused,
-            "timeout" => Failure::Timeout,
-            _ => return None,
-        };
+        let reason = Failure::proxy(response.failure.as_deref()?)?;
         Some(Self::load(reason, &url))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_local_request_shows_its_port_without_disclosing_the_page_path() {
+        let page = Url::parse("http://127.0.0.1:4317/private/path?account=hidden").unwrap();
+        let error = PageError::load(Failure::Refused, &page);
+        assert_eq!(error.detail, "127.0.0.1:4317 refused to connect.");
+    }
+
+    #[test]
+    fn an_unexplained_empty_gateway_response_is_not_an_offline_machine() {
+        let page = Url::parse("https://project.test/private").unwrap();
+        let error = PageError::load(Failure::Http(502), &page);
+        assert_eq!(error.title, "Page Isn’t Working");
+        assert!(!error.detail.contains("private"));
     }
 }

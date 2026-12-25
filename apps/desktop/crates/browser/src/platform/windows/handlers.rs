@@ -49,6 +49,9 @@ fn navigation(b: &Browser, sender: &Events) -> WinResult<Rc<Loading>> {
     let web = &b.web;
     let plugin = sender.plugin.is_some();
     let loading = Rc::new(Loading::default());
+    if !plugin {
+        gateway::observe(web, loading.clone())?;
+    }
     let mut token = 0;
     unsafe {
         let events = sender.clone();
@@ -62,7 +65,11 @@ fn navigation(b: &Browser, sender: &Events) -> WinResult<Rc<Loading>> {
                     }
                     let mut id = 0;
                     args.NavigationId(&mut id)?;
-                    pending.start(id);
+                    if plugin {
+                        pending.start(id);
+                    } else {
+                        pending.navigate(id, url.clone());
+                    }
                     if let Some(view) = view {
                         snapshot(&view, &events, true, Some(url))?;
                     }
@@ -91,7 +98,12 @@ fn navigation(b: &Browser, sender: &Events) -> WinResult<Rc<Loading>> {
                 };
                 let mut id = 0;
                 args.NavigationId(&mut id)?;
-                if !pending.finish(id) {
+                let status = gateway::status(&args);
+                let Some(completed) = pending.complete(id, status) else {
+                    return Ok(());
+                };
+                if completed.empty_gateway {
+                    events.failed_load(Failure::Http(502), &completed.target);
                     return Ok(());
                 }
                 let mut success = Default::default();
@@ -112,14 +124,18 @@ fn navigation(b: &Browser, sender: &Events) -> WinResult<Rc<Loading>> {
                         COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => Failure::Timeout,
                         COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => Failure::Dns,
                         COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => Failure::Offline,
+                        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
+                        | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => Failure::Interrupted,
+                        COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE => Failure::Unreachable,
                         COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID
+                        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
                         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
                         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT => {
                             Failure::Certificate
                         }
                         _ => Failure::Network,
                     };
-                    events.send(Event::Failed(failure));
+                    events.failed_load(failure, &completed.target);
                     return Ok(());
                 }
                 if plugin {
@@ -127,9 +143,10 @@ fn navigation(b: &Browser, sender: &Events) -> WinResult<Rc<Loading>> {
                         events.send(Event::Failed(Failure::Network));
                         return Ok(());
                     }
-                    let mut status = 0;
-                    args.cast::<ICoreWebView2NavigationCompletedEventArgs2>()?
-                        .HttpStatusCode(&mut status)?;
+                    let Some(status) = status else {
+                        events.send(Event::Failed(Failure::Network));
+                        return Ok(());
+                    };
                     if status >= 400 {
                         events.send(Event::Failed(if status == 401 {
                             Failure::Unauthorized

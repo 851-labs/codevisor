@@ -19,8 +19,10 @@ pub use linux::WebView;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{inline_previews, reset};
 
+mod failure;
 #[cfg(any(test, not(target_os = "macos")))]
 pub(crate) mod keys;
+pub use failure::Failure;
 mod links;
 #[cfg(any(test, target_os = "windows"))]
 mod loading;
@@ -95,6 +97,7 @@ pub enum Event {
     PageFocused,
     State(Snapshot),
     Failed(Failure),
+    FailedAt(Failure, Url),
     Navigate(Url),
     Emit(BrowserEvent),
     Route(BrowserRoute),
@@ -107,21 +110,6 @@ pub enum Event {
     Discardable(u64, Option<Url>),
     #[cfg(not(target_os = "macos"))]
     Key(keys::Shortcut),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Failure {
-    Network,
-    Unauthorized,
-    Http(u16),
-    Terminated,
-    Unavailable,
-    Offline,
-    Certificate,
-    Timeout,
-    Dns,
-    Refused,
-    Redirects,
 }
 
 impl Event {
