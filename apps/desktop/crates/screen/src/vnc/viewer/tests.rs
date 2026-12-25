@@ -75,7 +75,12 @@ async fn preview_requests_pixels_but_never_negotiates_control_or_shares_clipboar
             .unwrap();
         viewer.frame(VncEvent::RawImage(rect, vec![7; 48])).unwrap();
         let (pictures, frames) = watch::channel(None);
-        viewer.tick(&Mutex::default(), &pictures).await.unwrap();
+        let due = viewer.next_tick();
+        viewer
+            .tick(&Mutex::default(), &pictures, due)
+            .await
+            .unwrap();
+        assert!(viewer.next_tick() >= due + std::time::Duration::from_secs(1));
         let picture = frames.borrow().clone().unwrap();
         assert_eq!(
             picture.stripes[0].as_bytes(0).unwrap(),
@@ -197,4 +202,49 @@ async fn input_and_opted_in_clipboard_sharing_track_the_current_vnc_grant() {
         .await
         .unwrap();
     assert!(output.next().now_or_never().is_none());
+}
+
+#[tokio::test]
+async fn control_and_clipboard_deadlines_fire_independently_of_idle_refreshes() {
+    use std::time::Duration;
+
+    let (_stream, client) = fixture(Mode::Negotiated).await;
+    let (updates, state) = watch::channel(Default::default());
+    let (wire, mut output) = Output::channel();
+    let (changes, _) = watch::channel(Requested::default());
+    let (pictures, _) = watch::channel(None);
+    let traffic = Mutex::default();
+    let mut viewer = Viewer::new(&client, &updates, wire, Mode::Negotiated, "vnc:1", changes);
+    let start = Instant::now();
+    assert_eq!(
+        viewer.control.set(true, true, start),
+        Some(Access::Requesting)
+    );
+    let lease = start + Duration::from_secs(3);
+    viewer.refresh = Refresh::new(lease - Duration::from_millis(50));
+    let next_probe = viewer.refresh.next();
+    assert_eq!(viewer.next_tick(), lease);
+    viewer.tick(&traffic, &pictures, lease).await.unwrap();
+    assert!(matches!(state.borrow().access, Access::Denied(_)));
+    assert_eq!(
+        output.try_recv().unwrap(),
+        Message::text(json!({"type":"release"}).to_string())
+    );
+    assert_eq!(viewer.next_tick(), next_probe);
+
+    let (transfer, read) = Transfer::begin(ClipboardAction::Get);
+    let deadline = transfer.deadline();
+    let id = &read["read"]["id"];
+    viewer.transfer = Some(transfer);
+    updates.send_modify(|s| s.clipboard_busy = true);
+    viewer.refresh = Refresh::new(deadline - Duration::from_millis(5));
+    let next_probe = viewer.refresh.next();
+    assert_eq!(viewer.next_tick(), deadline);
+    viewer.tick(&traffic, &pictures, deadline).await.unwrap();
+    assert!(!state.borrow().clipboard_busy);
+    assert_eq!(
+        output.try_recv().unwrap(),
+        Message::text(clipboard_frame(json!({"cancel":{"id":id}})).to_string())
+    );
+    assert_eq!(viewer.next_tick(), next_probe);
 }

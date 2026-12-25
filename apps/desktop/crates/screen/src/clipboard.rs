@@ -91,8 +91,12 @@ impl Transfer {
         Some(json!({"cancel":{"id":t.id}}))
     }
 
-    pub fn expire(active: &mut Option<Self>, updates: &Updates) -> Option<Value> {
-        if active.as_ref()?.progress.elapsed() < Duration::from_secs(10) {
+    pub fn deadline(&self) -> Instant {
+        self.progress + Duration::from_secs(10)
+    }
+
+    pub fn expire(active: &mut Option<Self>, updates: &Updates, now: Instant) -> Option<Value> {
+        if now < active.as_ref()?.deadline() {
             return None;
         }
         Self::cancel(

@@ -3,6 +3,7 @@ mod input;
 mod lease;
 mod output;
 mod quality;
+mod refresh;
 mod resize;
 mod viewer;
 
@@ -15,7 +16,7 @@ use anyhow::{Context, Result, bail};
 use futures::{SinkExt, StreamExt};
 use rfb::{PixelFormat, VncConnector};
 use serde_json::Value;
-use std::{future::Ready, sync::Mutex, time::Duration};
+use std::{future::Ready, sync::Mutex};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     sync::{mpsc, watch},
@@ -113,13 +114,13 @@ pub async fn view(
         let mut viewer = viewer::Viewer::new(&vnc, updates, send.clone(), mode, display, changes);
         traffic.lock().unwrap().snapshot(true);
         viewer.start().await?;
-        let mut refresh = time::interval(Duration::from_millis(33));
-        refresh.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        let timer = time::sleep_until(viewer.next_tick());
+        tokio::pin!(timer);
         loop {
             tokio::select! {
                 result = &mut adjust => return result,
                 event = vnc.recv_event() => viewer.frame(event?)?,
-                _ = refresh.tick() => viewer.tick(&traffic, &pictures).await?,
+                _ = &mut timer => viewer.tick(&traffic, &pictures, time::Instant::now()).await?,
                 Some(event) = events.recv() => viewer.message(event).await?,
                 cmd = commands.recv(), if mode != viewer::Mode::Preview => match cmd.context("Viewer closed")? {
                     Command::Switch(id) => {
@@ -128,6 +129,10 @@ pub async fn view(
                     }
                     command => viewer.command(command).await?,
                 },
+            }
+            let next = viewer.next_tick();
+            if next != timer.deadline() {
+                timer.as_mut().reset(next);
             }
         }
     };

@@ -81,7 +81,7 @@ pub(super) async fn run(
         };
         let (kind, msg) = match event {
             Event::Tick => {
-                if let Some(cancel) = Transfer::expire(&mut transfer, updates) {
+                if let Some(cancel) = Transfer::expire(&mut transfer, updates, Instant::now()) {
                     send(&channels[&CLIPBOARD], cancel).await?;
                 }
                 if request
