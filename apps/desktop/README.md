@@ -20,7 +20,7 @@ Build from the full checkout. Terminal fonts and harness marks are compiled from
 
 ## Develop
 
-The Node wrapper sets the working directory so Cargo uses the local manifest, lockfile and toolchain. The default development profile enables incremental compilation with debug symbols off. Use package-specific tests to avoid relinking unrelated panes. After building, use `node apps/desktop/dev.mjs run --no-build` to relaunch the last debug binary with its compiled features. Omit that option after editing the source.
+The Node wrapper sets the working directory so Cargo uses the local manifest, lockfile and toolchain. The default development profile enables incremental compilation with debug symbols off. Use package-specific tests to avoid relinking unrelated panes. After building, use `node apps/desktop/dev.mjs run --no-build` to relaunch the last debug binary with its compiled features. Omit that option after editing the source. On macOS, development launches reuse unchanged app files and refresh the executable, resources and profile settings independently.
 
 ```sh
 node apps/desktop/dev.mjs build --locked
