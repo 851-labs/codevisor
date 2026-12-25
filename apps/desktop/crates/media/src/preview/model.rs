@@ -1,7 +1,14 @@
+mod mesh;
+mod raster;
+mod software;
+
+pub(super) use software::Software;
+
+use super::Phase;
 use super::{Kind, Request, Snapshot, Source, Viewer, bytes, fetch, load::check_size, picture};
 use anyhow::{Result, ensure};
-use gpui::{AnyElement, App, Context, Global, Window};
-use std::pin::Pin;
+use gpui::{AnyElement, App, Context, Global, RenderImage, Window};
+use std::{pin::Pin, sync::Arc};
 
 const MODEL_LIMIT: u64 = 32 * 1024 * 1024;
 
@@ -14,7 +21,8 @@ pub trait ModelSurface {
     fn capture(&self) -> ModelImage;
 }
 
-type Create = fn(&str, Vec<u8>, &mut Window, &mut Context<Viewer>) -> Result<Box<dyn ModelSurface>>;
+type Create =
+    fn(&str, Arc<Vec<u8>>, &mut Window, &mut Context<Viewer>) -> Result<Box<dyn ModelSurface>>;
 
 pub struct ModelFactory(pub Create);
 
@@ -22,7 +30,7 @@ impl Global for ModelFactory {}
 
 pub(super) struct Asset {
     format: String,
-    data: Vec<u8>,
+    data: Arc<Vec<u8>>,
 }
 
 impl Asset {
@@ -46,27 +54,47 @@ impl Asset {
         };
         ensure!(!data.is_empty(), "The model file is empty.");
         check_size(data.len() as u64, MODEL_LIMIT)?;
-        Ok(Self { format, data })
+        Ok(Self {
+            format,
+            data: Arc::new(data),
+        })
     }
 
-    pub(super) fn present(
-        self,
-        window: &mut Window,
-        cx: &mut Context<Viewer>,
-    ) -> Result<Box<dyn ModelSurface>> {
-        let Some(&ModelFactory(create)) = cx.try_global() else {
-            anyhow::bail!("This device cannot display 3D models.");
-        };
-        create(&self.format, self.data, window, cx)
+    pub(super) fn present(self, window: &mut Window, cx: &mut Context<Viewer>) -> Result<Phase> {
+        let supported = mesh::Mesh::supports(&self.format);
+        if let Some(&ModelFactory(create)) = cx.try_global() {
+            match create(&self.format, self.data.clone(), window, cx) {
+                Ok(surface) => return Ok(Phase::Model(surface, supported.then_some(self))),
+                Err(error) if !supported => return Err(error),
+                _ => {}
+            }
+        }
+        Ok(Software::open(self, cx))
     }
 }
 
-pub struct ModelCapture(ModelImage);
+pub enum ModelCapture {
+    Native(ModelImage),
+    Software(Arc<RenderImage>),
+}
 
 impl Viewer {
+    pub(super) fn check_model(&mut self, cx: &mut Context<Self>) {
+        if let Phase::Model(view, backup) = &mut self.phase {
+            if view.ready() {
+                *backup = None;
+            } else if view.failure().is_some()
+                && let Some(asset) = backup.take()
+            {
+                self.phase = Software::open(asset, cx);
+            }
+        }
+    }
+
     pub fn capture_model(&self) -> Option<ModelCapture> {
         match &self.phase {
-            super::Phase::Model(view) if view.ready() => Some(ModelCapture(view.capture())),
+            Phase::Model(view, _) if view.ready() => Some(ModelCapture::Native(view.capture())),
+            Phase::Mesh(view) => Some(ModelCapture::Software(view.image.clone())),
             _ => None,
         }
     }
@@ -74,12 +102,17 @@ impl Viewer {
 
 impl ModelCapture {
     pub async fn render(self) -> Result<Snapshot> {
-        let bytes = self.0.await?;
-        ensure!(
-            bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
-            "Invalid model snapshot"
-        );
-        let image = tokio::task::spawn_blocking(move || picture::thumbnail(&bytes, 2048)).await??;
+        let image = match self {
+            Self::Native(capture) => {
+                let bytes = capture.await?;
+                ensure!(
+                    bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+                    "Invalid model snapshot"
+                );
+                tokio::task::spawn_blocking(move || picture::thumbnail(&bytes, 2048)).await??
+            }
+            Self::Software(image) => image,
+        };
         Ok(Snapshot {
             image,
             context: "3D view".to_owned(),
@@ -116,7 +149,7 @@ mod tests {
         let model = Asset::load(request("local.OBJ"), source.clone())
             .await
             .unwrap();
-        assert_eq!(model.data, obj);
+        assert_eq!(model.data.as_slice(), obj);
         assert_eq!(model.format, "obj");
         assert!(
             Asset::load(request("local.obj.html"), source.clone())
@@ -135,7 +168,7 @@ mod tests {
 
     #[tokio::test]
     async fn markup_requires_a_png_snapshot() {
-        let frame = ModelCapture(Box::pin(async { Ok(b"<html>".to_vec()) }));
+        let frame = ModelCapture::Native(Box::pin(async { Ok(b"<html>".to_vec()) }));
         assert!(frame.render().await.is_err());
     }
 }

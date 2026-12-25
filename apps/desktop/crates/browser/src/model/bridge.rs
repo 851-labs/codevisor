@@ -2,7 +2,7 @@ use super::{UNAVAILABLE, WebView};
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use futures::channel::oneshot;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 const SCRIPT: &str = include_str!(concat!(env!("OUT_DIR"), "/model.js"));
 const CHUNK: usize = 384 * 1024;
@@ -12,11 +12,11 @@ const GRAPHICS: &str = "WebGL is unavailable. Check your graphics settings and t
 
 pub(super) struct Asset {
     format: String,
-    data: Vec<u8>,
+    data: Arc<Vec<u8>>,
 }
 
 impl Asset {
-    pub fn new(format: &str, data: Vec<u8>) -> Result<Self> {
+    pub fn new(format: &str, data: Arc<Vec<u8>>) -> Result<Self> {
         ensure!(!SCRIPT.is_empty(), "{UNAVAILABLE}");
         ensure!(
             !format.is_empty()
@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn formats_cannot_supply_script_or_paths() {
         for format in ["", "path/stl", "');'", "d..", "µ", "stepX"] {
-            assert!(Asset::new(format, vec![1]).is_err());
+            assert!(Asset::new(format, Arc::new(vec![1])).is_err());
         }
     }
 

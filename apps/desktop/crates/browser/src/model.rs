@@ -27,7 +27,7 @@ enum State {
 impl ModelPreview {
     pub fn new<T: 'static>(
         format: &str,
-        bytes: Vec<u8>,
+        bytes: std::sync::Arc<Vec<u8>>,
         window: &mut Window,
         cx: &mut Context<T>,
     ) -> Result<Self> {

@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+base64.workspace = true
 desktop-core.workspace = true
 desktop-ui = { workspace = true, features = ["x11"] }
 dirs = "6"
