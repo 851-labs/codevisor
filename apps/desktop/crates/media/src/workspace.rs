@@ -13,7 +13,7 @@ use std::{
 use tempfile::{TempDir, TempPath};
 use tokio::task::spawn_blocking;
 
-const MAX_BYTES: u64 = 512 * 1024 * 1024;
+pub(super) const MAX_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_ENTRIES: usize = 10_000;
 const UNAVAILABLE: &str = "Can’t use the Downloads folder. Choose a different save location.";
 
@@ -55,7 +55,7 @@ pub(super) struct Staged {
 }
 
 impl Staged {
-    fn create(parent: &Path, name: &str, folder: bool) -> Result<(Self, File)> {
+    pub(super) fn create(parent: &Path, name: &str, folder: bool) -> Result<(Self, File)> {
         ensure!(parent.is_absolute(), "Choose a download location.");
         ensure!(
             download_name::is_portable_component(name),
@@ -79,14 +79,23 @@ impl Staged {
     }
 
     pub(super) async fn fetch(file: &WorkspaceFile, parent: &Path) -> Result<Self> {
+        Ok(Self::fetch_bounded(file, parent, MAX_BYTES).await?.0)
+    }
+
+    pub(super) async fn fetch_bounded(
+        file: &WorkspaceFile,
+        parent: &Path,
+        limit: u64,
+    ) -> Result<(Self, u64)> {
         ensure!(file.available(), "The source is no longer available.");
+        let limit = limit.min(MAX_BYTES);
         let name = file.name().to_owned();
         let folder = file.is_directory();
         let parent = parent.to_owned();
         let (item, mut output) =
             spawn_blocking(move || Self::create(&parent, &name, folder)).await??;
         let writer = tokio::fs::File::from_std(output.try_clone()?);
-        tokio::time::timeout(Duration::from_secs(180), file.write_to(writer, MAX_BYTES))
+        let bytes = tokio::time::timeout(Duration::from_secs(180), file.write_to(writer, limit))
             .await
             .context("The download timed out.")??;
         if folder {
@@ -98,17 +107,17 @@ impl Staged {
                     item.directory.path(),
                     &name,
                     MAX_ENTRIES,
-                    MAX_BYTES,
+                    limit,
                 )?;
-                Ok(item)
+                Ok((item, bytes))
             })
             .await?
         } else {
-            Ok(item)
+            Ok((item, bytes))
         }
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn path(&self) -> &Path {
         &self.path
     }

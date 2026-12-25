@@ -77,7 +77,7 @@ pub fn pump(cx: &mut App) -> Result<Rc<Task<()>>> {
     Ok(task)
 }
 
-pub(crate) fn window_id(window: &Window) -> Result<std::ffi::c_ulong> {
+pub fn window_id(window: &Window) -> Result<std::ffi::c_ulong> {
     let handle = HasWindowHandle::window_handle(window)
         .map_err(|_| anyhow::anyhow!("Missing window handle"))?;
     Ok(match handle.as_raw() {
