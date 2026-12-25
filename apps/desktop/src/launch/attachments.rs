@@ -1,22 +1,20 @@
 mod gallery;
+mod thumbnail;
 
 use super::{
     ActiveDraft, Launcher, Promotion,
     files::{self, PendingFiles, Preview, Source, StagedFile},
 };
-use desktop_chat::{remove_attachment_button, staged_attachment_face};
 use desktop_transcript::TranscriptPane;
 use desktop_ui::{icon, run};
 use gpui::Entity;
 use gpui::{
-    Anchor, ClipboardEntry, ClipboardItem, Context, Div, PathPromptOptions, Role, Stateful, Task,
-    Window, div, prelude::*, px,
+    Anchor, ClipboardEntry, ClipboardItem, Context, PathPromptOptions, Task, Window, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
-    tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc};
@@ -362,79 +360,6 @@ impl Launcher {
                 .borrow_mut()
                 .insert(file.clone(), task);
         }
-    }
-
-    fn remove(&mut self, owner: &Owner, file: &StagedFile, cx: &mut Context<Self>) {
-        if self.readonly() || !self.attachments.current(owner, &self.draft) {
-            return;
-        }
-        let Some(index) = self.draft.files.iter().position(|current| current == file) else {
-            return;
-        };
-        self.draft.files.remove(index);
-        if !self.draft.files.contains(file) {
-            self.attachments.loading.get_mut().remove(file);
-            if let Some((_, Preview::Picture(image))) = self.attachments.previews.remove(file) {
-                cx.drop_image(image, None);
-            }
-        }
-        self.save_draft(cx);
-        if !self.draft.files.iter().any(|current| current.id == file.id) {
-            self.send_error
-                .take_if(|error| *error == file.reattach_message());
-            files::discard_staged(&self.draft.store, vec![file.clone()]);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn thumbnails(&self, cx: &Context<Self>) -> Stateful<Div> {
-        desktop_chat::attachment_strip(&self.attachments.scroll).children(
-            self.draft
-                .files
-                .iter()
-                .enumerate()
-                .map(|(i, file)| self.thumbnail(i, file, cx)),
-        )
-    }
-
-    fn thumbnail(&self, index: usize, file: &StagedFile, cx: &Context<Self>) -> Stateful<Div> {
-        let name = file.label().to_owned();
-        let preview = self.attachments.preview_for(&self.draft, file);
-        let owner = self.attachments.owner(&self.draft);
-        let preview_owner = owner.clone();
-        let expected = file.clone();
-        let image = match preview {
-            Some(Preview::Picture(image)) => Some(image),
-            _ => None,
-        };
-        let cell = staged_attachment_face(&name, image, cx)
-            .id(("preview-attachment", index))
-            .role(Role::Button)
-            .aria_label(format!("Preview {name}"))
-            .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
-            .when(!self.readonly(), |d| {
-                d.cursor_pointer()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.preview_attachment(&preview_owner, &expected, window, cx);
-                    }))
-            });
-        let file = file.clone();
-        div()
-            .id(("attachment", index))
-            .relative()
-            .flex_none()
-            .child(cell)
-            .when(!self.readonly(), |cell| {
-                cell.child(
-                    remove_attachment_button(index, file.label()).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.remove(&owner, &file, cx);
-                        },
-                    )),
-                )
-            })
     }
 }
 

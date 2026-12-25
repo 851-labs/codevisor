@@ -3,7 +3,7 @@ use crate::TranscriptPane;
 use desktop_ui::{column, icon, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, Sizable,
+    ActiveTheme, FocusTrapElement, Sizable,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
     spinner::Spinner,
@@ -25,9 +25,6 @@ impl TranscriptPane {
         };
         let card = column()
             .id("file-lightbox")
-            .role(Role::Dialog)
-            .tab_group()
-            .aria_label(label)
             .min_w_0()
             .flex_1()
             .h_full()
@@ -61,7 +58,10 @@ impl TranscriptPane {
                 )
         };
         let overlay = row()
-            .id("lightbox-overlay")
+            .focus_trap("lightbox-overlay", &viewer.focus)
+            .role(Role::Dialog)
+            .aria_label(label)
+            .tab_group()
             .relative()
             .w(size.width)
             .h(size.height)
@@ -213,6 +213,8 @@ fn gutter(delta: isize, viewer: &Viewer, cx: &Context<TranscriptPane>) -> Div {
                         gpui_component::tooltip::Tooltip::new(label).build(window, cx)
                     })
                     .aria_label(label)
+                    .tab_index(0)
+                    .focus_visible(|s| s.border_2().border_color(white()))
                     .size(px(34.))
                     .rounded_full()
                     .bg(black().opacity(0.35))

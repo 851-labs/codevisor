@@ -22,6 +22,7 @@ pub(crate) struct Viewer {
     phase: Phase,
     pages: Pages,
     previous: Option<FocusHandle>,
+    pub(super) focus: FocusHandle,
     show_download: bool,
     show_source: bool,
     pub(super) row: String,
@@ -99,12 +100,14 @@ impl TranscriptPane {
         self.reset_selection(cx);
         self.media.error = None;
         let show_source = group.current().line.is_some();
-        self.focus_preview(window, cx);
+        let focus = cx.focus_handle();
+        Self::focus_preview(&focus, window, cx);
         let phase = self.load_preview(&group, show_source, window, cx);
         self.media.viewer = Some(Viewer {
             group,
             phase,
             previous,
+            focus,
             pages: Pages::default(),
             show_download: false,
             show_source,
@@ -126,7 +129,7 @@ impl TranscriptPane {
         let index = viewer.group.index();
         if viewer.markup.is_none() && (delta == 0 || viewer.group.step(delta)) {
             self.media.change_preview();
-            self.focus_preview(window, cx);
+            Self::focus_preview(&viewer.focus, window, cx);
             viewer.show_download = false;
             if delta != 0 {
                 viewer.pages.save(index, viewer.show_source, &viewer.phase);
@@ -143,9 +146,9 @@ impl TranscriptPane {
         self.media.viewer = Some(viewer);
     }
 
-    fn focus_preview(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn focus_preview(focus: &FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
         gpui_base::TextSelection::clear(window, cx);
-        window.focus(&self.focus, cx);
+        window.focus(focus, cx);
     }
 
     fn load_preview(
@@ -205,7 +208,7 @@ impl TranscriptPane {
                                 let media = cx.new(|cx| {
                                     preview::Viewer::from_image(client, request, image, cx)
                                 });
-                                if pane.focus.is_focused(window) {
+                                if viewer.focus.is_focused(window) {
                                     media.update(cx, |viewer, cx| viewer.focus(window, cx));
                                 }
                                 Phase::Media(media)

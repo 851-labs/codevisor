@@ -184,7 +184,7 @@ impl TranscriptPane {
             self.step_viewer(0, window, cx);
         } else {
             TextSelection::clear(window, cx);
-            window.focus(&self.focus, cx);
+            window.focus(&viewer.focus, cx);
             cx.notify();
         }
     }
