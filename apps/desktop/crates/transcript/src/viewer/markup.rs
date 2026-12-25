@@ -4,6 +4,8 @@ mod drawing;
 mod export;
 #[cfg(target_os = "macos")]
 mod pages;
+#[cfg(target_os = "macos")]
+mod scrubber;
 
 use super::{
     Phase, Viewer,
@@ -32,6 +34,8 @@ pub(super) struct Markup {
     viewport: ScrollHandle,
     focus: FocusHandle,
     exporting: Option<Task<()>>,
+    #[cfg(target_os = "macos")]
+    scrubber: Option<scrubber::Scrubber>,
     error: Option<String>,
 }
 
@@ -119,6 +123,8 @@ impl TranscriptPane {
             viewport: ScrollHandle::new(),
             focus: cx.focus_handle(),
             exporting: None,
+            #[cfg(target_os = "macos")]
+            scrubber: None,
             error: None,
         });
         cx.subscribe_in(
@@ -201,8 +207,22 @@ impl Markup {
         cx.stop_propagation();
     }
 
+    fn can_export(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self
+            .scrubber
+            .as_ref()
+            .is_some_and(scrubber::Scrubber::seeking)
+        {
+            return false;
+        }
+        !self.drawing.marks.is_empty()
+            && self.exporting.is_none()
+            && self.background.image().is_some()
+    }
+
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.exporting.is_some() || self.drawing.marks.is_empty() {
+        if !self.can_export() {
             return;
         }
         let Some(image) = self.background.image().cloned() else {
@@ -245,7 +265,7 @@ impl Markup {
                 Button::new("add-markup")
                     .primary()
                     .label("Add to Chat")
-                    .disabled(self.drawing.marks.is_empty() || self.background.image().is_none())
+                    .disabled(!self.can_export())
                     .loading(self.exporting.is_some())
                     .on_click(cx.listener(|editor, _, window, cx| editor.export(window, cx))),
             )
@@ -348,6 +368,8 @@ impl Render for Markup {
                     .map(|error| muted(error.clone(), cx).p(px(8.))),
             )
             .when(self.background.image().is_some(), |editor| {
+                #[cfg(target_os = "macos")]
+                let editor = editor.children(self.video_controls(cx));
                 editor.child(self.toolbar(cx))
             })
     }

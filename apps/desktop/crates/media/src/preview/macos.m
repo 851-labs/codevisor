@@ -340,6 +340,8 @@ static bool usableTime(CMTime time) {
     return CMTIME_IS_NUMERIC(time) && time.timescale > 0 && time.epoch == 0;
 }
 
+#include "frames.inc"
+
 bool cv_inspector_pause(void *handle, void *asset, CVInspectorTime *time, CVInspectorTime *length) {
     if (!cv_inspector_video_ready(handle, asset)) return false;
     AVPlayer *player = ((__bridge AVPlayerView *)handle).player;
@@ -376,7 +378,7 @@ static id generateImage(AVAssetImageGenerator *generator, CMTime time, CMTime *a
     return frame;
 }
 
-bool cv_inspector_frame(void *asset, CVInspectorTime *time, bool exact, uint32_t edge,
+bool cv_inspector_frame(void *asset, CVInspectorTime *time, CVInspectorTiming *timing, bool exact, uint32_t edge,
                         void *output, CVInspectorAllocate allocate) {
     @autoreleasepool {
         CGContextRef context = NULL;
@@ -384,7 +386,8 @@ bool cv_inspector_frame(void *asset, CVInspectorTime *time, bool exact, uint32_t
             if (time->scale <= 0 || time->value < 0) return false;
             AVURLAsset *movie = (__bridge AVURLAsset *)asset;
             dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC);
-            if (!videoTrack(movie, deadline)) return false;
+            AVAssetTrack *track = videoTrack(movie, deadline);
+            if (!track) return false;
             AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:movie];
             generator.appliesPreferredTrackTransform = YES;
             generator.maximumSize = CGSizeMake(edge, edge);
@@ -404,6 +407,7 @@ bool cv_inspector_frame(void *asset, CVInspectorTime *time, bool exact, uint32_t
             context = bitmap(output, allocate, (uint32_t)width, (uint32_t)height);
             if (!context) return false;
             CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+            if (timing) frameTiming(movie, track, requested, timing);
             *time = (CVInspectorTime){MAX(0, actual.value), actual.timescale};
             return true;
         } @catch (NSException *exception) {

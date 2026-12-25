@@ -118,6 +118,8 @@ impl ModelCapture {
         Ok(Snapshot {
             image,
             context: "3D view".to_owned(),
+            #[cfg(target_os = "macos")]
+            video: None,
         })
     }
 }

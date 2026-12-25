@@ -1,7 +1,7 @@
 use super::{
-    DeviceFile, Kind, Phase, Viewer, load,
+    DeviceFile, Kind, Phase, VideoFrame, Viewer, load,
     platform::{Media, Staged},
-    video::Time,
+    video::{Time, position::Timing},
 };
 use anyhow::{Context as _, Result, ensure};
 use gpui::RenderImage;
@@ -24,11 +24,12 @@ pub struct Capture {
 pub struct Snapshot {
     pub image: Arc<RenderImage>,
     pub context: String,
+    pub video: Option<VideoFrame>,
 }
 
 enum Target {
     Page(u32),
-    Frame(Time),
+    Frame(Time, Time),
 }
 
 impl Viewer {
@@ -55,10 +56,10 @@ impl Capture {
         }
     }
 
-    pub(super) fn frame(source: Arc<Staged>, time: Time) -> Self {
+    pub(super) fn frame(source: Arc<Staged>, time: Time, duration: Time) -> Self {
         Self {
             source,
-            target: Target::Frame(time),
+            target: Target::Frame(time, duration),
         }
     }
 
@@ -77,6 +78,7 @@ impl Capture {
     fn draw(self, edge: u32, exact: bool) -> Result<Snapshot> {
         let mut bitmap = Bitmap { edge, image: None };
         let output = ptr::from_mut(&mut bitmap).cast();
+        let mut video = None;
         let context = match (&self.source.media, self.target) {
             (Media::Pdf(data), Target::Page(index)) => {
                 let ok =
@@ -84,18 +86,35 @@ impl Capture {
                 ensure!(ok, "Couldn’t capture this page.");
                 format!("page {}", u64::from(index) + 1)
             }
-            (Media::Video(asset), Target::Frame(mut time)) => {
+            (Media::Video(asset), Target::Frame(request, duration)) => {
+                let mut time = request;
+                let mut timing = Timing {
+                    duration,
+                    ..Timing::default()
+                };
+                let info = if exact {
+                    ptr::from_mut(&mut timing)
+                } else {
+                    ptr::null_mut()
+                };
                 let ok = unsafe {
-                    cv_inspector_frame(asset.ptr(), &mut time, exact, edge, output, allocate)
+                    cv_inspector_frame(asset.ptr(), &mut time, info, exact, edge, output, allocate)
                 };
                 ensure!(ok, "Couldn’t capture this frame.");
+                if exact {
+                    video = VideoFrame::new(self.source.clone(), request, timing);
+                }
                 time.context().context("Invalid frame time")?
             }
             _ => anyhow::bail!("Invalid capture"),
         };
         let image = bitmap.image.context("Missing image")?;
         let image = Arc::new(RenderImage::new([Frame::new(image)]));
-        Ok(Snapshot { image, context })
+        Ok(Snapshot {
+            image,
+            context,
+            video,
+        })
     }
 }
 
@@ -117,6 +136,7 @@ pub(super) async fn poster(file: &DeviceFile, kind: Kind, edge: u32) -> Result<A
                         value: 60,
                         scale: 600,
                     },
+                    Time::default(),
                 ),
                 _ => anyhow::bail!("Invalid poster type"),
             };
@@ -155,6 +175,7 @@ unsafe extern "C" {
     fn cv_inspector_frame(
         asset: *mut c_void,
         time: *mut Time,
+        timing: *mut Timing,
         exact: bool,
         edge: u32,
         output: *mut c_void,

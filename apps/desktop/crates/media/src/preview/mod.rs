@@ -1,5 +1,7 @@
 mod canvas;
 mod device;
+#[cfg(target_os = "macos")]
+mod frames;
 mod kind;
 mod load;
 #[cfg(any(not(target_os = "macos"), test))]
@@ -21,6 +23,8 @@ mod platform;
 mod platform;
 
 pub use device::DeviceFile;
+#[cfg(target_os = "macos")]
+pub use frames::VideoFrame;
 pub use kind::{Kind, typed_name};
 pub use load::{Request, bytes, fetch, inline, png_poster, poster_url, thumbnail};
 pub use model::{ModelCapture, ModelFactory, ModelImage, ModelPoster, ModelSurface};
@@ -31,6 +35,8 @@ pub use pdf::{Capture, Snapshot};
 pub use picture::{raster, vector};
 #[cfg(target_os = "macos")]
 pub use snapshot::{Capture, Snapshot};
+#[cfg(target_os = "macos")]
+pub use video::Time as VideoTime;
 
 use crate::widgets::{button, hint};
 use desktop_core::Client;
