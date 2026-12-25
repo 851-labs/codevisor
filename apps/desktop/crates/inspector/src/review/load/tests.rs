@@ -44,7 +44,7 @@ fn select(changes: &mut Changes, target: Option<String>) {
 
 #[test]
 fn only_listing_changes_in_a_new_comparison_require_a_tree_refresh() {
-    let prepare = |data| Page::prepare(data, None, &Prepared::default()).unwrap();
+    let prepare = |data| Page::prepare(data, None, None).unwrap();
     let a = prepare(files("a", &["one", "two"]));
     let different_contents = prepare(files("b", &["one", "two"]));
     let moved = prepare(files("c", &["one", "renamed"]));
@@ -305,7 +305,6 @@ fn unchanged_preserves_files_and_only_applies_to_the_requested_comparison() {
 
 #[test]
 fn invalid_paths_and_duplicate_files_cannot_become_review_targets() {
-    let previous = Prepared::default();
     for (root, path) in [
         ("relative", "a"),
         ("/repo/../other", "a"),
@@ -320,10 +319,7 @@ fn invalid_paths_and_duplicate_files_cannot_become_review_targets() {
         (r"C:\repo", "a:stream"),
     ] {
         let data = comparison(root, "one", json!([{"path":path, "status":"added"}]));
-        assert!(
-            Page::prepare(data, None, &previous).is_err(),
-            "{root} {path}"
-        );
+        assert!(Page::prepare(data, None, None).is_err(), "{root} {path}");
     }
     let rename = comparison(
         "/repo",
@@ -332,10 +328,10 @@ fn invalid_paths_and_duplicate_files_cannot_become_review_targets() {
             {"path":"valid", "oldPath":"../invalid", "status":"renamed"}
         ]),
     );
-    assert!(Page::prepare(rename, None, &previous).is_err());
-    assert!(Page::prepare(files("one", &["a", "a"]), None, &previous).is_err());
+    assert!(Page::prepare(rename, None, None).is_err());
+    assert!(Page::prepare(files("one", &["a", "a"]), None, None).is_err());
     let data = files("one", &[r"src/a\b"]);
-    let page = Page::prepare(data, Some(r"/repo/src/a\b".into()), &previous).unwrap();
+    let page = Page::prepare(data, Some(r"/repo/src/a\b".into()), None).unwrap();
     assert_eq!(page.open_path(), Some(r"/repo/src/a\b"));
 }
 
@@ -393,4 +389,56 @@ fn a_connectivity_failure_does_not_invalidate_an_existing_comparison() {
     .and_then(|data| poll.prepare(Arc::new(data)));
     assert_eq!(changes.finish(ticket, result), Some(false));
     assert_eq!(changes.begin(Load::Poll).unwrap().revision(), Some("good"));
+}
+
+#[test]
+fn refreshing_another_file_keeps_the_selected_comparison_intact() {
+    let mut changes = Changes::new(Some("/repo/orchard".into()));
+    let data = |root, suffix| {
+        comparison(
+            root,
+            suffix,
+            json!([
+                {"path":"orchard","status":"modified","fingerprint":"a..b","oldText":"tree","newText":"pear"},
+                {"path":suffix,"status":"added","newText":"water"}
+            ]),
+        )
+    };
+    refresh(&mut changes, data("/repo", "river"));
+    let first = changes.page().unwrap().prepared.clone();
+    let poll = changes.begin(Load::Poll).unwrap();
+    complete(&mut changes, poll, data("/repo", "bank"));
+    let page = changes.page().unwrap();
+    assert!(page.contains("/repo/bank"));
+    assert!(Arc::ptr_eq(&first, &page.prepared));
+    refresh(&mut changes, data("/repo", "hill"));
+    assert!(Arc::ptr_eq(&first, &changes.page().unwrap().prepared));
+    select(&mut changes, None);
+    assert!(!Arc::ptr_eq(&first, &changes.page().unwrap().prepared));
+}
+
+#[test]
+fn refreshed_comparison_honors_a_changed_text_budget_for_the_same_blob() {
+    let mut changes = Changes::new(None);
+    let full = comparison(
+        "/repo",
+        "one",
+        json!([{
+            "path":"orchard","status":"modified","fingerprint":"a..b","oldText":"tree","newText":"pear"
+        }]),
+    );
+    refresh(&mut changes, full.clone());
+    let omitted = comparison(
+        "/repo",
+        "two",
+        json!([{
+            "path":"orchard","status":"modified","fingerprint":"a..b","omitted":"tooLarge"
+        }]),
+    );
+    refresh(&mut changes, omitted);
+    let file = &changes.page().unwrap().prepared.files[0];
+    assert_eq!(file.notice, Some("File too large to compare"));
+    assert_eq!(file.diff.additions(), 0);
+    refresh(&mut changes, full);
+    assert_eq!(changes.page().unwrap().prepared.files[0].notice, None);
 }

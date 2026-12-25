@@ -1,9 +1,9 @@
 use crate::paths;
 use anyhow::Result;
 use desktop_core::segment;
-use gpui_component::diff::DiffFile;
+use gpui_component::diff::{DiffFile, DiffSide};
 use serde::{Deserialize, Serialize};
-use similar::TextDiff;
+use similar::{DiffOp, TextDiff};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -114,7 +114,7 @@ impl Snapshot {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
     pub path: String,
@@ -127,11 +127,18 @@ pub struct Change {
 }
 
 pub enum Comparison {
-    Text(DiffFile),
+    Text(DiffFile, std::sync::Arc<[DiffOp]>),
     Notice(&'static str),
 }
 
 impl Change {
+    pub(crate) fn source(&self, side: DiffSide) -> Option<&str> {
+        match side {
+            DiffSide::Original => self.old_text.as_deref(),
+            DiffSide::Modified => self.new_text.as_deref(),
+        }
+    }
+
     pub fn header_only(&self) -> Result<DiffFile> {
         let from = header(
             "a",
@@ -168,9 +175,10 @@ impl Change {
             self.status == "added",
         );
         let to = header("b", &self.path, self.status == "deleted");
-        let patch = TextDiff::configure()
+        let changes = TextDiff::configure()
             .timeout(Duration::from_secs(2))
-            .diff_lines(old, new)
+            .diff_lines(old, new);
+        let patch = changes
             .unified_diff()
             .context_radius(old.len().max(new.len()))
             .header(&from, &to)
@@ -178,7 +186,10 @@ impl Change {
         let file = DiffFile::parse(&patch)?
             .pop()
             .ok_or_else(|| anyhow::anyhow!("No diff to display"))?;
-        Ok(Comparison::Text(file.with_language(language(&self.path))))
+        Ok(Comparison::Text(
+            file.with_language(language(&self.path)),
+            changes.ops().into(),
+        ))
     }
 }
 
@@ -225,7 +236,7 @@ mod tests {
             "oldText":old,"newText":new
         }))
         .unwrap();
-        let Comparison::Text(diff) = file.compare().unwrap() else {
+        let Comparison::Text(diff, _) = file.compare().unwrap() else {
             panic!("expected text")
         };
         diff

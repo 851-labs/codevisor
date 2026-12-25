@@ -6,6 +6,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use std::{collections::HashSet, sync::Arc};
 
+#[derive(Clone)]
 pub(super) struct Page {
     pub data: Arc<Snapshot>,
     pub prepared: Arc<Prepared>,
@@ -16,7 +17,7 @@ impl Page {
     pub fn prepare(
         data: Arc<Snapshot>,
         target: Option<String>,
-        previous: &Prepared,
+        previous: Option<&Self>,
     ) -> Result<Self> {
         validate(&data)?;
         let selected = target.as_deref().and_then(|path| resolve(&data, path));
@@ -25,13 +26,42 @@ impl Page {
             (_, Some(file)) => std::slice::from_ref(file),
             _ => &[],
         };
-        let prepared = Arc::new(Prepared::build(changes, previous)?);
         let target = selected.map(|file| absolute(&data, file)).or(target);
+        let prior = previous.filter(|old| old.same_base(&data));
+        let prepared = match prior {
+            Some(old) if old.target == target && old.visible() == changes => old.prepared.clone(),
+            _ => Arc::new(Prepared::build(
+                changes,
+                prior.map(|old| (old.prepared.as_ref(), old.visible())),
+            )?),
+        };
         Ok(Self {
             data,
             prepared,
             target,
         })
+    }
+
+    fn same_base(&self, data: &Snapshot) -> bool {
+        self.data.repository_root == data.repository_root && self.data.base == data.base
+    }
+
+    pub fn same_view(&self, other: &Self) -> bool {
+        self.target == other.target && self.same_base(&other.data)
+    }
+
+    fn visible(&self) -> &[Change] {
+        if self.target.is_some() {
+            self.selected()
+                .map(std::slice::from_ref)
+                .unwrap_or_default()
+        } else {
+            &self.data.files
+        }
+    }
+
+    pub fn source(&self, path: &str) -> Option<&Change> {
+        self.visible().get(self.prepared.index(path)?)
     }
 
     pub fn same_files(&self, other: &Self) -> bool {

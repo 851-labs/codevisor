@@ -37,7 +37,7 @@ fn a_file_target_survives_marking_and_pruning_uses_the_entire_comparison() {
         ]
     }))
     .unwrap();
-    let visible = Prepared::build(&data.files[..1], &Prepared::default()).unwrap();
+    let visible = Prepared::build(&data.files[..1], None).unwrap();
     prefs.viewed.toggle(visible.find("a").unwrap(), &data);
     assert_eq!(
         patch(&mut binding, &prefs),
@@ -57,7 +57,7 @@ fn incoming_marks_collapse_and_expand_only_changed_rows_without_echoing() {
         ]
     }))
     .unwrap();
-    let visible = Prepared::build(&data.files, &Prepared::default()).unwrap();
+    let visible = Prepared::build(&data.files, None).unwrap();
     let first = pane(7, json!({"mode":"staged","viewed":{"a":"0..2","c":"0..3"}}));
     let mut binding = bind(&first, Scope::Branch);
     let old = binding.initial();

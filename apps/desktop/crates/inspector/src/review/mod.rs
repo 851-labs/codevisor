@@ -6,6 +6,7 @@ mod preferences;
 mod snapshot;
 mod sync;
 mod view;
+mod viewport;
 use load::{Changes, Display, Load};
 use preferences::{Binding, Preferences};
 
@@ -26,7 +27,7 @@ use gpui_component::{
     menu::{DropdownMenu, PopupMenuItem},
 };
 use gpui_kit_assets::IconName as I;
-use std::{sync::Arc, time::Duration};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 pub struct Review {
     client: Client,
@@ -39,6 +40,7 @@ pub struct Review {
     refs_work: Option<Task<()>>,
     project_base: Option<String>,
     state: Option<Entity<DiffState>>,
+    reading: Rc<RefCell<viewport::Reading>>,
     work: Option<Task<()>>,
     mode: DiffMode,
     wrap: bool,
@@ -78,6 +80,7 @@ impl Review {
             refs: None,
             refs_work: None,
             state: None,
+            reading: Default::default(),
             work: None,
             mode: DiffMode::Unified,
             wrap: false,
@@ -164,27 +167,22 @@ impl Review {
                 self.requested_base().map(str::to_owned),
             ),
             move |this, result, cx| {
-                let previous = this
-                    .changes
-                    .page()
-                    .map(|page| page.prepared.clone())
-                    .unwrap_or_default();
+                let previous = this.changes.page().cloned();
                 if !this.active() {
                     return;
                 }
                 let files_changed = matches!((&result,this.changes.page()),
                     (Ok(Some(next)), Some(current)) if !next.same_files(current));
-                let had_comparison = this.changes.page().is_some();
                 let Some(path_changed) = this.changes.finish(ticket, result) else {
                     return;
                 };
                 this.work = None;
-                if had_comparison
+                if previous.is_some()
                     && matches!(&this.changes.display, Display::Failed(e) if e.kind == failure::Kind::UnknownBase)
                 {
                     this.branches = None;
                 }
-                this.install(&previous, cx);
+                this.install(previous.as_ref(), cx);
                 if files_changed {
                     cx.emit(InspectorEvent::ComparisonFilesChanged);
                 }
@@ -198,7 +196,7 @@ impl Review {
         }
     }
 
-    fn install(&mut self, previous: &Arc<Prepared>, cx: &mut Context<Self>) {
+    fn install(&mut self, previous: Option<&snapshot::Page>, cx: &mut Context<Self>) {
         let Some(page) = self
             .changes
             .page()
@@ -208,23 +206,30 @@ impl Review {
             return;
         };
         let prepared = &page.prepared;
-        if Arc::ptr_eq(previous, prepared) {
+        if previous.is_some_and(|old| Arc::ptr_eq(&old.prepared, prepared)) {
             return;
         }
         let files = prepared.files.iter().map(|file| file.diff.clone());
         let viewed = &self.changes.preferences.viewed;
-        let (collapse, expand) = viewed.reconcile(viewed, previous, prepared);
-        if let Some(state) = &self.state {
+        if let (Some(state), Some(previous)) = (&self.state, previous) {
+            let (collapse, expand) = viewed.reconcile(viewed, &previous.prepared, prepared);
+            let mut reading = self.reading.take();
             state.update(cx, |state, cx| {
+                let position = viewport::Viewport::capture(previous, page, state, &mut reading);
                 state.set_files(files, cx);
                 state.set_files_collapsed(collapse, true, cx);
                 state.set_files_collapsed(expand, false, cx);
+                position.restore(state, &mut reading, cx);
             });
+            self.reading = Rc::new(RefCell::new(reading));
         } else {
+            self.reading = Default::default();
+            let (collapse, _) = viewed.reconcile(viewed, &Prepared::default(), prepared);
             self.state = Some(cx.new(|cx| {
                 let mut state = DiffState::new(files, cx)
                     .with_mode(self.mode)
-                    .with_context_lines(Some(3));
+                    .with_context_lines(Some(viewport::CONTEXT))
+                    .with_expansion_lines(viewport::STEP);
                 state.set_files_collapsed(collapse, true, cx);
                 state
             }));
