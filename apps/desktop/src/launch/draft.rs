@@ -1,4 +1,4 @@
-use super::{Identity, Origin, Target, files::StagedFile, pending::Slot};
+use super::{Identity, Origin, Target, files::StagedFile, following::FollowUps, pending::Slot};
 use crate::{drafts::Drafts, profile::ServerState};
 use desktop_chat::composer::QuoteLinks;
 use desktop_projects::{MissingCheckout, ProjectDirectory, ProjectPreferences, Selection};
@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 #[serde(default)]
 pub struct LaunchDraft {
     pub text: String,
+    #[serde(skip_serializing_if = "FollowUps::is_empty")]
+    pub(super) next: FollowUps,
     #[serde(skip_serializing_if = "QuoteLinks::is_implicit")]
     quote_links: QuoteLinks,
     pub files: Vec<StagedFile>,
@@ -27,6 +29,7 @@ pub struct LaunchDraft {
 impl LaunchDraft {
     pub(crate) fn has_content(&self) -> bool {
         !self.text.is_empty()
+            || !self.next.is_empty()
             || !self.files.is_empty()
             || self.goal
             || self.mode.is_some()
@@ -57,8 +60,9 @@ impl LaunchDraft {
     }
 
     pub(crate) fn follow_up(&self, scope: &str) -> desktop_chat::ComposerDraft {
-        desktop_chat::ComposerDraft::unsent(self.text.clone(), self.goal, &self.files, scope)
-            .with_quote_links(self.quote_links.clone())
+        let (text, links) = self.next.recover(&self.text, &self.quote_links);
+        desktop_chat::ComposerDraft::unsent(text, self.goal, &self.files, scope)
+            .with_quote_links(links)
     }
 
     pub fn pending_session(&self) -> Option<&str> {
@@ -79,6 +83,7 @@ pub(super) struct Destination {
 
 pub(super) struct ActiveDraft {
     pub quote_links: QuoteLinks,
+    pub next: FollowUps,
     pub owner: String,
     pub initial: Option<super::RememberedDestination>,
     allow_no_project: bool,
@@ -139,6 +144,7 @@ impl ActiveDraft {
         let destination = saved.destination.filter(|_| home);
         let draft = Self {
             quote_links: saved.quote_links,
+            next: saved.next,
             machine: destination
                 .as_ref()
                 .map_or_else(|| machine.clone(), |dest| dest.server.clone()),
@@ -211,6 +217,9 @@ impl ActiveDraft {
     pub fn save(&mut self, text: &str) {
         self.initial = None;
         self.allow_no_project = false;
+        if self.identity.pending_session().is_none() {
+            self.next.reset_destination();
+        }
         if self.identity.created()
             && let Some(saved) = self.saved()
             && (saved.goal != self.goal
@@ -220,6 +229,7 @@ impl ActiveDraft {
             self.identity.edited();
         }
         let draft = (self.slot.is_some()
+            || !self.next.is_empty()
             || !text.is_empty()
             || !self.files.is_empty()
             || self.target.selection().is_some()
@@ -232,6 +242,7 @@ impl ActiveDraft {
             || !self.parameters.is_empty())
         .then(|| LaunchDraft {
             text: text.to_owned(),
+            next: self.next.clone(),
             quote_links: self.quote_links.clone(),
             files: self.files.clone(),
             project: self.target.selection().cloned(),

@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Submission {
-    id: Uuid,
+    pub(super) id: Uuid,
     pub(super) draft: LaunchDraft,
 }
 

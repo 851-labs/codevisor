@@ -30,8 +30,8 @@ pub(crate) use lifecycle::track_upload;
 pub use lifecycle::{disconnect_outboxes, reset_outboxes};
 use queue::QueueState;
 pub use retry::first_prompt_received;
-pub use snapshot::OutboxSnapshot;
 use snapshot::Persistence;
+pub use snapshot::{OpeningBatch, OpeningMessage, OutboxSnapshot};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -148,18 +148,14 @@ impl Outbox {
         }
     }
 
-    pub fn attach(
-        api: &SessionApi,
-        window: &mut Window,
-        cx: &mut Context<ChatPane>,
-    ) -> Entity<Self> {
+    fn obtain(api: &SessionApi, cx: &mut App) -> Entity<Self> {
         let key = SessionKey::new(api);
         let existing = cx
             .default_global::<Pending>()
             .open
             .get(&key)
             .and_then(WeakEntity::upgrade);
-        let outbox = existing.unwrap_or_else(|| {
+        existing.unwrap_or_else(|| {
             let entity = cx.new(|cx| {
                 let mut outbox = Self::new(api.clone());
                 outbox.watch_updates(cx);
@@ -169,7 +165,15 @@ impl Outbox {
             pending.open.retain(|_, old| old.upgrade().is_some());
             pending.open.insert(key, entity.downgrade());
             entity
-        });
+        })
+    }
+
+    pub fn attach(
+        api: &SessionApi,
+        window: &mut Window,
+        cx: &mut Context<ChatPane>,
+    ) -> Entity<Self> {
+        let outbox = Self::obtain(api, cx);
         Self::watch_queue(&outbox, cx);
         cx.subscribe_in(
             &outbox,

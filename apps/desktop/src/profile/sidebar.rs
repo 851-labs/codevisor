@@ -57,6 +57,10 @@ impl Owner {
         }
     }
 
+    pub(crate) fn instance(&self) -> Option<&str> {
+        self.instance.as_deref().filter(|id| !id.trim().is_empty())
+    }
+
     pub fn direct_origin(&self) -> Option<&str> {
         if let Route::Direct(origin) = &self.route {
             Some(origin)

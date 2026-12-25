@@ -39,6 +39,12 @@ enum GoalMode {
 }
 
 impl ComposerDraft {
+    pub fn with_prompt(mut self, prompt: String, links: QuoteLinks) -> Self {
+        self.prompt = prompt;
+        self.quote_links = links;
+        self
+    }
+
     pub fn with_quote_links(mut self, links: QuoteLinks) -> Self {
         self.quote_links = links;
         self
