@@ -2319,6 +2319,7 @@ dependencies = [
  "gpui-base",
  "gpui-component",
  "gtk",
+ "image",
  "raw-window-handle",
 ]
 

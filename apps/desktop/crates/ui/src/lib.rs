@@ -4,6 +4,7 @@ pub use activate::{ActionButton, Activate, Toggle};
 #[cfg(target_os = "macos")]
 mod native;
 mod picker;
+pub mod raster;
 mod titlebar;
 pub use titlebar::{titlebar, titlebar_control};
 #[cfg(all(target_os = "linux", feature = "x11"))]

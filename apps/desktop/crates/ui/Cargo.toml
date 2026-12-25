@@ -15,6 +15,7 @@ gpui-base.workspace = true
 gpui-component.workspace = true
 desktop-core.workspace = true
 anyhow.workspace = true
+image = { version = "0.25", default-features = false, features = ["gif", "png", "webp"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = { version = "0.19", optional = true }
