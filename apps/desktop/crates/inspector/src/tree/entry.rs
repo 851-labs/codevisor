@@ -8,6 +8,13 @@ use gpui_kit_assets::IconName as I;
 const ROW_HEIGHT: Pixels = px(22.);
 const ROW_GAP: Pixels = px(1.);
 
+impl Entry {
+    pub(super) fn row_id(&self) -> ElementId {
+        let kind = usize::from(self.is_directory) + 2 * usize::from(self.is_symbolic_link);
+        (SharedString::from(self.path.clone()), kind).into()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Selection {
     emphasized: bool,
@@ -34,7 +41,7 @@ impl Tree {
         };
         let renaming = matches!(&self.form, Some(Edit::Rename(path)) if path == &entry.path);
         row()
-            .id(("entry", index))
+            .id(entry.row_id())
             .group("file-entry")
             .role(Role::Button)
             .aria_label(title.clone())
@@ -185,4 +192,29 @@ pub(super) fn file_icon(entry: &Entry, size: f32, cx: &App) -> AnyElement {
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Entry;
+
+    #[test]
+    fn actions_identify_the_path_and_kind_even_after_a_listing_moves() {
+        let mut entry = Entry {
+            name: "guide".into(),
+            path: "/project/src/guide".into(),
+            is_directory: false,
+            is_symbolic_link: false,
+        };
+        let file = entry.row_id();
+        assert_eq!(file, entry.row_id());
+        entry.path = "/project/test/guide".into();
+        assert_ne!(file, entry.row_id());
+        entry.path = "/project/src/guide".into();
+        entry.is_directory = true;
+        assert_ne!(file, entry.row_id());
+        entry.is_directory = false;
+        entry.is_symbolic_link = true;
+        assert_ne!(file, entry.row_id());
+    }
 }

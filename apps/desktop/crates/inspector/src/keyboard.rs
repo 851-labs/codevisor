@@ -2,6 +2,7 @@ use gpui::{App, Global, KeyBinding};
 use gpui_component::input::{Copy, Replace, Search, SelectAll};
 
 pub(crate) const TREE: &str = "InspectorTree";
+pub(crate) const FILES_TAB: &str = "InspectorFilesTab";
 pub(crate) const TEXT: &str = "InspectorText";
 pub use desktop_media::keyboard::{CloseMedia, MEDIA};
 
@@ -31,6 +32,7 @@ pub fn bindings(mac: bool) -> Vec<KeyBinding> {
     vec![
         KeyBinding::new(find, Search, Some(TEXT)),
         KeyBinding::new(find, Search, Some(TREE)),
+        KeyBinding::new(find, Search, Some(FILES_TAB)),
         KeyBinding::new(if mac { "cmd-c" } else { "ctrl-c" }, Copy, Some(TREE)),
         KeyBinding::new(if mac { "cmd-a" } else { "ctrl-a" }, SelectAll, Some(TREE)),
         KeyBinding::new(
@@ -95,10 +97,13 @@ mod tests {
             assert!(key(MEDIA, find)[0].action().partial_eq(&Escape));
             assert!(key(TEXT, find)[0].action().partial_eq(&Search));
             assert!(key(TREE, find)[0].action().partial_eq(&Search));
+            assert!(key(FILES_TAB, find)[0].action().partial_eq(&Search));
             let copy = if mac { "cmd-c" } else { "ctrl-c" };
             let select = if mac { "cmd-a" } else { "ctrl-a" };
             assert!(key(TREE, copy)[0].action().partial_eq(&Copy));
             assert!(key(TREE, select)[0].action().partial_eq(&SelectAll));
+            assert!(key(FILES_TAB, copy).is_empty());
+            assert!(key(FILES_TAB, select).is_empty());
             assert!(key(TEXT, copy).is_empty());
             assert!(key(MEDIA, select).is_empty());
             for (stroke, command) in [

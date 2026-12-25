@@ -9,7 +9,7 @@ use gpui_component::WindowExt;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-pub(super) trait SidebarButton {
+pub(in crate::desk) trait SidebarButton {
     fn on_sidebar_action(
         self,
         cx: &Context<Desk>,

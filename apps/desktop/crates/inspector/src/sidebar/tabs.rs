@@ -1,9 +1,9 @@
 mod scroll;
 
 use super::{Inspector, Tab};
-use desktop_ui::{icon, row};
+use desktop_ui::{Activate, icon, row};
 use gpui::{prelude::*, *};
-use gpui_component::ActiveTheme;
+use gpui_component::{ActiveTheme, WindowExt, input::Search};
 use gpui_kit_assets::IconName as I;
 use scroll::{Edge, Frame, INSET, Scroll, Viewport};
 
@@ -55,6 +55,8 @@ impl Available {
         let next = match key {
             "left" => index.checked_sub(1)?,
             "right" => index + 1,
+            "home" => 0,
+            "end" => return self.iter().last(),
             _ => return None,
         };
         self.iter().nth(next)
@@ -156,6 +158,19 @@ impl Inspector {
             .overflow_x_scroll()
             .track_scroll(&self.tabs.handle)
             .track_focus(&self.focus)
+            .when(self.tab == Tab::Files, |strip| {
+                strip
+                    .key_context(crate::keyboard::FILES_TAB)
+                    .capture_action(cx.listener(|this, _: &Search, win, cx| {
+                        if this.tab == Tab::Files
+                            && this.can_activate(cx)
+                            && !win.has_active_dialog(cx)
+                        {
+                            this.search_files(win, cx);
+                        }
+                        cx.stop_propagation();
+                    }))
+            })
             .on_scroll(cx.listener(|this, _, _, _| this.tabs.scroll.interrupt()))
             .on_key_down(cx.listener(Self::tab_key))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_press))
@@ -273,12 +288,24 @@ impl Inspector {
                     this.select(tab, win, cx);
                 }
             }))
-            .on_click(cx.listener(move |this, event: &ClickEvent, win, cx| {
+            .on_activate(cx.listener(move |this, event: &ClickEvent, win, cx| {
                 if event.standard_click() && !matches!(event, ClickEvent::Mouse(_)) {
-                    this.focus.focus(win, cx);
-                    this.select(tab, win, cx);
+                    this.activate_tab(tab, win, cx);
                 }
             }))
+    }
+
+    fn activate_tab(&mut self, tab: Tab, win: &mut Window, cx: &mut Context<Self>) {
+        if !self.available().contains(&tab) || !self.can_activate(cx) || win.has_active_dialog(cx) {
+            return;
+        }
+        self.focus.focus(win, cx);
+        if self.tab == tab {
+            self.tabs.scroll = Scroll::default();
+            cx.notify();
+        } else {
+            self.select(tab, win, cx);
+        }
     }
 
     fn end_press(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -289,8 +316,10 @@ impl Inspector {
     }
 
     fn tab_key(&mut self, event: &KeyDownEvent, win: &mut Window, cx: &mut Context<Self>) {
-        if let Some(next) = self.available().step(self.tab, &event.keystroke.key) {
-            self.select(next, win, cx);
+        if !event.keystroke.modifiers.modified()
+            && let Some(next) = self.available().step(self.tab, &event.keystroke.key)
+        {
+            self.activate_tab(next, win, cx);
             cx.stop_propagation();
         }
     }
@@ -324,9 +353,11 @@ impl Inspector {
                     .aria_label(name)
                     .block_mouse_except_scroll()
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.tabs.page(edge, cx);
-                        cx.notify();
+                    .on_activate(cx.listener(move |this, _, win, cx| {
+                        if this.can_activate(cx) && !win.has_active_dialog(cx) {
+                            this.tabs.page(edge, cx);
+                            cx.notify();
+                        }
                     }))
             });
         row()
@@ -348,35 +379,4 @@ impl Inspector {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Available, Tab};
-
-    #[test]
-    fn arrow_keys_follow_the_visible_tabs_and_stop_at_each_end() {
-        let tabs = Available::new(false, false);
-        assert_eq!(tabs.resolve(Tab::Harness), Tab::Info);
-        assert_eq!(tabs.step(Tab::Info, "left"), None);
-        assert_eq!(tabs.step(Tab::Info, "right"), Some(Tab::Machine));
-        assert_eq!(tabs.step(Tab::Machine, "left"), Some(Tab::Info));
-        assert_eq!(tabs.step(Tab::Files, "right"), None);
-
-        let chat = Available::new(true, false);
-        assert_eq!(chat.resolve(Tab::Harness), Tab::Harness);
-        assert_eq!(chat.step(Tab::Machine, "left"), Some(Tab::Harness));
-        assert_eq!(chat.step(Tab::Harness, "right"), Some(Tab::Machine));
-    }
-
-    #[test]
-    fn runner_navigation_skips_server_tabs_even_when_restoring_a_saved_selection() {
-        let chat = Available::new(true, true);
-        for saved in [Tab::Machine, Tab::Media, Tab::Links] {
-            assert_eq!(chat.resolve(saved), Tab::Info);
-        }
-        assert_eq!(chat.step(Tab::Files, "left"), Some(Tab::Harness));
-        assert_eq!(chat.step(Tab::Harness, "right"), Some(Tab::Files));
-        let files = Available::new(false, true);
-        assert_eq!(files.resolve(Tab::Harness), Tab::Info);
-        assert_eq!(files.step(Tab::Info, "right"), Some(Tab::Files));
-        assert_eq!(files.resolve(Tab::Files), Tab::Files);
-    }
-}
+mod tests;
