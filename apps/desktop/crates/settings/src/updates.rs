@@ -1,5 +1,8 @@
 mod actions;
 mod api;
+mod bundle;
+pub(super) use bundle::BundledApp;
+pub(super) use view::checked_time;
 mod harness;
 mod routes;
 mod runner;
@@ -52,6 +55,15 @@ impl SettingsPane {
         }
         cx.notify();
     }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct HarnessVersion {
+    #[serde(flatten)]
+    pub version: Version,
+    pub checked_at: Option<String>,
+    pub install_origin: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]

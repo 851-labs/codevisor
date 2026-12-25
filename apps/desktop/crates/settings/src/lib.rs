@@ -9,6 +9,7 @@ mod general;
 mod harnesses;
 mod loading;
 mod login;
+mod lookup;
 mod machine_page;
 mod navigation;
 mod notifications;

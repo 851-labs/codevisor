@@ -33,15 +33,12 @@ fn signed_in(connection: Option<Lookup<Connection>>) -> Arc<Account> {
 }
 
 fn pending<T>() -> Lookup<T> {
-    Lookup {
-        result: Arc::new(OnceLock::new()),
-        _task: Task::ready(()),
-    }
+    Lookup::pending()
 }
 
 fn complete<T>(result: Result<T, ()>) -> Lookup<T> {
     let lookup = pending();
-    assert!(lookup.result.set(result).is_ok());
+    lookup.complete(result);
     lookup
 }
 
@@ -108,14 +105,14 @@ fn a_verified_profile_is_available_before_and_after_a_failed_machine_check() {
     assert_eq!(profile.user.name.as_deref(), Some("Sam"));
     let connection = account.connection.as_ref().unwrap();
     assert!(connection.get().is_none());
-    assert!(connection.result.set(Err(())).is_ok());
+    connection.complete(Err(()));
 
     let State::Verified(profile) = account.state() else {
         panic!("Machine failure hid the profile")
     };
     assert_eq!(profile.user.email.as_deref(), Some("user@example.test"));
     let linked = serde_json::from_value(json!([{"providerId":"apple"}])).unwrap();
-    assert!(profile.providers.result.set(Ok(linked)).is_ok());
+    profile.providers.complete(Ok(linked));
     let providers = profile.providers.get().unwrap().as_ref().unwrap();
     assert_eq!(Provider::names(providers).collect::<Vec<_>>(), ["Apple"]);
 }
@@ -261,16 +258,8 @@ fn replacing_the_screen_retires_late_verification_and_confirmed_agent_actions() 
     let State::Verified(profile) = fresh.state() else {
         panic!("Expected a verified profile")
     };
-    assert!(profile.providers.result.set(Err(())).is_ok());
-    assert!(
-        profile
-            .agents
-            .as_ref()
-            .unwrap()
-            .result
-            .set(Ok(agents))
-            .is_ok()
-    );
+    profile.providers.complete(Err(()));
+    profile.agents.as_ref().unwrap().complete(Ok(agents));
     let request = Account::disconnect_request(&scope, "one/two")
         .unwrap()
         .build()

@@ -3,6 +3,7 @@ mod accounts;
 mod claude;
 mod credentials;
 mod devin;
+mod installation;
 mod machines;
 mod overview;
 mod page;
@@ -34,7 +35,7 @@ struct Harness {
     #[serde(default)]
     install_methods: Vec<Install>,
     lifecycle: Option<Lifecycle>,
-    update_info: Option<updates::Version>,
+    update_info: Option<updates::HarnessVersion>,
     #[serde(default)]
     settings: Preferences,
 }
@@ -79,16 +80,14 @@ struct Harnesses {
 }
 struct Detail {
     harness: Harness,
+    bundled: Option<crate::lookup::Lookup<Option<updates::BundledApp>>>,
     fleet: Fleet,
     question: Option<Question>,
 }
 
 const CATALOG: &str = "/v1/harnesses?include=lifecycle";
 
-pub(super) async fn load(client: &Client, id: Option<&str>) -> Result<Box<dyn Screen>> {
-    if let Some(id) = id {
-        return Ok(Box::new(Detail::load(client, id).await?));
-    }
+pub(super) async fn load(client: &Client) -> Result<Box<dyn Screen>> {
     let (catalog, question, fleet) = tokio::join!(
         client.get::<Vec<Harness>>(CATALOG),
         claude::question(client, None),
@@ -137,9 +136,12 @@ impl Harness {
             .unwrap_or(self.enabled)
     }
     fn busy(&self) -> bool {
-        self.lifecycle
-            .as_ref()
-            .is_some_and(|l| matches!(l.phase.as_str(), "updating" | "installing" | "uninstalling"))
+        self.lifecycle.as_ref().is_some_and(|l| {
+            matches!(
+                l.phase.as_str(),
+                "pendingUpdate" | "updating" | "installing" | "uninstalling"
+            )
+        })
     }
     fn supports_accounts(&self) -> bool {
         matches!(self.id.as_str(), "pi" | "opencode" | "devin")
@@ -151,7 +153,7 @@ impl Harness {
             match l.phase.as_str() {
                 "installing" => return "Installing…".into(),
                 "uninstalling" => return "Uninstalling…".into(),
-                "updating" => return "Updating…".into(),
+                "pendingUpdate" | "updating" => return "Updating…".into(),
                 "failed" => {
                     return match l.failed_phase.as_deref() {
                         Some("installing") => "Installation failed",
@@ -228,27 +230,7 @@ impl Screen for Detail {
                 )),
             );
         }
-        if let Some(path) = &h.readiness.path {
-            rows.push(ui.line("Executable", path.clone()));
-        }
-        if let Some(version) = &h.readiness.version {
-            rows.push(ui.line("Version", "").child(version.clone()));
-        }
-        if let Some(update) = &h.update_info
-            && update.update_available
-        {
-            let title = format!(
-                "Update to {}",
-                update.latest_version.as_deref().unwrap_or("latest")
-            );
-            rows.push(
-                ui.line(title, update.notes.clone().unwrap_or_default())
-                    .child(
-                        ui.button("update", "Update…", updates::install(&h.id, &h.name))
-                            .disabled(ui.busy() || h.busy()),
-                    ),
-            );
-        }
+        self.installation(&mut rows, ui);
         let mut view = ui
             .stack()
             .when_some(
@@ -338,6 +320,7 @@ impl Detail {
         );
         Ok(Self {
             harness: harness?,
+            bundled: None,
             fleet,
             question,
         })

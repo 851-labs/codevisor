@@ -127,30 +127,12 @@ impl Job {
         let client = self.host.recheck().await.map_err(|_| STALE)?;
         let current = api::read(&client, channel, Some(&self.host), false).await;
         let request = self.request(&current).ok_or(STALE)?;
-        let client = self.ready_client().await?;
+        let client = self.host.ready_client(self.channel().is_some()).await?;
         let receipt = request
             .send::<Receipt>(&client)
             .await
             .map_err(|e| action::failure(&e, "start the update"))?;
         self.accept(receipt, current.last_apply)
-    }
-
-    async fn ready_client(&self) -> Result<Client, String> {
-        let client = self.host.recheck().await.map_err(|_| STALE)?;
-        let (run, independent) = tokio::join!(client.get::<Run>(api::RUN), async {
-            self.channel().is_none()
-                || client
-                    .get::<Health>("/v1/health")
-                    .await
-                    .is_ok_and(|h| h.standalone())
-        });
-        if !independent {
-            return Err("Couldn’t verify that this server updates independently.".into());
-        }
-        if !run.is_ok_and(|r| r.state == Step::Idle) {
-            return Err("Couldn’t confirm that the machine is ready for an update.".into());
-        }
-        self.host.client().map_err(|_| STALE.into())
     }
 
     fn accept(&self, receipt: Receipt, previous_report: Option<String>) -> Result<(), String> {
@@ -186,6 +168,26 @@ impl Job {
             );
         }
         Ok(())
+    }
+}
+
+impl Host {
+    pub(super) async fn ready_client(&self, server: bool) -> Result<Client, String> {
+        let client = self.recheck().await.map_err(|_| STALE)?;
+        let (run, independent) = tokio::join!(client.get::<Run>(api::RUN), async {
+            !server
+                || client
+                    .get::<Health>("/v1/health")
+                    .await
+                    .is_ok_and(|h| h.standalone())
+        });
+        if !independent {
+            return Err("Couldn’t verify that this server updates independently.".into());
+        }
+        if !run.is_ok_and(|r| r.state == Step::Idle) {
+            return Err("Couldn’t confirm that the machine is ready for an update.".into());
+        }
+        self.client().map_err(|_| STALE.into())
     }
 }
 

@@ -159,7 +159,7 @@ impl Updates {
     }
 }
 
-fn checked_time(checked: &str) -> Option<String> {
+pub(crate) fn checked_time(checked: &str) -> Option<String> {
     let (date, time) = checked.strip_suffix('Z')?.split_once('T')?;
     let clock = time.get(..5)?;
     Some(format!("Last checked {date} at {clock} UTC"))
