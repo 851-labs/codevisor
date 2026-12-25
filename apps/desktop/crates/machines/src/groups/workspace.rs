@@ -21,32 +21,33 @@ use tokio::task::JoinSet;
 const CHANGED: &str = "The sandbox changed. Check its machine and try again.";
 
 #[derive(Clone, Eq, PartialEq)]
-pub struct BotGuest {
+pub struct WorkspaceGuest {
     pub server: String,
     pub installation: String,
     pub device: String,
     pub public_key: String,
     pub provider: String,
     pub owner_device: String,
+    pub checkout: Option<String>,
     pub workspaces: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BotSandboxPower {
+pub enum SandboxPower {
     Paused,
     Waking,
     Ready,
 }
 
 #[derive(Clone)]
-pub struct BotSandbox {
-    guest: BotGuest,
+pub struct WorkspaceSandbox {
+    guest: WorkspaceGuest,
     owner: Arc<Owner>,
     binding: Binding,
-    power: BotSandboxPower,
+    power: SandboxPower,
 }
 
-impl BotGuest {
+impl WorkspaceGuest {
     fn ids(&self) -> [&str; 3] {
         [&self.device, &self.server, &self.installation]
     }
@@ -88,8 +89,8 @@ impl BotGuest {
     }
 }
 
-impl BotSandbox {
-    pub fn guest(&self) -> &BotGuest {
+impl WorkspaceSandbox {
+    pub fn guest(&self) -> &WorkspaceGuest {
         &self.guest
     }
     pub fn id(&self) -> &str {
@@ -98,7 +99,7 @@ impl BotSandbox {
     pub fn workspace(&self) -> &str {
         &self.binding.workspace
     }
-    pub fn power(&self) -> BotSandboxPower {
+    pub fn power(&self) -> SandboxPower {
         self.power
     }
     pub fn owner_connection(&self) -> Option<ConnectionId> {
@@ -114,9 +115,11 @@ impl BotSandbox {
     pub async fn load(
         cloud: CloudSession,
         endpoints: Vec<(Machine, Client, String)>,
-        guests: Vec<BotGuest>,
+        guests: Vec<WorkspaceGuest>,
     ) -> Result<Vec<Self>> {
-        if guests.is_empty() || endpoints.is_empty() {
+        if guests.is_empty()
+            || endpoints.is_empty() && guests.iter().all(|guest| guest.owner_device != CLOUD)
+        {
             return Ok(Vec::new());
         }
         let presence = cloud.machines().await?;
@@ -157,7 +160,7 @@ impl BotSandbox {
         Ok(distinct(offers, |a, b| a.id().eq_ignore_ascii_case(b.id())).collect())
     }
 
-    async fn verify(&self) -> Result<BotSandboxPower> {
+    async fn verify(&self) -> Result<SandboxPower> {
         let presence = self.owner.cloud.machines().await?;
         ensure!(
             self.guest.registration(&presence).is_some() && self.owner.registered(&presence),
@@ -168,52 +171,62 @@ impl BotSandbox {
         self.check(&rows)
     }
 
-    pub async fn prepare(self) -> Result<BotResume> {
+    pub async fn prepare(self) -> Result<WorkspaceResume> {
         let verified = self.verify().await?;
         let current = self.read().await?;
-        if current == BotSandboxPower::Paused {
+        if current == SandboxPower::Paused {
             ensure!(self.can_wake(verified, current), CHANGED);
+            if self.owner.server.is_none() {
+                ensure!(
+                    self.owner.cloud.consent(None).await?.agreed,
+                    "Enable Sandboxes in Settings."
+                );
+            }
             self.owner.verify().await?;
         }
-        Ok(BotResume {
+        Ok(WorkspaceResume {
             target: self,
             current,
         })
     }
 
-    fn can_wake(&self, verified: BotSandboxPower, current: BotSandboxPower) -> bool {
+    fn can_wake(&self, verified: SandboxPower, current: SandboxPower) -> bool {
         [self.power, verified, current]
             .into_iter()
-            .all(|state| state == BotSandboxPower::Paused)
+            .all(|state| state == SandboxPower::Paused)
     }
 
-    async fn read(&self) -> Result<BotSandboxPower> {
+    async fn read(&self) -> Result<SandboxPower> {
         self.owner.verify().await?;
         self.check(&[self.owner.get(self.id()).await?])
     }
 }
 
-pub struct BotResume {
-    target: BotSandbox,
-    current: BotSandboxPower,
+pub struct WorkspaceResume {
+    target: WorkspaceSandbox,
+    current: SandboxPower,
 }
 
-impl BotResume {
+impl WorkspaceResume {
     pub async fn ready(self) -> Result<()> {
+        tokio::time::timeout(std::time::Duration::from_secs(180), self.wait_for_guest()).await?
+    }
+
+    async fn wait_for_guest(self) -> Result<()> {
         let target = self.target;
-        if self.current == BotSandboxPower::Paused {
+        if self.current == SandboxPower::Paused {
             let record = target.owner.wake(target.id()).await?;
             target.check(&[record])?;
         }
-        if self.current != BotSandboxPower::Ready {
+        if self.current != SandboxPower::Ready {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                if target.read().await? == BotSandboxPower::Ready {
+                if target.read().await? == SandboxPower::Ready {
                     break;
                 }
             }
         }
-        ensure!(target.verify().await? == BotSandboxPower::Ready, CHANGED);
+        ensure!(target.verify().await? == SandboxPower::Ready, CHANGED);
         Ok(())
     }
 }

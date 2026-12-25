@@ -8,13 +8,19 @@ impl Link {
         };
         let attempt = &self.attempt;
         let device = attempt.device();
-        let origin = attempt.origin.as_ref().filter(|o| o.cloud_owned())?;
+        let origin = attempt.origin.as_ref()?;
+        let server = connection.proof.identity.server_id();
+        let registration = roster.registration(device);
         if !connection.proof.valid()
-            || connection.proof.identity.server_id() != device
-            || roster.registration(device).is_some_and(|machine| {
+            || server.trim().is_empty()
+            || registration.is_none() && !(origin.cloud_owned() && server == device)
+            || registration.is_some_and(|machine| {
                 machine.ephemeral != attempt.origin
                     || machine.target.public_key() != attempt.pin
-                    || machine.target.server_id().is_some_and(|id| id != device)
+                    || machine
+                        .target
+                        .server_id()
+                        .is_some_and(|id| id != server && id != format!("cloud:{device}"))
             })
         {
             return None;
@@ -22,6 +28,8 @@ impl Link {
         Some(AccountEvent::SandboxInterrupted(SandboxInterruption {
             connection: connection.client.connection_id(),
             device: device.into(),
+            server: server.into(),
+            owner_device: origin.owner_device_id.clone(),
             sandbox: attempt.sandbox_id.clone()?,
             provider: origin.provider.clone(),
             public_key: attempt.pin.clone(),

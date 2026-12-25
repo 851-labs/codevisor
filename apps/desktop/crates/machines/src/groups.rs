@@ -1,6 +1,6 @@
-mod bots;
 mod records;
-pub use bots::{BotGuest, BotResume, BotSandbox, BotSandboxPower};
+mod workspace;
+pub use workspace::{SandboxPower, WorkspaceGuest, WorkspaceResume, WorkspaceSandbox};
 mod routes;
 
 use crate::{CloudSession, api::Api, cloud::Presence, machine::ServerInfo, sandbox_api::Source};

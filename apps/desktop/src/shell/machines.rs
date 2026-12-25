@@ -1,5 +1,6 @@
 mod archives;
 mod bots;
+mod guest;
 mod offline;
 mod projects;
 mod reconnect;
@@ -20,6 +21,7 @@ pub(super) struct Machines {
     reconnect: reconnect::Reconnect,
     recovery: recovery::Recovery,
     runner: Option<runner::Recovery>,
+    guest: Option<Box<guest::Recovery>>,
     groups: sandboxes::Catalog,
     archives: archives::Catalog,
     bot_guests: bots::Catalog,

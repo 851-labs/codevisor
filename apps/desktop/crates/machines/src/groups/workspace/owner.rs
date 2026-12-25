@@ -1,4 +1,4 @@
-use super::{BotGuest, BotSandbox, CHANGED, CLOUD, Route, only};
+use super::{CHANGED, CLOUD, Route, WorkspaceGuest, WorkspaceSandbox, only};
 use crate::{CloudSession, api::Api, cloud::Presence, sandbox::Sandbox, sandbox_api::Source};
 use anyhow::{Result, ensure};
 use std::sync::Arc;
@@ -6,8 +6,6 @@ use std::sync::Arc;
 pub(super) struct Owner {
     pub(super) server: Option<Route>,
     pub(super) cloud: CloudSession,
-    source: Source,
-    api: Api,
 }
 
 impl Owner {
@@ -17,10 +15,8 @@ impl Owner {
         routes: &[Route],
         presence: &Presence,
     ) -> Option<Self> {
-        let (server, source, api) = if device == CLOUD {
-            let mut api = Api::new(routes.first()?.client.clone());
-            api.cloud = Some(cloud.clone());
-            (None, Source::Cloud, api)
+        let server = if device == CLOUD {
+            None
         } else {
             let server = only(routes.iter().filter(|route| route.device == device))?;
             if routes.iter().any(|other| {
@@ -28,18 +24,9 @@ impl Owner {
             }) {
                 return None;
             }
-            (
-                Some(server.clone()),
-                Source::Server,
-                Api::new(server.client.clone()),
-            )
+            Some(server.clone())
         };
-        let owner = Self {
-            server,
-            cloud,
-            source,
-            api,
-        };
+        let owner = Self { server, cloud };
         owner.registered(presence).then_some(owner)
     }
 
@@ -71,31 +58,49 @@ impl Owner {
         Ok(())
     }
 
-    pub(super) async fn inventory(self, guests: Vec<BotGuest>) -> Result<Vec<BotSandbox>> {
+    pub(super) async fn inventory(
+        self,
+        guests: Vec<WorkspaceGuest>,
+    ) -> Result<Vec<WorkspaceSandbox>> {
         self.verify().await?;
         let records = self.list().await?;
         let owner = Arc::new(self);
         Ok(guests
             .into_iter()
-            .filter_map(|guest| BotSandbox::resolve(guest, owner.clone(), &records))
+            .filter_map(|guest| WorkspaceSandbox::resolve(guest, owner.clone(), &records))
             .collect())
     }
 
     pub(super) async fn list(&self) -> Result<Vec<Sandbox>> {
-        self.source.list(&self.api).await
+        match &self.server {
+            Some(route) => Source::Server.list(&Api::new(route.client.clone())).await,
+            None => self.cloud.sandboxes().await,
+        }
     }
 
     pub(super) async fn get(&self, id: &str) -> Result<Sandbox> {
-        self.source.sandbox(&self.api, id).await
+        match &self.server {
+            Some(route) => {
+                Source::Server
+                    .sandbox(&Api::new(route.client.clone()), id)
+                    .await
+            }
+            None => self.cloud.sandbox(id).await,
+        }
     }
 
     pub(super) async fn wake(&self, id: &str) -> Result<Sandbox> {
-        self.source
-            .post(
-                &self.api,
-                &format!("sandboxes/{id}/wake"),
-                &serde_json::json!({}),
-            )
-            .await
+        match &self.server {
+            Some(route) => {
+                Source::Server
+                    .post(
+                        &Api::new(route.client.clone()),
+                        &format!("sandboxes/{id}/wake"),
+                        &serde_json::json!({}),
+                    )
+                    .await
+            }
+            None => self.cloud.wake_sandbox(id).await,
+        }
     }
 }

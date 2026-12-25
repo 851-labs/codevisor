@@ -1,4 +1,5 @@
 use super::*;
+use crate::shell::machines::sandboxes::proof::{Decision, GuestProof};
 use desktop_account::MachineAccess;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -16,25 +17,17 @@ fn registration(
     expected: &str,
     key: Option<&str>,
 ) -> Access {
-    let Some(access) = access else {
-        return Access::Syncing;
+    let proof = GuestProof {
+        device,
+        provider,
+        owner: "codevisor-cloud",
+        key: expected,
+        fingerprint: None,
     };
-    if access.local_device_id.as_deref() == Some(device)
-        || access.changed_keys.contains(device)
-        || key.is_some_and(|key| key != expected)
-        || access.sandboxes.get(device).is_some_and(|origin| {
-            origin.provider != provider || origin.owner_device_id != "codevisor-cloud"
-        })
-    {
-        return Access::Denied;
-    }
-    if key.is_none() || !access.verified_keys.contains_key(device) {
-        return Access::Syncing;
-    }
-    if access.sandboxes.contains_key(device) {
-        Access::Connect
-    } else {
-        Access::Denied
+    match proof.check(access, key) {
+        Decision::Denied => Access::Denied,
+        Decision::Syncing => Access::Syncing,
+        Decision::Verified => Access::Connect,
     }
 }
 

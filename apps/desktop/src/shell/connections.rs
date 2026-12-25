@@ -105,7 +105,9 @@ impl Shell {
         if let Some(request) = &opening {
             let owner =
                 crate::profile::sidebar::Owner::for_connection(&machine, &client, route.clone());
-            let (arrival, message) = self.machines.arrival(&owner, !background);
+            let (arrival, message) = self
+                .accept_guest(&owner, &client, &request.target, cx)
+                .unwrap_or_else(|| self.machines.arrival(&owner, !background));
             match arrival {
                 machines::Arrival::Reject => {
                     self.retire_relay(&request.device, client.connection_id(), cx);

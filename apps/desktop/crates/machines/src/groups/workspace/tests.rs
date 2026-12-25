@@ -2,14 +2,15 @@ use super::*;
 use crate::sandbox::Sandbox;
 use serde_json::{Value, from_value, json};
 
-fn guest() -> BotGuest {
-    BotGuest {
+fn guest() -> WorkspaceGuest {
+    WorkspaceGuest {
         server: "vm".into(),
         installation: "vm-installation".into(),
         device: "guest".into(),
         provider: "daytona".into(),
         owner_device: CLOUD.into(),
         public_key: "pinned".into(),
+        checkout: None,
         workspaces: vec!["home".into(), "other".into()],
     }
 }
@@ -60,31 +61,31 @@ fn offline_sandbox_requires_one_unchanged_registration_and_key() {
     let mut roster = presence();
     assert!(expected.registration(&roster).is_some());
     for other in [
-        BotGuest {
+        WorkspaceGuest {
             device: "changed".into(),
             ..guest()
         },
-        BotGuest {
+        WorkspaceGuest {
             server: "other".into(),
             ..guest()
         },
-        BotGuest {
+        WorkspaceGuest {
             owner_device: "mac".into(),
             ..guest()
         },
-        BotGuest {
+        WorkspaceGuest {
             provider: "tart".into(),
             ..guest()
         },
-        BotGuest {
+        WorkspaceGuest {
             provider: "e2b".into(),
             ..guest()
         },
-        BotGuest {
+        WorkspaceGuest {
             public_key: "new".into(),
             ..guest()
         },
-        BotGuest {
+        WorkspaceGuest {
             public_key: String::new(),
             ..guest()
         },
@@ -102,7 +103,7 @@ fn offline_sandbox_requires_one_unchanged_registration_and_key() {
 
 #[test]
 fn workspace_links_a_bot_without_equating_its_home_project_to_the_provisioning_project() {
-    let target = BotSandbox::resolve(
+    let target = WorkspaceSandbox::resolve(
         guest(),
         owner(),
         &[sandbox(json!({"remoteProjectId":"checkout"}))],
@@ -111,23 +112,23 @@ fn workspace_links_a_bot_without_equating_its_home_project_to_the_provisioning_p
     assert_eq!(target.workspace(), "home");
     assert_eq!(target.id(), "box");
     assert!(target.owner_connection().is_none());
-    assert_eq!(target.power(), BotSandboxPower::Paused);
+    assert_eq!(target.power(), SandboxPower::Paused);
     assert_eq!(
         target.check(&[sandbox(json!({"power":"waking"}))]).unwrap(),
-        BotSandboxPower::Waking
+        SandboxPower::Waking
     );
     assert_eq!(
         target
             .check(&[sandbox(json!({"power":null,"machineId":"vm"}))])
             .unwrap(),
-        BotSandboxPower::Ready
+        SandboxPower::Ready
     );
 }
 
 #[test]
 fn only_the_explicit_paused_offer_can_wake_once() {
-    use BotSandboxPower::*;
-    let mut target = BotSandbox::resolve(guest(), owner(), &[sandbox(json!({}))]).unwrap();
+    use SandboxPower::*;
+    let mut target = WorkspaceSandbox::resolve(guest(), owner(), &[sandbox(json!({}))]).unwrap();
     for shown in [Ready, Waking, Paused] {
         target.power = shown;
         for verified in [Ready, Waking, Paused] {
@@ -152,14 +153,16 @@ fn no_owner_substitution_and_no_fallback_between_cloud_and_host() {
     let cloud = CloudSession::new("https://example.org", "unit").unwrap();
     let local = Arc::new(Owner::new(cloud.clone(), "mac", &[host()], &presence).unwrap());
     assert!(Owner::new(cloud.clone(), "mac", &[host(), host()], &presence).is_none());
-    assert!(BotSandbox::resolve(guest.clone(), local.clone(), &[sandbox(json!({}))]).is_none());
+    assert!(
+        WorkspaceSandbox::resolve(guest.clone(), local.clone(), &[sandbox(json!({}))]).is_none()
+    );
     guest.owner_device = "mac".into();
     guest.provider = "apple-container".into();
     let mut row = sandbox(json!({"provider":"apple-container","createdOn":"studio","power":null}));
-    assert!(BotSandbox::resolve(guest.clone(), local.clone(), &[row.clone()]).is_none());
+    assert!(WorkspaceSandbox::resolve(guest.clone(), local.clone(), &[row.clone()]).is_none());
     row.source = crate::sandbox_api::Source::Server;
-    assert!(BotSandbox::resolve(guest.clone(), owner(), &[row.clone()]).is_none());
-    let target = BotSandbox::resolve(guest, local, &[row.clone()]).unwrap();
+    assert!(WorkspaceSandbox::resolve(guest.clone(), owner(), &[row.clone()]).is_none());
+    let target = WorkspaceSandbox::resolve(guest, local, &[row.clone()]).unwrap();
     assert!(target.owner_connection().is_some());
     row.created_on = Some("other".into());
     assert!(target.check(&[row]).is_err());
@@ -169,7 +172,7 @@ fn no_owner_substitution_and_no_fallback_between_cloud_and_host() {
 
 #[test]
 fn recheck_refuses_changed_workspace_device_or_lifetime_and_non_bot_guests() {
-    let target = BotSandbox::resolve(guest(), owner(), &[sandbox(json!({}))]).unwrap();
+    let target = WorkspaceSandbox::resolve(guest(), owner(), &[sandbox(json!({}))]).unwrap();
     for field in [
         json!({"id":"substitute"}),
         json!({"id":"../box"}),
@@ -211,7 +214,63 @@ fn duplicate_claims_suppress_the_offer_even_when_the_other_record_is_archived() 
         json!({"id":"other","deviceId":"peer","machineId":"other","workspaceId":"other","previousDeviceIds":["Guest"]}),
     ] {
         assert!(
-            BotSandbox::resolve(guest(), owner.clone(), &[row.clone(), sandbox(extra)]).is_none()
+            WorkspaceSandbox::resolve(guest(), owner.clone(), &[row.clone(), sandbox(extra)])
+                .is_none()
         );
+    }
+}
+
+#[test]
+fn the_cloud_owner_does_not_need_a_second_machine_when_its_only_guest_pauses() {
+    let cloud = CloudSession::new("https://example.org", "unit").unwrap();
+    assert!(Owner::new(cloud.clone(), CLOUD, &[], &presence()).is_some());
+    assert!(Owner::new(cloud, "host", &[], &presence()).is_none());
+}
+
+#[test]
+fn waking_a_chat_requires_the_remote_checkout_and_the_exact_workspace() {
+    let chat = WorkspaceGuest {
+        checkout: Some("copy".into()),
+        ..guest()
+    };
+    let offer = WorkspaceSandbox::resolve(
+        chat.clone(),
+        owner(),
+        &[sandbox(json!({"remoteProjectId":"copy"}))],
+    )
+    .unwrap();
+    assert!(offer.hosts_chat("box", "home", "copy"));
+    for (id, workspace, project) in [
+        ("other", "home", "copy"),
+        ("box", "other", "copy"),
+        ("box", "home", "seed"),
+        ("box", "home", "COPY"),
+    ] {
+        assert!(!offer.hosts_chat(id, workspace, project));
+    }
+    assert!(
+        offer
+            .check(&[sandbox(json!({"remoteProjectId":"replacement"}))])
+            .is_err()
+    );
+    assert!(WorkspaceSandbox::resolve(chat, owner(), &[sandbox(json!({}))]).is_none());
+    let bot = WorkspaceSandbox::resolve(
+        guest(),
+        owner(),
+        &[sandbox(json!({"remoteProjectId":"copy"}))],
+    )
+    .unwrap();
+    assert!(!bot.hosts_chat("box", "home", "copy"));
+}
+
+#[test]
+fn old_devices_and_recovering_guests_must_not_offer_an_ordinary_resume() {
+    for change in [
+        json!({"replacingDevice":"guest"}),
+        json!({"previousDeviceIds":["guest"]}),
+        json!({"runner":{"projectId":"copy"}}),
+        json!({"agentId":"another"}),
+    ] {
+        assert!(WorkspaceSandbox::resolve(guest(), owner(), &[sandbox(change)]).is_none());
     }
 }

@@ -1,12 +1,12 @@
 use super::Desk;
 use desktop_bots::ConnectBot;
-use desktop_machines::BotSandbox;
+use desktop_machines::WorkspaceSandbox;
 use gpui::{App, Context, Window};
 use std::{rc::Rc, time::Duration};
 
 pub(super) struct Pending {
     request: Rc<ConnectBot>,
-    sandbox: Option<BotSandbox>,
+    sandbox: Option<WorkspaceSandbox>,
     resuming: Option<gpui::Task<()>>,
     _timeout: gpui::Task<()>,
 }
@@ -30,7 +30,7 @@ impl Desk {
     pub(crate) fn begin_rejoin(
         &mut self,
         request: ConnectBot,
-        guest: Option<(BotSandbox, gpui::Task<()>)>,
+        guest: Option<(WorkspaceSandbox, gpui::Task<()>)>,
         cx: &mut Context<Self>,
     ) {
         let (sandbox, resuming) = guest.unzip();
@@ -69,7 +69,7 @@ impl Desk {
             .map(|state| state.request.as_ref())
     }
 
-    pub(crate) fn rejoining_guest(&self) -> Option<&BotSandbox> {
+    pub(crate) fn rejoining_guest(&self) -> Option<&WorkspaceSandbox> {
         self.selection.rejoin.as_ref()?.sandbox.as_ref()
     }
 

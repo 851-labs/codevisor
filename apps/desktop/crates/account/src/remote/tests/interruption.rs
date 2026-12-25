@@ -55,3 +55,62 @@ async fn explicit_shutdown_or_replaced_credentials_cannot_start_sandbox_recovery
     replacement["serverId"] = json!("box");
     disconnected(f.change(replacement), &["box"]);
 }
+
+#[tokio::test]
+async fn a_known_full_server_can_offer_its_interrupted_chat_without_automatic_reconnect() {
+    for owner in ["codevisor-cloud", "host"] {
+        let mut guest = sandbox("A", 1, owner);
+        guest["serverId"] = json!("server-A");
+        let mut f = Fixture::new(json!([guest, machine("host", 2)])).await;
+        let start = f.start_route("A", Some("workspace-box"));
+        let (ready, _closed) = connection();
+        let id = ready.client.connection_id();
+        f.remotes.finish(&start, Ok(ready)).unwrap();
+        let events = f.remotes.interrupt(&f.roster);
+        assert!(
+            matches!(events.as_slice(),[AccountEvent::SandboxInterrupted(lost)] if lost.connection==id && lost.sandbox=="workspace-box")
+        );
+        assert!(f.remotes.reconnect_candidates(&f.roster, None).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_missing_registration_cannot_grant_a_full_server_wake() {
+    let mut guest = sandbox("A", 1, "codevisor-cloud");
+    guest["serverId"] = json!("server-A");
+    let mut f = Fixture::new(json!([guest])).await;
+    let start = f.start_route("A", Some("sandbox"));
+    let (ready, _closed) = connection();
+    let id = ready.client.connection_id();
+    f.remotes.finish(&start, Ok(ready)).unwrap();
+    assert_eq!(
+        f.remotes.connection_sandbox(&f.roster, "A", id),
+        Some("sandbox")
+    );
+    assert!(f.remotes.connection_sandbox(&f.roster, "B", id).is_none());
+    f.roster.apply(Change::Remove("A".into()));
+    assert!(f.remotes.connection_sandbox(&f.roster, "A", id).is_none());
+    disconnected(f.remotes.reconcile(&f.roster), &["A"]);
+}
+
+#[tokio::test]
+async fn an_offline_presence_change_offers_a_full_server_wake_once() {
+    for owner in ["codevisor-cloud", "host"] {
+        let mut guest = sandbox("A", 1, owner);
+        guest["serverId"] = json!("server-A");
+        let mut f = Fixture::new(json!([guest, machine("host", 2)])).await;
+        let start = f.start_route("A", Some("workspace-box"));
+        let (ready, _closed) = connection();
+        let id = ready.client.connection_id();
+        f.remotes.finish(&start, Ok(ready)).unwrap();
+        assert!(f.roster.apply(Change::Offline("A".into())));
+        let events = f.remotes.reconcile(&f.roster);
+        assert!(
+            matches!(events.as_slice(), [AccountEvent::SandboxInterrupted(lost)]
+                if lost.connection == id && lost.device == "A" && lost.server == "server-A"
+                    && lost.sandbox == "workspace-box" && lost.owner_device == owner)
+        );
+        assert!(f.remotes.reconcile(&f.roster).is_empty());
+        assert!(f.remotes.reconnect_candidates(&f.roster, None).is_empty());
+    }
+}

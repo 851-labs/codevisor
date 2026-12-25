@@ -1,4 +1,4 @@
-use super::{BotGuest, BotSandbox, BotSandboxPower, CHANGED, Owner, only};
+use super::{CHANGED, Owner, SandboxPower, WorkspaceGuest, WorkspaceSandbox, only};
 use crate::{
     groups::records::{guest_record, owned_by},
     sandbox::{Lifecycle, Power, Sandbox, State, valid_id},
@@ -18,10 +18,10 @@ pub(super) struct Binding {
 
 impl Binding {
     fn resolve(
-        guest: &BotGuest,
+        guest: &WorkspaceGuest,
         owner: &Owner,
         rows: &[Sandbox],
-    ) -> Option<(Self, BotSandboxPower)> {
+    ) -> Option<(Self, SandboxPower)> {
         let row = guest_record(rows, &guest.device, &guest.server)?;
         let profile = row.profile_id.as_deref().filter(|id| valid_id(id))?;
         let workspace = row.workspace_id.as_deref().filter(|id| valid_id(id))?;
@@ -33,6 +33,9 @@ impl Binding {
                     .map_or(super::CLOUD, |s| s.device.as_str())
             || row.provider != guest.provider
             || row.runner.is_some()
+            || guest.checkout.as_deref().is_some_and(|project| {
+                !valid_id(project) || row.guest_project_id() != Some(project)
+            })
             || row.agent.is_some()
             || row.agent_id.is_some()
             || row.placeholder_pending
@@ -56,11 +59,9 @@ impl Binding {
             return None;
         }
         let power = match row.power {
-            None if row.active() => BotSandboxPower::Ready,
-            Some(Power::Paused) if row.actions().contains(&Lifecycle::Wake) => {
-                BotSandboxPower::Paused
-            }
-            Some(Power::Waking) => BotSandboxPower::Waking,
+            None if row.active() => SandboxPower::Ready,
+            Some(Power::Paused) if row.actions().contains(&Lifecycle::Wake) => SandboxPower::Paused,
+            Some(Power::Waking) => SandboxPower::Waking,
             _ => return None,
         };
         Some((
@@ -77,8 +78,19 @@ impl Binding {
     }
 }
 
-impl BotSandbox {
-    pub(super) fn resolve(guest: BotGuest, owner: Arc<Owner>, rows: &[Sandbox]) -> Option<Self> {
+impl WorkspaceSandbox {
+    pub fn hosts_chat(&self, sandbox: &str, workspace: &str, project: &str) -> bool {
+        self.id() == sandbox
+            && self.workspace() == workspace
+            && valid_id(project)
+            && self.guest.checkout.as_deref() == Some(project)
+    }
+
+    pub(super) fn resolve(
+        guest: WorkspaceGuest,
+        owner: Arc<Owner>,
+        rows: &[Sandbox],
+    ) -> Option<Self> {
         let (binding, power) = Binding::resolve(&guest, &owner, rows)?;
         Some(Self {
             guest,
@@ -88,7 +100,7 @@ impl BotSandbox {
         })
     }
 
-    pub(super) fn check(&self, rows: &[Sandbox]) -> Result<BotSandboxPower> {
+    pub(super) fn check(&self, rows: &[Sandbox]) -> Result<SandboxPower> {
         let (current, power) = Binding::resolve(&self.guest, &self.owner, rows).context(CHANGED)?;
         ensure!(current == self.binding, CHANGED);
         Ok(power)

@@ -1,7 +1,7 @@
 use super::Shell;
 use crate::desk::Desk;
 use desktop_bots::ConnectBot;
-use desktop_machines::{BotSandbox, BotSandboxPower};
+use desktop_machines::{SandboxPower, WorkspaceSandbox};
 use gpui::{App, Context, Entity};
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ impl Shell {
     pub(super) fn guest_current(
         &self,
         request: &ConnectBot,
-        target: &BotSandbox,
+        target: &WorkspaceSandbox,
         cx: &App,
     ) -> bool {
         let guest = target.guest();
@@ -21,53 +21,14 @@ impl Shell {
         };
         if link.id != target.id()
             || link.workspace != target.workspace()
-            || link.wake != (target.power() == BotSandboxPower::Paused)
+            || link.wake != (target.power() == SandboxPower::Paused)
             || guest.device != request.machine.device
             || guest.server != request.server
             || guest.installation != request.installation
-            || !self
-                .cloud
-                .as_ref()
-                .is_some_and(|c| target.same_session(&c.machines))
         {
             return false;
         }
-        let Some(account) = self.account.as_ref().map(|account| account.read(cx)) else {
-            return false;
-        };
-        let Some(access) = account.machine_access() else {
-            return false;
-        };
-        if account.registered_key(&guest.device) != Some(&guest.public_key)
-            || access.verified_keys.get(&guest.device) != Some(&request.machine.verified_key)
-            || !access.sandboxes.get(&guest.device).is_some_and(|origin| {
-                origin.provider == guest.provider && origin.owner_device_id == guest.owner_device
-            })
-        {
-            return false;
-        }
-        let Some(owner) = target.owner_connection() else {
-            return guest.owner_device == "codevisor-cloud";
-        };
-        self.desks.iter().any(|entry| {
-            let desk = entry.desk.read(cx);
-            if !desk.accepts_bot_list(owner) || !desk.includes_peer_bots() {
-                return false;
-            }
-            match &entry.device {
-                Some(device) => {
-                    *device == guest.owner_device
-                        && !access.changed_keys.contains(device)
-                        && account.owns_connection(device, owner)
-                }
-                None => {
-                    access.local_device_id.as_ref() == Some(&guest.owner_device)
-                        && self
-                            .dev_client(cx)
-                            .is_some_and(|client| client.connection_id() == owner)
-                }
-            }
-        })
+        self.verified_guest(target, Some(&request.machine.verified_key), cx)
     }
 
     pub(super) fn resume_bot_guest(

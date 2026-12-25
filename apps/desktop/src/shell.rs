@@ -332,6 +332,8 @@ impl Render for Shell {
             self.desks[index].desk.clone().into_any_element()
         } else if let Some(panel) = self.runner_return_panel(cx) {
             panel.into_any_element()
+        } else if let Some(panel) = self.guest_return_panel(cx) {
+            panel.into_any_element()
         } else if let Some(title) = self.machines.interrupted_machine() {
             self.interrupted_panel(title, cx).into_any_element()
         } else {
