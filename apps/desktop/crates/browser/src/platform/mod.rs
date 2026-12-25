@@ -93,6 +93,7 @@ pub enum Event {
     DownloadFailed,
     Ready,
     PreviewLoaded(Preview),
+    PreviewLink(crate::html::Link),
     #[cfg(target_os = "windows")]
     Cancelled,
     #[cfg(target_os = "linux")]
@@ -177,9 +178,21 @@ impl Events {
         }
     }
 
+    fn preview_link(&self, url: &str) {
+        if self.preview == Some(Preview::Html)
+            && let Some(link) = crate::html::Link::parse(url)
+        {
+            self.send(Event::PreviewLink(link));
+        }
+    }
+
     pub fn send(&self, event: Event) {
         if let Event::PreviewLoaded(kind) = &event {
             if self.preview != Some(*kind) {
+                return;
+            }
+        } else if matches!(event, Event::PreviewLink(_)) {
+            if self.preview != Some(Preview::Html) {
                 return;
             }
         } else if self.is_preview() && !event.for_preview() {

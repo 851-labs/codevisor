@@ -12,7 +12,7 @@ fn preserves_inline_css_content_and_structure_in_one_opaque_document() {
     assert!(html.starts_with(POLICY));
     assert!(html.contains("<style>.grid > p { background: #2744a9; color: white }</style>"));
     assert!(html.contains(r#"<div class="grid"><p style="padding: 4px">A &amp; B — 北京</p>"#));
-    assert_eq!(page.outline.as_ref(), "<p>A &amp; B — 北京</p>");
+    assert_eq!(page.outline.html(), "<p>A &amp; B — 北京</p>");
     assert!(!html.contains("<iframe"));
     assert!(html.contains("default-src 'none'"));
 }
@@ -55,7 +55,7 @@ fn drops_programs_navigation_permissions_and_remote_resources() {
     }
     assert!(html.contains("<input disabled><button disabled>Go</button>"));
     assert_eq!(
-        page.outline.split_whitespace().collect::<String>(),
+        page.outline.html().split_whitespace().collect::<String>(),
         "<p>OpenPictureGo</p>"
     );
 }
@@ -111,7 +111,7 @@ fn simplified_output_keeps_a_flat_document_without_css_or_asset_references() {
     )
     .unwrap();
     assert_eq!(
-        page.outline.as_ref(),
+        page.outline.html(),
         "<p>Release review</p><h1>Heading</h1><p>Builds 03</p><p>&lt;img src=//remote&gt;</p><p>• Details</p>"
     );
 }
@@ -129,4 +129,79 @@ fn tags_with_large_attribute_lists_are_rejected_even_when_unfinished() {
     let data = "a".repeat(6 * CHUNK);
     let page = Document::build(&format!(r#"<p title="{data}">ok</p>"#)).unwrap();
     assert!(page.html.contains(&data));
+}
+
+#[test]
+fn table_of_contents_preserves_only_in_document_navigation() {
+    let page = Document::build(
+        r##"<base href="https://example.org/"><a href="&#35;Topic%202" target="_blank">Jump</a>
+        <a href="#part&amp;two">Next</a><h2 id="Topic 2">Topic</h2>
+        <a name="part&amp;two">Last</a><a href="#">Top</a>"##,
+    )
+    .unwrap();
+    for safe in [
+        r##"href="#Topic%202""##,
+        r##"href="#part&amp;two""##,
+        r#"name="part&amp;two""#,
+        r##"href="#""##,
+    ] {
+        assert!(page.html.contains(safe), "{safe}");
+    }
+    assert!(!page.html.contains("example.org"));
+    assert!(!page.html.contains("target="));
+}
+
+#[test]
+fn cross_document_destinations_never_enter_native_or_simplified_markup() {
+    let page = Document::build(
+        r#"<a href="notes%20page.html#L12">Notes</a>
+        <a href="https://example.org/p?q=1&amp;lang=en">Web</a>"#,
+    )
+    .unwrap();
+    assert_eq!(page.html.matches("href=\"about:blank?").count(), 2);
+    for secret in ["notes%20page", "example.org"] {
+        assert!(!page.html.contains(secret));
+        assert!(!page.outline.html().contains(secret));
+    }
+}
+
+#[test]
+fn saved_copies_have_no_workspace_and_keep_fragment_and_web_actions() {
+    let input = r##"<a href="secret.txt">Local</a><a href="#Here">Jump</a>
+        <h2 id="Here">Target</h2><a href="https://example.org/p">Site</a>"##;
+    let page = Document::prepare(input, false).unwrap();
+    assert!(!page.html.contains("secret.txt"));
+    assert!(page.html.contains("<a>Local</a>"));
+    assert!(page.html.contains(r##"href="#Here""##));
+    assert_eq!(page.html.matches("about:blank?cv-link=").count(), 1);
+    assert_eq!(
+        page.outline.html().matches("about:blank?cv-link=").count(),
+        1
+    );
+}
+
+#[test]
+fn outline_targets_are_bounded_and_follow_the_first_heading_or_name() {
+    let page = Document::build(
+        r##"<p><a href="#South%20Point">Jump</a></p>
+        <p>First</p><h2 id="South Point">Second</h2>
+        <p id="South Point">Third <a href="#top">Return</a></p>
+        <a name="End"></a><p>The end</p>"##,
+    )
+    .unwrap();
+    let outline = page.outline;
+    assert_eq!(outline.target("#South%20Point"), Some(1));
+    assert_eq!(outline.target("#End"), Some(2));
+    assert_eq!(outline.target("#TOP"), Some(0));
+    assert_eq!(outline.target("#"), Some(0));
+    assert_eq!(outline.target("#missing"), None);
+    assert_eq!(outline.target("https://example.org/#End"), None);
+    assert!(outline.blocks[1].contains("<h2>Second</h2>"));
+    assert!(outline.blocks[0].contains(r##"<a href="#South%20Point">Jump</a>"##));
+    let many = (1..2048)
+        .map(|id| format!("<p id='{id}'>Part</p>"))
+        .collect::<String>();
+    let page = Document::build(&many).unwrap();
+    assert!(page.outline.blocks.len() <= 97);
+    assert_eq!(page.outline.html().matches("Part").count(), 2047);
 }

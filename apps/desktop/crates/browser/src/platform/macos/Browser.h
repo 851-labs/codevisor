@@ -5,6 +5,7 @@ typedef void (*CVBReply)(void *context, const char *json);
 
 extern void CVBAfterCookieWrites(NSUUID *identifier, dispatch_block_t completion);
 extern bool cvb_allow(const void *context, const char *url, unsigned frame, bool tab, bool shift, bool alt);
+extern void cvb_preview_link(const void *context, const char *url);
 extern bool cvb_allow_popup(const void *context, const char *url, bool mounted, bool tab, bool shift, bool alt);
 extern bool cvb_adopt_popup(const void *context, const char *url, void *child, bool tab, bool shift, bool alt);
 extern bool cvb_redirect_form(const void *context, const char *url, void *request, CVBReply redirect);

@@ -87,8 +87,18 @@ impl Document {
             }
             state
         });
-        let html = (format(file) == Some(Format::Html) && !text.is_empty())
-            .then(|| cx.new(|cx| desktop_browser::HtmlPreview::new(text.clone(), cx)));
+        let html = (format(file) == Some(Format::Html) && !text.is_empty()).then(|| {
+            let owner = cx.weak_entity();
+            let id = editor.entity_id();
+            let workspace = matches!(file.source, pictures::Source::Path { .. });
+            let open = move |href: &str, window: &mut Window, cx: &mut App| {
+                let link = desktop_media::document::PageLink::Open(href.to_owned().into());
+                let _ = owner.update(cx, |pane, cx| {
+                    pane.follow_document(id, &link, window, cx);
+                });
+            };
+            cx.new(|cx| desktop_browser::HtmlPreview::new(text.clone(), workspace, open, cx))
+        });
         Self {
             html,
             text,
@@ -189,6 +199,22 @@ impl TranscriptPane {
         }
     }
 
+    fn follow_document(
+        &mut self,
+        editor: gpui::EntityId,
+        link: &desktop_media::document::PageLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(viewer) = self.media.viewer.as_ref()
+            && matches!(&viewer.phase,Phase::Text(doc) if doc.editor.entity_id()==editor)
+            && !viewer.show_source
+            && viewer.markup.is_none()
+        {
+            self.document_link(link, window, cx);
+        }
+    }
+
     pub(super) fn document_preview(
         &self,
         viewer: &Viewer,
@@ -247,15 +273,7 @@ impl TranscriptPane {
                     return;
                 };
                 let _ = owner.update(cx, |pane, cx| {
-                    let Some(viewer) = pane.media.viewer.as_ref() else {
-                        return;
-                    };
-                    if matches!(&viewer.phase,Phase::Text(doc) if doc.editor.entity_id()==editor)
-                        && !viewer.show_source
-                        && viewer.markup.is_none()
-                    {
-                        pane.document_link(&link, window, cx);
-                    }
+                    pane.follow_document(editor, &link, window, cx);
                 });
             });
         div()

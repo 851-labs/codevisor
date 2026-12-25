@@ -143,6 +143,13 @@ fn allowed(events: &Events, decision: &PolicyDecision, kind: PolicyDecisionType)
     if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
         return nav.navigation_action().is_some_and(|action| {
             let uri = action.request().and_then(|request| request.uri());
+            if kind == PolicyDecisionType::NavigationAction
+                && action.navigation_type() == NavigationType::LinkClicked
+                && action.is_user_gesture()
+                && let Some(uri) = uri.as_deref()
+            {
+                events.preview_link(uri);
+            }
             allow_navigation(events, kind, action.navigation_type(), uri.as_deref())
         });
     }

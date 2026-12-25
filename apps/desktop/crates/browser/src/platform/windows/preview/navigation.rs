@@ -28,6 +28,16 @@ impl Session {
             let uri = string(|p| args.Uri(p)).ok();
             if !self.begin_page(id, uri.as_deref()) {
                 args.SetCancel(true)?;
+                let mut user = Default::default();
+                let mut redirected = Default::default();
+                if let Some(uri) = uri.as_deref()
+                    && args.IsUserInitiated(&mut user).is_ok()
+                    && user.as_bool()
+                    && args.IsRedirected(&mut redirected).is_ok()
+                    && !redirected.as_bool()
+                {
+                    self.events.preview_link(uri);
+                }
             }
             Ok(())
         }

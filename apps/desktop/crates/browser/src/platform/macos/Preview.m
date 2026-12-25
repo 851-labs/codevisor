@@ -110,6 +110,9 @@ extern void cvb_preview_loaded(const void *context);
     CVBModifiers keys = CVBLinkModifiers(action);
     if (keys.tab || keys.shift || keys.alt) return NO;
     unsigned frame = action.targetFrame.mainFrame ? 0 : 1;
+    if (frame == 0 && action.sourceFrame.mainFrame && action.navigationType == WKNavigationTypeLinkActivated) {
+        cvb_preview_link(_context, action.request.URL.absoluteString.UTF8String);
+    }
     return cvb_allow(_context, action.request.URL.absoluteString.UTF8String, frame, false, false, false);
 }
 

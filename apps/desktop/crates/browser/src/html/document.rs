@@ -1,6 +1,7 @@
 mod elements;
 mod outline;
 
+use super::links::Links;
 use html5ever::tokenizer::{
     BufferQueue, EndTag, StartTag, Tag, Token, TokenSink, TokenSinkResult, Tokenizer,
     states::Rawtext,
@@ -15,16 +16,28 @@ const POLICY: &str = r#"<!doctype html><meta charset="utf-8"><meta http-equiv="C
 
 pub(super) struct Document {
     pub html: String,
-    pub outline: gpui::SharedString,
+    pub outline: outline::Sections,
+    pub links: Links,
 }
 
 impl Document {
+    #[cfg(test)]
     pub fn build(source: &str) -> Option<Self> {
+        Self::prepare(source, true)
+    }
+
+    pub fn prepare(source: &str, workspace: bool) -> Option<Self> {
         if source.len() > MAX_BYTES {
             return None;
         }
         let mut input = BufferQueue::default();
-        let mut parser = Tokenizer::new(Body::default(), Default::default());
+        let mut parser = Tokenizer::new(
+            Body {
+                workspace,
+                ..Default::default()
+            },
+            Default::default(),
+        );
         let mut remaining = source;
         while !remaining.is_empty() {
             let (chunk, rest) =
@@ -51,6 +64,7 @@ impl Document {
         (html.len() <= MAX_BYTES).then_some(Self {
             html,
             outline: body.outline.finish(),
+            links: body.links,
         })
     }
 }
@@ -63,6 +77,8 @@ enum Raw {
 #[derive(Default)]
 struct Body {
     html: String,
+    links: Links,
+    workspace: bool,
     outline: outline::Outline,
     raw: Option<Raw>,
     tags: usize,
@@ -112,9 +128,25 @@ impl Body {
             let _ = write!(self.html, "</{name}>");
         } else {
             let _ = write!(self.html, "<{name}");
+            if name == "a"
+                && !tag
+                    .attrs
+                    .iter()
+                    .any(|a| matches!(a.name.local.as_ref(), "download" | "ping"))
+                && let Some(attr) = tag.attrs.iter().find(|a| a.name.local.as_ref() == "href")
+                && let Some(href) = self.links.prepare(&attr.value, self.workspace)
+            {
+                self.html.push_str(" href=\"");
+                escape(&mut self.html, &href, true);
+                self.html.push('"');
+                self.outline.link(&href);
+            }
             for attr in tag.attrs {
                 let key = attr.name.local.as_ref();
                 if elements::attribute(name, key, &attr.value, &mut self.pixels) {
+                    if key == "id" || key == "name" {
+                        self.outline.anchor(&attr.value);
+                    }
                     let _ = write!(self.html, " {key}=\"");
                     escape(&mut self.html, &attr.value, true);
                     self.html.push('"');

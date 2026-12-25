@@ -109,7 +109,7 @@ pub(super) fn attribute(tag: &str, key: &str, value: &str, pixels: &mut u64) -> 
             | "aria-hidden" | "aria-current" | "aria-expanded",
         ) => true,
         ("img", "src") => raster(value, pixels),
-        ("img", "alt") | ("details", "open") | ("time", "datetime") => true,
+        ("img", "alt") | ("details", "open") | ("time", "datetime") | ("a", "name") => true,
         ("img" | "table" | "td" | "th" | "col", "width" | "height") => true,
         ("td" | "th", "colspan" | "rowspan" | "scope") => true,
         ("input", "type") => matches!(value, "checkbox" | "radio" | "range" | "text" | "button"),
