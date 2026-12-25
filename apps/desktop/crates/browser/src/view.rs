@@ -84,6 +84,9 @@ impl Render for BrowserPane {
             root = Self::commands(root, cx).when(!self.hosted_toolbar, |root| {
                 root.child(self.toolbar(c, None, cx))
             });
+            if let Some(viewport) = &c.viewport {
+                root = root.child(viewport.controls(cx));
+            }
         }
         let mut stage = column()
             .relative()
@@ -122,11 +125,15 @@ impl BrowserPane {
                     .when_some(
                         self.session.as_ref().filter(|_| !self.covered),
                         |d, session| {
-                            d.child(
-                                session
-                                    .view
-                                    .element(cx, std::rc::Rc::downgrade(&session.host)),
-                            )
+                            let native = session
+                                .view
+                                .element(cx, std::rc::Rc::downgrade(&session.host));
+                            if let Some(viewport) = self.viewport() {
+                                d.bg(cx.theme().muted)
+                                    .child(viewport.frame(native, session, cx))
+                            } else {
+                                d.child(native)
+                            }
                         },
                     )
                     .when(spinner, |d| {

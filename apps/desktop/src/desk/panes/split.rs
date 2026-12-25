@@ -143,10 +143,15 @@ impl Desk {
                     .min_w_0()
                     .h_full()
                     .gap(px(7.))
+                    .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                        window.prevent_default()
+                    })
                     .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if this.current().is_none_or(|pane| pane.id != activate) {
                             this.select_pane(&activate, w, cx);
+                        } else {
+                            this.focus_current(w, cx);
                         }
                     }))
                     .child(

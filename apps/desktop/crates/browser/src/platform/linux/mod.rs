@@ -119,6 +119,23 @@ impl WebView {
         }
     }
 
+    pub(crate) fn is_companion(&self) -> bool {
+        matches!(self.surface, Surface::Companion(_))
+    }
+
+    pub(crate) fn viewport_scale(&self, window: &Window) -> f32 {
+        match &self.surface {
+            Surface::Embedded(child) => child.viewport_scale(window),
+            Surface::Companion(_) => 1.,
+        }
+    }
+
+    pub(crate) fn companion_viewport(&self, size: Option<crate::viewport::Dimensions>) {
+        if let Surface::Companion(companion) = &self.surface {
+            companion.resize_viewport(size);
+        }
+    }
+
     pub fn element(&self, cx: &App, attachment: Weak<gpui::AnyWindowHandle>) -> AnyElement {
         match &self.surface {
             Surface::Embedded(child) => child.element(attachment),

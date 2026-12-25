@@ -18,6 +18,7 @@ pub enum Command {
     Reload,
     HardReload,
     DeveloperTools,
+    Viewport,
     UnloadInactive,
     Find,
     Next,
@@ -133,6 +134,7 @@ impl BrowserPane {
             query: None,
             find_input,
             find: Find::default(),
+            viewport: None,
             zoom_popover: None,
         });
     }
@@ -151,7 +153,7 @@ impl BrowserPane {
             return;
         };
         #[cfg(not(target_os = "macos"))]
-        if (matches!(command, Location | Find)
+        if (matches!(command, Location | Find | Viewport)
             || matches!(command, Next | Previous) && !controls.find.visible)
             && let Some(session) = &self.session
         {
@@ -159,6 +161,7 @@ impl BrowserPane {
         }
         match command {
             UnloadInactive => crate::retention::unload(cx),
+            Viewport => self.toggle_viewport(window, cx),
             Downloads(show) => {
                 controls.zoom_popover = None;
                 controls.show_downloads = show;
@@ -290,6 +293,20 @@ impl BrowserPane {
                 }
                 _ => return,
             }
+        } else if matches!(key, "escape" | "enter")
+            && let Some(viewport) = &mut controls.viewport
+            && viewport.focused(window, cx)
+        {
+            if viewport.composing(cx) {
+                return;
+            }
+            if key == "enter" {
+                self.apply_dimensions(false, window, cx);
+            } else {
+                viewport.revert(window, cx);
+                self.focus_page(window, cx);
+            }
+            window.prevent_default();
         } else if key == "escape" && controls.find.visible {
             self.command(Command::CloseFind, window, cx);
         } else if key == "escape" && self.can_execute(Command::Stop) {

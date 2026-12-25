@@ -94,6 +94,10 @@ impl Embedded {
         child.display().flush();
     }
 
+    pub fn viewport_scale(&self, window: &Window) -> f32 {
+        scale(&self.child.host, window)
+    }
+
     pub fn element(&self, attachment: Weak<AnyWindowHandle>) -> AnyElement {
         let host = self.child.host.clone();
         canvas(
@@ -107,7 +111,7 @@ impl Embedded {
                     host.hide();
                     return;
                 }
-                let scale = win.scale_factor() / host.scale_factor() as f32;
+                let scale = scale(&host, win);
                 let pixel = |v: gpui::Pixels| (f32::from(v) * scale).round() as i32;
                 win.use_keyed_state(("webkit", Rc::as_ptr(&host) as usize), cx, |_, _| {
                     Visible(host.clone(), attachment.clone())
@@ -124,6 +128,10 @@ impl Embedded {
         .size_full()
         .into_any_element()
     }
+}
+
+fn scale(host: &gtk::Window, win: &Window) -> f32 {
+    win.scale_factor() / host.scale_factor() as f32
 }
 
 fn keyboard_events(window: &gdk::Window, enabled: bool) {
