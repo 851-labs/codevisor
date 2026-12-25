@@ -1,0 +1,91 @@
+import { LoadingManager } from "three"
+
+import { loadModel } from "../../../../../../packages/model-viewer/src/load.ts"
+import { createStage } from "../../../../../../packages/model-viewer/src/scene.ts"
+import { resolveAsset } from "./resources.mjs"
+
+const canvas = document.querySelector("canvas")
+const chunks = []
+let state = "loading"
+let draw
+
+function append(encoded) {
+  if (state !== "loading") return "invalid"
+  const text = atob(encoded)
+  const bytes = new Uint8Array(text.length)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = text.charCodeAt(i)
+  chunks.push(bytes)
+  return "accepted"
+}
+
+function warn() {
+  document.getElementById("missing").hidden = false
+}
+
+async function open(format) {
+  const manager = new LoadingManager()
+  const primary = "/asset/model." + format
+  const source = URL.createObjectURL(new Blob(chunks))
+  chunks.length = 0
+  const embedded = new Set()
+  const allocate = URL.createObjectURL.bind(URL)
+  URL.createObjectURL = (blob) => {
+    const url = allocate(blob)
+    embedded.add(url)
+    return url
+  }
+  manager.setURLModifier((url) => resolveAsset(url, primary, source, warn, embedded))
+  manager.onError = warn
+  try {
+    const model = await loadModel(format, manager)
+    if (state !== "opening") return
+    draw = createStage(canvas, model)
+    manager.onLoad = draw
+    document.getElementById("loading").hidden = true
+    state = "ready"
+  } finally {
+    URL.createObjectURL = allocate
+    URL.revokeObjectURL(source)
+  }
+}
+
+function start(format) {
+  if (state !== "loading") return "invalid"
+  state = "opening"
+  open(format).catch((error) => {
+    state = "invalid"
+    if (error?.message?.includes("WebGL")) state = "graphics"
+    if (error?.message?.includes("DRACO")) state = "compression"
+  })
+  return state
+}
+
+function capture() {
+  if (state !== "ready" || !canvas.width || !canvas.height) return ""
+  const scale = Math.min(1, 2048 / Math.max(canvas.width, canvas.height))
+  const output = document.createElement("canvas")
+  output.width = Math.max(1, Math.round(canvas.width * scale))
+  output.height = Math.max(1, Math.round(canvas.height * scale))
+  const context = output.getContext("2d")
+  if (!context) return ""
+  const dark = matchMedia("(prefers-color-scheme: dark)").matches
+  context.save()
+  context.scale(output.width, output.height)
+  const gradient = context.createRadialGradient(0.5, 0.5, 0, 0.5, 0.5, Math.SQRT1_2)
+  gradient.addColorStop(0, dark ? "#303339" : "#fff")
+  gradient.addColorStop(1, dark ? "#191a1d" : "#e8eaed")
+  context.fillStyle = gradient
+  context.fillRect(0, 0, 1, 1)
+  context.restore()
+  draw()
+  context.drawImage(canvas, 0, 0, output.width, output.height)
+  return output.toDataURL("image/png")
+}
+
+canvas.addEventListener("webglcontextlost", () => {
+  state = "graphics"
+  const notice = document.getElementById("loading")
+  notice.textContent = "The graphics context was lost. Reopen the file to try again."
+  notice.hidden = false
+})
+globalThis.modelPreview = Object.freeze({ append, start, capture, status: () => state })

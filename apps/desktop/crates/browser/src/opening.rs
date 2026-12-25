@@ -189,7 +189,7 @@ impl BrowserPane {
         let (tx, rx) = async_channel::unbounded();
         let mut events = Events::new(tx, &opening.config);
         let (browser, launch) = match &opening.config {
-            Config::HtmlPreview => {
+            Config::Preview(_) => {
                 self.fail(Failure::Unavailable, cx);
                 return None;
             }

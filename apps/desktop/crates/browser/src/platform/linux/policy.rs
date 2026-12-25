@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn preview_replacements_and_blocked_navigations_do_not_fail_the_current_document() {
         let (sender, receiver) = async_channel::unbounded();
-        let events = Events::new(sender, &Config::HtmlPreview);
+        let events = Events::new(sender, &Config::Preview(crate::platform::Preview::Html));
         for error in [
             glib::Error::new(NetworkError::Cancelled, "replaced"),
             glib::Error::new(gtk::gio::IOErrorEnum::Cancelled, "cancelled"),

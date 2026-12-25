@@ -202,7 +202,7 @@ pub(super) fn install(b: &Browser, config: &Config, sender: &Events) -> WinResul
     let mut token = 0;
     unsafe {
         match config {
-            Config::HtmlPreview => preview::install(b, sender)?,
+            Config::Preview(_) => preview::install(b, sender)?,
             Config::Plugin {
                 launch,
                 pane_id,
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn windows_preview_keys_reach_the_desktop_instead_of_browser_controls() {
         let (sender, _receiver) = async_channel::unbounded();
-        let events = Events::new(sender, &Config::HtmlPreview);
+        let events = Events::new(sender, &Config::Preview(crate::platform::Preview::Html));
         for (vk, control, shift, key) in [
             (VK_M, true, true, "m"),
             (VK_F, true, false, "f"),

@@ -4,6 +4,7 @@ mod kind;
 mod load;
 #[cfg(any(not(target_os = "macos"), test))]
 mod local;
+mod model;
 #[cfg(any(not(target_os = "macos"), test))]
 mod pdf;
 mod picture;
@@ -22,6 +23,7 @@ mod platform;
 pub use device::DeviceFile;
 pub use kind::{Kind, typed_name};
 pub use load::{Request, bytes, fetch, inline, png_poster, poster_url, thumbnail};
+pub use model::{ModelCapture, ModelFactory, ModelImage, ModelSurface};
 #[cfg(any(target_os = "linux", windows))]
 pub use pdf::run_pdf_worker;
 #[cfg(not(target_os = "macos"))]
@@ -61,6 +63,7 @@ enum Phase {
         _task: Task<()>,
     },
     Picture(Arc<RenderImage>),
+    Model(Box<dyn ModelSurface>),
     Native(platform::View),
     #[cfg(not(target_os = "macos"))]
     Pdf(pdf::Document),
@@ -141,6 +144,7 @@ impl Viewer {
             move |this, result, window, cx| {
                 let phase = result.and_then(|loaded| match loaded {
                     Loaded::Picture(image) => Ok(Phase::Picture(image)),
+                    Loaded::Model(asset) => asset.present(window, cx).map(Phase::Model),
                     #[cfg(not(target_os = "macos"))]
                     Loaded::Local(file) if kind == Kind::Pdf => {
                         Ok(Phase::Pdf(pdf::Document::open(file, cx)))
@@ -161,17 +165,24 @@ impl Viewer {
     }
 
     pub fn cover(&mut self, open: bool, cx: &mut Context<Self>) {
-        if !cfg!(target_os = "macos") && self.obstructed != open {
+        if (!cfg!(target_os = "macos") || self.request.kind == Kind::Model)
+            && self.obstructed != open
+        {
             self.obstructed = open;
             cx.notify();
         }
     }
 
     pub fn loaded(&self) -> bool {
-        self.display_image().is_some() || matches!(self.phase, Phase::Native(_))
+        self.display_image().is_some()
+            || matches!(self.phase, Phase::Native(_))
+            || matches!(&self.phase, Phase::Model(view) if view.ready())
     }
 
     pub fn loading(&self) -> bool {
+        if let Phase::Model(view) = &self.phase {
+            return !view.ready() && view.failure().is_none();
+        }
         #[cfg(not(target_os = "macos"))]
         if let Phase::Pdf(doc) = &self.phase {
             return doc.loading();
@@ -198,6 +209,7 @@ impl Viewer {
     pub fn markup_kind(&self) -> Option<Kind> {
         match &self.phase {
             Phase::Picture(_) if self.request.kind.is_picture() => Some(self.request.kind),
+            Phase::Model(view) if view.ready() => Some(Kind::Model),
             #[cfg(target_os = "macos")]
             Phase::Native(view) if view.can_capture() => Some(self.request.kind),
             #[cfg(not(target_os = "macos"))]
@@ -244,7 +256,13 @@ impl Render for Viewer {
                 None => self.status(None, cx).into_any_element(),
             },
             Phase::Failed(message) => self.status(Some(message), cx).into_any_element(),
-            Phase::Native(_) if self.obstructed => div().size_full().into_any_element(),
+            Phase::Native(_) | Phase::Model(_) if self.obstructed => {
+                div().size_full().into_any_element()
+            }
+            Phase::Model(view) => match view.failure() {
+                Some(error) => self.status(Some(error), cx).into_any_element(),
+                None => view.element(cx),
+            },
             Phase::Native(view) => view.element(cx),
             #[cfg(not(target_os = "macos"))]
             Phase::Pdf(doc) => doc.element(self, cx),

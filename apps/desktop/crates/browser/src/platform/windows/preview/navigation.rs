@@ -61,11 +61,13 @@ impl Session {
     }
 
     fn finish_page(&self, id: u64, error: Option<COREWEBVIEW2_WEB_ERROR_STATUS>) {
-        if self.loading.finish(id)
-            && let Some(status) = error
-            && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
-        {
-            self.events.send(Event::Failed(Failure::Unavailable));
+        if !self.loading.finish(id) {
+            return;
+        }
+        match error {
+            None if self.events.is_model() => self.events.send(Event::ModelLoaded),
+            None | Some(COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) => {}
+            Some(_) => self.events.send(Event::Failed(Failure::Unavailable)),
         }
     }
 }
@@ -78,7 +80,7 @@ mod tests {
         let (sender, receiver) = async_channel::unbounded();
         let session = Session {
             controller: Weak::new(),
-            events: Events::new(sender, &Config::HtmlPreview),
+            events: Events::new(sender, &Config::Preview(crate::platform::Preview::Html)),
             phase: Cell::new(Phase::Ready),
             loading: Loading::default(),
         };

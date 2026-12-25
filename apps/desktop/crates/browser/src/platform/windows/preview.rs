@@ -18,8 +18,32 @@ pub(super) struct Session {
 }
 
 impl WebView {
+    pub(crate) fn model_query(
+        &self,
+        script: &str,
+        sender: futures::channel::oneshot::Sender<String>,
+    ) {
+        let Some(browser) = self.inner.get().filter(|_| self.events.is_model()) else {
+            return;
+        };
+        let reply = ExecuteScriptCompletedHandler::create(Box::new(move |status, data| {
+            if status.is_ok()
+                && let Ok(value) = serde_json::from_str::<String>(&data)
+            {
+                let _ = sender.send(value);
+            }
+            Ok(())
+        }));
+        unsafe {
+            let _ = browser.web.ExecuteScript(&HSTRING::from(script), &reply);
+        }
+    }
+
     pub fn load_preview(&self, document: &str) -> Result<()> {
-        anyhow::ensure!(self.events.is_preview(), "Expected an HTML preview");
+        anyhow::ensure!(
+            self.events.accepts_document(document),
+            "Invalid preview document"
+        );
         let browser = self
             .inner
             .get()

@@ -74,7 +74,7 @@ impl SharedDocument {
     }
 
     pub(super) fn media(&self) -> Option<Kind> {
-        Kind::media(self.location.name()).filter(|kind| *kind != Kind::Svg)
+        Kind::media(self.location.name()).filter(|kind| !kind.supports_source())
     }
 
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {

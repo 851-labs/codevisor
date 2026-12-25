@@ -1,11 +1,35 @@
-use desktop_browser::HtmlPreview;
-use desktop_inspector::HtmlPreviewFactory;
+use desktop_browser::{HtmlPreview, ModelPreview};
+use desktop_inspector::{HtmlPreviewFactory, preview};
 use gpui::{AnyElement, App, Entity, SharedString, prelude::*};
 
 pub(super) fn install(cx: &mut App) {
     cx.set_global(HtmlPreviewFactory(|source, cx| {
         Box::new(EditorPreview(cx.new(|cx| HtmlPreview::new(source, cx))))
     }));
+    cx.set_global(preview::ModelFactory(|format, bytes, window, cx| {
+        let model = ModelPreview::new(format, bytes, window, cx)?;
+        Ok(Box::new(Model(model)))
+    }));
+}
+
+struct Model(ModelPreview);
+
+impl preview::ModelSurface for Model {
+    fn element(&self, cx: &App) -> AnyElement {
+        self.0.element(cx)
+    }
+
+    fn ready(&self) -> bool {
+        self.0.ready()
+    }
+
+    fn failure(&self) -> Option<&'static str> {
+        self.0.failure()
+    }
+
+    fn capture(&self) -> preview::ModelImage {
+        Box::pin(self.0.capture())
+    }
 }
 
 struct EditorPreview(Entity<HtmlPreview>);

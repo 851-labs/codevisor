@@ -38,8 +38,10 @@ impl Preview {
         if !enabled {
             return None;
         }
-        if document.is_none() && Kind::media(name) == Some(Kind::Svg) {
-            return Some(Self::Media(Kind::Svg));
+        if document.is_none()
+            && let Some(kind) = Kind::media(name).filter(|kind| kind.supports_source())
+        {
+            return Some(Self::Media(kind));
         }
         document
     }
@@ -98,7 +100,7 @@ impl Source {
             url: self.location.url(),
             kind,
             size: self.buffer(cx).base.as_ref().map(|s| s.size),
-            svg: (kind == Kind::Svg && self.has_text(cx))
+            text: (kind.supports_source() && self.has_text(cx))
                 .then(|| self.editor.read(cx).text().clone()),
         };
         let viewer = cx.new(|cx| Viewer::new(self.client.clone(), request, window, cx));
@@ -189,6 +191,7 @@ mod tests {
             ("index.md", Some(Preview::Markdown)),
             ("index.html.txt", None),
             ("icon.svg", Some(Preview::Media(Kind::Svg))),
+            ("part.obj", Some(Preview::Media(Kind::Model))),
         ] {
             assert_eq!(Preview::for_snapshot(name, &text, true), expected, "{name}");
         }

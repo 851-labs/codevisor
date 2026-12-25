@@ -105,7 +105,7 @@ mod tests {
             sender,
             plugin: None,
             password: None,
-            preview: false,
+            preview: None,
             popup: None,
         };
         let control = ModifierType::CONTROL_MASK;
@@ -151,7 +151,10 @@ mod tests {
     #[test]
     fn preview_accelerators_return_focus_to_the_editor_and_leave_copy_in_webkit() {
         let (sender, receiver) = async_channel::unbounded();
-        let events = Events::new(sender, &crate::platform::Config::HtmlPreview);
+        let events = Events::new(
+            sender,
+            &crate::platform::Config::Preview(crate::platform::Preview::Html),
+        );
         let control = ModifierType::CONTROL_MASK;
         let shift = ModifierType::SHIFT_MASK;
         for (key, state, expected) in [

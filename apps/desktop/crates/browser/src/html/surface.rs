@@ -17,7 +17,7 @@ impl Surface {
         if !crate::platform::inline_previews() {
             return None;
         }
-        let config = Config::HtmlPreview;
+        let config = Config::Preview(crate::platform::Preview::Html);
         let (tx, rx) = async_channel::bounded(32);
         let view = WebView::new(&config, Events::new(tx, &config), window, cx).ok()?;
         let host = Rc::new(window.window_handle());

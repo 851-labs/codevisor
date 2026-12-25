@@ -70,13 +70,16 @@ impl Drop for Owner {
 impl WebView {
     pub fn new(config: &Config, events: Events, window: &mut Window, cx: &mut App) -> Result<Self> {
         anyhow::ensure!(
-            events.is_preview() == matches!(config, Config::HtmlPreview),
+            events.preview == config.preview(),
             "Mismatched WebKit preview configuration"
         );
         let (proxy, script) = match config {
-            Config::HtmlPreview => {
-                let owner = Owner::new(events, |context| unsafe { cvb_create_preview(context) })
-                    .context("Could not create WebKit preview")?;
+            Config::Preview(_) => {
+                let model = events.is_model();
+                let owner = Owner::new(events, |context| unsafe {
+                    cvb_create_preview(context, model)
+                })
+                .context("Could not create WebKit preview")?;
                 let view = Self::mount(owner, window, cx)?;
                 unsafe { cvb_prepare_preview(view.owner.handle.as_ptr()) };
                 return Ok(view);
@@ -160,7 +163,10 @@ impl WebView {
     }
 
     pub fn load_preview(&self, document: &str) -> Result<()> {
-        anyhow::ensure!(self.owner.events.is_preview(), "Expected an HTML preview");
+        anyhow::ensure!(
+            self.owner.events.accepts_document(document),
+            "Invalid preview document"
+        );
         let loaded = unsafe {
             cvb_load_preview(
                 self.owner.handle.as_ptr(),
@@ -170,6 +176,20 @@ impl WebView {
         };
         anyhow::ensure!(loaded, "Could not load WebKit preview");
         Ok(())
+    }
+
+    pub(crate) fn model_query(&self, script: &str, sender: oneshot::Sender<String>) {
+        if self.owner.events.is_model() {
+            unsafe {
+                cvb_model_query(
+                    self.owner.handle.as_ptr(),
+                    script.as_ptr(),
+                    script.len(),
+                    Box::into_raw(Box::new(sender)).cast(),
+                    reply,
+                )
+            };
+        }
     }
 
     pub fn navigate(&self, url: &Url) {
@@ -319,6 +339,11 @@ extern "C" fn cvb_preview_ready(events: &Events) {
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn cvb_model_loaded(events: &Events) {
+    events.send(Event::ModelLoaded);
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn cvb_error(events: &Events, code: i32) {
     #[cfg(debug_assertions)]
     if std::env::var("CODEVISOR_DESKTOP_PROXY_TRACE").as_deref() == Ok("1") {
@@ -365,7 +390,14 @@ unsafe extern "C" {
         proxy: *const c_char,
         script: *const c_char,
     ) -> *mut c_void;
-    fn cvb_create_preview(context: *const c_void) -> *mut c_void;
+    fn cvb_create_preview(context: *const c_void, model: bool) -> *mut c_void;
+    fn cvb_model_query(
+        handle: *mut c_void,
+        script: *const u8,
+        length: usize,
+        context: *mut c_void,
+        callback: Reply,
+    );
     fn cvb_prepare_preview(handle: *mut c_void);
     fn cvb_load_preview(handle: *mut c_void, document: *const u8, length: usize) -> bool;
     fn cvb_view(handle: *mut c_void) -> *mut c_void;

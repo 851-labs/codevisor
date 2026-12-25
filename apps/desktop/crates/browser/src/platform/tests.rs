@@ -8,7 +8,7 @@ fn normalized_plugin_paths_are_rejected_at_each_ordinary_browser_entry_point() {
         plugin: None,
         password: None,
         popup: None,
-        preview: false,
+        preview: None,
     };
     for url in [
         "https://site.test/v1/a/../plugins/apps/view",
@@ -36,7 +36,7 @@ fn sign_in_return_only_signals_a_plain_top_level_callback() {
         plugin: None,
         password: None,
         popup: None,
-        preview: false,
+        preview: None,
     };
     for frame in [Frame::Child, Frame::Response] {
         assert!(!events.allow("codevisor://signed-in", frame));
@@ -68,7 +68,7 @@ fn native_downloads_cannot_import_plugin_content_or_display_credentials() {
         plugin: None,
         password: Some(Rc::from("synthetic-password")),
         popup: None,
-        preview: false,
+        preview: None,
     };
     for source in [
         "file:///tmp/test",
@@ -108,7 +108,7 @@ fn document_results_do_not_admit_other_queries_or_reflected_proxy_credentials() 
         plugin: None,
         password: Some(Rc::from("fake-credential")),
         popup: None,
-        preview: false,
+        preview: None,
     };
     let result = |page: &str| {
         serde_json::json!({
@@ -145,7 +145,7 @@ fn session_links_are_only_routed_from_top_level_navigation() {
         plugin: None,
         password: None,
         popup: None,
-        preview: false,
+        preview: None,
     };
     let target = "e90e88f6-a448-4b20-a9f3-205089c3eec5";
     let url = format!("codevisor://session/{target}");
@@ -183,7 +183,7 @@ fn popup_destinations_are_filtered_before_a_workspace_event_is_created() {
         plugin: None,
         password: Some(Rc::from("synthetic-credential")),
         popup: None,
-        preview: false,
+        preview: None,
     };
     for address in [
         "https://host/path/%73ynthetic-credential",
@@ -239,8 +239,24 @@ fn popup_destinations_are_filtered_before_a_workspace_event_is_created() {
 
 #[test]
 fn previews_only_accept_in_memory_documents_and_cannot_issue_browser_actions() {
+    for kind in [Preview::Html, Preview::Model] {
+        check_preview(kind);
+    }
+}
+
+fn check_preview(kind: Preview) {
     let (sender, receiver) = async_channel::unbounded();
-    let events = Events::new(sender, &Config::HtmlPreview);
+    let events = Events::new(sender, &Config::Preview(kind));
+    assert!(events.accepts_document(crate::model::PAGE));
+    assert_eq!(
+        events.accepts_document("<p>Open document</p>"),
+        kind == Preview::Html
+    );
+    events.send(Event::ModelLoaded);
+    assert_eq!(
+        matches!(receiver.try_recv(), Ok(Event::ModelLoaded)),
+        kind == Preview::Model
+    );
     let popup = Frame::popup(false, false, false);
     for allowed in ["about:blank", "about:blank#part"] {
         assert!(events.allow(allowed, Frame::Main));

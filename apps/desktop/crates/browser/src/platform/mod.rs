@@ -36,15 +36,30 @@ use async_channel::Sender;
 use std::rc::Rc;
 use url::Url;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Preview {
+    Html,
+    Model,
+}
+
 #[derive(Clone)]
 pub enum Config {
-    HtmlPreview,
+    Preview(Preview),
     Browser(Proxy),
     Plugin {
         launch: Launch,
         pane_id: String,
         dark: bool,
     },
+}
+
+impl Config {
+    fn preview(&self) -> Option<Preview> {
+        match self {
+            Self::Preview(preview) => Some(*preview),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -73,6 +88,7 @@ pub enum Event {
     Download(String, Box<dyn crate::downloads::Transfer>),
     DownloadFailed,
     Ready,
+    ModelLoaded,
     #[cfg(target_os = "windows")]
     Cancelled,
     #[cfg(target_os = "linux")]
@@ -128,14 +144,14 @@ pub struct Events {
     sender: Sender<Event>,
     plugin: Option<Launch>,
     password: Option<Rc<str>>,
-    preview: bool,
+    preview: Option<Preview>,
     popup: Option<Rc<popup::PopupScope>>,
 }
 
 impl Events {
     pub fn new(sender: Sender<Event>, config: &Config) -> Self {
         let (plugin, password) = match config {
-            Config::HtmlPreview => (None, None),
+            Config::Preview(_) => (None, None),
             Config::Browser(proxy) => (None, Some(Rc::from(proxy.password.as_str()))),
             Config::Plugin { launch, .. } => (Some(launch.clone()), None),
         };
@@ -143,17 +159,33 @@ impl Events {
             sender,
             plugin,
             password,
-            preview: matches!(config, Config::HtmlPreview),
+            preview: config.preview(),
             popup: None,
         }
     }
 
     pub fn is_preview(&self) -> bool {
-        self.preview
+        self.preview.is_some()
+    }
+
+    fn is_model(&self) -> bool {
+        self.preview == Some(Preview::Model)
+    }
+
+    fn accepts_document(&self, document: &str) -> bool {
+        match self.preview {
+            Some(Preview::Model) => document == crate::model::PAGE,
+            Some(Preview::Html) => true,
+            None => false,
+        }
     }
 
     pub fn send(&self, event: Event) {
-        if self.is_preview() && !event.for_preview() {
+        if matches!(event, Event::ModelLoaded) {
+            if !self.is_model() {
+                return;
+            }
+        } else if self.is_preview() && !event.for_preview() {
             return;
         }
         if self

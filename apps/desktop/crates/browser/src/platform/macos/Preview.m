@@ -1,6 +1,7 @@
 #import "Browser.h"
 
 extern void cvb_preview_ready(const void *context);
+extern void cvb_model_loaded(const void *context);
 
 @interface CVBPreviewWebView : WKWebView
 @end
@@ -37,10 +38,12 @@ extern void cvb_preview_ready(const void *context);
     const void *_context;
     WKNavigation *_pending;
     BOOL _ready;
+    WKContentWorld *_model;
 }
 
-- (instancetype)initWithContext:(const void *)context {
+- (instancetype)initWithContext:(const void *)context model:(BOOL)model {
     if (!(self = [super init])) return nil;
+    if (model) _model = [WKContentWorld worldWithName:@"CodevisorModel"];
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
     if (@available(macOS 14.0, *)) {
@@ -63,11 +66,14 @@ extern void cvb_preview_ready(const void *context);
 }
 
 - (void)prepare {
-    NSString *rules = @"[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}},"
+    NSString *blob = _model ? @",{\"trigger\":{\"url-filter\":\"^blob:\"},\"action\":{\"type\":\"ignore-previous-rules\"}}" : @"";
+    NSString *rules = [NSString stringWithFormat:
+                       @"[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}},"
                        "{\"trigger\":{\"url-filter\":\"^about:\"},\"action\":{\"type\":\"ignore-previous-rules\"}},"
-                       "{\"trigger\":{\"url-filter\":\"^data:\"},\"action\":{\"type\":\"ignore-previous-rules\"}}]";
+                       "{\"trigger\":{\"url-filter\":\"^data:\"},\"action\":{\"type\":\"ignore-previous-rules\"}}%@]", blob];
     __weak CVBPreview *weak = self;
-    [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"codevisor.html-preview.v1"
+    NSString *identifier = _model ? @"codevisor.model-preview.v1" : @"codevisor.html-preview.v1";
+    [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:identifier
         encodedContentRuleList:rules completionHandler:^(WKContentRuleList *list, NSError *error) {
         CVBPreview *owner = weak;
         if (!owner || !owner->_context) return;
@@ -159,7 +165,20 @@ extern void cvb_preview_ready(const void *context);
 }
 
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
-    if (navigation == _pending) _pending = nil;
+    if (!_pending || navigation != _pending) return;
+    _pending = nil;
+    if (_context && _model) cvb_model_loaded(_context);
+}
+
+- (void)queryModel:(NSString *)script context:(void *)context reply:(CVBReply)reply {
+    if (!_context || !_model || !_ready || !script || _pending) {
+        reply(context, NULL);
+        return;
+    }
+    [_web evaluateJavaScript:script inFrame:nil inContentWorld:_model completionHandler:^(id result, NSError *error) {
+        NSString *value = !error && [result isKindOfClass:NSString.class] ? result : nil;
+        reply(context, value.UTF8String);
+    }];
 }
 
 - (void)fail:(WKNavigation *)navigation error:(NSError *)error {
@@ -183,9 +202,14 @@ extern void cvb_preview_ready(const void *context);
 
 @end
 
-void *cvb_create_preview(const void *context) {
-    CVBPreview *owner = [[CVBPreview alloc] initWithContext:context];
+void *cvb_create_preview(const void *context, bool model) {
+    CVBPreview *owner = [[CVBPreview alloc] initWithContext:context model:model];
     return (__bridge_retained void *)owner;
+}
+
+void cvb_model_query(void *handle, const uint8_t *bytes, size_t length, void *context, CVBReply reply) {
+    NSString *script = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+    [(__bridge CVBPreview *)handle queryModel:script context:context reply:reply];
 }
 
 void cvb_prepare_preview(void *handle) {

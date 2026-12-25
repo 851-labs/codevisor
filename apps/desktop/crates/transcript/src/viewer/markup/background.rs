@@ -6,6 +6,7 @@ use std::sync::Arc;
 pub(super) enum Source {
     Image(Arc<RenderImage>),
     Native(preview::Capture),
+    Model(preview::ModelCapture),
 }
 
 pub(super) enum Background {
@@ -20,34 +21,43 @@ impl Source {
         if let Some(image) = viewer.image() {
             return page.is_none().then_some(Self::Image(image));
         }
+        if page.is_none()
+            && let Some(capture) = viewer.capture_model()
+        {
+            return Some(Self::Model(capture));
+        }
         viewer.capture(page).map(Self::Native)
     }
 
     pub fn load(self, window: &mut Window, cx: &mut Context<Markup>) -> Background {
         match self {
             Self::Image(image) => Background::Image(image),
-            Self::Native(capture) => {
-                cx.on_release(|editor, cx| {
-                    if let Background::Captured(snapshot) = &editor.background {
-                        cx.drop_image(snapshot.image.clone(), None);
-                    }
-                })
-                .detach();
-                let task =
-                    desktop_ui::run_in(window, cx, capture.render(), |editor, result, _, cx| {
-                        if !matches!(editor.background, Background::Loading { .. }) {
-                            return;
-                        }
-                        editor.background = match result {
-                            Ok(snapshot) if editor.active_add(cx).is_some() => {
-                                Background::Captured(snapshot)
-                            }
-                            _ => Background::Unavailable,
-                        };
-                    });
-                Background::Loading { _task: task }
-            }
+            Self::Native(capture) => Self::load_capture(capture.render(), window, cx),
+            Self::Model(capture) => Self::load_capture(capture.render(), window, cx),
         }
+    }
+
+    fn load_capture(
+        capture: impl Future<Output = anyhow::Result<preview::Snapshot>> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Markup>,
+    ) -> Background {
+        cx.on_release(|editor, cx| {
+            if let Background::Captured(snapshot) = &editor.background {
+                cx.drop_image(snapshot.image.clone(), None);
+            }
+        })
+        .detach();
+        let task = desktop_ui::run_in(window, cx, capture, |editor, result, _, cx| {
+            if !matches!(editor.background, Background::Loading { .. }) {
+                return;
+            }
+            editor.background = match result {
+                Ok(snapshot) if editor.active_add(cx).is_some() => Background::Captured(snapshot),
+                _ => Background::Unavailable,
+            };
+        });
+        Background::Loading { _task: task }
     }
 }
 

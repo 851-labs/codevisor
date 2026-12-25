@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 #[cfg(target_os = "macos")]
 mod activation;
-mod html;
+mod previews;
 
 struct Startup {
     #[cfg(target_os = "macos")]
@@ -80,7 +80,7 @@ pub(super) fn run() -> Option<Writer> {
     });
     app.run(move |cx| {
         gpui_component::init(cx);
-        html::install(cx);
+        previews::install(cx);
         #[cfg(target_os = "linux")]
         crate::confirm::prompt::install(cx);
         desk::menu::install(cx);
