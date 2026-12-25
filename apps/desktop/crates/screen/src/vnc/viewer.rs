@@ -109,6 +109,12 @@ impl<'a> Viewer<'a> {
             VncEvent::SetResolution(_) | VncEvent::DesktopUpdate(_)
         );
         self.refresh.received(&event);
+        if let VncEvent::SetCursor(rect, pixels) = event {
+            if self.mode.local_pointer() {
+                crate::cursor::RemoteCursor::vnc(self.updates, rect, pixels);
+            }
+            return Ok(());
+        }
         self.frame.update(event)?;
         if layout && self.mode != Mode::Preview {
             let (w, h) = self.frame.pixels.dimensions();

@@ -7,6 +7,7 @@ license.workspace = true
 
 [features]
 clipboard = ["x11", "dep:futures", "dep:objc2-app-kit", "dep:windows-sys"]
+pointer = ["x11", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:windows-sys"]
 x11 = ["dep:gtk", "dep:raw-window-handle"]
 
 [dependencies]
@@ -24,15 +25,27 @@ gtk = { version = "0.19", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = [
+  "std",
+  "NSData",
+  "NSGeometry"
+] }
 objc2-app-kit = { version = "0.3", optional = true, default-features = false, features = [
   "std",
-  "NSPasteboard"
+  "NSCursor",
+  "NSImage",
+  "NSPasteboard",
+  "objc2-core-foundation"
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = { version = "0.6", optional = true }
 windows-sys = { version = "0.61", optional = true, features = [
   "Win32_Foundation",
+  "Win32_Graphics_Gdi",
   "Win32_System_DataExchange",
   "Win32_System_Memory",
-  "Win32_System_Ole"
+  "Win32_System_Ole",
+  "Win32_UI_WindowsAndMessaging"
 ] }

@@ -9,6 +9,8 @@ pub use local_network::LocalNetwork;
 #[cfg(target_os = "macos")]
 mod native;
 mod picker;
+#[cfg(feature = "pointer")]
+pub mod pointer;
 pub mod raster;
 mod spinner;
 mod titlebar;
