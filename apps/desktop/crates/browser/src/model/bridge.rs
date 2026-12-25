@@ -73,7 +73,7 @@ fn query(
     script: &str,
 ) -> impl Future<Output = Result<String, &'static str>> + Send + 'static + use<> {
     let (tx, rx) = oneshot::channel();
-    web.model_query(script, tx);
+    web.preview_query(crate::platform::PreviewQuery::Model(script), tx);
     async move { rx.await.map_err(|_| UNAVAILABLE) }
 }
 

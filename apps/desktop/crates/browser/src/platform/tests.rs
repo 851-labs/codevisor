@@ -252,11 +252,14 @@ fn check_preview(kind: Preview) {
         events.accepts_document("<p>Open document</p>"),
         kind == Preview::Html
     );
-    events.send(Event::ModelLoaded);
-    assert_eq!(
-        matches!(receiver.try_recv(), Ok(Event::ModelLoaded)),
-        kind == Preview::Model
-    );
+    for source in [Preview::Html, Preview::Model] {
+        events.send(Event::PreviewLoaded(source));
+        assert_eq!(
+            matches!(receiver.try_recv(), Ok(Event::PreviewLoaded(from)) if from == kind),
+            kind == source
+        );
+    }
+    assert!(receiver.is_empty());
     let popup = Frame::popup(false, false, false);
     for allowed in ["about:blank", "about:blank#part"] {
         assert!(events.allow(allowed, Frame::Main));

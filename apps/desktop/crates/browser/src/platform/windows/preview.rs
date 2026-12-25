@@ -18,12 +18,15 @@ pub(super) struct Session {
 }
 
 impl WebView {
-    pub(crate) fn model_query(
+    pub(crate) fn preview_query(
         &self,
-        script: &str,
+        query: crate::platform::PreviewQuery<'_>,
         sender: futures::channel::oneshot::Sender<String>,
     ) {
-        let Some(browser) = self.inner.get().filter(|_| self.events.is_model()) else {
+        let Some(browser) = self.inner.get() else {
+            return;
+        };
+        let Some(script) = query.script(&self.events) else {
             return;
         };
         let reply = ExecuteScriptCompletedHandler::create(Box::new(move |status, data| {
@@ -35,7 +38,9 @@ impl WebView {
             Ok(())
         }));
         unsafe {
-            let _ = browser.web.ExecuteScript(&HSTRING::from(script), &reply);
+            let _ = browser
+                .web
+                .ExecuteScript(&HSTRING::from(script.as_ref()), &reply);
         }
     }
 

@@ -65,8 +65,8 @@ impl Session {
             return;
         }
         match error {
-            None if self.events.is_model() => self.events.send(Event::ModelLoaded),
-            None | Some(COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) => {}
+            None => self.events.preview_loaded(),
+            Some(COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) => {}
             Some(_) => self.events.send(Event::Failed(Failure::Unavailable)),
         }
     }
@@ -98,6 +98,10 @@ mod tests {
         session.finish_page(2, Some(COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED));
         assert!(session.begin_page(3, Some("about:blank#section")));
         session.finish_page(3, None);
+        assert!(matches!(
+            receiver.try_recv(),
+            Ok(Event::PreviewLoaded(crate::platform::Preview::Html))
+        ));
         assert!(receiver.is_empty());
 
         assert!(session.begin_page(4, Some("about:blank")));

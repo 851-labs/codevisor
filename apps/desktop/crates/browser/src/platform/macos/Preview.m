@@ -1,7 +1,7 @@
 #import "Browser.h"
 
 extern void cvb_preview_ready(const void *context);
-extern void cvb_model_loaded(const void *context);
+extern void cvb_preview_loaded(const void *context);
 
 @interface CVBPreviewWebView : WKWebView
 @end
@@ -167,15 +167,16 @@ extern void cvb_model_loaded(const void *context);
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
     if (!_pending || navigation != _pending) return;
     _pending = nil;
-    if (_context && _model) cvb_model_loaded(_context);
+    if (_context) cvb_preview_loaded(_context);
 }
 
-- (void)queryModel:(NSString *)script context:(void *)context reply:(CVBReply)reply {
-    if (!_context || !_model || !_ready || !script || _pending) {
+- (void)previewQuery:(NSString *)script model:(BOOL)model context:(void *)context reply:(CVBReply)reply {
+    if (!_context || (_model != nil) != model || !_ready || !script || _pending) {
         reply(context, NULL);
         return;
     }
-    [_web evaluateJavaScript:script inFrame:nil inContentWorld:_model completionHandler:^(id result, NSError *error) {
+    WKContentWorld *world = _model ?: WKContentWorld.defaultClientWorld;
+    [_web evaluateJavaScript:script inFrame:nil inContentWorld:world completionHandler:^(id result, NSError *error) {
         NSString *value = !error && [result isKindOfClass:NSString.class] ? result : nil;
         reply(context, value.UTF8String);
     }];
@@ -207,9 +208,9 @@ void *cvb_create_preview(const void *context, bool model) {
     return (__bridge_retained void *)owner;
 }
 
-void cvb_model_query(void *handle, const uint8_t *bytes, size_t length, void *context, CVBReply reply) {
+void cvb_preview_query(void *handle, bool model, const uint8_t *bytes, size_t length, void *context, CVBReply reply) {
     NSString *script = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-    [(__bridge CVBPreview *)handle queryModel:script context:context reply:reply];
+    [(__bridge CVBPreview *)handle previewQuery:script model:model context:context reply:reply];
 }
 
 void cvb_prepare_preview(void *handle) {

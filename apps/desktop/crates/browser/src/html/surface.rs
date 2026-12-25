@@ -1,5 +1,12 @@
-use super::HtmlPreview;
-use crate::platform::{Config, Event, Events, WebView};
+use super::{
+    HtmlPreview,
+    reload::{Reload, Step},
+};
+use crate::platform::{Config, Event, Events, Preview, PreviewQuery, ScrollPosition, WebView};
+use futures::{
+    channel::oneshot,
+    future::{Either, select},
+};
 use gpui::{AnyElement, AnyWindowHandle, Context, Task, Window};
 use std::{rc::Rc, time::Duration};
 
@@ -7,7 +14,8 @@ pub(super) struct Surface {
     pub host: Rc<AnyWindowHandle>,
     pub ready: bool,
     view: WebView,
-    applied: u64,
+    reload: Reload,
+    transition: Option<Task<()>>,
     _driver: Task<()>,
 }
 
@@ -17,7 +25,7 @@ impl Surface {
         if !crate::platform::inline_previews() {
             return None;
         }
-        let config = Config::Preview(crate::platform::Preview::Html);
+        let config = Config::Preview(Preview::Html);
         let (tx, rx) = async_channel::bounded(32);
         let view = WebView::new(&config, Events::new(tx, &config), window, cx).ok()?;
         let host = Rc::new(window.window_handle());
@@ -28,8 +36,8 @@ impl Surface {
             futures::pin_mut!(timeout);
             loop {
                 let event = if opening {
-                    match futures::future::select(Box::pin(rx.recv()), &mut timeout).await {
-                        futures::future::Either::Left((Ok(event), _)) => event,
+                    match select(Box::pin(rx.recv()), &mut timeout).await {
+                        Either::Left((Ok(event), _)) => event,
                         _ => Event::Failed(crate::platform::Failure::Unavailable),
                     }
                 } else {
@@ -63,19 +71,81 @@ impl Surface {
             host,
             view,
             ready: false,
-            applied: 0,
+            reload: Reload::default(),
+            transition: None,
             _driver: driver,
         })
     }
 
-    pub(super) fn apply(&mut self, document: &str, revision: u64) -> bool {
-        if self.ready && revision != self.applied {
-            if self.view.load_preview(document).is_err() {
-                return false;
+    pub(super) fn apply(
+        &mut self,
+        document: &str,
+        revision: u64,
+        cx: &mut Context<HtmlPreview>,
+    ) -> bool {
+        if self.ready {
+            match self.reload.next(revision) {
+                Step::Wait => {}
+                Step::Measure => self.query(PreviewQuery::ReadPosition, cx),
+                Step::Load => {
+                    if self.view.load_preview(document).is_err() {
+                        return false;
+                    }
+                    self.watch_load(cx);
+                }
             }
-            self.applied = revision;
         }
         true
+    }
+
+    fn watch_load(&mut self, cx: &mut Context<HtmlPreview>) {
+        let host = Rc::downgrade(&self.host);
+        self.transition = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(10))
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(surface) = &this.surface
+                    && host.ptr_eq(&Rc::downgrade(&surface.host))
+                    && surface.reload.loading()
+                {
+                    this.unsupported(cx);
+                }
+            });
+        }));
+    }
+
+    fn loaded(&mut self, cx: &mut Context<HtmlPreview>) {
+        if !self.reload.loading() {
+            return;
+        }
+        self.transition = None;
+        if let Some(position) = self.reload.loaded() {
+            self.query(PreviewQuery::Restore(position), cx);
+        }
+        cx.notify();
+    }
+
+    fn query(&mut self, action: PreviewQuery<'_>, cx: &mut Context<HtmlPreview>) {
+        let (tx, rx) = oneshot::channel();
+        self.view.preview_query(action, tx);
+        let host = Rc::downgrade(&self.host);
+        self.transition = Some(cx.spawn(async move |weak, cx| {
+            let timeout = cx.background_executor().timer(Duration::from_millis(750));
+            futures::pin_mut!(timeout);
+            let position = match select(rx, &mut timeout).await {
+                Either::Left((Ok(value), _)) => ScrollPosition::read(&value),
+                _ => None,
+            };
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(surface) = &mut this.surface
+                    && host.ptr_eq(&Rc::downgrade(&surface.host))
+                {
+                    surface.reload.complete(position);
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     pub(super) fn element(&self, _: &mut Window, cx: &Context<HtmlPreview>) -> AnyElement {
@@ -86,6 +156,11 @@ impl Surface {
 impl HtmlPreview {
     fn on_preview_event(&mut self, event: Event, _window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            Event::PreviewLoaded(Preview::Html) => {
+                if let Some(surface) = self.surface.as_mut() {
+                    surface.loaded(cx);
+                }
+            }
             Event::Ready => {
                 if let Some(surface) = self.surface.as_mut() {
                     surface.ready = true;

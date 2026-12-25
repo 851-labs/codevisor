@@ -46,7 +46,7 @@ impl BrowserPane {
             _ => {}
         }
         match event {
-            Event::ModelLoaded => return,
+            Event::PreviewLoaded(_) => return,
             Event::Ready => {
                 if !matches!(self.phase, Phase::Opening) {
                     return;
