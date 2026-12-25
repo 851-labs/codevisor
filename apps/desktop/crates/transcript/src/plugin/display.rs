@@ -5,6 +5,8 @@ use gpui::{App, Context, Entity, EntityId, Window};
 
 use PluginDisplayMode::{Fullscreen, Inline, Pip};
 
+impl gpui::EventEmitter<desktop_browser::PluginSettings> for TranscriptPane {}
+
 impl TranscriptPane {
     pub fn set_live_preview(&mut self, visible: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.plugins.live_preview != visible {
@@ -65,6 +67,13 @@ impl TranscriptPane {
             return false;
         };
         match request {
+            Request::Settings(target) => {
+                if !page.is_some_and(|p| target.matches_app(app, p.connection)) {
+                    return false;
+                }
+                pane.update(cx, |_, cx| cx.emit(target.clone()));
+                true
+            }
             Request::Message(text) => {
                 if current.bot_archived() {
                     return false;

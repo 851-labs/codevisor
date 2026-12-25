@@ -237,6 +237,7 @@ impl Scene {
             Request::Tab(tab) => pane.show(tab, cx),
             Request::Claude => pane.sign_in_to_claude(cx),
             Request::Project(id) => pane.show_project(id, cx),
+            Request::Plugin { connection, server } => pane.show_plugin(connection, server, cx),
             Request::Accounts { machine, harness } => {
                 pane.open_harness_accounts(&machine, &harness, w, cx)
             }

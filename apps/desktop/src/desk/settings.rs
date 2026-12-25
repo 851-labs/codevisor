@@ -18,7 +18,14 @@ pub(crate) enum Request {
     Open,
     Tab(SettingsTab),
     Project(String),
-    Accounts { machine: String, harness: String },
+    Plugin {
+        connection: ConnectionId,
+        server: String,
+    },
+    Accounts {
+        machine: String,
+        harness: String,
+    },
     Claude,
     DesktopSetup,
     Archive(desktop_machines::CloudArchive),
@@ -42,6 +49,39 @@ impl Routes {
 }
 
 impl Desk {
+    pub(crate) fn accepts_plugin_settings(&self, connection: ConnectionId) -> bool {
+        self.client.connection_id() == connection
+            && !self.client.is_runner()
+            && !self.loading
+            && self.offline.is_none()
+    }
+
+    pub(super) fn show_plugin_settings(
+        &mut self,
+        request: &desktop_browser::PluginSettings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let connection = request.connection();
+        if !self.visible
+            || self.offline.is_some()
+            || self.modal_open()
+            || self.archived()
+            || self.machine_for(connection).is_none()
+        {
+            return false;
+        }
+        self.show_settings(
+            Request::Plugin {
+                connection,
+                server: request.server_id().to_owned(),
+            },
+            window,
+            cx,
+        );
+        true
+    }
+
     pub fn set_cloud(
         &mut self,
         access: Option<&crate::shell::CloudAccess>,

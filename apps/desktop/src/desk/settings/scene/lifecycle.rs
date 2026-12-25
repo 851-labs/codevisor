@@ -8,6 +8,7 @@ impl Request {
             Self::Tab(SettingsTab::Voice) => SettingsTab::General,
             Self::Tab(tab) => *tab,
             Self::Project(_) => SettingsTab::Projects,
+            Self::Plugin { .. } => SettingsTab::Plugins,
             Self::Accounts { .. } | Self::Claude => SettingsTab::Harnesses,
             Self::DesktopSetup => SettingsTab::Machines,
             Self::Archive(_) => SettingsTab::Sandboxes,
@@ -45,6 +46,15 @@ mod tests {
     fn losing_a_pending_request_target_only_exposes_the_related_settings_tab() {
         for (request, tab) in [
             (Request::Project("checkout".into()), SettingsTab::Projects),
+            (
+                Request::Plugin {
+                    connection: desktop_core::Client::new("http://127.0.0.1:4100", None)
+                        .unwrap()
+                        .connection_id(),
+                    server: "events".into(),
+                },
+                SettingsTab::Plugins,
+            ),
             (
                 Request::Accounts {
                     machine: "machine".into(),

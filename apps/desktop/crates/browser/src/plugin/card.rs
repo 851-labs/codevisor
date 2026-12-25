@@ -99,6 +99,7 @@ impl BrowserPane {
                 .child(div().flex_1())
         };
         controls
+            .children(self.plugin_settings_button(cx))
             .child(control("Refresh", IconName::RotateCw, cx).on_click(
                 cx.listener(|pane, _, window, cx| pane.start(crate::Start::Load, window, cx)),
             ))

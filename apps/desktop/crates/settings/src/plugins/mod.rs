@@ -23,6 +23,25 @@ const TERMS: &str = "https://codevisor.dev/terms#plugins";
 const CONSENT: &str = "Installing lets the plugin access your computer and receive workspace details and anything you share across your devices. Only install plugins you trust.";
 pub(super) use native::native;
 
+impl SettingsPane {
+    pub fn show_plugin(
+        &mut self,
+        connection: desktop_core::ConnectionId,
+        id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy()
+            || !self
+                .client()
+                .is_some_and(|c| c.connection_id() == connection)
+        {
+            return;
+        }
+        self.offered_setups.insert(id.clone());
+        self.navigate(Page::Plugin(id), cx);
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Server {

@@ -4,6 +4,7 @@ mod display;
 mod host;
 mod relay;
 mod resource;
+mod settings;
 
 use crate::location;
 use desktop_core::{Client, ServerError, segment};
@@ -14,6 +15,7 @@ use url::Url;
 pub use bridge::{Message, theme_script};
 pub use display::{PluginDisplay, PluginDisplayMode};
 pub use resource::PluginAppResource;
+pub use settings::PluginSettings;
 
 #[derive(Clone)]
 pub enum Plugin {

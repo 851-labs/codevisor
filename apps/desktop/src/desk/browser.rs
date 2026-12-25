@@ -179,6 +179,18 @@ impl Desk {
                 self.refresh();
                 window.activate_window();
             }
+            BrowserRoute::PluginSettings(target) => {
+                let Some(pane) = self.nav.pane(id) else {
+                    return false;
+                };
+                if !self
+                    .browser_client(pane)
+                    .is_some_and(|client| target.matches_tab(&client, pane))
+                {
+                    return false;
+                }
+                return self.show_plugin_settings(target, window, cx);
+            }
             BrowserRoute::PluginMessage { .. } | BrowserRoute::PluginDisplay { .. } => {
                 return self.plugin_route(id, route, window, cx);
             }
