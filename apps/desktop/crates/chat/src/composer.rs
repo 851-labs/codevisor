@@ -165,6 +165,14 @@ impl Render for ChatPane {
                 pane.drag_over::<ExternalPaths>(|style, _, _, cx| {
                     style.border_2().border_color(cx.theme().primary)
                 })
+                .drag_over::<desktop_core::WorkspaceFile>(|style, file, _, cx| {
+                    if file.attachable().is_ok() {
+                        style.border_2().border_color(cx.theme().primary)
+                    } else {
+                        style
+                    }
+                })
+                .on_drop(cx.listener(Self::drop_workspace_file))
                 .on_drop(cx.listener(
                     |this, paths: &ExternalPaths, window, cx| {
                         this.dropped(paths.paths(), window, cx)

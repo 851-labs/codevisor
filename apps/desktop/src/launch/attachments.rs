@@ -237,6 +237,22 @@ impl Launcher {
         self.focus(window, cx);
     }
 
+    pub(super) fn drop_workspace_file(
+        &mut self,
+        file: &desktop_core::WorkspaceFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if let Err(error) = file.attachable() {
+            self.attachments.error = Some(error.to_string());
+            cx.notify();
+            return;
+        }
+        self.queue_files(vec![Source::Workspace(file.clone())], cx);
+        self.focus(window, cx);
+    }
+
     fn queue_files(&mut self, mut sources: Vec<Source>, cx: &mut Context<Self>) {
         if self.runner_destination() {
             self.attachments.error = Some(RUNNER_ATTACHMENTS_UNAVAILABLE.into());
@@ -249,7 +265,7 @@ impl Launcher {
         let mut seen = std::collections::HashSet::new();
         sources.retain(|source| match source {
             Source::File(path) => seen.insert(path.clone()),
-            Source::Image(_) | Source::Annotation(..) => true,
+            Source::Image(_) | Source::Annotation(..) | Source::Workspace(_) => true,
         });
         if !self.attachments.fits(self.draft.files.len(), sources.len()) {
             self.attachments.error = Some(format!("Attach up to {LIMIT} files per message."));

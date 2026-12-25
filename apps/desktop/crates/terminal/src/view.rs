@@ -208,6 +208,7 @@ impl Render for TerminalPane {
             .on_hover(cx.listener(|_, _, _, cx| cx.notify()))
             .on_scroll(cx.listener(Self::wheel))
             .on_drop(cx.listener(Self::paste_paths))
+            .on_drop(cx.listener(Self::paste_workspace_path))
             .child(self.surface(active, hover, cx));
 
         for button in MouseButton::all() {

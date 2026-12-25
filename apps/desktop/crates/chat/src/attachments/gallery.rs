@@ -57,6 +57,7 @@ impl Chip {
             Transfer::Ready(file) => Some(ComposerFile::Uploaded(file.into())),
             Transfer::Staged if self.task.is_some() => None,
             Transfer::Uploading | Transfer::Staged => match self.source.as_ref()? {
+                Source::Workspace(_) => None,
                 Source::Staged(file) => self.store.as_ref()?.local(file),
                 Source::Path(path) => Some(ComposerFile::Local {
                     name: self.name.clone(),

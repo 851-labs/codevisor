@@ -138,6 +138,10 @@ impl Session {
     pub fn owned(&self) -> bool {
         self.owner == Owner::Pane
     }
+
+    pub fn workspace_path<'a>(&self, file: &'a desktop_core::WorkspaceFile) -> Option<&'a str> {
+        self.owned().then(|| file.path_on(&self.client)).flatten()
+    }
     pub fn output_only(&self) -> bool {
         self.owner == Owner::Installation
     }
