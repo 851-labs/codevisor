@@ -32,12 +32,7 @@ impl ChatPane {
         match self.plan_response(exit, follow_up, cx) {
             Ok(Response::Dismiss(approval)) => return Some(approval),
             Ok(Response::Send(prompt)) => {
-                let id = prompt.message_id.clone();
-                let queued = self.outbox.update(cx, |outbox, cx| {
-                    outbox.push(prompt, Vec::new(), cx);
-                    outbox.entries.messages().any(|message| message.id == id)
-                });
-                if !queued {
+                if !self.push_prompt(prompt, super::PromptSource::Command, cx) {
                     self.error = Some("Couldn’t queue the plan response. Try again.".into());
                     cx.notify();
                     return None;

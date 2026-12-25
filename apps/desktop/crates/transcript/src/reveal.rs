@@ -31,6 +31,7 @@ impl TranscriptPane {
         if self.conversation.is_some() || tool_call_id.trim().is_empty() {
             return;
         }
+        self.cancel_position_restore();
         self.search.cancel_reveal();
         self.quote = Default::default();
         self.tool_reveal = Some(ToolReveal::new(tool_call_id));

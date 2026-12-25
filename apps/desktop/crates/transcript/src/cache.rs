@@ -1,10 +1,12 @@
+mod reading;
 mod snapshot;
 #[cfg(test)]
 mod tests;
 
 use crate::TranscriptPane;
 use desktop_core::{Client, ConnectionId, ServerError};
-use gpui::{App, Context, FollowMode, Global, ListAlignment, ListState, px};
+use gpui::{App, Context, Global};
+pub(crate) use reading::Display;
 use reqwest::StatusCode;
 pub(crate) use snapshot::{Message, Snapshot};
 use std::{
@@ -106,6 +108,7 @@ impl Connections {
             session: id.into(),
             entry: None,
             display: None,
+            reader: Default::default(),
         })
     }
 }
@@ -118,6 +121,7 @@ struct Recent {
 struct Entry {
     session: Rc<str>,
     latest: RefCell<Option<Rc<Snapshot>>>,
+    place: RefCell<reading::Saved>,
 }
 
 impl Recent {
@@ -134,6 +138,7 @@ impl Recent {
             Rc::new(Entry {
                 session,
                 latest: RefCell::default(),
+                place: RefCell::default(),
             })
         });
         self.entries.push_front(entry.clone());
@@ -147,11 +152,7 @@ pub(crate) struct SessionCache {
     session: Rc<str>,
     entry: Option<Weak<Entry>>,
     display: Option<Display>,
-}
-
-pub(crate) struct Display {
-    pub snapshot: Rc<Snapshot>,
-    pub list: ListState,
+    reader: reading::Reader,
 }
 
 impl SessionCache {
@@ -185,15 +186,14 @@ impl SessionCache {
         };
         let entry = recent.open(self.session.clone());
         self.entry = Some(Rc::downgrade(&entry));
+        self.reader.open(&entry);
         let Some(snapshot) = entry.latest.borrow().clone() else {
             return;
         };
         if snapshot.messages.is_empty() {
             return;
         }
-        let list = ListState::new(snapshot.messages.len(), ListAlignment::Top, px(320.));
-        list.set_follow_mode(FollowMode::Tail);
-        self.display = Some(Display { snapshot, list });
+        self.display = Some(self.reader.preview(snapshot));
     }
 
     pub fn display(&self) -> Option<&Display> {
@@ -202,7 +202,7 @@ impl SessionCache {
     }
 
     pub fn record(&mut self, snapshot: Snapshot) {
-        self.display = None;
+        self.finish_preview();
         if let Some(entry) = self.entry.as_ref().and_then(Weak::upgrade) {
             let mut latest = entry.latest.borrow_mut();
             if latest

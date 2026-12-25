@@ -138,3 +138,16 @@ fn a_failed_send_does_not_hide_a_later_steer_during_reconciliation() {
     assert_eq!(super::only(&entries).attachments, &[attachment()]);
     assert!(entries.ready().is_none());
 }
+
+#[test]
+fn duplicate_prompts_do_not_report_a_second_composer_send() {
+    let mut messages = super::Deliveries::default();
+    let original = super::prompt("original");
+    assert!(messages.push(original.clone(), vec![]));
+    assert!(!messages.push(super::prompt("original"), vec![]));
+    let mut repeated = original;
+    repeated.message_id = "other".into();
+    assert!(!messages.push(repeated, vec![]));
+    assert_eq!(super::only(&messages).id, "original");
+    assert!(messages.push(super::prompt("fresh"), vec![]));
+}

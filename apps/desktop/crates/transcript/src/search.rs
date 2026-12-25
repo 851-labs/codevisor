@@ -120,6 +120,7 @@ impl TranscriptPane {
         if let Some(viewer) = self.bot_thread.viewer() {
             return viewer.update(cx, |pane, cx| pane.find(window, cx));
         }
+        self.cancel_position_restore();
         self.dismiss_viewer(window, cx);
         self.clear_transcript_selection(window, cx);
         if !self.search.open {

@@ -29,6 +29,18 @@ pub(crate) enum EarlierSteps {
 }
 
 impl TranscriptPane {
+    pub fn follow_latest(&mut self, cx: &mut Context<Self>) {
+        if let Some(cache) = &mut self.cache {
+            cache.follow_latest();
+        }
+        self.search.cancel_reveal();
+        self.quote = Default::default();
+        self.tool_reveal = None;
+        self.earlier_steps = EarlierSteps::Hidden;
+        self.list.set_follow_mode(FollowMode::Tail);
+        cx.notify();
+    }
+
     pub(super) fn scroll_controls(&self, area: Div, cx: &mut Context<Self>) -> Div {
         let pane = cx.weak_entity();
         let jump = self.show_jump();
@@ -67,10 +79,7 @@ impl TranscriptPane {
                 scroll_button("jump-to-latest", "Scroll to bottom", cx)
                     .w(px(30.))
                     .child(icon(IconName::ArrowDown, 15.))
-                    .on_click(cx.listener(|pane, _, _, cx| {
-                        pane.list.set_follow_mode(FollowMode::Tail);
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|pane, _, _, cx| pane.follow_latest(cx))),
             );
         }
         area.child(controls)

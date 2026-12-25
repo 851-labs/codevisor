@@ -1,8 +1,9 @@
 use super::*;
 use crate::{api::Item, tests::page};
+use gpui::px;
 use serde_json::json;
 
-fn client() -> Client {
+pub(super) fn client() -> Client {
     Client::new("http://localhost", None).unwrap()
 }
 
@@ -28,7 +29,7 @@ fn save(cache: &mut SessionCache, cursor: u64, text: &str) {
     cache.record(snapshot(cursor, vec![prompt]));
 }
 
-fn reopen(store: &mut Connections, client: &Client, id: &str) -> SessionCache {
+pub(super) fn reopen(store: &mut Connections, client: &Client, id: &str) -> SessionCache {
     let mut cache = store.session(client, id).unwrap();
     cache.restore(store);
     cache
@@ -275,4 +276,37 @@ fn limits_keep_the_newest_messages_in_order_and_truncate_at_unicode_boundaries()
         assert!(message.text.len() <= MAX_MESSAGE_BYTES);
         assert!(message.text.ends_with("🦐…"));
     }
+}
+
+pub(super) fn reading_items() -> Vec<Item> {
+    (1..6)
+        .map(|sequence| Item {
+            id: format!("note-{sequence}"),
+            sequence,
+            ..item("user", "An ordinary message")
+        })
+        .collect()
+}
+
+#[test]
+fn reopening_a_cached_conversation_keeps_the_readers_place_after_an_interrupted_refresh() {
+    let mut store = Connections::default();
+    let client = client();
+    store.register(client.connection_id());
+    reopen(&mut store, &client, "chat").record(snapshot(8, reading_items()));
+
+    let top = gpui::ListOffset {
+        item_ix: 1,
+        offset_in_item: px(17.),
+    };
+    let reading = reopen(&mut store, &client, "chat");
+    let list = &reading.display().unwrap().list;
+    assert!(list.is_following_tail());
+    list.scroll_to(top);
+    drop(reading);
+
+    let back = reopen(&mut store, &client, "chat");
+    let restored = &back.display().unwrap().list;
+    assert_eq!(restored.logical_scroll_top(), top);
+    assert!(!restored.is_following_tail());
 }

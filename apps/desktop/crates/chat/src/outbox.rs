@@ -15,6 +15,7 @@ use crate::{
     attachments::Chip,
     retention::SessionKey,
     session::{Detail, SessionReads},
+    submission::PromptSource,
 };
 use delivery::{Attempt, Deliveries, QueueSnapshot};
 pub(crate) use delivery::{Message, Notice};
@@ -88,6 +89,39 @@ struct Finished {
     error: Option<String>,
 }
 impl EventEmitter<Finished> for Outbox {}
+
+impl ChatPane {
+    pub(super) fn push_prompt(
+        &mut self,
+        prompt: Prompt,
+        source: PromptSource,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.can_compose(cx)
+            || !self.outbox.read(cx).active()
+            || prompt.delivery.is_bot() != self.bot.conversation()
+        {
+            return false;
+        }
+        let files = match source {
+            PromptSource::Draft => self.files.clone(),
+            PromptSource::Command => Vec::new(),
+        };
+        if !self
+            .outbox
+            .update(cx, |outbox, cx| outbox.push(prompt, files, cx))
+        {
+            return false;
+        }
+        if matches!(source, PromptSource::Draft) {
+            self.files.clear();
+        }
+        self.transcript
+            .update(cx, |pane, cx| pane.follow_latest(cx));
+        cx.notify();
+        true
+    }
+}
 
 impl Outbox {
     fn new(api: SessionApi) -> Self {
@@ -179,10 +213,12 @@ impl Outbox {
         self.drain(cx);
     }
 
-    pub fn push(&mut self, mut prompt: Prompt, files: Vec<Entity<Chip>>, cx: &mut Context<Self>) {
-        if !self.bot.writable() || prompt.delivery.is_bot() != self.bot.conversation() {
-            return;
-        }
+    fn push(
+        &mut self,
+        mut prompt: Prompt,
+        files: Vec<Entity<Chip>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let bot = prompt.delivery.is_bot();
         if bot {
             prompt.attachments = files
@@ -196,12 +232,15 @@ impl Outbox {
             Self::observe_upload(chip, cx);
         }
         self.empty_queue_at = None;
-        self.entries.push(prompt, files);
+        if !self.entries.push(prompt, files) {
+            return false;
+        }
         if bot {
             self.schedule_progress(cx);
         }
         self.scroll.scroll_to_bottom();
         self.drain(cx);
+        true
     }
 
     fn observe_upload(chip: &Entity<Chip>, cx: &mut Context<Self>) {
