@@ -69,11 +69,11 @@ pub(super) fn build(builder: WebViewBuilder, context: &WebContext, model: bool) 
 }
 
 pub(super) fn install(web: &WebView, events: &Events) {
-    if events.is_model() {
+    {
         let events = events.clone();
         web.connect_load_changed(move |_, state| {
             if state == webkit2gtk::LoadEvent::Finished {
-                events.send(super::Event::ModelLoaded);
+                events.preview_loaded();
             }
         });
     }
@@ -109,18 +109,22 @@ pub(super) fn install(web: &WebView, events: &Events) {
 }
 
 impl super::WebView {
-    pub(crate) fn model_query(
+    pub(crate) fn preview_query(
         &self,
-        script: &str,
+        query: crate::platform::PreviewQuery<'_>,
         sender: futures::channel::oneshot::Sender<String>,
     ) {
         use javascriptcore::ValueExt;
-        if !self.page.events.is_model() {
+        let Some(script) = query.script(&self.page.events) else {
             return;
-        }
+        };
         self.page.web.evaluate_javascript(
-            script,
-            Some("CodevisorModel"),
+            &script,
+            Some(if self.page.events.is_model() {
+                "CodevisorModel"
+            } else {
+                "CodevisorHtmlScroll"
+            }),
             None,
             None::<&gtk::gio::Cancellable>,
             move |result| {

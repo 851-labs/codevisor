@@ -71,7 +71,7 @@ impl ModelPreview {
             }
             while let Ok(event) = rx.recv().await {
                 match event {
-                    Event::Failed(_) | Event::ModelLoaded => break,
+                    Event::Failed(_) | Event::PreviewLoaded(_) => break,
                     #[cfg(target_os = "windows")]
                     Event::Cancelled => break,
                     #[cfg(not(target_os = "macos"))]
@@ -137,7 +137,7 @@ async fn open(
                 web.load_preview(PAGE).map_err(|_| UNAVAILABLE)?;
                 sent = true;
             }
-            Event::ModelLoaded if sent => return asset.show(web).await,
+            Event::PreviewLoaded(Preview::Model) if sent => return asset.show(web).await,
             Event::Failed(_) => break,
             #[cfg(target_os = "windows")]
             Event::Cancelled => break,

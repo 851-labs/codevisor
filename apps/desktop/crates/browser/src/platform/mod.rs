@@ -28,6 +28,8 @@ mod links;
 mod loading;
 mod popup;
 pub(crate) use popup::{PendingPopup, PopupRequest};
+mod query;
+pub(crate) use query::{PreviewQuery, ScrollPosition};
 
 use crate::{
     BrowserEvent, BrowserLinkDestination, BrowserRoute, location,
@@ -90,7 +92,7 @@ pub enum Event {
     Download(String, Box<dyn crate::downloads::Transfer>),
     DownloadFailed,
     Ready,
-    ModelLoaded,
+    PreviewLoaded(Preview),
     #[cfg(target_os = "windows")]
     Cancelled,
     #[cfg(target_os = "linux")]
@@ -168,9 +170,15 @@ impl Events {
         }
     }
 
+    fn preview_loaded(&self) {
+        if let Some(kind) = self.preview {
+            self.send(Event::PreviewLoaded(kind));
+        }
+    }
+
     pub fn send(&self, event: Event) {
-        if matches!(event, Event::ModelLoaded) {
-            if !self.is_model() {
+        if let Event::PreviewLoaded(kind) = &event {
+            if self.preview != Some(*kind) {
                 return;
             }
         } else if self.is_preview() && !event.for_preview() {

@@ -1,4 +1,5 @@
 mod document;
+mod reload;
 mod surface;
 
 use desktop_ui::{column, muted};
@@ -105,7 +106,7 @@ impl HtmlPreview {
         if !self
             .surface
             .as_mut()
-            .is_some_and(|surface| surface.apply(&page.html, self.revision))
+            .is_some_and(|surface| surface.apply(&page.html, self.revision, cx))
         {
             self.unsupported(cx);
         }
