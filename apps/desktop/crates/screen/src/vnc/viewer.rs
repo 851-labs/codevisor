@@ -25,6 +25,10 @@ pub(super) enum Mode {
 }
 
 impl Mode {
+    pub(super) fn local_pointer(self) -> bool {
+        self != Self::Preview
+    }
+
     pub(super) fn for_target(target: &Target, lease: bool) -> Self {
         match target {
             Target::Desktop if lease => Self::Negotiated,
@@ -87,14 +91,6 @@ impl<'a> Viewer<'a> {
         if self.mode == Mode::Negotiated {
             self.wire.send(json!({"type":"release"})).await?;
         }
-        self.refresh_pointer().await
-    }
-
-    async fn refresh_pointer(&mut self) -> Result<()> {
-        self.wire
-            .quality(self.quality.level, self.control.granted)
-            .await?;
-        self.vnc.input(X11Event::FullRefresh).await?;
         Ok(())
     }
 
@@ -143,7 +139,9 @@ impl<'a> Viewer<'a> {
         let picture = self.frame.snapshot();
         let stats = traffic.lock().unwrap().snapshot(picture.is_some());
         if self.quality.observe(stats, picture.is_some(), self.updates) {
-            self.wire.quality(stats.level, self.control.granted).await?;
+            self.wire
+                .quality(stats.level, self.mode.local_pointer())
+                .await?;
         }
         if let Some(picture) = picture {
             pictures.send_replace(Some(Arc::new(picture)));
@@ -172,7 +170,6 @@ impl<'a> Viewer<'a> {
             }
             Some("granted") if self.control.grant() => {
                 self.updates.send_modify(|s| s.access = Access::Granted);
-                self.refresh_pointer().await?;
             }
             Some("revoked") if self.control.granted => {
                 self.control.release();
@@ -181,7 +178,6 @@ impl<'a> Viewer<'a> {
                 let name = event["by"].as_str().unwrap_or("Another viewer");
                 self.updates
                     .send_modify(|s| s.access = Access::Denied(format!("{name} took control.")));
-                self.refresh_pointer().await?;
             }
             _ => {}
         }
@@ -189,7 +185,6 @@ impl<'a> Viewer<'a> {
     }
 
     async fn control(&mut self, request: Option<u64>) -> Result<()> {
-        let granted = self.control.granted;
         let wanted = request.is_some();
         let negotiated = self.mode == Mode::Negotiated;
         let Some(access) = self.control.set(wanted, negotiated, Instant::now()) else {
@@ -210,9 +205,6 @@ impl<'a> Viewer<'a> {
             s.request = request;
             s.access = access;
         });
-        if granted != self.control.granted {
-            self.refresh_pointer().await?;
-        }
         Ok(())
     }
 
@@ -224,6 +216,7 @@ impl<'a> Viewer<'a> {
             self.wire.send(clipboard_frame(msg)).await?;
         } else {
             match action {
+                ClipboardAction::Publish(..) => return Ok(()),
                 ClipboardAction::Send(text) => self.vnc.input(X11Event::CopyText(text)).await?,
                 ClipboardAction::Get => self.updates.send_modify(|s| {
                     if let Some(text) = self.clip.clone() {
@@ -282,21 +275,20 @@ impl<'a> Viewer<'a> {
                 self.changes
                     .send_modify(|requested| requested.set_scale(scale));
             }
-            Command::ShareClipboard(true)
-                if self.relay
-                    && self.control.granted
-                    && self.transfer.is_none()
-                    && Sharing::start(self.updates) =>
+            Command::ShareClipboard(Some(mode))
+                if self.relay && self.control.granted && self.transfer.is_none() =>
             {
-                self.wire.send(clipboard_mode(true)).await?;
+                if Sharing::start(self.updates, mode) {
+                    self.wire.send(clipboard_mode(true)).await?;
+                }
             }
-            Command::ShareClipboard(false) if self.relay && self.control.granted => {
+            Command::ShareClipboard(None) if self.relay && self.control.granted => {
                 self.stop_clipboard().await?;
             }
             Command::Clipboard(action)
                 if self.control.granted
                     && self.transfer.is_none()
-                    && self.updates.borrow().sharing.manual() =>
+                    && action.allowed(&self.updates.borrow()) =>
             {
                 self.clipboard(action).await?;
             }
@@ -315,173 +307,4 @@ fn clipboard_frame(message: Value) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        input::{Input, Pointer},
-        vnc::quality::Level,
-    };
-    use futures::StreamExt;
-    use rfb::PixelFormat;
-    use tokio::io::{DuplexStream, duplex};
-    use tokio_tungstenite::tungstenite::Message;
-
-    async fn fixture() -> (DuplexStream, VncClient) {
-        let (stream, mut data) = duplex(4096);
-        let mut transcript = b"RFB 003.008\n\x01\x01\0\0\0\0\0\x04\0\x03".to_vec();
-        transcript.extend(Vec::<u8>::from(PixelFormat::bgra()));
-        transcript.extend(b"\0\0\0\x04Test");
-        data.write_all(&transcript).await.unwrap();
-        let vnc = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            crate::vnc::negotiate(stream),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        (data, vnc)
-    }
-
-    #[tokio::test]
-    async fn preview_requests_pixels_but_never_negotiates_control_or_shares_clipboard() {
-        use futures::FutureExt;
-        let (_data, vnc) = fixture().await;
-        let target = Target::ComputerUse(uuid::Uuid::from_u128(2));
-        let display = target.display_id().unwrap();
-        for lease in [false, true] {
-            let (updates, state) = watch::channel(Default::default());
-            let (wire, mut output) = Output::channel();
-            let (changes, requested) = watch::channel(Requested::default());
-            let mode = Mode::for_target(&target, lease);
-            let mut viewer = Viewer::new(&vnc, &updates, wire, mode, &display, changes);
-            viewer.start().await.unwrap();
-            assert_eq!(
-                output.next().now_or_never().flatten(),
-                Some(Message::binary(Level::Lossless.encodings(false)))
-            );
-            let rect = rfb::Rect {
-                x: 0,
-                y: 0,
-                width: 4,
-                height: 3,
-            };
-            viewer
-                .frame(VncEvent::SetResolution(rfb::Screen {
-                    width: 4,
-                    height: 3,
-                }))
-                .unwrap();
-            viewer.frame(VncEvent::RawImage(rect, vec![7; 48])).unwrap();
-            let (pictures, frames) = watch::channel(None);
-            viewer.tick(&Mutex::default(), &pictures).await.unwrap();
-            let picture = frames.borrow().clone().unwrap();
-            assert_eq!(
-                picture.stripes[0].as_bytes(0).unwrap(),
-                [7, 7, 7, 255].repeat(12)
-            );
-
-            viewer.command(Command::Control(Some(1))).await.unwrap();
-            viewer.message(json!({"type":"granted"})).await.unwrap();
-            let pointer = Pointer { x: 0.25, y: 0.5 };
-            viewer
-                .command(Command::Input(Input::Button(pointer, 0, true, 1, 0)))
-                .await
-                .unwrap();
-            viewer
-                .message(json!({"type":"clipboard-host","richContent":true}))
-                .await
-                .unwrap();
-            viewer.command(Command::ShareClipboard(true)).await.unwrap();
-            viewer.frame(VncEvent::Text("ignored".into())).unwrap();
-            viewer
-                .command(Command::Clipboard(ClipboardAction::Get))
-                .await
-                .unwrap();
-            viewer
-                .command(Command::Resize(Some((800, 600)), None))
-                .await
-                .unwrap();
-            assert_eq!(state.borrow().access, Access::Viewing);
-            assert!(state.borrow().clipboard.is_none());
-            assert!(!state.borrow().sharing.available());
-            assert!(!requested.has_changed().unwrap());
-            assert!(output.next().now_or_never().is_none());
-        }
-    }
-
-    #[tokio::test]
-    async fn input_and_opted_in_clipboard_sharing_track_the_current_vnc_grant() {
-        use futures::FutureExt;
-        let (_data, vnc) = fixture().await;
-        let (updates, state) = watch::channel(Default::default());
-        let (wire, mut output) = Output::channel();
-        let (changes, _) = watch::channel(Requested::default());
-        let mut viewer = Viewer::new(&vnc, &updates, wire, Mode::Negotiated, "vnc:2", changes);
-        viewer.start().await.unwrap();
-        let release = Message::text(json!({"type":"release"}).to_string());
-        let encodings = |local| Message::binary(Level::Lossless.encodings(local));
-        assert_eq!(output.next().now_or_never().flatten(), Some(release));
-        assert_eq!(
-            output.next().now_or_never().flatten(),
-            Some(encodings(false))
-        );
-        viewer
-            .frame(VncEvent::SetResolution(rfb::Screen {
-                width: 4,
-                height: 3,
-            }))
-            .unwrap();
-        let click = || Command::Input(Input::Button(Pointer { x: 1., y: 0. }, 0, true, 1, 0));
-        viewer.command(Command::Control(Some(3))).await.unwrap();
-        assert_eq!(state.borrow().access, Access::Requesting);
-        assert!(matches!(
-            output.next().now_or_never().flatten(),
-            Some(Message::Text(_))
-        ));
-        viewer.command(click()).await.unwrap();
-        assert!(output.next().now_or_never().is_none());
-        viewer.message(json!({"type":"granted"})).await.unwrap();
-        assert_eq!(state.borrow().access, Access::Granted);
-        assert_eq!(
-            output.next().now_or_never().flatten(),
-            Some(encodings(true))
-        );
-        viewer.command(click()).await.unwrap();
-        assert_eq!(
-            output.next().now_or_never().flatten(),
-            Some(Message::binary(vec![5, 1, 0, 3, 0, 0]))
-        );
-        updates.send_modify(|view| view.phase = crate::session::Phase::Live);
-        viewer.command(Command::ShareClipboard(true)).await.unwrap();
-        assert!(output.next().now_or_never().is_none());
-        viewer
-            .message(json!({"type":"clipboard-host","richContent":true}))
-            .await
-            .unwrap();
-        let sharing =
-            |on| Message::text(json!({"type":"clipboard-viewer","sharing":on}).to_string());
-        assert_eq!(output.next().now_or_never().flatten(), Some(sharing(false)));
-        assert!(!state.borrow().sharing.active());
-        viewer.command(Command::ShareClipboard(true)).await.unwrap();
-        assert_eq!(output.next().now_or_never().flatten(), Some(sharing(true)));
-        assert!(state.borrow().sharing.active());
-        viewer
-            .message(json!({"type":"revoked","by":"Viewer"}))
-            .await
-            .unwrap();
-        assert_eq!(output.next().now_or_never().flatten(), Some(sharing(false)));
-        assert!(!state.borrow().sharing.active());
-        assert_eq!(
-            output.next().now_or_never().flatten(),
-            Some(encodings(false))
-        );
-        assert_eq!(viewer.buttons, 0);
-        assert!(matches!(state.borrow().access, Access::Denied(_)));
-        viewer.command(Command::ShareClipboard(true)).await.unwrap();
-        viewer
-            .command(Command::Input(Input::Text("Hello".into())))
-            .await
-            .unwrap();
-        assert!(output.next().now_or_never().is_none());
-    }
-}
+mod tests;

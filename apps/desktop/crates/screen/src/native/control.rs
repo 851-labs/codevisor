@@ -208,20 +208,23 @@ pub(super) async fn run(
                     None => continue,
                 },
                 Command::Simulator(msg) if simulator => (SIMULATOR, msg),
-                Command::ShareClipboard(true) if lease.is_some() && transfer.is_none() => {
-                    if !Sharing::start(updates) {
+                Command::ShareClipboard(Some(mode))
+                    if !simulator && lease.is_some() && transfer.is_none() =>
+                {
+                    if !Sharing::start(updates, mode) {
                         continue;
                     }
                     (CLIPBOARD_SHARING, clipboard_mode(true))
                 }
-                Command::ShareClipboard(false) if lease.is_some() => {
+                Command::ShareClipboard(None) if lease.is_some() => {
                     stop_clipboard(&channels, &mut transfer, updates).await?;
                     continue;
                 }
                 Command::Clipboard(action)
                     if lease.is_some()
                         && transfer.is_none()
-                        && updates.borrow().sharing.manual() =>
+                        && !simulator
+                        && action.allowed(&updates.borrow()) =>
                 {
                     let (t, msg) = Transfer::begin(action);
                     transfer = Some(t);

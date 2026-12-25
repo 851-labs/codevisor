@@ -1,10 +1,14 @@
+mod changes;
+mod watch;
+pub(crate) use watch::SharedClipboard;
+
 use crate::{
     ScreenPane,
     clipboard::{ClipboardAction, LIMIT, Sharing},
     session::{Command, Snapshot},
     view::{item, menu_button},
 };
-use desktop_ui::{icon, muted};
+use desktop_ui::{clipboard::ClipboardObserver, icon, muted};
 use gpui::{prelude::*, *};
 use gpui_component::{Selectable, button::Button};
 use gpui_kit_assets::IconName as Icon;
@@ -12,6 +16,17 @@ use std::sync::Arc;
 
 impl ScreenPane {
     pub(super) fn clipboard_button(&self, cx: &mut Context<Self>) -> Button {
+        if let Some(share) = &self.shared_clipboard {
+            let (symbol, label) = if share.connected() {
+                (Icon::Check, "Shared clipboard is on")
+            } else {
+                (Icon::Pause, "Shared clipboard is paused")
+            };
+            return menu_button(cx, "Clipboard", Icon::Clipboard)
+                .selected(true)
+                .child(icon(symbol, 12.))
+                .tooltip(label);
+        }
         let receiving = self.clipboard_access() && self.view.sharing.active();
         menu_button(cx, "Clipboard", Icon::Clipboard)
             .selected(receiving)
@@ -25,7 +40,24 @@ impl ScreenPane {
             )
     }
 
-    pub(super) fn clipboard_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn clipboard_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if let Some(share) = &self.shared_clipboard {
+            let message = if share.connected() {
+                "New plain text is shared both ways while you control this desktop."
+            } else {
+                "Sharing is paused. Take control to resume."
+            };
+            return vec![
+                item(cx, "Stop Sharing Clipboard", |pane, _, _| {
+                    pane.stop_sharing()
+                }),
+                hint(message, cx),
+            ];
+        }
         if !self.clipboard_access() {
             return vec![hint("Request control to use the clipboard.", cx)];
         }
@@ -38,6 +70,13 @@ impl ScreenPane {
         }
         let request = self.view.request;
         let mut items = Vec::new();
+        if self.can_link() && ClipboardObserver::supported(window) {
+            items.push(item(cx, "Use Shared Clipboard…", move |pane, _, _| {
+                if pane.can_link() && pane.view.request == request {
+                    pane.menu = Some("Share Clipboard");
+                }
+            }));
+        }
         if sharing.available() && (!self.view.clipboard_busy || sharing.active()) {
             items.push(self.sharing_toggle(cx));
             items.push(hint("Receive plain text while you control this desktop. Choose Copy to update your clipboard.", cx));
@@ -61,6 +100,35 @@ impl ScreenPane {
         items
     }
 
+    fn can_link(&self) -> bool {
+        self.shared_clipboard.is_none() && self.manual_clipboard() && self.view.sharing.available()
+    }
+
+    pub(super) fn review_clipboard(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let request = self.view.request;
+        vec![
+            div()
+                .px_2()
+                .pt_1()
+                .child("Share clipboard text both ways?")
+                .into_any_element(),
+            hint(
+                "New plain text up to 64 KiB copied on either machine replaces the other clipboard.",
+                cx,
+            ),
+            hint(
+                "Sharing pauses when you leave. When you take control again, text copied in other apps can be sent to this desktop. Avoid copying passwords or other secrets.",
+                cx,
+            ),
+            item(cx, "Cancel", |_, _, _| {}),
+            item(cx, "Start Sharing", move |pane, w, cx| {
+                if pane.view.request == request {
+                    pane.start_sharing(w, cx)
+                }
+            }),
+        ]
+    }
+
     fn sharing_toggle(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.view.sharing.active();
         let label = if enabled {
@@ -70,12 +138,17 @@ impl ScreenPane {
         };
         let request = self.view.request;
         item(cx, label, move |pane, _, _| {
-            if pane.clipboard_access()
+            if pane.shared_clipboard.is_none()
+                && pane.clipboard_access()
                 && pane.view.request == request
                 && pane.view.sharing.available()
                 && pane.view.sharing.active() == enabled
             {
-                pane.send(Command::ShareClipboard(!enabled));
+                pane.send(Command::ShareClipboard(
+                    request
+                        .filter(|_| !enabled)
+                        .map(crate::clipboard::Mode::Receive),
+                ));
             }
         })
     }
@@ -123,7 +196,10 @@ impl ScreenPane {
     }
 
     fn manual_clipboard(&self) -> bool {
-        self.clipboard_access() && !self.view.clipboard_busy && self.view.sharing.manual()
+        self.shared_clipboard.is_none()
+            && self.clipboard_access()
+            && !self.view.clipboard_busy
+            && self.view.sharing.manual()
     }
 
     fn send_clipboard(&self, cx: &mut Context<Self>) {

@@ -58,6 +58,7 @@ pub struct ScreenPane {
     buttons: u8,
     pointer: input::Pointer,
     capture: input::Control,
+    shared_clipboard: Option<viewer::SharedClipboard>,
     keyboard: input::Keyboard,
     composition: input::Composition,
     scroll: input::Scroll,
@@ -89,11 +90,11 @@ impl ScreenPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        cx.on_blur(&focus, window, |pane, _, cx| pane.release(cx))
+        cx.on_blur(&focus, window, |pane, _, cx| pane.lose_focus(cx))
             .detach();
         cx.observe_window_activation(window, |pane, w, cx| {
             if !w.is_window_active() {
-                pane.release(cx)
+                pane.lose_focus(cx)
             }
         })
         .detach();
@@ -121,6 +122,7 @@ impl ScreenPane {
             buttons: 0,
             pointer: input::Pointer { x: 0., y: 0. },
             capture: Default::default(),
+            shared_clipboard: None,
             keyboard: Default::default(),
             composition: Default::default(),
             scroll: Default::default(),
@@ -181,6 +183,7 @@ impl ScreenPane {
             self.settings = None;
         }
         self.accept_control(&next);
+        self.observe_sharing(&next);
         self.receive_clipboard(&next, cx);
         if !next.live() || next.selected != self.view.selected {
             self.resolution.reset();
@@ -215,6 +218,7 @@ impl ScreenPane {
     }
 
     fn disconnect(&mut self, cx: &mut App) {
+        self.stop_sharing();
         self.suspend_input();
         self.drop_control();
         self.link = None;

@@ -143,6 +143,17 @@ impl ScreenPane {
     }
 
     pub(crate) fn release(&mut self, cx: &mut Context<Self>) {
+        self.stop_sharing();
+        self.lose_focus(cx);
+    }
+
+    pub(crate) fn lose_focus(&mut self, cx: &mut Context<Self>) {
+        if let Some(share) = &mut self.shared_clipboard {
+            share.pause();
+        }
+        if self.menu == Some("Share Clipboard") {
+            self.menu = None;
+        }
         self.suspend_input();
         self.drop_control();
         cx.notify();
