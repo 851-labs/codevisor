@@ -1,19 +1,24 @@
+mod clip;
 mod figure;
+mod pacing;
+mod request;
 use crate::{conversation::Motion, mascot::Mascot};
-use anyhow::{Result, ensure};
-use desktop_core::{Client, checked};
+use clip::Clip;
+use desktop_core::Client;
 use desktop_ui::run;
 use figure::Figure;
-use gpui::{App, AppContext, Context, Entity, Image, ImageFormat, RenderImage, Task};
+use gpui::{App, AppContext, Context, Entity, IntoElement, RenderImage, RenderOnce, Task, Window};
 use lru::LruCache;
-use reqwest::Method;
+use request::Download;
 use std::{num::NonZeroUsize, sync::Arc};
 use tokio::sync::Semaphore;
+
+static DECODE: Semaphore = Semaphore::const_new(3);
 
 #[derive(Clone)]
 pub(crate) struct Artwork(Entity<Cache>);
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Pose {
     Portrait,
     Figure,
@@ -30,8 +35,22 @@ struct Picture {
 
 enum Entry {
     Loading { _request: Task<()> },
-    Ready(Figure),
+    Ready(Asset),
     Unavailable,
+}
+
+#[derive(Clone)]
+enum Asset {
+    Still(Arc<RenderImage>),
+    Loop(Entity<Clip>),
+}
+
+#[derive(IntoElement)]
+pub(crate) struct LiveFigure {
+    artwork: Artwork,
+    mascot: Mascot,
+    still: Arc<RenderImage>,
+    motion: Motion,
 }
 
 struct Cache {
@@ -64,25 +83,51 @@ impl Artwork {
     }
 
     pub fn portrait(&self, mascot: &Mascot, cx: &mut App) -> Option<Arc<RenderImage>> {
-        self.0
-            .update(cx, |cache, cx| cache.lookup(mascot, Pose::Portrait, cx))
-            .map(|portrait| portrait.image)
+        self.still(mascot, Pose::Portrait, cx)
     }
 
-    pub fn figure(&self, mascot: &Mascot, motion: Motion, cx: &mut App) -> Option<Figure> {
-        let pose = if cx.reduce_motion() {
-            Pose::Figure
-        } else {
-            Pose::from(motion)
-        };
-        self.0.update(cx, |cache, cx| {
-            let still = cache.lookup(mascot, Pose::Figure, cx);
-            if pose == Pose::Figure {
-                still
-            } else {
-                cache.lookup(mascot, pose, cx).or(still)
-            }
+    fn still(&self, mascot: &Mascot, pose: Pose, cx: &mut App) -> Option<Arc<RenderImage>> {
+        match self
+            .0
+            .update(cx, |cache, cx| cache.lookup(mascot, pose, cx))
+        {
+            Some(Asset::Still(image)) => Some(image),
+            _ => None,
+        }
+    }
+
+    pub fn figure(&self, mascot: &Mascot, motion: Motion, cx: &mut App) -> Option<LiveFigure> {
+        Some(LiveFigure {
+            artwork: self.clone(),
+            mascot: mascot.clone(),
+            still: self.still(mascot, Pose::Figure, cx)?,
+            motion,
         })
+    }
+}
+
+impl RenderOnce for LiveFigure {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.play(window, cx)
+            .unwrap_or_else(|| Figure::new(self.still))
+    }
+}
+
+impl LiveFigure {
+    fn play(&self, window: &mut Window, cx: &mut App) -> Option<Figure> {
+        if !window.is_window_active() || !window.is_visible() || cx.reduce_motion() {
+            return None;
+        }
+        let cache = &self.artwork.0;
+        let pose = pacing::current(cache.entity_id(), self.motion.into(), window, cx);
+        if pose == Pose::Figure {
+            return None;
+        }
+        let clip = cache.update(cx, |cache, cx| cache.lookup(&self.mascot, pose, cx));
+        match clip {
+            Some(Asset::Loop(clip)) => Clip::play(clip, window, cx),
+            _ => None,
+        }
     }
 }
 
@@ -98,7 +143,7 @@ impl From<Motion> for Pose {
 }
 
 impl Cache {
-    fn lookup(&mut self, mascot: &Mascot, pose: Pose, cx: &mut Context<Self>) -> Option<Figure> {
+    fn lookup(&mut self, mascot: &Mascot, pose: Pose, cx: &mut Context<Self>) -> Option<Asset> {
         let picture = Picture {
             mascot: mascot.clone(),
             pose,
@@ -111,20 +156,18 @@ impl Cache {
 
         let client = self.client.clone();
         let permits = self.permits.clone();
-        let renderer = cx.svg_renderer();
         let key = picture.clone();
         let source = picture.clone();
         let request = run(
             cx,
-            async move {
-                let _permit = permits.acquire().await?;
-                let image = source.load(&client).await?;
-                tokio::task::spawn_blocking(move || image.to_image_data(renderer)).await?
-            },
-            move |cache, result, _| {
+            async move { source.load(client, permits).await },
+            move |cache, result, cx| {
                 if let Some(entry) = cache.images.peek_mut(&key) {
                     *entry = match result {
-                        Ok(data) => Entry::Ready(Figure::new(data)),
+                        Ok(Download::Still(data)) => Entry::Ready(Asset::Still(data)),
+                        Ok(Download::Loop(bytes)) => {
+                            Entry::Ready(Asset::Loop(cx.new(|_| Clip::new(bytes))))
+                        }
                         Err(_) => Entry::Unavailable,
                     };
                 }
@@ -143,25 +186,8 @@ impl Cache {
 
 impl Entry {
     fn release(self, cx: &mut App) {
-        if let Self::Ready(image) = self {
-            cx.drop_image(image.image, None);
+        if let Self::Ready(Asset::Still(image)) = self {
+            cx.drop_image(image, None);
         }
-    }
-}
-
-impl Picture {
-    async fn load(&self, client: &Client) -> Result<Image> {
-        let (path, format) = match self.pose {
-            Pose::Portrait => ("/v1/bot-mascots/image?framing=portrait", ImageFormat::Png),
-            Pose::Figure => ("/v1/bot-mascots/image?framing=figure", ImageFormat::Png),
-            Pose::Idle => ("/v1/bot-mascots/animation?loop=idle", ImageFormat::Webp),
-            Pose::Working => ("/v1/bot-mascots/animation?loop=working", ImageFormat::Webp),
-            Pose::Waiting => ("/v1/bot-mascots/animation?loop=waiting", ImageFormat::Webp),
-        };
-        let request = client.request(Method::GET, path)?.query(&self.mascot);
-        let response = checked(request.send().await?).await?;
-        let bytes = response.bytes().await?;
-        ensure!(!bytes.is_empty(), "Empty mascot image");
-        Ok(Image::from_bytes(format, bytes.to_vec()))
     }
 }

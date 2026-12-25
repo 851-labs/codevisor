@@ -1,110 +1,15 @@
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
+use desktop_ui::raster::single_frame;
+pub use desktop_ui::raster::{raster, thumbnail};
 use gpui::RenderImage;
-use image::{
-    AnimationDecoder, DynamicImage, Frame, ImageDecoder, ImageFormat, ImageReader, Limits,
-    RgbaImage,
-    codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
-};
+use image::RgbaImage;
 use resvg::{
     tiny_skia::{Pixmap, Transform},
     usvg,
 };
-use std::{
-    io::Cursor,
-    sync::{Arc, LazyLock},
-};
+use std::sync::{Arc, LazyLock};
 
-const MAX_TEXTURE_EDGE: u32 = 8192;
-const MAX_DECODED_BYTES: u64 = 192 * 1024 * 1024;
 pub(super) const VECTOR_EDGE: u32 = 2048;
-
-pub fn raster(bytes: &[u8]) -> Result<Arc<RenderImage>> {
-    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_TEXTURE_EDGE);
-    limits.max_image_height = Some(MAX_TEXTURE_EDGE);
-    limits.max_alloc = Some(MAX_DECODED_BYTES);
-    reader.limits(limits.clone());
-    match reader.format() {
-        Some(ImageFormat::Png) => {
-            let decoder = PngDecoder::with_limits(reader.into_inner(), limits.clone())?;
-            if decoder.is_apng()? {
-                animation(decoder.apng()?, limits)
-            } else {
-                still(decoder, limits, MAX_TEXTURE_EDGE)
-            }
-        }
-        Some(ImageFormat::Gif) => {
-            let mut decoder = GifDecoder::new(reader.into_inner())?;
-            decoder.set_limits(limits.clone())?;
-            animation(decoder, limits)
-        }
-        Some(ImageFormat::WebP) => {
-            let mut decoder = WebPDecoder::new(reader.into_inner())?;
-            if decoder.has_animation() {
-                decoder.set_limits(limits.clone())?;
-                animation(decoder, limits)
-            } else {
-                still(decoder, limits, MAX_TEXTURE_EDGE)
-            }
-        }
-        _ => still(reader.into_decoder()?, limits, MAX_TEXTURE_EDGE),
-    }
-}
-
-pub(super) fn thumbnail(bytes: &[u8], edge: u32) -> Result<Arc<RenderImage>> {
-    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(2048);
-    limits.max_image_height = Some(2048);
-    limits.max_alloc = Some(16 * 1024 * 1024);
-    reader.limits(limits.clone());
-    still(reader.into_decoder()?, limits, edge)
-}
-
-fn still(mut decoder: impl ImageDecoder, limits: Limits, edge: u32) -> Result<Arc<RenderImage>> {
-    let budget = limits.max_alloc.unwrap_or(MAX_DECODED_BYTES);
-    decoder.set_limits(limits)?;
-    let (width, height) = decoder.dimensions();
-    ensure!(
-        decoder.total_bytes() <= budget && u64::from(width) * u64::from(height) <= budget / 4,
-        "Image too large"
-    );
-    let orientation = decoder.orientation()?;
-    let mut image = DynamicImage::from_decoder(decoder)?;
-    image.apply_orientation(orientation);
-    if width.max(height) > edge {
-        image = image.thumbnail(edge, edge);
-    }
-    Ok(single_frame(image.into_rgba8()))
-}
-
-fn single_frame(image: RgbaImage) -> Arc<RenderImage> {
-    let mut frame = Frame::new(image);
-    to_bgra(&mut frame);
-    Arc::new(RenderImage::new([frame]))
-}
-
-fn animation<'a>(
-    decoder: impl AnimationDecoder<'a>,
-    mut limits: Limits,
-) -> Result<Arc<RenderImage>> {
-    let mut frames = Vec::new();
-    for frame in decoder.into_frames() {
-        let mut frame = frame?;
-        limits.reserve((frame.buffer().len() + size_of::<Frame>()) as u64)?;
-        to_bgra(&mut frame);
-        frames.push(frame);
-    }
-    ensure!(!frames.is_empty(), "Image contains no frames");
-    Ok(Arc::new(RenderImage::new(frames)))
-}
-
-fn to_bgra(frame: &mut Frame) {
-    for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-}
 
 pub fn vector(data: &[u8], edge: u32) -> Result<Arc<RenderImage>> {
     let mut options = usvg::Options::default();
