@@ -104,6 +104,24 @@ impl Content {
 }
 
 impl Desk {
+    pub(super) fn leaf_content(&self, id: &str, cx: &gpui::Context<Self>) -> gpui::AnyElement {
+        use desktop_ui::{column, muted};
+        use gpui::prelude::*;
+        self.views
+            .get(id)
+            .map(Content::element)
+            .or_else(|| self.chat_recovery(id, cx))
+            .unwrap_or_else(|| {
+                let kind = self.nav.pane(id).map_or("Workspace", |p| &p.title);
+                column()
+                    .items_center()
+                    .justify_center()
+                    .size_full()
+                    .child(muted(format!("{kind} is unavailable on this machine."), cx))
+                    .into_any_element()
+            })
+    }
+
     pub(in crate::desk) fn needs_view(&self, id: &str) -> bool {
         matches!(self.views.get(id), None | Some(Content::DormantChat(..)))
     }

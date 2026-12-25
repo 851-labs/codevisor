@@ -19,6 +19,7 @@ impl Desk {
         self.sync_agent_pages(cx);
         if refresh_layouts {
             self.state.runner_tabs.project(&self.client, &mut self.nav);
+            self.finish_tab_removal(cx);
             crate::layout::LocalTab::project(&mut self.state.local_tabs, &mut self.nav);
         }
         if let Some(id) = self.state.selected.as_ref()

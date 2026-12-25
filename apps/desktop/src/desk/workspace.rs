@@ -1,7 +1,9 @@
 mod checkout;
 mod closing;
 mod edit;
+mod missing;
 pub(super) use edit::Archives;
+pub(super) use missing::Reset;
 mod review;
 pub(super) use checkout::Checkout;
 mod reopen;

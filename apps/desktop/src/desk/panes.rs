@@ -6,7 +6,7 @@ use crate::layout::{DIVIDER, Tree, floating::Size};
 use desktop_core::navigation::Pane;
 use desktop_inspector::FilePane;
 use desktop_terminal::{TerminalEvent, TerminalPane};
-use desktop_ui::{column, muted, row};
+use desktop_ui::{column, row};
 use gpui::{Context, Focusable, IntoElement, MouseButton, Window, div, prelude::*, px, relative};
 use gpui_component::ActiveTheme;
 
@@ -73,7 +73,15 @@ impl Desk {
             .filter_map(|id| self.displayed_pane(id))
             .cloned()
             .collect::<Vec<_>>();
+        let focus = focus
+            || self
+                .current()
+                .is_some_and(|p| crate::layout::LocalTab::is_blank(p) && self.needs_view(&p.id));
         for pane in &visible {
+            if self.unavailable_chat(pane, cx) {
+                self.views.remove(&pane.id);
+                continue;
+            }
             if self.needs_view(&pane.id)
                 && let Some(content) = self.make_pane(pane, window, cx)
             {
@@ -438,15 +446,7 @@ impl Desk {
 
     pub(super) fn leaf(&self, id: &str, split: bool, cx: &Context<Self>) -> gpui::AnyElement {
         let name = id.to_owned();
-        let content = self.views.get(id).map(Content::element).unwrap_or_else(|| {
-            let kind = self.nav.pane(id).map_or("Workspace", |p| &p.title);
-            column()
-                .items_center()
-                .justify_center()
-                .size_full()
-                .child(muted(format!("{kind} is unavailable on this machine."), cx))
-                .into_any_element()
-        });
+        let content = self.leaf_content(id, cx);
         let focused = self.current().is_some_and(|p| p.id == id);
         column()
             .id(name.clone())
