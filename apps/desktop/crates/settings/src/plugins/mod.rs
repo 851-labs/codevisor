@@ -10,6 +10,7 @@ mod machines;
 mod mcp;
 mod native;
 mod oauth;
+pub(super) mod publishers;
 #[cfg(test)]
 mod tests;
 
@@ -126,9 +127,9 @@ impl Screen for Plugins {
                 Action::go(Page::Native),
             ),
         ];
-        let mut body = ui
-            .stack()
-            .child(ui.actions().child(ui.menu("add", "Add Plugin", items)));
+        let mut body =
+            ui.stack()
+                .child(publishers::manage(ui).child(ui.menu("add", "Add Plugin", items)));
         if self.0.len() > 8 || !ui.query.is_empty() {
             body = body.child(ui.search());
         }
@@ -348,6 +349,7 @@ impl Screen for Detail {
             view = view.child(self.availability.section(ui, s));
         }
         view = view.child(ui.section("", s.list_rows(ui, self.automations)));
+        view = view.children(publishers::installed(ui, s));
         if s.can_remove && !s.builtin() {
             let remove = Call::Delete(s.path())
                 .returning(SettingsTab::Plugins)

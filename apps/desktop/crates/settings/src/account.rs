@@ -16,6 +16,7 @@ use url::Url;
 #[derive(Clone)]
 pub struct CloudSession {
     login: Arc<()>,
+    pub(super) publishers: plugins::publishers::Store,
     origin: String,
     authorization: HeaderValue,
     http: reqwest::Client,
@@ -60,6 +61,7 @@ impl CloudSession {
         let http = builder.build()?;
         Ok(Self {
             login: Arc::new(()),
+            publishers: Default::default(),
             origin: url.origin().ascii_serialization(),
             authorization,
             http,
@@ -109,6 +111,17 @@ impl CloudSession {
         self.request(Method::POST, "plugins/consent")
     }
 
+    pub(super) fn publisher_request(
+        &self,
+        publisher: &plugins::publishers::Publisher,
+        block: bool,
+    ) -> reqwest::RequestBuilder {
+        self.request(
+            if block { Method::PUT } else { Method::DELETE },
+            &format!("plugins/publishers/{}", segment(publisher.id())),
+        )
+    }
+
     pub(super) fn plugin_policy_request(&self) -> reqwest::RequestBuilder {
         self.http.get(format!("{}/plugins/policy", self.origin))
     }
@@ -135,9 +148,10 @@ impl SettingsPane {
             self.set_update_cloud(self.cloud.clone(), cx);
         }
         match self.history.current {
+            Page::Catalog | Page::BlockedPublishers if changed => self.open_current(cx),
             Page::Tab(SettingsTab::Account) if changed => self.open_current(cx),
             Page::Tab(SettingsTab::Account) if !self.busy() => self.reload(cx),
-            Page::Catalog if self.machine.is_some() && !self.busy() => self.reload(cx),
+            Page::Catalog | Page::BlockedPublishers if !self.busy() => self.reload(cx),
             _ => cx.notify(),
         }
     }

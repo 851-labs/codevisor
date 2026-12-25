@@ -72,6 +72,7 @@ pub(super) enum Page {
     Harness(String),
     HarnessAccounts(harnesses::AccountPage),
     Catalog,
+    BlockedPublishers,
     Plugin(String),
     Native,
     PluginList(String, plugins::ListKind),
@@ -89,7 +90,11 @@ impl Page {
             Self::Tab(tab) => *tab,
             Self::Project(_) => Projects,
             Self::Harness(_) | Self::HarnessAccounts(_) => Harnesses,
-            Self::Catalog | Self::Plugin(_) | Self::Native | Self::PluginList(..) => Plugins,
+            Self::Catalog
+            | Self::BlockedPublishers
+            | Self::Plugin(_)
+            | Self::Native
+            | Self::PluginList(..) => Plugins,
         }
     }
 
@@ -100,6 +105,7 @@ impl Page {
             Self::Harness(_) => "Harness",
             Self::HarnessAccounts(_) => "Accounts",
             Self::Catalog => "Browse Plugins",
+            Self::BlockedPublishers => "Blocked Publishers",
             Self::Plugin(_) => "Plugin",
             Self::Native => "Import MCP Servers",
             Self::PluginList(_, kind) => kind.title(),

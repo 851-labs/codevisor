@@ -52,12 +52,6 @@ struct Browse {
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Preferences {
-    blocked_publishers: Vec<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Policy {
     age_ratings: Vec<AgeRating>,
 }
@@ -93,18 +87,18 @@ impl Policy {
     }
 }
 
-async fn preferences(cloud: Option<&CloudSession>) -> Preferences {
+async fn preferences(cloud: Option<&CloudSession>) {
     let Some(cloud) = cloud else {
-        return Preferences::default();
+        return;
     };
-    cloud.get("plugins/preferences").await.unwrap_or_default()
+    let _ = cloud.load_publishers().await;
 }
 
 pub(crate) async fn catalog(
     client: &Client,
     cloud: Option<&CloudSession>,
 ) -> Result<Box<dyn Screen>> {
-    let (catalog, installed, preferences, policy) = tokio::join!(
+    let (catalog, installed, (), policy) = tokio::join!(
         client.get::<Catalog>("/v1/plugins/catalog"),
         client.get("/v1/mcps"),
         preferences(cloud),
@@ -113,7 +107,7 @@ pub(crate) async fn catalog(
     let entries = catalog?
         .entries
         .into_iter()
-        .filter(|entry| entry.listed(&preferences))
+        .filter(|entry| entry.listed())
         .map(|entry| Preview::new(entry, &policy))
         .collect();
     Ok(Box::new(Browse {
@@ -125,19 +119,35 @@ pub(crate) async fn catalog(
 impl Screen for Browse {
     fn body(&self, ui: &Ui) -> Div {
         let mut items = Vec::new();
+        let blocked = ui
+            .pane
+            .cloud
+            .as_ref()
+            .map(|s| s.publishers.snapshot())
+            .unwrap_or_default();
         for preview in self.entries.iter().filter(|p| p.entry.matches(&ui.query)) {
             let entry = &preview.entry;
+            let owner = entry.owner();
+            if entry.hidden_by(&blocked) {
+                continue;
+            }
+            let block = owner.and_then(|owner| publishers::catalog(ui, preview, owner));
             let installed = self
                 .installed
                 .iter()
                 .find(|s| s.catalog_id.as_ref() == Some(&entry.id));
             let (label, action) = match installed {
                 Some(server) => ("Open", Action::go(Page::Plugin(server.id.clone()))),
-                None => ("Add", preview.setup()),
+                None => ("Add", preview.setup(block.clone())),
             };
-            items.push(entry.tile(ui, label, action));
+            items.push(entry.tile(ui, label, action, block));
         }
-        let body = ui.stack().child(ui.search());
+        let body = ui.stack().child(
+            row()
+                .gap(px(8.))
+                .child(div().flex_1().min_w_0().child(ui.search()))
+                .when(ui.pane.cloud.is_some(), |r| r.child(publishers::manage(ui))),
+        );
         if items.is_empty() {
             return body.child(ui.empty(if ui.query.is_empty() {
                 "No plugins available"
@@ -168,15 +178,21 @@ impl Entry {
         self.id.split('/').next().unwrap_or_default()
     }
 
-    fn listed(&self, preferences: &Preferences) -> bool {
-        let publisher = self.publisher_id();
+    fn owner(&self) -> Option<publishers::Publisher> {
+        publishers::Publisher::plugin(&self.id)
+    }
+
+    fn hidden_by(&self, blocked: &std::collections::BTreeSet<publishers::Publisher>) -> bool {
+        !blocked.is_empty()
+            && publishers::Publisher::parse(self.publisher_id())
+                .is_some_and(|p| blocked.contains(&p))
+    }
+
+    fn listed(&self) -> bool {
         matches!(
             self.source.as_deref(),
             None | Some("first-party" | "popular")
-        ) && !preferences
-            .blocked_publishers
-            .iter()
-            .any(|p| p.eq_ignore_ascii_case(publisher))
+        )
     }
 
     fn matches(&self, query: &str) -> bool {
@@ -188,7 +204,13 @@ impl Entry {
         query.split_whitespace().all(|word| text.contains(word))
     }
 
-    fn tile(&self, ui: &Ui, label: &'static str, action: Action) -> gpui::AnyElement {
+    fn tile(
+        &self,
+        ui: &Ui,
+        label: &'static str,
+        action: Action,
+        block: Option<Action>,
+    ) -> gpui::AnyElement {
         let theme = ui.cx.theme();
         let name = self.name.clone();
         let mark = artwork::Artwork::new(ui, &self.id, &name, self.url.as_deref(), 36.);
@@ -227,21 +249,33 @@ impl Entry {
                     .rounded_full()
                     .min_w(px(56.)),
             );
-        let Some(url) = self.docs_url.as_ref().filter(|url| action::safe_link(url)) else {
+        let website = self
+            .docs_url
+            .as_ref()
+            .filter(|url| action::safe_link(url))
+            .map(|url| ui.context_item("Website", Action::link(url.clone())));
+        let block = block.map(|action| ui.context_item("Block Publisher…", action));
+        if website.is_none() && block.is_none() {
             return tile.into_any_element();
-        };
-        let website = ui.context_item("Website", Action::link(url.clone()));
+        }
         tile.id(format!("catalog-{}", self.id))
-            .context_menu(move |menu, _, _| menu.item(website()))
+            .context_menu(move |menu, _, _| {
+                menu.when_some(website.as_ref(), |menu, item| menu.item(item()))
+                    .when_some(block.as_ref(), |menu, item| menu.item(item()))
+            })
             .into_any_element()
     }
 
-    fn details(&self, form: Form) -> Form {
+    fn details(&self, form: Form, block: Option<Action>) -> Form {
         let mut form = self.capabilities.preview_fields(form);
         if let Some(url) = self.docs_url.as_ref().filter(|url| action::safe_link(url)) {
             form = form.extra("Documentation", Action::link(url.clone()));
         }
-        form.extra("Plugin Terms", Action::link(TERMS))
+        form = form.extra("Plugin Terms", Action::link(TERMS));
+        if let Some(block) = block {
+            form = form.extra("Block Publisher…", block);
+        }
+        form
     }
 
     fn install_request(&self, mode: OAuth, values: &Values) -> Result<(Call, Setup)> {
@@ -263,118 +297,4 @@ impl Entry {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn entry() -> Entry {
-        serde_json::from_value(json!({
-            "id":"sample.dev/plugin","publisher":"Example","name":"Plugin","version":"1",
-            "description":"Find messages","install":{"kind":"remote","url":"https://example.test/secret?hidden=1"}
-        })).unwrap()
-    }
-
-    #[test]
-    fn catalog_receipt_matches_the_cloud_contract_without_setup_values_or_tool_details() {
-        let entry: Entry = serde_json::from_value(json!({
-            "id":"io.github.Acme/notes", "publisher":"Acme", "name":"Notes", "version":"1.2.0",
-            "description":"Find notes", "ageRating":13,
-            "install":{"kind":"remote", "url":"https://example.test/private",
-                "fields":[{"key":"header:auth","type":"secret","label":"Key","default":"sensitive"}]},
-            "capabilities":{
-                "tools":[{"name":"lookup","description":"List private notes"},{"name":"edit","effects":"external-write"}],
-                "events":[{"name":"create"}],
-                "panes":[{"title":"Notes","resourceUri":"ui://notes"}],
-                "ingress":[{"name":"updates"}]
-            }
-        })).unwrap();
-        let policy: Policy = serde_json::from_value(json!({
-            "supportedAgeRating":16, "blocks":[],
-            "ageRatings":[
-                {"pluginId":"io.github.Acme/other", "minimumAge":4},
-                {"pluginId":"io.github.Acme/notes", "minimumAge":18}
-            ]
-        }))
-        .unwrap();
-        let preview = Preview::new(entry, &policy);
-        assert!(preview.summary().contains("18+"));
-        let body = serde_json::to_value(preview.receipt()).unwrap();
-        assert_eq!(
-            body,
-            json!({
-                "pluginId":"io.github.Acme/notes",
-                "consentKey":"aab152b146de6abba36b8f8bca0053106d3379271d63a101d2a5cc53ca79e407",
-                "noticeVersion":1,
-                "metadata":{
-                    "name":"Notes","version":"1.2.0","publisher":"io.github.acme",
-                    "description":"Find notes","ageRating":18,
-                    "capabilities":{"tools":2,"events":1,"skills":0,"panes":1,"ingress":1}
-                }
-            })
-        );
-    }
-
-    #[test]
-    fn policy_absence_and_unknown_ratings_keep_the_declared_age() {
-        for ratings in [
-            json!([]),
-            json!([{"pluginId":"sample.dev/other","minimumAge":16}]),
-            json!([{"pluginId":"sample.dev/plugin","minimumAge":17}]),
-        ] {
-            let policy: Policy = serde_json::from_value(json!({"ageRatings":ratings})).unwrap();
-            let mut entry = entry();
-            entry.age_rating = Some(9);
-            let preview = Preview::new(entry, &policy);
-            assert!(preview.summary().contains("9+"));
-            let body = serde_json::to_value(preview.receipt()).unwrap();
-            assert_eq!(body["metadata"]["ageRating"], 9);
-        }
-    }
-
-    #[test]
-    fn optional_authorization_requires_the_selected_mode_and_respects_skip() {
-        let entry = entry();
-        for (mode, on, expected, skip) in [
-            (OAuth::None, false, None, false),
-            (OAuth::Optional, false, Some("none"), true),
-            (OAuth::Optional, true, Some("oauth"), false),
-            (OAuth::Required, false, Some("oauth"), false),
-        ] {
-            let values = Values([("oauth".into(), on.to_string())].into());
-            let (Call::Post(path, body), setup) = entry.install_request(mode, &values).unwrap()
-            else {
-                panic!()
-            };
-            assert_eq!(path, "/v1/plugins/catalog/sample.dev%2Fplugin/install");
-            assert_eq!(body["authType"].as_str(), expected);
-            assert_eq!(matches!(setup, Setup::SkipSignIn), skip);
-        }
-    }
-
-    #[test]
-    fn package_preview_shows_the_executable_without_local_paths_or_arguments() {
-        let mut entry = entry();
-        entry.install = serde_json::from_value(json!({
-            "kind":"package",
-            "command":"/private/bin/runner",
-            "args":["sensitive"]
-        }))
-        .unwrap();
-        let preview = Preview::new(entry, &Policy::default()).summary();
-        assert!(preview.contains("“runner” with 1 argument on the connected machine"));
-        assert!(!preview.contains("private") && !preview.contains("sensitive"));
-        assert!(preview.contains("hasn’t listed its capabilities"));
-    }
-
-    #[test]
-    fn catalog_matches_each_word_and_filters_blocked_publishers_by_id() {
-        let entry = entry();
-        assert!(entry.matches("messages sample.dev example"));
-        assert!(!entry.matches("sample.dev missing"));
-        assert!(!entry.listed(&Preferences {
-            blocked_publishers: vec!["sample.dev".into()]
-        }));
-        let summary = Preview::new(entry, &Policy::default()).summary();
-        assert!(!summary.contains("hidden"));
-        assert!(!summary.contains("secret"));
-    }
-}
+mod tests;
