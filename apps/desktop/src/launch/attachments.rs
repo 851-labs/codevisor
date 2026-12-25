@@ -19,7 +19,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc};
 
-const LIMIT: usize = 10;
+use desktop_chat::composer::MAX_FILES as LIMIT;
 const RUNNER_ATTACHMENTS_UNAVAILABLE: &str =
     "This sandbox accepts text only. Paste text without files or images.";
 
@@ -233,6 +233,31 @@ impl Launcher {
     ) {
         self.queue_files(paths.into_iter().map(Source::File).collect(), cx);
         self.focus(window, cx);
+    }
+
+    pub(super) fn drop_slots(&self) -> usize {
+        if self.readonly() || self.runner_destination() || !self.draft.owns_attachments() {
+            return 0;
+        }
+        self.attachments.slots(self.draft.files.len())
+    }
+
+    pub(super) fn drop_files(
+        &mut self,
+        files: &gpui::ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.readonly() || self.runner_destination() {
+            return;
+        }
+        match desktop_chat::composer::dropped_paths(files.paths(), self.drop_slots()) {
+            Ok(paths) => self.add_files(paths.into_iter().cloned().collect(), window, cx),
+            Err(error) => {
+                self.attachments.error = Some(error.to_string());
+                cx.notify();
+            }
+        }
     }
 
     pub(super) fn drop_workspace_file(

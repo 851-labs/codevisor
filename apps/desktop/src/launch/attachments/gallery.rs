@@ -16,8 +16,12 @@ impl Attachments {
         self.staging.as_ref().map_or(0, |batch| batch.count) + self.queued.len()
     }
 
+    pub(super) fn slots(&self, staged: usize) -> usize {
+        LIMIT.saturating_sub(staged).saturating_sub(self.reserved())
+    }
+
     pub(super) fn fits(&self, staged: usize, additional: usize) -> bool {
-        staged + self.reserved() + additional <= LIMIT
+        additional <= self.slots(staged)
     }
 }
 

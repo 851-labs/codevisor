@@ -4,9 +4,31 @@ mod calls;
 use super::{Desk, commands::Command, panels::Side, sidebar::SidebarButton};
 use crate::controls::{keyboard_button, panel_toggle, tool};
 use desktop_ui::{column, row};
-use gpui::{Context, FontWeight, Window, WindowControlArea, div, prelude::*, px};
+use gpui::{
+    App, Context, DragMoveEvent, ExternalPaths, FontWeight, InputEvent, Window, WindowControlArea,
+    div, prelude::*, px,
+};
 use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
+
+fn restore_pointer_on_file_drag(
+    drag: &DragMoveEvent<ExternalPaths>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if window.last_input_was_keyboard() {
+        let movement = drag.event.clone();
+        window.defer(cx, move |window, cx| {
+            if window.last_input_was_keyboard()
+                && cx.has_active_drag()
+                && window.mouse_position() == movement.position
+            {
+                window.dispatch_event(movement.to_platform_input(), cx);
+            }
+        });
+    }
+}
+
 impl Desk {
     pub(super) fn sidebar_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
         panel_toggle("sidebar-toggle", "Toggle sidebar", IconName::PanelLeft, cx)
@@ -251,6 +273,7 @@ impl Render for Desk {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .text_size(px(13.))
+            .on_drag_move(restore_pointer_on_file_drag)
             .on_drag_move::<super::panels::Resize>(cx.listener(Self::resize_column))
             .when(self.docked_sidebar(), |d| {
                 d.child(self.sidebar(Side::Sidebar.width(&self.state), window, cx))
