@@ -26,8 +26,26 @@ struct Browser {
     web: ICoreWebView2,
 }
 
+struct Page {
+    url: Url,
+    directory: Option<PathBuf>,
+}
+
 impl Child {
-    pub fn new(page: Url, window: &mut Window, _: &mut App) -> Result<Self> {
+    pub fn new(file: &super::File, window: &mut Window, _: &mut App) -> Result<Self> {
+        let local = file.location().context("Missing preview")?;
+        let page = if local.path().ends_with(".html") {
+            let (url, folder) = file.virtual_page().context("Missing player")?;
+            Page {
+                url,
+                directory: Some(folder),
+            }
+        } else {
+            Page {
+                url: local,
+                directory: None,
+            }
+        };
         let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window)
             .map_err(|_| anyhow::anyhow!("Missing Win32 handle"))?
             .as_raw()
@@ -65,6 +83,21 @@ impl Child {
         Ok(Self(state))
     }
 
+    pub fn evaluate(&self, script: &str, response: tokio::sync::oneshot::Sender<String>) {
+        let Some(browser) = self.0.browser.get() else {
+            return;
+        };
+        let reply = ExecuteScriptCompletedHandler::create(Box::new(move |status, data| {
+            if status.is_ok() {
+                let _ = response.send(data);
+            }
+            Ok(())
+        }));
+        unsafe {
+            let _ = browser.web.ExecuteScript(&HSTRING::from(script), &reply);
+        }
+    }
+
     pub fn place(&self, bounds: Bounds<Pixels>, scale: f32) {
         let pixel = |v: Pixels| (f32::from(v) * scale).round() as i32;
         let rect = RECT {
@@ -97,7 +130,7 @@ impl Child {
 fn connect(
     env: ICoreWebView2Environment,
     parent: HWND,
-    page: Url,
+    page: Page,
     weak: Weak<State>,
 ) -> WinResult<()> {
     let env = env.cast::<ICoreWebView2Environment10>()?;
@@ -130,13 +163,23 @@ fn connect(
 }
 
 impl Browser {
-    fn load(&self, page: Url) -> WinResult<()> {
+    fn load(&self, source: Page) -> WinResult<()> {
         let web = &self.web;
+        let page = source.url;
         let url = HSTRING::from(page.as_str());
         let mut token = 0;
         unsafe {
             let settings = web.Settings()?;
-            settings.SetIsScriptEnabled(page.path().ends_with(".html"))?;
+            settings.SetIsScriptEnabled(source.directory.is_some())?;
+            if let Some(directory) = source.directory {
+                let host = page.host_str().ok_or_else(|| Error::from(E_POINTER))?;
+                web.cast::<ICoreWebView2_3>()?
+                    .SetVirtualHostNameToFolderMapping(
+                        &HSTRING::from(host),
+                        &HSTRING::from(directory.as_os_str()),
+                        COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY,
+                    )?;
+            }
             settings.SetIsWebMessageEnabled(false)?;
             settings.SetAreHostObjectsAllowed(false)?;
             settings.SetAreDefaultContextMenusEnabled(false)?;

@@ -1,22 +1,26 @@
-use super::Kind;
+use super::{Kind, Viewer};
+#[path = "player.rs"]
+mod player;
 pub(super) use super::local::File;
 use crate::widgets::button;
 use anyhow::Result;
 use desktop_ui::column;
-use gpui::{AnyElement, App, Window, prelude::*};
+use gpui::{AnyElement, App, Context, Window, prelude::*};
+pub use player::Capture;
+pub(super) use player::Staged;
 use std::rc::Rc;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 mod embedded {
     #[cfg(target_os = "linux")]
-    use super::linux::Child;
+    pub(super) use super::linux::Child;
     #[cfg(target_os = "windows")]
-    use super::windows::Child;
+    pub(super) use super::windows::Child;
     use super::*;
     use gpui::canvas;
     use std::rc::Weak;
 
-    pub(in crate::preview) struct Surface(Rc<Child>);
+    pub(in crate::preview) struct Surface(pub(super) Rc<Child>);
 
     struct Visible(Weak<Child>);
     impl Drop for Visible {
@@ -29,7 +33,7 @@ mod embedded {
 
     impl Surface {
         pub fn new(file: &File, window: &mut Window, cx: &mut App) -> Option<Self> {
-            Child::new(file.location()?, window, cx)
+            Child::new(file, window, cx)
                 .ok()
                 .map(|child| Self(Rc::new(child)))
         }
@@ -73,23 +77,42 @@ const PAUSE: &str = "document.querySelector('video,audio')?.pause()";
 
 pub(super) struct View {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
+    player: Option<player::Player>,
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     surface: Option<embedded::Surface>,
     file: Rc<File>,
     kind: Kind,
 }
 
 impl View {
-    pub fn new(file: File, kind: Kind, window: &mut Window, cx: &mut App) -> Result<Self> {
+    pub fn new(
+        file: File,
+        kind: Kind,
+        window: &mut Window,
+        cx: &mut Context<Viewer>,
+    ) -> Result<Self> {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let surface = (kind != Kind::QuickLook)
+            .then(|| embedded::Surface::new(&file, window, cx))
+            .flatten();
         Ok(Self {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
-            surface: if kind == Kind::QuickLook {
-                None
-            } else {
-                embedded::Surface::new(&file, window, cx)
-            },
+            player: surface
+                .as_ref()
+                .filter(|_| kind == Kind::Video)
+                .map(|s| player::Player::new(Rc::downgrade(&s.0), cx)),
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            surface,
             file: Rc::new(file),
             kind,
         })
+    }
+
+    pub fn can_capture(&self) -> bool {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        return self.player.as_ref().is_some_and(player::Player::ready);
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        false
     }
 
     pub fn element(&self, cx: &App) -> AnyElement {

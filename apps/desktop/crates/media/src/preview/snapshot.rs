@@ -1,5 +1,5 @@
 use super::{
-    DeviceFile, Kind, Phase, VideoFrame, Viewer, load,
+    DeviceFile, Kind, Phase, Snapshot, VideoFrame, Viewer, load,
     platform::{Media, Staged},
     video::{Time, position::Timing},
 };
@@ -19,12 +19,6 @@ static REQUESTS: Semaphore = Semaphore::const_new(64);
 pub struct Capture {
     source: Arc<Staged>,
     target: Target,
-}
-
-pub struct Snapshot {
-    pub image: Arc<RenderImage>,
-    pub context: String,
-    pub video: Option<VideoFrame>,
 }
 
 enum Target {
