@@ -1,4 +1,5 @@
 mod bot;
+mod closing;
 mod control;
 pub mod floating;
 mod focus;
@@ -166,10 +167,8 @@ impl Layout {
         for (index, id) in ids.iter().enumerate() {
             positions.entry(*id).or_insert(index);
         }
-        let selected_index = self.active_index();
+        let closed = self.prepare_close(&positions);
         let mut tabs = self.surviving_tabs(&ids, &positions);
-        self.last_active
-            .retain(|id| positions.contains_key(id.as_str()));
         match mode {
             TabMode::Separate => {
                 self.repair_tab_ids(&tabs);
@@ -194,9 +193,7 @@ impl Layout {
         });
         if self.active().is_none() {
             self.focus = self
-                .tabs
-                .get(selected_index)
-                .or(self.tabs.last())
+                .fallback_tab(closed)
                 .map(|t| self.tab_focus(t).to_owned())
                 .unwrap_or_default();
         }
@@ -206,8 +203,6 @@ impl Layout {
         let mut remaining: HashSet<_> = ids.iter().copied().collect();
         let mut tabs = Vec::with_capacity(self.tabs.len());
         for tab in std::mem::take(&mut self.tabs) {
-            let lost_focus =
-                !positions.contains_key(self.focus.as_str()) && tab.contains(&self.focus);
             let previous = (!positions.contains_key(tab.first())
                 && matches!(tab, Tree::Split { .. }))
             .then(|| self.tab_id(&tab).to_owned());
@@ -216,9 +211,6 @@ impl Layout {
             };
             if let Some(id) = previous {
                 self.tab_ids.insert(tree.first().to_owned(), id);
-            }
-            if lost_focus {
-                self.focus = self.tab_focus(&tree).to_owned();
             }
             tabs.push(tree);
         }

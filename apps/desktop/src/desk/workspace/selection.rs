@@ -1,4 +1,5 @@
 use super::{Desk, Pane, is_primary};
+use crate::desk::Command;
 use crate::layout::{Layout, Tree};
 
 impl Desk {
@@ -9,6 +10,45 @@ impl Desk {
 }
 
 impl Layout {
+    pub(in crate::desk) fn apply_tab_command(
+        &mut self,
+        command: Command,
+        main: Option<&str>,
+    ) -> bool {
+        use Command::*;
+        let previous = self.focus.clone();
+        match command {
+            Float => return self.float(&previous),
+            Dock => return self.dock(&previous),
+            DetachSplit => {
+                if !matches!(self.active(), Some(Tree::Split { .. })) {
+                    return false;
+                }
+                self.detach(&previous);
+                return true;
+            }
+            SelectTab(index) => {
+                self.choose_tab(main, index);
+            }
+            NextItem | PreviousItem | NextTab | PreviousTab => {
+                self.step_tab(main, matches!(command, NextItem | NextTab));
+            }
+            FocusSplit(direction) => {
+                let destination = self
+                    .docked()
+                    .and_then(|tree| tree.adjacent(&self.focus, direction).map(str::to_owned));
+                if let Some(id) = destination {
+                    self.select(&id);
+                }
+            }
+            PreviousSplit | NextSplit => {
+                self.cycle(if command == PreviousSplit { -1 } else { 1 }, true)
+            }
+            _ => return false,
+        }
+        self.focus != previous
+    }
+
     pub(in crate::desk) fn main_first(&self, main: Option<&str>) -> impl Iterator<Item = &Tree> {
         let index = main
             .and_then(|pane| self.tabs.iter().position(|tab| tab.contains(pane)))
@@ -54,6 +94,30 @@ impl Layout {
 mod tests {
     use super::*;
     use crate::layout::Direction;
+
+    #[test]
+    fn only_real_tab_changes_or_placement_commands_move_keyboard_focus() {
+        use Command::*;
+        let mut layout = Layout::default();
+        layout.reconcile(["main", "file"]);
+        let main = Some("main");
+        for command in [
+            SelectTab(0),
+            SelectTab(8),
+            NextSplit,
+            FocusSplit(Direction::Left),
+            DetachSplit,
+        ] {
+            assert!(!layout.apply_tab_command(command, main));
+        }
+        assert!(layout.apply_tab_command(SelectTab(1), main));
+        assert!(!layout.apply_tab_command(SelectTab(1), main));
+        layout.group("file", "main", Direction::Right);
+        assert!(!layout.apply_tab_command(PreviousTab, main));
+        assert!(layout.apply_tab_command(Float, main));
+        assert!(layout.apply_tab_command(Dock, main));
+        assert!(layout.apply_tab_command(DetachSplit, main));
+    }
 
     #[test]
     fn numbered_and_relative_tabs_use_main_first_and_restore_the_last_focused_split() {

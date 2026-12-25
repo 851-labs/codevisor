@@ -361,43 +361,10 @@ impl Desk {
         let Some(layout) = self.state.layouts.get_mut(id) else {
             return;
         };
-        match command {
-            Float => {
-                if !layout.float(&layout.focus.clone()) {
-                    return;
-                }
-            }
-            Dock => {
-                if !layout.dock(&layout.focus.clone()) {
-                    return;
-                }
-            }
-            DetachSplit => {
-                if matches!(layout.active(), Some(crate::layout::Tree::Split { .. })) {
-                    layout.detach(&layout.focus.clone());
-                }
-            }
-            SelectTab(index) => {
-                layout.choose_tab(main.as_deref(), index);
-            }
-            NextItem | PreviousItem | NextTab | PreviousTab => {
-                layout.step_tab(main.as_deref(), matches!(command, NextItem | NextTab));
-            }
-            FocusSplit(direction) => {
-                let destination = layout
-                    .docked()
-                    .and_then(|tree| tree.adjacent(&layout.focus, direction).map(str::to_owned));
-                if let Some(id) = destination {
-                    layout.select(&id);
-                }
-            }
-            PreviousSplit | NextSplit => {
-                layout.cycle(if command == PreviousSplit { -1 } else { 1 }, true)
-            }
-            _ => return,
+        if layout.apply_tab_command(command, main.as_deref()) {
+            self.show(true, window, cx);
+            self.save(cx);
         }
-        self.show(true, window, cx);
-        self.save(cx);
     }
 
     fn cycle_workspace(&mut self, next: bool, window: &mut Window, cx: &mut Context<Self>) {
