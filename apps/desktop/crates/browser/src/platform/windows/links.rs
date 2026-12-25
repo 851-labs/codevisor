@@ -7,6 +7,7 @@ pub(super) fn install(web: &ICoreWebView2, events: Events) -> WinResult<()> {
     };
     let handler = ContextMenuRequestedEventHandler::create(Box::new(move |view, args| {
         if let (Some(view), Some(args)) = (view, args) {
+            events.page_pressed();
             populate(&view, &args, &events)?;
         }
         Ok(())

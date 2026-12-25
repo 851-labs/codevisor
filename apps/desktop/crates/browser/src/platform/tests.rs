@@ -296,3 +296,22 @@ fn check_preview(kind: Preview) {
     drop(receiver);
     assert!(!events.allow("about:blank", Frame::Main));
 }
+
+#[test]
+fn only_interactive_views_forward_native_presses() {
+    for preview in [None, Some(Preview::Html), Some(Preview::Model)] {
+        let (sender, receiver) = async_channel::unbounded();
+        let events = Events {
+            sender,
+            plugin: None,
+            password: None,
+            popup: None,
+            preview,
+        };
+        events.page_pressed();
+        assert_eq!(
+            matches!(receiver.try_recv(), Ok(Event::PagePressed(_))),
+            preview.is_none()
+        );
+    }
+}

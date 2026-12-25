@@ -4,6 +4,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         let sources = [
             "src/platform/macos/WebView.m",
+            "src/platform/macos/Clicks.m",
             "src/platform/macos/Preview.m",
             "src/platform/macos/Cookies.m",
             "src/platform/macos/Download.m",

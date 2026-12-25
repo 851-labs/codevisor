@@ -272,6 +272,16 @@ impl Desk {
                 })
                 .occlude()
                 .overflow_hidden()
+                .capture_any_mouse_down(cx.listener({
+                    let name = name.clone();
+                    move |this, mouse: &gpui::MouseDownEvent, window, cx| {
+                        if mouse.button == MouseButton::Right
+                            && this.current().is_none_or(|p| p.id != name)
+                        {
+                            this.select_pane(&name, window, cx);
+                        }
+                    }
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, mouse: &gpui::MouseDownEvent, window, cx| {

@@ -143,6 +143,13 @@ impl WebView {
         }
     }
 
+    pub(crate) fn current_press(&self, at: std::time::Instant) -> bool {
+        match &self.surface {
+            Surface::Embedded(child) => child.current_press(at),
+            Surface::Companion(_) => true,
+        }
+    }
+
     pub fn focus_host(&self) {
         match &self.surface {
             Surface::Embedded(child) => child.focus_host(),

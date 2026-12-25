@@ -316,6 +316,11 @@ unsafe extern "C" fn cvb_link(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn cvb_page_pressed(events: &Events) {
+    events.page_pressed();
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn cvb_page_closed(events: &Events) {
     events.closed_by_page();
 }

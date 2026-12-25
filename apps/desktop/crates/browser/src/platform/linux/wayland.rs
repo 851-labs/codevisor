@@ -83,6 +83,13 @@ impl Companion {
                 owner.focus(host);
             }
         });
+        let presses = events.clone();
+        web.connect_button_press_event(move |_, event| {
+            if matches!(event.button(), 1 | 3) {
+                presses.page_pressed();
+            }
+            glib::Propagation::Proceed
+        });
         let events = events.clone();
         host.connect_focus_in_event(move |host, _| {
             if host.is_visible() {

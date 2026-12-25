@@ -1,15 +1,20 @@
+mod clock;
+
 use super::{Event, Events, Visible, attached, keyboard};
 use anyhow::Result;
 use desktop_ui::x11;
 use gpui::{AnyElement, AnyWindowHandle, App, Window, canvas, prelude::*};
 use gtk::{gdk, glib, prelude::*};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::{Rc, Weak},
+    time::Instant,
 };
 
 pub(super) struct Embedded {
     child: Rc<x11::Child>,
+    clock: RefCell<Weak<clock::Clock>>,
+    host_press: Cell<Option<Instant>>,
     page_input: Cell<bool>,
 }
 
@@ -22,6 +27,8 @@ impl Embedded {
     ) -> Result<Rc<Self>> {
         let child = x11::Child::new(web, window, cx)?;
         let page = Rc::new(Self {
+            clock: RefCell::default(),
+            host_press: Cell::default(),
             child,
             page_input: Cell::new(false),
         });
@@ -49,8 +56,20 @@ impl Embedded {
         let events = events.clone();
         web.connect_button_press_event(move |web, event| {
             if let Some(page) = weak.upgrade() {
+                if page
+                    .clock
+                    .borrow()
+                    .upgrade()
+                    .is_some_and(|clock| !clock.current(event.time()))
+                {
+                    return glib::Propagation::Proceed;
+                }
                 page.focus(web, event.time());
-                events.send(Event::PageFocused);
+                if matches!(event.button(), 1 | 3) && !events.is_preview() {
+                    events.page_pressed();
+                } else {
+                    events.send(Event::PageFocused);
+                }
             }
             glib::Propagation::Proceed
         });
@@ -59,6 +78,10 @@ impl Embedded {
 
     pub fn attach(&self, window: &Window) -> Result<()> {
         self.child.attach(window)
+    }
+
+    pub fn current_press(&self, at: Instant) -> bool {
+        self.host_press.get().is_none_or(|host| host < at)
     }
 
     pub fn focus_host(&self) {
@@ -98,8 +121,9 @@ impl Embedded {
         scale(&self.child.host, window)
     }
 
-    pub fn element(&self, attachment: Weak<AnyWindowHandle>) -> AnyElement {
+    pub fn element(self: &Rc<Self>, attachment: Weak<AnyWindowHandle>) -> AnyElement {
         let host = self.child.host.clone();
+        let page = Rc::downgrade(self);
         canvas(
             |_, _, _| (),
             move |bounds, _, win, cx| {
@@ -111,6 +135,20 @@ impl Embedded {
                     host.hide();
                     return;
                 }
+                let page = page.clone();
+                let clock = clock::Clock::for_frame(win, cx);
+                if let Some(page) = page.upgrade() {
+                    page.clock.replace(Rc::downgrade(&clock));
+                }
+                win.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, _| {
+                    if phase.capture()
+                        && let Some(page) = page.upgrade()
+                    {
+                        clock.host();
+                        page.host_press.set(Some(Instant::now()));
+                        page.focus_host();
+                    }
+                });
                 let scale = scale(&host, win);
                 let pixel = |v: gpui::Pixels| (f32::from(v) * scale).round() as i32;
                 win.use_keyed_state(("webkit", Rc::as_ptr(&host) as usize), cx, |_, _| {

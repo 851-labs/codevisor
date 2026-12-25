@@ -179,6 +179,30 @@ impl BrowserPane {
                 self.finish_edit(window, cx);
                 window.focus(&self.focus, cx);
             }
+            Event::PagePressed(at) => {
+                #[cfg(target_os = "linux")]
+                if self
+                    .session
+                    .as_ref()
+                    .is_none_or(|session| !session.view.current_press(at))
+                {
+                    return;
+                }
+                if self.covered
+                    || !self.visibility.visible()
+                    || self.host != window.window_handle()
+                    || !matches!(self.phase, Phase::Showing)
+                {
+                    return;
+                }
+                self.finish_edit(window, cx);
+                #[cfg(not(target_os = "macos"))]
+                window.focus(&self.focus, cx);
+                cx.emit(BrowserEvent::PagePressed {
+                    host: self.host.window_id(),
+                    at,
+                });
+            }
             Event::Emit(event) => cx.emit(event),
             Event::Popup(popup, destination) => self.route_popup(popup, destination, window, cx),
             Event::Route(route) => self.route(route, window, cx),

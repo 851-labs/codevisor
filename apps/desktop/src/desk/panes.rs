@@ -47,6 +47,7 @@ impl Desk {
             return;
         }
         if focus {
+            self.browser_tabs.selected();
             self.sections.reveal.request();
         }
         self.release_unfocused_mark();
@@ -459,10 +460,10 @@ impl Desk {
                     d.child(self.split_header(pane, focused, cx))
                 })
             })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    if let Some(pane) = this.nav.pane(&name)
+            .capture_any_mouse_down(cx.listener(
+                move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    if matches!(event.button, MouseButton::Left | MouseButton::Right)
+                        && let Some(pane) = this.nav.pane(&name)
                         && this.current().is_none_or(|p| p.id != name)
                     {
                         this.navigate(
@@ -474,8 +475,8 @@ impl Desk {
                             cx,
                         );
                     }
-                }),
-            )
+                },
+            ))
             .child(
                 div()
                     .w_full()

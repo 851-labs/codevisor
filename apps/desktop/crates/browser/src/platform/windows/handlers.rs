@@ -8,6 +8,18 @@ fn controls(b: &Browser, sender: &Events) -> WinResult<()> {
     let browsing = !plugin && !sender.is_preview();
     let mut token = 0;
     unsafe {
+        if !sender.is_preview() {
+            let events = sender.clone();
+            b.controller.add_GotFocus(
+                &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                    if pressed(1) || pressed(2) {
+                        events.page_pressed();
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
         let events = sender.clone();
         b.controller.add_AcceleratorKeyPressed(
             &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
