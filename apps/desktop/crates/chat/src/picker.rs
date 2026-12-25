@@ -103,7 +103,7 @@ impl ChatPane {
         }
         let current = crate::quotes::prompt(editor);
         if let Some(prompt) = self.history.step(&current, older).map(str::to_owned) {
-            self.set_editor(prompt, older, window, cx);
+            self.recall_prompt(prompt, older, window, cx);
             cx.stop_propagation();
         } else if older && let Some(before) = self.history.before(&current) {
             let path = format!(
@@ -124,7 +124,9 @@ impl ChatPane {
                             this.history.prepend(page);
                             let editor = this.editor.read(cx);
                             if this.files.is_empty()
+                                && !this.draft.revising()
                                 && !this.menu.visible()
+                                && !this.loading_commands()
                                 && this.editor.focus_handle(cx).is_focused(window)
                                 && !editor.is_composing()
                                 && editor.selected_range().is_empty()
@@ -133,7 +135,7 @@ impl ChatPane {
                                 && let Some(prompt) =
                                     this.history.step(&current, true).map(str::to_owned)
                             {
-                                this.set_editor(prompt, true, window, cx);
+                                this.recall_prompt(prompt, true, window, cx);
                             }
                         }
                         Err(err) => this.error = Some(err.to_string()),

@@ -135,6 +135,12 @@ impl DraftState {
         true
     }
 
+    fn recall(&mut self, text: String) -> (InputContent, Option<ChatEvent>) {
+        let content = quotes::restore(text.clone());
+        let event = self.change_text((text, QuoteLinks::default()));
+        (content, event)
+    }
+
     fn change_text(&mut self, (prompt, links): (String, QuoteLinks)) -> Option<ChatEvent> {
         if self.queue.is_some() || (self.saved.prompt == prompt && self.saved.quote_links == links)
         {
@@ -287,14 +293,18 @@ impl ChatPane {
         self.set_content(self.draft.saved.content(), false, window, cx);
     }
 
-    pub(crate) fn set_editor(
+    pub(crate) fn recall_prompt(
         &mut self,
         text: String,
         start: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.set_content(quotes::restore(text), start, window, cx);
+        let (content, event) = self.draft.recall(text);
+        self.set_content(content, start, window, cx);
+        if let Some(event) = event {
+            self.retention.emit(event, cx);
+        }
     }
 
     fn set_content(
@@ -334,7 +344,7 @@ impl ChatPane {
                 .iter()
                 .map(|a| self.uploaded(a.clone(), cx))
                 .collect();
-            self.set_editor(item.text.clone(), false, window, cx);
+            self.set_content(quotes::restore(item.text.clone()), false, window, cx);
         }
         self.focus_editor(window, cx);
     }

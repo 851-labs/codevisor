@@ -544,3 +544,23 @@ fn bot_update_waits_are_cancellable_until_the_request_starts() {
     entries.cancel_waiting("wait");
     assert_eq!(only(&entries).id, "wait");
 }
+
+#[test]
+fn recall_excludes_failed_openings_even_while_later_sends_advance() {
+    let mut entries = Deliveries::default();
+    let first = start(&mut entries, "first");
+    entries.push(prompt("next"), Vec::new());
+    assert_eq!(entries.opening_prompt(), Some(first.text.as_str()));
+    entries.finish("first", Err("offline".into()));
+    assert_eq!(entries.opening_prompt(), None);
+}
+
+#[test]
+fn recall_ignores_queued_messages_and_bot_sends() {
+    let mut entries = Deliveries::default();
+    let mut first = prompt("queued");
+    first.delivery = Delivery::Queue;
+    entries.push(first, Vec::new());
+    entries.push(bot_prompt("bot"), Vec::new());
+    assert_eq!(entries.opening_prompt(), None);
+}

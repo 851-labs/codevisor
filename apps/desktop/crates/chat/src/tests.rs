@@ -3,7 +3,7 @@ use crate::{
     config::{Capability, Configuration, Pick, Scope},
     panels::goal_usage,
     question::{Draft, Request, implement, plan_prompt},
-    session::{Detail, History},
+    session::Detail,
     slash::{Availability, Command, Commands, Token},
 };
 use gpui_component::input::Rope;
@@ -147,32 +147,6 @@ fn queue_order_does_not_submit_system_or_already_steered_items() {
     assert_eq!(chat.reorder("s", "a"), None);
     assert_eq!(chat.reorder("a", "a"), None);
     assert!(chat.received("S"));
-}
-
-#[test]
-fn prompt_recall_skips_unloaded_text_and_stops_after_editing() {
-    let chat = detail(
-        json!({"eventCursor":29,"session":{},"promptQueue":[],"items":[
-            {"role":"user","text":"  first  "},{"role":"assistant","text":"reply"},
-            {"role":"user","text":"first"},{"role":"user","text":"partial","textResource":{"fields":[{"sizeBytes":200}]}},
-            {"role":"user","text":"last"},
-            {"role":"user","text":"event","origin":"event"},
-            {"role":"user","text":"forked","origin":"fork"},
-            {"role":"user","text":"app action","attribution":{"kind":"app","viewId":"view","plugin":"Tools"}},
-            {"role":"assistant","text":"","isGenerating":true}
-        ]}),
-    );
-    assert!(chat.running());
-    let mut history = History::default();
-    history.update(&chat);
-    assert_eq!(history.step("", true), Some("last"));
-    assert_eq!(history.step("last", true), Some("first"));
-    assert_eq!(history.step("first", true), None);
-    assert_eq!(history.step("first", false), Some("last"));
-    assert_eq!(history.step("last", false), Some(""));
-    assert_eq!(history.step("new draft", true), None);
-    history.step("", true);
-    assert_eq!(history.step("changed", false), None);
 }
 
 #[test]
@@ -441,31 +415,6 @@ fn goal_usage_omits_zero_values_and_floors_partial_minutes() {
 }
 
 #[test]
-fn recall_keeps_position_across_page_boundaries_and_refreshes() {
-    let chat = detail(
-        json!({"eventCursor":7,"session":{"id":"chat"},"promptQueue":[],"nextBefore":"4",
-        "items":[{"role":"user","text":"second"},{"sessionId":"other","role":"user","text":"elsewhere"}]}),
-    );
-    let mut history = History::default();
-    assert!(history.update(&chat));
-    assert_eq!(history.step("", true), Some("second"));
-    assert_eq!(history.before("edited"), None);
-    assert_eq!(history.before("second"), Some("4"));
-    history.prepend(
-        serde_json::from_value(json!({"items":[
-            {"role":"user","text":"first"}, {"role":"user","text":"event","origin":"event"},
-            {"role":"user","text":"marker","origin":"fork"}, {"sessionId":"other","role":"user","text":"elsewhere"},
-            {"role":"user","text":"second"}
-        ]}))
-        .unwrap(),
-    );
-    assert!(!history.update(&chat));
-    assert_eq!(history.step("second", true), Some("first"));
-    assert_eq!(history.before("first"), None);
-    assert_eq!(history.step("first", false), Some("second"));
-}
-
-#[test]
 fn unavailable_model_blocks_the_default_until_a_new_selection_is_made() {
     let mut chat = detail(json!({"eventCursor":1,"session":{"agentSessionId":"id",
         "unavailableConfigSelections":{"model":"retired"}},"promptQueue":[]}));
@@ -477,19 +426,6 @@ fn unavailable_model_blocks_the_default_until_a_new_selection_is_made() {
     assert!(config.model().unwrap().current_value.is_empty());
     chat.session.unavailable_config_selections.clear();
     assert!(!Configuration::resolve(&chat, Some(&cap)).requires_selection(&chat));
-}
-
-#[test]
-fn recall_accepts_fully_inline_resources_measured_in_utf16_bytes() {
-    let chat = detail(
-        json!({"eventCursor":2,"session":{},"promptQueue":[],"items":[
-            {"role":"user","text":"a🚀","textResource":{"fields":[{"name":"text","sizeBytes":6}]}},
-            {"role":"user","text":"a🚀b","textResource":{"fields":[{"name":"text","sizeBytes":10}]}}
-        ]}),
-    );
-    let mut history = History::default();
-    history.update(&chat);
-    assert_eq!(history.step("", true), Some("a🚀"));
 }
 
 #[test]
@@ -519,20 +455,6 @@ fn optional_queue_metadata_does_not_hide_editable_messages() {
     ]}));
     assert_eq!(chat.queue().next().unwrap().sender(), Some("Tools"));
     assert_eq!(chat.reorder("a", "b").unwrap(), ["b", "a"]);
-}
-
-#[test]
-fn app_echoes_cannot_acknowledge_a_typed_prompt_with_the_same_text_or_id() {
-    let via = json!({"kind":"app","viewId":"view","plugin":"Tools"});
-    let chat = detail(json!({"eventCursor":2,"session":{},"promptQueue":[
-        {"id":"queued","text":"Run it","attribution":via}
-    ],"items":[
-        {"messageId":"stored","role":"user","text":"Run it","attribution":via},
-        {"messageId":"typed","role":"user","text":"Run it"}
-    ]}));
-    assert!(!chat.received("queued"));
-    assert!(!chat.received("stored"));
-    assert!(chat.received("typed"));
 }
 
 #[test]

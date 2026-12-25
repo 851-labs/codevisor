@@ -166,7 +166,7 @@ fn open_and_queue_leave_one_echo_and_preserve_the_remaining_order() {
         ["last", "hidden", "NOW"]
     );
     let mut history = History::default();
-    history.update(&chat);
+    history.update(&chat, None);
     assert_eq!(history.step("", true), Some("latest"));
     assert_eq!(history.before("latest"), Some("5"));
 }
