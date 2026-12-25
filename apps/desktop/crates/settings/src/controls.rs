@@ -1,12 +1,11 @@
 use super::*;
-use desktop_ui::{ActionButton, Activate};
+use desktop_ui::{ActionButton, Activate, Toggle};
 use gpui::{AnyElement, FontWeight, SharedString};
 use gpui_component::{
     IconName,
     button::Button,
     input::Input,
     menu::{DropdownMenu, PopupMenuItem},
-    switch::Switch,
 };
 
 pub(super) trait Screen: Send {
@@ -96,16 +95,15 @@ impl<'a, 'b> Ui<'a, 'b> {
         label: impl Into<SharedString>,
         checked: bool,
         action: Action,
-    ) -> Switch {
-        Switch::new(id.into())
-            .small()
-            .checked(checked)
-            .accessibility_label(label)
-            .disabled(self.busy())
-            .on_change(
-                self.cx
-                    .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
-            )
+    ) -> Toggle {
+        Toggle::new(
+            id.into(),
+            label,
+            checked,
+            self.cx
+                .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
+        )
+        .disabled(self.busy())
     }
 
     pub fn menu(

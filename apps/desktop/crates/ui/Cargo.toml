@@ -11,6 +11,7 @@ x11 = ["dep:gtk", "dep:raw-window-handle"]
 [dependencies]
 desktop-callbacks = { path = "../callbacks" }
 gpui.workspace = true
+gpui-base.workspace = true
 gpui-component.workspace = true
 desktop-core.workspace = true
 anyhow.workspace = true

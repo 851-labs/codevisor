@@ -2315,6 +2315,7 @@ dependencies = [
  "desktop-callbacks",
  "desktop-core",
  "gpui",
+ "gpui-base",
  "gpui-component",
  "gtk",
  "raw-window-handle",

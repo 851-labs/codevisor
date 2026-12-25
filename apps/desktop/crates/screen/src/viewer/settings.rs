@@ -3,14 +3,13 @@ use crate::{
     native::audio::{Control, Settings},
     session::{Command, Snapshot},
 };
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Toggle, column, icon, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Disableable, Selectable, Sizable,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
     slider::{Slider, SliderState},
-    switch::Switch,
 };
 use gpui_kit_assets::IconName as Icon;
 
@@ -57,11 +56,12 @@ impl SoundDraft {
     fn section(&self, cx: &mut Context<ScreenPane>) -> Div {
         let current = self.control.settings();
         let available = self.control.available() && current == self.original;
-        let toggle = Switch::new("viewer-sound")
-            .small()
-            .checked(available && self.enabled)
-            .disabled(!available)
-            .on_click(cx.listener(|pane, value: &bool, _, cx| {
+        let title = "Play this machine’s sound";
+        let toggle = Toggle::new(
+            "viewer-sound",
+            title,
+            available && self.enabled,
+            cx.listener(|pane, value: &bool, _, cx| {
                 if let Some(sound) = pane
                     .settings
                     .as_mut()
@@ -70,7 +70,9 @@ impl SoundDraft {
                     sound.enabled = *value;
                 }
                 cx.notify();
-            }));
+            }),
+        )
+        .disabled(!available);
         let volume = row()
             .gap_2()
             .w(px(205.))
@@ -84,7 +86,7 @@ impl SoundDraft {
             )
             .child(icon(Icon::Volume2, 16.));
         group(cx)
-            .child(field("Play this machine’s sound").child(toggle))
+            .child(field(title).child(toggle))
             .child(field("Volume").child(volume))
             .when_some(current.error, |g, error| g.child(note(error, cx)))
     }
@@ -175,19 +177,17 @@ impl ScreenPane {
         } else {
             "Take screenshots on this computer"
         };
-        let shortcuts = group(cx).child(
-            field(keyboard).child(
-                Switch::new("local-screenshots")
-                    .small()
-                    .checked(draft.screenshots)
-                    .on_click(cx.listener(|p, v: &bool, _, cx| {
-                        if let Some(draft) = &mut p.settings {
-                            draft.screenshots = *v;
-                        }
-                        cx.notify();
-                    })),
-            ),
-        );
+        let shortcuts = group(cx).child(field(keyboard).child(Toggle::new(
+            "local-screenshots",
+            keyboard,
+            draft.screenshots,
+            cx.listener(|p, v: &bool, _, cx| {
+                if let Some(draft) = &mut p.settings {
+                    draft.screenshots = *v;
+                }
+                cx.notify();
+            }),
+        )));
         let sizing =
             "Dynamic Resolution resizes this machine’s screen to fit your window as you resize it.";
         let explanation = if self.view.provider == "v2" {
@@ -272,17 +272,20 @@ impl ScreenPane {
     }
 
     fn display_settings(&self, draft: &Draft, cx: &mut Context<Self>) -> Div {
-        let toggle = Switch::new("dynamic-resolution")
-            .small()
-            .checked(draft.dynamic)
-            .disabled(!self.view.resizable && !draft.dynamic)
-            .on_click(cx.listener(|p, v: &bool, _, cx| {
+        let title = "Dynamic Resolution";
+        let toggle = Toggle::new(
+            "dynamic-resolution",
+            title,
+            draft.dynamic,
+            cx.listener(|p, v: &bool, _, cx| {
                 if let Some(draft) = &mut p.settings {
                     draft.dynamic = *v;
                 }
                 cx.notify();
-            }));
-        let mut settings = group(cx).child(field("Dynamic Resolution").child(toggle));
+            }),
+        )
+        .disabled(!self.view.resizable && !draft.dynamic);
+        let mut settings = group(cx).child(field(title).child(toggle));
         if !self.view.resizable {
             let reason = self
                 .view

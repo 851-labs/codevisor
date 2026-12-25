@@ -298,14 +298,15 @@ impl View<'_, '_> {
                 }));
             }
             return line.child(
-                Switch::new("lan")
-                    .small()
-                    .checked(lan.enabled)
-                    .disabled(self.pane.write.is_some())
-                    .accessibility_label("Connect over LAN")
-                    .on_change(self.cx.listener(|pane, enabled, _, cx| {
+                desktop_ui::Toggle::new(
+                    "lan",
+                    "Connect over LAN",
+                    lan.enabled,
+                    self.cx.listener(|pane, enabled, _, cx| {
                         pane.request(Operation::Lan(*enabled), cx)
-                    })),
+                    }),
+                )
+                .disabled(self.pane.write.is_some()),
             );
         }
         line.child(self.button("lan-setup", "Set Up…", |pane, cx| {

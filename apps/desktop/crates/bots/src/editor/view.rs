@@ -3,13 +3,12 @@ use crate::{
     avatar::{avatar, symbol},
     sheet,
 };
-use desktop_ui::{column, muted, row};
+use desktop_ui::{Toggle, column, muted, row};
 use gpui::{Context, Div, FontWeight, IntoElement, Render, Role, Window, div, prelude::*, px};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
     spinner::Spinner,
-    switch::Switch,
     tooltip::Tooltip,
 };
 
@@ -176,14 +175,16 @@ impl Editor {
             .child(
                 sheet::card(cx).child(
                     sheet::field("Transfer All Agents").child(
-                        Switch::new("transfer-agents")
-                            .small()
-                            .checked(self.move_agents)
-                            .disabled(self.operation.is_some())
-                            .on_click(cx.listener(|editor, checked, _, cx| {
+                        Toggle::new(
+                            "transfer-agents",
+                            "Transfer All Agents",
+                            self.move_agents,
+                            cx.listener(|editor, checked, _, cx| {
                                 editor.move_agents = *checked;
                                 cx.notify();
-                            })),
+                            }),
+                        )
+                        .disabled(self.operation.is_some()),
                     ),
                 ),
             )
