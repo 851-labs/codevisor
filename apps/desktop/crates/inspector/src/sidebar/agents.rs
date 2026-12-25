@@ -3,6 +3,7 @@ mod chat;
 mod children;
 mod index;
 mod pill;
+mod placement;
 mod sources;
 #[cfg(test)]
 mod tests;
@@ -15,6 +16,7 @@ pub use children::{ChildAgentEvent, ChildAgents};
 use desktop_core::navigation::{Attention, Navigation, Session, Workspace};
 use desktop_core::{Client, ConnectionId};
 use gpui::Context;
+pub use placement::{AgentWorkspace, AgentWorkspaceMenu};
 use std::{collections::HashMap, rc::Rc};
 
 #[derive(Default)]
@@ -22,6 +24,7 @@ pub(super) struct Agents {
     parent: Option<Agent>,
     children: Vec<Agent>,
     pending: Option<Rc<Route>>,
+    placement: Option<AgentWorkspaceMenu>,
     bots: Bots,
 }
 
@@ -317,6 +320,7 @@ impl Route {
 }
 
 trait AgentHost: Sized + 'static {
+    fn agent_list(&self) -> &Agents;
     fn agents_mut(&mut self) -> &mut Agents;
     fn dispatch(&mut self, route: &Route, event: InspectorEvent, cx: &mut Context<Self>);
     fn dismiss(&mut self, _cx: &mut Context<Self>) {}
@@ -324,6 +328,10 @@ trait AgentHost: Sized + 'static {
 }
 
 impl AgentHost for Inspector {
+    fn agent_list(&self) -> &Agents {
+        &self.agents
+    }
+
     fn agents_mut(&mut self) -> &mut Agents {
         &mut self.agents
     }

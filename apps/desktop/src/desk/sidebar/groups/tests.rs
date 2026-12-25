@@ -232,6 +232,27 @@ fn quiet_children_hide_forks_attach_to_shown_ancestor_and_detaching_removes_the_
 }
 
 #[test]
+fn only_roots_on_the_owning_machine_can_be_assigned_to_sections() {
+    let (mut nav, mut state, _, _) = fixture(4);
+    nav.sessions[1].forked_from_agent_id = Some("s0".into());
+    nav.sessions[1].forked_from_agent_machine_id = Some("host".into());
+    nav.sessions[2].created_by_agent_id = Some("s0".into());
+    nav.sessions[2].created_by_agent_machine_id = Some("host".into());
+    nav.workspaces[3].is_archived = true;
+    let tree = Tree::new(&nav, &state);
+    assert!(tree.is_root("host", "0"));
+    assert!(!tree.is_root("other", "0"));
+    assert!(tree.can_pin("host", "1"));
+    assert!(!tree.is_root("host", "1"));
+    assert!(!tree.is_root("host", "2"));
+    assert!(!tree.is_root("host", "3"));
+    state.pinned.insert("1".into());
+    assert!(Tree::new(&nav, &state).is_root("host", "1"));
+    state.pinned.insert("0".into());
+    assert!(!Tree::new(&nav, &state).is_root("host", "1"));
+}
+
+#[test]
 fn invalid_parent_cycle_does_not_lose_rows_or_orphan_valid_descendants() {
     let (mut nav, state, _, _) = fixture(3);
     for (i, other) in [1, 0, 0].into_iter().enumerate() {

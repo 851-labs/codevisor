@@ -110,6 +110,10 @@ impl<'a> Tree<'a> {
         tree
     }
 
+    pub fn is_root(&self, server: &str, id: &str) -> bool {
+        self.roots.iter().any(|ws| key(ws) == (server, id))
+    }
+
     pub fn can_pin(&self, server: &str, id: &str) -> bool {
         !self.quiet.contains(&(server, id))
     }

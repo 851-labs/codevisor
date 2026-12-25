@@ -1,6 +1,7 @@
 mod batch;
 mod bots;
 mod family;
+mod placement;
 
 use super::{Agents, Bots, Client, Navigation, Session, Target, Workspace, sources};
 use serde_json::json;

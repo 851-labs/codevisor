@@ -13,6 +13,17 @@ pub(super) struct Children {
 type AgentSource<'a> = (&'a str, &'a Client, &'a Navigation);
 
 impl Desk {
+    pub(super) fn owns_agent_list(&self, id: EntityId) -> bool {
+        self.inspector
+            .as_ref()
+            .is_some_and(|inspector| inspector.view.entity_id() == id)
+            || self
+                .children
+                .views
+                .values()
+                .any(|list| list.entity_id() == id)
+    }
+
     pub(super) fn agent_sources<'a>(&'a self, cx: &'a App) -> Vec<AgentSource<'a>> {
         self.sidebar_desks(cx)
             .filter(|desk| desk.offline.is_none() && !desk.loading)
@@ -83,7 +94,11 @@ impl Desk {
             };
             let key = chat.entity_id();
             let agents = self.children.views.get(&key).cloned().unwrap_or_else(|| {
-                let agents = cx.new(|cx| ChildAgents::new(machine.id.clone(), session.clone(), cx));
+                let menu = super::popup::Menu::new(cx).agent_workspaces();
+                let agents = cx.new(|cx| {
+                    ChildAgents::new(machine.id.clone(), session.clone(), cx)
+                        .with_agent_workspace_menu(menu)
+                });
                 cx.subscribe_in(
                     &agents,
                     window,

@@ -153,6 +153,7 @@ impl Desk {
                 .with_files(client)
                 .with_workspace_cwd(changes.as_ref().map(|c| c.root.clone()).unwrap_or_default());
         }
+        let menu = super::popup::Menu::new(cx).agent_workspaces();
         let view = cx.new(|cx| {
             let owner = desk.clone();
             let id = cx.entity_id();
@@ -171,6 +172,7 @@ impl Desk {
                 w,
                 cx,
             )
+            .with_agent_workspace_menu(menu)
             .with_activation_guard(move |cx| {
                 owner.upgrade().is_some_and(|owner| {
                     let desk = owner.read(cx);

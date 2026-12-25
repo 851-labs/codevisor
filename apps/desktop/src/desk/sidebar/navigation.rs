@@ -1,6 +1,7 @@
 use super::{
     Desk, Id, Listing, TabIndex,
     groups::{Entry, pending_workspace},
+    sections::Placement,
     tabs::{self, WorkspaceTabs},
 };
 use crate::desk::fleet::{PeerAction, PeerTarget};
@@ -9,8 +10,10 @@ use desktop_core::{
     navigation::{Navigation, Pane, Workspace},
     sections::Order,
 };
+use desktop_inspector::AgentWorkspace;
 use gpui::{App, Context, Window};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -26,6 +29,7 @@ pub(super) struct Location {
 #[derive(Clone)]
 pub(super) struct Row {
     pub at: Location,
+    agent: Option<Rc<AgentWorkspace>>,
     project: Option<String>,
     pane: Option<Arc<PaneTarget>>,
     archive: Option<Arc<ArchiveTarget>>,
@@ -56,6 +60,7 @@ pub(super) enum Action {
         was_pinned: bool,
     },
     Move(Id, Option<Order>),
+    Assign(Option<Uuid>),
     CreateSection(String),
     ReorderTab {
         source: String,
@@ -87,6 +92,7 @@ impl Location {
     pub fn active(&self) -> Row {
         Row {
             at: self.clone(),
+            agent: None,
             project: None,
             pane: None,
             archive: None,
@@ -98,6 +104,7 @@ impl Row {
     pub fn new(connection: ConnectionId, ws: &Workspace, pane: Option<&Pane>) -> Self {
         Self {
             at: Location::new(connection, &ws.id),
+            agent: None,
             project: Some(ws.project_id.clone()),
             pane: pane.map(|p| {
                 Arc::new(PaneTarget {
@@ -116,8 +123,19 @@ impl Row {
         }
     }
 
+    pub fn agent(target: AgentWorkspace, owner: &Desk) -> Option<Self> {
+        let ws = target.workspace(&owner.machine.id, &owner.nav)?;
+        let mut row = Self::new(target.connection(), ws, None);
+        row.agent = Some(Rc::new(target));
+        Some(row)
+    }
+
     pub fn archived(&self) -> bool {
         self.archive.is_some()
+    }
+
+    pub fn is_agent(&self) -> bool {
+        self.agent.is_some()
     }
 
     pub fn pane_id(&self) -> Option<&str> {
@@ -126,7 +144,12 @@ impl Row {
 
     pub fn owner<'a>(&self, source: &'a Desk, cx: &'a App) -> Option<&'a Desk> {
         let desk = source.sidebar_desk(self.at.connection, cx)?;
-        if !self.available(desk) {
+        if !self.available(desk)
+            || self
+                .agent
+                .as_ref()
+                .is_some_and(|agent| !source.owns_agent_list(agent.host()) || !agent.current(cx))
+        {
             return None;
         }
         let key = (desk.machine.id.as_str(), self.at.workspace.as_str());
@@ -149,6 +172,12 @@ impl Row {
         };
         ws.id == self.at.workspace
             && ws.server_id == machine
+            && self.agent.as_ref().is_none_or(|agent| {
+                agent.connection() == self.at.connection
+                    && agent
+                        .workspace(machine, nav)
+                        .is_some_and(|target| target.id == ws.id)
+            })
             && ws.is_archived == self.archived()
             && self.archive.as_ref().is_none_or(|target| {
                 target.main == ws.main_session_id
@@ -217,7 +246,7 @@ impl Request {
         window: &mut Window,
         cx: &mut Context<Desk>,
     ) {
-        if !self.row.available(desk) {
+        if !self.row.available(desk) || self.row.agent.as_ref().is_some_and(|a| !a.current(cx)) {
             return;
         }
         let id = &self.row.at.workspace;
@@ -234,7 +263,7 @@ impl Request {
                 }
             }
             _ if desk.offline.is_some() => {}
-            Action::Restore | Action::Move(..) | Action::CreateSection(_)
+            Action::Restore | Action::Move(..) | Action::Assign(_) | Action::CreateSection(_)
                 if desk.client.is_runner() => {}
             Action::Restore => {
                 if self.row.archived() {
@@ -264,7 +293,12 @@ impl Request {
                 }
             }
             Action::Move(to, order) => {
-                desk.place_workspace(id.clone(), to.clone(), order.clone(), cx);
+                desk.place_workspace(id.clone(), Placement::Drop(to.clone()), order.clone(), cx);
+            }
+            Action::Assign(_) | Action::CreateSection(_)
+                if !desk.listing(cx).tree.is_root(&desk.machine.id, id) => {}
+            Action::Assign(section) => {
+                desk.place_workspace(id.clone(), Placement::Assign(*section), None, cx);
             }
             Action::CreateSection(name) => desk.create_section(name, Some(id.clone()), cx),
             Action::ReorderTab {

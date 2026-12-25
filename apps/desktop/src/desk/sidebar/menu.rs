@@ -7,6 +7,27 @@ use uuid::Uuid;
 
 use crate::desk::popup::Menu;
 
+struct Placement {
+    pinned: bool,
+    can_pin: bool,
+    sections: Option<desktop_core::sections::Sections>,
+}
+
+impl Placement {
+    fn new(row: &Row, source: &super::Desk, desk: &super::Desk, cx: &gpui::App) -> Self {
+        let id = row.at.workspace.as_str();
+        let tree = source.listing(cx).tree;
+        Self {
+            pinned: desk.state.pinned.contains(id),
+            can_pin: tree.can_pin(&desk.machine.id, id),
+            sections: (tree.is_root(&desk.machine.id, id)
+                && desk.editable()
+                && desk.unambiguous_member(id, cx))
+            .then(|| source.sidebar_sections(cx)),
+        }
+    }
+}
+
 impl Menu {
     fn create(&self) -> PopupMenuItem {
         self.item("New Section…", move |desk, window, cx| {
@@ -155,6 +176,88 @@ impl Menu {
         )
     }
 
+    pub(in crate::desk) fn agent_workspaces(self) -> desktop_inspector::AgentWorkspaceMenu {
+        desktop_inspector::AgentWorkspaceMenu::new(move |target, menu, w, cx| {
+            let Some(owner) = self.0.upgrade() else {
+                return menu;
+            };
+            self.cover_browser(cx);
+            let source = owner.read(cx);
+            let Some(row) = source
+                .sidebar_desk(target.connection(), cx)
+                .and_then(|desk| Row::agent(target, desk))
+            else {
+                return menu;
+            };
+            let Some(desk) = row.owner(source, cx) else {
+                return menu;
+            };
+            if !source.visible || source.modal_open() || desk.offline.is_some() {
+                return menu;
+            }
+            let placement = Placement::new(&row, source, desk, cx);
+            self.placement(&row, placement, menu, w, cx)
+        })
+    }
+
+    fn placement(
+        &self,
+        row: &Row,
+        placement: Placement,
+        mut menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let id = row.at.workspace.as_str();
+        let Placement {
+            pinned,
+            can_pin,
+            sections,
+        } = placement;
+        if can_pin || !row.is_agent() {
+            menu = menu.item(
+                self.row_item(
+                    if pinned { "Unpin" } else { "Pin" },
+                    row,
+                    Action::Pin { was_pinned: pinned },
+                )
+                .icon(IconName::Pin)
+                .disabled(!can_pin),
+            );
+        }
+        if let Some(data) = sections {
+            let current = data.membership(id);
+            let entries = self.clone();
+            let row = row.clone();
+            menu = menu.submenu_with_icon(
+                Some(IconName::Folder.into()),
+                "Move to Section",
+                window,
+                cx,
+                move |mut menu, _, _| {
+                    let target = |title: String, custom: Option<Uuid>| {
+                        entries
+                            .row_item(title, &row, Action::Assign(custom))
+                            .checked(current == custom)
+                    };
+                    menu = menu.item(target("No Section".into(), None)).separator();
+                    for section in &data.items {
+                        menu = menu.item(target(section.name.clone(), Some(section.id)));
+                    }
+                    let row = row.clone();
+                    menu.separator().item(
+                        entries
+                            .item("New Section…", move |desk, w, cx| {
+                                desk.section_prompt(None, Some(row.clone()), w, cx)
+                            })
+                            .icon(IconName::FolderPlus),
+                    )
+                },
+            );
+        }
+        menu
+    }
+
     pub(super) fn workspace(
         &self,
         row: &Row,
@@ -197,56 +300,17 @@ impl Menu {
                     attention,
                 ));
             }
-            let pinned = desk.state.pinned.contains(id);
-            menu = menu.item(
-                self.row_item(
-                    if pinned { "Unpin" } else { "Pin" },
-                    row,
-                    Action::Pin { was_pinned: pinned },
-                )
-                .icon(IconName::Pin)
-                .disabled(!source.listing(cx).tree.can_pin(&desk.machine.id, id)),
-            );
-            if runner
-                && let Some(main) = ws.main_session_id.as_deref()
-                && let Some(pane) = desk.nav.pane(main)
-                && pane.workspace_id == ws.id
-                && desk.can_rename_chat(pane, cx)
-            {
-                let primary = Row::new(row.at.connection, ws, Some(pane));
+            let rename_primary = ws
+                .main_session_id
+                .as_deref()
+                .filter(|_| runner)
+                .and_then(|main| desk.nav.pane(main))
+                .filter(|pane| pane.workspace_id == ws.id && desk.can_rename_chat(pane, cx))
+                .map(|pane| Row::new(row.at.connection, ws, Some(pane)));
+            let placement = Placement::new(row, source, desk, cx);
+            menu = self.placement(row, placement, menu, window, cx);
+            if let Some(primary) = rename_primary {
                 menu = menu.item(self.rename_item(&primary));
-            }
-            if desk.editable() && desk.unambiguous_member(id, cx) {
-                let data = source.sidebar_sections(cx);
-                let current = data.membership(id);
-                let entries = self.clone();
-                let row = row.clone();
-                menu = menu.submenu_with_icon(
-                    Some(IconName::Folder.into()),
-                    "Move to Section",
-                    window,
-                    cx,
-                    move |mut menu, _, _| {
-                        let target = |title: String, custom: Option<Uuid>| {
-                            let to = custom.map_or(Id::List, Id::Custom);
-                            entries
-                                .row_item(title, &row, Action::Move(to, None))
-                                .checked(!pinned && current == custom)
-                        };
-                        menu = menu.item(target("No Section".into(), None)).separator();
-                        for section in &data.items {
-                            menu = menu.item(target(section.name.clone(), Some(section.id)));
-                        }
-                        let row = row.clone();
-                        menu.separator().item(
-                            entries
-                                .item("New Section…", move |desk, w, cx| {
-                                    desk.section_prompt(None, Some(row.clone()), w, cx)
-                                })
-                                .icon(IconName::FolderPlus),
-                        )
-                    },
-                );
             }
         }
         if runner {
