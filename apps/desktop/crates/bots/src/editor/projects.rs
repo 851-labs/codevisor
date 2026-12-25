@@ -45,6 +45,37 @@ fn selected_projects<'a>(
 }
 
 impl Editor {
+    pub(super) fn review_access(
+        &mut self,
+        target: super::Route,
+        access: desktop_projects::RepositoryAccess,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sheet = match CloneRepository::authorize(target.clone(), access, window, cx) {
+            Ok(sheet) => sheet,
+            Err(error) => return self.fail(error),
+        };
+        cx.subscribe_in(
+            &sheet,
+            window,
+            move |editor, _, _: &projects::AccessGranted, window, cx| {
+                if target.check().is_ok()
+                    && editor
+                        .destination
+                        .as_ref()
+                        .is_some_and(|d| d.id == target.id())
+                    && editor
+                        .peer_client()
+                        .is_some_and(|c| c.connection_id() == target.client().connection_id())
+                {
+                    sheet::Sheet::submit(editor, window, cx);
+                }
+            },
+        )
+        .detach();
+    }
+
     pub(super) fn load_projects(&mut self, cx: &mut Context<Self>) {
         let Some(route) = self.machine.clone() else {
             return;

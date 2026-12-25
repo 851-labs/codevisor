@@ -29,6 +29,7 @@ pub(crate) struct CloneRepository {
 enum State {
     Loading { _task: Task<()> },
     Ready(Entity<RepositorySheet>),
+    Access(Entity<RepositorySheet>),
     Error(String),
     Closed,
 }
@@ -59,7 +60,7 @@ impl RepositoryHost for Route {
 }
 
 impl Project {
-    fn checkout(&self) -> Result<RepositoryCheckout> {
+    pub(super) fn checkout(&self) -> Result<RepositoryCheckout> {
         let [location] = self.locations.as_slice() else {
             anyhow::bail!(CHANGED);
         };
@@ -105,7 +106,44 @@ impl Transfer {
 impl EventEmitter<Project> for CloneRepository {}
 impl EventEmitter<DismissEvent> for CloneRepository {}
 
+pub(crate) struct AccessGranted;
+impl EventEmitter<AccessGranted> for CloneRepository {}
+
 impl CloneRepository {
+    pub fn authorize(
+        target: Route,
+        access: desktop_projects::RepositoryAccess,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Result<Entity<Self>> {
+        let sheet = access.mount(window, cx)?;
+        let view = cx.new(|cx| {
+            cx.subscribe(
+                &sheet,
+                |view: &mut Self, sender, event: &RepositoryEvent, cx| {
+                    if !matches!(&view.state, State::Access(active) if active == &sender) {
+                        return;
+                    }
+                    let ready = matches!(event, RepositoryEvent::AccessGranted)
+                        && sender.read(cx).connected(cx)
+                        && view.target.check().is_ok();
+                    view.close(cx);
+                    if ready {
+                        cx.emit(AccessGranted);
+                    }
+                },
+            )
+            .detach();
+            Self {
+                target,
+                transfer: None,
+                state: State::Access(sheet),
+            }
+        });
+        sheet::present(&view, window, cx);
+        Ok(view)
+    }
+
     pub fn open(
         target: Route,
         transfer: Option<Transfer>,
@@ -164,6 +202,7 @@ impl CloneRepository {
             return;
         }
         let receipt = match event {
+            RepositoryEvent::AccessGranted => return,
             RepositoryEvent::Cancel => return self.close(cx),
             RepositoryEvent::Added(None) => {
                 self.state = State::Error(CHANGED.into());
@@ -225,7 +264,7 @@ impl Sheet for CloneRepository {
     fn submit(&mut self, _: &mut Window, _: &mut Context<Self>) {}
 
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let State::Ready(sheet) = &self.state
+        if let State::Ready(sheet) | State::Access(sheet) = &self.state
             && sheet.read(cx).connected(cx)
         {
             sheet.update(cx, |view, cx| view.cancel(window, cx));
@@ -238,15 +277,21 @@ impl Sheet for CloneRepository {
 impl Render for CloneRepository {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match &self.state {
-            State::Ready(sheet) if sheet.read(cx).connected(cx) => {
-                let height = (window.viewport_size().height - px(100.)).clamp(px(250.), px(492.));
+            State::Ready(sheet) | State::Access(sheet) if sheet.read(cx).connected(cx) => {
+                let maximum = if matches!(self.state, State::Access(_)) {
+                    348.
+                } else {
+                    492.
+                };
+                let height =
+                    (window.viewport_size().height - px(100.)).clamp(px(250.), px(maximum));
                 return div()
                     .w_full()
                     .h(height)
                     .child(sheet.clone())
                     .into_any_element();
             }
-            State::Ready(_) => sheet::error(CHANGED, cx),
+            State::Ready(_) | State::Access(_) => sheet::error(CHANGED, cx),
             State::Error(message) => sheet::error(message.clone(), cx),
             State::Loading { .. } => div().child("Checking project and machine…"),
             State::Closed => return div().into_any_element(),

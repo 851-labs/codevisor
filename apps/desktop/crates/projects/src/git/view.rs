@@ -1,3 +1,4 @@
+mod access;
 mod publish;
 mod setup;
 
@@ -385,6 +386,7 @@ impl Render for CloneSheet {
         let content = match &self.phase {
             Phase::Confirm(status) => self.sign_in_confirmation(status, cx),
             Phase::Running(job) => self.running(job, cx),
+            _ if self.access_only => self.access_prompt(cx),
             _ => self
                 .publish
                 .as_ref()

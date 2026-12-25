@@ -15,8 +15,8 @@ mod worktree;
 pub use catalog::Remote as RepositoryRemote;
 pub use folder::FolderSource;
 pub use git::{
-    RepositoryCheckout, RepositoryEvent, RepositorySetup, RepositorySheet, SandboxGit,
-    SandboxSignIn, SandboxSignInEvent,
+    RepositoryAccess, RepositoryCheckout, RepositoryEvent, RepositorySetup, RepositorySheet,
+    SandboxGit, SandboxSignIn, SandboxSignInEvent,
 };
 pub use picker::ProjectPicker;
 pub use preferences::ProjectPreferences;
