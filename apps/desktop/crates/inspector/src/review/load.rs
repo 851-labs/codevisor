@@ -100,8 +100,14 @@ impl Changes {
                 return Some(changed);
             }
             Ok(None) => {}
-            Err(_) if (ticket.quiet || picking) && self.page().is_some() => {}
-            Err(error) => self.display = Display::Failed(Failure::from(error)),
+            Err(error) => {
+                let failure = Failure::from(error);
+                let invalid_base = self.preferences.mode == Scope::Branch
+                    && failure.kind == super::failure::Kind::UnknownBase;
+                if invalid_base || !(ticket.quiet || picking) || self.page().is_none() {
+                    self.display = Display::Failed(failure);
+                }
+            }
         }
         Some(false)
     }

@@ -77,7 +77,7 @@ impl Picker {
     pub fn replace_after(&mut self, keep: usize, items: Vec<Item>, cx: &mut Context<Self>) {
         self.items.truncate(keep);
         self.items.extend(items);
-        let query = self.input.read(cx).value().to_lowercase();
+        let query = self.input.read(cx).value();
         let selected = self
             .matches
             .get(self.cursor)
@@ -90,6 +90,24 @@ impl Picker {
         cx.notify();
     }
 
+    pub fn set_items(
+        &mut self,
+        items: Vec<Item>,
+        selected: Option<usize>,
+        empty: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.items = items;
+        self.labels.empty = empty;
+        let query = self.input.read(cx).value();
+        self.matches = rank(&self.items, &query);
+        let cursor = selected
+            .filter(|i| query.trim().is_empty() && *i < self.items.len())
+            .unwrap_or_default();
+        self.select(cursor);
+        cx.notify();
+    }
+
     pub fn new(
         items: Vec<Item>,
         labels: Labels,
@@ -99,7 +117,7 @@ impl Picker {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(labels.prompt));
         cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Change => {
-                let query = this.input.read(cx).value().to_lowercase();
+                let query = this.input.read(cx).value();
                 this.matches = rank(&this.items, &query);
                 this.select(0);
                 cx.notify();
@@ -245,7 +263,8 @@ impl Render for Picker {
 
 fn rank(items: &[Item], query: &str) -> Vec<usize> {
     let query = query.trim();
-    let parts = query.split_whitespace().collect::<Vec<_>>();
+    let folded = query.to_lowercase();
+    let parts = folded.split_whitespace().collect::<Vec<_>>();
     let mut indices = items
         .iter()
         .enumerate()
@@ -253,7 +272,18 @@ fn rank(items: &[Item], query: &str) -> Vec<usize> {
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     if !query.is_empty() {
-        indices.sort_by_key(|i| !items[*i].search.starts_with(query));
+        indices.sort_by_key(|i| {
+            let item = &items[*i];
+            if item.label == query {
+                0
+            } else if item.label.eq_ignore_ascii_case(query) {
+                1
+            } else if item.search.starts_with(&folded) {
+                2
+            } else {
+                3
+            }
+        });
     }
     indices
 }
@@ -261,6 +291,19 @@ fn rank(items: &[Item], query: &str) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn branch_picker_prefers_the_exact_spelling_over_case_variants_and_prefixes() {
+        let items = [
+            Item::new("feature-new", ""),
+            Item::new("Feature", "Remote"),
+            Item::new("feature", "Local"),
+            Item::new("old-feature", ""),
+        ];
+        assert_eq!(rank(&items, "feature"), [2, 1, 0, 3]);
+        assert_eq!(rank(&items, " Feature "), [1, 2, 0, 3]);
+    }
+
     #[test]
     fn plain_picker_search_prefers_prefixes_and_includes_aliases() {
         let items = [

@@ -1,4 +1,4 @@
-use crate::git::{Change, Comparison, Refs, Snapshot};
+use crate::git::{Change, Comparison, Snapshot};
 use gpui::SharedString;
 use gpui_component::diff::DiffFile;
 use std::collections::{HashMap, HashSet};
@@ -106,46 +106,10 @@ impl Viewed {
     }
 }
 
-impl Refs {
-    pub fn matches(&self, query: &str) -> Vec<&str> {
-        const LIMIT: usize = 8;
-        let needle = query.trim().to_lowercase();
-        let mut result = Vec::new();
-        for branch in &self.branches {
-            if branch.name.eq_ignore_ascii_case(&needle) {
-                result.insert(0, branch.name.as_str());
-                result.truncate(LIMIT);
-                break;
-            }
-            if result.len() < LIMIT && branch.name.to_lowercase().contains(&needle) {
-                result.push(branch.name.as_str());
-            }
-        }
-        result
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-    #[test]
-    fn exact_branch_match_survives_result_limit() {
-        let mut refs = Refs::default();
-        for i in 0..15 {
-            refs.branches.push(crate::git::Branch {
-                name: format!("feature-{i}"),
-            });
-        }
-        refs.branches.push(crate::git::Branch {
-            name: "feature".into(),
-        });
-        refs.current_branch = Some("feature".into());
-        let matches = refs.matches("feature");
-        assert_eq!(matches[0], "feature");
-        assert_eq!(matches.len(), 8);
-        assert_eq!(refs.matches("").len(), 8);
-    }
 
     #[test]
     fn viewed_state_tracks_fingerprint_including_binary_files() {
