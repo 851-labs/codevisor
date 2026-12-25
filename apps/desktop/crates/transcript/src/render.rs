@@ -1,4 +1,5 @@
 mod cached;
+mod cards;
 mod delivery;
 mod marker;
 mod message;
@@ -314,22 +315,7 @@ impl TranscriptPane {
                 Content::Tool(tool) => self.tool(r, tool, cx),
             },
             Kind::Compaction => compaction(item.compaction.as_deref().unwrap_or_default(), cx),
-            Kind::Plan => column()
-                .w_full()
-                .min_w_0()
-                .gap(px(10.))
-                .p(px(14.))
-                .border_1()
-                .border_color(cx.theme().border)
-                .rounded(px(12.))
-                .child(
-                    row()
-                        .gap(px(6.))
-                        .child(icon(IconName::ScrollText, 14.))
-                        .child("Plan"),
-                )
-                .child(self.document(index, r, cx))
-                .into_any_element(),
+            Kind::Plan => cards::plan(self.document(index, r, cx), cx),
             Kind::Fragment(..) => self.document(index, r, cx).into_any_element(),
             Kind::PendingImage(name) => media::pending(name, cx),
             Kind::File(index, label) => self

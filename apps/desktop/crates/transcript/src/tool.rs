@@ -3,6 +3,10 @@ use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 use std::sync::Arc;
 
+mod shell;
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug)]
 pub(crate) struct Tool {
     pub id: String,
@@ -128,14 +132,14 @@ impl Tool {
     }
 
     fn details(&mut self, payload: &Value) {
+        if self.kind == "execute" {
+            self.shell(payload);
+            return;
+        }
         let input = &payload["rawInput"];
         let output = &payload["rawOutput"];
         let content = array(&payload["content"]);
-        if self.kind == "execute"
-            && let Some(command) = shell_command(input)
-        {
-            self.code("Shell", format!("$ {command}"), "bash");
-        } else if content.is_empty() {
+        if content.is_empty() {
             self.raw("Input", input);
         }
         let start = self.parts.len();
@@ -145,12 +149,7 @@ impl Tool {
         if self.parts.len() != start || self.generated.is_some() {
             return;
         }
-        if self.kind == "execute"
-            && let Some(text) = output["output"].as_str().or(output["stdout"].as_str())
-        {
-            self.code("Output", text.to_owned(), "");
-            self.raw("Errors", &output["stderr"]);
-        } else if output["type"] == "image" {
+        if output["type"] == "image" {
             self.image(output);
         } else {
             self.raw("Output", output);
@@ -178,10 +177,7 @@ impl Tool {
     }
 
     fn content(&mut self, block: &Value) {
-        let value = block
-            .get("content")
-            .filter(|c| c.is_object())
-            .unwrap_or(block);
+        let value = content_value(block);
         match value["type"].as_str().unwrap_or_default() {
             "resource_link" | "resourceLink" => {
                 if let Some(uri) = value["uri"].as_str() {
@@ -246,7 +242,7 @@ impl Tool {
             || self
                 .parts
                 .iter()
-                .any(|p| matches!(p,Part::Code(other) if other.text.as_ref()==text))
+                .any(|p| matches!(p,Part::Code(other) if other.label==label && other.text.as_ref()==text))
         {
             return;
         }
@@ -291,74 +287,11 @@ fn generated_image(payload: &Value) -> Option<Attachment> {
     Some(image)
 }
 
-fn shell_command(input: &Value) -> Option<String> {
-    let command = input
-        .get("command")
-        .or_else(|| input.get("cmd"))
-        .unwrap_or(input);
-    let text = if let Some(value) = command.as_str() {
-        unwrap_script(value.trim())
-    } else {
-        let args = command
-            .as_array()?
-            .iter()
-            .map(Value::as_str)
-            .collect::<Option<Vec<_>>>()?;
-        match args.as_slice() {
-            [shell, flag, script] if shell_invocation(shell, flag) => script.to_string(),
-            _ => args.join(" "),
-        }
-    };
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
-}
-
-fn shell_invocation(shell: &str, flag: &str) -> bool {
-    matches!(
-        shell.rsplit('/').next(),
-        Some("bash" | "sh" | "zsh" | "fish" | "dash")
-    ) && matches!(flag, "-c" | "-cl" | "-lc")
-}
-
-fn unwrap_script(text: &str) -> String {
-    let Some((shell, rest)) = text.split_once(char::is_whitespace) else {
-        return text.into();
-    };
-    let Some((flag, body)) = rest.trim_start().split_once(char::is_whitespace) else {
-        return text.into();
-    };
-    if !shell_invocation(shell, flag) {
-        return text.into();
-    }
-    let body = body.trim_start();
-    if let Some(inner) = body.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
-        let single = r"'\''";
-        let double = r#"'"'"'"#;
-        if !inner.replace(single, "").replace(double, "").contains('\'') {
-            return inner.replace(single, "'").replace(double, "'");
-        }
-    }
-    if let Some(inner) = body.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
-        let mut decoded = String::new();
-        let mut chars = inner.chars();
-        while let Some(c) = chars.next() {
-            match c {
-                '"' => return text.into(),
-                '\\' => {
-                    let Some(next) = chars.next() else {
-                        return text.into();
-                    };
-                    if !matches!(next, '"' | '\\' | '$' | '`') {
-                        decoded.push('\\');
-                    }
-                    decoded.push(next);
-                }
-                _ => decoded.push(c),
-            }
-        }
-        return decoded;
-    }
-    text.into()
+fn content_value(block: &Value) -> &Value {
+    block
+        .get("content")
+        .filter(|c| c.is_object())
+        .unwrap_or(block)
 }
 
 pub(super) fn array(value: &Value) -> &[Value] {

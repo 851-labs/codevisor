@@ -1,6 +1,49 @@
 use crate::model::{Content, Key, Turn};
 use crate::tool::Tool;
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum ImageActivity {
+    Generating,
+    Failed,
+    Cancelled,
+    Stopped,
+    Unavailable,
+    Deferred,
+}
+
+impl ImageActivity {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Generating => "Generating image…",
+            Self::Failed => "Image generation failed",
+            Self::Cancelled => "Image generation cancelled",
+            Self::Stopped => "Image generation stopped",
+            Self::Unavailable => "Generated image unavailable",
+            Self::Deferred => "Generated image",
+        }
+    }
+}
+
+impl crate::rows::Row {
+    pub(crate) fn image_activity(&self, tool: &Tool) -> Option<ImageActivity> {
+        if self.depth != 0
+            || self.turn.mirrored_agents.is_some()
+            || tool.kind != "image_generation"
+            || tool.generated.is_some()
+        {
+            return None;
+        }
+        Some(match tool.status.as_str() {
+            "completed" if tool.deferred.is_some() => ImageActivity::Deferred,
+            "completed" => ImageActivity::Unavailable,
+            "failed" => ImageActivity::Failed,
+            "cancelled" => ImageActivity::Cancelled,
+            _ if self.turn.item.is_generating => ImageActivity::Generating,
+            _ => ImageActivity::Stopped,
+        })
+    }
+}
+
 pub(crate) struct Work<'a> {
     pub response: Option<&'a Key>,
     pub sections: [Vec<&'a Key>; 2],
