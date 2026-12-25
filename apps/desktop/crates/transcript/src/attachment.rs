@@ -185,7 +185,7 @@ impl File {
             kind,
             name: self.name.clone(),
             size: (self.bytes > 0).then_some(self.bytes),
-            svg: None,
+            text: None,
         })
     }
 }

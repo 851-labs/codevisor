@@ -88,7 +88,7 @@ impl Gallery {
             url: media.url(),
             kind,
             size: Some(file.size_bytes),
-            svg: None,
+            text: None,
         };
         let poster = self
             .previews

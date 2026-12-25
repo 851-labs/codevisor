@@ -67,7 +67,7 @@ mod tests {
             plugin: None,
             password: Some(Rc::from("test-key")),
             popup: None,
-            preview: false,
+            preview: None,
         };
         for private in [
             "javascript:alert(1)",

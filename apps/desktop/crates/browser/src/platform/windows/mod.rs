@@ -84,7 +84,7 @@ impl WebView {
 
     pub fn new(config: &Config, events: Events, window: &mut Window, _: &mut App) -> Result<Self> {
         anyhow::ensure!(
-            events.is_preview() == matches!(config, Config::HtmlPreview),
+            events.preview == config.preview(),
             "Mismatched WebView2 preview configuration"
         );
         let parent = Self::parent(window)?;
@@ -253,7 +253,7 @@ fn create_controller(
 ) -> WinResult<()> {
     let env = env.cast::<ICoreWebView2Environment10>()?;
     let options = unsafe { env.CreateCoreWebView2ControllerOptions()? };
-    if matches!(config, Config::Plugin { .. } | Config::HtmlPreview) {
+    if matches!(config, Config::Plugin { .. } | Config::Preview(_)) {
         unsafe {
             options.SetProfileName(&HSTRING::from(uuid::Uuid::new_v4().to_string()))?;
             options.SetIsInPrivateModeEnabled(true)?;

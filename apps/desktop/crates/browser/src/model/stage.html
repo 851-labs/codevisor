@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'wasm-unsafe-eval'; style-src 'unsafe-inline'; connect-src blob: data:; img-src blob: data:; form-action 'none'; base-uri 'none'"
+    />
+    <title>3D model preview</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          13px -apple-system,
+          system-ui;
+      }
+      body {
+        margin: 0;
+        overflow: hidden;
+        user-select: none;
+        -webkit-user-select: none;
+        background: radial-gradient(ellipse, #fff, #e8eaed);
+        color: #565960;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: radial-gradient(ellipse, #303339, #191a1d);
+          color: #b4b7be;
+        }
+      }
+      canvas {
+        width: 100vw;
+        height: 100vh;
+        display: block;
+        touch-action: none;
+        cursor: grab;
+      }
+      canvas:active {
+        cursor: grabbing;
+      }
+      div {
+        position: absolute;
+        inset-inline: 16px;
+        pointer-events: none;
+        text-align: center;
+      }
+      #loading {
+        top: 50%;
+      }
+      #missing {
+        bottom: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas aria-label="3D model"></canvas>
+    <div id="loading" role="status">Loading 3D model…</div>
+    <div id="missing" role="status" hidden>
+      Some materials or textures couldn’t be loaded. Only embedded resources are available.
+    </div>
+  </body>
+</html>

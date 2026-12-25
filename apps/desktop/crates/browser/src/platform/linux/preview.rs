@@ -13,7 +13,10 @@ use webkit2gtk::{
 const CONTENT_POLICY: &str = "default-src 'none'; base-uri 'none'; form-action 'none'; \
     style-src 'unsafe-inline'; img-src data:; sandbox";
 
-pub(super) fn build(builder: WebViewBuilder, context: &WebContext) -> Result<WebView> {
+const MODEL_POLICY: &str = "default-src 'none'; base-uri 'none'; form-action 'none'; \
+    style-src 'unsafe-inline'; script-src 'wasm-unsafe-eval'; connect-src data: blob:; img-src data: blob:";
+
+pub(super) fn build(builder: WebViewBuilder, context: &WebContext, model: bool) -> Result<WebView> {
     let storage = context
         .website_data_manager()
         .context("Missing WebKit storage")?;
@@ -31,8 +34,10 @@ pub(super) fn build(builder: WebViewBuilder, context: &WebContext) -> Result<Web
         .context("Missing WebKit cookie store")?
         .set_accept_policy(CookieAcceptPolicy::Never);
 
+    let policy = if model { MODEL_POLICY } else { CONTENT_POLICY };
     let settings = Settings::builder()
-        .enable_javascript(false)
+        .enable_javascript(model)
+        .enable_webgl(model)
         .enable_javascript_markup(false)
         .enable_developer_extras(false)
         .enable_html5_database(false)
@@ -51,19 +56,27 @@ pub(super) fn build(builder: WebViewBuilder, context: &WebContext) -> Result<Web
         .build();
     let web = builder
         .settings(&settings)
-        .default_content_security_policy(CONTENT_POLICY)
+        .default_content_security_policy(policy)
         .build();
     ensure!(
         !storage.is_persistent_credential_storage_enabled()
             && WebViewExt::settings(&web)
-                .is_some_and(|s| !s.enables_javascript() && !s.enables_javascript_markup())
-            && web.default_content_security_policy().as_deref() == Some(CONTENT_POLICY),
+                .is_some_and(|s| s.enables_javascript() == model && !s.enables_javascript_markup())
+            && web.default_content_security_policy().as_deref() == Some(policy),
         "Could not restrict WebKit preview"
     );
     Ok(web)
 }
 
 pub(super) fn install(web: &WebView, events: &Events) {
+    if events.is_model() {
+        let events = events.clone();
+        web.connect_load_changed(move |_, state| {
+            if state == webkit2gtk::LoadEvent::Finished {
+                events.send(super::Event::ModelLoaded);
+            }
+        });
+    }
     web.drag_dest_unset();
     web.connect_create(|_, _| None);
     web.connect_authenticate(|_, request| {
@@ -93,6 +106,33 @@ pub(super) fn install(web: &WebView, events: &Events) {
         }
         true
     });
+}
+
+impl super::WebView {
+    pub(crate) fn model_query(
+        &self,
+        script: &str,
+        sender: futures::channel::oneshot::Sender<String>,
+    ) {
+        use javascriptcore::ValueExt;
+        if !self.page.events.is_model() {
+            return;
+        }
+        self.page.web.evaluate_javascript(
+            script,
+            Some("CodevisorModel"),
+            None,
+            None::<&gtk::gio::Cancellable>,
+            move |result| {
+                if let Ok(value) = result
+                    && let Some(text) = value.to_json(0)
+                    && let Ok(value) = serde_json::from_str::<String>(&text)
+                {
+                    let _ = sender.send(value);
+                }
+            },
+        );
+    }
 }
 
 fn allowed(events: &Events, decision: &PolicyDecision, kind: PolicyDecisionType) -> bool {
@@ -137,7 +177,7 @@ mod tests {
     #[test]
     fn webkit_allows_inline_loads_and_fragments_but_never_new_windows_or_forms() {
         let (sender, inbox) = async_channel::unbounded();
-        let events = Events::new(sender, &Config::HtmlPreview);
+        let events = Events::new(sender, &Config::Preview(crate::platform::Preview::Html));
         for (kind, navigation, uri, allowed) in [
             (NavigationAction, Other, Some("about:blank"), true),
             (

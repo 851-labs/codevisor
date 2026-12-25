@@ -307,8 +307,7 @@ impl Source {
             self.show_line = false;
             if self.has_text(cx) {
                 self.jump(Position::new(line.saturating_sub(1), 0), cx);
-            } else if self.buffer(cx).base.is_none()
-                && self.kind.is_none_or(|kind| kind == Kind::Svg)
+            } else if self.buffer(cx).base.is_none() && self.kind.is_none_or(Kind::supports_source)
             {
                 self.preview = false;
                 self.pending_line = Some(line);

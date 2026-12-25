@@ -32,7 +32,7 @@ fn browser() -> (Profiles, Events, async_channel::Receiver<Event>) {
 #[test]
 fn webkit_preview_allows_only_about_blank_main_frame_actions_and_responses() {
     let (sender, inbox) = async_channel::unbounded();
-    let events = Events::new(sender, &Config::HtmlPreview);
+    let events = Events::new(sender, &Config::Preview(crate::platform::Preview::Html));
     let allow =
         |url: &CStr, frame| unsafe { cvb_allow(&events, url.as_ptr(), frame, false, false, false) };
     for frame in [0, 3] {
@@ -54,7 +54,7 @@ fn webkit_preview_allows_only_about_blank_main_frame_actions_and_responses() {
 #[test]
 fn webkit_preview_failures_do_not_misreport_a_network_error() {
     let (sender, inbox) = async_channel::unbounded();
-    let events = Events::new(sender, &Config::HtmlPreview);
+    let events = Events::new(sender, &Config::Preview(crate::platform::Preview::Html));
     cvb_error(&events, -1);
     assert!(matches!(
         inbox.try_recv(),

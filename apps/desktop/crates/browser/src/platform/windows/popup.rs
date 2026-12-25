@@ -245,7 +245,7 @@ mod tests {
                 sender,
                 plugin: None,
                 password: None,
-                preview: false,
+                preview: None,
                 popup: None,
             },
         };

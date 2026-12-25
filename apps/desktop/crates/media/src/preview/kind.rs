@@ -5,6 +5,7 @@ pub enum Kind {
     Image,
     Svg,
     Pdf,
+    Model,
     Audio,
     Video,
     QuickLook,
@@ -17,6 +18,8 @@ impl Kind {
             "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "ico" | "tiff" | "tif" | "avif"
             | "heic" | "heif" | "jfif" | "apng" | "pnm" | "ppm" | "pgm" | "pbm" => Self::Image,
             "pdf" => Self::Pdf,
+            "glb" | "gltf" | "obj" | "stl" | "ply" | "fbx" | "usd" | "usda" | "usdc" | "usdz"
+            | "3mf" => Self::Model,
             "mp4" | "m4v" | "mov" | "webm" | "mkv" | "avi" | "mpg" | "mpeg" | "3gp" | "ogv" => {
                 Self::Video
             }
@@ -29,8 +32,8 @@ impl Kind {
     pub fn binary(name: &str) -> Option<Self> {
         Self::media(name).or_else(|| match paths::extension(name).as_str() {
             "doc" | "docx" | "odt" | "rtf" | "pages" | "ppt" | "pptx" | "key" | "xls" | "xlsx"
-            | "numbers" | "ods" | "odp" | "epub" | "psd" | "ttf" | "otf" | "usdz" | "dng"
-            | "icns" | "eps" => Some(Self::QuickLook),
+            | "numbers" | "ods" | "odp" | "epub" | "psd" | "ttf" | "otf" | "dng" | "icns"
+            | "eps" => Some(Self::QuickLook),
             #[cfg(target_os = "macos")]
             extension if valid_extension(extension) && super::platform::has_preview(extension) => {
                 Some(Self::QuickLook)
@@ -43,10 +46,15 @@ impl Kind {
         matches!(self, Self::Image | Self::Svg)
     }
 
+    pub fn supports_source(self) -> bool {
+        matches!(self, Self::Svg | Self::Model)
+    }
+
     pub fn loading(self) -> &'static str {
         match self {
             Self::Audio => "Loading audio…",
             Self::Video => "Loading video…",
+            Self::Model => "Loading 3D model…",
             _ => "Loading preview…",
         }
     }
@@ -54,6 +62,7 @@ impl Kind {
     pub fn unavailable(self) -> &'static str {
         match self {
             Self::Video => "Video unavailable",
+            Self::Model => "3D preview unavailable",
             Self::Audio => "Audio unavailable",
             _ => "Preview unavailable",
         }
@@ -95,6 +104,12 @@ pub fn typed_name(name: &str, mime: &str) -> String {
         "audio/mp4" => "m4a",
         "audio/ogg" => "ogg",
         "application/pdf" => "pdf",
+        "model/gltf+json" => "gltf",
+        "model/gltf-binary" => "glb",
+        "model/obj" => "obj",
+        "model/stl" => "stl",
+        "model/3mf" => "3mf",
+        "model/vnd.usdz+zip" => "usdz",
         "text/markdown" => "md",
         "text/html" => "html",
         _ => return name.to_owned(),
@@ -105,6 +120,34 @@ pub fn typed_name(name: &str, mime: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Kind, typed_name};
+
+    #[test]
+    fn model_extensions_are_direct_interactive_media() {
+        for extension in [
+            "glb", "gltf", "obj", "stl", "ply", "fbx", "usd", "usdc", "usda", "usdz", "3mf",
+        ] {
+            let name = format!("Part.{}", extension.to_uppercase());
+            assert_eq!(Kind::media(&name), Some(Kind::Model), "{name}");
+            assert_eq!(Kind::media(&name), Kind::binary(&name));
+        }
+        assert_eq!(Kind::media("model.obj.txt"), None);
+    }
+
+    #[test]
+    fn model_attachments_use_a_known_mime_only_when_there_is_no_extension() {
+        for (kind, extension) in [
+            ("model/gltf+json", "gltf"),
+            ("model/gltf-binary", "glb"),
+            ("model/obj", "obj"),
+            ("model/stl", "stl"),
+            ("model/3mf", "3mf"),
+            ("model/vnd.usdz+zip", "usdz"),
+        ] {
+            assert_eq!(typed_name("part", kind), format!("part.{extension}"));
+            assert_eq!(typed_name("part.js", kind), "part.js");
+        }
+        assert_eq!(typed_name("part", "model/../../gltf"), "part");
+    }
 
     #[test]
     fn original_media_and_quick_look_are_distinct_from_unpreviewable_files() {

@@ -24,11 +24,12 @@ pub struct Request {
     pub url: String,
     pub kind: Kind,
     pub size: Option<u64>,
-    pub svg: Option<Rope>,
+    pub text: Option<Rope>,
 }
 
 pub(super) enum Loaded {
     Picture(Arc<RenderImage>),
+    Model(super::model::Asset),
     Local(platform::File),
 }
 
@@ -60,6 +61,11 @@ impl DeviceFile {
 
 impl Request {
     pub(super) async fn load(self, source: Source) -> Result<Loaded> {
+        if self.kind == Kind::Model {
+            return super::model::Asset::load(self, source)
+                .await
+                .map(Loaded::Model);
+        }
         match source {
             Source::Device(file) => self.device(file).await,
             Source::Original(client) => self.server(client, false).await,
@@ -78,7 +84,8 @@ impl Request {
     }
 
     async fn server(self, client: Client, allow_poster: bool) -> Result<Loaded> {
-        if let Some(svg) = self.svg {
+        if let Some(svg) = self.text {
+            ensure!(self.kind == Kind::Svg, "Invalid preview type");
             return tokio::task::spawn_blocking(move || {
                 picture::vector(svg.to_string().as_bytes(), picture::VECTOR_EDGE)
                     .map(Loaded::Picture)
@@ -319,7 +326,7 @@ mod tests {
             kind,
             url: String::new(),
             size: None,
-            svg: None,
+            text: None,
         }
     }
 

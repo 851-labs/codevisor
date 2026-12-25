@@ -92,7 +92,7 @@ impl Drop for Page {
 impl WebView {
     pub fn new(config: &Config, events: Events, window: &mut Window, cx: &mut App) -> Result<Self> {
         anyhow::ensure!(
-            events.is_preview() == matches!(config, Config::HtmlPreview),
+            events.preview == config.preview(),
             "Mismatched WebKit preview configuration"
         );
         if events.is_preview() {
@@ -151,7 +151,10 @@ impl WebView {
     }
 
     pub fn load_preview(&self, document: &str) -> Result<()> {
-        anyhow::ensure!(self.page.events.is_preview(), "Expected an HTML preview");
+        anyhow::ensure!(
+            self.page.events.accepts_document(document),
+            "Invalid preview document"
+        );
         anyhow::ensure!(!document.contains('\0'), "Invalid HTML preview document");
         self.page.web.load_html(document, None);
         Ok(())
@@ -229,7 +232,7 @@ fn web_view(
         None => (builder.web_context(context), None),
     };
     let web = if events.is_preview() {
-        preview::build(builder, context)?
+        preview::build(builder, context, events.is_model())?
     } else {
         builder.build()
     };
@@ -271,7 +274,7 @@ fn install_script(
     events: &Events,
 ) -> Result<()> {
     let (source, frames) = match config {
-        Config::HtmlPreview => return Ok(()),
+        Config::Preview(_) => return Ok(()),
         Config::Browser(_) => (
             include_str!("../routing.js").to_string(),
             UserContentInjectedFrames::AllFrames,
