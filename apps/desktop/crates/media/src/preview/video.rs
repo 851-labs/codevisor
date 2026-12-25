@@ -2,16 +2,19 @@ use anyhow::{Result, ensure};
 use std::io::{Read, Seek, SeekFrom};
 
 #[cfg(any(target_os = "macos", test))]
+pub(super) mod position;
+
+#[cfg(any(target_os = "macos", test))]
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub(super) struct Time {
-    pub value: i64,
-    pub scale: i32,
+pub struct Time {
+    pub(super) value: i64,
+    pub(super) scale: i32,
 }
 
 #[cfg(any(target_os = "macos", test))]
 impl Time {
-    pub fn bounded(self, duration: Self) -> Option<Self> {
+    pub(super) fn bounded(self, duration: Self) -> Option<Self> {
         if self.scale <= 0 {
             return None;
         }
@@ -34,7 +37,7 @@ impl Time {
         })
     }
 
-    pub fn context(self) -> Option<String> {
+    pub(super) fn context(self) -> Option<String> {
         if self.scale <= 0 || self.value < 0 {
             return None;
         }

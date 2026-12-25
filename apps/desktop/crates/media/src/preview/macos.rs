@@ -209,6 +209,14 @@ impl View {
         pages
     }
 
+    pub fn show_frame(&self, source: &Arc<Staged>, time: Time) {
+        if Arc::ptr_eq(&self.source, source)
+            && let Media::Video(asset) = &source.media
+        {
+            unsafe { cv_inspector_show_frame(self.owner.0.as_ptr(), asset.ptr(), time) }
+        }
+    }
+
     pub fn capture(&self, page: Option<u32>) -> Option<Capture> {
         match (&self.source.media, page) {
             (Media::Pdf(_), Some(index)) if self.visible_pages().contains(&index) => {
@@ -223,7 +231,11 @@ impl View {
                 if !paused {
                     return None;
                 }
-                Some(Capture::frame(self.source.clone(), time.bounded(duration)?))
+                Some(Capture::frame(
+                    self.source.clone(),
+                    time.bounded(duration)?,
+                    duration,
+                ))
             }
             _ => None,
         }
@@ -262,6 +274,7 @@ unsafe extern "C" {
         notify: unsafe extern "C" fn(*mut c_void),
     );
     fn cv_inspector_video_ready(view: *mut c_void, asset: *mut c_void) -> bool;
+    fn cv_inspector_show_frame(view: *mut c_void, asset: *mut c_void, time: Time);
     fn cv_inspector_pause(
         view: *mut c_void,
         asset: *mut c_void,

@@ -48,12 +48,18 @@ impl Source {
             }
         })
         .detach();
-        let task = desktop_ui::run_in(window, cx, capture, |editor, result, _, cx| {
+        let task = desktop_ui::run_in(window, cx, capture, |editor, result, _window, cx| {
             if !matches!(editor.background, Background::Loading { .. }) {
                 return;
             }
             editor.background = match result {
-                Ok(snapshot) if editor.active_add(cx).is_some() => Background::Captured(snapshot),
+                Ok(snapshot) if editor.active_add(cx).is_some() => {
+                    #[cfg(target_os = "macos")]
+                    if let Some(frame) = &snapshot.video {
+                        editor.scrubber = Some(super::scrubber::Scrubber::new(frame, _window, cx));
+                    }
+                    Background::Captured(snapshot)
+                }
                 _ => Background::Unavailable,
             };
         });
