@@ -127,10 +127,14 @@ impl Tree {
         self.busy = true;
         self.message = None;
         let client = self.client.clone();
+        let directory = self.model.directory();
+        let original = directory.clone();
+        let folder = paths::parent(&target).to_owned();
         run(
             cx,
             async move {
                 verify_write(&client).await?;
+                directory.check(&client, &folder).await?;
                 client.post::<Value>(&url, &body).await
             },
             move |this, result, cx| {
@@ -162,7 +166,7 @@ impl Tree {
                             cx.emit(InspectorEvent::OpenFile(target));
                         }
                     }
-                    Err(err) => this.message = Some(err.to_string()),
+                    Err(err) => this.operation_failed(&original, err),
                 }
             },
         )
@@ -183,22 +187,33 @@ impl Tree {
         self.message = None;
         let client = self.client.clone();
         let destination = folder.clone();
+        let directory = self.model.directory();
+        let original = directory.clone();
         run(
             cx,
             async move {
                 verify_write(&client).await?;
+                directory.check(&client, &destination).await?;
                 transfer::upload(client, destination, files).await
             },
             move |this, result, cx| {
                 this.busy = false;
-                if result.is_ok() {
-                    this.model.expand_folder(&folder);
+                match result {
+                    Ok(n) => {
+                        this.model.expand_folder(&folder);
+                        this.refresh(cx);
+                        this.message = Some(format!(
+                            "Uploaded {n} file{}",
+                            if n == 1 { "" } else { "s" }
+                        ));
+                    }
+                    Err(err) => {
+                        if !err.is::<directory::Changed>() {
+                            this.refresh(cx);
+                        }
+                        this.operation_failed(&original, err);
+                    }
                 }
-                this.refresh(cx);
-                this.message = Some(match result {
-                    Ok(n) => format!("Uploaded {n} file{}", if n == 1 { "" } else { "s" }),
-                    Err(err) => err.to_string(),
-                });
             },
         )
         .detach();
@@ -206,6 +221,7 @@ impl Tree {
     }
 
     pub(super) fn pick(&mut self, folder: String, cx: &mut Context<Self>) {
+        let directory = self.model.directory();
         let selected = desktop_ui::prompt_for_paths(
             cx,
             PathPromptOptions {
@@ -218,7 +234,16 @@ impl Tree {
         cx.spawn(async move |weak, cx| {
             let result = selected.await;
             let _ = weak.update(cx, |this, cx| match result {
-                Ok(Ok(Some(files))) => this.upload(folder, files, cx),
+                Ok(Ok(Some(files)))
+                    if directory == this.model.directory()
+                        && this.model.search_root().is_some() =>
+                {
+                    this.upload(folder, files, cx)
+                }
+                Ok(Ok(Some(_))) => {
+                    this.message = Some("The upload folder changed. Choose a folder again.".into());
+                    cx.notify();
+                }
                 Ok(Err(err)) => {
                     this.message = Some(err.to_string());
                     cx.notify();

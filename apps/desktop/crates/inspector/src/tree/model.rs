@@ -1,3 +1,5 @@
+mod search;
+
 use super::scope::{self, Subtrees};
 use crate::paths;
 use serde::Deserialize;
@@ -60,6 +62,8 @@ pub struct Model {
     pub cursor: Option<String>,
     pending: Option<String>,
     pub searching: bool,
+    pub search_notice: Option<&'static str>,
+    search_folder: Option<search::Folder>,
 }
 
 impl Model {
@@ -159,24 +163,6 @@ impl Model {
         self.select_pending();
     }
 
-    pub fn search(&mut self, results: Option<Vec<Entry>>) {
-        self.searching = results.is_some();
-        self.reset_selection();
-        if let Some(results) = results {
-            self.rows = results
-                .into_iter()
-                .filter(|entry| entry.belongs_to(&self.root, true))
-                .map(|e| Row {
-                    entry: Arc::new(e),
-                    depth: 0,
-                })
-                .collect();
-            self.select_pending();
-        } else {
-            self.rebuild();
-        }
-    }
-
     pub(super) fn invalidate<'a>(&mut self, paths: impl IntoIterator<Item = &'a str>) -> Subtrees {
         let removed = Subtrees::new(paths);
         self.forget(&removed);
@@ -209,6 +195,7 @@ impl Model {
         if removed.is_empty() {
             return;
         }
+        self.retire_search(removed);
         self.open.retain(|path| !removed.contains(path));
         self.folders.retain(|path, entries| {
             entries.retain(|entry| !removed.contains(&entry.path));

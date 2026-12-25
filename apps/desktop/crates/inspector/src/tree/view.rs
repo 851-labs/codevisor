@@ -1,4 +1,7 @@
-use super::{menu::Action, *};
+use super::{
+    menu::{Action, FolderAction},
+    *,
+};
 use crate::widgets::*;
 use desktop_ui::{column, muted, row};
 use gpui_component::{
@@ -42,7 +45,7 @@ impl Tree {
                 };
                 this.model.select(ix, modifiers.shift, toggle);
                 if !toggle && !modifiers.shift {
-                    this.activate(ix, Open::click(event.click_count()), cx);
+                    this.activate(ix, Open::click(event.click_count()), window, cx);
                 }
                 cx.notify();
             }))
@@ -62,7 +65,10 @@ impl Tree {
                     }
                     menu = menu.item(
                         PopupMenuItem::new(title)
-                            .disabled(multiple && matches!(action, Action::Rename))
+                            .disabled(
+                                multiple && matches!(action, Action::Rename | Action::Search)
+                                    || entry.is_symbolic_link && matches!(action, Action::Search),
+                            )
                             .on_click(move |_, win, cx| {
                                 let _ = weak
                                     .update(cx, |this, cx| this.perform(action, &entry, win, cx));
@@ -87,15 +93,34 @@ impl Tree {
                     .min_w_0()
                     .child(Input::new(&self.search).small().cleanable(true)),
             )
-            .child(tool("new-file", I::FilePlus, "New file", cx).on_click(
-                cx.listener(|this, _, win, cx| this.begin(Edit::File(this.folder()), win, cx)),
-            ))
-            .child(tool("new-dir", I::FolderPlus, "New folder", cx).on_click(
-                cx.listener(|this, _, win, cx| this.begin(Edit::Folder(this.folder()), win, cx)),
-            ))
-            .child(
-                tool("upload", I::Upload, "Upload files", cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.pick(this.folder(), cx))),
+            .children(
+                [
+                    ("new-file", I::FilePlus, "New file", FolderAction::NewFile),
+                    (
+                        "new-dir",
+                        I::FolderPlus,
+                        "New folder",
+                        FolderAction::NewFolder,
+                    ),
+                    ("upload", I::Upload, "Upload files", FolderAction::Upload),
+                ]
+                .map(|(id, glyph, title, action)| {
+                    tool(id, glyph, title, cx).when_else(
+                        self.model.search_root().is_some(),
+                        |button| {
+                            button.on_click(cx.listener(move |this, _, win, cx| {
+                                let Some(folder) = this.folder() else { return };
+                                this.in_folder(action, folder, win, cx);
+                            }))
+                        },
+                        |button| {
+                            button
+                                .opacity(0.4)
+                                .cursor_default()
+                                .aria_description("Folder unavailable")
+                        },
+                    )
+                }),
             )
             .child(
                 tool("refresh", I::RefreshCw, "Refresh files", cx)
@@ -116,7 +141,18 @@ impl Tree {
         if self.model.rows.is_empty() {
             let (title, text) =
                 if self.query_task.is_some() || self.loading.contains_key(&self.model.root) {
-                    ("Loading…", "")
+                    (
+                        if self.model.searching {
+                            "Searching files…"
+                        } else {
+                            "Loading…"
+                        },
+                        "",
+                    )
+                } else if self.model.search_root().is_none() {
+                    ("Folder Unavailable", "")
+                } else if self.model.listing_folder() {
+                    ("No Files", "This folder is empty.")
                 } else if self.model.searching {
                     ("No Results", "Try a different file name.")
                 } else if self.message.is_some() {
@@ -196,13 +232,24 @@ impl Render for Tree {
             }))
             .capture_key_down(cx.listener(Self::key))
             .on_drop(cx.listener(|this, files: &ExternalPaths, _, cx| {
-                this.upload(this.model.root.clone(), files.paths().to_vec(), cx)
+                if let Some(directory) = this.model.search_root() {
+                    this.upload(directory.to_owned(), files.paths().to_vec(), cx)
+                }
             }))
             .when(self.compact, |s| s.pt(px(6.)))
             .when(
                 !self.model.root.is_empty() && (!self.compact || self.show_search),
                 |s| s.child(self.bar(cx)),
             )
+            .when_some(self.model.search_notice, |s, notice| {
+                s.child(
+                    muted(notice, cx)
+                        .text_size(px(11.))
+                        .px(px(10.))
+                        .pb(px(6.))
+                        .flex_shrink_0(),
+                )
+            })
             .when_some(
                 self.form
                     .as_ref()

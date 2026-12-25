@@ -95,12 +95,12 @@ impl Picker {
         true
     }
 
-    fn selection(&self, root: &str, new_tab: bool) -> Option<Selection> {
+    fn selection(&self, new_tab: bool) -> Option<Selection> {
         let Choice::Entry(entry) = self.choices.get(self.cursor?)? else {
             return None;
         };
         Some(if entry.is_directory {
-            Selection::Search(format!("{}/", paths::relative(root, &entry.path)))
+            Selection::Search(entry.path.clone())
         } else if new_tab {
             Selection::NewTab(entry.path.clone())
         } else {
@@ -156,16 +156,10 @@ impl Tree {
 
     pub(super) fn confirm(&mut self, new_tab: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(picker) = &self.picker else { return };
-        match picker.selection(&self.model.root, new_tab) {
+        match picker.selection(new_tab) {
             Some(Selection::Current(path)) => cx.emit(FileRoute::Navigate(path)),
             Some(Selection::NewTab(path)) => cx.emit(InspectorEvent::OpenFile(path)),
-            Some(Selection::Search(query)) => {
-                self.search.update(cx, |input, cx| {
-                    input.set_value(query, window, cx);
-                    input.focus(window, cx);
-                });
-                self.search(cx);
-            }
+            Some(Selection::Search(folder)) => self.search_in_folder(&folder, window, cx),
             None => {}
         }
     }
@@ -310,7 +304,7 @@ impl Tree {
                     .child(list),
             );
         }
-        let notice = if let Some(message) = self.message.as_deref() {
+        let notice = if let Some(message) = self.message.as_deref().or(self.model.search_notice) {
             Some(message.to_owned())
         } else if self.query_task.is_some() {
             Some("Searching files…".to_owned())
@@ -318,7 +312,7 @@ impl Tree {
             Some("Loading files…".to_owned())
         } else if count == 0 {
             Some(
-                if self.model.searching {
+                if self.model.searching && !self.model.listing_folder() {
                     "No Matching Files"
                 } else {
                     "No Files"
@@ -376,18 +370,18 @@ mod tests {
         picker.rebuild(&model);
         assert!(matches!(picker.choices[0], Choice::Header(_)));
         assert_eq!(
-            picker.selection(&model.root, false),
+            picker.selection(false),
             Some(Selection::Current("/repo/src/notes.md".into()))
         );
         assert_eq!(picker.step(true), Some(3));
         assert_eq!(
-            picker.selection(&model.root, false),
-            Some(Selection::Search("src/".into()))
+            picker.selection(false),
+            Some(Selection::Search("/repo/src".into()))
         );
         assert_eq!(picker.step(true), Some(4));
         assert_eq!(picker.step(true), None);
         assert_eq!(
-            picker.selection(&model.root, true),
+            picker.selection(true),
             Some(Selection::NewTab("/repo/main.rs".into()))
         );
         assert_eq!(picker.step(false), Some(3));
@@ -398,7 +392,7 @@ mod tests {
         assert_eq!(picker.choices.len(), 1);
         model.search(Some(Vec::new()));
         picker.rebuild(&model);
-        assert_eq!(picker.selection(&model.root, false), None);
+        assert_eq!(picker.selection(false), None);
     }
 
     #[test]
@@ -414,7 +408,7 @@ mod tests {
         picker.retire(&model.invalidate(["/repo/src"]));
         picker.rebuild(&model);
         assert_eq!(
-            picker.selection(&model.root, false),
+            picker.selection(false),
             Some(Selection::Current("/repo/src2/other.md".into()))
         );
         model.search(Some(vec![entry("src/old.md", false)]));
@@ -422,7 +416,7 @@ mod tests {
         model.search(None);
         picker.rebuild(&model);
         assert_eq!(
-            picker.selection(&model.root, false),
+            picker.selection(false),
             Some(Selection::Current("/repo/src/old.md".into()))
         );
     }
@@ -439,7 +433,7 @@ mod tests {
         assert!(!picker.choose(&before));
         assert!(picker.choose(&model.rows[0].entry));
         assert_eq!(
-            picker.selection(&model.root, false),
+            picker.selection(false),
             Some(Selection::Current("/repo/after".into()))
         );
     }

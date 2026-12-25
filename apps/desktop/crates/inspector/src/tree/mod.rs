@@ -1,4 +1,5 @@
 mod changes;
+mod directory;
 mod download;
 mod drag;
 mod edit;
@@ -13,7 +14,7 @@ mod view;
 
 use crate::{FileRoute, InspectorEvent, paths};
 use changes::Change;
-use desktop_core::{Client, segment};
+use desktop_core::Client;
 use desktop_ui::run;
 use edit::Edit;
 use gpui::{prelude::*, *};
@@ -65,7 +66,7 @@ impl Tree {
                 InputEvent::PressEnter { .. } if !this.model.rows.is_empty() => {
                     this.focus.focus(window, cx);
                     this.model.select(0, false, false);
-                    this.activate(0, Open::Keep, cx);
+                    this.activate(0, Open::Keep, window, cx);
                 }
                 _ => {}
             },
@@ -165,7 +166,7 @@ impl Tree {
         if self.loading.contains_key(&path) {
             return;
         }
-        let url = format!("{}&showHidden=true", paths::fs("entries", &path));
+        let url = directory::entries(&path);
         let client = self.client.clone();
         let requests = self.requests.clone();
         let key = path.clone();
@@ -225,47 +226,61 @@ impl Tree {
         false
     }
 
+    fn search_in_folder(&mut self, folder: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(query) = self.model.folder_query(folder) else {
+            return;
+        };
+        self.search
+            .update(cx, |input, cx| input.set_value(query, window, cx));
+        self.focus_search(window, cx);
+        self.search(cx);
+    }
+
     fn search(&mut self, cx: &mut Context<Self>) {
         self.query_task = None;
         self.message = None;
+        self.form = None;
         let query = self.search.read(cx).value();
-        let query = query.trim();
-        if query.is_empty() || self.model.root.is_empty() {
-            self.model.search(None);
-            self.update_picker();
-            cx.notify();
-            return;
-        }
-        self.model.search(Some(Vec::new()));
+        let url = self.model.begin_search(&query);
         self.update_picker();
-        let url = format!(
-            "{}&query={}",
-            paths::fs("search", &self.model.root),
-            segment(query)
-        );
+        cx.notify();
+        let Some(url) = url else { return };
+        let directory = self.model.directory();
         let client = self.client.clone();
         self.query_task = Some(run(
             cx,
             async move {
                 tokio::time::sleep(Duration::from_millis(200)).await;
-                client.get::<Listing>(&url).await
+                let client = &client;
+                directory
+                    .read(url, |request| async move {
+                        client.get::<Listing>(&request).await
+                    })
+                    .await
             },
             |this, result, _| {
                 this.query_task = None;
                 match result {
                     Ok(listing) => {
-                        if listing.truncated || listing.skipped_directories > 0 {
-                            this.message = Some("Partial results. Narrow your search.".into());
-                        }
-                        this.model.search(Some(listing.entries));
+                        this.model.finish_search(listing);
                         this.update_picker();
                         this.scroll.scroll_to_item(0, ScrollStrategy::Top);
                     }
-                    Err(error) => this.message = Some(error.to_string()),
+                    Err(error) => this.operation_failed(&this.model.directory(), error),
                 }
             },
         ));
-        cx.notify();
+    }
+
+    fn operation_failed(&mut self, directory: &directory::Directory, error: anyhow::Error) {
+        if error.is::<directory::Changed>() && *directory == self.model.directory() {
+            self.query_task = None;
+            self.model.reject_directory();
+            self.form = None;
+            self.update_picker();
+        } else {
+            self.message = Some(error.to_string());
+        }
     }
 
     fn toggle(&mut self, path: String, cx: &mut Context<Self>) {
@@ -279,12 +294,14 @@ impl Tree {
         cx.notify();
     }
 
-    fn activate(&mut self, index: usize, open: Open, cx: &mut Context<Self>) {
+    fn activate(&mut self, index: usize, open: Open, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.model.rows.get(index) else {
             return;
         };
         let entry = row.entry.clone();
-        if entry.is_directory {
+        if entry.is_directory && self.model.searching {
+            self.search_in_folder(&entry.path, window, cx);
+        } else if entry.is_directory {
             self.toggle(entry.path.clone(), cx);
         } else {
             match open {
@@ -295,13 +312,13 @@ impl Tree {
         cx.notify();
     }
 
-    fn current(&self) -> Option<Arc<Entry>> {
-        Some(self.model.rows.get(self.model.position()?)?.entry.clone())
-    }
-
-    fn folder(&self) -> String {
-        self.current()
-            .map(|e| e.directory().to_owned())
-            .unwrap_or_else(|| self.model.root.clone())
+    fn folder(&self) -> Option<String> {
+        let root = self.model.search_root()?;
+        let folder = self
+            .model
+            .position()
+            .and_then(|position| self.model.rows.get(position))
+            .map_or(root, |row| row.entry.directory());
+        Some(folder.to_owned())
     }
 }

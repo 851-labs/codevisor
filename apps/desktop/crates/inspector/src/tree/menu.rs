@@ -4,6 +4,7 @@ use crate::widgets::copy;
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Open,
+    Search,
     Diff,
     Insert,
     CopyFiles,
@@ -13,6 +14,11 @@ pub(super) enum Action {
     Download,
     SaveAs,
     Delete,
+    InFolder(FolderAction),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum FolderAction {
     NewFile,
     NewFolder,
     Upload,
@@ -27,9 +33,10 @@ impl Action {
         let mut items = vec![(Self::Open, "Open")];
         if directory {
             items.extend([
-                (Self::NewFile, "New File…"),
-                (Self::NewFolder, "New Folder…"),
-                (Self::Upload, "Upload…"),
+                (Self::Search, "Search in Folder…"),
+                (Self::InFolder(FolderAction::NewFile), "New File…"),
+                (Self::InFolder(FolderAction::NewFolder), "New Folder…"),
+                (Self::InFolder(FolderAction::Upload), "Upload…"),
             ]);
         } else {
             items.push((Self::Diff, "View Changes"));
@@ -82,7 +89,8 @@ impl Tree {
             cx.notify();
         }
         match action {
-            Action::Open => self.activate(ix, Open::Keep, cx),
+            Action::Open => self.activate(ix, Open::Keep, win, cx),
+            Action::Search => self.search_in_folder(&path, win, cx),
             Action::Diff => cx.emit(InspectorEvent::OpenDiff(path)),
             Action::Insert => cx.emit(InspectorEvent::Insert(paths::relative(
                 &self.model.root,
@@ -108,9 +116,21 @@ impl Tree {
             Action::Download => self.download(win, cx),
             Action::SaveAs => self.save_as(cx),
             Action::Delete => self.delete(win, cx),
-            Action::NewFile => self.begin(Edit::File(path), win, cx),
-            Action::NewFolder => self.begin(Edit::Folder(path), win, cx),
-            Action::Upload => self.pick(path, cx),
+            Action::InFolder(action) => self.in_folder(action, path, win, cx),
+        }
+    }
+
+    pub(super) fn in_folder(
+        &mut self,
+        action: FolderAction,
+        path: String,
+        win: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            FolderAction::NewFile => self.begin(Edit::File(path), win, cx),
+            FolderAction::NewFolder => self.begin(Edit::Folder(path), win, cx),
+            FolderAction::Upload => self.pick(path, cx),
         }
     }
 }
