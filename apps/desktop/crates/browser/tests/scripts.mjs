@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { runInNewContext } from "node:vm"
 
+import { element, findPage } from "./find.mjs"
+
 const script = (path) => readFileSync(new URL("../src/" + path, import.meta.url), "utf8")
 
 const inspect = ({ links = [], media = [], ...document }) =>
@@ -312,54 +314,120 @@ test("WebKit offers link commands only for trusted plain links and leaves other 
   assert.deepEqual(links, ["https://docs.example/"])
 })
 
-test("incremental find clears painted ranges before replacing the highlight registry entries", () => {
-  const highlights = new Map()
-  const parent = {
-    matches: () => false,
-    getClientRects: () => [{}]
-  }
-  const data = "next note and notes"
-  const text = { data, length: data.length, parentElement: parent }
-  const find = runInNewContext(`(${script("find.js")})`, {
-    window: { CSS: { highlights }, Highlight: Set },
-    Highlight: class extends Set {
-      constructor(...ranges) {
-        super(ranges)
-      }
-    },
-    document: {
-      body: {},
-      documentElement: { appendChild() {} },
-      createElement: () => ({ remove() {} }),
-      createTreeWalker: () => {
-        const nodes = [text]
-        return { nextNode: () => nodes.pop() }
-      },
-      createRange: () => ({
-        setStart() {},
-        setEnd() {},
-        getBoundingClientRect: () => ({ top: 80, bottom: 99, left: 10, right: 75 })
-      })
-    },
-    MutationObserver: class {
-      observe() {}
-      disconnect() {}
-    },
-    NodeFilter: { SHOW_TEXT: 4 },
-    innerHeight: 500,
-    innerWidth: 400,
-    getComputedStyle: () => ({ visibility: "visible" })
-  })
-  assert.deepEqual([...find("n", 0)], [1, 4])
+test("incremental find clears painted ranges before replacing highlight registry entries", () => {
+  const { highlights, search } = findPage("next note and notes")
+  assert.deepEqual(search("n"), [1, 4])
   const all = highlights.get("cv-find")
   const first = highlights.get("cv-current")
-  assert.deepEqual([...find("n", 1)], [2, 4])
+  assert.deepEqual(search("n", 1), [2, 4])
   assert.equal(first.size, 0)
   const second = highlights.get("cv-current")
-  assert.deepEqual([...find("notes", 0)], [1, 1])
+  assert.deepEqual(search("notes"), [1, 1])
   assert.equal(second.size, 0)
   assert.equal(all.size, 0)
   assert.equal(highlights.get("cv-find").size, 1)
-  find("", 0)
+  search("")
   assert.equal(highlights.size, 0)
+})
+
+test("find follows rendered phrases across styles and maps UTF-16 offsets back to the page", () => {
+  const start = element("b", "🍇 sweet")
+  const end = element("em", " pea seeds")
+  const { search, current } = findPage(
+    element("p", start, "\n    ", end),
+    element("p", "Pick a sweet   pea today."),
+    element("p", "SWEET ", element("i", "PEA"))
+  )
+  assert.deepEqual(search("sweet pea"), [1, 3])
+  assert.equal(current().startContainer, start.firstChild)
+  assert.equal(current().startOffset, 3)
+  assert.equal(current().endContainer, end.firstChild)
+  assert.equal(current().endOffset, 4)
+  assert.deepEqual(search("sweet pea", 1), [2, 3])
+  assert.equal(current().endOffset, 18)
+  assert.deepEqual(search("seeds"), [1, 1])
+  assert.equal(current().startOffset, 5)
+})
+
+test("only visible inline runs match, with literal punctuation and preformatted spaces", () => {
+  const hidden = element("p", "rainwater")
+  hidden.style.display = "none"
+  const { search } = findPage(
+    element("p", element("b", "rain"), "water [a.b]"),
+    element("p", "rain", element("br"), "water [axb]"),
+    element("p", "rain"),
+    element("p", "water"),
+    element("script", "rainwater"),
+    element("pre", "rain    water"),
+    hidden
+  )
+  assert.deepEqual(search("rainwater"), [1, 1])
+  assert.deepEqual(search("[a.b]"), [1, 1])
+  assert.deepEqual(search("rain water"), [0, 0])
+  assert.deepEqual(search("rain    water"), [1, 1])
+})
+
+test("live updates preserve the current occurrence through insertions and wrap in either direction", () => {
+  const first = element("p", "clock")
+  const second = element("p", "orchard")
+  const last = element("p", "orchard")
+  const { search, current, change } = findPage(first, second, last)
+  assert.deepEqual(search("orchard"), [1, 2])
+  change()
+  assert.deepEqual(search("orchard", 1), [2, 2])
+  first.firstChild.data = "orchard"
+  change()
+  assert.deepEqual(search("orchard", -1), [2, 3])
+  assert.equal(current().startContainer, second.firstChild)
+  change()
+  assert.deepEqual(search("orchard", 1), [3, 3])
+  assert.deepEqual(search("orchard", 1), [1, 3])
+  assert.deepEqual(search("orchard", -1), [3, 3])
+})
+
+test("find can recheck a miss and skips hidden content in a collapsed disclosure", () => {
+  const body = element("p", "seeds")
+  const visible = element("p", "planting")
+  const details = element("details", element("summary", "Options"), body)
+  const { search, change } = findPage(details, visible)
+  assert.deepEqual(search("seeds"), [0, 0])
+  visible.firstChild.data = "plant the seeds"
+  change()
+  assert.deepEqual(search("seeds", 1), [1, 1])
+  details.open = true
+  change()
+  assert.deepEqual(search("seeds", -1), [1, 2])
+})
+
+test("find reveals the actual match near the end of a long scrolling paragraph", () => {
+  const line = element("p", "deep")
+  const parent = element("div", line)
+  const offsets = []
+  let y = 325
+  const height = 100
+  parent.clientHeight = height
+  parent.scrollHeight = 400
+  parent.style.overflowY = "auto"
+  parent.getBoundingClientRect = () => ({ top: 100, bottom: 200, left: 0, right: 400 })
+  parent.scrollBy = ({ top }) => {
+    offsets.push(top)
+    y -= top
+    line.firstChild.rect.top = y
+    line.firstChild.rect.bottom = y + 17
+  }
+  line.firstChild.rect = { top: y, bottom: y + 17, left: 20, right: 60 }
+  const { search } = findPage(parent)
+  assert.deepEqual(search("deep"), [1, 1])
+  assert.ok(y >= 100 && y + 17 <= 200)
+  search("deep", 1)
+  assert.equal(offsets.length, 1)
+})
+
+test("a frequent match can wrap to the very last occurrence without painting every hit", () => {
+  const { search, current, highlights } = findPage("a".repeat(50000))
+  assert.deepEqual(search("a"), [1, 50000])
+  assert.ok(highlights.get("cv-find").size < 2000)
+  assert.deepEqual(search("a", -1), [50000, 50000])
+  assert.equal(current().startOffset, 49999)
+  assert.equal(current().endOffset, 50000)
 })

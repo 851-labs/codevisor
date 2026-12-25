@@ -220,6 +220,9 @@ impl BrowserPane {
                 self.update_address(window, cx);
             }
             Find | Next | Previous => {
+                controls.show_downloads = false;
+                controls.zoom_popover = None;
+                controls.dismiss_suggestions();
                 if !controls.find.visible || command == Find {
                     let refresh = !controls.find.visible;
                     controls.find.visible = true;
