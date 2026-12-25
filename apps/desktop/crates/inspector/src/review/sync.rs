@@ -87,7 +87,10 @@ impl Review {
         let base = (self.project_base.as_ref() != Some(&name)).then_some(name);
         let preferences = &mut self.changes.preferences;
         if preferences.mode == Scope::Branch && preferences.base == base {
-            self.picking = false;
+            self.branches = None;
+            if matches!(self.changes.display, Display::Failed(_)) {
+                self.reload(cx);
+            }
             cx.notify();
             return;
         }

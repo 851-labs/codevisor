@@ -1,3 +1,4 @@
+mod branches;
 mod failure;
 mod files;
 mod load;
@@ -22,7 +23,6 @@ use gpui_component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonVariants},
     diff::{Diff, DiffMode, DiffState},
-    input::{Input, InputEvent, InputState},
     menu::{DropdownMenu, PopupMenuItem},
 };
 use gpui_kit_assets::IconName as I;
@@ -43,8 +43,7 @@ pub struct Review {
     mode: DiffMode,
     wrap: bool,
     focus: FocusHandle,
-    branch: Entity<InputState>,
-    picking: bool,
+    branches: Option<branches::Menu>,
 }
 
 pub(crate) struct Changed;
@@ -68,22 +67,6 @@ impl Review {
         cx: &mut Context<Self>,
     ) -> Self {
         let target = preferences::target(&cwd, &path);
-        let branch = cx.new(|cx| InputState::new(window, cx).placeholder("Search branches"));
-        cx.subscribe_in(
-            &branch,
-            window,
-            |this, _, event: &InputEvent, window, cx| {
-                if this.picking
-                    && matches!(event, InputEvent::PressEnter { .. })
-                    && let Some(name) = this.branch_names(cx).first()
-                {
-                    this.change_base(name.to_string(), cx);
-                    this.focus.focus(window, cx);
-                }
-                cx.notify();
-            },
-        )
-        .detach();
         let mut review = Self {
             client,
             cwd,
@@ -99,8 +82,7 @@ impl Review {
             mode: DiffMode::Unified,
             wrap: false,
             focus: cx.focus_handle(),
-            branch,
-            picking: false,
+            branches: None,
         };
         cx.on_focus_lost(window, |review, window, cx| {
             if !window.focused(cx).is_some_and(|h| h.is_rendered(window))
@@ -143,21 +125,15 @@ impl Review {
         self.refs_work = Some(run(
             cx,
             async move { client.get(&url).await },
-            |this, result, _| {
+            |this, result, cx| {
                 this.refs_work = None;
                 if this.active() {
                     this.refs = result.ok();
+                    this.receive_branches(cx);
                 }
             },
         ));
         cx.notify();
-    }
-
-    fn branch_names(&self, cx: &App) -> Vec<&str> {
-        self.refs
-            .as_ref()
-            .map(|refs| refs.matches(&self.branch.read(cx).value()))
-            .unwrap_or_default()
     }
 
     fn base_name(&self) -> Option<&str> {
@@ -198,10 +174,16 @@ impl Review {
                 }
                 let files_changed = matches!((&result,this.changes.page()),
                     (Ok(Some(next)), Some(current)) if !next.same_files(current));
+                let had_comparison = this.changes.page().is_some();
                 let Some(path_changed) = this.changes.finish(ticket, result) else {
                     return;
                 };
                 this.work = None;
+                if had_comparison
+                    && matches!(&this.changes.display, Display::Failed(e) if e.kind == failure::Kind::UnknownBase)
+                {
+                    this.branches = None;
+                }
                 this.install(&previous, cx);
                 if files_changed {
                     cx.emit(InspectorEvent::ComparisonFilesChanged);
@@ -252,7 +234,7 @@ impl Review {
     fn reload(&mut self, cx: &mut Context<Self>) {
         self.changes.display = Display::Loading;
         self.state = None;
-        self.picking = false;
+        self.branches = None;
         self.load(Load::Refresh, cx);
     }
 

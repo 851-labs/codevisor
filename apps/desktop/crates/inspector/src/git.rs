@@ -79,6 +79,8 @@ pub struct Refs {
 #[derive(Deserialize)]
 pub struct Branch {
     pub name: String,
+    #[serde(default)]
+    pub remote: bool,
 }
 
 #[derive(Deserialize)]

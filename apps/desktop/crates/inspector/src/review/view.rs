@@ -28,36 +28,6 @@ impl Review {
             })
     }
 
-    fn base_picker(&self, cx: &Context<Self>) -> Stateful<Div> {
-        button(
-            "base",
-            self.base_name().unwrap_or("Base branch").to_owned(),
-            self.picking,
-            cx,
-        )
-        .max_w(px(170.))
-        .truncate()
-        .on_click(cx.listener(|this, _, win, cx| {
-            if this.picking {
-                this.picking = false;
-                this.focus.focus(win, cx);
-                cx.notify();
-            } else {
-                this.choose_branch(win, cx);
-            }
-        }))
-    }
-
-    fn choose_branch(&mut self, win: &mut Window, cx: &mut Context<Self>) {
-        self.picking = true;
-        self.load_refs(cx);
-        self.branch.update(cx, |state, cx| {
-            state.set_value("", win, cx);
-            state.focus(win, cx);
-        });
-        cx.notify();
-    }
-
     fn choose_branch_button(&self, cx: &Context<Self>) -> Stateful<Div> {
         button("choose-branch", "Choose Branch", true, cx)
             .on_click(cx.listener(|this, _, win, cx| this.choose_branch(win, cx)))
@@ -133,50 +103,6 @@ impl Review {
                 view.child(self.choose_branch_button(cx))
             }),
         )
-    }
-
-    fn choices(&self, cx: &Context<Self>) -> Div {
-        let names = self.branch_names(cx);
-        let current = self
-            .refs
-            .as_ref()
-            .and_then(|refs| refs.current_branch.as_deref());
-        column()
-            .px(px(8.))
-            .gap(px(2.))
-            .child(Input::new(&self.branch).small())
-            .when(names.is_empty(), |list| {
-                if self.refs_work.is_some() {
-                    list.child(muted("Loading branches…", cx))
-                } else if self.refs.is_none() {
-                    list.child(
-                        row()
-                            .gap(px(6.))
-                            .child(muted("Couldn’t load branches", cx))
-                            .child(
-                                button("retry-branches", "Try Again", true, cx)
-                                    .on_click(cx.listener(|this, _, _, cx| this.load_refs(cx))),
-                            ),
-                    )
-                } else {
-                    list.child(muted("No matching branches", cx))
-                }
-            })
-            .children(names.into_iter().enumerate().map(|(i, name)| {
-                let title = if current == Some(name) {
-                    format!("{name} (current)")
-                } else {
-                    name.to_owned()
-                };
-                let name = name.to_owned();
-                button(("ref", i), title, i == 0, cx)
-                    .justify_start()
-                    .truncate()
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.change_base(name.clone(), cx);
-                        this.focus.focus(window, cx);
-                    }))
-            }))
     }
 
     fn file_picker(&self, cx: &Context<Self>) -> Div {
@@ -350,18 +276,6 @@ impl Render for Review {
             .text_size(px(12.))
             .overflow_hidden()
             .child(self.controls(cx))
-            .when(self.picking, |v| {
-                v.child(self.choices(cx).capture_action(cx.listener(
-                    |this, _: &gpui_component::input::Escape, window, cx| {
-                        if !this.branch.read(cx).is_composing() {
-                            this.picking = false;
-                            this.focus.focus(window, cx);
-                            cx.stop_propagation();
-                            cx.notify();
-                        }
-                    },
-                )))
-            })
             .child(
                 self.file_picker(cx)
                     .border_b_1()

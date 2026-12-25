@@ -355,3 +355,42 @@ fn recovery_depends_on_the_git_error_code_even_when_the_http_status_is_shared() 
         assert_eq!(failure.message, "comparison unavailable");
     }
 }
+
+#[test]
+fn a_deleted_base_invalidates_a_quiet_comparison_until_the_branch_returns() {
+    let mut changes = Changes::new(None);
+    changes.preferences.base = Some("refs/remotes/origin/ledger".into());
+    refresh(&mut changes, files("good", &["a"]));
+    let poll = changes.begin(Load::Poll).unwrap();
+    let ticket = poll.ticket;
+    let result = failure::decode(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        br#"{"code":"unknown_base","error":"Branch is missing"}"#,
+    )
+    .and_then(|data| poll.prepare(Arc::new(data)));
+    assert_eq!(changes.finish(ticket, result), Some(false));
+    assert!(matches!(&changes.display, Display::Failed(f) if f.kind == failure::Kind::UnknownBase));
+    assert_eq!(
+        changes.preferences.base.as_deref(),
+        Some("refs/remotes/origin/ledger")
+    );
+    let next = changes.begin(Load::Poll).unwrap();
+    assert!(next.revision().is_none());
+    complete(&mut changes, next, files("new", &["b"]));
+    assert!(changes.page().unwrap().prepared.find("b").is_some());
+}
+
+#[test]
+fn a_connectivity_failure_does_not_invalidate_an_existing_comparison() {
+    let mut changes = Changes::new(None);
+    refresh(&mut changes, files("good", &["a"]));
+    let poll = changes.begin(Load::Poll).unwrap();
+    let ticket = poll.ticket;
+    let result = failure::decode(
+        StatusCode::SERVICE_UNAVAILABLE,
+        br#"{"error":"unknown_base"}"#,
+    )
+    .and_then(|data| poll.prepare(Arc::new(data)));
+    assert_eq!(changes.finish(ticket, result), Some(false));
+    assert_eq!(changes.begin(Load::Poll).unwrap().revision(), Some("good"));
+}
