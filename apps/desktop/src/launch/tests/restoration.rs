@@ -1,0 +1,137 @@
+use super::*;
+
+#[tokio::test]
+async fn only_a_fresh_home_draft_uses_the_machines_remembered_choice() -> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let (mut home, _) = restore(&store, "build", None);
+    assert_eq!(home.target.selection(), Some(&selection("repo", true)));
+    assert_eq!(home.target.cwd(), None);
+    assert!(
+        restore(&store, "other", None)
+            .0
+            .target
+            .selection()
+            .is_none()
+    );
+
+    home.retarget(Target::Scratch, "keep this unassigned");
+    let (restored, text) = restore(&store, "build", None);
+    assert_eq!(text, "keep this unassigned");
+    assert_eq!(
+        restored.target.picker(Control::Project),
+        Some(PickerTarget::Projects(None))
+    );
+
+    let tab = Existing {
+        workspace: "work".into(),
+        project: "host".into(),
+        pane: "side".into(),
+        worktree: Some("host-tree".into()),
+    };
+    let (pane, text) = restore(&store, "build", Some(tab));
+    assert!(text.is_empty());
+    assert_eq!(pane.target.pane(), Some("side"));
+    assert_eq!(pane.target.picker(Control::Project), None);
+    assert_eq!(pane.target.picker(Control::Location), None);
+    drop((pane, restored, home, store));
+    writer.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn deleted_project_preferences_do_not_block_fresh_chats_or_retarget_edits()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let (mut home, _) = restore(&store, "build", None);
+    let project = selection("repo", true);
+    let original = home.directory_target(project.clone(), Some(folder(true)), false);
+    assert_eq!(original.location(), Some(&project));
+    assert!(matches!(
+        home.directory_target(project.clone(), None, false),
+        Target::Scratch
+    ));
+    assert!(home.directory_target(project.clone(), None, true).pending());
+    home.save("");
+    assert!(
+        home.directory_target(project.clone(), None, false)
+            .pending()
+    );
+    let (blank, _) = restore(&store, "build", None);
+    assert!(matches!(
+        blank.directory_target(project.clone(), None, false),
+        Target::Scratch
+    ));
+    drop(blank);
+    home.save("unfinished");
+    assert!(
+        home.directory_target(project.clone(), None, false)
+            .pending()
+    );
+    let (reopened, text) = restore(&store, "build", None);
+    assert_eq!(text, "unfinished");
+    assert!(reopened.directory_target(project, None, false).pending());
+    drop((home, reopened, store));
+    writer.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_default_never_discards_a_staged_file_or_reserved_session() -> anyhow::Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let project = selection("repo", true);
+    let (mut home, _) = restore(&store, "build", None);
+    let source = temp.path().join("keep.md");
+    fs::write(&source, "keep").await?;
+    home.files = files::stage(store.attachments.clone(), vec![source]).await?;
+    home.save("");
+    let (with_file, _) = restore(&store, "build", None);
+    assert_eq!(with_file.files.len(), 1);
+    assert!(
+        with_file
+            .directory_target(project.clone(), None, false)
+            .pending()
+    );
+    home.files.clear();
+    home.identity.reserve();
+    home.save("");
+    let (reserved, _) = restore(&store, "build", None);
+    assert!(reserved.directory_target(project, None, false).pending());
+    drop((home, with_file, reserved, store));
+    writer.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn removing_the_checkout_keeps_the_draft_blocked_until_a_destination_is_chosen()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let (mut home, _) = restore(&store, "build", None);
+    let project = selection("repo", true);
+    home.retarget(
+        Target::resolved(project.clone(), Some(folder(true))),
+        "in progress",
+    );
+    home.retarget(
+        Target::resolved(project.clone(), Some(folder(false))),
+        "in progress",
+    );
+    let (restored, text) = restore(&store, "build", None);
+    assert_eq!(text, "in progress");
+    assert_eq!(restored.target.selection(), Some(&selection("repo", false)));
+    home.retarget(Target::resolved(project, None), &text);
+    let (unassigned, text) = restore(&store, "build", None);
+    assert_eq!(text, "in progress");
+    assert!(unassigned.target.pending());
+    assert_eq!(
+        unassigned.target.selection(),
+        Some(&selection("repo", true))
+    );
+    drop((unassigned, restored, home, store));
+    writer.await?;
+    Ok(())
+}

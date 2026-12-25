@@ -1,7 +1,7 @@
 use super::{Identity, Origin, Target, files::StagedFile, pending::Slot};
 use crate::{drafts::Drafts, profile::ServerState};
 use desktop_chat::composer::QuoteLinks;
-use desktop_projects::{MissingCheckout, ProjectPreferences, Selection};
+use desktop_projects::{MissingCheckout, ProjectDirectory, ProjectPreferences, Selection};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -81,6 +81,7 @@ pub(super) struct ActiveDraft {
     pub quote_links: QuoteLinks,
     pub owner: String,
     pub initial: Option<super::RememberedDestination>,
+    allow_no_project: bool,
     pub slot: Option<Slot>,
     pub storage: String,
     pub machine: String,
@@ -133,6 +134,8 @@ impl ActiveDraft {
         };
         let saved = saved.unwrap_or_default();
         let home = target.pane().is_none();
+        let allow_no_project =
+            home && slot.is_none() && saved.pending_session().is_none() && !saved.has_content();
         let destination = saved.destination.filter(|_| home);
         let draft = Self {
             quote_links: saved.quote_links,
@@ -141,6 +144,7 @@ impl ActiveDraft {
                 .map_or_else(|| machine.clone(), |dest| dest.server.clone()),
             owner: machine,
             initial,
+            allow_no_project,
             slot,
             storage,
             destination,
@@ -173,7 +177,26 @@ impl ActiveDraft {
             .insert(model.clone(), value.to_owned());
     }
 
+    pub(super) fn directory_target(
+        &self,
+        selection: Selection,
+        directory: Option<ProjectDirectory>,
+        editing: bool,
+    ) -> Target {
+        if directory.is_none()
+            && self.allow_no_project
+            && self.sandbox.is_none()
+            && self.target.pending()
+            && !editing
+        {
+            Target::Scratch
+        } else {
+            Target::resolved(selection, directory)
+        }
+    }
+
     pub fn retarget(&mut self, next: Target, text: &str) {
+        self.allow_no_project = false;
         let changed =
             self.target.selection() != next.selection() || self.target.missing() != next.missing();
         if !self.target.same_destination(&next) {
@@ -187,6 +210,7 @@ impl ActiveDraft {
 
     pub fn save(&mut self, text: &str) {
         self.initial = None;
+        self.allow_no_project = false;
         if self.identity.created()
             && let Some(saved) = self.saved()
             && (saved.goal != self.goal

@@ -47,16 +47,23 @@ impl Launcher {
             return;
         }
         let client = self.client.clone();
+        let connection = client.connection_id();
         let machine = self.draft.machine.clone();
+        let project = selection.clone();
         self.resolving = Some(run(
             cx,
-            async move {
-                let directory = ProjectDirectory::load(&client, &machine, &selection).await?;
-                Ok(Target::resolved(selection, directory))
-            },
-            |this, result, cx| {
+            async move { ProjectDirectory::load(&client, &machine, &project).await },
+            move |this, result, cx| {
                 this.resolving = None;
-                match result {
+                if !this.routed()
+                    || this.client.connection_id() != connection
+                    || this.draft.target.selection() != Some(&selection)
+                    || this.sending.is_some()
+                {
+                    return;
+                }
+                let editing = this.attachments.staging() || this.editor.read(cx).text().len() != 0;
+                match result.map(|folder| this.draft.directory_target(selection, folder, editing)) {
                     Ok(next) if next.pending() => {
                         this.draft
                             .retarget(next, &desktop_chat::composer::prompt(this.editor.read(cx)));
@@ -147,6 +154,7 @@ impl Launcher {
         self.draft
             .retarget(next, &desktop_chat::composer::prompt(self.editor.read(cx)));
         if refresh {
+            self.error = None;
             self.loading = None;
             self.selection = Default::default();
             if matches!(self.menu, Some(Menu::Model(_))) {

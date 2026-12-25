@@ -3,6 +3,8 @@ use desktop_projects::{PickerTarget, ProjectDirectory, ProjectEvent, Selection};
 use serde_json::json;
 use tokio::fs;
 
+mod restoration;
+
 #[tokio::test]
 async fn model_changes_keep_only_the_same_harness_mode_and_supported_target_parameters()
 -> anyhow::Result<()> {
@@ -228,76 +230,6 @@ fn favoriting_keeps_the_picker_open_and_only_selecting_no_project_clears_the_cho
     let clear = git.picker_update(&ProjectEvent::Selected(None), |_| None);
     assert!(clear.dismiss);
     assert!(matches!(clear.target, Some(Target::Scratch)));
-}
-
-#[tokio::test]
-async fn only_a_fresh_home_draft_uses_the_machines_remembered_choice() -> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
-    let (store, writer) = Drafts::load(temp.path())?;
-    let (mut home, _) = restore(&store, "build", None);
-    assert_eq!(home.target.selection(), Some(&selection("repo", true)));
-    assert_eq!(home.target.cwd(), None);
-    assert!(
-        restore(&store, "other", None)
-            .0
-            .target
-            .selection()
-            .is_none()
-    );
-
-    home.retarget(Target::Scratch, "keep this unassigned");
-    let (restored, text) = restore(&store, "build", None);
-    assert_eq!(text, "keep this unassigned");
-    assert_eq!(
-        restored.target.picker(Control::Project),
-        Some(PickerTarget::Projects(None))
-    );
-
-    let tab = Existing {
-        workspace: "work".into(),
-        project: "host".into(),
-        pane: "side".into(),
-        worktree: Some("host-tree".into()),
-    };
-    let (pane, text) = restore(&store, "build", Some(tab));
-    assert!(text.is_empty());
-    assert_eq!(pane.target.pane(), Some("side"));
-    assert_eq!(pane.target.picker(Control::Project), None);
-    assert_eq!(pane.target.picker(Control::Location), None);
-    drop((pane, restored, home, store));
-    writer.await?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn removing_the_checkout_keeps_the_draft_blocked_until_a_destination_is_chosen()
--> anyhow::Result<()> {
-    let temp = tempfile::tempdir()?;
-    let (store, writer) = Drafts::load(temp.path())?;
-    let (mut home, _) = restore(&store, "build", None);
-    let project = selection("repo", true);
-    home.retarget(
-        Target::resolved(project.clone(), Some(folder(true))),
-        "in progress",
-    );
-    home.retarget(
-        Target::resolved(project.clone(), Some(folder(false))),
-        "in progress",
-    );
-    let (restored, text) = restore(&store, "build", None);
-    assert_eq!(text, "in progress");
-    assert_eq!(restored.target.selection(), Some(&selection("repo", false)));
-    home.retarget(Target::resolved(project, None), &text);
-    let (unassigned, text) = restore(&store, "build", None);
-    assert_eq!(text, "in progress");
-    assert!(unassigned.target.pending());
-    assert_eq!(
-        unassigned.target.selection(),
-        Some(&selection("repo", true))
-    );
-    drop((unassigned, restored, home, store));
-    writer.await?;
-    Ok(())
 }
 
 #[tokio::test]
