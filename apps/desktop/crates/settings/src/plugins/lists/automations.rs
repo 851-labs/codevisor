@@ -1,6 +1,6 @@
 use super::*;
 use desktop_core::{navigation::Machine, sync};
-use gpui_component::{button::Button, menu::ContextMenuExt};
+use gpui_component::menu::ContextMenuExt;
 use gpui_kit_assets::IconName;
 use std::{
     collections::{HashMap, HashSet},
@@ -105,20 +105,19 @@ impl Automations {
         }
         let remove = self.remove(item, chat);
         let remove_item = ui.context_item("Remove Automation…", remove.clone());
-        let button = Button::new(format!("remove-{}", item.id))
-            .small()
-            .ghost()
-            .icon(IconName::CircleMinus)
-            .accessibility_label(match chat {
-                Some(title) => format!("Remove automation {} in {title}", item.title()),
-                None => format!("Remove automation {}", item.title()),
-            })
-            .tooltip("Remove Automation")
-            .disabled(ui.busy())
-            .on_click(
-                ui.cx
-                    .listener(move |pane, _, _, cx| remove.invoke(pane, cx)),
-            );
+        let button = desktop_ui::ActionButton::new(
+            format!("remove-{}", item.id),
+            ui.cx
+                .listener(move |pane, _, _, cx| remove.invoke(pane, cx)),
+        )
+        .ghost()
+        .icon(IconName::CircleMinus)
+        .accessibility_label(match chat {
+            Some(title) => format!("Remove automation {} in {title}", item.title()),
+            None => format!("Remove automation {}", item.title()),
+        })
+        .tooltip("Remove Automation")
+        .disabled(ui.busy());
         let row = row()
             .id(format!("automation-{}", item.id))
             .gap(px(10.))

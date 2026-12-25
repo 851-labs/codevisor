@@ -52,7 +52,15 @@ impl Desk {
     ) -> Entity<BotSidebar> {
         let dir = profile.read(cx).dir.clone();
         let sidebar = cx.new(|cx| BotSidebar::new_in_desk(client.clone(), &dir, &machine.id, cx));
+        let owner = cx.weak_entity();
         sidebar.update(cx, |sidebar, cx| {
+            sidebar.set_activation_guard(move |cx| {
+                owner
+                    .read_with(cx, |desk, cx| {
+                        desk.bots.is_some() && desk.can_use_sidebar(cx)
+                    })
+                    .unwrap_or(false)
+            });
             let routes = (!client.is_runner())
                 .then(|| (machine.clone(), client.clone()))
                 .into_iter()

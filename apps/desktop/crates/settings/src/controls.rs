@@ -1,4 +1,5 @@
 use super::*;
+use desktop_ui::{ActionButton, Activate};
 use gpui::{AnyElement, FontWeight, SharedString};
 use gpui_component::{
     IconName,
@@ -78,16 +79,15 @@ impl<'a, 'b> Ui<'a, 'b> {
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
         action: Action,
-    ) -> Button {
-        Button::new(id.into())
-            .small()
-            .compact()
-            .label(label)
-            .disabled(self.busy())
-            .on_click(
-                self.cx
-                    .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
-            )
+    ) -> ActionButton {
+        ActionButton::new(
+            id.into(),
+            self.cx
+                .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
+        )
+        .compact()
+        .label(label)
+        .disabled(self.busy())
     }
 
     pub fn toggle(
@@ -267,7 +267,7 @@ impl<'a, 'b> Ui<'a, 'b> {
                         }),
                 )
                 .child(icon(IconName::ChevronRight, 14.).text_color(theme.muted_foreground))
-                .on_click(
+                .on_activate(
                     self.cx
                         .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
                 ),

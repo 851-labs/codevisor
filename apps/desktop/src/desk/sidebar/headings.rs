@@ -2,7 +2,7 @@ use super::{
     Desk,
     drag::Target,
     groups::{Group, Id},
-    keyboard::Controls,
+    keyboard::{Controls, SidebarButton},
 };
 use crate::desk::{
     fleet::{PeerAction, PeerTarget},
@@ -15,8 +15,7 @@ use desktop_core::{
 use desktop_projects::{ProjectPreferences, Selection};
 use desktop_ui::{icon, row};
 use gpui::{
-    AccessibleAction, AnyElement, App, Context, Div, MouseButton, Role, Stateful, Window, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, MouseButton, Role, Stateful, Window, div, prelude::*, px,
 };
 use gpui_component::{
     ActiveTheme,
@@ -24,7 +23,6 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
-use std::rc::Rc;
 
 const HEADER: &str = "sidebar-group";
 const ICON_SLOT: f32 = 18.;
@@ -252,7 +250,9 @@ fn disclosure(
         .h_full()
         .gap(px(7.))
         .text_color(cx.theme().foreground)
-        .on_click(cx.listener(move |desk, _, _, cx| desk.set_group_closed(&id, !closed, cx)))
+        .on_sidebar_action(cx, move |desk, _, _, cx| {
+            desk.set_group_closed(&id, !closed, cx)
+        })
         .child(heading_icon(glyph, closed, cx))
         .child(
             div()
@@ -427,10 +427,6 @@ impl NewChatTarget {
 
     fn button(self, id: Id, title: &str, cx: &Context<Desk>) -> Stateful<Div> {
         let label = format!("New chat in {title}");
-        let open = Rc::new(cx.listener(move |desk, _: &(), w, cx| {
-            desk.open_group_chat(&id, &self, w, cx);
-        }));
-        let accessible = open.clone();
         row()
             .id("new-chat")
             .role(Role::Button)
@@ -446,13 +442,10 @@ impl NewChatTarget {
             .text_color(cx.theme().muted_foreground)
             .group_hover(HEADER, |s| s.w(px(ICON_SLOT)))
             .hover(|s| s.text_color(cx.theme().foreground))
-            .on_a11y_action(AccessibleAction::Click, move |_, w, cx| {
-                accessible(&(), w, cx)
-            })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, w, cx| {
+            .on_sidebar_action(cx, move |desk, _, w, cx| {
                 cx.stop_propagation();
-                open(&(), w, cx);
+                desk.open_group_chat(&id, &self, w, cx);
             })
             .child(icon(IconName::SquarePen, 13.))
     }

@@ -6,7 +6,7 @@ use crate::{
 };
 pub use connect::{BotMachine, ConnectBot, SandboxLink};
 use desktop_core::ConnectionId;
-use desktop_ui::{column, row};
+use desktop_ui::{Activate, column, row};
 use gpui::{AnyElement, Context, EventEmitter, FontWeight, Role, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 use serde::{Deserialize, Serialize};
@@ -242,7 +242,7 @@ impl BotSidebar {
             .cursor_pointer()
             .rounded(px(8.5))
             .hover(move |d| d.bg(hover))
-            .on_click(cx.listener(move |sidebar, _, _, cx| {
+            .on_activate(Self::listener(cx, move |sidebar, _, cx| {
                 if sidebar.offers(&request) {
                     cx.emit(request.clone());
                 }

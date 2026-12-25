@@ -19,6 +19,7 @@ use super::popup::Menu;
 use drag::Target;
 pub(super) use git::GitState;
 use groups::{Id, Listing};
+use keyboard::SidebarButton;
 pub(super) use sections::SectionState;
 
 use super::{Desk, commands::Command};
@@ -83,9 +84,9 @@ impl Desk {
                                 .bg(rgb(0xd7b529))
                                 .text_color(rgb(0x101010))
                                 .gap(px(10.))
-                                .on_click(cx.listener(|this, _, window, cx| {
+                                .on_sidebar_action(cx, |this, _, window, cx| {
                                     this.perform(Command::Connect, window, cx)
-                                }))
+                                })
                                 .child(icon(IconName::Bug, 15.))
                                 .child(div().truncate().child(name)),
                         )
@@ -139,9 +140,9 @@ impl Desk {
                                 .when(self.bots.is_some() == bots, |d| {
                                     d.bg(muted).font_weight(FontWeight::SEMIBOLD)
                                 })
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                                .on_sidebar_action(cx, move |this, _, window, cx| {
                                     this.switch_mode(bots, window, cx)
-                                }))
+                                })
                                 .child(label)
                         },
                     )),
@@ -166,7 +167,7 @@ impl Desk {
             .rounded(px(8.))
             .when(selected, |d| d.bg(appearance::selected(cx)))
             .when(!selected, |d| d.hover(move |d| d.bg(hover)))
-            .on_click(cx.listener(|this, _, w, cx| this.perform(Command::NewChat, w, cx)))
+            .on_sidebar_action(cx, |this, _, w, cx| this.perform(Command::NewChat, w, cx))
             .child(icon(IconName::SquarePen, 14.).text_color(cx.theme().muted_foreground))
             .child(div().font_weight(FontWeight::MEDIUM).child("New chat"))
     }
@@ -212,7 +213,7 @@ impl Desk {
             .text_color(cx.theme().muted_foreground.opacity(0.75))
             .text_size(px(11.))
             .font_weight(FontWeight::SEMIBOLD)
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_sidebar_action(cx, move |this, _, _, cx| {
                 if opening_archives && this.can_connect_draft() {
                     cx.emit(super::DeskEvent::CheckCloudArchives);
                 }
@@ -221,7 +222,7 @@ impl Desk {
                         state.collapsed.insert(key.clone());
                     }
                 });
-            }))
+            })
             .child(div().truncate().child(group.title.clone()))
             .when(closed, |d| d.child(icon(IconName::ChevronRight, 12.)));
         let header = if group.id == Id::Archive {
@@ -265,7 +266,7 @@ impl Desk {
                 .border_t_1()
                 .border_color(cx.theme().border)
                 .flex_none()
-                .on_click(cx.listener(|this, _, w, cx| this.show_updates(w, cx)))
+                .on_sidebar_action(cx, |this, _, w, cx| this.show_updates(w, cx))
                 .child(if self.updates.installing {
                     Spinner::new().xsmall().into_any_element()
                 } else {
@@ -291,7 +292,7 @@ impl Desk {
             .child(
                 tool("server", "Connect to Server", IconName::Monitor, cx)
                     .map(|button| keyboard_button(button, cx))
-                    .on_click(cx.listener(|this, _, w, cx| this.perform(Command::Connect, w, cx))),
+                    .on_sidebar_action(cx, |this, _, w, cx| this.perform(Command::Connect, w, cx)),
             )
             .child(
                 muted(self.machine.name.clone(), cx)
@@ -303,12 +304,12 @@ impl Desk {
             .child(
                 tool("commands", "Command Palette", IconName::Search, cx)
                     .map(|button| keyboard_button(button, cx))
-                    .on_click(cx.listener(|this, _, w, cx| this.perform(Command::Palette, w, cx))),
+                    .on_sidebar_action(cx, |this, _, w, cx| this.perform(Command::Palette, w, cx)),
             )
             .child(
                 tool("preferences", "Settings", IconName::Settings, cx)
                     .map(|button| keyboard_button(button, cx))
-                    .on_click(cx.listener(|this, _, w, cx| this.perform(Command::Settings, w, cx))),
+                    .on_sidebar_action(cx, |this, _, w, cx| this.perform(Command::Settings, w, cx)),
             )
     }
 }

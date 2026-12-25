@@ -229,7 +229,7 @@ impl Machine {
         ui.section(self.host.name.clone(), rows)
     }
 
-    fn cancel(&self, pause: &status::Pause, ui: &Ui) -> Button {
+    fn cancel(&self, pause: &status::Pause, ui: &Ui) -> desktop_ui::ActionButton {
         ui.button(
             format!("cancel-update/{}", self.host.peer.id),
             "Cancel",

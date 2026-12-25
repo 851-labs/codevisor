@@ -1,4 +1,5 @@
 mod actions;
+mod activation;
 mod destinations;
 mod dialogs;
 mod documents;
@@ -42,6 +43,7 @@ use std::{
 use uuid::Uuid;
 
 pub struct BotSidebar {
+    activation: Option<activation::Guard>,
     initial: Option<Client>,
     discovery: Option<Task<()>>,
     routed: bool,
@@ -131,6 +133,7 @@ impl BotSidebar {
         });
         Self {
             initial: Some(client),
+            activation: None,
             discovery: None,
             routed: false,
             uses_navigation_feed: false,

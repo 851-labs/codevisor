@@ -3,7 +3,8 @@ use super::{
     preview::{Change, Settings, VoiceOption},
 };
 use crate::*;
-use gpui_component::{button::Button, input::Input, spinner::Spinner};
+use desktop_ui::ActionButton;
+use gpui_component::{input::Input, spinner::Spinner};
 use gpui_kit_assets::IconName;
 
 impl Screen for VoicePage {
@@ -102,7 +103,7 @@ fn calls(settings: &Settings, ui: &Ui) -> Div {
     ui.section("Calls", vec![voice])
 }
 
-fn preview_button(voice: &str, ui: &Ui) -> Button {
+fn preview_button(voice: &str, ui: &Ui) -> ActionButton {
     let state = &ui.pane.voice;
     let phase = state.player.phase(voice);
     let title = if phase.is_some() {
@@ -112,16 +113,15 @@ fn preview_button(voice: &str, ui: &Ui) -> Button {
     };
     let toggle = notifications::preview(voice.to_owned());
     let action = state.action(move |pane, cx| toggle.invoke(pane, cx));
-    let button = Button::new("voice-preview")
-        .small()
-        .compact()
-        .tooltip(title)
-        .accessibility_label(title)
-        .disabled(!state.can_preview(voice))
-        .on_click(
-            ui.cx
-                .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
-        );
+    let button = ActionButton::new(
+        "voice-preview",
+        ui.cx
+            .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
+    )
+    .compact()
+    .tooltip(title)
+    .accessibility_label(title)
+    .disabled(!state.can_preview(voice));
     let glyph = match phase {
         Some(Phase::Loading) => Spinner::new().small().into_any_element(),
         Some(Phase::Playing) => div()

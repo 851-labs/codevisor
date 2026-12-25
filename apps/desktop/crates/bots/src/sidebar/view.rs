@@ -4,17 +4,14 @@ use crate::{
     conversation::{Activity, Conversation, Motion},
     sheet,
 };
-use desktop_ui::{column, icon, row};
+use desktop_ui::{ActionButton, Activate, column, icon, row};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Render, Role, Window, div,
     list, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme, Disableable, Sizable,
-    button::{Button, ButtonVariants},
-    menu::ContextMenuExt,
-    spinner::Spinner,
-    tooltip::Tooltip,
+    ActiveTheme, Disableable, Sizable, button::ButtonVariants, menu::ContextMenuExt,
+    spinner::Spinner, tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName;
 use std::time::Duration;
@@ -55,16 +52,12 @@ impl Render for BotSidebar {
                         d.child(self.search_button(cx))
                     })
                     .child(
-                        Button::new("compose-bot")
+                        ActionButton::new("compose-bot", Self::listener(cx, Self::new_bot))
                             .disabled(!self.can_create_bot())
                             .ghost()
-                            .small()
                             .icon(IconName::MessageSquarePlus)
                             .tooltip("New Bot")
-                            .accessibility_label("New Bot")
-                            .on_click(
-                                cx.listener(|sidebar, _, window, cx| sidebar.new_bot(window, cx)),
-                            ),
+                            .accessibility_label("New Bot"),
                     ),
             );
         }
@@ -88,19 +81,20 @@ impl Render for BotSidebar {
                     .child(sheet::error(error.clone(), cx))
                     .when(self.write_error.is_some() || self.can_retry(), |pane| {
                         pane.child(
-                            Button::new("retry-bots")
-                                .small()
-                                .label(if self.write_error.is_some() {
-                                    "Dismiss"
-                                } else {
-                                    "Try Again"
-                                })
-                                .on_click(cx.listener(|sidebar, _, _, cx| {
+                            ActionButton::new(
+                                "retry-bots",
+                                Self::listener(cx, |sidebar, _, cx| {
                                     if sidebar.write_error.take().is_none() {
                                         sidebar.refresh(cx);
                                     }
                                     cx.notify();
-                                })),
+                                }),
+                            )
+                            .label(if self.write_error.is_some() {
+                                "Dismiss"
+                            } else {
+                                "Try Again"
+                            }),
                         )
                     }),
             );
@@ -202,7 +196,7 @@ impl BotSidebar {
                     .group_hover("bot-header", |s| s.opacity(1.))
                     .child(icon(arrow, 11.)),
             )
-            .on_click(cx.listener(move |sidebar, _, _, cx| {
+            .on_activate(Self::listener(cx, move |sidebar, _, cx| {
                 if generation.upgrade().is_some() {
                     sidebar.toggle(kind, cx);
                 }
@@ -297,7 +291,7 @@ impl BotSidebar {
             .child(dot)
             .child(self.avatar(c, selected, cx))
             .child(text)
-            .on_click(cx.listener(move |sidebar, _, window, cx| {
+            .on_activate(Self::listener(cx, move |sidebar, window, cx| {
                 if !origin.current()
                     || sidebar
                         .roster

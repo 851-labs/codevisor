@@ -1,7 +1,7 @@
 use super::*;
 use crate::routes::MachineRoutes;
 use desktop_core::ConnectionId;
-use gpui_component::button::Button;
+use desktop_ui::ActionButton;
 use std::{collections::BTreeSet, sync::Weak, time::Duration};
 use tokio::sync::mpsc;
 
@@ -216,7 +216,7 @@ fn mark(signal: &mpsc::Sender<()>, state: State, cx: &mut App) -> bool {
 }
 
 pub(in crate::skills) struct Controls {
-    pub buttons: Vec<Button>,
+    pub buttons: Vec<ActionButton>,
     pub note: String,
 }
 

@@ -1,11 +1,35 @@
 use super::{Desk, Id};
 use crate::controls::focus_ring;
 use desktop_core::ConnectionId;
+use desktop_ui::Activate;
 use gpui::{
     App, Context, Div, FocusHandle, KeyDownEvent, ScrollHandle, Stateful, Window, prelude::*,
 };
+use gpui_component::WindowExt;
 use std::collections::HashMap;
 use uuid::Uuid;
+
+pub(super) trait SidebarButton {
+    fn on_sidebar_action(
+        self,
+        cx: &Context<Desk>,
+        action: impl Fn(&mut Desk, &gpui::ClickEvent, &mut Window, &mut Context<Desk>) + 'static,
+    ) -> Self;
+}
+
+impl SidebarButton for Stateful<Div> {
+    fn on_sidebar_action(
+        self,
+        cx: &Context<Desk>,
+        action: impl Fn(&mut Desk, &gpui::ClickEvent, &mut Window, &mut Context<Desk>) + 'static,
+    ) -> Self {
+        self.on_activate(cx.listener(move |desk, event, w, cx| {
+            if desk.can_use_sidebar(cx) && !w.has_active_dialog(cx) {
+                action(desk, event, w, cx);
+            }
+        }))
+    }
+}
 
 #[cfg(test)]
 mod tests;
@@ -163,13 +187,17 @@ fn reveal(previous: Option<usize>, next: Option<usize>) -> bool {
 }
 
 impl Desk {
+    pub(in crate::desk) fn can_use_sidebar(&self, cx: &App) -> bool {
+        self.visible && !self.modal_open() && self.context_menu.is_none() && !cx.has_active_drag()
+    }
+
     pub(super) fn sidebar_key(
         &mut self,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.modal_open() || cx.has_active_drag() || window.default_prevented() {
+        if !self.can_use_sidebar(cx) || window.default_prevented() || window.has_active_dialog(cx) {
             return;
         }
         if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {

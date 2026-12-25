@@ -2,6 +2,7 @@ mod preview;
 
 use super::*;
 use config::ConfigField;
+use desktop_ui::Activate;
 use gpui_component::menu::ContextMenuExt;
 use preview::OAuth;
 pub(super) use preview::Preview;
@@ -215,7 +216,7 @@ impl Entry {
                     .hover(|r| r.bg(theme.list_hover))
                     .child(mark)
                     .child(div().flex_1().truncate().child(name.clone()))
-                    .on_click(
+                    .on_activate(
                         ui.cx
                             .listener(move |pane, _, _, cx| target.invoke(pane, cx)),
                     ),
