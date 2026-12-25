@@ -1,7 +1,8 @@
 use crate::{Activate, column, icon, muted, row};
 use gpui::{
-    Context, Entity, EventEmitter, Focusable, FontWeight, IntoElement, KeyDownEvent, Render, Role,
-    ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, IntoElement, KeyDownEvent,
+    Render, Role, ScrollStrategy, UniformListScrollHandle, Window, div, prelude::*, px,
+    uniform_list,
 };
 use gpui_component::{
     ActiveTheme, Icon, IconName, Sizable,
@@ -15,7 +16,7 @@ pub struct Item {
     label: String,
     detail: String,
     search: String,
-    icon: Option<Icon>,
+    icon: Option<Box<dyn Fn(f32) -> AnyElement>>,
 }
 
 impl Item {
@@ -30,8 +31,13 @@ impl Item {
             icon: None,
         }
     }
-    pub fn icon(mut self, glyph: impl Into<Icon>) -> Self {
-        self.icon = Some(Icon::new(glyph).size(px(15.)));
+    pub fn icon(self, glyph: impl Into<Icon>) -> Self {
+        let glyph = Icon::new(glyph);
+        self.artwork(move |size| glyph.clone().size(px(size)).into_any_element())
+    }
+
+    pub fn artwork(mut self, render: impl Fn(f32) -> AnyElement + 'static) -> Self {
+        self.icon = Some(Box::new(render));
         self
     }
     pub fn terms(mut self, words: &str) -> Self {
@@ -58,6 +64,7 @@ pub struct Picker {
     items: Vec<Item>,
     matches: Vec<usize>,
     cursor: usize,
+    revision: u64,
     scroll: UniformListScrollHandle,
 }
 
@@ -74,19 +81,29 @@ impl Picker {
         self.input.update(cx, |field, cx| field.focus(window, cx));
     }
 
-    pub fn replace_after(&mut self, keep: usize, items: Vec<Item>, cx: &mut Context<Self>) {
+    pub fn replace_after(
+        &mut self,
+        keep: usize,
+        items: Vec<Item>,
+        remap_tail: impl FnOnce(usize) -> Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        let selected = self.matches.get(self.cursor).and_then(|&index| {
+            if index < keep {
+                Some(index)
+            } else {
+                remap_tail(index - keep).map(|next| keep + next)
+            }
+        });
+        self.revision = self.revision.wrapping_add(1);
         self.items.truncate(keep);
         self.items.extend(items);
         let query = self.input.read(cx).value();
-        let selected = self
-            .matches
-            .get(self.cursor)
-            .copied()
-            .filter(|index| *index < keep);
         self.matches = rank(&self.items, &query);
-        self.cursor = selected
+        let cursor = selected
             .and_then(|i| self.matches.iter().position(|p| *p == i))
             .unwrap_or_default();
+        self.select(cursor);
         cx.notify();
     }
 
@@ -97,6 +114,7 @@ impl Picker {
         empty: &'static str,
         cx: &mut Context<Self>,
     ) {
+        self.revision = self.revision.wrapping_add(1);
         self.items = items;
         self.labels.empty = empty;
         let query = self.input.read(cx).value();
@@ -132,6 +150,7 @@ impl Picker {
             matches: (0..items.len()).collect(),
             items,
             cursor: 0,
+            revision: 0,
             scroll: Default::default(),
         }
     }
@@ -166,6 +185,7 @@ impl Picker {
     fn item(&self, index: usize, focused: bool, cx: &Context<Self>) -> impl IntoElement {
         let key = self.matches[index];
         let item = &self.items[key];
+        let revision = self.revision;
         let active = index == self.cursor;
         row()
             .id(("choice", key))
@@ -184,7 +204,7 @@ impl Picker {
                     .bg(cx.theme().primary.opacity(if focused { 1. } else { 0.6 }))
             })
             .when(!active, |d| d.hover(|d| d.bg(cx.theme().accent)))
-            .when_some(item.icon.clone(), |d, glyph| d.child(glyph))
+            .when_some(item.icon.as_ref(), |d, glyph| d.child(glyph(15.)))
             .child(
                 div()
                     .flex_1()
@@ -205,7 +225,7 @@ impl Picker {
                 )
             })
             .on_activate(cx.listener(move |this, _, _, cx| {
-                if this.matches.get(index) == Some(&key) {
+                if this.revision == revision && this.matches.get(index) == Some(&key) {
                     cx.emit(Pick::Selected(key));
                 }
             }))

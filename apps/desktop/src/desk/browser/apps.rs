@@ -32,6 +32,20 @@ fn client_for(client: &Client, machine: &str, routes: &Routes, app: &Resource) -
     routes.resource_client(machine, client, Some(peer))
 }
 
+fn plugin_owner(
+    pane: &Pane,
+    client: &Client,
+    machine: &str,
+    routes: &Routes,
+) -> Option<(Client, String)> {
+    if let Some(id) = pane.provider_id.strip_prefix("plugin:") {
+        return desktop_browser::valid_plugin_pane(id, &pane.pane_type)
+            .then(|| (client.clone(), id.to_owned()));
+    }
+    let app = resource_for(pane, machine)?;
+    Some((client_for(client, machine, routes, &app)?, app.server_id))
+}
+
 fn owner_chat<'a>(panes: impl Iterator<Item = &'a Pane>, owner: Option<&str>) -> Option<&'a Pane> {
     let mut chats = panes.filter(|p| {
         p.session_id()
@@ -42,12 +56,15 @@ fn owner_chat<'a>(panes: impl Iterator<Item = &'a Pane>, owner: Option<&str>) ->
 }
 
 impl Desk {
+    pub(in crate::desk) fn plugin_owner(&self, pane: &Pane) -> Option<(Client, String)> {
+        plugin_owner(pane, &self.client, &self.machine.id, &self.routes)
+    }
+
     pub(super) fn browser_client(&self, pane: &Pane) -> Option<Client> {
         if pane.provider_id != "plugin-app" {
             return Some(self.client.clone());
         }
-        let app = resource_for(pane, &self.machine.id)?;
-        client_for(&self.client, &self.machine.id, &self.routes, &app)
+        Some(self.plugin_owner(pane)?.0)
     }
 
     pub(in crate::desk) fn configure_chat(

@@ -66,6 +66,17 @@ impl LocalTab {
         Self::matches(pane) && pane.pane_type == "subagent"
     }
 
+    pub fn subagent_for(&self, pane: &Pane) -> Option<&Subagent> {
+        let owner = self.subagent.as_ref()?;
+        (self.id == pane.id
+            && self.workspace == pane.workspace_id
+            && Self::is_subagent(pane)
+            && pane.resource_kind.as_deref() == Some("tool")
+            && pane.resource_id.as_ref() == Some(&owner.tool_call_id)
+            && pane.resource_server_id == owner.server)
+            .then_some(owner)
+    }
+
     fn pane(&self) -> Pane {
         let agent = self.subagent.as_ref();
         Pane {
@@ -127,6 +138,28 @@ mod tests {
                 "handle":"one", "createdAt":"", "name":"One", "isArchived":false}]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn subagent_artwork_and_view_share_the_same_local_pane_binding() {
+        let mut tab = LocalTab::new("ws");
+        tab.subagent = Some(Subagent {
+            parent: "parent".into(),
+            server: Some("peer".into()),
+            tool_call_id: "tool".into(),
+            task_id: None,
+            title: "Helper".into(),
+        });
+        let mut pane = tab.pane();
+        assert_eq!(tab.subagent_for(&pane).unwrap().parent, "parent");
+        pane.resource_server_id = None;
+        assert!(tab.subagent_for(&pane).is_none());
+        pane = tab.pane();
+        pane.resource_id = Some("replaced".into());
+        assert!(tab.subagent_for(&pane).is_none());
+        pane = tab.pane();
+        pane.workspace_id = "other".into();
+        assert!(tab.subagent_for(&pane).is_none());
     }
 
     #[test]

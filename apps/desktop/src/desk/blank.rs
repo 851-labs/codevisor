@@ -9,6 +9,7 @@ use crate::{
     picker::{Item, Pick, Picker},
 };
 use desktop_core::Client;
+use desktop_inspector::tool_icons::{self, ToolIcon};
 use desktop_ui::{column, run};
 use gpui::{App, Context, Entity, EventEmitter, Render, Window, prelude::*, px};
 use gpui_component::ActiveTheme;
@@ -35,13 +36,38 @@ struct Offer {
     title: String,
 }
 
-#[derive(Clone)]
 enum Choice {
     BuiltIn(Command),
-    Plugin(Box<Tab>),
+    Plugin(PluginTab),
 }
 
-fn offers(plugins: Vec<Plugin>) -> Vec<(String, Tab)> {
+#[derive(Clone, PartialEq)]
+struct PluginTab {
+    id: String,
+    kind: String,
+    title: String,
+}
+
+impl PluginTab {
+    fn position_in(&self, tabs: &[Self]) -> Option<usize> {
+        tabs.iter()
+            .position(|candidate| candidate.id == self.id && candidate.kind == self.kind)
+    }
+
+    fn tab(&self) -> Tab {
+        Tab::plugin(&self.id, &self.kind, &self.title)
+    }
+
+    fn item(&self, client: &Client) -> Item {
+        let source = ToolIcon::mcp(&self.id, None);
+        let client = client.clone();
+        Item::new(&self.title, "").artwork(move |size| {
+            tool_icons::view(&client, source.as_ref(), IconName::Puzzle, size).into_any_element()
+        })
+    }
+}
+
+fn offers(plugins: Vec<Plugin>) -> Vec<PluginTab> {
     let mut seen = HashSet::new();
     let mut items = Vec::new();
     for plugin in plugins {
@@ -52,14 +78,15 @@ fn offers(plugins: Vec<Plugin>) -> Vec<(String, Tab)> {
             continue;
         };
         for offer in panes {
-            if !offer.kind.is_empty()
+            if desktop_browser::valid_plugin_pane(&plugin.id, &offer.kind)
                 && !offer.title.trim().is_empty()
                 && seen.insert((plugin.id.clone(), offer.kind.clone()))
             {
-                items.push((
-                    offer.title.clone(),
-                    Tab::plugin(&plugin.id, &offer.kind, &offer.title),
-                ));
+                items.push(PluginTab {
+                    id: plugin.id.clone(),
+                    kind: offer.kind,
+                    title: offer.title,
+                });
             }
         }
     }
@@ -67,8 +94,10 @@ fn offers(plugins: Vec<Plugin>) -> Vec<(String, Tab)> {
 }
 
 pub(super) struct Blank {
+    client: Client,
     picker: Entity<Picker>,
-    choices: Vec<Choice>,
+    actions: Vec<Command>,
+    plugins: Vec<PluginTab>,
     loading: Option<gpui::Task<()>>,
 }
 
@@ -95,6 +124,8 @@ impl Blank {
                     Command::Changes => "review changes diff",
                     #[cfg(feature = "screen")]
                     Command::Screen => "open desktop screen sharing",
+                    #[cfg(feature = "screen")]
+                    Command::Simulator => "open simulator",
                     _ => "",
                 };
                 Item::new(*title, "").icon(*icon).terms(aliases)
@@ -103,49 +134,53 @@ impl Blank {
         let labels = desktop_ui::choices::Labels {
             prompt: "Search",
             search: "Search new tab options",
-            empty: "No results",
+            empty: "No matching options",
         };
         let picker = cx.new(|cx| Picker::new(items, labels, window, cx));
         cx.subscribe(&picker, |this, _, pick, cx| {
-            if let Pick::Selected(index) = pick
-                && let Some(choice) = this.choices.get(*index)
-            {
-                cx.emit(choice.clone());
+            let Pick::Selected(index) = *pick else { return };
+            if let Some(command) = this.actions.get(index) {
+                cx.emit(Choice::BuiltIn(*command));
+            } else if let Some(tab) = this.plugins.get(index - this.actions.len()) {
+                cx.emit(Choice::Plugin(tab.clone()));
             }
         })
         .detach();
-        let choices = actions
-            .iter()
-            .map(|(command, _, _)| Choice::BuiltIn(*command))
-            .collect();
         let mut view = Self {
+            client,
             picker,
-            choices,
+            actions: actions.into_iter().map(|(command, _, _)| command).collect(),
+            plugins: Vec::new(),
             loading: None,
         };
-        view.refresh_plugins(client, cx);
+        view.refresh_plugins(cx);
         view
     }
 
-    pub(super) fn refresh_plugins(&mut self, client: Client, cx: &mut Context<Self>) {
-        if client.is_runner() {
+    pub(super) fn refresh_plugins(&mut self, cx: &mut Context<Self>) {
+        if self.client.is_runner() {
             return;
         }
+        let client = self.client.clone();
         self.loading = Some(run(
             cx,
             async move { client.get::<Vec<Plugin>>("/v1/mcps").await },
             |this, result, cx| {
                 this.loading = None;
-                this.choices
-                    .retain(|choice| matches!(choice, Choice::BuiltIn(_)));
-                let builtins = this.choices.len();
-                let mut items = Vec::new();
-                for (title, tab) in offers(result.unwrap_or_default()) {
-                    items.push(Item::new(title, "").icon(IconName::Puzzle));
-                    this.choices.push(Choice::Plugin(Box::new(tab)));
+                let tabs = offers(result.unwrap_or_default());
+                if this.plugins == tabs {
+                    return;
                 }
-                this.picker
-                    .update(cx, |picker, cx| picker.replace_after(builtins, items, cx));
+                let items = tabs.iter().map(|tab| tab.item(&this.client)).collect();
+                this.picker.update(cx, |picker, cx| {
+                    picker.replace_after(
+                        this.actions.len(),
+                        items,
+                        |index| this.plugins.get(index)?.position_in(&tabs),
+                        cx,
+                    )
+                });
+                this.plugins = tabs;
                 cx.notify();
             },
         ));
@@ -168,7 +203,9 @@ impl Render for Blank {
                 column()
                     .w_full()
                     .max_w(px(220.))
-                    .h(px(42. + self.choices.len().min(9) as f32 * 24.))
+                    .h(px(42.
+                        + (self.actions.len() + self.plugins.len()).min(9) as f32
+                            * 24.))
                     .max_h_full()
                     .rounded(px(18.))
                     .bg(cx.theme().background)
@@ -181,6 +218,14 @@ impl Render for Blank {
 }
 
 impl Desk {
+    pub(super) fn refresh_tab_plugins(&self, cx: &mut Context<Self>) {
+        for content in self.views.values() {
+            if let Content::Blank(view) = content {
+                view.update(cx, |blank, cx| blank.refresh_plugins(cx));
+            }
+        }
+    }
+
     pub(super) fn blank_view(
         &self,
         id: String,
@@ -191,8 +236,9 @@ impl Desk {
         cx.subscribe_in(
             &view,
             window,
-            move |this, _, choice: &Choice, window, cx| {
-                if this
+            move |this, sender, choice: &Choice, window, cx| {
+                if !matches!(this.views.get(&id), Some(Content::Blank(current)) if current == sender)
+                    || this
                     .current()
                     .is_none_or(|pane| pane.id != id || !LocalTab::is_blank(pane))
                 {
@@ -200,8 +246,12 @@ impl Desk {
                 }
                 match choice {
                     Choice::BuiltIn(command) => this.tab(*command, window, cx),
-                    Choice::Plugin(tab) if !this.client.is_runner() => {
-                        this.create((**tab).clone(), None, window, cx)
+                    Choice::Plugin(tab)
+                        if !this.client.is_runner()
+                            && this.offline.is_none()
+                            && sender.read(cx).loading.is_none()
+                            && sender.read(cx).plugins.contains(tab) => {
+                        this.create(tab.tab(), None, window, cx)
                     }
                     Choice::Plugin(_) => {}
                 }
@@ -274,6 +324,37 @@ mod tests {
     }
 
     #[test]
+    fn a_plugin_selection_tracks_the_offering_across_renames_and_reordering() {
+        let tab = |id: &str, kind: &str, title: &str| PluginTab {
+            id: id.into(),
+            kind: kind.into(),
+            title: title.into(),
+        };
+        let selected = tab("first", "view", "Old");
+        let refreshed = [
+            tab("other", "view", "Old"),
+            tab("first", "list", "Old"),
+            tab("first", "view", "New"),
+        ];
+        assert_eq!(selected.position_in(&refreshed), Some(2));
+        assert_eq!(selected.position_in(&refreshed[..2]), None);
+    }
+
+    #[test]
+    fn invalid_plugin_identifiers_are_never_offered_by_the_tab_picker() {
+        let plugins = serde_json::from_value(json!([
+            {"id":"..","enabled":true,"capabilities":{"panes":[{"type":"list","title":"First"}]}},
+            {"id":"normal","enabled":true,"capabilities":{"panes":[
+                {"type":".","title":"Invalid"},
+                {"type":"\r","title":"Control"},
+                {"type":"  ","title":"Blank"}
+            ]}}
+        ]))
+        .unwrap();
+        assert!(offers(plugins).is_empty());
+    }
+
+    #[test]
     fn tab_offers_require_enabled_plugins_and_unique_pane_types() {
         let plugins = serde_json::from_value(json!([
             {"id":"off","enabled":false,"capabilities":{"panes":[{"type":"view","title":"Off"}]}},
@@ -285,7 +366,7 @@ mod tests {
         let mut tabs = offers(plugins);
         assert_eq!(tabs.len(), 2);
         assert_eq!(
-            tabs.remove(0).1.body(),
+            tabs.remove(0).tab().body(),
             json!({"providerId":"plugin:first","paneType":"view","title":"First"})
         );
     }
