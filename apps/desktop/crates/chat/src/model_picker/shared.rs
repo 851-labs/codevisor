@@ -27,12 +27,22 @@ struct Directories {
 struct Query {
     cwd: Option<String>,
     account: Option<(String, String)>,
+    harness: Option<String>,
 }
 
 impl Query {
+    fn directory(cwd: Option<&str>) -> Self {
+        Self {
+            cwd: cwd.map(str::to_owned),
+            account: None,
+            harness: None,
+        }
+    }
+
     fn chat(scope: &Scope) -> Option<Self> {
         scope.fresh.then(|| Self {
             cwd: Some(scope.cwd.clone()),
+            harness: None,
             account: scope
                 .account
                 .as_ref()
@@ -44,6 +54,9 @@ impl Query {
         !catalog.stale()
             && catalog.has_models()
             && !catalog.harnesses.iter().any(|cap| cap.inspection_failed)
+            && self.harness.as_ref().is_none_or(
+                |id| matches!(catalog.harnesses.as_slice(), [one] if one.harness.id == *id),
+            )
             && self.account.as_ref().is_none_or(|(harness, account)| {
                 catalog.capability(harness).is_some_and(|cap| {
                     cap.harness.available() && cap.harness.active_id() == Some(account)
@@ -78,6 +91,7 @@ impl Lookup {
                     return Err("Model list changed. Refresh models to try again.".to_owned());
                 }
                 let mut catalog = load.await.map_err(|error| format!("{error:#}"))?;
+                catalog.preferred_only = self.query.harness.is_some();
                 catalog.validated_at = Some(Instant::now());
                 catalog.generation = Some(self.generation.clone());
                 Ok(catalog)
@@ -88,6 +102,24 @@ impl Lookup {
 }
 
 impl Directories {
+    fn preferred(&self, cwd: Option<&str>, harness: &str) -> Option<Query> {
+        if harness.is_empty() || harness.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return None;
+        }
+        let full = Query::directory(cwd);
+        if self.entries.iter().any(|entry| {
+            entry.query == full
+                && (entry.response.get().is_some() || Arc::strong_count(entry) > 1)
+                && entry.reusable()
+        }) {
+            return None;
+        }
+        Some(Query {
+            harness: Some(harness.to_owned()),
+            ..full
+        })
+    }
+
     fn lookup(&mut self, query: Query) -> Arc<Lookup> {
         self.entries.retain(|item| item.reusable());
         let entry = self
@@ -170,14 +202,39 @@ impl Catalog {
         cwd: Option<&str>,
         cx: &mut App,
     ) -> impl Future<Output = anyhow::Result<Self>> + Send + use<> {
-        Self::shared(
-            client,
-            Query {
-                cwd: cwd.map(str::to_owned),
-                account: None,
-            },
-            cx,
-        )
+        Self::shared(client, Query::directory(cwd), cx)
+    }
+
+    pub fn preferred_directory(
+        client: &Client,
+        cwd: Option<&str>,
+        key: &(String, String),
+        cx: &mut App,
+    ) -> Option<impl Future<Output = anyhow::Result<Self>> + Send + use<>> {
+        let directories = cx
+            .default_global::<Connections>()
+            .0
+            .get(&client.connection_id())?;
+        let query = directories.preferred(cwd, &key.0)?;
+        let lookup = Self::shared(client, query, cx);
+        let key = key.clone();
+        Some(async move {
+            let catalog = lookup.await?;
+            anyhow::ensure!(
+                catalog.matches_preference(&key),
+                "Preferred model unavailable"
+            );
+            Ok(catalog)
+        })
+    }
+
+    pub fn preferred_only(&self) -> bool {
+        self.preferred_only
+    }
+
+    fn matches_preference(&self, key: &(String, String)) -> bool {
+        matches!(self.harnesses.as_slice(), [one] if !one.inspection_failed)
+            && self.find(key).is_some()
     }
 
     pub(crate) fn for_chat(
@@ -204,14 +261,18 @@ impl Catalog {
         cx: &mut App,
     ) -> impl Future<Output = anyhow::Result<Self>> + Send + use<> {
         let client = client.clone();
-        let cwd = query.cwd.clone();
+        let path = super::capability_path(
+            query.cwd.as_deref(),
+            query.harness.as_deref(),
+            &Default::default(),
+        );
         let lookup = cx
             .default_global::<Connections>()
             .0
             .get_mut(&client.connection_id())
             .map(|entries| entries.lookup(query));
         async move {
-            let load = Self::load(&client, cwd.as_deref());
+            let load = client.get::<Self>(&path);
             match lookup {
                 Some(entry) => entry.read(load).await,
                 None => load.await,

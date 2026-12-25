@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use super::{ActiveDraft, LaunchEvent, Launcher};
 
+mod discovery;
 #[cfg(test)]
 mod tests;
 
@@ -111,38 +112,15 @@ impl Launcher {
             return;
         }
         self.loading = None;
+        if let Some(picker) = self.model_picker() {
+            picker.update(cx, |picker, cx| picker.finish_discovery(false, cx));
+        }
         if !self.draft.identity.configuration_bound() || self.selection.pending() {
             self.selection.reset();
         }
         self.catalog = Catalog::default();
         self.reload(cx);
         self.refresh_picker(cx);
-    }
-
-    pub(super) fn load_models(&mut self, cx: &mut Context<Self>) {
-        if !self.routed() || self.selection.pending() || self.loading.is_some() {
-            return;
-        }
-        let ready = ModelPreferences::ready(cx);
-        let query = Catalog::directory(&self.client, self.cwd(), cx);
-        self.loading = Some(run(
-            cx,
-            async move {
-                let catalog = query.await?;
-                ready.await;
-                Ok(catalog)
-            },
-            |this, result, cx| {
-                this.loading = None;
-                match result {
-                    Err(e) => this.error = Some(format!("{e:#}")),
-                    Ok(catalog) if !catalog.current() => this.catalog.invalidate(),
-                    Ok(catalog) => this.catalog_loaded(catalog, cx),
-                }
-                this.merge_commands(cx);
-            },
-        ));
-        cx.notify();
     }
 
     fn catalog_loaded(&mut self, catalog: Catalog, cx: &mut Context<Self>) {

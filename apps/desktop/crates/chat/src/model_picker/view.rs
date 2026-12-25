@@ -1,4 +1,4 @@
-use desktop_ui::{column, icon, row};
+use desktop_ui::{Spinner, column, icon, row};
 use gpui::{
     Context, Div, ElementId, FontWeight, Pixels, Render, Role, Stateful, Window, div, list,
     prelude::*, px, relative,
@@ -12,7 +12,10 @@ use gpui_component::{
 };
 use gpui_kit_assets::IconName;
 
-use super::{ModelPicker, PickerEvent, PickerKind, keys, preferences::ModelKey, results::Section};
+use super::{
+    ModelPicker, PickerEvent, PickerKind, keys, picker::Discovery, preferences::ModelKey,
+    results::Section,
+};
 
 const ROW: f32 = 24.;
 const HEADING: f32 = 27.;
@@ -61,6 +64,11 @@ impl Render for ModelPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let search = self.kind().placeholder();
         let limit = (window.viewport_size().height - px(24.)).clamp(px(1.), px(MAX_HEIGHT));
+        let status = match self.discovery {
+            Discovery::Loading { .. } => Some("Loading other models…"),
+            Discovery::Failed => Some("Couldn’t load other models. Reopen to retry."),
+            Discovery::Complete => None,
+        };
         keys::bindings(column(), cx)
             .w_full()
             .min_w_0()
@@ -78,7 +86,28 @@ impl Render for ModelPicker {
                     .cleanable(true)
                     .prefix(icon(IconName::Search, 14.).text_color(cx.theme().muted_foreground)),
             )
-            .child(self.list(cx))
+            .when_some(status, |view, label| {
+                view.child(
+                    row()
+                        .id("model-discovery")
+                        .role(Role::Status)
+                        .aria_label(label)
+                        .flex_none()
+                        .px(px(8.))
+                        .py(px(4.))
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .text_color(cx.theme().muted_foreground)
+                        .when(matches!(self.discovery, Discovery::Loading { .. }), |row| {
+                            row.child(Spinner::new().xsmall())
+                        })
+                        .child(div().min_w_0().child(label)),
+                )
+            })
+            .when(
+                status.is_none() || !self.results.visible.is_empty(),
+                |view| view.child(self.list(cx)),
+            )
             .when(self.results.has_footer(), |view| {
                 view.child(self.footer(cx))
             })
@@ -224,6 +253,7 @@ impl ModelPicker {
 
     fn option(&self, index: usize, label: String, cx: &Context<Self>) -> Stateful<Div> {
         let active = self.results.index() == Some(index);
+        let action = self.results.action(index);
         let id = match self.results.row(index).map(|row| &row.action) {
             Some(PickerEvent::Model(model)) => {
                 ElementId::from((ElementId::from(model.harness.clone()), model.value.clone()))
@@ -254,7 +284,11 @@ impl ModelPicker {
                 d.aria_active_descendant()
             })
             .on_hover(cx.listener(move |this, inside, w, cx| this.hover(index, *inside, w, cx)))
-            .on_click(cx.listener(move |this, _, _, cx| this.choose(index, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.results.action(index) == action {
+                    this.choose(index, cx);
+                }
+            }))
     }
 
     fn star(

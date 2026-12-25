@@ -10,6 +10,7 @@ fn query() -> Query {
     Query {
         cwd: Some("/project".into()),
         account: Some(("test".into(), "active".into())),
+        harness: None,
     }
 }
 
@@ -239,4 +240,97 @@ fn revisiting_a_directory_keeps_it_when_the_bound_is_reached() {
             .iter()
             .any(|entry| Arc::ptr_eq(entry, &entries[1]))
     );
+}
+
+#[test]
+fn a_partial_list_is_used_only_for_its_one_available_preferred_model() {
+    let key = ("test".to_owned(), "m".to_owned());
+    let preferred = Query {
+        harness: Some("test".into()),
+        account: None,
+        ..query()
+    };
+    let mut catalog = response("active", false);
+    catalog.validated_at = Some(Instant::now());
+    assert!(preferred.reusable(&catalog));
+    let other = Query {
+        harness: Some("other".into()),
+        account: None,
+        ..query()
+    };
+    assert!(!other.reusable(&catalog));
+    assert!(catalog.find(&key).is_some());
+    catalog.harnesses.push(catalog.harnesses[0].clone());
+    assert!(!preferred.reusable(&catalog));
+}
+
+#[test]
+fn warm_or_loading_directories_win_over_a_preference_only_in_the_same_scope() {
+    let mut cache = Directories::default();
+    let dir = Some("/project");
+    let scoped = cache.preferred(dir, "test").unwrap();
+    assert_eq!(scoped.harness.as_deref(), Some("test"));
+    assert_eq!(scoped.cwd.as_deref(), dir);
+    assert!(scoped.account.is_none());
+    assert!(cache.preferred(dir, " ").is_none());
+    assert!(cache.preferred(dir, "bad\nid").is_none());
+    let _scoped = cache.lookup(scoped);
+    let _chat = cache.lookup(query());
+    assert!(cache.preferred(dir, "test").is_some());
+    let full = cache.lookup(Query::directory(dir));
+    assert!(cache.preferred(dir, "test").is_none());
+    assert!(cache.preferred(None, "test").is_some());
+    drop(full);
+    assert!(cache.preferred(dir, "test").is_some());
+    let full = cache.lookup(Query::directory(dir));
+    let mut good = response("active", false);
+    good.validated_at = Some(Instant::now());
+    full.response.set(Ok(good)).unwrap();
+    drop(full);
+    assert!(cache.preferred(dir, "test").is_none());
+    cache.invalidate();
+    assert!(cache.preferred(dir, "test").is_some());
+}
+
+#[tokio::test]
+async fn scoped_discovery_never_supplies_a_full_menu_or_accepts_a_missing_model() {
+    let mut cache = Directories::default();
+    let query = cache.preferred(None, "test").unwrap();
+    let first = cache.lookup(query);
+    let key = ("test".to_owned(), "m".to_owned());
+    let single = first
+        .read(async { Ok(response("active", false)) })
+        .await
+        .unwrap();
+    assert!(single.preferred_only());
+    assert!(single.matches_preference(&key));
+    assert!(!single.matches_preference(&("test".into(), "gone".into())));
+    assert!(!single.matches_preference(&("other".into(), "m".into())));
+    assert!(!response("active", true).matches_preference(&key));
+    let all = cache.lookup(Query::directory(None));
+    let full = all
+        .read(async { Ok(response("active", false)) })
+        .await
+        .unwrap();
+    assert!(!full.preferred_only());
+    assert!(full.current());
+    cache.invalidate();
+    assert!(!single.current());
+    assert!(!full.current());
+}
+
+#[test]
+fn expanding_reuses_scoped_settings_only_under_the_same_account_and_capabilities() {
+    let prior = response("a", false);
+    let model = prior.current_model("test").unwrap();
+    assert!(prior.retains_settings(&response("a", false), &model));
+    assert!(!prior.retains_settings(&response("b", false), &model));
+    assert!(!prior.retains_settings(&response("a", true), &model));
+    assert!(!prior.retains_settings(&Catalog::default(), &model));
+    let mut next = response("a", false);
+    next.harnesses[0].supports_goals = true;
+    assert!(!prior.retains_settings(&next, &model));
+    next.harnesses[0].supports_goals = false;
+    next.harnesses[0].config_options[0].current_value.clear();
+    assert!(!prior.retains_settings(&next, &model));
 }

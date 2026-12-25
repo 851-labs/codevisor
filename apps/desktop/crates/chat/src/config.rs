@@ -105,6 +105,8 @@ pub(crate) struct Capability {
 pub struct Catalog {
     pub(crate) harnesses: Vec<Capability>,
     #[serde(skip)]
+    pub(crate) preferred_only: bool,
+    #[serde(skip)]
     pub(crate) validated_at: Option<std::time::Instant>,
     #[serde(skip)]
     pub(crate) generation: Option<std::sync::Weak<()>>,

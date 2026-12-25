@@ -84,9 +84,13 @@ impl Launcher {
         cx.subscribe_in(&picker, window, Self::picker_event)
             .detach();
         self.menu = Some(Menu::Model(picker));
-        if kind == PickerKind::Models && self.catalog.stale() && self.loading.is_none() {
-            super::Catalog::forget_directory(&self.client, self.cwd(), cx);
-            self.load_models(cx);
+        if kind == PickerKind::Models {
+            if self.catalog.stale() && self.loading.is_none() {
+                super::Catalog::forget_directory(&self.client, self.cwd(), cx);
+                self.load_models(cx);
+            } else {
+                self.load_alternatives(cx);
+            }
         }
         cx.notify();
     }
