@@ -1,20 +1,24 @@
 mod action;
+mod sequence;
 
-use std::{collections::HashMap, fmt};
+use std::{collections::HashMap, fmt, sync::Arc};
 
 use alacritty_terminal::{grid::Scroll, term::ClipboardType};
 use gpui::{Context, KeyDownEvent, Keystroke, Modifiers, Window};
 
-use super::prefers_text;
+use super::{Platform, prefers_text};
 use crate::{TerminalPane, engine::Command, screen::Local};
 use action::{Action, FontSize, ScrollBy};
+pub(super) use sequence::Sequence;
 
 const MAX_BINDINGS: usize = 512;
+const MAX_STEPS: usize = 32;
 const MAX_BINDING_BYTES: usize = 4096;
 
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Bindings {
     shortcuts: HashMap<Modifiers, HashMap<String, Binding>>,
+    count: usize,
     cleared: bool,
 }
 
@@ -35,12 +39,13 @@ impl fmt::Debug for Bindings {
 
 impl Bindings {
     fn len(&self) -> usize {
-        self.shortcuts.values().map(HashMap::len).sum()
+        self.count
     }
 
     pub(crate) fn apply(&mut self, source: &str) {
         if source.is_empty() || source == "clear" {
             self.shortcuts.clear();
+            self.count = 0;
             self.cleared = source == "clear";
             return;
         }
@@ -52,27 +57,82 @@ impl Bindings {
         };
         let trigger = trigger.trim();
         let guarded = trigger.strip_prefix("performable:");
-        let Some((modifiers, name)) = parse_key(guarded.unwrap_or(trigger)) else {
-            return;
-        };
-        if self.len() >= MAX_BINDINGS
-            && !self
-                .shortcuts
-                .get(&modifiers)
-                .is_some_and(|entries| entries.contains_key(&name))
-        {
-            return;
+        let mut steps = Vec::new();
+        for key in guarded.unwrap_or(trigger).split('>') {
+            let Some(step) = parse_key(key) else {
+                return;
+            };
+            if steps.len() == MAX_STEPS {
+                return;
+            }
+            steps.push(step);
         }
         let Some(action) = Action::parse(action.trim_start()) else {
             return;
         };
-        self.shortcuts.entry(modifiers).or_default().insert(
-            name,
+        if steps
+            .iter()
+            .enumerate()
+            .any(|(i, (_, key))| key == "catch_all" && (i == 0 || i + 1 != steps.len()))
+            || (steps.len() == 1 && matches!(action, Action::EndSequence))
+        {
+            return;
+        }
+        let remove = steps.len() > 1 && matches!(action, Action::Unbind);
+        self.install(
+            &steps,
             Binding {
                 action,
                 performable: guarded.is_some(),
             },
+            remove,
+            self.len() == MAX_BINDINGS,
         );
+    }
+
+    fn install(
+        &mut self,
+        steps: &[(Modifiers, String)],
+        binding: Binding,
+        remove: bool,
+        full: bool,
+    ) {
+        let Some(((modifiers, key), tail)) = steps.split_first() else {
+            return;
+        };
+        let old = self
+            .shortcuts
+            .get(modifiers)
+            .and_then(|entries| entries.get(key));
+        if (remove || full) && old.is_none() {
+            return;
+        }
+        let before = old.map_or(0, Binding::len);
+        let items = self.shortcuts.entry(*modifiers).or_default();
+        if tail.is_empty() {
+            if remove {
+                items.remove(key);
+            } else {
+                items.insert(key.clone(), binding);
+            }
+        } else {
+            let entry = items.entry(key.clone()).or_insert_with(Binding::prefix);
+            if !matches!(entry.action, Action::Sequence(_)) && !remove {
+                *entry = Binding::prefix();
+            }
+            let Action::Sequence(children) = &mut entry.action else {
+                return;
+            };
+            let child_full = full && children.len() != 0;
+            Arc::make_mut(children).install(tail, binding, remove, child_full);
+            if children.len() == 0 {
+                items.remove(key);
+            }
+        }
+        self.count = self.count - before + items.get(key).map_or(0, Binding::len);
+        if items.is_empty() {
+            self.shortcuts.remove(modifiers);
+        }
     }
 
     fn resolve(&self, event: &KeyDownEvent, selected: bool, writable: bool) -> Option<&Action> {
@@ -89,22 +149,44 @@ impl Bindings {
     }
 
     fn lookup(&self, key: &Keystroke) -> Option<&Binding> {
-        let entries = self.shortcuts.get(&key.modifiers)?;
+        let entries = self.shortcuts.get(&key.modifiers);
+        let fallback = || self.shortcuts.get(&Modifiers::none())?.get("catch_all");
+        let Some(entries) = entries else {
+            return fallback();
+        };
         let name = match key.key.as_str() {
             "return" => "enter",
             other => other,
         };
-        entries.get(name).or_else(|| {
-            let text = key.key_char.as_deref()?;
-            if text == name || text.chars().count() != 1 {
-                return None;
-            }
-            entries.get(text)
-        })
+        entries
+            .get(name)
+            .or_else(|| {
+                let text = key.key_char.as_deref()?;
+                if text == name || text.chars().count() != 1 {
+                    return None;
+                }
+                entries.get(text)
+            })
+            .or_else(|| entries.get("catch_all"))
+            .or_else(fallback)
     }
 }
 
 impl Binding {
+    fn prefix() -> Self {
+        Self {
+            action: Action::Sequence(Arc::default()),
+            performable: false,
+        }
+    }
+
+    fn len(&self) -> usize {
+        match &self.action {
+            Action::Sequence(children) => children.len(),
+            _ => 1,
+        }
+    }
+
     fn available(&self, selected: bool, writable: bool) -> bool {
         match self.action {
             Action::Copy | Action::ShowSelection | Action::Adjust(_) => selected,
@@ -155,8 +237,8 @@ fn parse_key(trigger: &str) -> Option<(Modifiers, String)> {
         "quote" => "'",
         "bracket_left" | "bracketleft" => "[",
         "bracket_right" | "bracketright" => "]",
-        "space" | "tab" | "enter" | "escape" | "backspace" | "insert" | "delete" | "home"
-        | "end" | "pageup" | "pagedown" | "up" | "left" | "right" | "down" => key,
+        "catch_all" | "space" | "tab" | "enter" | "escape" | "backspace" | "insert" | "delete"
+        | "home" | "end" | "pageup" | "pagedown" | "up" | "left" | "right" | "down" => key,
         k if k
             .strip_prefix('f')
             .and_then(|n| n.parse::<u8>().ok())
@@ -184,28 +266,37 @@ impl TerminalPane {
         &mut self,
         event: &KeyDownEvent,
         selected: bool,
+        platform: Platform,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Route {
-        let Some(action) = self
-            .settings
-            .bindings
-            .resolve(event, selected, self.writable())
-        else {
+        let (flush, action) = self.keyboard.advance(
+            &self.settings.bindings,
+            event,
+            selected,
+            self.writable(),
+            self.mode(),
+            platform,
+        );
+        if let Some(text) = flush {
+            self.input(text);
+        }
+        self.watch_sequence(cx);
+        let Some(action) = action else {
             return Route::Default;
         };
         if matches!(action, Action::Unbind) {
             return Route::Raw;
         }
         if !event.is_held || action.repeatable() {
-            self.apply_binding(action.clone(), window, cx);
+            self.apply_binding(action, window, cx);
         }
         Route::Consumed
     }
 
     fn apply_binding(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            Action::Ignore | Action::Unbind => {}
+            Action::Ignore | Action::Unbind | Action::Sequence(_) | Action::EndSequence => {}
             Action::Send(text) if text.contains(['\r', '\n']) => self.paste_text(text, window, cx),
             Action::Send(text) => self.input(text),
             Action::Copy => self.command(Command::Copy(ClipboardType::Clipboard)),

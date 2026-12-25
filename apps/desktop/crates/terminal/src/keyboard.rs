@@ -16,7 +16,7 @@ use crate::{
     selection::Adjustment,
     settings::OptionSide,
 };
-use encode::{encode, modifier_bits};
+use encode::{Pressed, encode, modifier_bits};
 use platform::{Platform, option_side};
 
 actions!(terminal, [Clear, PasteSelection]);
@@ -114,7 +114,8 @@ enum Phase {
 
 #[derive(Default)]
 pub(super) struct Keyboard {
-    pressed: Vec<Keystroke>,
+    pressed: Pressed,
+    sequence: Option<Box<configured::Sequence>>,
     modifiers: u8,
     reported: u8,
     reported_option: Option<OptionSide>,
@@ -174,9 +175,10 @@ impl Keyboard {
     }
 
     pub(super) fn release_all(&mut self, mode: TermMode) -> Option<String> {
+        self.cancel_sequence();
         let caps = self.modifiers & 64 != 0;
         let mut data = String::new();
-        for key in self.pressed.drain(..) {
+        for key in self.pressed.drain() {
             if let Some(release) = encode(&key, mode, Phase::Release, caps) {
                 data.push_str(&release);
             }
@@ -224,24 +226,18 @@ impl Keyboard {
     }
 
     fn press(&mut self, key: &Keystroke, mode: TermMode, phase: Phase) -> Option<String> {
-        let text = encode(key, mode, phase, self.modifiers & 64 != 0);
-        if mode.contains(TermMode::REPORT_EVENT_TYPES)
-            && (text.is_some() || key.key_char.is_some())
-            && !self.pressed.iter().any(|pressed| pressed.key == key.key)
-        {
-            self.pressed.push(key.clone());
-        }
-        text
+        self.pressed
+            .press(key, mode, phase, self.modifiers & 64 != 0)
     }
 
     fn release(&mut self, key: &Keystroke, mode: TermMode) -> Option<String> {
-        let index = self
-            .pressed
-            .iter()
-            .position(|pressed| pressed.key == key.key)?;
-        let mut pressed = self.pressed.swap_remove(index);
-        pressed.modifiers = key.modifiers;
-        encode(&pressed, mode, Phase::Release, self.modifiers & 64 != 0)
+        let caps = self.modifiers & 64 != 0;
+        if let Some(sequence) = &mut self.sequence
+            && sequence.release(key, mode, caps)
+        {
+            return None;
+        }
+        self.pressed.release(key, mode, caps)
     }
 }
 
@@ -292,7 +288,7 @@ impl TerminalPane {
         self.bell = false;
         let selected = self.screen.as_ref().is_some_and(|s| s.selection.is_some());
         let platform = Platform::current(&self.settings, event.keystroke.modifiers, cx);
-        let command = match self.configured_key(event, selected, window, cx) {
+        let command = match self.configured_key(event, selected, platform, window, cx) {
             configured::Route::Consumed => {
                 cx.stop_propagation();
                 return;

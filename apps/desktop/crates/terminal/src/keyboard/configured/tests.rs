@@ -1,3 +1,5 @@
+mod sequence;
+
 use super::*;
 use crate::{
     keyboard::{Keyboard, platform::Platform},
@@ -70,7 +72,12 @@ fn no_global_prefix_or_workspace_override_is_accepted() {
         "cmd+[=text:a",
         "cmd+bracket_right=ignore",
         "super+k=ignore",
-        "ctrl+a>ctrl+b=ignore",
+        "ctrl+a>>ctrl+b=ignore",
+        "ctrl+a>=ignore",
+        ">ctrl+a=ignore",
+        "global:ctrl+a>ctrl+b=ignore",
+        "ctrl+a>cmd+k=ignore",
+        "ctrl+a>ctrl+fn+x=ignore",
         "copy/ctrl+a=ignore",
         "ctrl+control+a=ignore",
         "ctrl+fn+x=ignore",
@@ -237,4 +244,40 @@ fn quoted_bindings_preserve_trailing_spaces_at_the_shell_prompt() {
             Some(&Action::Send(expected.into()))
         );
     }
+}
+
+#[test]
+fn a_matching_prefix_waits_while_its_unbound_sibling_releases_the_keys() {
+    let mut bindings = Bindings::default();
+    bindings.apply("ctrl+a=ignore");
+    bindings.apply("ctrl+a>n=text:one");
+    bindings.apply("ctrl+a>p=text:two");
+    bindings.apply("ctrl+a>n=unbind");
+    assert_ne!(
+        bindings.resolve(&down("ctrl-a"), false, true),
+        Some(&Action::Ignore)
+    );
+    assert_eq!(bindings.len(), 1);
+    bindings.apply("ctrl+a>p=unbind");
+    assert_eq!(bindings.resolve(&down("ctrl-a"), false, true), None);
+    assert_eq!(bindings.len(), 0);
+}
+
+#[test]
+fn binding_an_existing_prefix_replaces_its_entire_sequence() {
+    let mut bindings = Bindings::default();
+    bindings.apply("ctrl+a>n=text:one");
+    bindings.apply("ctrl+a>ctrl+b>f6=text:two");
+    assert_eq!(bindings.len(), 2);
+    bindings.apply("ctrl+a=clear_screen");
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(
+        bindings.resolve(&down("ctrl-a"), false, true),
+        Some(&Action::Clear)
+    );
+    bindings.apply("ctrl+a>n=unbind");
+    assert_eq!(
+        bindings.resolve(&down("ctrl-a"), false, true),
+        Some(&Action::Clear)
+    );
 }
