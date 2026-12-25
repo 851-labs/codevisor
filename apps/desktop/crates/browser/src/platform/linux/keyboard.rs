@@ -82,6 +82,8 @@ fn shortcut(
         "comma" => ",",
         "bracketleft" | "braceleft" => "[",
         "bracketright" | "braceright" => "]",
+        "page_up" | "prior" | "kp_page_up" | "kp_prior" => "pageup",
+        "page_down" | "next" | "kp_page_down" | "kp_next" => "pagedown",
         other => other,
     };
     let control = state.contains(ModifierType::CONTROL_MASK);
@@ -97,6 +99,43 @@ fn shortcut(
 mod tests {
     use super::*;
     use gdk::keys::constants as key;
+
+    #[test]
+    fn linux_page_keys_reach_the_host_from_browsers_plugins_and_previews() {
+        let control = ModifierType::CONTROL_MASK;
+        let alt = ModifierType::MOD1_MASK;
+        let shift = ModifierType::SHIFT_MASK;
+        for (symbol, name) in [
+            (key::Page_Up, "pageup"),
+            (key::Page_Down, "pagedown"),
+            (key::KP_Page_Up, "pageup"),
+            (key::KP_Page_Down, "pagedown"),
+        ] {
+            for (plugin, preview) in [(false, false), (true, false), (false, true)] {
+                for extra in [shift, alt] {
+                    let Some(Shortcut::Desktop(stroke)) =
+                        shortcut(symbol, control | extra, plugin, preview)
+                    else {
+                        panic!("unhandled {symbol:?}");
+                    };
+                    assert_eq!(stroke.key, name);
+                    assert!(stroke.modifiers.control);
+                    assert_eq!(stroke.modifiers.shift, extra == shift);
+                    assert_eq!(stroke.modifiers.alt, extra == alt);
+                }
+                for state in [
+                    ModifierType::empty(),
+                    control,
+                    shift,
+                    alt,
+                    control | alt | shift,
+                    control | alt | ModifierType::MOD5_MASK,
+                ] {
+                    assert!(shortcut(symbol, state, plugin, preview).is_none());
+                }
+            }
+        }
+    }
 
     #[test]
     fn gtk_accelerators_target_the_owner_and_leave_page_input_alone() {
