@@ -183,7 +183,10 @@ impl ChatPane {
             .p(px(6.))
             .shadow_md()
             .occlude()
-            .when(!slash, |card| card.rounded(px(13.)).max_w(px(166.)))
+            .when(!slash, |card| {
+                card.rounded(px(13.))
+                    .max_w(px(if self.bot.conversation() { 198. } else { 166. }))
+            })
             .child(list)
             .when(!slash, |card| {
                 card.on_mouse_down_out(cx.listener(|this, _, w, cx| {
@@ -258,6 +261,7 @@ impl ChatPane {
                 match entry.action {
                     Selection::Attach(true) => Some(IconName::Image),
                     Selection::Attach(false) => Some(IconName::File),
+                    Selection::BotControls(_) => Some(IconName::SlidersHorizontal),
                     _ => None,
                 },
                 |s, ic| s.child(icon(ic, 14.)),
