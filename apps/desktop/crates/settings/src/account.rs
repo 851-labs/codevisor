@@ -2,8 +2,9 @@ mod profile;
 mod view;
 
 use super::*;
+use crate::lookup::Lookup;
 use anyhow::ensure;
-use profile::{Account, Lookup};
+use profile::Account;
 use reqwest::{
     Method,
     header::{AUTHORIZATION, HeaderValue},

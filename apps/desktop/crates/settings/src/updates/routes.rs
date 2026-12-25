@@ -104,6 +104,16 @@ fn duplicates<T: Eq + std::hash::Hash + Clone>(values: impl Iterator<Item = T>) 
 }
 
 impl UpdateRoutes {
+    pub(crate) fn can_review_harness(&self, client: &Client) -> bool {
+        !client.is_runner()
+            && self
+                .peers
+                .lock()
+                .unwrap()
+                .values()
+                .any(|grant| grant.client.connection_id() == client.connection_id())
+    }
+
     pub(super) fn replace(&self, peers: Vec<(String, Client)>) -> bool {
         let ids = duplicates(peers.iter().map(|(id, _)| id.to_lowercase()));
         let connections = duplicates(peers.iter().map(|(_, client)| client.connection_id()));

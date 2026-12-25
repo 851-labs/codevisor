@@ -48,11 +48,9 @@ impl SettingsPane {
             (Page::Tab(Projects), Some(client)) => self.load_project(client, None, cx),
             (Page::Project(id), Some(client)) => self.load_project(client, Some(id), cx),
             (Page::Tab(Harnesses), Some(client)) => {
-                self.load(cx, async move { harnesses::load(&client, None).await })
+                self.load(cx, async move { harnesses::load(&client).await })
             }
-            (Page::Harness(id), Some(client)) => {
-                self.load(cx, async move { harnesses::load(&client, Some(&id)).await })
-            }
+            (Page::Harness(id), Some(client)) => self.load_harness(client, id, cx),
             (Page::HarnessAccounts(page), Some(client)) => {
                 self.load(cx, async move { page.load(&client).await })
             }

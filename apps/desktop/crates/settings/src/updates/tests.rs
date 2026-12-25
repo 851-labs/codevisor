@@ -84,6 +84,8 @@ fn direct_network_and_disconnected_clients_have_distinct_recovery_paths() {
         ("relay".into(), relay.clone()),
     ]);
     let issue = routes.scope(&direct).err().unwrap();
+    assert!(!routes.can_review_harness(&direct));
+    assert!(routes.can_review_harness(&relay));
     assert_eq!(issue, AccessIssue::Direct);
     assert_eq!(issue.update_count(), Some(0));
     assert!(!issue.in_progress());
@@ -97,6 +99,7 @@ fn direct_network_and_disconnected_clients_have_distinct_recovery_paths() {
     assert_eq!(routes.scope(&relay).unwrap().peers.len(), 1);
     routes.replace(vec![]);
     assert_eq!(routes.scope(&relay).err(), Some(AccessIssue::Disconnected));
+    assert!(!routes.can_review_harness(&relay));
 }
 
 #[test]
@@ -113,6 +116,8 @@ fn a_confirmation_never_follows_a_replacement_at_the_same_address() {
     routes.replace(vec![("source".into(), replacement.clone())]);
     assert!(machine.host.client().is_err());
     assert!(loader.scope(&old).is_err());
+    assert!(!loader.can_review_harness(&old));
+    assert!(loader.can_review_harness(&replacement));
     assert!(routes.scope(&replacement).is_ok());
     routes.replace(vec![("source".into(), old)]);
     assert!(machine.host.client().is_err());

@@ -26,14 +26,6 @@ fn notice<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<Harness
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HarnessVersion {
-    #[serde(flatten)]
-    version: Version,
-    checked_at: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct Settings {
     global: Option<Preference>,
 }
@@ -58,6 +50,14 @@ struct Lifecycle {
 }
 
 impl Harness {
+    pub(super) fn permits_app_update(&self, id: &str) -> bool {
+        self.id == id
+            && self
+                .lifecycle
+                .as_ref()
+                .is_none_or(|life| matches!(life.phase.as_str(), "idle" | "failed"))
+    }
+
     fn listed(&self) -> bool {
         if self.id.starts_with("custom:") {
             return false;
