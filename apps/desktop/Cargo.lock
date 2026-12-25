@@ -2074,6 +2074,7 @@ dependencies = [
  "gtk",
  "hayro",
  "image",
+ "javascriptcore-rs",
  "libc",
  "percent-encoding",
  "raw-window-handle",

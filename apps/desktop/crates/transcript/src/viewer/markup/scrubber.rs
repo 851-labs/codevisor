@@ -52,7 +52,7 @@ impl Scrubber {
 }
 
 impl Markup {
-    fn video(&self) -> Option<&VideoFrame> {
+    pub(super) fn video(&self) -> Option<&VideoFrame> {
         let Background::Captured(snapshot) = &self.background else {
             return None;
         };
@@ -80,6 +80,7 @@ impl Markup {
                     }
                 }))
         };
+        let stepping = video.adjacent(false).is_some() || video.adjacent(true).is_some();
         let controls = row()
             .w_full()
             .max_w(px(660.))
@@ -87,7 +88,7 @@ impl Markup {
             .gap(px(8.))
             .px(px(12.))
             .pt(px(6.))
-            .child(step(false))
+            .when(stepping, |controls| controls.child(step(false)))
             .child(muted(position.label(), cx).text_size(px(12.)))
             .child(
                 gpui::div().flex_1().min_w_0().child(
@@ -97,7 +98,7 @@ impl Markup {
                 ),
             )
             .child(muted(video.duration().label(), cx).text_size(px(12.)))
-            .child(step(true));
+            .when(stepping, |controls| controls.child(step(true)));
         Some(row().w_full().flex_none().justify_center().child(controls))
     }
 

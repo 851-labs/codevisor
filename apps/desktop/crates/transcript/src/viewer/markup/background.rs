@@ -54,7 +54,6 @@ impl Source {
             }
             editor.background = match result {
                 Ok(snapshot) if editor.active_add(cx).is_some() => {
-                    #[cfg(target_os = "macos")]
                     if let Some(frame) = &snapshot.video {
                         editor.scrubber = Some(super::scrubber::Scrubber::new(frame, _window, cx));
                     }

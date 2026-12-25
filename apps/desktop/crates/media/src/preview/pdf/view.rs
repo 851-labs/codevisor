@@ -249,14 +249,6 @@ impl Document {
 }
 
 impl Viewer {
-    pub fn capture(&self, page: Option<u32>) -> Option<Capture> {
-        let Phase::Pdf(doc) = &self.phase else {
-            return None;
-        };
-        let capture = doc.capture()?;
-        (page? as usize == capture.position.index).then_some(capture)
-    }
-
     pub fn visible_pdf_pages(&self) -> Vec<u32> {
         match &self.phase {
             Phase::Pdf(doc) => doc

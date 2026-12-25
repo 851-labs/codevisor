@@ -5,7 +5,6 @@ mod export;
 mod model;
 #[cfg(target_os = "macos")]
 mod pages;
-#[cfg(target_os = "macos")]
 mod scrubber;
 mod toolbar;
 
@@ -38,7 +37,6 @@ pub(super) struct Markup {
     viewport: ScrollHandle,
     focus: FocusHandle,
     exporting: Option<Task<()>>,
-    #[cfg(target_os = "macos")]
     scrubber: Option<scrubber::Scrubber>,
     error: Option<String>,
 }
@@ -128,7 +126,6 @@ impl TranscriptPane {
             viewport: ScrollHandle::new(),
             focus: cx.focus_handle(),
             exporting: None,
-            #[cfg(target_os = "macos")]
             scrubber: None,
             error: None,
         });
@@ -165,6 +162,12 @@ impl TranscriptPane {
 
     fn cancel_markup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(viewer) = &mut self.media.viewer {
+            if let Phase::Media(media) = &viewer.phase
+                && let Some(editor) = &viewer.markup
+                && let Some(frame) = editor.read(cx).video()
+            {
+                media.read(cx).show_frame(frame);
+            }
             viewer.markup = None;
             if let Phase::Media(media) = &viewer.phase {
                 media.update(cx, |media, cx| media.focus(window, cx));
@@ -215,7 +218,6 @@ impl Markup {
     }
 
     fn can_export(&self) -> bool {
-        #[cfg(target_os = "macos")]
         if self
             .scrubber
             .as_ref()
@@ -319,9 +321,9 @@ impl Render for Markup {
                     .map(|error| muted(error.clone(), cx).p(px(8.))),
             )
             .when(self.background.image().is_some(), |editor| {
-                #[cfg(target_os = "macos")]
-                let editor = editor.children(self.video_controls(cx));
-                editor.child(self.toolbar(cx))
+                editor
+                    .children(self.video_controls(cx))
+                    .child(self.toolbar(cx))
             })
     }
 }

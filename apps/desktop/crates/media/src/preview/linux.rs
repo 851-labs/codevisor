@@ -19,7 +19,8 @@ pub(super) struct Child {
 }
 
 impl Child {
-    pub fn new(page: Url, window: &mut Window, cx: &mut App) -> Result<Self> {
+    pub fn new(file: &super::File, window: &mut Window, cx: &mut App) -> Result<Self> {
+        let page = file.location().context("Missing preview")?;
         let _task = x11::pump(cx)?;
         let context = WebContext::new_ephemeral();
         context.connect_download_started(|_, download| download.cancel());
@@ -50,6 +51,27 @@ impl Child {
             unsupported,
             _child: container,
         })
+    }
+
+    pub fn evaluate(&self, script: &str, response: tokio::sync::oneshot::Sender<String>) {
+        use javascriptcore::ValueExt;
+
+        if self.unsupported.get() {
+            return;
+        }
+        self.web.evaluate_javascript(
+            script,
+            Some("CodevisorFrame"),
+            None,
+            None::<&gtk::gio::Cancellable>,
+            move |result| {
+                if let Ok(value) = result
+                    && let Some(json) = value.to_json(0)
+                {
+                    let _ = response.send(json.into());
+                }
+            },
+        );
     }
 
     pub fn place(&self, bounds: Bounds<Pixels>, scale: f32) {

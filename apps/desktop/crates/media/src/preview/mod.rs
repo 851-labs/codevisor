@@ -1,6 +1,5 @@
 mod canvas;
 mod device;
-#[cfg(target_os = "macos")]
 mod frames;
 mod kind;
 mod load;
@@ -23,19 +22,17 @@ mod platform;
 mod platform;
 
 pub use device::DeviceFile;
-#[cfg(target_os = "macos")]
 pub use frames::VideoFrame;
 pub use kind::{Kind, typed_name};
 pub use load::{Request, bytes, fetch, inline, png_poster, poster_url, thumbnail};
 pub use model::{ModelCapture, ModelFactory, ModelImage, ModelPoster, ModelSurface, ModelTask};
 #[cfg(any(target_os = "linux", windows))]
 pub use pdf::run_pdf_worker;
-#[cfg(not(target_os = "macos"))]
-pub use pdf::{Capture, Snapshot};
 pub use picture::{raster, vector};
+#[cfg(not(target_os = "macos"))]
+pub use platform::Capture;
 #[cfg(target_os = "macos")]
-pub use snapshot::{Capture, Snapshot};
-#[cfg(target_os = "macos")]
+pub use snapshot::Capture;
 pub use video::Time as VideoTime;
 
 use crate::widgets::{button, hint};
@@ -46,6 +43,12 @@ use gpui_kit_assets::IconName as I;
 use load::Loaded;
 use std::sync::Arc;
 use zoom::Zoom;
+
+pub struct Snapshot {
+    pub image: Arc<RenderImage>,
+    pub context: String,
+    pub video: Option<VideoFrame>,
+}
 
 pub struct Viewer {
     source: Source,
@@ -222,7 +225,6 @@ impl Viewer {
             Phase::Picture(_) if self.request.kind.is_picture() => Some(self.request.kind),
             Phase::Model(view, _) if view.ready() => Some(Kind::Model),
             Phase::Mesh(_) => Some(Kind::Model),
-            #[cfg(target_os = "macos")]
             Phase::Native(view) if view.can_capture() => Some(self.request.kind),
             #[cfg(not(target_os = "macos"))]
             Phase::Pdf(doc) if doc.capture().is_some() => Some(Kind::Pdf),

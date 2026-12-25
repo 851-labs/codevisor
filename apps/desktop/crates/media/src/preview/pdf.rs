@@ -7,7 +7,7 @@ pub(super) use view::Document;
 #[cfg(any(target_os = "linux", windows))]
 pub use worker::run_pdf_worker;
 
-use super::DeviceFile;
+use super::{DeviceFile, Snapshot};
 use anyhow::{Result, ensure};
 use gpui::RenderImage;
 use std::{sync::Arc, time::Duration};
@@ -63,12 +63,12 @@ pub struct Capture {
     position: Position,
 }
 
-pub struct Snapshot {
-    pub image: Arc<RenderImage>,
-    pub context: String,
-}
-
 impl Capture {
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn matches(&self, page: u32) -> bool {
+        self.position.index == page as usize
+    }
+
     pub async fn render(self) -> Result<Snapshot> {
         let frame = page(self.bytes, self.position.index, MARKUP_EDGE).await?;
         ensure!(
@@ -78,6 +78,7 @@ impl Capture {
         Ok(Snapshot {
             image: frame.image,
             context: format!("page {}", self.position.number()),
+            video: None,
         })
     }
 }
