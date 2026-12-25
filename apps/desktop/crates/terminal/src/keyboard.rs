@@ -116,6 +116,7 @@ enum Phase {
 pub(super) struct Keyboard {
     pressed: Pressed,
     sequence: Option<Box<configured::Sequence>>,
+    tables: configured::Tables,
     modifiers: u8,
     reported: u8,
     reported_option: Option<OptionSide>,

@@ -1,5 +1,8 @@
 mod action;
+mod parse;
 mod sequence;
+mod series;
+mod tables;
 
 use std::{collections::HashMap, fmt, sync::Arc};
 
@@ -10,16 +13,25 @@ use super::{Platform, prefers_text};
 use crate::{TerminalPane, engine::Command, screen::Local};
 use action::{Action, FontSize, ScrollBy};
 pub(super) use sequence::Sequence;
+use tables::Table;
+pub(super) use tables::Tables;
 
 const MAX_BINDINGS: usize = 512;
 const MAX_STEPS: usize = 32;
 const MAX_BINDING_BYTES: usize = 4096;
 
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub(crate) struct Bindings {
+    root: KeySet,
+    tables: HashMap<Arc<str>, KeySet>,
+    last: Option<parse::ChainTarget>,
+    cleared: bool,
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct KeySet {
     shortcuts: HashMap<Modifiers, HashMap<String, Binding>>,
     count: usize,
-    cleared: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -28,124 +40,44 @@ struct Binding {
     performable: bool,
 }
 
+impl PartialEq for Bindings {
+    fn eq(&self, other: &Self) -> bool {
+        self.cleared == other.cleared && self.root == other.root && self.tables == other.tables
+    }
+}
+
 impl fmt::Debug for Bindings {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Bindings")
             .field("count", &self.len())
+            .field("tables", &self.tables.len())
             .field("cleared", &self.cleared)
+            .finish()
+    }
+}
+
+impl fmt::Debug for KeySet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeySet")
+            .field("count", &self.count)
             .finish()
     }
 }
 
 impl Bindings {
     fn len(&self) -> usize {
-        self.count
+        self.root.len() + self.tables.values().map(KeySet::len).sum::<usize>()
     }
 
-    pub(crate) fn apply(&mut self, source: &str) {
-        if source.is_empty() || source == "clear" {
-            self.shortcuts.clear();
-            self.count = 0;
-            self.cleared = source == "clear";
-            return;
-        }
-        if source.len() > MAX_BINDING_BYTES || source.chars().any(char::is_control) {
-            return;
-        }
-        let Some((trigger, action)) = source.split_once('=') else {
-            return;
-        };
-        let trigger = trigger.trim();
-        let guarded = trigger.strip_prefix("performable:");
-        let mut steps = Vec::new();
-        for key in guarded.unwrap_or(trigger).split('>') {
-            let Some(step) = parse_key(key) else {
-                return;
-            };
-            if steps.len() == MAX_STEPS {
-                return;
-            }
-            steps.push(step);
-        }
-        let Some(action) = Action::parse(action.trim_start()) else {
-            return;
-        };
-        if steps
-            .iter()
-            .enumerate()
-            .any(|(i, (_, key))| key == "catch_all" && (i == 0 || i + 1 != steps.len()))
-            || (steps.len() == 1 && matches!(action, Action::EndSequence))
-        {
-            return;
-        }
-        let remove = steps.len() > 1 && matches!(action, Action::Unbind);
-        self.install(
-            &steps,
-            Binding {
-                action,
-                performable: guarded.is_some(),
-            },
-            remove,
-            self.len() == MAX_BINDINGS,
-        );
-    }
-
-    fn install(
-        &mut self,
-        steps: &[(Modifiers, String)],
-        binding: Binding,
-        remove: bool,
-        full: bool,
-    ) {
-        let Some(((modifiers, key), tail)) = steps.split_first() else {
-            return;
-        };
-        let old = self
-            .shortcuts
-            .get(modifiers)
-            .and_then(|entries| entries.get(key));
-        if (remove || full) && old.is_none() {
-            return;
-        }
-        let before = old.map_or(0, Binding::len);
-        let items = self.shortcuts.entry(*modifiers).or_default();
-        if tail.is_empty() {
-            if remove {
-                items.remove(key);
-            } else {
-                items.insert(key.clone(), binding);
-            }
-        } else {
-            let entry = items.entry(key.clone()).or_insert_with(Binding::prefix);
-            if !matches!(entry.action, Action::Sequence(_)) && !remove {
-                *entry = Binding::prefix();
-            }
-            let Action::Sequence(children) = &mut entry.action else {
-                return;
-            };
-            let child_full = full && children.len() != 0;
-            Arc::make_mut(children).install(tail, binding, remove, child_full);
-            if children.len() == 0 {
-                items.remove(key);
-            }
-        }
-        self.count = self.count - before + items.get(key).map_or(0, Binding::len);
-        if items.is_empty() {
-            self.shortcuts.remove(modifiers);
-        }
-    }
-
+    #[cfg(test)]
     fn resolve(&self, event: &KeyDownEvent, selected: bool, writable: bool) -> Option<&Action> {
-        if (!self.cleared && self.shortcuts.is_empty()) || prefers_text(event) {
-            return None;
-        }
-        let key = &event.keystroke;
-        if let Some(binding) = self.lookup(key)
-            && (!binding.performable || binding.available(selected, writable))
-        {
-            return Some(&binding.action);
-        }
-        self.cleared.then_some(&Action::Unbind)
+        Tables::default().resolve(self, None, event, selected, writable)
+    }
+}
+
+impl KeySet {
+    fn len(&self) -> usize {
+        self.count
     }
 
     fn lookup(&self, key: &Keystroke) -> Option<&Binding> {
@@ -187,72 +119,23 @@ impl Binding {
         }
     }
 
-    fn available(&self, selected: bool, writable: bool) -> bool {
-        match self.action {
-            Action::Copy | Action::ShowSelection | Action::Adjust(_) => selected,
-            Action::Paste | Action::PasteSelection | Action::Send(_) | Action::Clear => writable,
-            _ => true,
-        }
+    fn available(
+        &self,
+        selected: bool,
+        writable: bool,
+        stack: &Tables,
+        bindings: &Bindings,
+    ) -> bool {
+        !self.performable
+            || self.action.actions().iter().any(|action| match action {
+                Action::Copy | Action::ShowSelection | Action::Adjust(_) => selected,
+                Action::Paste | Action::PasteSelection | Action::Send(_) | Action::Clear => {
+                    writable
+                }
+                Action::Table(op) => stack.can_run(op, bindings),
+                _ => true,
+            })
     }
-}
-
-fn parse_key(trigger: &str) -> Option<(Modifiers, String)> {
-    if trigger.len() > 96 {
-        return None;
-    }
-    let mut modifiers = Modifiers::none();
-    let lowercase = trigger.to_ascii_lowercase();
-    let mut parts = lowercase.split('+');
-    let key = parts.next_back()?;
-    for part in parts {
-        let flag = match part {
-            "ctrl" | "control" => &mut modifiers.control,
-            "alt" | "option" | "opt" => &mut modifiers.alt,
-            "cmd" | "command" | "super" => &mut modifiers.platform,
-            "shift" => &mut modifiers.shift,
-            _ => return None,
-        };
-        if *flag {
-            return None;
-        }
-        *flag = true;
-    }
-    let name = match key {
-        "arrowup" | "arrow_up" => "up",
-        "arrowdown" | "arrow_down" => "down",
-        "arrowleft" | "arrow_left" => "left",
-        "arrowright" | "arrow_right" => "right",
-        "page_up" => "pageup",
-        "page_down" => "pagedown",
-        "return" => "enter",
-        "esc" => "escape",
-        "minus" => "-",
-        "equal" => "=",
-        "comma" => ",",
-        "period" => ".",
-        "slash" => "/",
-        "backslash" => "\\",
-        "backquote" => "\x60",
-        "semicolon" => ";",
-        "quote" => "'",
-        "bracket_left" | "bracketleft" => "[",
-        "bracket_right" | "bracketright" => "]",
-        "catch_all" | "space" | "tab" | "enter" | "escape" | "backspace" | "insert" | "delete"
-        | "home" | "end" | "pageup" | "pagedown" | "up" | "left" | "right" | "down" => key,
-        k if k
-            .strip_prefix('f')
-            .and_then(|n| n.parse::<u8>().ok())
-            .is_some_and(|n| (1..=35).contains(&n)) =>
-        {
-            k
-        }
-        k if k.chars().count() == 1 && !k.contains(['>', ':', ' ']) => k,
-        _ => return None,
-    };
-    if modifiers == Modifiers::command() && matches!(name, "k" | "[" | "]") {
-        return None;
-    }
-    Some((modifiers, name.into()))
 }
 
 pub(super) enum Route {
@@ -278,10 +161,11 @@ impl TerminalPane {
             self.mode(),
             platform,
         );
-        if let Some(text) = flush {
-            self.input(text);
-        }
         self.watch_sequence(cx);
+        let forward = action.as_ref().is_some_and(Action::forwards);
+        if let Some(text) = flush.as_ref().filter(|_| !forward) {
+            self.input(text.as_str());
+        }
         let Some(action) = action else {
             return Route::Default;
         };
@@ -291,12 +175,24 @@ impl TerminalPane {
         if !event.is_held || action.repeatable() {
             self.apply_binding(action, window, cx);
         }
+        if forward {
+            if let Some(text) = flush {
+                self.input(text);
+            }
+            return Route::Raw;
+        }
         Route::Consumed
     }
 
     fn apply_binding(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             Action::Ignore | Action::Unbind | Action::Sequence(_) | Action::EndSequence => {}
+            Action::Table(op) => self.keyboard.tables.run(op, &self.settings.bindings),
+            Action::Series(_) => {
+                for step in action.into_actions() {
+                    self.apply_binding(step, window, cx);
+                }
+            }
             Action::Send(text) if text.contains(['\r', '\n']) => self.paste_text(text, window, cx),
             Action::Send(text) => self.input(text),
             Action::Copy => self.command(Command::Copy(ClipboardType::Clipboard)),

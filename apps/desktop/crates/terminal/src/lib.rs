@@ -193,7 +193,7 @@ impl TerminalPane {
         self.command(Command::Visible(visible));
         if !visible {
             self.blink = None;
-            self.reset_interaction();
+            self.reset_focus();
             self.clipboard_prompt = None;
             self.set_accessibility_active(false);
         }
@@ -371,7 +371,7 @@ impl TerminalPane {
             self.command(Command::Focus(focused));
         }
         if !focused {
-            self.reset_interaction();
+            self.reset_focus();
         }
         self.cursor_on = true;
         cx.notify();
@@ -385,8 +385,13 @@ impl TerminalPane {
     }
 
     fn reset_interaction(&mut self) {
+        self.keyboard.reset_bindings();
+        self.reset_focus();
+    }
+
+    fn reset_focus(&mut self) {
         self.pointer = Pointer::default();
-        self.keyboard = Keyboard::default();
+        self.keyboard.lose_focus();
         self.ime = Composition::default();
     }
 
@@ -480,7 +485,7 @@ impl TerminalPane {
                 }
             }
             Update::Status(status) => {
-                self.keyboard.cancel_sequence();
+                self.keyboard.reset_bindings();
                 self.clipboard_prompt = None;
                 self.status = status;
             }

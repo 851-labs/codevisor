@@ -3,7 +3,7 @@ use std::sync::Arc;
 use alacritty_terminal::term::TermMode;
 use gpui::{Context, KeyDownEvent, Keystroke, Subscription};
 
-use super::{Action, Bindings};
+use super::{Action, Bindings, KeySet};
 use crate::{
     TerminalPane,
     keyboard::{
@@ -14,14 +14,14 @@ use crate::{
 };
 
 pub(in crate::keyboard) struct Sequence {
-    next: Arc<Bindings>,
+    next: Arc<KeySet>,
     buffered: String,
     held: Pressed,
     watch: Option<Subscription>,
 }
 
 impl Sequence {
-    fn new(next: Arc<Bindings>) -> Self {
+    fn new(next: Arc<KeySet>) -> Self {
         Self {
             next,
             buffered: String::new(),
@@ -72,8 +72,12 @@ impl Keyboard {
         mode: TermMode,
         platform: Platform,
     ) -> (Option<String>, Option<Action>) {
-        let active = self.sequence.as_ref().map_or(bindings, |s| s.next.as_ref());
-        match active.resolve(event, selected, writable).cloned() {
+        let active = self.sequence.as_ref().map(|s| s.next.as_ref());
+        match self
+            .tables
+            .resolve(bindings, active, event, selected, writable)
+            .cloned()
+        {
             Some(Action::Sequence(next)) => {
                 let sequence = match &mut self.sequence {
                     Some(sequence) => {
@@ -88,6 +92,11 @@ impl Keyboard {
                 (None, Some(Action::Ignore))
             }
             Some(Action::EndSequence) => (self.flush_sequence(), Some(Action::Ignore)),
+            Some(action)
+                if action.forwards() || action.actions().contains(&Action::EndSequence) =>
+            {
+                (self.flush_sequence(), Some(action))
+            }
             None if self.sequence.is_some() => (
                 self.flush_sequence(),
                 (!prefers_text(event)).then_some(Action::Unbind),

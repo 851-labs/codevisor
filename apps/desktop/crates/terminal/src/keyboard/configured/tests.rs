@@ -1,4 +1,5 @@
 mod sequence;
+mod tables;
 
 use super::*;
 use crate::{
@@ -78,7 +79,9 @@ fn no_global_prefix_or_workspace_override_is_accepted() {
         "global:ctrl+a>ctrl+b=ignore",
         "ctrl+a>cmd+k=ignore",
         "ctrl+a>ctrl+fn+x=ignore",
-        "copy/ctrl+a=ignore",
+        "copy/global:ctrl+a=ignore",
+        "copy/chain=ignore",
+        "copy/ctrl+a=unsupported_action",
         "ctrl+control+a=ignore",
         "ctrl+fn+x=ignore",
         "ctrl++=ignore",
