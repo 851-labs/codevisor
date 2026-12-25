@@ -80,6 +80,23 @@ fn ambiguous_foreign_or_unmounted_checkouts_do_not_supply_an_editor() {
 }
 
 #[test]
+fn git_tilde_directories_open_inside_the_checkout_on_the_owning_machine() {
+    for (root, expected) in [
+        ("/repo", "/repo/~/config"),
+        ("~/repo", "~/repo/~/config"),
+        (r"C:\repo", r"C:\repo\~\config"),
+        (r"\\peer\share", r"\\peer\share\~\config"),
+    ] {
+        for change in [
+            WorkspaceChange::Edit("~/config".into()),
+            WorkspaceChange::Diff("~/config".into()),
+        ] {
+            assert_eq!(change.path(root).as_deref(), Some(expected));
+        }
+    }
+}
+
+#[test]
 fn git_entries_cannot_replace_the_checkout_or_traverse_to_a_sibling() {
     for input in [
         "",
@@ -88,7 +105,8 @@ fn git_entries_cannot_replace_the_checkout_or_traverse_to_a_sibling() {
         "/other",
         "C:/other",
         "a/../../file",
-        "~/outside",
+        "~/../outside",
+        "~/.git/config",
         ".git/config",
         "bad\0name",
     ] {

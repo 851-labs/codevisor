@@ -84,6 +84,51 @@ impl Prepared {
 
 #[derive(Clone, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Viewed(pub(super) HashMap<String, String>);
+
+#[derive(Default)]
+pub(super) struct Folds {
+    root: String,
+    overrides: HashMap<SharedString, bool>,
+}
+
+impl Folds {
+    pub fn capture(
+        page: &super::snapshot::Page,
+        viewed: &Viewed,
+        collapsed: impl Fn(&str) -> bool,
+    ) -> Self {
+        let overrides = page
+            .prepared
+            .files
+            .iter()
+            .filter_map(|file| {
+                let path = file.diff.path();
+                let fold = collapsed(path);
+                (fold != viewed.has(file)).then(|| (path.clone(), fold))
+            })
+            .collect();
+        Self {
+            root: page.data.repository_root.clone(),
+            overrides,
+        }
+    }
+
+    pub fn restore(&self, page: &super::snapshot::Page, viewed: &Viewed) -> Vec<SharedString> {
+        let overrides = (self.root == page.data.repository_root).then_some(&self.overrides);
+        page.prepared
+            .files
+            .iter()
+            .filter(|file| {
+                overrides
+                    .and_then(|folds| folds.get(file.diff.path()))
+                    .copied()
+                    .unwrap_or_else(|| viewed.has(file))
+            })
+            .map(|file| file.diff.path().clone())
+            .collect()
+    }
+}
+
 impl Viewed {
     pub fn has(&self, file: &File) -> bool {
         file.fingerprint.is_some()

@@ -49,17 +49,19 @@ impl Review {
         if path_changed || (!initial && *preferences != previous) {
             cx.emit(Changed);
         }
-        if path_changed || !preferences.same_comparison(&previous) {
+        let reload = path_changed || !preferences.same_comparison(&previous);
+        if previous.viewed != preferences.viewed {
+            self.reconcile_marks(&previous.viewed, cx);
+        }
+        if reload {
             if !initial
                 && path_changed
-                && let Some(path) = preferences.path.as_deref()
+                && let Some(path) = self.path()
                 && matches!(&self.changes.display, Display::Ready(page) if !page.contains(path))
             {
                 cx.emit(InspectorEvent::ComparisonFilesChanged);
             }
             self.reload(cx);
-        } else if previous.viewed != preferences.viewed {
-            self.reconcile_marks(&previous.viewed, cx);
         }
         cx.notify();
     }
