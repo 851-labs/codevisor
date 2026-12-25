@@ -197,6 +197,7 @@ impl TranscriptPane {
         };
         let feed = source.map(|source| source.subscribe(&client, &session_id, cx));
         cx.on_release(|pane, cx| {
+            pane.remember_position();
             if let Some(conversation) = &mut pane.conversation {
                 conversation.typing.release(cx);
             }
@@ -211,6 +212,7 @@ impl TranscriptPane {
             cx.defer(move |cx| {
                 let _ = weak.update(cx, |pane, cx| {
                     pane.selection.did_scroll();
+                    pane.cancel_position_restore();
                     if near_top && let Some(request) = pane.earlier_request() {
                         pane.load(request, cx);
                     }
@@ -296,6 +298,9 @@ impl TranscriptPane {
                     self.errors.insert(request.clone(), error);
                 }
                 self.list.remeasure();
+                if matches!(request, Request::Older(_)) {
+                    self.position_page_loaded(&request, cx);
+                }
                 if matches!(request, Request::Older(_) | Request::Details(..)) {
                     self.continue_reveal(cx);
                 }
@@ -362,6 +367,7 @@ impl TranscriptPane {
         self.schedule_usage_update(cx);
         self.tick_while_active(cx);
         self.project_update(Some(&previous), cx);
+        self.restore_position(cx);
         self.continue_reveal(cx);
         self.continue_tool_reveal(None, cx);
     }

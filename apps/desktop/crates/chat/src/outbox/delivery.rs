@@ -1,4 +1,7 @@
 mod echo;
+mod message;
+
+pub(crate) use message::{Message, Notice};
 
 use crate::{
     action::{Delivery, Placement, Prompt, Receipt},
@@ -61,34 +64,6 @@ enum Confirmation {
     Absorbed,
 }
 
-pub(crate) struct Message<'a> {
-    pub id: &'a str,
-    pub text: &'a str,
-    pub attachments: &'a [Attachment],
-    pub chips: &'a [Entity<Chip>],
-    pub file_count: usize,
-    pub sender: Option<&'a str>,
-    pub attempted_at: Option<Instant>,
-    pub submitted_at: Option<SystemTime>,
-    pub delivery: Delivery,
-    pub notice: Notice<'a>,
-}
-
-impl Message<'_> {
-    pub fn can_retry(&self, runner: bool) -> bool {
-        !runner || self.file_count == 0
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Notice<'a> {
-    Waiting,
-    Sending(Instant),
-    Failed(&'a str),
-    Accepted,
-    WaitingOnTool,
-}
-
 impl Deliveries {
     pub(super) fn new(runner: bool) -> Self {
         Self {
@@ -115,19 +90,6 @@ impl Deliveries {
         self.sending.is_empty() && self.pending.is_empty()
     }
 
-    pub fn messages(&self) -> impl Iterator<Item = Message<'_>> {
-        let mut pending = self.pending.iter().peekable();
-        let mut sending = self.sending.iter().peekable();
-        std::iter::from_fn(move || {
-            if let Some(item) = pending.peek()
-                && sending.peek().is_none_or(|entry| item.order <= entry.order)
-            {
-                return pending.next().map(Pending::message);
-            }
-            sending.next().map(Outgoing::message)
-        })
-    }
-
     pub(super) fn waiting_on_tool(&self, id: &str) -> Option<&str> {
         self.pending
             .iter()
@@ -144,8 +106,8 @@ impl Deliveries {
             .any(|entry| entry.matches(item, self.runner) && entry.delivery() == Delivery::Steer)
     }
 
-    pub(super) fn push(&mut self, prompt: Prompt, files: Vec<Entity<Chip>>) {
-        self.insert(prompt, files, None);
+    pub(super) fn push(&mut self, prompt: Prompt, files: Vec<Entity<Chip>>) -> bool {
+        self.insert(prompt, files, None)
     }
 
     pub(super) fn insert(
@@ -153,7 +115,7 @@ impl Deliveries {
         prompt: Prompt,
         files: Vec<Entity<Chip>>,
         restored: Option<String>,
-    ) {
+    ) -> bool {
         if self.sending.iter().any(|entry| {
             same_message_id(&entry.prompt.message_id, &prompt.message_id, self.runner)
                 || (!self.runner && entry.prompt.client_action_id == prompt.client_action_id)
@@ -161,7 +123,7 @@ impl Deliveries {
             entry.attribution.is_none()
                 && same_message_id(&entry.id, &prompt.message_id, self.runner)
         }) {
-            return;
+            return false;
         }
         self.sending.push_back(Outgoing {
             submitted_at: (restored.is_none() && prompt.delivery.is_bot()).then(SystemTime::now),
@@ -173,6 +135,7 @@ impl Deliveries {
             state: restored.map_or(Attempt::Waiting, Attempt::Failed),
         });
         self.next_order += 1;
+        true
     }
 
     pub(super) fn ready(&mut self) -> Option<&mut Outgoing> {
@@ -443,25 +406,6 @@ impl Pending {
             _ => Delivery::Steer,
         }
     }
-
-    fn message(&self) -> Message<'_> {
-        Message {
-            id: &self.id,
-            text: &self.text,
-            attachments: &self.attachments,
-            chips: &[],
-            file_count: self.attachments.len(),
-            sender: self.attribution.as_ref().map(AppAttribution::sender),
-            attempted_at: None,
-            submitted_at: None,
-            delivery: self.delivery(),
-            notice: if self.state == Confirmation::WaitingOnTool {
-                Notice::WaitingOnTool
-            } else {
-                Notice::Accepted
-            },
-        }
-    }
 }
 
 impl Outgoing {
@@ -475,26 +419,5 @@ impl Outgoing {
         }
         self.state = Attempt::Sending(Instant::now());
         self.prompt.clone()
-    }
-
-    fn message(&self) -> Message<'_> {
-        let notice = match &self.state {
-            Attempt::Waiting => Notice::Waiting,
-            Attempt::Accepted => Notice::Accepted,
-            Attempt::Checking(start) | Attempt::Sending(start) => Notice::Sending(*start),
-            Attempt::Failed(error) => Notice::Failed(error),
-        };
-        Message {
-            id: &self.prompt.message_id,
-            text: &self.prompt.text,
-            attachments: &self.prompt.attachments,
-            chips: &self.files,
-            file_count: self.files.len().max(self.prompt.attachments.len()),
-            sender: None,
-            attempted_at: Some(self.attempted_at),
-            submitted_at: self.submitted_at,
-            delivery: self.prompt.delivery,
-            notice,
-        }
     }
 }

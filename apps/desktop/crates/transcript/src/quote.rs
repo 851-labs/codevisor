@@ -282,6 +282,7 @@ impl TranscriptPane {
         let Some(quote) = Quote::parse(markup) else {
             return;
         };
+        self.cancel_position_restore();
         self.search.cancel_reveal();
         self.tool_reveal = None;
         self.quote = Reveal {

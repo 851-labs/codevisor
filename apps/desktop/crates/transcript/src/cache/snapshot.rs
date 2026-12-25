@@ -1,3 +1,4 @@
+use super::reading::MessageKey;
 use crate::{
     QuotedPrompt,
     api::{Item, Page},
@@ -14,6 +15,7 @@ pub(crate) struct Snapshot {
 }
 
 pub(crate) struct Message {
+    pub(super) key: Option<MessageKey>,
     pub user: bool,
     pub text: Box<str>,
 }
@@ -27,10 +29,11 @@ impl Snapshot {
                 let Some(message) = Message::from_item(item) else {
                     continue;
                 };
-                if message.text.len() > remaining {
+                let size = message.text.len() + message.key.as_ref().map_or(0, MessageKey::len);
+                if size > remaining {
                     break;
                 }
-                remaining -= message.text.len();
+                remaining -= size;
                 messages.push(message);
             }
         }
@@ -73,11 +76,14 @@ impl Message {
         if text.trim().is_empty() {
             return None;
         }
-        if text.len() > MAX_MESSAGE_BYTES {
-            text.truncate(text.floor_char_boundary(MAX_MESSAGE_BYTES - '…'.len_utf8()));
+        let key = MessageKey::new(item);
+        let limit = MAX_MESSAGE_BYTES - key.as_ref().map_or(0, MessageKey::len);
+        if text.len() > limit {
+            text.truncate(text.floor_char_boundary(limit - '…'.len_utf8()));
             text.push('…');
         }
         Some(Self {
+            key,
             user: item.role == "user",
             text: text.into_boxed_str(),
         })

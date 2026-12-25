@@ -1,5 +1,5 @@
 use crate::{TranscriptPane, bot_thread};
-use gpui::{Context, FollowMode, Window, px};
+use gpui::{Context, Window, px};
 
 impl TranscriptPane {
     pub(crate) fn keyboard(
@@ -80,13 +80,14 @@ impl TranscriptPane {
         let page = (self.list.viewport_bounds().size.height - px(32.)).max(px(24.));
         match key.key.as_str() {
             "home" => self.list.scroll_to(gpui::ListOffset::default()),
-            "end" => self.list.set_follow_mode(FollowMode::Tail),
+            "end" => self.follow_latest(cx),
             "pageup" => self.list.scroll_by(-page),
             "pagedown" => self.list.scroll_by(page),
             "up" => self.list.scroll_by(px(-24.)),
             "down" => self.list.scroll_by(px(24.)),
             _ => return,
         }
+        self.cancel_position_restore();
         if self.list.logical_scroll_top().item_ix == 0
             && let Some(request) = self.earlier_request()
             && !self.list.is_following_tail()

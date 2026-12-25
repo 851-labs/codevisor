@@ -1,0 +1,324 @@
+use super::{Entry, SessionCache, Snapshot};
+#[cfg(test)]
+mod tests;
+use crate::{
+    TranscriptPane,
+    api::Item,
+    feed::Request,
+    model::History,
+    rows::{Kind, Line},
+};
+use gpui::{Context, FollowMode, ListAlignment, ListOffset, ListState, Pixels, px};
+use std::{
+    cell::Cell,
+    rc::{Rc, Weak},
+};
+
+const MAX_PAGES: usize = 8;
+
+#[derive(Clone, PartialEq)]
+pub(super) struct MessageKey {
+    id: Box<str>,
+    sequence: u64,
+}
+
+impl MessageKey {
+    pub(super) fn new(item: &Item) -> Option<Self> {
+        (1..=256).contains(&item.id.len()).then(|| Self {
+            id: item.id.as_str().into(),
+            sequence: item.sequence,
+        })
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.id.len()
+    }
+
+    fn matches(&self, item: &Item) -> bool {
+        item.sequence == self.sequence && item.id == self.id.as_ref()
+    }
+}
+
+#[derive(Clone)]
+struct Position {
+    message: MessageKey,
+    row: Option<Box<str>>,
+    offset: Pixels,
+}
+
+impl Position {
+    fn capture(list: &ListState, rows: &[Line]) -> Option<Self> {
+        if list.is_following_tail() {
+            return None;
+        }
+        let top = list.logical_scroll_top();
+        let (distance, row) =
+            rows.get(top.item_ix..)?
+                .iter()
+                .enumerate()
+                .find_map(|(i, line)| {
+                    let row = line.message()?;
+                    (row.kind != Kind::Older).then_some((i, row))
+                })?;
+        if row.id.len() > 512 {
+            return None;
+        }
+        Some(Self {
+            message: MessageKey::new(&row.turn.item)?,
+            row: Some(row.id.as_str().into()),
+            offset: if distance == 0 {
+                top.offset_in_item
+            } else {
+                px(0.)
+            },
+        })
+    }
+
+    fn locate(&self, rows: &[Line]) -> Option<ListOffset> {
+        let mut first = None;
+        for (index, line) in rows.iter().enumerate() {
+            let Some(row) = line.message() else { continue };
+            if row.kind == Kind::Older || !self.message.matches(&row.turn.item) {
+                continue;
+            }
+            first.get_or_insert(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+            if self.row.as_deref() == Some(row.id.as_str()) {
+                return Some(ListOffset {
+                    item_ix: index,
+                    offset_in_item: self.offset,
+                });
+            }
+        }
+        first
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Saved {
+    owner: Weak<()>,
+    position: Option<Position>,
+}
+
+struct Resume {
+    position: Position,
+    pages: usize,
+    waiting: Option<String>,
+}
+
+impl Resume {
+    fn new(position: Position) -> Self {
+        Self {
+            position,
+            pages: 0,
+            waiting: None,
+        }
+    }
+
+    fn next(&mut self, history: &History) -> Option<Request> {
+        let cursor = history.before.as_ref()?;
+        if self.pages >= MAX_PAGES
+            || cursor.is_empty()
+            || self.position.message.sequence >= history.turns.first()?.item.sequence
+        {
+            return None;
+        }
+        self.pages += 1;
+        self.waiting = Some(cursor.clone());
+        Some(Request::Older(cursor.clone()))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Reader {
+    token: Rc<()>,
+    resume: Option<Resume>,
+    cancelled: bool,
+}
+
+impl Reader {
+    pub(super) fn open(&mut self, entry: &Entry) {
+        let mut place = entry.place.borrow_mut();
+        place.owner = Rc::downgrade(&self.token);
+        if !self.cancelled {
+            self.resume = place.position.clone().map(Resume::new);
+        }
+    }
+
+    pub(super) fn preview(&self, snapshot: Rc<Snapshot>) -> Display {
+        let list = ListState::new(snapshot.messages.len(), ListAlignment::Top, px(320.));
+        list.set_follow_mode(FollowMode::Tail);
+        if let Some(position) = self.resume.as_ref().map(|resume| &resume.position)
+            && let Some(index) = snapshot
+                .messages
+                .iter()
+                .position(|message| message.key.as_ref() == Some(&position.message))
+        {
+            list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: if position.row.is_none() {
+                    position.offset
+                } else {
+                    px(0.)
+                },
+            });
+        }
+        let moved = Rc::new(Cell::new(false));
+        let observed = moved.clone();
+        list.set_scroll_handler(move |_, _, _| observed.set(true));
+        Display {
+            snapshot,
+            list,
+            moved,
+        }
+    }
+}
+
+pub(crate) struct Display {
+    pub snapshot: Rc<Snapshot>,
+    pub list: ListState,
+    moved: Rc<Cell<bool>>,
+}
+
+impl Display {
+    fn position(&self) -> Option<Position> {
+        if self.list.is_following_tail() {
+            return None;
+        }
+        let top = self.list.logical_scroll_top();
+        let message = self.snapshot.messages.get(top.item_ix)?.key.clone()?;
+        Some(Position {
+            message,
+            row: None,
+            offset: top.offset_in_item,
+        })
+    }
+}
+
+impl SessionCache {
+    fn cancel_restore(&mut self) {
+        self.reader.resume = None;
+        self.reader.cancelled = true;
+    }
+
+    pub(crate) fn follow_latest(&mut self) {
+        self.cancel_restore();
+        if let Some(entry) = self.current() {
+            entry.place.borrow_mut().position = None;
+        }
+        if let Some(display) = self.display() {
+            display.list.set_follow_mode(FollowMode::Tail);
+        }
+    }
+
+    fn current(&self) -> Option<Rc<Entry>> {
+        let entry = self.entry.as_ref()?.upgrade()?;
+        let token = entry.place.borrow().owner.upgrade()?;
+        Rc::ptr_eq(&token, &self.reader.token).then_some(entry)
+    }
+
+    pub(super) fn finish_preview(&mut self) {
+        if let Some(display) = self.display.take()
+            && !self.reader.cancelled
+            && (display.moved.get()
+                || (self.reader.resume.is_none() && !display.list.is_following_tail()))
+            && let Some(entry) = self.current()
+        {
+            let position = display.position();
+            entry.place.borrow_mut().position = position.clone();
+            self.reader.resume = position.map(Resume::new);
+        }
+    }
+
+    fn remember(&self, list: &ListState, rows: &[Line]) {
+        if self.reader.resume.is_none()
+            && let Some(entry) = self.current()
+        {
+            entry.place.borrow_mut().position = Position::capture(list, rows);
+        }
+    }
+
+    fn restore_position(
+        &mut self,
+        list: &ListState,
+        rows: &[Line],
+        history: &History,
+    ) -> Option<Request> {
+        let mut resume = self.reader.resume.take()?;
+        self.current()?;
+        if !list.is_following_tail() {
+            return None;
+        }
+        if let Some(top) = resume.position.locate(rows) {
+            list.scroll_to(top);
+            return None;
+        }
+        if resume.waiting.is_some() {
+            self.reader.resume = Some(resume);
+            return None;
+        }
+        let request = resume.next(history)?;
+        self.reader.resume = Some(resume);
+        Some(request)
+    }
+
+    fn loaded(&mut self, request: &Request, before: Option<&str>, failed: bool) {
+        if let Request::Older(cursor) = request
+            && let Some(resume) = &mut self.reader.resume
+            && resume.waiting.as_ref() == Some(cursor)
+        {
+            if failed || before == Some(cursor) {
+                self.reader.resume = None;
+            } else {
+                resume.waiting = None;
+            }
+        }
+    }
+}
+
+impl Drop for SessionCache {
+    fn drop(&mut self) {
+        self.finish_preview();
+    }
+}
+
+impl TranscriptPane {
+    pub(crate) fn remember_position(&self) {
+        if self.ready
+            && let Some(cache) = &self.cache
+        {
+            cache.remember(&self.list, &self.rows);
+        }
+    }
+
+    pub(crate) fn cancel_position_restore(&mut self) {
+        if let Some(cache) = &mut self.cache {
+            cache.cancel_restore();
+        }
+    }
+
+    pub(crate) fn restore_position(&mut self, cx: &mut Context<Self>) {
+        if let Some(cache) = &mut self.cache
+            && let Some(request) = cache.restore_position(&self.list, &self.rows, &self.history)
+        {
+            if self.errors.contains_key(&request) {
+                self.cancel_position_restore();
+            } else {
+                self.load(request, cx);
+            }
+        }
+    }
+
+    pub(crate) fn position_page_loaded(&mut self, request: &Request, cx: &mut Context<Self>) {
+        if let Some(cache) = &mut self.cache {
+            cache.loaded(
+                request,
+                self.history.before.as_deref(),
+                self.errors.contains_key(request),
+            );
+            self.restore_position(cx);
+        }
+    }
+}
