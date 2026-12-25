@@ -1,4 +1,4 @@
-use super::PluginApp;
+use super::{PluginApp, PluginTab};
 use crate::Line;
 use desktop_browser::{BrowserRoute, PluginAppResource, PluginDisplayMode};
 use gpui::EntityId;
@@ -14,6 +14,7 @@ pub(super) struct Entry {
     pub app: PluginApp,
     pub row: usize,
     pub mode: PluginDisplayMode,
+    pub tab: Option<PluginTab>,
 }
 
 pub(super) struct Change {
@@ -36,12 +37,17 @@ impl Registry {
                 continue;
             };
             let app = resource.on_machine(machine);
-            let mode = previous
+            let mut entry = previous
                 .remove(&app.view_id)
                 .filter(|entry| entry.app == app)
-                .map_or(PluginDisplayMode::Inline, |entry| entry.mode);
-            self.entries
-                .insert(app.view_id.clone(), Entry { app, row, mode });
+                .unwrap_or(Entry {
+                    app,
+                    row,
+                    mode: PluginDisplayMode::Inline,
+                    tab: None,
+                });
+            entry.row = row;
+            self.entries.insert(entry.app.view_id.clone(), entry);
         }
         had_pip && self.pip().is_none()
     }
@@ -55,6 +61,18 @@ impl Registry {
     pub fn has_tab(&self, resource: &PluginAppResource) -> bool {
         self.get(resource)
             .is_some_and(|entry| entry.mode == PluginDisplayMode::Fullscreen)
+    }
+
+    pub fn bind(&mut self, tab: &PluginTab) -> Option<usize> {
+        let entry = self.entries.get_mut(&tab.resource.view_id)?;
+        if *entry.app != tab.resource
+            || entry.mode != PluginDisplayMode::Fullscreen
+            || entry.tab.as_ref() == Some(tab)
+        {
+            return None;
+        }
+        entry.tab = Some(tab.clone());
+        Some(entry.row)
     }
 
     pub fn card(&self, app: &PluginApp, row: usize) -> Option<&Entry> {
@@ -90,7 +108,9 @@ impl Registry {
         } else {
             None
         };
-        self.entries.get_mut(&resource.view_id)?.mode = mode;
+        let entry = self.entries.get_mut(&resource.view_id)?;
+        entry.mode = mode;
+        entry.tab = None;
         Some(Change { row, displaced })
     }
 }

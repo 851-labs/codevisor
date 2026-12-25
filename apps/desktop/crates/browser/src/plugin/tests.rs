@@ -60,10 +60,10 @@ fn workspace_panes_and_hosted_apps_use_different_launch_contexts() {
     assert_eq!(resource.machine_id.as_deref(), Some("cloud:test"));
     assert_eq!(resource.server_name, "Demo");
     let mut app = resource.plugin(PluginDisplayMode::Pip).unwrap();
-    let Plugin::App { switchable, .. } = &mut app else {
+    let Plugin::App { host, .. } = &mut app else {
         panic!("missing app")
     };
-    *switchable = true;
+    *host = HostModes::Workspace;
     assert_eq!(app.token_body(true), json!({}));
     let launch = app.resolve(BASE, APP, false, None).unwrap();
     let query = launch

@@ -42,7 +42,7 @@ impl PluginAppResource {
             view: self.view_id.clone(),
             server: Some(self.server_id.clone()),
             mode,
-            switchable: false,
+            host: super::HostModes::Fixed,
         })
     }
 }

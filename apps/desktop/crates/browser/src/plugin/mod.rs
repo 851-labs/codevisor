@@ -17,6 +17,23 @@ pub use display::{PluginDisplay, PluginDisplayMode};
 pub use resource::PluginAppResource;
 pub use settings::PluginSettings;
 
+#[derive(Clone, Copy)]
+pub enum HostModes {
+    Fixed,
+    Conversation,
+    Workspace,
+}
+
+impl HostModes {
+    fn names(self, current: PluginDisplayMode) -> &'static str {
+        match self {
+            Self::Fixed => current.name(),
+            Self::Conversation => "inline,pip",
+            Self::Workspace => "inline,fullscreen,pip",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub enum Plugin {
     Pane {
@@ -28,7 +45,7 @@ pub enum Plugin {
         view: String,
         server: Option<String>,
         mode: PluginDisplayMode,
-        switchable: bool,
+        host: HostModes,
     },
 }
 
@@ -103,7 +120,7 @@ impl Plugin {
                 view,
                 server: None,
                 mode: PluginDisplayMode::Fullscreen,
-                switchable: false,
+                host: HostModes::Fixed,
             });
         }
         let server = provider
@@ -232,16 +249,7 @@ impl Plugin {
 
         {
             let (mode, modes) = match self {
-                Self::App {
-                    mode, switchable, ..
-                } => (
-                    mode.name(),
-                    if *switchable {
-                        "inline,fullscreen,pip"
-                    } else {
-                        mode.name()
-                    },
-                ),
+                Self::App { mode, host, .. } => (mode.name(), host.names(*mode)),
                 _ => ("fullscreen", "fullscreen"),
             };
             let mut display = url.query_pairs_mut();
