@@ -1,7 +1,9 @@
 mod mesh;
+mod poster;
 mod raster;
 mod software;
 
+pub use poster::ModelPoster;
 pub(super) use software::Software;
 
 use super::Phase;
@@ -164,6 +166,38 @@ mod tests {
         );
         file.as_file().set_len(MODEL_LIMIT + 1).unwrap();
         assert!(Asset::load(request("local.obj"), source).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn selected_and_staged_model_thumbnails_use_the_exact_bounded_device_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("part.OBJ");
+        std::fs::write(&path, b"v 0 0 1\nv 1 0 1\nv 0 1 1\nf 1 2 3").unwrap();
+        let original = path.clone();
+        let staged = DeviceFile::staged("part.obj".into(), move || {
+            Ok(std::fs::File::open(&original)?)
+        })
+        .unwrap();
+        let selected = DeviceFile::selected(path.clone()).unwrap();
+        for file in [&selected, &staged] {
+            assert!(file.supports_thumbnail(Kind::Model));
+            let image = file.thumbnail(Kind::Model, 480).await.unwrap();
+            assert_eq!((image.size(0).width.0, image.size(0).height.0), (480, 360));
+            assert!(
+                image
+                    .as_bytes(0)
+                    .unwrap()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0)
+            );
+        }
+        std::fs::File::create(path)
+            .unwrap()
+            .set_len(4 * 1024 * 1024 + 1)
+            .unwrap();
+        assert!(staged.thumbnail(Kind::Model, 480).await.is_err());
     }
 
     #[tokio::test]

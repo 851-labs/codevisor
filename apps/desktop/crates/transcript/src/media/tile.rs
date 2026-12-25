@@ -100,9 +100,10 @@ impl TranscriptPane {
         user: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let result = self.media.thumbnails.update(cx, |cache, cx| {
-            cache.get((file.source.clone(), file.name.clone()), row_id, cx)
-        });
+        let result = self
+            .media
+            .thumbnails
+            .update(cx, |cache, cx| cache.get(file.thumbnail_key(), row_id, cx));
         let ratio = result.as_ref().and_then(|r| r.as_ref().ok()).map(|image| {
             let size = image.size(0);
             size.width.0 as f32 / size.height.0 as f32
@@ -130,6 +131,7 @@ impl TranscriptPane {
                     match kind {
                         Kind::Video => IconName::Video,
                         Kind::Pdf => IconName::FileText,
+                        Kind::Model => IconName::Box,
                         _ => IconName::Image,
                     },
                     20.,
@@ -237,6 +239,11 @@ impl RenderOnce for Patch {
 }
 
 fn chip(tile: Stateful<Div>, name: &str, user: bool, cx: &gpui::App) -> Stateful<Div> {
+    let symbol = if Kind::media(name) == Some(Kind::Model) {
+        IconName::Box
+    } else {
+        IconName::File
+    };
     tile.bg(cx.theme().muted)
         .px(px(if user { 12. } else { 10. }))
         .py(px(7.))
@@ -250,7 +257,7 @@ fn chip(tile: Stateful<Div>, name: &str, user: bool, cx: &gpui::App) -> Stateful
                 .min_w_0()
                 .max_w(px(if user { 236. } else { 180. }))
                 .gap(px(6.))
-                .child(icon(IconName::File, 18.).text_color(cx.theme().muted_foreground))
+                .child(icon(symbol, 18.).text_color(cx.theme().muted_foreground))
                 .child(
                     div()
                         .min_w_0()
@@ -315,10 +322,10 @@ pub(crate) fn pending(name: &str, cx: &gpui::App) -> gpui::AnyElement {
 }
 
 fn preview_size(visual: Kind, ratio: Option<f32>) -> (f32, f32) {
-    let fallback = if visual == Kind::Pdf {
-        8.5 / 11.
-    } else {
-        16. / 9.
+    let fallback = match visual {
+        Kind::Pdf => 8.5 / 11.,
+        Kind::Model => 4. / 3.,
+        _ => 16. / 9.,
     };
     let ratio = ratio
         .filter(|r| r.is_finite() && *r > 0.)
@@ -330,6 +337,28 @@ fn preview_size(visual: Kind, ratio: Option<f32>) -> (f32, f32) {
 mod tests {
     use super::*;
     use crate::media::{attachment_id, attachment_name};
+
+    #[test]
+    fn model_tiles_use_the_swift_aspect_ratio_only_for_bounded_uploads() {
+        assert_eq!(preview_size(Kind::Model, None), (320., 240.));
+        let mut data = Attachment {
+            name: "Scene".into(),
+            file_id: "model".into(),
+            kind: "file".into(),
+            mime_type: "MODEL/GLTF-BINARY".into(),
+            size_bytes: 24_412,
+        };
+        assert_eq!(File::attachment(&data).visual(), Some(Kind::Model));
+        assert!(
+            File::named(Source::File("alias".into()), "scene.glb".into())
+                .visual()
+                .is_none()
+        );
+        for size in [0, 4 * 1024 * 1024 + 1] {
+            data.size_bytes = size;
+            assert_eq!(File::attachment(&data).visual(), None);
+        }
+    }
 
     #[test]
     fn visual_files_use_bounded_swift_geometry_and_named_links_keep_their_type() {

@@ -15,6 +15,12 @@ static LOAD_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4)
 pub(crate) type Thumbnails = Cache<Arc<RenderImage>>;
 pub(crate) type TextPreviews = Cache<Excerpt>;
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Thumbnail {
+    Media(Source, String),
+    Model(desktop_media::preview::ModelPoster),
+}
+
 pub(crate) trait Preview: Clone + Send + 'static {
     type Key: Clone + Eq + Send + 'static;
 
@@ -24,10 +30,13 @@ pub(crate) trait Preview: Clone + Send + 'static {
 }
 
 impl Preview for Arc<RenderImage> {
-    type Key = (Source, String);
+    type Key = Thumbnail;
 
-    async fn load((source, name): Self::Key, client: Client) -> Result<Self> {
-        source.thumbnail(name, client).await
+    async fn load(key: Self::Key, client: Client) -> Result<Self> {
+        match key {
+            Thumbnail::Media(source, name) => source.thumbnail(name, client).await,
+            Thumbnail::Model(poster) => poster.load(&client).await,
+        }
     }
 
     fn cost(&self) -> usize {
@@ -285,7 +294,7 @@ mod tests {
     fn a_large_table_cannot_evict_its_own_pending_previews() {
         let mut entries = (0..MAX_PREVIEWS + 2)
             .map(|n| Entry::<Arc<RenderImage>> {
-                source: (Source::File(n.to_string()), String::new()),
+                source: Thumbnail::Media(Source::File(n.to_string()), String::new()),
                 result: None,
                 last_draw: 1,
                 waiting: HashSet::new(),
@@ -295,14 +304,12 @@ mod tests {
         let mut bytes = 0;
         assert!(evict(&mut entries, 1, &mut bytes).is_none());
         entries[2].last_draw = 2;
-        assert_eq!(
-            evict(&mut entries, 2, &mut bytes).unwrap().source.0,
-            Source::File("0".into())
-        );
-        assert_eq!(
-            evict(&mut entries, 2, &mut bytes).unwrap().source.0,
-            Source::File("1".into())
-        );
+        for id in ["0", "1"] {
+            assert!(
+                evict(&mut entries, 2, &mut bytes).unwrap().source
+                    == Thumbnail::Media(Source::File(id.into()), String::new())
+            );
+        }
         assert!(evict(&mut entries, 2, &mut bytes).is_none());
         bytes = CACHE_BYTES + 1;
         assert!(evict(&mut entries, 2, &mut bytes).is_none());

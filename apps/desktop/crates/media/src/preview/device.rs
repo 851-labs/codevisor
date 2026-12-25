@@ -59,7 +59,8 @@ impl DeviceFile {
         if kind.is_picture() {
             return true;
         }
-        (cfg!(target_os = "macos") || kind == Kind::Pdf) && self.poster_name(kind).is_some()
+        (cfg!(target_os = "macos") || matches!(kind, Kind::Pdf | Kind::Model))
+            && self.poster_name(kind).is_some()
     }
 
     pub(super) fn poster_name(&self, kind: Kind) -> Option<&str> {
@@ -68,7 +69,11 @@ impl DeviceFile {
             Content::Staged { name, .. } => name,
             Content::Image(_) => return None,
         };
-        (matches!(kind, Kind::Video | Kind::Pdf) && Kind::media(name) == Some(kind)).then_some(name)
+        match kind {
+            Kind::Model if super::ModelPoster::supports(name) => Some(name),
+            Kind::Video | Kind::Pdf if Kind::media(name) == Some(kind) => Some(name),
+            _ => None,
+        }
     }
 
     pub(super) async fn preview_input(&self, kind: Kind) -> Result<Input<'_>> {

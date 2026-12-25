@@ -20,7 +20,9 @@ pub(in crate::preview) struct Software {
     limited: bool,
 }
 
-async fn worker<T: Send + 'static>(body: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub(super) async fn worker<T: Send + 'static>(
+    body: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
     let permit = WORKERS.clone().acquire_owned().await?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;

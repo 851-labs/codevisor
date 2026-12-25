@@ -165,13 +165,14 @@ fn visual(kind: Visual, image: Option<&Arc<RenderImage>>, cx: &App) -> Div {
             Visual::Video => IconName::Video,
             Visual::Pdf => IconName::FileText,
             Visual::Image => IconName::Image,
+            Visual::Model => IconName::Box,
         };
         face.child(icon(symbol, 20.).text_color(cx.theme().muted_foreground))
     };
     match kind {
         Visual::Pdf => face.child(pdf_badge()),
         Visual::Video => face.child(play_badge()),
-        Visual::Image => face,
+        Visual::Image | Visual::Model => face,
     }
 }
 

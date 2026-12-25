@@ -1,7 +1,7 @@
 use crate::{
     attachment::{File, Preview},
     media::{Link, attachment_id, attachment_name, in_document, leaf, link},
-    previews::Thumbnails,
+    previews::{Thumbnail, Thumbnails},
 };
 use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -214,6 +214,7 @@ fn cached_image(
     row: &str,
     key: Option<(Source, String)>,
 ) -> ImageSource {
+    let key = key.map(|(source, name)| Thumbnail::Media(source, name));
     let cache = cache.clone();
     let row = row.to_owned();
     ImageSource::Custom(Arc::new(move |_, cx| {

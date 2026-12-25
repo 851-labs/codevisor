@@ -1,5 +1,6 @@
 use super::{Chip, Source};
 use desktop_core::Client;
+use desktop_media::preview::{Kind, typed_name};
 use desktop_transcript::ComposerFile;
 use desktop_ui::run;
 use gpui::{Context, RenderImage, Task};
@@ -16,6 +17,7 @@ pub(super) enum Visual {
     Image,
     Pdf,
     Video,
+    Model,
 }
 
 impl Chip {
@@ -26,6 +28,9 @@ impl Chip {
             }
             if let Some(kind) = Visual::from_mime(&file.mime_type) {
                 return Some(kind);
+            }
+            if Kind::media(&typed_name(&file.name, &file.mime_type)) == Some(Kind::Model) {
+                return Some(Visual::Model);
             }
         } else if matches!(self.source, Some(Source::Image(..))) {
             return Some(Visual::Image);
@@ -80,6 +85,9 @@ impl Chip {
 
 impl Visual {
     pub(super) fn from_name(name: &str) -> Option<Self> {
+        if Kind::media(name) == Some(Kind::Model) {
+            return Some(Self::Model);
+        }
         let mime = mime_guess::from_path(name).first_or_octet_stream();
         Self::from_mime(mime.essence_str())
     }
