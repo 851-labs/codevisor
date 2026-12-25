@@ -51,13 +51,13 @@ impl Preview {
         consent::Receipt::new(&entry.id, &entry.version, metadata)
     }
 
-    pub(super) fn setup(&self) -> Action {
+    pub(super) fn setup(&self, block: Option<Action>) -> Action {
         let preview = self.clone();
         Action::edit(move || {
             if preview.entry.install.kind != "remote" || preview.entry.accounts.is_some() {
-                return preview.form(OAuth::None);
+                return preview.form(OAuth::None, block.clone());
             }
-            let check = preview.check_sign_in();
+            let check = preview.check_sign_in(block.clone());
             let form = Form::new(
                 format!("Add {}", preview.entry.name),
                 "Check Sign-In",
@@ -66,26 +66,27 @@ impl Preview {
             preview.entry.details(form.note(format!(
                 "{}\n\nCheck Sign-In contacts the plugin’s server to see which sign-in options it supports.",
                 preview.summary()
-            )))
+            )), block.clone())
         })
     }
 
-    fn check_sign_in(&self) -> Action {
+    fn check_sign_in(&self, block: Option<Action>) -> Action {
         let preview = self.clone();
         Action::with_client(move |pane, client, cx| {
             let preview = preview.clone();
+            let block = block.clone();
             pane.run(
                 cx,
                 async move {
                     let check = preview.sign_in_requirements(&client).await?;
                     Ok((preview, check))
                 },
-                |pane, (preview, check), cx| {
+                move |pane, (preview, check), cx| {
                     let SignInCheck::Ready(result) = check else {
                         return changed(pane, cx);
                     };
                     let mode = result.as_ref().map_or(OAuth::None, |s| s.oauth);
-                    pane.edit(preview.form(mode), cx);
+                    pane.edit(preview.form(mode, block), cx);
                     if result.is_none() {
                         pane.message = Some("Couldn’t check sign-in requirements. You may need to authorize this plugin after installation.".into());
                     }
@@ -140,7 +141,7 @@ impl Preview {
         lines.join("\n\n")
     }
 
-    fn form(&self, mode: OAuth) -> Form {
+    fn form(&self, mode: OAuth, block: Option<Action>) -> Form {
         let preview = self.clone();
         let sign_in = format!("Sign in with {}", self.entry.name);
         let label = match &self.entry.accounts {
@@ -151,7 +152,7 @@ impl Preview {
         let form = Form::new(format!("Add {}", self.entry.name), label, move |values| {
             preview.review(mode, values)
         });
-        let mut form = self.entry.details(form.note(self.summary()));
+        let mut form = self.entry.details(form.note(self.summary()), block);
         if mode == OAuth::Optional {
             form = form
                 .field(Field::new("oauth", "Sign in during setup").toggle(true))

@@ -33,6 +33,9 @@ impl SettingsPane {
                     cx.emit(event);
                 }
             }
+            (Page::BlockedPublishers, _) => {
+                self.load(cx, plugins::publishers::load(self.cloud.clone()));
+            }
             (_, None) => self.screen = Some(Box::new(Connect)),
             (Page::Tab(Voice), Some(_)) => self.reload_voice(cx),
             (Page::Tab(Updates), Some(client)) => {
@@ -111,6 +114,11 @@ impl Screen for Connect {
         } else {
             "These settings apply to a connected machine."
         };
-        ui.section("", vec![ui.connect(detail)])
+        ui.stack()
+            .when(
+                ui.pane.current_tab() == Plugins && ui.pane.cloud.is_some(),
+                |body| body.child(plugins::publishers::manage(ui)),
+            )
+            .child(ui.section("", vec![ui.connect(detail)]))
     }
 }
