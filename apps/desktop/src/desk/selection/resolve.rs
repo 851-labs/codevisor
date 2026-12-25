@@ -308,7 +308,11 @@ fn workspace(
     })
 }
 
-fn bot_workspace(nav: &Navigation, server: &str, session: &str) -> Option<Destination> {
+pub(in crate::desk) fn bot_workspace(
+    nav: &Navigation,
+    server: &str,
+    session: &str,
+) -> Option<Destination> {
     let mut matches = nav.workspaces.iter().filter(|ws| {
         ws.server_id == server
             && !ws.is_archived
@@ -319,9 +323,13 @@ fn bot_workspace(nav: &Navigation, server: &str, session: &str) -> Option<Destin
     if matches.next().is_some() {
         return None;
     }
-    let pane = nav
+    let mut primaries = nav
         .panes_for(&ws.id)
-        .find(|pane| crate::desk::workspace::is_primary(ws, pane))?;
+        .filter(|pane| crate::desk::workspace::is_primary(ws, pane));
+    let pane = primaries.next()?;
+    if primaries.next().is_some() {
+        return None;
+    }
     Some(Destination {
         workspace: ws.id.clone(),
         pane: pane.id.clone(),

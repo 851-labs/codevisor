@@ -1,5 +1,6 @@
 mod connect;
 mod resolve;
+pub(super) use resolve::bot_workspace;
 
 use super::{Desk, Destination};
 use crate::profile::sidebar::{Bot, Chat, Code, Memory, Mode, Owner, Workspace};
@@ -98,18 +99,22 @@ impl Desk {
         })
     }
 
-    fn bot_selection(&self, cx: &App) -> Option<Bot> {
-        let ws = self.workspace()?;
-        let session_id = ws.main_session_id.as_deref()?;
+    pub(super) fn active_bot_id<'a>(&self, session: &str, cx: &'a App) -> Option<&'a str> {
         let target = self
             .bot_sidebar
             .read(cx)
-            .session_destination(Some(self.machine_id()), session_id)?;
-        (!ws.is_archived && !target.is_archived && target.connection == self.client.connection_id())
-            .then(|| Bot {
-                owner: self.owner.clone(),
-                id: target.id.to_owned(),
-            })
+            .session_destination(Some(self.machine_id()), session)?;
+        (!target.is_archived && target.connection == self.client.connection_id())
+            .then_some(target.id)
+    }
+
+    fn bot_selection(&self, cx: &App) -> Option<Bot> {
+        let ws = self.workspace().filter(|ws| !ws.is_archived)?;
+        let id = self.active_bot_id(ws.main_session_id.as_deref()?, cx)?;
+        Some(Bot {
+            owner: self.owner.clone(),
+            id: id.to_owned(),
+        })
     }
 
     pub(super) fn remember_selection(&self, cx: &mut Context<Self>) {
@@ -181,7 +186,7 @@ impl Desk {
     pub(super) fn home_edited(&mut self, cx: &mut Context<Self>) {
         if self.visible && self.workspace().is_none() && self.selection.home_edit(self.mode()) {
             self.cancel_selection();
-            self.visit_selection();
+            self.visit_selection(cx);
             self.remember_selection(cx);
         }
     }

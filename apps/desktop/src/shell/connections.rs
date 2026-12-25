@@ -236,7 +236,7 @@ impl Shell {
                             && desk
                                 .read(cx)
                                 .recognizes_peer(target.connection, &entry.desk, cx)
-                            && target.action.available(entry.desk.read(cx))
+                            && target.action.available(entry.desk.read(cx), cx)
                     });
                     if let Some(index) = peer {
                         if target.action.activates() {

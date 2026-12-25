@@ -253,15 +253,7 @@ impl Desk {
                 }
             }
             Reopen => self.reopen(window, cx),
-            Back | Forward => {
-                if command == Back
-                    && let Some(chat) = self.thread(cx)
-                {
-                    chat.update(cx, |chat, cx| chat.close_bot_thread(window, cx));
-                } else if command != Back || !self.close_agent_page(window, cx) {
-                    self.history(command == Back, window, cx);
-                }
-            }
+            Back | Forward => self.history(command == Back, window, cx),
             NextWorkspace | PreviousWorkspace => {
                 self.cycle_workspace(command == NextWorkspace, window, cx)
             }
