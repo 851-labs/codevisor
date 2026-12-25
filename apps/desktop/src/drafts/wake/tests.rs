@@ -142,3 +142,48 @@ async fn withdrawal_keeps_a_duplicate_and_the_new_draft_across_restart() -> Resu
     writer.await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn interruption_preserves_uploaded_files_and_rejects_stale_offline_edits() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let owner = serde_json::from_value(json!({
+        "server": "machine", "instance":"installation",
+        "route":{"relay":{"account":"person","device":"device"}}
+    }))?;
+    let chat = SuspendedChat::new(&owner, "installation".into(), "one").unwrap();
+    let ready: ComposerDraft = serde_json::from_value(json!({
+        "attachments":[{"fileId":"image","name":"Photo.jpg","mimeType":"image/jpeg","sizeBytes":57,"kind":"image"}]
+    }))?;
+    store.save_chat(&chat.storage, &chat.session, &ready);
+    let original = chat.draft(&store);
+    let edit = original
+        .clone()
+        .with_prompt("Take another look".into(), Default::default());
+    assert!(chat.save(&store, &original, &edit));
+    assert!(!chat.save(&store, &original, &ComposerDraft::default()));
+    assert!(chat.queue(&store, &original).is_err());
+    let first = chat.queue(&store, &edit)?;
+    assert!(chat.draft(&store).is_empty());
+    store.save_chat(&chat.storage, &chat.session, &ready);
+    let second = chat.queue(&store, &ready)?;
+    assert_ne!(first.id(), second.id());
+    assert!(chat.withdraw(&store, &first));
+    assert!(!chat.withdraw(&store, &first));
+    assert!(chat.contains(&store, &second));
+    store.checkpoint().await?;
+    drop(store);
+    writer.await?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    assert!(chat.contains(&store, &second));
+    let changed = SuspendedChat {
+        instance: "other".into(),
+        ..chat.clone()
+    };
+    assert!(!changed.contains(&store, &second));
+    assert!(!changed.withdraw(&store, &second));
+    assert!(!chat.contains(&store, &first));
+    drop(store);
+    writer.await?;
+    Ok(())
+}
