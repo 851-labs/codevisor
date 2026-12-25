@@ -120,6 +120,7 @@ impl Peer {
                         if !this.visible {
                             return;
                         }
+                        this.reconcile_guest_tabs(connection, w, cx);
                         if let Some(update) = origin.read(cx).bot_navigation.clone() {
                             this.bot_sidebar
                                 .update(cx, |sidebar, cx| sidebar.apply_navigation(&update, cx));

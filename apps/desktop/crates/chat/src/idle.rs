@@ -16,9 +16,19 @@ impl Detail {
 }
 
 impl ChatPane {
+    pub fn has_unsent_work(&self, cx: &App) -> bool {
+        let outbox = self.outbox.read(cx);
+        self.busy.is_some()
+            || !self.draft.is_idle()
+            || !self.files.is_empty()
+            || self.editor.read(cx).text().chars().next().is_some()
+            || !outbox.entries.is_empty()
+            || outbox.steer_task.is_some()
+    }
+
     pub fn idle_since(&self, cx: &App) -> Option<Instant> {
         let hidden = self.previews.hidden_since?;
-        if self.busy.is_some()
+        if self.has_unsent_work(cx)
             || self.question.is_some()
             || self.plugin.is_some()
             || !self.plugin_tabs.is_empty()
@@ -35,18 +45,11 @@ impl ChatPane {
             || self.reload.is_some()
             || self.recall_task.is_some()
             || self.bot == BotState::Loading
-            || !self.draft.is_idle()
-            || !self.files.is_empty()
-            || self.editor.read(cx).text().chars().next().is_some()
             || !self.detail.as_ref()?.idle()
         {
             return None;
         }
-        let outbox = self.outbox.read(cx);
-        (outbox.entries.is_empty()
-            && outbox.steer_task.is_none()
-            && self.transcript.read(cx).can_release())
-        .then_some(hidden)
+        self.transcript.read(cx).can_release().then_some(hidden)
     }
 }
 
