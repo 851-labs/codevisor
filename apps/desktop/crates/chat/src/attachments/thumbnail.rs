@@ -46,7 +46,7 @@ fn thumbnail(
     let chip = file.read(cx);
     let id = file.entity_id();
     let face = if runner {
-        document_face(&chip.name, cx).id(("unavailable-file", index))
+        document_face(&chip.name, false, cx).id(("unavailable-file", index))
     } else {
         activate(index, id, chip, cx)
     };
@@ -104,34 +104,57 @@ fn activate(index: usize, id: EntityId, chip: &Chip, cx: &Context<ChatPane>) -> 
         _ => None,
     };
     let name = chip.name.clone();
-    face(&name, kind, image, cx)
-        .cursor_pointer()
-        .id(("preview-file", index))
-        .role(Role::Button)
-        .aria_label(format!("Attachment {name}"))
-        .tab_index(0)
-        .focus_visible(|s| s.border_2().border_color(cx.theme().ring))
-        .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
-        .when(matches!(chip.state, Transfer::Uploading), |face| {
-            face.child(overlay(0.25).child(controls::spinner()))
-        })
-        .on_click(cx.listener(move |this, _, window, cx| {
-            cx.stop_propagation();
-            if !this.transcript.read(cx).attachment_preview_open() {
-                this.open_composer_attachment(id, window, cx);
-            }
-        }))
+    face(
+        &name,
+        kind,
+        image,
+        matches!(chip.state, Transfer::Uploading),
+        cx,
+    )
+    .cursor_pointer()
+    .id(("preview-file", index))
+    .role(Role::Button)
+    .aria_label(format!("Attachment {name}"))
+    .tab_index(0)
+    .focus_visible(|s| s.border_2().border_color(cx.theme().ring))
+    .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
+    .on_click(cx.listener(move |this, _, window, cx| {
+        cx.stop_propagation();
+        if !this.transcript.read(cx).attachment_preview_open() {
+            this.open_composer_attachment(id, window, cx);
+        }
+    }))
 }
 
 pub fn staged_attachment_face(name: &str, image: Option<&Arc<RenderImage>>, cx: &App) -> Div {
     let kind = Visual::from_name(name).or_else(|| image.map(|_| Visual::Image));
-    face(name, kind, image, cx)
+    face(name, kind, image, false, cx)
 }
 
-fn face(name: &str, kind: Option<Visual>, image: Option<&Arc<RenderImage>>, cx: &App) -> Div {
+pub fn preparing_attachment_face(name: &str, cx: &App) -> Div {
+    face(name, Visual::from_name(name), None, true, cx)
+}
+
+fn face(
+    name: &str,
+    kind: Option<Visual>,
+    image: Option<&Arc<RenderImage>>,
+    loading: bool,
+    cx: &App,
+) -> Div {
     match kind {
-        Some(kind) => frame(visual(kind, image, cx), cx),
-        None => document_face(name, cx),
+        Some(_) if loading && image.is_none() => frame(
+            row()
+                .size(px(96.))
+                .rounded(px(12.))
+                .justify_center()
+                .child(controls::spinner()),
+            cx,
+        ),
+        Some(kind) => frame(visual(kind, image, cx), cx).when(loading, |face| {
+            face.child(overlay(0.25).child(controls::spinner()))
+        }),
+        None => document_face(name, loading, cx),
     }
 }
 
@@ -144,7 +167,7 @@ fn frame(content: Div, cx: &App) -> Div {
         .bg(cx.theme().muted)
 }
 
-fn document_face(name: &str, cx: &App) -> Div {
+fn document_face(name: &str, loading: bool, cx: &App) -> Div {
     let content = row()
         .h(px(56.))
         .max_w(px(200.))
@@ -152,7 +175,12 @@ fn document_face(name: &str, cx: &App) -> Div {
         .gap(px(6.))
         .rounded(px(8.))
         .text_size(px(12.))
-        .child(icon(IconName::File, 18.).text_color(cx.theme().muted_foreground))
+        .when(loading, |tile| {
+            tile.child(controls::spinner().size(px(18.)))
+        })
+        .when(!loading, |tile| {
+            tile.child(icon(IconName::File, 18.).text_color(cx.theme().muted_foreground))
+        })
         .child(
             div()
                 .min_w_0()

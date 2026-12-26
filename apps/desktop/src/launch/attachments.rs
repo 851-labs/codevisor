@@ -1,7 +1,9 @@
+mod copying;
 mod field;
 mod gallery;
 mod picker;
 mod thumbnail;
+use copying::{Copying, Job};
 use field::Field;
 
 use super::{
@@ -11,7 +13,12 @@ use super::{
 use desktop_transcript::TranscriptPane;
 use desktop_ui::run;
 use gpui::{ClipboardEntry, ClipboardItem, Context, Entity, Task, Window};
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use desktop_chat::composer::MAX_FILES as LIMIT;
 const RUNNER_ATTACHMENTS_UNAVAILABLE: &str =
@@ -20,12 +27,12 @@ const RUNNER_ATTACHMENTS_UNAVAILABLE: &str =
 #[derive(Default)]
 pub(super) struct Attachments {
     session: Arc<()>,
-    staging: Option<Batch>,
+    staging: Option<Copying>,
     picking: bool,
     ready: Option<tokio::sync::oneshot::Sender<()>>,
     scroll: gpui::ScrollHandle,
     pub error: Option<String>,
-    queued: Vec<Source>,
+    queued: VecDeque<Job>,
     loading: RefCell<HashMap<StagedFile, Task<()>>>,
     previews: HashMap<StagedFile, (PathBuf, Preview)>,
     pub preview: Option<Entity<TranscriptPane>>,
@@ -35,12 +42,6 @@ pub(super) struct Attachments {
 struct Owner {
     session: Arc<()>,
     directory: PathBuf,
-}
-
-struct Batch {
-    field: Field,
-    _task: Task<()>,
-    count: usize,
 }
 
 impl Attachments {
@@ -224,49 +225,8 @@ impl Launcher {
             return;
         }
         self.attachments.error = None;
-        self.attachments.queued.extend(sources);
+        self.attachments.enqueue(sources);
         self.stage_next(self.attachment_field(), cx);
-    }
-
-    fn stage_next(&mut self, field: Field, cx: &mut Context<Self>) {
-        if self.attachments.staging() || self.attachments.queued.is_empty() {
-            return;
-        }
-        let sources = std::mem::take(&mut self.attachments.queued);
-        let count = sources.len();
-        let owner = self.attachments.owner(&self.draft);
-        let task = run(
-            cx,
-            files::prepare(owner.directory.clone(), sources),
-            move |this, result, cx| {
-                if !Arc::ptr_eq(&this.attachments.session, &owner.session) {
-                    return;
-                }
-                this.attachments.staging = None;
-                if !this.attachments.current(&owner, &this.draft)
-                    || matches!(this.promotion, Promotion::Locked)
-                {
-                    this.attachments.queued.clear();
-                    this.attachments.resume_chat();
-                    return;
-                }
-                if let Err(error) = result.and_then(|pending| this.accept_files(pending, field, cx))
-                {
-                    this.attachments.error = Some(error.to_string());
-                }
-                this.stage_next(field, cx);
-                if !this.attachments.staging() {
-                    this.attachments.resume_chat();
-                    this.resume_after_staging(cx);
-                }
-            },
-        );
-        self.attachments.staging = Some(Batch {
-            _task: task,
-            count,
-            field,
-        });
-        cx.notify();
     }
 
     fn accept_files(

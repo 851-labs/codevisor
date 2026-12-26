@@ -56,6 +56,13 @@ impl Attachments {
 }
 
 impl Launcher {
+    pub(in crate::launch) fn staging_here(&self) -> bool {
+        self.attachments
+            .staging
+            .as_ref()
+            .is_some_and(|copy| copy.field == self.attachment_field())
+    }
+
     pub(super) fn attachment_field(&self) -> Field {
         if self.following_active() {
             Field::FollowUp

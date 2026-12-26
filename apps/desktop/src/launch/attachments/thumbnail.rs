@@ -1,5 +1,6 @@
-use super::{Launcher, Owner, Preview, StagedFile, files};
+use super::{Launcher, Owner, Preview, StagedFile, copying::Ticket, files};
 use desktop_chat::{remove_attachment_button, staged_attachment_face};
+use desktop_ui::Activate;
 use gpui::{Context, Div, ElementId, Role, SharedString, Stateful, Window, prelude::*};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 
@@ -51,12 +52,57 @@ impl Launcher {
         cx.notify();
     }
 
+    pub(in crate::launch) fn has_thumbnails(&self) -> bool {
+        !self.active_files().is_empty() || self.staging_here()
+    }
+
     pub(in crate::launch) fn thumbnails(&self, cx: &Context<Self>) -> Stateful<Div> {
-        desktop_chat::attachment_strip(&self.attachments.scroll).children(
-            self.active_files()
-                .iter()
-                .enumerate()
-                .map(|(i, file)| self.thumbnail(i, file, cx)),
+        desktop_chat::attachment_strip(&self.attachments.scroll)
+            .children(
+                self.active_files()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, file)| self.thumbnail(i, file, cx)),
+            )
+            .when(self.staging_here(), |strip| {
+                let base = self.active_files().len();
+                strip.children(
+                    self.attachments
+                        .tickets()
+                        .enumerate()
+                        .map(|(index, ticket)| self.preparing_tile(base + index, ticket, cx)),
+                )
+            })
+    }
+
+    fn preparing_tile(
+        &self,
+        index: usize,
+        ticket: &Ticket,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let owner = self.attachments.owner(&self.draft);
+        let id = ticket.id;
+        let status = format!("Preparing {}", ticket.name);
+        let face = desktop_chat::preparing_attachment_face(&ticket.name, cx)
+            .id(("preparing-file", index))
+            .role(Role::Status)
+            .aria_label(status.clone())
+            .tooltip(move |w, cx| Tooltip::new(status.clone()).build(w, cx));
+        let remove = self.can_edit_files().then(|| {
+            remove_attachment_button(index, &ticket.name, cx).on_activate(cx.listener(
+                move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.remove_copy(&owner, id, window, cx);
+                },
+            ))
+        });
+        desktop_chat::attachment_tile(
+            SharedString::from(id.to_string()).into(),
+            index,
+            &self.attachments.scroll,
+            face,
+            remove,
         )
     }
 

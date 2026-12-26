@@ -208,7 +208,7 @@ impl Launcher {
         let card = desktop_chat::composer_surface(cx)
             .p(px(11.))
             .gap(px(8.))
-            .when(!pending.files.is_empty(), |d| d.child(self.thumbnails(cx)))
+            .when(self.has_thumbnails(), |d| d.child(self.thumbnails(cx)))
             .child(
                 clipboard
                     .mx(px(-4.))
