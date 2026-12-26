@@ -108,17 +108,17 @@ fn accepts_batch_sequence_jumps_skips_duplicates_and_always_applies_snapshots() 
 #[test]
 fn reconnect_keeps_client_identity_retries_only_unacked_then_flushes_input_before_resize() {
     let mut out = Outbox::new(SIZE);
-    let initial = out.attached();
+    let initial = out.attach(Some(false)).messages;
     assert_eq!(json_frame(&initial[0])["type"], "resize");
     out.ready();
     let one = out.prepare(Outbound::Input("a".into()), true).unwrap();
     let two = out.prepare(Outbound::Input("b".into()), true).unwrap();
     out.acknowledge(json_frame(&one)["clientSeq"].as_u64().unwrap());
-    out.prepare(Outbound::Input("x".repeat(65537)), false);
+    out.prepare(Outbound::Input("x".repeat(65537).into()), false);
     out.prepare(Outbound::Input("ç".into()), false);
     out.prepare(Outbound::Reply("stale".into()), false);
     out.prepare(Outbound::Resize(Size { cols: 80, rows: 24 }), false);
-    let frames = out.attached();
+    let frames = out.attach(Some(false)).messages;
     assert_eq!(frames.len(), 3);
     assert_eq!(frames[0], two);
     let frames: Vec<_> = frames.iter().map(json_frame).collect();
@@ -154,13 +154,16 @@ fn shared_pty_replies_never_claim_size_and_follow_focus_acknowledgements() {
     assert!(reply(&mut out).is_some());
     out.prepare(Outbound::Hide, true);
     assert!(reply(&mut out).is_none());
-    assert_eq!(json_frame(out.attached().last().unwrap())["type"], "hide");
+    assert_eq!(
+        json_frame(out.attach(Some(false)).messages.last().unwrap())["type"],
+        "hide"
+    );
 }
 
 #[test]
 fn hiding_during_negotiation_releases_the_size_claim_once_v2_is_ready() {
     let mut out = Outbox::new(SIZE);
-    let initial = out.attached();
+    let initial = out.attach(Some(false)).messages;
     let resize = json_frame(&initial[0]);
     out.prepare(Outbound::Focus, true);
     assert!(out.prepare(Outbound::Hide, true).is_none());
@@ -170,7 +173,7 @@ fn hiding_during_negotiation_releases_the_size_claim_once_v2_is_ready() {
     assert_eq!(hide["clientId"], resize["clientId"]);
     assert_eq!(hide["clientSeq"], 2);
     out.acknowledge(2);
-    let reattached = out.attached();
+    let reattached = out.attach(Some(false)).messages;
     assert_eq!(reattached.len(), 1);
     assert_eq!(json_frame(&reattached[0])["type"], "hide");
     assert!(out.ready().is_none());
@@ -179,16 +182,16 @@ fn hiding_during_negotiation_releases_the_size_claim_once_v2_is_ready() {
 #[test]
 fn legacy_server_uses_form_feed_and_does_not_resend_unacknowledged_data() {
     let mut out = Outbox::new(SIZE);
-    out.attached();
+    out.attach(Some(false));
     out.legacy_if_unknown();
     assert_eq!(
         json_frame(&out.prepare(Outbound::Clear, true).unwrap())["data"],
         "\x0c"
     );
-    assert_eq!(out.attached().len(), 1);
+    assert_eq!(out.attach(Some(false)).messages.len(), 1);
     out.ready();
     assert!(out.prepare(Outbound::Clear, false).is_none());
-    let reattached = out.attached();
+    let reattached = out.attach(Some(false)).messages;
     assert_eq!(reattached.len(), 1);
     assert_eq!(json_frame(&reattached[0])["type"], "resize");
     assert_eq!(

@@ -1,5 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
+mod replay;
+
 use alacritty_terminal::term::{ClipboardType, TermMode};
 use anyhow::Result;
 use async_channel::{Receiver, Sender};
@@ -65,6 +67,7 @@ pub(super) enum Update {
     Clipboard(ClipboardType, String),
     ClipboardRead(ClipboardRequest),
     Bell,
+    PasteInterrupted,
     Status(Option<String>),
     Changed(Changed),
 }
@@ -76,6 +79,7 @@ pub(super) struct Engine {
     link: Link,
     outbox: Outbox,
     replay: Replay,
+    restoring: Option<Instant>,
     history: Vec<u8>,
     heartbeat: Heartbeat,
     connection: u64,
@@ -99,6 +103,7 @@ impl Engine {
             link,
             outbox: Outbox::new(viewport.size),
             replay: Replay::default(),
+            restoring: None,
             history: Vec::new(),
             heartbeat: Heartbeat::new(),
             connection: 0,
@@ -147,6 +152,9 @@ impl Engine {
                     self.dirty = true;
                     self.effects(effects).await
                 }
+                _ = sleep_until(self.restoring.unwrap_or(self.next_paint)), if self.restoring.is_some() => {
+                    Err(anyhow::anyhow!("Terminal history timed out"))
+                }
                 _ = sleep_until(echo.unwrap_or(self.next_paint)), if echo.is_some() => {
                     self.screen.echo.tick(Instant::now());
                     self.dirty = true;
@@ -175,6 +183,7 @@ impl Engine {
     }
 
     fn reconnect(&mut self, delay: Duration) {
+        self.restoring = None;
         self.screen.echo.clear();
         self.dirty = true;
         self.link = Link::open(
@@ -186,6 +195,7 @@ impl Engine {
     }
 
     async fn failed(&mut self, error: anyhow::Error) {
+        self.restoring = None;
         if let Some(change) = error.downcast_ref::<Changed>() {
             self.link = Link::Stopped;
             self.outbox = Outbox::new(self.outbox.size);
@@ -225,7 +235,7 @@ impl Engine {
         {
             return Ok(());
         }
-        if let Some(frame) = self.outbox.prepare(send, self.link.connected()) {
+        if let Some(frame) = self.outbox.prepare(send, self.ready_to_send()) {
             self.link.send(frame).await?;
         }
         Ok(())
@@ -262,12 +272,19 @@ impl Engine {
             Command::KeyReport(data) => self.send(Outbound::Reply(data)).await?,
             Command::ReadOnly(read_only) => {
                 self.read_only = read_only || self.session.output_only();
+                if self.read_only {
+                    self.first_input = None;
+                    self.outbox.discard_input();
+                }
                 self.screen.echo.clear();
                 self.dirty = true;
             }
             Command::Reset => {
                 self.history = Vec::new();
                 self.screen.reset();
+                if self.outbox.interrupt_unsafe(Some(false)) {
+                    self.update(Update::PasteInterrupted).await;
+                }
                 self.dirty = true;
             }
             Command::Visible(true) => {
@@ -309,9 +326,9 @@ impl Engine {
             Command::Clear | Command::Mouse(_) | Command::Input(_) | Command::Paste { .. }
                 if self.read_only || self.outbox.hidden => {}
             Command::Clear => self.send(Outbound::Clear).await?,
-            Command::Mouse(data) => self.send(Outbound::Input(data)).await?,
+            Command::Mouse(data) => self.send(Outbound::Input(data.into())).await?,
             Command::Input(data) => {
-                if self.link.connected() && !self.screen.mode().contains(TermMode::ALT_SCREEN) {
+                if self.ready_to_send() && !self.screen.mode().contains(TermMode::ALT_SCREEN) {
                     self.screen
                         .echo
                         .typed(&data, self.heartbeat.latency.0, Instant::now());
@@ -319,13 +336,7 @@ impl Engine {
                 self.input(data).await?;
             }
             Command::Paste { text, confirmed } => {
-                let bracketed = self.screen.mode().contains(TermMode::BRACKETED_PASTE);
-                if !confirmed && crate::clipboard::needs_confirmation(&text, bracketed) {
-                    return Ok(());
-                }
-                self.screen.echo.clear();
-                self.input(crate::clipboard::paste_data(&text, bracketed))
-                    .await?;
+                self.paste(text, confirmed).await?;
             }
         }
         Ok(())
@@ -350,7 +361,7 @@ impl Engine {
     async fn input(&mut self, data: String) -> Result<()> {
         self.screen.local(Local::Follow);
         self.dirty = true;
-        self.send(Outbound::Input(data)).await
+        self.send(Outbound::Input(data.into())).await
     }
 
     async fn receive(&mut self, received: Received) -> Result<()> {
@@ -360,14 +371,8 @@ impl Engine {
                 self.replay.live = created.next_output_seq;
                 self.link = Link::Connected(socket);
                 self.heartbeat.ready();
-                self.update(Update::Status(None)).await;
-                if self.session.output_only() {
-                    return Ok(());
-                }
-                for message in self.outbox.attached() {
-                    self.link.send(message).await?;
-                }
-                return Ok(());
+                self.restoring = Some(Instant::now() + Duration::from_secs(20));
+                return self.resume_input().await;
             }
             Received::Frame(frame) => frame,
         };
@@ -389,14 +394,16 @@ impl Engine {
                 };
                 if reset {
                     self.history = Vec::new();
+                    self.output(&data, true, true).await?;
                 } else if replayed {
-                    return self.buffer_history(&data).await;
+                    self.buffer_history(&data).await?;
                 } else {
                     self.flush_history().await?;
+                    self.output(&data, false, false).await?;
                 }
-                self.output(&data, replayed, reset).await?;
+                self.resume_input().await?;
                 if !replayed && let Some(input) = self.first_input.take() {
-                    self.send(Outbound::Input(input)).await?;
+                    self.send(Outbound::Input(input.into())).await?;
                 }
             }
             Frame::Error { message } => {
@@ -407,6 +414,7 @@ impl Engine {
                 self.flush_history().await?;
                 self.replay.last = self.replay.last.max(seq);
                 self.link = Link::Stopped;
+                self.restoring = None;
                 self.exited = true;
                 self.first_input = None;
                 let code = exit_code.unwrap_or_default();
@@ -419,42 +427,6 @@ impl Engine {
             }
         }
         Ok(())
-    }
-
-    async fn buffer_history(&mut self, bytes: &[u8]) -> Result<()> {
-        const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
-        let complete = self.replay.last >= self.replay.live.saturating_sub(1);
-        if self.history.len() + bytes.len() > MAX_HISTORY_BYTES {
-            self.flush_history().await?;
-        }
-        if bytes.len() > MAX_HISTORY_BYTES || (complete && self.history.is_empty()) {
-            return self.output(bytes, true, false).await;
-        }
-        self.history.extend_from_slice(bytes);
-        if complete {
-            self.flush_history().await?;
-        }
-        Ok(())
-    }
-
-    async fn flush_history(&mut self) -> Result<()> {
-        if self.history.is_empty() {
-            return Ok(());
-        }
-        let history = std::mem::take(&mut self.history);
-        self.output(&history, true, false).await
-    }
-
-    async fn output(&mut self, data: &[u8], replayed: bool, reset: bool) -> Result<()> {
-        const CHUNK_BYTES: usize = 64 * 1024;
-        let (first, rest) = data.split_at(data.len().min(CHUNK_BYTES));
-        let mut effects = self.screen.write(first, replayed, reset);
-        for chunk in rest.chunks(CHUNK_BYTES) {
-            tokio::task::yield_now().await;
-            effects.extend(self.screen.write(chunk, replayed, false));
-        }
-        self.dirty = true;
-        self.effects(effects).await
     }
 
     fn allows_clipboard(&self) -> bool {

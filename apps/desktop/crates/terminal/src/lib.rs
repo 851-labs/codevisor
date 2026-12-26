@@ -76,6 +76,7 @@ pub struct TerminalPane {
     keyboard: Keyboard,
     ime: Composition,
     status: Option<String>,
+    paste_interrupted: bool,
     exited: bool,
     read_only: bool,
     visible: bool,
@@ -152,6 +153,7 @@ impl TerminalPane {
             keyboard: Keyboard::default(),
             ime: Composition::default(),
             status: None,
+            paste_interrupted: false,
             exited: false,
             visible: true,
             accessibility_active: false,
@@ -346,6 +348,7 @@ impl TerminalPane {
         cx.emit(TerminalEvent::Title(String::new()));
         self.viewport = None;
         self.status = None;
+        self.paste_interrupted = false;
         self.exited = false;
         self.accessibility_active = false;
         self.worker = Some(Worker::new(self.session.clone(), cx));
@@ -465,6 +468,7 @@ impl TerminalPane {
                 });
             }
             Update::Bell => self.bell = true,
+            Update::PasteInterrupted => self.paste_interrupted = true,
             Update::Event(event) => {
                 if let TerminalEvent::Exited(code) = event {
                     self.clipboard_prompt = None;

@@ -28,6 +28,16 @@ enum Menu {
 }
 
 impl TerminalPane {
+    fn dismiss_paste_warning(
+        &mut self,
+        _: &gpui::ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.paste_interrupted = false;
+        cx.notify();
+    }
+
     fn menu_item(&self, action: Menu, weak: WeakEntity<Self>) -> PopupMenuItem {
         let label = match action {
             Menu::Copy => "Copy",
@@ -217,7 +227,10 @@ impl Render for TerminalPane {
                 .on_mouse_up_out(button, cx.listener(Self::mouse_up));
         }
         let mut pane = self.accessible(pane, window, cx);
-        if let Some(status) = self.status.clone() {
+        let paste_warning = self.paste_interrupted && self.status.is_none();
+        if let Some(status) = self.status.as_deref().or_else(|| {
+            paste_warning.then_some("Paste interrupted. Check the terminal before continuing.")
+        }) {
             pane = pane.child(
                 div()
                     .id("terminal-status")
@@ -237,6 +250,28 @@ impl Render for TerminalPane {
                     .items_center()
                     .gap(px(10.))
                     .child(format!("[codevisor] {status}"))
+                    .when(paste_warning, |row| {
+                        let dismiss = cx.listener(Self::dismiss_paste_warning);
+                        row.child(
+                            div()
+                                .id("dismiss-interrupted-paste")
+                                .role(gpui::Role::Button)
+                                .aria_label("Dismiss paste warning")
+                                .text_color(cx.theme().foreground)
+                                .cursor_pointer()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(Self::dismiss_paste_warning))
+                                .on_a11y_action(
+                                    gpui::AccessibleAction::Click,
+                                    move |_, window, cx| {
+                                        if !window.has_active_prompt() && !cx.has_active_drag() {
+                                            dismiss(&gpui::ClickEvent::default(), window, cx);
+                                        }
+                                    },
+                                )
+                                .child("Dismiss"),
+                        )
+                    })
                     .when_some(self.recovery.as_ref(), |row, recovery| {
                         let label = recovery.label();
                         let session = self.session.clone();

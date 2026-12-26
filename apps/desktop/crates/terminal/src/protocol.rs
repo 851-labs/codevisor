@@ -1,4 +1,7 @@
 use std::collections::VecDeque;
+mod input;
+pub(super) use input::Input;
+use input::Pending;
 mod session;
 pub use session::ShellTarget;
 pub(super) use session::{Changed, Created, Session};
@@ -104,9 +107,8 @@ impl Replay {
     }
 }
 
-#[derive(Debug)]
 pub(super) enum Outbound {
-    Input(String),
+    Input(Input),
     Reply(String),
     Resize(Size),
     Focus,
@@ -129,10 +131,12 @@ pub(super) struct Outbox {
     claim: Option<u64>,
     server_size: Option<Size>,
     protocol: Protocol,
-    pending: VecDeque<(u64, Message)>,
+    pending: VecDeque<Pending>,
     pending_bytes: usize,
-    offline: VecDeque<String>,
+    evicted_paste: u64,
+    offline: VecDeque<Input>,
     offline_bytes: usize,
+    paste_overflow: bool,
     pub hidden: bool,
     pub size: Size,
 }
@@ -148,8 +152,10 @@ impl Outbox {
             server_size: None,
             pending: VecDeque::new(),
             pending_bytes: 0,
+            evicted_paste: 0,
             offline: VecDeque::new(),
             offline_bytes: 0,
+            paste_overflow: false,
             hidden: false,
             size,
         }
@@ -170,6 +176,7 @@ impl Outbox {
             self.protocol = Protocol::Legacy;
             self.pending.clear();
             self.pending_bytes = 0;
+            self.evicted_paste = 0;
         }
     }
 
@@ -179,14 +186,21 @@ impl Outbox {
 
     pub fn acknowledge(&mut self, through: u64) {
         self.acknowledged = self.acknowledged.max(through.min(self.seq));
-        while self.pending.front().is_some_and(|(seq, _)| *seq <= through) {
+        while self
+            .pending
+            .front()
+            .is_some_and(|pending| pending.seq <= through)
+        {
             self.remove_first();
         }
     }
 
     fn remove_first(&mut self) {
-        if let Some((_, message)) = self.pending.pop_front() {
-            self.pending_bytes -= message.len();
+        if let Some(pending) = self.pending.pop_front() {
+            self.pending_bytes -= pending.message.len();
+            if pending.paste_mode.is_some() && pending.seq > self.acknowledged {
+                self.evicted_paste = pending.seq;
+            }
         }
     }
 
@@ -197,26 +211,8 @@ impl Outbox {
         }
     }
 
-    pub fn attached(&mut self) -> Vec<Message> {
-        let mut messages: Vec<_> = self
-            .pending
-            .iter()
-            .map(|(_, frame)| frame.clone())
-            .collect();
-        while let Some(input) = self.offline.pop_front() {
-            messages.extend(self.prepare(Outbound::Input(input), true));
-        }
-        self.offline_bytes = 0;
-        let visibility = if self.hidden {
-            Outbound::Hide
-        } else {
-            Outbound::Resize(self.size)
-        };
-        messages.extend(self.prepare(visibility, true));
-        messages
-    }
-
     pub fn prepare(&mut self, send: Outbound, connected: bool) -> Option<Message> {
+        let mut paste_mode = None;
         let seq = self.seq + 1;
         let mut frame = match send {
             Outbound::Focus => {
@@ -256,15 +252,13 @@ impl Outbox {
                 }
                 json!({"type": "input", "data": data, "claim": false})
             }
-            Outbound::Input(data) => {
-                if data.is_empty() {
+            Outbound::Input(input) => {
+                if !connected {
+                    self.enqueue(input);
                     return None;
                 }
-                if !connected {
-                    if self.offline_bytes + data.len() <= MAX_OFFLINE {
-                        self.offline_bytes += data.len();
-                        self.offline.push_back(data);
-                    }
+                let data = input.encode(&mut paste_mode)?;
+                if data.is_empty() {
                     return None;
                 }
                 self.claim = Some(seq);
@@ -280,7 +274,11 @@ impl Outbox {
         let message = Message::text(frame.to_string());
         if self.protocol != Protocol::Legacy {
             self.pending_bytes += message.len();
-            self.pending.push_back((seq, message.clone()));
+            self.pending.push_back(Pending {
+                seq,
+                message: message.clone(),
+                paste_mode,
+            });
             while self.pending_bytes > MAX_UNACKNOWLEDGED && self.pending.len() > 1 {
                 self.remove_first();
             }
