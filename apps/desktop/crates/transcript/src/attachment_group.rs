@@ -33,14 +33,14 @@ impl Group {
         })
     }
 
-    pub fn new(current: File, row_id: &str, rows: &[Line]) -> Self {
+    pub fn new(current: File, row_id: &str, rows: &[Line], session: &str) -> Self {
         let owner = rows
             .iter()
             .find(|line| line.id() == row_id)
             .and_then(Line::message);
         if let Some(row) = owner {
             let mut seen = HashSet::new();
-            let mut files = siblings(row);
+            let mut files = siblings(row, session);
             files.retain(|file| file.previewable() && seen.insert(file.source.clone()));
             if let Some(index) = files.iter().position(|file| file.source == current.source) {
                 files[index] = current;
@@ -84,7 +84,7 @@ impl Group {
     }
 }
 
-fn siblings(row: &Row) -> Vec<File> {
+fn siblings(row: &Row, session: &str) -> Vec<File> {
     if let Some(tool) = row.tool() {
         return tool
             .parts
@@ -100,12 +100,7 @@ fn siblings(row: &Row) -> Vec<File> {
     if row.turn.item.role == "user" {
         return attachments.iter().map(File::attachment).collect();
     }
-    let projection = row.turn.projection();
-    projection
-        .gallery
-        .iter()
-        .map(|index| projection.files[*index].clone())
-        .collect()
+    row.turn.projection().gallery(session).collect()
 }
 
 #[cfg(test)]
@@ -130,9 +125,9 @@ mod tests {
         history.snapshot(page(vec![item], 0, None));
         let rows = timeline(&history, &Disclosure::default());
         let projection = history.turns[0].projection();
-        let second = projection.files[projection.gallery[1]].clone();
+        let second = projection.gallery("session").nth(1).unwrap();
         assert_eq!(second.line, Some(9));
-        let mut group = Group::new(second, rows[0].id(), &rows);
+        let mut group = Group::new(second, rows[0].id(), &rows, "session");
         assert_eq!(group.position().as_deref(), Some("1 of 2"));
         group.step(1);
         assert_eq!(group.current().line, None);
@@ -157,7 +152,7 @@ mod tests {
         history.snapshot(page(vec![item], 0, None));
         let file = File::attachment(&history.turns[0].item.attachments[2]);
         let rows = timeline(&history, &Disclosure::default());
-        let mut group = Group::new(file, rows[0].id(), &rows);
+        let mut group = Group::new(file, rows[0].id(), &rows, "session");
         assert_eq!(group.position().as_deref(), Some("2 of 3"));
         group.step(1);
         assert_eq!(group.current().name, "after.png");
@@ -184,6 +179,7 @@ mod tests {
             File::attachment(&history.turns[0].item.attachments[0]),
             rows[0].id(),
             &rows,
+            "session",
         );
         assert_eq!(group.position().as_deref(), Some("2 of 2"));
         group.step(1);
@@ -209,10 +205,13 @@ mod tests {
         history.snapshot(page(vec![earlier, user], 0, None));
         let rows = timeline(&history, &Disclosure::default());
         let file = File::attachment(&history.turns[1].item.attachments[1]);
-        let mut group = Group::new(file, "last:user", &rows);
+        let mut group = Group::new(file, "last:user", &rows, "session");
         assert_eq!(group.current().name, "new.png");
         assert_eq!(group.position().as_deref(), Some("2 of 2"));
         assert!(group.step(1));
         assert_eq!(group.current().name, "movie.mp4");
     }
 }
+
+#[cfg(test)]
+mod local_images;

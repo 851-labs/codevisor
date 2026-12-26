@@ -23,18 +23,33 @@ pub(crate) enum Segment {
 #[derive(Default, Clone)]
 pub(crate) struct Projection {
     pub parts: Vec<Segment>,
-    pub gallery: Vec<usize>,
+    gallery: Vec<GalleryItem>,
     pub files: Vec<File>,
     links: Vec<(Range<usize>, ImageLink)>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum GalleryItem {
+    File(usize),
+    Local { path: String, line: Option<u32> },
+}
+
+#[derive(Clone, Copy)]
 enum ImageLink {
     Preview(usize),
     Explicit,
 }
 
 impl Projection {
+    pub fn gallery(&self, session: &str) -> impl Iterator<Item = File> {
+        self.gallery.iter().filter_map(move |item| match item {
+            GalleryItem::File(index) => self.files.get(*index).cloned(),
+            GalleryItem::Local { path, line } => {
+                File::session_path(session, path, *line).filter(File::is_image)
+            }
+        })
+    }
+
     pub fn embedded(&self, target: &str) -> Option<&File> {
         let index = target.strip_prefix(EMBEDDED)?.parse::<usize>().ok()?;
         self.files
@@ -133,7 +148,7 @@ pub(crate) fn project(text: &str, files: &[Attachment], streaming: bool) -> Proj
 struct Layout<'a> {
     streaming: bool,
     definitions: HashMap<String, Arc<str>>,
-    images: HashMap<String, usize>,
+    images: HashMap<String, ImageLink>,
     has_footnotes: bool,
     saved: HashMap<&'a str, usize>,
     referenced: HashSet<usize>,
@@ -199,8 +214,8 @@ impl Layout<'_> {
                     self.markdown(text, position.start.offset);
                     self.projection.parts.push(Segment::Pending(name.into()));
                     self.start = position.end.offset;
-                } else {
-                    self.explicit_link(node, target);
+                } else if let Some(link) = self.explicit_link(target) {
+                    self.image_link(node, link);
                 }
                 return;
             }
@@ -210,7 +225,7 @@ impl Layout<'_> {
             return;
         };
         if !can_split || matches!(node, Node::Link(_)) && attachment_name(target).is_some() {
-            self.projection.gallery.push(index);
+            self.projection.gallery.push(GalleryItem::File(index));
             if !linked && matches!(node, Node::Image(_)) {
                 self.image_link(node, ImageLink::Preview(index));
             }
@@ -267,34 +282,48 @@ impl Layout<'_> {
         let Some(target) = self.definitions.get(id).cloned() else {
             return;
         };
-        let index = if matches!(node, Node::ImageReference(_)) {
-            self.images.get(id).copied().or_else(|| {
-                let index = self.resolve(&target, true)?;
-                self.images.insert(id.to_owned(), index);
-                Some(index)
-            })
+        let image = matches!(node, Node::ImageReference(_));
+        let link = if let Some(link) = self.images.get(id).filter(|_| image) {
+            *link
         } else {
-            self.resolve(&target, false)
-        };
-        if let Some(index) = index {
-            self.projection.gallery.push(index);
-            if wrap {
-                self.image_link(node, ImageLink::Preview(index));
+            let link = match self.resolve(&target, image) {
+                Some(index) => ImageLink::Preview(index),
+                None if wrap => {
+                    let Some(link) = self.explicit_link(&target) else {
+                        return;
+                    };
+                    link
+                }
+                None => return,
+            };
+            if image {
+                self.images.insert(id.to_owned(), link);
             }
-        } else if wrap {
-            self.explicit_link(node, &target);
+            link
+        };
+        if let ImageLink::Preview(index) = link {
+            self.projection.gallery.push(GalleryItem::File(index));
+        }
+        if wrap {
+            self.image_link(node, link);
         }
     }
 
     fn card(&mut self, index: usize, label: Option<Arc<str>>) {
-        self.projection.gallery.push(index);
+        self.projection.gallery.push(GalleryItem::File(index));
         self.projection.parts.push(Segment::File(index, label));
     }
 
-    fn explicit_link(&mut self, node: &Node, target: &str) {
-        if link(target).is_some() {
-            self.image_link(node, ImageLink::Explicit);
+    fn explicit_link(&mut self, target: &str) -> Option<ImageLink> {
+        let link = link(target)?;
+        if !self.streaming
+            && let Link::File { path, line } = link
+        {
+            self.projection
+                .gallery
+                .push(GalleryItem::Local { path, line });
         }
+        Some(ImageLink::Explicit)
     }
 
     fn image_link(&mut self, node: &Node, link: ImageLink) {
@@ -319,182 +348,4 @@ impl Layout<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn image() -> Attachment {
-        Attachment {
-            file_id: "id".into(),
-            name: "image.png".into(),
-            kind: "image".into(),
-            mime_type: "image/png".into(),
-            size_bytes: 1,
-        }
-    }
-
-    #[test]
-    fn code_samples_do_not_consume_attachments_and_tables_keep_their_cells() {
-        let link = "![shot](https://attachments.codevisor.invalid/id)";
-        let code = format!("\x60{link}\x60\n\n> ~~~\n> {link}\n> ~~~\n\n    {link}");
-        assert_eq!(
-            project(&code, &[image()], false).parts,
-            [Segment::Markdown(0..code.len()), Segment::File(0, None)]
-        );
-        let table = format!("| Screenshot |\n| -- |\n| {link} |");
-        assert_eq!(
-            project(&table, &[image()], false).parts,
-            [Segment::Markdown(0..table.len())]
-        );
-    }
-
-    #[test]
-    fn repeated_images_keep_each_position_and_streaming_updates_can_finish_a_link() {
-        let link = "![shot](https://attachments.codevisor.invalid/id)";
-        let text = format!("{link}\n\n🦐\n\n{link}");
-        let start = link.len() + 2;
-        assert_eq!(
-            project(&text, &[image()], true).parts,
-            [
-                Segment::File(0, Some("shot".into())),
-                Segment::Markdown(start..start + 4),
-                Segment::File(0, Some("shot".into()))
-            ]
-        );
-        let partial = link.trim_end_matches(')');
-        assert_eq!(
-            project(partial, &[image()], true).parts,
-            [Segment::Markdown(0..partial.len()), Segment::File(0, None)]
-        );
-    }
-
-    #[test]
-    fn reference_images_and_escaped_examples_do_not_produce_extra_cards() {
-        let table = "| Preview |\n| --- |\n| ![Shot][shot] |\n\n[shot]: https://attachments.codevisor.invalid/id";
-        let layout = project(table, &[image()], false);
-        assert_eq!(layout.parts, [Segment::Markdown(0..table.len())]);
-        let rendered = layout.display(&(0..table.len()), table);
-        assert!(rendered.contains("| [![Shot][shot]](https://attachments.codevisor.invalid/id) |"));
-        let linked = "[![Shot](https://attachments.codevisor.invalid/id)](https://example.org)";
-        let layout = project(linked, &[image()], false);
-        assert_eq!(layout.display(&(0..linked.len()), linked), linked);
-        let escaped = r"Show \[Literal](https://attachments.codevisor.invalid/id) and \![Image](https://attachments.codevisor.invalid/id).";
-        assert_eq!(
-            project(escaped, &[image()], false).parts,
-            [Segment::Markdown(0..escaped.len()), Segment::File(0, None)]
-        );
-    }
-
-    #[test]
-    fn captions_belong_to_each_occurrence_and_named_links_stay_in_the_paragraph() {
-        let text = "[**Watch** the clip](https://attachments.codevisor.invalid/id)
-
-![](https://attachments.codevisor.invalid/id)";
-        let file = Attachment {
-            name: "clip.mp4".into(),
-            mime_type: "video/mp4".into(),
-            kind: "file".into(),
-            ..image()
-        };
-        let files = [file];
-        assert_eq!(
-            project(text, &files, false).parts,
-            [
-                Segment::File(0, Some("Watch the clip".into())),
-                Segment::File(0, None),
-            ]
-        );
-        let link = "See [recording](https://attachments.codevisor.invalid/id?name=clip.mp4) here.";
-        let projection = project(link, &files, false);
-        assert_eq!(projection.parts, [Segment::Markdown(0..link.len())]);
-        assert_eq!(projection.gallery, [0]);
-    }
-
-    #[test]
-    fn local_image_uses_a_pending_card_only_while_streaming() {
-        let text = "![Shot](</tmp/screen shot.png>)";
-        assert_eq!(
-            project(text, &[], true).parts,
-            [Segment::Pending("screen shot.png".into())]
-        );
-        assert_eq!(
-            project(text, &[], false).parts,
-            [Segment::Markdown(0..text.len())]
-        );
-        let table = "| A |\n|---|\n|![Shot](./image.png)|";
-        assert_eq!(
-            project(table, &[], true).parts,
-            [Segment::Markdown(0..table.len())]
-        );
-    }
-
-    #[test]
-    fn repeated_reference_images_share_one_embedded_source() {
-        let text = "![first][icon] ![second][icon]\n\n[icon]: data:image/svg+xml;base64,PHN2Zy8+";
-        let layout = project(text, &[image()], false);
-        assert_eq!(layout.files.len(), 2);
-        assert_eq!(layout.gallery, [1, 1, 0]);
-        assert!(layout.embedded("codevisor-embedded:0").is_none());
-        assert_eq!(
-            layout.embedded("codevisor-embedded:1").unwrap().name,
-            "Image.svg"
-        );
-        assert_eq!(
-            layout
-                .display(&(0..text.len()), text)
-                .matches("codevisor-embedded:1")
-                .count(),
-            2
-        );
-    }
-
-    #[test]
-    fn named_image_links_keep_anchors_even_without_manifest_metadata() {
-        let text = "![View](https://attachments.codevisor.invalid/scan?name=source.svg#L31)";
-        let layout = project(text, &[], false);
-        assert_eq!(layout.files[layout.gallery[0]].line, Some(31));
-    }
-
-    #[test]
-    fn embedded_images_and_named_attachments_without_manifest_data_join_the_gallery() {
-        let text = "![Drawing](data:image/svg+xml;base64,PHN2Zy8+)\n\n![Plot](https://attachments.codevisor.invalid/x?name=chart.png)";
-        let layout = project(text, &[], false);
-        assert_eq!(layout.gallery, [0, 1]);
-        assert_eq!(
-            layout.parts,
-            [
-                Segment::File(0, Some("Drawing".into())),
-                Segment::File(1, Some("Plot".into())),
-            ]
-        );
-    }
-
-    #[test]
-    fn external_images_become_explicit_links_without_changing_code_or_tables() {
-        let text = "![Plot](https://example.org/plot.png)\n\n`![Plot](https://example.org/plot.png)`\n\n| A |\n|---|\n| ![Cat][cat] |\n\n[cat]: http://example.org/cat.jpg";
-        let layout = project(text, &[], false);
-        assert_eq!(
-            layout.display(&(0..text.len()), text),
-            "[Plot](https://example.org/plot.png)\n\n`![Plot](https://example.org/plot.png)`\n\n| A |\n|---|\n| [Cat][cat] |\n\n[cat]: http://example.org/cat.jpg"
-        );
-    }
-
-    #[test]
-    fn large_settled_documents_split_between_blocks_but_never_inside_a_fence() {
-        let code = format!("~~~rust\n{}\n~~~", "🦐".repeat(3000));
-        let text = format!("Start\n\n{code}\n\nEnd");
-        let segments = project(&text, &[], false).parts;
-        let chunks = segments
-            .iter()
-            .filter_map(|s| match s {
-                Segment::Markdown(range) => Some(&text[range.clone()]),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(chunks, ["Start", &code, "End"]);
-        let references = format!("[link][ref]\n\n{code}\n\n[ref]: https://example.com");
-        assert_eq!(
-            project(&references, &[], false).parts,
-            [Segment::Markdown(0..references.len())]
-        );
-    }
-}
+mod tests;
