@@ -9,7 +9,6 @@ mod files;
 mod fleet;
 mod following;
 mod machine_picker;
-pub(crate) use machine_picker::sandbox_icon;
 mod menus;
 mod pending;
 mod popup;

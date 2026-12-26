@@ -96,7 +96,7 @@ impl View<'_, '_> {
             body = body.child(
                 row()
                     .gap(px(6.))
-                    .child(icon(super::sandboxes::vendor_icon(vendor), 16.))
+                    .child(desktop_icons::sandbox_vendor(vendor).icon(16.))
                     .child(self.heading(title)),
             );
         }

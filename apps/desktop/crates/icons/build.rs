@@ -22,7 +22,9 @@ fn main() -> io::Result<()> {
         paths.sort_unstable();
         for path in paths {
             let name = path.file_stem().unwrap().to_string_lossy();
-            if path.extension().is_some_and(|s| s == "svg") && name.starts_with("harness-") {
+            if path.extension().is_some_and(|s| s == "svg")
+                && (name.starts_with("harness-") || name.starts_with("sandbox-vendor-"))
+            {
                 entries.insert(name.into_owned(), append(&path, &mut bytes, true)?);
             } else if path.extension().is_some_and(|s| s == "imageset")
                 && let Some(key) = name.strip_prefix("file_type_")

@@ -2052,6 +2052,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "desktop-core",
+ "desktop-icons",
  "desktop-ui",
  "gpui",
  "gpui-component",

@@ -12,6 +12,7 @@ use desktop_core::{
     ConnectionId,
     navigation::{Navigation, Project, Workspace},
 };
+use desktop_icons::{Symbol, sandbox_vendor};
 use desktop_projects::{ProjectPreferences, Selection};
 use desktop_ui::{icon, row};
 use gpui::{
@@ -35,21 +36,25 @@ impl Desk {
         cx: &Context<Self>,
     ) -> AnyElement {
         let (title, glyph) = match &group.id {
-            Id::Project(_) => (group.title.as_str(), IconName::Folder),
+            Id::Project(_) => (group.title.as_str(), Symbol::Named(IconName::Folder)),
             Id::SandboxProfile(_) => (
                 group.title.as_str(),
-                group.sandbox.map_or(IconName::Box, |profile| {
-                    crate::launch::sandbox_icon(&profile.provider)
-                }),
+                sandbox_vendor(group.sandbox.map_or("", |profile| &profile.provider)),
             ),
-            Id::Machine(id) if *id == self.machine.id => (group.title.as_str(), IconName::Monitor),
+            Id::Machine(id) if *id == self.machine.id => {
+                (group.title.as_str(), Symbol::Named(IconName::Monitor))
+            }
             Id::Machine(id) => self
                 .peers
                 .iter()
                 .find(|peer| peer.machine.id == *id)
-                .map_or(("Unknown Machine", IconName::CircleQuestionMark), |peer| {
-                    (peer.machine.name.as_str(), IconName::Monitor)
-                }),
+                .map_or(
+                    (
+                        "Unknown Machine",
+                        Symbol::Named(IconName::CircleQuestionMark),
+                    ),
+                    |peer| (peer.machine.name.as_str(), Symbol::Named(IconName::Monitor)),
+                ),
             _ => return div().into_any_element(),
         };
         let id = group.id.clone();
@@ -227,12 +232,7 @@ impl Desk {
     }
 }
 
-fn disclosure(
-    group: &Group<'_>,
-    title: &str,
-    glyph: IconName,
-    cx: &Context<Desk>,
-) -> Stateful<Div> {
+fn disclosure(group: &Group<'_>, title: &str, glyph: Symbol, cx: &Context<Desk>) -> Stateful<Div> {
     let closed = group.closed;
     let id = group.id.clone();
     let (action, _) = disclosure_action(closed);
@@ -264,7 +264,7 @@ fn disclosure(
         )
 }
 
-fn heading_icon(glyph: IconName, closed: bool, cx: &App) -> Div {
+fn heading_icon(glyph: Symbol, closed: bool, cx: &App) -> Div {
     let arrow = if closed {
         IconName::ChevronRight
     } else {
@@ -279,7 +279,7 @@ fn heading_icon(glyph: IconName, closed: bool, cx: &App) -> Div {
         .child(
             div()
                 .group_hover(HEADER, |s| s.invisible())
-                .child(icon(glyph, 13.)),
+                .child(glyph.icon(13.)),
         )
         .child(
             row()
