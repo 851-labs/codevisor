@@ -74,6 +74,7 @@ impl EventEmitter<SettingsEvent> for SettingsPane {}
 struct MachineContext {
     client: Client,
     features: Entity<FeatureFlags>,
+    name: String,
 }
 
 pub struct SettingsPane {
@@ -118,7 +119,15 @@ impl SettingsPane {
     ) -> Self {
         let client = features.read(cx).client().clone();
         cx.observe(&features, Self::flags_changed).detach();
-        Self::create(Some(MachineContext { client, features }), window, cx)
+        Self::create(
+            Some(MachineContext {
+                client,
+                features,
+                name: String::new(),
+            }),
+            window,
+            cx,
+        )
     }
 
     pub fn attach_machine(
@@ -132,7 +141,11 @@ impl SettingsPane {
         }
         let client = features.read(cx).client().clone();
         cx.observe(&features, Self::flags_changed).detach();
-        self.machine = Some(MachineContext { client, features });
+        self.machine = Some(MachineContext {
+            client,
+            features,
+            name: String::new(),
+        });
         configure(self, cx);
         self.refresh(cx);
     }
@@ -236,7 +249,15 @@ impl SettingsPane {
         self.form.is_some() || self.confirmation.is_some()
     }
 
-    pub fn set_machine_routes(&mut self, mut peers: Vec<(String, Client)>, cx: &mut Context<Self>) {
+    pub fn set_machine_routes(
+        &mut self,
+        name: &str,
+        mut peers: Vec<(String, Client)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(machine) = &mut self.machine {
+            name.clone_into(&mut machine.name);
+        }
         self.set_update_routes(peers.clone(), cx);
         peers.retain(|(_, client)| !client.is_runner());
         self.set_harness_routes(peers.clone(), cx);

@@ -42,7 +42,8 @@ impl SettingsPane {
                 .then(|| (self.search.clone(), self.scroll.clone())),
         };
         self.history = History::default();
-        self.set_machine_routes(Vec::new(), cx);
+        self.set_machine_routes("", Vec::new(), cx);
+        self.screen = None;
         self.set_voice_client(None, cx);
         self.set_update_cloud(None, cx);
         self.loading = None;
