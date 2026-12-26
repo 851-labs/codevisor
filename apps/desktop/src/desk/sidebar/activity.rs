@@ -1,9 +1,11 @@
+mod status;
 use super::Desk;
 use crate::desk::workspace::terminal_key;
 use desktop_core::{
     ConnectionId,
     navigation::{AgentPaneStatus, Navigation, Pane, Session, Workspace},
 };
+pub(super) use status::{Status, StatusIndex};
 use std::{borrow::Cow, collections::HashMap};
 
 #[derive(Clone, Copy)]
@@ -14,6 +16,7 @@ pub(in crate::desk) enum WorkspaceActivity<'a> {
 }
 
 impl<'a> WorkspaceActivity<'a> {
+    #[cfg(test)]
     pub(super) fn state(self) -> Option<&'a str> {
         match self {
             Self::Chat(session) => Some(session.display_state()),
@@ -33,6 +36,7 @@ struct Candidates<'a> {
 pub(in crate::desk) struct ActivityIndex<'a> {
     sessions: HashMap<Cow<'a, str>, Option<&'a Session>>,
     workspaces: HashMap<Cow<'a, str>, Candidates<'a>>,
+    children: Vec<&'a Session>,
 }
 
 fn key(id: &str) -> Cow<'_, str> {
@@ -48,6 +52,7 @@ impl<'a> ActivityIndex<'a> {
         let mut index = Self {
             sessions: HashMap::with_capacity(nav.sessions.len()),
             workspaces: HashMap::with_capacity(nav.workspaces.len()),
+            children: Vec::new(),
         };
         for session in &nav.sessions {
             index
@@ -55,6 +60,13 @@ impl<'a> ActivityIndex<'a> {
                 .entry(key(&session.id))
                 .and_modify(|s| *s = None)
                 .or_insert(Some(session));
+            if session.created_by_agent_id.is_some()
+                && !session.is_archived
+                && !session.is_detached
+                && !session.sandbox_suspended
+            {
+                index.children.push(session);
+            }
             if !session.is_archived
                 && let Some(ws) = &session.workspace_id
             {

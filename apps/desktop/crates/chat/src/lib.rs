@@ -81,6 +81,7 @@ pub enum ChatEvent {
     DraftChanged(ComposerDraft),
     OpenSession(String),
     ThreadChanged,
+    SetupChanged,
 }
 
 fn nullable<'de, D, T>(deserializer: D) -> Result<T, D::Error>

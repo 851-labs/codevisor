@@ -21,6 +21,7 @@ pub fn set(mode: &str, cx: &mut App) {
         cx,
     );
     Theme::update(cx, |theme| apply(theme, window_color()));
+    cx.set_global(SidebarInk::new(cx.theme()));
 }
 
 pub fn sidebar(cx: &App) -> Hsla {
@@ -29,6 +30,47 @@ pub fn sidebar(cx: &App) -> Hsla {
 
 pub fn selected(cx: &App) -> Hsla {
     cx.theme().sidebar_accent
+}
+
+pub struct SidebarInk {
+    pub secondary: Hsla,
+    pub attention: Hsla,
+    pub failure: Hsla,
+}
+
+impl gpui::Global for SidebarInk {}
+
+impl SidebarInk {
+    fn new(theme: &Theme) -> Self {
+        Self {
+            secondary: sidebar_ink(theme, theme.muted_foreground),
+            attention: sidebar_ink(
+                theme,
+                rgb(if theme.is_dark() { 0xff9f0a } else { 0xff9500 }).into(),
+            ),
+            failure: sidebar_ink(
+                theme,
+                rgb(if theme.is_dark() { 0xff453a } else { 0xff3b30 }).into(),
+            ),
+        }
+    }
+}
+
+fn sidebar_ink(theme: &Theme, ink: Hsla) -> Hsla {
+    let selected = theme.sidebar.blend(theme.sidebar_accent);
+    let end = if theme.is_dark() { 1. } else { 0. };
+    for step in 0..=24 {
+        let adjusted = Hsla {
+            l: ink.l + (end - ink.l) * step as f32 / 24.,
+            ..ink
+        };
+        if contrast(adjusted, selected) >= MIN_TEXT_CONTRAST
+            && contrast(adjusted, theme.sidebar) >= MIN_TEXT_CONTRAST
+        {
+            return adjusted;
+        }
+    }
+    theme.foreground
 }
 
 fn apply(theme: &mut Theme, window: Option<Hsla>) {
@@ -192,6 +234,30 @@ mod tests {
         };
         apply(&mut theme, window);
         theme
+    }
+
+    #[test]
+    fn sidebar_activity_labels_are_readable_on_plain_and_selected_rows() {
+        for (mode, native) in [(ThemeMode::Light, 0xf2f2f7), (ThemeMode::Dark, 0x272729)] {
+            for window in [None, Some(rgb(native).into())] {
+                let theme = palette(mode, window);
+                let sidebar = theme.sidebar;
+                let colors = SidebarInk::new(&theme);
+                for ink in [colors.attention, colors.failure, colors.secondary] {
+                    for surface in [
+                        sidebar,
+                        sidebar.blend(theme.sidebar_accent),
+                        sidebar.blend(theme.foreground.opacity(0.06)),
+                    ] {
+                        let ratio = contrast(ink, surface);
+                        assert!(
+                            ratio >= MIN_TEXT_CONTRAST,
+                            "{ink:?} on {surface:?} has contrast {ratio}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

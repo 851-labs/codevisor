@@ -137,6 +137,10 @@ impl EventEmitter<RetryTurn> for TranscriptPane {}
 impl EventEmitter<OpenSubagent> for TranscriptPane {}
 
 impl TranscriptPane {
+    pub fn is_setting_up(&self) -> bool {
+        self.history.setups.iter().any(|s| s.running())
+    }
+
     pub fn can_release(&self) -> bool {
         self.ready
             && self.connection.is_none()
@@ -384,8 +388,7 @@ impl TranscriptPane {
 
     fn tick_while_active(&mut self, cx: &mut Context<Self>) {
         if self.conversation.is_some()
-            || (!self.history.turns.iter().any(|t| t.item.is_generating)
-                && !self.history.setups.iter().any(|s| s.running()))
+            || (!self.history.turns.iter().any(|t| t.item.is_generating) && !self.is_setting_up())
         {
             self.ticker = None;
         } else if self.ticker.is_none() {

@@ -1,6 +1,8 @@
 use super::keyboard::{Controls, Frame, Key, SidebarButton};
 use super::{
-    Action, Desk, Id, Menu, Row, Target, groups, tabs::SidebarTab, workspace::WorkspaceRow,
+    Action, Desk, Id, Menu, Row, Target, groups,
+    tabs::SidebarTab,
+    workspace::{Subtitle, WorkspaceRow},
 };
 use crate::{
     appearance,
@@ -20,12 +22,13 @@ use std::time::Duration;
 pub(super) fn sidebar_row(
     id: String,
     title: &str,
-    subtitle: String,
+    subtitle: impl Into<Subtitle>,
     selected: bool,
     mark: impl IntoElement,
     cx: &App,
 ) -> Stateful<Div> {
     let hover = cx.theme().foreground.opacity(0.06);
+    let subtitle = subtitle.into();
     row()
         .id(id)
         .role(Role::Button)
@@ -34,7 +37,7 @@ pub(super) fn sidebar_row(
         .px(px(10.))
         .gap(px(7.))
         .flex_none()
-        .h(px(if subtitle.is_empty() { 28. } else { 41. }))
+        .h(px(if subtitle.text.is_empty() { 28. } else { 41. }))
         .rounded(px(9.))
         .cursor_pointer()
         .when(selected, |d| d.bg(appearance::selected(cx)))
@@ -53,14 +56,7 @@ pub(super) fn sidebar_row(
                         .font_weight(FontWeight::MEDIUM)
                         .child(title.to_owned()),
                 )
-                .when(!subtitle.is_empty(), |d| {
-                    d.child(
-                        muted(subtitle, cx)
-                            .text_size(px(11.))
-                            .line_height(px(13.))
-                            .truncate(),
-                    )
-                }),
+                .when(!subtitle.text.is_empty(), |d| d.child(subtitle.render(cx))),
         )
 }
 
@@ -167,11 +163,13 @@ impl Desk {
         &self,
         new_chat_index: usize,
         frame: &mut Frame<'_>,
+        clock: &mut super::elapsed::Clock,
         cx: &Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let mut elements = Vec::new();
         let listing = self.listing(cx);
         let indices = self.sidebar_indices(cx);
+        let statuses = super::activity::StatusIndex::new(&indices, cx);
         let lookup = |server: &str, connection, id: &str| {
             let (owner, index) = indices.get(server)?;
             if owner.client.connection_id() != connection {
@@ -250,10 +248,14 @@ impl Desk {
                 let target = Row::new(connection, workspace, None);
                 let git = git_rows.get(desk, workspace);
                 let activity = index.activity.for_workspace(desk, workspace, lookup);
-                let subtitle = groups::subtitle(
+                let status = statuses.resolve(activity);
+                let label = status
+                    .filter(|_| state.row_details.contains(&RowDetail::Status))
+                    .map(|status| clock.label(status));
+                let text = groups::subtitle(
                     state,
                     workspace,
-                    activity.state(),
+                    label.as_deref(),
                     tabs.project,
                     matches!(group.id, Id::Project(_)),
                     git.branch.as_deref(),
@@ -266,6 +268,7 @@ impl Desk {
                 let line = WorkspaceRow {
                     owner: desk,
                     activity,
+                    status,
                     workspace,
                     target: &target,
                     selected,
@@ -278,7 +281,12 @@ impl Desk {
                     show_machine,
                     can_pin: listing.tree.can_pin(&workspace.server_id, &workspace.id),
                 }
-                .render(&tabs, subtitle, keys, cx);
+                .render(
+                    &tabs,
+                    Subtitle::new(text, label.as_deref(), status, cx),
+                    keys,
+                    cx,
+                );
                 let line = position(keys.primary(line, cx));
                 let line = if workspace.is_archived || depth != 0 || desk.client.is_runner() {
                     line

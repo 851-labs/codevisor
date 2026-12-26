@@ -18,7 +18,7 @@ fn fixture() -> Navigation {
     nav
 }
 
-fn chat(id: &str, server: &str, ws: &str, state: &str) -> Session {
+pub(super) fn chat(id: &str, server: &str, ws: &str, state: &str) -> Session {
     from_value(json!({
         "id":id,"title":"Main","serverId":server,"workspaceId":ws,
         "harnessId":"test","sidebarState":state,"projectId":"proj","createdAt":""

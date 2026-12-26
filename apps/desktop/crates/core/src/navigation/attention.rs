@@ -1,4 +1,24 @@
 use super::Session;
+use serde::Deserialize;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum ActionRequiredKind {
+    Question,
+    Approval,
+    PlanApproval,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum TurnFailure {
+    Error,
+    UsageLimit,
+    #[serde(other)]
+    Unknown,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attention {
