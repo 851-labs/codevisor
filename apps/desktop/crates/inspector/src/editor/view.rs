@@ -74,7 +74,7 @@ impl Source {
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reviewing = None;
         self.show_line = false;
-        self.focus(window, cx);
+        self.resume_focus(window, cx);
         cx.notify();
         cx.stop_propagation();
     }
@@ -346,7 +346,7 @@ impl Render for Source {
                     .min_h_0()
                     .overflow_hidden()
                     .child(self.body(cx))
-                    .when(self.has_matches(cx), |body| {
+                    .when(!self.preview && self.has_matches(cx), |body| {
                         self.track_find_viewport(body, cx)
                     }),
             )

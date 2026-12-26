@@ -30,7 +30,7 @@ fn matches(text: &str) -> Results {
 
 #[test]
 fn steps_during_a_new_query_wrap_once_results_arrive_and_only_reveal_once() {
-    let mut navigation = Navigation::Searching(0);
+    let mut navigation = Navigation::Searching(None, 0);
     let mut empty = Results::default();
     for forward in [false, true, false] {
         assert!(!navigation.step(forward, &mut empty));
@@ -212,4 +212,49 @@ fn archived_find_bounds_memory_and_ignores_stale_queries() {
     let mut oversized = results;
     oversized.rows[0].id = "x".repeat(513);
     assert!(Bookmark::capture("hit", &oversized).unwrap().hit.is_none());
+}
+
+#[test]
+fn rapid_refinements_keep_the_last_hit_and_discard_steps_for_the_intermediate_query() {
+    let rows = replies(&[("a", "pearl"), ("b", "pearls"), ("c", "pearl")]);
+    let (index, mut results) = Index::default().search(&rows, "pe", 0);
+    results.advance(1);
+    let middle = results.current().unwrap();
+    let (mut pending, first) = Navigation::Idle.refine(&results, &rows, 0);
+    assert_eq!(Some(first), middle.locate(&rows));
+    let mut empty = Results::default();
+    assert!(!pending.step(true, &mut empty));
+    let (mut last, start) = pending.refine(&empty, &rows, 0);
+    let (_, mut final_hits) = index.search(&rows, "pearl", start);
+    assert!(last.publish(&mut final_hits, &empty));
+    assert_eq!(final_hits.current().unwrap().id, middle.id);
+    assert_eq!(start, first);
+}
+
+#[test]
+fn rapid_refinements_relocate_a_hit_after_pagination_and_drop_it_after_removal() {
+    let rows = replies(&[("a", "pearl"), ("b", "pearls")]);
+    let (_, mut results) = Index::default().search(&rows, "pe", 0);
+    results.advance(1);
+    let (pending, _) = Navigation::Idle.refine(&results, &rows, 0);
+    let longer = replies(&[("older", "pearl"), ("a", "pearl"), ("b", "pearls")]);
+    let empty = Results::default();
+    let (next, start) = pending.refine(&empty, &longer, 0);
+    assert_eq!(Some(start), results.current().unwrap().locate(&longer));
+    let removed = replies(&[("older", "pearl"), ("a", "pearl")]);
+    let (again, start) = next.refine(&empty, &removed, 1);
+    assert_eq!(start, 1);
+    assert_eq!(again.refine(&empty, &longer, 0).1, 0);
+}
+
+#[test]
+fn rapid_refinements_do_not_reuse_a_hit_after_no_matches_or_explicit_cancellation() {
+    let rows = replies(&[("a", "pearl"), ("b", "pearls")]);
+    let (_, mut results) = Index::default().search(&rows, "pe", 0);
+    results.advance(1);
+    let (mut pending, _) = Navigation::Idle.refine(&results, &rows, 0);
+    let mut empty = Results::default();
+    assert!(!pending.publish(&mut empty, &Results::default()));
+    assert_eq!(pending.refine(&empty, &rows, 0).1, 0);
+    assert_eq!(Navigation::Idle.refine(&empty, &rows, 0).1, 0);
 }
