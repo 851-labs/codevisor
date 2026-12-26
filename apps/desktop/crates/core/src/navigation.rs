@@ -224,6 +224,7 @@ pub struct Pane {
     pub resource_server_id: Option<String>,
     pub checkout_id: Option<String>,
     pub metadata: Option<String>,
+    #[serde(default, deserialize_with = "activity::live_title")]
     pub live_title: Option<String>,
     #[serde(default, deserialize_with = "activity::terminal_activity")]
     pub terminal_activity: Option<TerminalActivity>,
@@ -253,9 +254,8 @@ impl Pane {
     }
 
     pub fn display_title(&self) -> &str {
-        self.live_title
-            .as_deref()
-            .filter(|s| !s.is_empty())
+        self.terminal_title(None)
+            .or_else(|| self.live_title.as_deref().filter(|s| !s.is_empty()))
             .unwrap_or(&self.title)
     }
 

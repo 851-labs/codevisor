@@ -1,0 +1,176 @@
+use super::Desk;
+use crate::desk::workspace::terminal_key;
+use desktop_core::{
+    ConnectionId,
+    navigation::{AgentPaneStatus, Navigation, Pane, Session, Workspace},
+};
+use std::{borrow::Cow, collections::HashMap};
+
+#[derive(Clone, Copy)]
+pub(in crate::desk) enum WorkspaceActivity<'a> {
+    Chat(&'a Session),
+    WorkingTerminal,
+    Empty,
+}
+
+impl<'a> WorkspaceActivity<'a> {
+    pub(super) fn state(self) -> Option<&'a str> {
+        match self {
+            Self::Chat(session) => Some(session.display_state()),
+            Self::WorkingTerminal => Some("inProgress"),
+            Self::Empty => None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Candidates<'a> {
+    chats: Vec<&'a Pane>,
+    working: Vec<&'a Pane>,
+    closed: Option<&'a Session>,
+}
+
+pub(in crate::desk) struct ActivityIndex<'a> {
+    sessions: HashMap<Cow<'a, str>, Option<&'a Session>>,
+    workspaces: HashMap<Cow<'a, str>, Candidates<'a>>,
+}
+
+fn key(id: &str) -> Cow<'_, str> {
+    if id.bytes().any(|c| c.is_ascii_uppercase()) {
+        Cow::Owned(id.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(id)
+    }
+}
+
+impl<'a> ActivityIndex<'a> {
+    pub(in crate::desk) fn new(nav: &'a Navigation) -> Self {
+        let mut index = Self {
+            sessions: HashMap::with_capacity(nav.sessions.len()),
+            workspaces: HashMap::with_capacity(nav.workspaces.len()),
+        };
+        for session in &nav.sessions {
+            index
+                .sessions
+                .entry(key(&session.id))
+                .and_modify(|s| *s = None)
+                .or_insert(Some(session));
+            if !session.is_archived
+                && let Some(ws) = &session.workspace_id
+            {
+                index
+                    .workspaces
+                    .entry(key(ws))
+                    .or_default()
+                    .closed
+                    .get_or_insert(session);
+            }
+        }
+        for pane in &nav.panes {
+            if pane.session_id().is_some() {
+                index
+                    .workspaces
+                    .entry(key(&pane.workspace_id))
+                    .or_default()
+                    .chats
+                    .push(pane);
+            } else if pane.terminal_agent_status() == Some(AgentPaneStatus::Working) {
+                index
+                    .workspaces
+                    .entry(key(&pane.workspace_id))
+                    .or_default()
+                    .working
+                    .push(pane);
+            }
+        }
+        index
+    }
+
+    pub(in crate::desk) fn session(&self, server: &str, id: &str) -> Option<&'a Session> {
+        let session = self.sessions.get(key(id).as_ref()).copied().flatten()?;
+        session
+            .server_id
+            .as_deref()
+            .is_none_or(|owner| owner == server)
+            .then_some(session)
+    }
+
+    pub(in crate::desk) fn for_workspace(
+        &self,
+        desk: &Desk,
+        ws: &Workspace,
+        guest: impl Fn(&str, ConnectionId, &str) -> Option<&'a Session>,
+    ) -> WorkspaceActivity<'a> {
+        if desk.machine.id != ws.server_id {
+            return WorkspaceActivity::Empty;
+        }
+        self.resolve(ws, desk.sandbox_suspended, |server, id| {
+            let client = desk.session_client(Some(server))?;
+            guest(server, client.connection_id(), id)
+        })
+    }
+
+    fn resolve(
+        &self,
+        ws: &Workspace,
+        suspended: bool,
+        guest: impl Fn(&str, &str) -> Option<&'a Session>,
+    ) -> WorkspaceActivity<'a> {
+        if ws.is_archived {
+            return WorkspaceActivity::Empty;
+        }
+        let empty = Candidates::default();
+        let entries = self.workspaces.get(key(&ws.id).as_ref()).unwrap_or(&empty);
+        let local = |id: &str| {
+            self.session(&ws.server_id, id).filter(|s| {
+                !s.is_archived
+                    && s.workspace_id
+                        .as_ref()
+                        .is_none_or(|owner| owner.eq_ignore_ascii_case(&ws.id))
+            })
+        };
+        let resolve = |pane: &&Pane| {
+            let id = pane.session_id()?;
+            match pane.resource_server_id.as_deref() {
+                Some(server) if server != ws.server_id => {
+                    guest(server, id).filter(|session| !session.is_archived)
+                }
+                _ => local(id),
+            }
+        };
+        let main = ws.main_session_id.as_deref().and_then(|id| {
+            match entries
+                .chats
+                .iter()
+                .find(|p| p.session_id().is_some_and(|s| s.eq_ignore_ascii_case(id)))
+            {
+                Some(pane) => resolve(pane),
+                None => local(id),
+            }
+        });
+        let chat = main
+            .or_else(|| entries.chats.iter().find_map(resolve))
+            .or_else(|| {
+                if entries.chats.is_empty() {
+                    local(&entries.closed?.id)
+                } else {
+                    None
+                }
+            });
+        if let Some(chat) = chat {
+            WorkspaceActivity::Chat(chat)
+        } else if !suspended
+            && entries
+                .working
+                .iter()
+                .any(|pane| terminal_key(pane, &ws.server_id).is_some())
+        {
+            WorkspaceActivity::WorkingTerminal
+        } else {
+            WorkspaceActivity::Empty
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

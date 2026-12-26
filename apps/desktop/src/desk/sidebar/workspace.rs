@@ -1,5 +1,5 @@
 use super::keyboard::{Controls, SidebarButton, Slot};
-use super::{Action, Desk, Row};
+use super::{Action, Desk, Row, activity::WorkspaceActivity};
 use crate::controls::tool;
 use desktop_core::navigation::{Pane, PullRequest, Workspace};
 use desktop_ui::{icon, row};
@@ -74,6 +74,7 @@ impl Lifecycle {
 
 pub(super) struct WorkspaceRow<'a> {
     pub owner: &'a Desk,
+    pub activity: WorkspaceActivity<'a>,
     pub workspace: &'a Workspace,
     pub target: &'a Row,
     pub selected: bool,
@@ -109,26 +110,28 @@ impl WorkspaceRow<'_> {
         };
         let id = format!("{}-{}", self.owner.machine.id, workspace.id);
         let archived = workspace.is_archived;
-        let state = tabs.session;
-        let glyph = match state.map(|s| s.display_state()) {
-            Some("waitingForUser") => IconName::CircleQuestionMark,
-            Some("errored") => IconName::TriangleAlert,
-            Some("unread") => IconName::CircleDot,
-            Some("inProgress") => IconName::LoaderCircle,
-            _ if archived => IconName::Archive,
-            _ => IconName::MessageSquare,
-        };
-        let active = state.is_some_and(|s| s.display_state() != "idle");
-        let mark = if let Some(session) = state.filter(|_| !active && !archived) {
-            desktop_icons::harness(&session.harness_id, 16.)
+        let state = self.activity.state();
+        let mark = if state == Some("inProgress") {
+            super::rows::starting(cx)
         } else {
-            icon(glyph, 16.)
+            let active = state.is_some_and(|state| !matches!(state, "idle" | ""));
+            let mark = match (&self.activity, state) {
+                (_, _) if archived => icon(IconName::Archive, 16.),
+                (_, Some("waitingForUser")) => icon(IconName::CircleQuestionMark, 16.),
+                (_, Some("errored")) => icon(IconName::TriangleAlert, 16.),
+                (_, Some("unread")) => icon(IconName::CircleDot, 16.),
+                (WorkspaceActivity::Chat(session), _) => {
+                    desktop_icons::harness(&session.harness_id, 16.)
+                }
+                _ => icon(IconName::Grid2x2, 16.),
+            };
+            mark.text_color(if active {
+                cx.theme().primary
+            } else {
+                cx.theme().muted_foreground
+            })
+            .into_any_element()
         };
-        let mark = mark.text_color(if active {
-            cx.theme().primary
-        } else {
-            cx.theme().muted_foreground
-        });
         super::rows::sidebar_row(
             format!("workspace-{id}"),
             &workspace.name,
@@ -137,6 +140,9 @@ impl WorkspaceRow<'_> {
             mark,
             cx,
         )
+        .when_some(super::groups::activity_label(state), |line, label| {
+            line.aria_description(label)
+        })
         .on_sidebar_action(cx, move |this, _, window, cx| {
             target.perform(Action::Select { keep: false }, this, window, cx);
         })

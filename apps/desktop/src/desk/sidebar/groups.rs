@@ -12,7 +12,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use desktop_core::{
-    navigation::{Machine, Navigation, Session, Workspace},
+    navigation::{Machine, Navigation, Workspace},
     sections::{Order, Sections, position},
 };
 use desktop_machines::SandboxGroup;
@@ -408,10 +408,19 @@ pub(super) fn order(
     }))
 }
 
+pub(super) fn activity_label(activity: Option<&str>) -> Option<&'static str> {
+    match activity {
+        Some("waitingForUser") => Some("Waiting for you"),
+        Some("errored") => Some("Error"),
+        Some("inProgress") => Some("Working"),
+        _ => None,
+    }
+}
+
 pub(super) fn subtitle(
     state: &ServerState,
     ws: &Workspace,
-    session: Option<&Session>,
+    activity: Option<&str>,
     project: &str,
     names_project: bool,
     branch: Option<&str>,
@@ -422,12 +431,7 @@ pub(super) fn subtitle(
             RowDetail::Project if !names_project => project,
             RowDetail::Branch => branch.unwrap_or(""),
             RowDetail::Handle if ws.handle != ws.name => &ws.handle,
-            RowDetail::Status => match session.map(|s| s.display_state()) {
-                Some("waitingForUser") => "Waiting for you",
-                Some("errored") => "Error",
-                Some("inProgress") => "Working",
-                _ => "",
-            },
+            RowDetail::Status => activity_label(activity).unwrap_or(""),
             _ => "",
         };
         if !value.is_empty() && !parts.contains(&value) {

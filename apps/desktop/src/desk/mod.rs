@@ -640,6 +640,7 @@ impl Desk {
             }
         }
         let replaced = self.reconcile_navigation(refresh_layouts, window, cx);
+        self.refresh_palette_activity(cx);
         self.sync_bot_outboxes(cx);
         let moved = self.reconcile_archive(selection, cx);
         cx.emit(fleet::PeerUpdate::Navigation);
@@ -750,9 +751,9 @@ impl Desk {
         if let Some(agent) = self.bot_pages.pane(&pane.id) {
             return &agent.title;
         }
-        self.live_titles
-            .get(&pane.id)
-            .map(String::as_str)
+        let local = self.live_titles.get(&pane.id).map(String::as_str);
+        pane.terminal_title(local)
+            .or(local)
             .or_else(|| self.browser_tabs.labels.title(pane))
             .unwrap_or_else(|| self.nav.pane_title(pane))
     }

@@ -138,7 +138,7 @@ fn pending_row(
     })
 }
 
-fn starting(cx: &App) -> gpui::AnyElement {
+pub(super) fn starting(cx: &App) -> gpui::AnyElement {
     const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
     let glyph = row()
         .size(px(14.))
@@ -172,6 +172,13 @@ impl Desk {
         let mut elements = Vec::new();
         let listing = self.listing(cx);
         let indices = self.sidebar_indices(cx);
+        let lookup = |server: &str, connection, id: &str| {
+            let (owner, index) = indices.get(server)?;
+            if owner.client.connection_id() != connection {
+                return None;
+            }
+            index.session(server, id)
+        };
         let state = &self.sidebar_host(cx).state;
         let mut git_rows = self.git_rows(state);
         let offset = new_chat_index + 1;
@@ -242,10 +249,11 @@ impl Desk {
                 }
                 let target = Row::new(connection, workspace, None);
                 let git = git_rows.get(desk, workspace);
+                let activity = index.activity.for_workspace(desk, workspace, lookup);
                 let subtitle = groups::subtitle(
                     state,
                     workspace,
-                    tabs.session,
+                    activity.state(),
                     tabs.project,
                     matches!(group.id, Id::Project(_)),
                     git.branch.as_deref(),
@@ -257,6 +265,7 @@ impl Desk {
                 );
                 let line = WorkspaceRow {
                     owner: desk,
+                    activity,
                     workspace,
                     target: &target,
                     selected,
@@ -291,13 +300,7 @@ impl Desk {
                         target_index = Some(offset + elements.len());
                     }
                     let row = Row::new(connection, workspace, Some(tab.pane));
-                    let glyph = desk.pane_icon_with(tab.pane, 14., cx, |server, connection, id| {
-                        let (owner, index) = indices.get(server)?;
-                        if owner.client.connection_id() != connection {
-                            return None;
-                        }
-                        index.session(server, id)
-                    });
+                    let glyph = desk.pane_icon_with(tab.pane, 14., cx, lookup);
                     let keys = frame.row(
                         Key::Tab(connection, workspace.id.clone(), tab.pane.id.clone()),
                         focused && tab.selected,

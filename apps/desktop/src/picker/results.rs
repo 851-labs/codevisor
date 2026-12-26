@@ -1,3 +1,4 @@
+use desktop_core::ConnectionId;
 use gpui::KeybindingKeystroke;
 use gpui_kit_assets::IconName;
 
@@ -12,6 +13,7 @@ pub(super) const DIVIDER: f32 = 11.;
 const MAX_HEIGHT: f32 = 460.;
 const EMPTY_HEIGHT: f32 = 64.;
 
+#[derive(PartialEq)]
 pub(crate) enum Glyph {
     Symbol(IconName),
     Harness(String),
@@ -32,6 +34,7 @@ pub(crate) struct Choice {
     pub(super) title: String,
     pub(super) subtitle: String,
     pub(super) glyph: Glyph,
+    workspace: Option<(ConnectionId, String)>,
     pub(super) shortcut: Option<KeybindingKeystroke>,
     terms: Vec<String>,
 }
@@ -43,6 +46,7 @@ impl Choice {
             terms: vec![fold(&title)],
             title,
             glyph: glyph.into(),
+            workspace: None,
             subtitle: String::new(),
             shortcut: None,
         }
@@ -51,6 +55,26 @@ impl Choice {
     pub(crate) fn alias(mut self, term: &str) -> Self {
         self.terms.push(fold(term));
         self
+    }
+
+    pub(crate) fn workspace(mut self, owner: ConnectionId, id: &str) -> Self {
+        self.workspace = Some((owner, id.to_owned()));
+        self
+    }
+
+    pub(super) fn refresh_workspace(
+        &mut self,
+        lookup: &impl Fn(ConnectionId, &str) -> Glyph,
+    ) -> bool {
+        let Some((owner, id)) = &self.workspace else {
+            return false;
+        };
+        let glyph = lookup(*owner, id);
+        if self.glyph == glyph {
+            return false;
+        }
+        self.glyph = glyph;
+        true
     }
 
     pub(crate) fn details<'a>(mut self, details: impl IntoIterator<Item = &'a str>) -> Self {
@@ -241,6 +265,46 @@ mod tests {
 
     fn item(title: &str) -> Choice {
         Choice::new(title, IconName::Search)
+    }
+
+    #[test]
+    fn activity_updates_only_the_original_workspace_and_preserves_search_selection() {
+        let connection = || {
+            desktop_core::Client::new("http://127.0.0.1", None)
+                .unwrap()
+                .connection_id()
+        };
+        let owner = connection();
+        let replacement = connection();
+        let mut sections = [section(
+            "Results",
+            vec![
+                item("Settings"),
+                item("Build").workspace(owner, "docs"),
+                item("Build").workspace(replacement, "docs"),
+                item("Build").workspace(owner, "tests"),
+            ],
+        )];
+        let results = Results::filter(&sections, "build");
+        let lookup = |route, id: &str| {
+            if route == owner && id == "docs" {
+                Glyph::Working
+            } else {
+                IconName::Search.into()
+            }
+        };
+        for (i, choice) in sections[0].choices.iter_mut().enumerate() {
+            assert_eq!(choice.refresh_workspace(&lookup), i == 1);
+            assert!(!choice.refresh_workspace(&lookup));
+            assert_eq!(matches!(choice.glyph, Glyph::Working), i == 1);
+        }
+        assert_eq!(results.selected(0), Some(1));
+        assert!(matches!(
+            results.items[0].choice(&sections).glyph,
+            Glyph::Working
+        ));
+        assert!(sections[0].choices[1].refresh_workspace(&|_, _| IconName::Grid2x2.into()));
+        assert_eq!(results.selected(1), Some(2));
     }
 
     #[test]

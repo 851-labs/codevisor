@@ -1,3 +1,4 @@
+use super::activity::ActivityIndex;
 use crate::layout::{Layout, Tree};
 use desktop_core::navigation::{Navigation, Pane, Session, Workspace};
 use std::collections::HashMap;
@@ -6,7 +7,7 @@ pub(super) struct TabIndex<'a> {
     panes: HashMap<&'a str, &'a Pane>,
     projects: HashMap<&'a str, &'a str>,
     chats: HashMap<(&'a str, &'a str), &'a Pane>,
-    sessions: HashMap<&'a str, &'a Session>,
+    pub activity: ActivityIndex<'a>,
 }
 
 pub(super) struct SidebarTab<'a> {
@@ -18,7 +19,6 @@ pub(super) struct SidebarTab<'a> {
 pub(super) struct WorkspaceTabs<'a> {
     pub main: Option<&'a Pane>,
     pub project: &'a str,
-    pub session: Option<&'a Session>,
     pub side: Vec<SidebarTab<'a>>,
 }
 
@@ -48,22 +48,12 @@ impl<'a> TabIndex<'a> {
                 .iter()
                 .filter_map(|p| Some(((p.workspace_id.as_str(), p.session_id()?), p)))
                 .collect(),
-            sessions: nav.sessions.iter().map(|s| (s.id.as_str(), s)).collect(),
+            activity: ActivityIndex::new(nav),
         }
     }
 
     pub fn session(&self, server: &str, id: &str) -> Option<&'a Session> {
-        let session = self.sessions.get(id).copied().or_else(|| {
-            self.sessions
-                .values()
-                .copied()
-                .find(|s| s.id.eq_ignore_ascii_case(id))
-        })?;
-        session
-            .server_id
-            .as_deref()
-            .is_none_or(|id| id == server)
-            .then_some(session)
+        self.activity.session(server, id)
     }
 
     fn agent_chat(&self, server: &str, id: &str) -> bool {
@@ -92,10 +82,6 @@ impl<'a> TabIndex<'a> {
                 .get(ws.project_id.as_str())
                 .copied()
                 .unwrap_or_default(),
-            session: ws
-                .main_session_id
-                .as_deref()
-                .and_then(|id| self.session(&ws.server_id, id)),
             side: Vec::new(),
         };
         let Some(layout) = layout else {

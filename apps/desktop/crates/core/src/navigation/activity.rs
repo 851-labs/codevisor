@@ -32,7 +32,53 @@ pub(super) fn terminal_activity<'de, D: Deserializer<'de>>(
     })
 }
 
+pub(super) fn live_title<'de, D: Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(decoder)?.and_then(Pane::normalize_live_title))
+}
+
 impl Pane {
+    pub fn normalize_live_title(title: String) -> Option<String> {
+        if title.is_empty() {
+            return None;
+        }
+        let breaks = [
+            '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+        ];
+        if title.trim() == title && !title.contains(breaks) {
+            return Some(title);
+        }
+        let title = title
+            .split(breaks)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        (!title.is_empty()).then_some(title)
+    }
+
+    pub fn terminal_title<'a>(&'a self, local: Option<&'a str>) -> Option<&'a str> {
+        if self.provider_id != "codevisor" || self.pane_type != "terminal" {
+            return None;
+        }
+        let automatic = self.title == "Terminal"
+            || self
+                .title
+                .strip_prefix("Terminal ")
+                .is_some_and(|number| number.parse::<i64>().is_ok());
+        if !automatic {
+            return Some(&self.title);
+        }
+        Some(
+            local
+                .filter(|s| !s.is_empty())
+                .or(self.live_title.as_deref())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("Terminal"),
+        )
+    }
+
     pub fn terminal_agent_status(&self) -> Option<AgentPaneStatus> {
         if self.provider_id != "codevisor" || self.pane_type != "terminal" {
             return None;
@@ -99,6 +145,39 @@ mod tests {
             record["terminalActivity"] = json!(value);
         }
         record
+    }
+
+    #[test]
+    fn custom_terminal_names_win_over_shell_titles() {
+        let mut pane: Pane = serde_json::from_value(terminal(None)).unwrap();
+        pane.live_title = Some("shell task".into());
+        for title in [
+            "API console",
+            "Terminal dashboard",
+            "Terminal 3B",
+            "Terminal  2",
+        ] {
+            pane.title = title.into();
+            assert_eq!(pane.display_title(), title);
+            assert_eq!(pane.terminal_title(Some("installer")), Some(title));
+        }
+    }
+
+    #[test]
+    fn generated_terminal_names_follow_normalized_titles_and_revert_when_cleared() {
+        let mut record = terminal(None);
+        record["liveTitle"] = json!("  remote  task\r\n \t\u{2028} pane \n");
+        let mut pane: Pane = serde_json::from_value(record).unwrap();
+        for title in ["Terminal", "Terminal 02", "Terminal 14"] {
+            pane.title = title.into();
+            assert_eq!(pane.display_title(), "remote  task pane");
+            assert_eq!(pane.terminal_title(Some("local task")), Some("local task"));
+        }
+        pane.live_title = Pane::normalize_live_title(" \r\n \t ".into());
+        assert_eq!(pane.display_title(), "Terminal");
+        pane.provider_id = "plugin:third".into();
+        assert_eq!(pane.terminal_title(Some("task")), None);
+        assert_eq!(pane.display_title(), "Terminal 14");
     }
 
     #[test]
