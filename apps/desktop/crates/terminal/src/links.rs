@@ -1,3 +1,5 @@
+mod local;
+
 use std::ops::Range;
 
 use alacritty_terminal::term::cell::{Cell, Flags};
@@ -12,14 +14,24 @@ pub(super) struct Link {
 }
 
 impl Snapshot {
+    pub(super) fn local_link_at(&self, at: usize) -> Option<Link> {
+        self.find_link(at, true)
+    }
+
     pub fn link_at(&self, at: usize) -> Option<Link> {
+        self.find_link(at, false)
+    }
+
+    fn find_link(&self, at: usize, local: bool) -> Option<Link> {
         let cell = self.cells.get(at)?;
         if cell.flags.contains(Flags::HIDDEN) {
             return None;
         }
         if let Some(link) = cell.hyperlink() {
             let target = link.uri();
-            if !self.settings.osc8_links || !supported_url(target) {
+            if !self.settings.osc8_links
+                || !(supported_url(target) || local && local::Target::parse(target).is_some())
+            {
                 return None;
             }
             let cells = self.span(at, |c| {
@@ -227,6 +239,21 @@ mod tests {
         for i in 9..12 {
             assert_eq!(screen.link_at(i).unwrap(), link);
         }
+    }
+
+    #[test]
+    fn local_document_links_require_an_explicit_label_and_a_local_terminal() {
+        let target = if cfg!(windows) {
+            "file:///C:/docs/launch%20notes.txt"
+        } else {
+            "file:///tmp/launch%20notes.txt"
+        };
+        let screen = output(&format!("\x1b]8;;{target}\x07notes\x1b]8;;\x07"));
+        assert!(screen.link_at(0).is_none());
+        let link = screen.local_link_at(2).expect("explicit document link");
+        assert_eq!(link.cells, 0..5);
+        assert_eq!(link.target, target);
+        assert!(output(target).local_link_at(6).is_none());
     }
 
     #[test]

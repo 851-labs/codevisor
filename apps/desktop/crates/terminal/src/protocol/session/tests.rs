@@ -172,3 +172,42 @@ async fn closing_waits_for_in_flight_attachments_and_pins_the_old_binding() {
     assert!(!captured.is_unbound());
     assert!(!captured.same_binding(&original.fresh(None)));
 }
+
+#[test]
+fn only_an_owned_terminal_on_a_bound_local_installation_can_open_local_paths() {
+    let platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        os => os,
+    };
+    let mut machine: desktop_core::navigation::Machine = serde_json::from_value(json!({
+        "name":"Work", "id":"server", "machineId":"here", "platform":platform, "version":"1"
+    }))
+    .unwrap();
+    let client = Client::new("http://127.0.0.1:9", None).unwrap();
+    let mut local = Session::new(client.clone(), "pane".into(), "/tmp".into());
+    local.configure_file_links(&machine);
+    assert!(local.file_client().is_none());
+    client.bind_local(&machine).unwrap();
+    local.configure_file_links(&machine);
+    assert!(local.file_client().is_some());
+    let mut external = Session::managed(
+        client,
+        HarnessTerminal::Installation {
+            key: "install".into(),
+            terminal_id: "other".into(),
+        },
+    );
+    external.configure_file_links(&machine);
+    assert!(external.file_client().is_none());
+    let mut remote = Session::new(
+        Client::new("https://peer.test", None).unwrap(),
+        "pane".into(),
+        "/tmp".into(),
+    );
+    remote.configure_file_links(&machine);
+    assert!(remote.file_client().is_none());
+    machine.machine_id = Some("different".into());
+    local.configure_file_links(&machine);
+    assert!(local.file_client().is_none());
+}
