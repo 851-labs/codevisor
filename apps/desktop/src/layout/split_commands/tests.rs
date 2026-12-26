@@ -15,14 +15,15 @@ fn repeating_a_manual_split_never_writes_an_unreadable_profile() {
     for _ in 0..super::MAX_SPLIT_DEPTH {
         let focused = layout.focus.clone();
         let pane = LocalTab::new("room");
-        assert!(layout.can_split_focused());
+        assert!(layout.can_split_pane(&focused));
         layout
             .add_local(&pane, Some((&focused, Direction::Right)), true)
             .unwrap();
         assert_eq!(layout.focus, pane.id);
     }
     let before = layout.clone();
-    assert!(!layout.can_split_focused());
+    assert!(!layout.can_split_pane(&before.focus));
+    assert!(layout.can_split_pane("main"));
     let pane = LocalTab::new("room");
     assert!(
         layout
@@ -31,7 +32,8 @@ fn repeating_a_manual_split_never_writes_an_unreadable_profile() {
     );
     assert_eq!(*layout, before);
     layout.select("main");
-    assert!(layout.can_split_focused());
+    assert!(layout.can_split_pane("main"));
+    assert!(!layout.can_split_pane(&before.focus));
     layout
         .add_local(&pane, Some(("main", Direction::Down)), true)
         .unwrap();
@@ -51,6 +53,21 @@ fn repeating_a_manual_split_never_writes_an_unreadable_profile() {
     assert!(layout.tabs[0].split(&before.focus, "one-too-many", Direction::Left));
     let encoded = serde_json::to_vec(&preferences).unwrap();
     assert!(serde_json::from_slice::<Preferences>(&encoded).is_err());
+}
+
+#[test]
+fn pane_actions_can_split_either_visible_leaf_but_not_hidden_or_floating_panes() {
+    let mut layout = Layout::default();
+    layout.reconcile(["main", "neighbor", "card", "other-tab"]);
+    layout.group("neighbor", "main", Direction::Right);
+    layout.group("card", "neighbor", Direction::Down);
+    assert!(layout.float("card"));
+    layout.select("main");
+    assert!(layout.can_split_pane("main"));
+    assert!(layout.can_split_pane("neighbor"));
+    assert!(!layout.can_split_pane("other-tab"));
+    assert!(!layout.can_split_pane("card"));
+    assert!(!layout.can_split_pane("missing"));
 }
 
 #[test]
@@ -102,6 +119,10 @@ fn narrow_manual_splits_fit_and_expand_without_relaxing_automatic_placement() {
         .unwrap();
     let active = layout.active().unwrap();
     let narrow = active.leaf_size(&bottom.id, small).unwrap();
+    assert!(!Direction::Right.can_split(narrow));
+    assert!(!Direction::Down.can_split(narrow));
+    assert!(layout.can_split_pane(&next.id));
+    assert!(layout.can_split_pane(&bottom.id));
     let large = active
         .leaf_size(
             &bottom.id,
