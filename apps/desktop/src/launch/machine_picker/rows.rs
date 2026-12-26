@@ -220,11 +220,7 @@ impl Item {
             .justify_center()
             .when(checking, |slot| slot.child(Spinner::new().small()))
             .when(!checking, |slot| {
-                slot.child(
-                    self.symbol
-                        .icon(16.)
-                        .text_color(cx.theme().muted_foreground),
-                )
+                slot.child(self.symbol.view(16, cx.theme().muted_foreground))
             })
     }
 

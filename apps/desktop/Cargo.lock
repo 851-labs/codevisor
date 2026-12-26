@@ -2012,6 +2012,7 @@ dependencies = [
 name = "desktop-icons"
 version = "0.1.0"
 dependencies = [
+ "desktop-ui",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",

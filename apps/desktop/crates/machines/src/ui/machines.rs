@@ -233,7 +233,7 @@ impl View<'_, '_> {
             .flex_1()
             .gap(px(10.))
             .rounded(px(5.))
-            .child(icon(machine_icon(symbol), 18.).text_color(theme.muted_foreground))
+            .child(desktop_icons::machine(symbol).view(18, theme.muted_foreground))
             .child(self.pair(name.clone(), subtitle.to_owned()))
             .when(!changed, |r| {
                 r.child(self.badge(status, machine.online && !update, false))
@@ -415,23 +415,5 @@ impl View<'_, '_> {
             body = body.child(roles);
         }
         body
-    }
-}
-
-pub(super) fn machine_icon(symbol: Option<&str>) -> IconName {
-    match symbol {
-        Some("laptopcomputer") => IconName::Laptop,
-        Some("pc" | "macpro.gen3") => IconName::Computer,
-        Some("macmini" | "macstudio") => IconName::HardDrive,
-        Some("server.rack") => IconName::Server,
-        Some("externaldrive.connected.to.line.below") => IconName::Network,
-        Some("cpu") => IconName::Cpu,
-        Some("cloud" | "cloud.fill") => IconName::Cloud,
-        Some("globe") => IconName::Globe,
-        Some("terminal") => IconName::SquareTerminal,
-        Some("house") => IconName::House,
-        Some("building.2") => IconName::Building2,
-        Some("flask") => IconName::FlaskConical,
-        _ => IconName::Monitor,
     }
 }

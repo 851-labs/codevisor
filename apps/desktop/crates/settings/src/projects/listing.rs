@@ -1,5 +1,6 @@
 use super::*;
 use desktop_ui::project_defaults::{Catalog, OfflineCheckout, Status};
+use gpui_kit_assets::IconName;
 use std::collections::HashSet;
 
 pub(super) enum Entry<'a> {

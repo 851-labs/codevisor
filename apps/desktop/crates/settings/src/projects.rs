@@ -10,7 +10,6 @@ mod writes;
 
 use super::*;
 use desktop_ui::project_defaults;
-use gpui_kit_assets::IconName;
 use model::{Checkout, Group};
 use routes::Machine;
 pub(super) use routes::ProjectRoutes;
@@ -186,22 +185,7 @@ impl Machine {
 }
 
 fn machine_icon(symbol: Option<&str>, ui: &Ui) -> impl IntoElement + use<> {
-    let symbol = match symbol {
-        Some("laptopcomputer") => IconName::Laptop,
-        Some("pc" | "macpro.gen3") => IconName::Computer,
-        Some("macmini" | "macstudio") => IconName::HardDrive,
-        Some("server.rack") => IconName::Server,
-        Some("externaldrive.connected.to.line.below") => IconName::Network,
-        Some("cpu") => IconName::Cpu,
-        Some("cloud" | "cloud.fill") => IconName::Cloud,
-        Some("globe") => IconName::Globe,
-        Some("terminal") => IconName::SquareTerminal,
-        Some("house") => IconName::House,
-        Some("building.2") => IconName::Building2,
-        Some("flask") => IconName::FlaskConical,
-        _ => IconName::Monitor,
-    };
-    icon(symbol, 16.).text_color(ui.cx.theme().muted_foreground)
+    desktop_icons::machine(symbol).view(16, ui.cx.theme().muted_foreground)
 }
 
 fn warning_rows(ui: &Ui, warnings: &[String]) -> Vec<Div> {

@@ -6,6 +6,7 @@ mod file_paste;
 mod focus;
 mod follow_up;
 mod toolbar;
+pub use crate::controls::attach_icon;
 pub use crate::quotes::{QuoteLinks, clipboard as quote_clipboard, paste as paste_quote};
 pub use crate::slash::ComposerSkills;
 pub use crate::upload::MAX_FILES;
@@ -57,10 +58,10 @@ fn message_field(
         .xsmall()
         .appearance(false)
         .when(editor.read(cx).value().is_empty(), |field| {
-            field.opacity(0.56)
+            field.opacity(0.5)
         })
         .text_size(px(13.))
-        .line_height(px(17.))
+        .line_height(px(16.))
         .aria_label("Message")
 }
 

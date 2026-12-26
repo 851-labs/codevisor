@@ -65,7 +65,7 @@ fn restore(
             frame.normal.origin.x.clamp(px(0.), dx),
             frame.normal.origin.y.clamp(px(0.), dy),
         ),
-        _ => point(dx / 2., dy / 2.),
+        _ => point((dx / 2.).floor(), (dy / 2.).floor()),
     };
     let bounds = Bounds::new(visible.origin + offset, fitted);
     if saved.is_some_and(|frame| frame.maximized) {

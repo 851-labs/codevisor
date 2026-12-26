@@ -1,9 +1,8 @@
 use super::{Launcher, Source};
-use desktop_chat::{PickedFile, pick_attachments};
-use desktop_ui::icon;
+use desktop_chat::{PickedFile, composer, pick_attachments};
 use gpui::{Anchor, Context, Window, prelude::*, px};
 use gpui_component::{
-    ActiveTheme, Disableable, Sizable,
+    Disableable, Sizable,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
@@ -20,7 +19,7 @@ impl Launcher {
             .rounded(px(13.))
             .accessibility_label("Attach")
             .tooltip("Attach")
-            .child(icon(IconName::Plus, 14.).text_color(cx.theme().muted_foreground))
+            .child(composer::attach_icon(cx))
             .disabled(!self.accepts_files() || self.attachments.picking)
             .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
                 let choice = |label: &'static str, glyph: IconName, photos| {

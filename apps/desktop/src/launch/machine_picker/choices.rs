@@ -1,7 +1,6 @@
 use super::Choice;
 use desktop_icons::{Symbol, sandbox_vendor};
 use desktop_machines::{ChatAvailability, ChatMachine, ChatMachines, SandboxProfile};
-use gpui_kit_assets::IconName;
 
 pub(super) struct Item {
     pub choice: Choice,
@@ -33,8 +32,8 @@ impl Choice {
         match self {
             Self::Machine(id) => catalog
                 .machine(id)
-                .map_or(("Machine", Symbol::Named(IconName::Monitor)), |m| {
-                    (m.name.as_str(), Symbol::Named(machine_icon(m)))
+                .map_or(("Machine", desktop_icons::machine(None)), |m| {
+                    (m.name.as_str(), desktop_icons::machine(m.icon.as_deref()))
                 }),
             Self::Sandbox(id) => catalog.profile(id).map_or_else(
                 || ("Sandbox", sandbox_vendor("")),
@@ -55,7 +54,7 @@ impl Item {
     }
 
     fn machine(machine: ChatMachine) -> Self {
-        let icon = machine_icon(&machine);
+        let icon = desktop_icons::machine(machine.icon.as_deref());
         let can_connect = !machine.is_current
             && machine.connection_id.is_none()
             && machine
@@ -71,7 +70,7 @@ impl Item {
             choice: Choice::Machine(machine.id),
             search: format!("machines {}", fold(&machine.name)),
             name: machine.name,
-            symbol: Symbol::Named(icon),
+            symbol: icon,
             status,
             rank: None,
         }
@@ -125,24 +124,6 @@ impl From<ChatAvailability> for Status {
             ChatAvailability::Unavailable(reason) => Self::Unavailable(reason),
             ChatAvailability::Full(reason) => Self::Full(reason),
         }
-    }
-}
-
-fn machine_icon(machine: &ChatMachine) -> IconName {
-    match machine.icon.as_deref() {
-        Some("laptopcomputer") => IconName::Laptop,
-        Some("pc" | "macpro.gen3") => IconName::Computer,
-        Some("macmini" | "macstudio") => IconName::HardDrive,
-        Some("server.rack") => IconName::Server,
-        Some("externaldrive.connected.to.line.below") => IconName::Network,
-        Some("cpu") => IconName::Cpu,
-        Some("cloud" | "cloud.fill") => IconName::Cloud,
-        Some("globe") => IconName::Globe,
-        Some("terminal") => IconName::SquareTerminal,
-        Some("house") => IconName::House,
-        Some("building.2") => IconName::Building2,
-        Some("flask") => IconName::FlaskConical,
-        _ => IconName::Monitor,
     }
 }
 

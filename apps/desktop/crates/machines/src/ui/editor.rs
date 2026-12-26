@@ -72,7 +72,7 @@ impl View<'_, '_> {
             body = body.child(self.profile_heading(title, vendor, &editor.option_load));
         }
         if let Target::Machine { machine, .. } = &editor.target {
-            let symbol = super::machines::machine_icon(Some(&editor.text("icon")));
+            let symbol = desktop_icons::machine(Some(&editor.text("icon")));
             let local = self
                 .pane
                 .data
@@ -87,9 +87,7 @@ impl View<'_, '_> {
                             .justify_center()
                             .rounded(px(12.))
                             .bg(self.cx.theme().primary)
-                            .child(
-                                icon(symbol, 26.).text_color(self.cx.theme().primary_foreground),
-                            ),
+                            .child(symbol.view(26, self.cx.theme().primary_foreground)),
                     )
                     .child(self.pair(
                         editor.text("name"),

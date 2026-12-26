@@ -58,7 +58,7 @@ fn trigger_uses_the_selected_kind_even_when_the_ids_match() {
     let sandbox = Choice::Sandbox("shared".into());
     assert_eq!(
         host.chip(&list),
-        ("Studio", Symbol::Named(IconName::HardDrive))
+        ("Studio", Symbol::System("macstudio", IconName::HardDrive))
     );
     assert_eq!(sandbox.chip(&list), ("Clean build", sandbox_vendor("tart")));
     let rows = super::choices::Item::catalog(list.clone());
