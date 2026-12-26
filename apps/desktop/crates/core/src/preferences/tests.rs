@@ -182,6 +182,36 @@ fn newer_builds_can_own_a_value_without_an_older_client_destroying_it() -> Resul
 }
 
 #[test]
+fn first_explicit_edit_preserves_existing_favorites_and_pins() -> Result<()> {
+    let empty = Preferences::default();
+    for (key, keep, add) in [
+        (PINS, json!("A"), json!("B")),
+        (PROJECTS, json!("old"), json!("new")),
+        (
+            MODELS,
+            json!({"harnessID":"h","modelValue":"old"}),
+            json!({"harnessID":"h","modelValue":"new"}),
+        ),
+    ] {
+        let mut changes = Changes::default();
+        changes.record(key, Some(json!([keep])), Some(json!([keep, add])))?;
+        let written = pending(&empty, &empty, &changes)?;
+        assert_eq!(written["entries"][0]["value"], json!([keep, add]), "{key}");
+        let observed = document(written["entries"].clone())?;
+        assert_eq!(pending(&empty, &observed, &changes)?, json!({"entries":[]}));
+
+        let mut cleared = entry(key, Value::Null, 10);
+        cleared["deleted"] = json!(true);
+        let cleared = document(json!([cleared]))?;
+        assert_eq!(
+            pending(&empty, &cleared, &changes)?["entries"][0]["value"],
+            json!([add])
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_peer_edit_survives_a_local_toggle_based_on_an_older_view() -> Result<()> {
     let known = document(json!([
         entry(GROUPING, json!("flat"), 1),

@@ -129,15 +129,18 @@ impl Edit {
             return self.after.clone();
         }
 
-        let before = as_list(self.before.as_ref());
+        let before = if stored.is_none()
+            && !current.is_deleted(key)
+            && known.get(key).is_none()
+            && !known.is_deleted(key)
+        {
+            &[]
+        } else {
+            as_list(self.before.as_ref())
+        };
         let after = as_list(self.after.as_ref());
         let merged = if self.kind == Kind::Order && !after.is_empty() {
-            let first_order = stored.is_none() && !current.is_deleted(key);
-            merge_order(
-                as_list(stored),
-                if first_order { &[] } else { before },
-                after,
-            )
+            merge_order(as_list(stored), before, after)
         } else {
             merge_members(as_list(stored), before, after)
         };
