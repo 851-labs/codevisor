@@ -1,5 +1,5 @@
 use super::{Client, Machine, identify, worktree};
-use crate::shell::readiness::{self, Migration, Status};
+use crate::shell::readiness::{self, Migration, Status, git};
 use desktop_onboarding::Preparation;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -100,7 +100,17 @@ pub(super) async fn prepare(
     if let Source::Fixed(client) = &source
         && (device.is_some() || client.development_boot().is_none())
     {
-        return identify(client.clone(), device.as_deref()).await;
+        let (client, machine) = identify(client.clone(), device.as_deref()).await?;
+        if readiness::local_installation(&client, &machine)
+            && git::missing(git::health(&client).await)
+        {
+            messages
+                .send(Some(Preparation::MissingGit))
+                .map_err(|_| anyhow::anyhow!("Connection cancelled."))?;
+            git::wait(&client).await?;
+            return identify(client, None).await;
+        }
+        return Ok((client, machine));
     }
     let mut deadline = Deadline::new(Instant::now());
     loop {
@@ -141,6 +151,42 @@ pub(super) async fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn machine(platform: &str) -> Machine {
+        serde_json::from_value(serde_json::json!({
+            "id":"local", "machineId":"install", "platform":platform, "version":"1", "name":"Desktop"
+        })).unwrap()
+    }
+
+    #[tokio::test]
+    async fn local_git_check_includes_returning_loopback_installs_only_on_the_host_platform() {
+        let platform = if cfg!(target_os = "macos") {
+            "darwin"
+        } else if cfg!(target_os = "windows") {
+            "win32"
+        } else {
+            "linux"
+        };
+        let server = machine(platform);
+        let client = Client::new("http://127.0.0.1:4001", None).unwrap();
+        assert!(!readiness::local_installation(&client, &server));
+        client.bind_local(&server).unwrap();
+        assert!(readiness::local_installation(&client, &server));
+        assert!(!readiness::local_installation(
+            &client,
+            &machine("unrelated")
+        ));
+        let mut other = server.clone();
+        other.id = "different".into();
+        assert!(!readiness::local_installation(&client, &other));
+        other.id.clone_from(&server.id);
+        other.machine_id = Some("replacement".into());
+        assert!(!readiness::local_installation(&client, &other));
+        let relay = Client::remote("http://127.0.0.1:4001", "test".into()).unwrap();
+        assert!(!readiness::local_installation(&relay, &server));
+        let remote = Client::new("https://example.invalid", None).unwrap();
+        assert!(!readiness::local_installation(&remote, &server));
+    }
 
     #[test]
     fn a_missing_server_shows_startup_instructions_after_timeout() {

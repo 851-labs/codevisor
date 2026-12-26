@@ -1,4 +1,6 @@
 mod api;
+#[cfg(target_os = "macos")]
+mod installer;
 mod progress;
 mod recovery;
 mod setup;
@@ -22,6 +24,8 @@ const SPINNER_DELAY: Duration = Duration::from_secs(2);
 
 pub struct Onboarding {
     screen: Screen,
+    #[cfg(target_os = "macos")]
+    installer: installer::Installer,
     focus: FocusHandle,
     focus_pending: bool,
     revision: u64,
@@ -102,6 +106,8 @@ impl Onboarding {
     pub fn new(screen: impl Into<Screen>, cx: &mut Context<Self>) -> Self {
         let mut pane = Self {
             screen: screen.into(),
+            #[cfg(target_os = "macos")]
+            installer: Default::default(),
             focus: cx.focus_handle(),
             focus_pending: true,
             revision: 0,
@@ -122,6 +128,10 @@ impl Onboarding {
             return;
         }
         self.screen = new;
+        #[cfg(target_os = "macos")]
+        {
+            self.installer = Default::default();
+        }
         self.started = cx.background_executor().now();
         self.reset_focus(cx);
     }
@@ -351,6 +361,7 @@ impl Preparation {
         match (self, next) {
             (Self::Migrating { step: a, .. }, Self::Migrating { step: b, .. }) => a == b,
             (Self::Starting { .. }, Self::Starting { .. }) => true,
+            (Self::MissingGit, Self::MissingGit) => true,
             _ => false,
         }
     }
