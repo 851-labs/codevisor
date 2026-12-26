@@ -1,7 +1,41 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { difference, displacement } from "../compare.mjs"
+import { difference, displacement, physicalRegions, regions } from "../compare.mjs"
+
+test("logical regions follow the original resolution and share rounded boundaries", () => {
+  const selection = regions(["full", "269,270,742,215"])
+  const retina = { width: 2560, height: 1640 }
+  assert.deepEqual(physicalRegions(selection, "1280x820", retina), [
+    undefined,
+    [538, 540, 1484, 430]
+  ])
+  assert.deepEqual(physicalRegions(selection, undefined, retina), selection)
+  assert.deepEqual(
+    physicalRegions(
+      [
+        [0, 0, 1, 2],
+        [1, 0, 1, 2]
+      ],
+      "2x2",
+      { width: 3, height: 3 }
+    ),
+    [
+      [0, 0, 2, 3],
+      [2, 0, 1, 3]
+    ]
+  )
+  assert.throws(() => physicalRegions(selection, "1280x720", retina))
+  assert.throws(() => physicalRegions(selection, "0x0", retina))
+  assert.throws(() => physicalRegions(selection, "640x410", retina))
+})
+
+test("one capture can compare multiple controls alongside the full window", () => {
+  assert.deepEqual(regions(), [undefined])
+  assert.deepEqual(regions(["1,0,7,5", "full", "2,3,4,5"]), [[1, 0, 7, 5], undefined, [2, 3, 4, 5]])
+  for (const invalid of ["", "0,,1,1", "3,5,45", "3,5,4,5,2", "0,0,1.2,7"])
+    assert.throws(() => regions(["full", invalid]))
+})
 
 function frame(pixels) {
   return { data: Buffer.from(pixels), width: 2, height: 1 }

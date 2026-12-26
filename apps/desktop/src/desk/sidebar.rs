@@ -90,14 +90,14 @@ impl Desk {
                                 .px(px(12.))
                                 .rounded(px(9.))
                                 .cursor_pointer()
-                                .bg(rgb(0xd7b529))
-                                .text_color(rgb(0x101010))
-                                .gap(px(10.))
+                                .bg(rgb(0xd6b429))
+                                .text_color(gpui::black())
+                                .gap(px(8.))
                                 .on_sidebar_action(cx, |this, _, window, cx| {
                                     this.perform(Command::Connect, window, cx)
                                 })
-                                .child(desktop_ui::system_icon("ladybug.fill", IconName::Bug, 15))
-                                .child(div().truncate().child(name)),
+                                .child(desktop_ui::system_icon("ladybug.fill", IconName::Bug, 16))
+                                .child(div().pt(px(2.)).truncate().child(name)),
                         )
                     })
                     .child(
@@ -115,7 +115,7 @@ impl Desk {
     }
 
     fn sidebar_header(&self, cx: &Context<Self>) -> Div {
-        let muted = cx.theme().foreground.opacity(0.09);
+        let muted = cx.theme().foreground.opacity(0.105);
         row()
             .flex_none()
             .w_full()
@@ -133,8 +133,9 @@ impl Desk {
                     .rounded_full()
                     .border_1()
                     .border_color(cx.theme().border)
-                    .bg(cx.theme().background.opacity(0.44))
+                    .bg(cx.theme().background.opacity(0.32))
                     .p(px(4.))
+                    .gap(px(6.))
                     .children([("Bots", true), ("Code", false)].into_iter().map(
                         |(label, bots)| {
                             row()
@@ -145,6 +146,7 @@ impl Desk {
                                 .flex_1()
                                 .h_full()
                                 .justify_center()
+                                .text_color(desktop_ui::material::label(cx))
                                 .cursor_pointer()
                                 .rounded_full()
                                 .when(self.bots.is_some() == bots, |d| {
@@ -174,11 +176,17 @@ impl Desk {
             .mt(px(1.))
             .px(px(12.))
             .gap(px(10.))
-            .rounded(px(8.))
+            .pt(px(2.))
+            .text_color(desktop_ui::material::label(cx))
+            .rounded(px(8.5))
             .when(selected, |d| d.bg(appearance::selected(cx)))
             .when(!selected, |d| d.hover(move |d| d.bg(hover)))
             .on_sidebar_action(cx, |this, _, w, cx| this.perform(Command::NewChat, w, cx))
-            .child(icon(IconName::SquarePen, 14.).text_color(cx.theme().muted_foreground))
+            .child(
+                desktop_ui::system_icon("square.and.pencil", IconName::SquarePen, 14)
+                    .points(13)
+                    .color(cx.theme().muted_foreground),
+            )
             .child(div().font_weight(FontWeight::MEDIUM).child("New chat"))
     }
 

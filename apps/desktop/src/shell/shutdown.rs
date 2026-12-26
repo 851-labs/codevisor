@@ -21,7 +21,16 @@ impl Shell {
     }
 
     pub(super) fn route_shutdown(&self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.observe_window_bounds(window, |shell, window, cx| {
+        #[cfg(target_os = "macos")]
+        let mut scale = window.scale_factor();
+        cx.observe_window_bounds(window, move |shell, window, cx| {
+            #[cfg(target_os = "macos")]
+            if scale != window.scale_factor() {
+                scale = window.scale_factor();
+                window.on_next_frame(|window, _| {
+                    window.set_traffic_light_position(crate::startup::traffic_light_position());
+                });
+            }
             if shell.resetting {
                 return;
             }

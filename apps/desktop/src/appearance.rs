@@ -78,7 +78,7 @@ fn sidebar_ink(theme: &Theme, ink: Hsla) -> Hsla {
 fn apply(theme: &mut Theme, window: Option<Hsla>) {
     let dark = theme.is_dark();
     theme.font_size = px(13.);
-    theme.foreground = rgb(if dark { 0xe5e5e7 } else { 0x262626 }).into();
+    theme.foreground = rgb(if dark { 0xe5e5e7 } else { 0x272727 }).into();
     theme.muted_foreground = rgb(if dark { 0x9d9da5 } else { 0x66666c }).into();
     theme.border = rgba(if dark { 0xffffff25 } else { 0x0000001c }).into();
     theme.primary = rgb(if dark { 0x0a84ff } else { 0x007aff }).into();
@@ -100,7 +100,7 @@ fn surfaces(theme: &mut Theme, window: Option<Hsla>) {
     } else {
         gpui::white().opacity(0.6)
     };
-    let sidebar_tint = if dark { tint } else { rgba(0x20243816).into() };
+    let sidebar_tint = if dark { tint } else { rgba(0x202d3816).into() };
     let pane = window
         .map(|base| base.blend(pane_tint))
         .filter(|pane| {

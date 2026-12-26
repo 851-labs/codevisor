@@ -53,9 +53,14 @@ Capture each window at the same size and display scale with matching focus, sele
 ```sh
 node apps/desktop/compare.mjs --exact swift.png rust.png blood.png
 node apps/desktop/compare.mjs --region 269,270,742,215 --displacement swift.png rust.png blood.png
+node apps/desktop/compare.mjs --window 1280x820 --region full --region 345,55,864,150 --region 345,692,864,122 --displacement swift.png rust.png blood.png
 ```
 
 The first file is the reference. The tool decodes sRGB and alpha and reports the number of differing pixels, mean absolute channel difference and maximum channel difference on a 0–255 scale. The optional region is left, top, width and height in physical pixels. For a control, `--displacement` separately reports the closest offset within four pixels of the reference. Positive values indicate movement right or down. The original differences always determine the `--exact` exit status. Window decorations, caret blinks and platform rendering can affect the results.
+
+Repeat `--region` to measure several controls in one pass. Include `--region full` to also check the entire window. Each image is decoded once. Results follow the requested order for each candidate. Only the individual regions get a displacement estimate.
+
+When using logical coordinates, supply the window size with `--window`. The tool checks the aspect ratio and scales the region boundaries to the capture resolution. It compares the original pixels and reports physical pixel coordinates. All captures must still have identical dimensions.
 
 Use separate profiles pointed at the same development machine. Compare the same chat, window size, theme and display scale. Avoid simultaneous writes to the same session.
 
