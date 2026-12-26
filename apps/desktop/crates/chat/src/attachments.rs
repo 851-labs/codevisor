@@ -50,10 +50,16 @@ pub(crate) enum Transfer {
     Failed(String),
 }
 
+enum Copies {
+    Stored,
+    QueueEdit(Option<crate::staging::PendingFiles>),
+}
+
 pub(crate) struct Chip {
     name: String,
     source: Option<Source>,
     store: Option<FileStore>,
+    copies: Copies,
     original: Option<Upload>,
     pub state: Transfer,
     thumbnail: Poster,
@@ -67,6 +73,7 @@ impl Chip {
             state,
             source: None,
             store: None,
+            copies: Copies::Stored,
             original: None,
             thumbnail: Poster::Empty,
             task: None,
@@ -125,6 +132,10 @@ impl Chip {
     pub(crate) fn replace_file(&mut self, path: PathBuf) {
         *self = Self {
             store: self.store.take(),
+            copies: match self.copies {
+                Copies::Stored => Copies::Stored,
+                Copies::QueueEdit(_) => Copies::QueueEdit(None),
+            },
             original: self.original.take(),
             ..Self::pending(Source::Path(path))
         };
