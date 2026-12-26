@@ -5,6 +5,10 @@ import ACPKit
 
 extension SessionStore {
   func isInProgress(_ session: ChatSession) -> Bool {
+    environment.machines.sandboxPower(forMachineId: session.serverId) == nil && hasActiveTurn(session)
+  }
+
+  func hasActiveTurn(_ session: ChatSession) -> Bool {
     guard let controller = controllers[SessionKey(session)] else {
       return session.sidebarState == .inProgress
     }

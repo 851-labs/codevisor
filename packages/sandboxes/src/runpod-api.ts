@@ -71,7 +71,21 @@ export const runpodApi = (key: string) => {
       headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })
     })
-    if (!response.ok) throw new RunpodError(errorMessage(response.status, path), response.status)
+    if (!response.ok) {
+      if (
+        response.status === 400 &&
+        body &&
+        "action" in body &&
+        body.action === "start" &&
+        hostFull(await readJson(response))
+      ) {
+        throw new RunpodError(
+          "No GPU is available on this Pod’s host. Try again later.",
+          response.status
+        )
+      }
+      throw new RunpodError(errorMessage(response.status, path), response.status)
+    }
     return response
   }
   const get = async (path: string) => readJson(await request(path))
@@ -132,9 +146,8 @@ export const runpodApi = (key: string) => {
     action: async (id: string, action: "start" | "stop", stopAt?: string) => {
       await request(podPath(id) + "/action", "POST", { action, stopAt })
     },
-    extend: async (id: string, stopAt: string) => {
+    setStopAt: async (id: string, stopAt: string | null) => {
       await request(podPath(id), "PATCH", { stopAt })
-      return stopAt
     },
     destroy: async (id: string) => {
       try {
@@ -166,6 +179,12 @@ const nextPage = (page: typeof pagination.Type) => {
 
 const podPath = (id: string) => "pods/" + encodeURIComponent(id)
 const isMissing = (cause: unknown) => cause instanceof RunpodError && cause.status === 404
+
+const hostFull = Schema.is(
+  Schema.Struct({
+    detail: Schema.Literal("There are not enough free GPUs on the host machine to start this pod.")
+  })
+)
 
 const errorMessage = (status: number, path: string) => {
   if (status === 401) return "Check your Runpod API key."

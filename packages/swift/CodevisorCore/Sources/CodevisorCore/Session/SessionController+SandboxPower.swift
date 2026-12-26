@@ -3,13 +3,16 @@ import Foundation
 extension SessionController {
   static let sandboxWakeFailure = "The sandbox didn’t wake up. Try again in a moment."
 
-  public var sandboxPower: SandboxPower? {
-    machines?.sandboxPower(forMachineId: project.serverId)?.power
+  private var machinePower: SandboxMachinePower? {
+    machines?.sandboxPower(forMachineId: project.serverId)
   }
+
+  public var sandboxPower: SandboxPower? { machinePower?.power }
 
   var transcriptSandboxPower: TranscriptSandboxPower? {
     switch sandboxPower {
-    case .paused?: isReconnectingAfterWake ? .waking : .paused(wakeFailure: sandboxWakeFailure)
+    case .paused?:
+      isReconnectingAfterWake ? .waking : .paused(wakeFailure: machinePower?.wakeFailure ?? sandboxWakeFailure)
     case .waking?: .waking
     case nil: isReconnectingAfterWake ? .waking : nil
     }
@@ -60,7 +63,7 @@ extension SessionController {
   private func reconnectOnceAwake() async {
     for delay in Self.wakeReconnectDelays {
       guard await ObservedState.first({ self.wakeOutcome }) == true else {
-        sandboxWakeFailure = Self.sandboxWakeFailure
+        sandboxWakeFailure = machinePower?.wakeFailure ?? Self.sandboxWakeFailure
         return
       }
       guard (try? await Task.sleep(for: delay)) != nil else { return }

@@ -93,6 +93,26 @@ describe("InstaBox", () => {
     expect(await requests[2]!.json()).toEqual({ snapshotId: "sn_linux", metadata, vault: false })
   })
 
+  it("only offers Never on plans that allow always-on machines", async () => {
+    const free = { ...paid, org: { name: "Personal" } }
+    const { lifecycle, requests } = exchange(free, paid, free)
+    const never = { value: "never", label: "Never" }
+    const limited = await adapter.accountLimits?.(credentials)
+    const unlimited = await adapter.accountLimits?.(credentials)
+    expect(limited?.choices?.pauseAfter).not.toContainEqual(never)
+    expect(unlimited?.choices?.pauseAfter).toContainEqual(never)
+    expect(unlimited?.maximums).toEqual({ vcpus: 4, windowsVcpus: 4 })
+    const raw = { pauseAfter: "never" }
+    expect(() =>
+      readProfileOptions(adapter.definition, raw, limited?.maximums, limited?.choices)
+    ).toThrow("Pause when idle")
+    expect(
+      readProfileOptions(adapter.definition, raw, unlimited?.maximums, unlimited?.choices)
+    ).toMatchObject(raw)
+    await expect(lifecycle.create(spec, { pauseAfter: "never" })).rejects.toThrow("always-on")
+    expect(requests.every((r) => r.method === "GET")).toBe(true)
+  })
+
   it("boots the Windows desktop at its default size even after switching away from Linux", async () => {
     const { requests, lifecycle } = exchange(paid, windowsCatalog, done)
     const options = readProfileOptions(adapter.definition, { ...windows, vcpus: "32" })

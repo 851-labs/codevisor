@@ -297,7 +297,8 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
         return create({ ...sandbox, profileId: sandbox.profileId }, sandbox)
       }
       await exclusively(id, () => startSandbox(deps, sandbox))
-      return { ...sandbox, power: "waking" }
+      const { error: _previousError, ...waking } = sandbox
+      return { ...waking, power: "waking" }
     },
     stop: async (id) => {
       const sandbox = await standing(id)

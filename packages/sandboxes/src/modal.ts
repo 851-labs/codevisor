@@ -46,7 +46,7 @@ export const MODAL_DEFINITION: SandboxProviderDefinition = {
     }),
     numberField("cpu", "CPUs", { default: 2, min: 1, max: 64 }),
     numberField("memoryGiB", "Memory (GiB)", { default: 4, min: 1, max: 256 }),
-    pauseAfterField({ never: false })
+    pauseAfterField({ never: true })
   ]
 }
 

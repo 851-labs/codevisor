@@ -18,11 +18,13 @@ struct HomeSidebarStatusSource {
   }
 
   func isWorking(_ chat: ChatSession) -> Bool {
-    ChatControllerCache.shared.isInProgress(chat)
+    activity(of: chat).isWorking
   }
 
   private func activity(of chat: ChatSession) -> SidebarChatActivity {
     SidebarChatActivity(
-      session: chat, isWorking: isWorking(chat), isSettingUp: ChatControllerCache.shared.isSettingUp(chat))
+      session: chat, isWorking: ChatControllerCache.shared.isInProgress(chat),
+      isSettingUp: ChatControllerCache.shared.isSettingUp(chat),
+      sandboxPower: environment.machines.sandboxPower(forMachineId: chat.serverId)?.power)
   }
 }

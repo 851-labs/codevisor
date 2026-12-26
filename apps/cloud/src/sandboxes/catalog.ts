@@ -17,7 +17,7 @@ import {
   secretsSet,
   withoutSecrets,
   type SandboxAdapter,
-  type SandboxFieldMaximums,
+  type SandboxProfileLimits,
   type SandboxProviderDefinition,
   type SandboxProviderId
 } from "@codevisor/sandboxes/core"
@@ -115,9 +115,11 @@ export const catalog = (deps: CatalogDeps): Catalog => {
     const adapter = adapterOf(services, request.provider)
     const { definition } = adapter
     const linked = await profileAccount(definition, request.accountId)
-    let maximums: SandboxFieldMaximums = {}
-    if (linked !== undefined) maximums = await limitsOf(adapter, linked)
-    const values = asFieldInput(() => readProfileOptions(definition, request.values, maximums))
+    let limits: SandboxProfileLimits | undefined
+    if (linked) limits = await limitsOf(adapter, linked)
+    const values = asFieldInput(() =>
+      readProfileOptions(definition, request.values, limits?.maximums, limits?.choices)
+    )
     return {
       name,
       provider: request.provider,
@@ -216,9 +218,9 @@ export const catalog = (deps: CatalogDeps): Catalog => {
     accountOptions: async (id) => {
       const stored = await existingAccount(id)
       const adapter = accountAdapter(stored.provider)
-      const maximums = await limitsOf(adapter, stored)
-      if (!adapter.accountChoices) return { maximums }
-      return { maximums, choices: await adapter.accountChoices(stored.values) }
+      const limits = await limitsOf(adapter, stored)
+      if (!adapter.accountChoices) return limits
+      return { ...limits, choices: await adapter.accountChoices(stored.values) }
     }
   }
 }
@@ -262,11 +264,12 @@ const unavailability = async (
 const limitsOf = async (
   adapter: SandboxAdapter,
   stored: StoredAccount
-): Promise<SandboxFieldMaximums> => {
+): Promise<SandboxProfileLimits> => {
+  if (adapter.accountLimits) return adapter.accountLimits(stored.values)
   try {
-    return (await adapter.accountMaximums?.(stored.values)) ?? {}
+    return { maximums: (await adapter.accountMaximums?.(stored.values)) ?? {} }
   } catch {
-    return {}
+    return { maximums: {} }
   }
 }
 

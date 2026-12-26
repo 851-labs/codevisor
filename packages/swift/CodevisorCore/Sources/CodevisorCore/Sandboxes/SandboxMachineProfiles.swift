@@ -20,7 +20,7 @@ public struct SandboxOwner: Sendable {
 }
 
 public struct SandboxMachineProfilesLoadKey: Equatable, Sendable {
-  let sandboxDeviceIds: Set<String>
+  let sandboxPresence: [String: Bool]
   let pendingArchiveMachines: Set<String>
   let ownerAvailabilities: [String: ServerAvailability?]
   let revision: Int
@@ -62,9 +62,13 @@ public final class SandboxMachineProfiles {
     recordsByOwner[ownerDeviceId]?[deviceId]
   }
 
-  func setPower(_ power: SandboxPower?, device deviceId: String, ownedBy ownerDeviceId: String) {
+  func setPower(
+    _ power: SandboxPower?, device deviceId: String, ownedBy ownerDeviceId: String, wakeFailure: String? = nil
+  ) {
     guard let current = self.power(forDevice: deviceId, ownedBy: ownerDeviceId) else { return }
-    powersByOwner[ownerDeviceId]?[deviceId] = power.map { SandboxMachinePower(sandboxId: current.sandboxId, power: $0) }
+    powersByOwner[ownerDeviceId]?[deviceId] = power.map {
+      SandboxMachinePower(sandboxId: current.sandboxId, power: $0, wakeFailure: wakeFailure)
+    }
   }
 
   @discardableResult

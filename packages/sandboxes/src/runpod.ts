@@ -7,7 +7,7 @@ import {
   textField,
   type SandboxFieldValues
 } from "./fields.js"
-import { pauseAfterField } from "./pausing.js"
+import { pauseAfterField, pauseAfterMs } from "./pausing.js"
 import type {
   SandboxAdapter,
   SandboxProvider,
@@ -79,7 +79,10 @@ export const RUNPOD_DEFINITION: SandboxProviderDefinition = {
       replacedBy: "templateId",
       description: "Use a trusted Debian or Ubuntu image with NVIDIA support that runs as root."
     }),
-    pauseAfterField({ never: false })
+    {
+      ...pauseAfterField({ never: "default" }),
+      description: "With Never, GPU charges continue until you pause or delete the Pod."
+    }
   ]
 }
 
@@ -123,12 +126,12 @@ const providerFor = (api: RunpodApi): SandboxProvider => ({
   create: async (spec, options) => {
     const reason = await unavailable(api, options)
     if (reason) throw new RunpodError(reason)
-    const expiresAt = lease()
+    const expiresAt = lease(options)
     const providerMachineId = await api.create(configuration(spec, options, expiresAt))
     return {
       providerMachineId,
       platform: "linux",
-      expiresAt,
+      ...(expiresAt ? { expiresAt } : {}),
       waitUntilReady: () => prepare(api, providerMachineId)
     }
   },
@@ -151,21 +154,27 @@ const providerFor = (api: RunpodApi): SandboxProvider => ({
       if (current !== "stopped") await api.action(id, "stop")
       return { providerMachineId: id }
     },
-    wake: async ({ providerMachineId: id }) => {
-      const current = state(await api.info(id))
+    wake: async ({ providerMachineId: id }, _spec, options) => {
+      const pod = await api.info(id)
+      const current = state(pod)
       if (current === "gone") throw missing()
-      const expiresAt = lease()
+      const expiresAt = lease(options)
       if (current === "stopped") await api.action(id, "start", expiresAt)
-      else await api.extend(id, expiresAt)
+      else if (expiresAt || pod?.stopAt) await api.setStopAt(id, expiresAt ?? null)
       try {
         await prepare(api, id)
-        return { providerMachineId: id, expiresAt }
+        return { providerMachineId: id, ...(expiresAt ? { expiresAt } : {}) }
       } catch (cause) {
         if (current === "stopped") await api.action(id, "stop").catch(() => undefined)
         throw cause
       }
     },
-    keepAlive: (id, until) => api.extend(id, new Date(until).toISOString()),
+    keepAlive: async (id, until) => {
+      const stopAt = new Date(until).toISOString()
+      await api.setStopAt(id, stopAt)
+      return stopAt
+    },
+    clearAutoStop: (id) => api.setStopAt(id, null),
     busy: async (id) => {
       const result = await api.command(id, [
         "nvidia-smi",
@@ -177,7 +186,8 @@ const providerFor = (api: RunpodApi): SandboxProvider => ({
   }
 })
 
-const lease = () => new Date(Date.now() + leaseMs).toISOString()
+const lease = (options: SandboxFieldValues) =>
+  pauseAfterMs(options) === undefined ? undefined : new Date(Date.now() + leaseMs).toISOString()
 const missing = () => new RunpodError("Runpod no longer has this Pod.")
 
 const state = (pod: RunpodPod | undefined): ProviderMachineState => {
@@ -206,14 +216,14 @@ const unavailable = async (api: RunpodApi, options: SandboxFieldValues) => {
   return undefined
 }
 
-const configuration = (spec: CreateSpec, options: SandboxFieldValues, stopAt: string) => {
+const configuration = (spec: CreateSpec, options: SandboxFieldValues, stopAt?: string) => {
   const templateId = optionalString(options, "templateId")
   const image = optionalString(options, "image") ?? defaultImage
   const location = locationFor(options)
   return {
     name: spec.name,
     cloud: "SECURE",
-    stopAt,
+    ...(stopAt ? { stopAt } : {}),
     ...(templateId ? { templateId } : { image }),
     gpu: { id: gpuFor(options), count: numberValue(options, "gpuCount", 1) },
     ...(location === anyLocation ? {} : { dataCenterIds: [location] }),

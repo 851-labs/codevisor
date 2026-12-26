@@ -42,7 +42,7 @@ extension SessionStore {
       guard pane.kind == .chat, let chatId = pane.chatSessionId,
         let chat = environment.projectList.session(chatId, serverId: serverId),
         chat.ownerAgent == nil,
-        isInProgress(chat)
+        hasActiveTurn(chat)
       else { return nil }
       return chat
     }

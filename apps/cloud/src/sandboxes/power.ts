@@ -2,6 +2,7 @@ import type { Sandbox } from "@codevisor/api"
 import {
   resolveSandboxRelease,
   sandboxLifecycle,
+  SandboxProviderError,
   startServerRequest,
   startRunnerRequest,
   type SandboxProvider
@@ -43,7 +44,8 @@ export const startSandbox = async (
 ): Promise<Sandbox> => {
   if (sandbox.power === undefined) return sandbox
   const providerMachineId = runningId(sandbox, reason)
-  const record = recordWriter(deps, sandbox)
+  const { error: _previousError, ...clean } = sandbox
+  const record = recordWriter(deps, clean)
   await record.update({ power: "waking" })
   try {
     const { provider, options } = await connectFor(deps, sandbox)
@@ -63,7 +65,7 @@ export const startSandbox = async (
       leftoverSnapshots: _leftover,
       expiresAt: _expired,
       ...rest
-    } = sandbox
+    } = clean
     await deps.log(sandbox.id, [`Woke ${sandbox.name}`])
     const kept = await discardSnapshots(deps, sandbox, snapshotsOf(sandbox))
     return await record.replace({
@@ -76,7 +78,13 @@ export const startSandbox = async (
     })
   } catch (cause) {
     await deps.log(sandbox.id, [`Waking ${sandbox.name} failed: ${messageOf(cause)}`])
-    await record.replace({ ...sandbox, power: "paused" })
+    await record.replace({
+      ...clean,
+      power: "paused",
+      ...(cause instanceof SandboxProviderError && cause.provider === "runpod"
+        ? { error: cause.message }
+        : {})
+    })
     throw new SandboxFailure(502, `${sandbox.name} didn't wake: ${messageOf(cause)}`)
   }
 }

@@ -1,3 +1,4 @@
+import { SandboxProviderError } from "@codevisor/sandboxes/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
@@ -5,6 +6,51 @@ import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
 afterEach(() => vi.unstubAllGlobals())
 
 describe("cloud sandbox power management", { timeout: 30_000 }, () => {
+  it("clears a previous stop time once and stops scheduling idle deadlines for Never", async () => {
+    const world = await fakeSandboxWorld()
+    const sandbox = await readySandbox(world)
+    const { clock } = world.deps.services.runtime
+    const { catalog, records } = world.deps
+    const clearAutoStop = vi.fn(() => Promise.resolve())
+    Object.assign(world.provider.pausing ?? {}, { clearAutoStop })
+    const profile = (await catalog.profiles())[0]!
+    await catalog.updateProfile(profile.id, {
+      ...profile,
+      values: { ...profile.values, pauseAfter: "never" }
+    })
+    await records.put({ ...sandbox, expiresAt: new Date(clock.now() + 3_600_000).toISOString() })
+    await world.manager.tend()
+    expect((await records.existing(sandbox.id)).expiresAt).toBeUndefined()
+    await clock.sleep(6 * 3_600_000)
+    await world.manager.tend()
+    expect(clearAutoStop.mock.calls).toEqual([[sandbox.providerMachineId]])
+    expect(world.provider.keptAlive).toHaveLength(0)
+    expect((await records.existing(sandbox.id)).power).toBeUndefined()
+  })
+
+  it("reports a refused wake on the paused sandbox and clears the reason on retry", async () => {
+    const world = await fakeSandboxWorld()
+    const sandbox = await readySandbox(world)
+    await world.manager.stop(sandbox.id)
+    await world.settled()
+    const reason = "No GPU is available on this Pod’s host. Try again later."
+    vi.spyOn(world.provider.pausing!, "wake").mockRejectedValueOnce(
+      new SandboxProviderError("runpod", reason)
+    )
+    await world.manager.start(sandbox.id)
+    await world.settled()
+    expect(await world.deps.records.existing(sandbox.id)).toMatchObject({
+      power: "paused",
+      error: reason,
+      providerMachineId: sandbox.providerMachineId
+    })
+    expect((await world.manager.start(sandbox.id)).error).toBeUndefined()
+    await world.settled()
+    const awake = await world.deps.records.existing(sandbox.id)
+    expect(awake.power).toBeUndefined()
+    expect(awake.error).toBeUndefined()
+  })
+
   it("installs Alpha on the ephemeral disk and reinstalls from the same channel on wake", async () => {
     const world = await fakeSandboxWorld()
     Object.assign(world.provider, { ephemeralInstallDir: "/opt/codevisor/server" })

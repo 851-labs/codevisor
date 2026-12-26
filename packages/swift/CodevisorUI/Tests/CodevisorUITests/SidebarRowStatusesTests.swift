@@ -56,6 +56,20 @@ struct SidebarRowStatusesTests {
     #expect(statuses.status(of: row.id) == .restoring)
   }
 
+  @Test(arguments: [SandboxPower.paused, .waking])
+  func sleepingSandboxDoesNotReportStaleWork(power: SandboxPower) {
+    var chat = main
+    chat.sidebarState = .inProgress
+    chat.sidebarStateChangedAt = start
+    let activity = SidebarChatActivity(session: chat, isWorking: true, isSettingUp: true, sandboxPower: power)
+    #expect(!activity.isWorking)
+    #expect(activity.workingSince == nil)
+    #expect(status([main.id: activity]) == nil)
+    let child = subAgent()
+    #expect(status([child.id: activity], chats: [child]) == nil)
+    #expect(SidebarChatActivity(session: chat, isWorking: true).workingSince == start)
+  }
+
   @Test func idleChatsShowNothing() {
     #expect(status([main.id: SidebarChatActivity()]) == nil)
   }

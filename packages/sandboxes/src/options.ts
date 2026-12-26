@@ -4,13 +4,20 @@ import {
   type SandboxFieldMaximums,
   type SandboxFieldValues
 } from "./fields.js"
-import type { SandboxProviderDefinition } from "./provider.js"
+import type { SandboxProviderDefinition, SandboxProfileLimits } from "./provider.js"
 
 export const readProfileOptions = (
   definition: SandboxProviderDefinition,
   raw: Readonly<Record<string, unknown>>,
-  maximums: SandboxFieldMaximums = {}
-): SandboxFieldValues => readFields(cappedFields(definition.profileFields, maximums), raw)
+  maximums: SandboxFieldMaximums = {},
+  choices?: SandboxProfileLimits["choices"]
+): SandboxFieldValues => {
+  const fields = definition.profileFields.map((field) => {
+    const offered = choices?.[field.key]
+    return offered ? { ...field, choices: offered } : field
+  })
+  return readFields(cappedFields(fields, maximums), raw)
+}
 
 export const readAccountValues = (
   definition: SandboxProviderDefinition,

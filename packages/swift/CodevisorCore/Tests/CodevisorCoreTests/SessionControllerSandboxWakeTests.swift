@@ -35,6 +35,15 @@ struct SessionControllerSandboxWakeTests {
     #expect(fixture.owner.wokenIds == ["sbx"])
   }
 
+  @Test("A change in sandbox presence refreshes its power even if its owner stays online")
+  func presenceRefreshesSandboxPower() throws {
+    let fixture = try WakeFixture()
+    defer { fixture.tearDown() }
+    let key = fixture.machines.sandboxMachineProfilesLoadKey
+    fixture.comeOnline()
+    #expect(fixture.machines.sandboxMachineProfilesLoadKey != key)
+  }
+
   @Test("A failed wake lets the bot retry the same message immediately")
   func retryAfterWakeFailure() async throws {
     let fixture = try WakeFixture()
@@ -57,6 +66,24 @@ struct SessionControllerSandboxWakeTests {
     await fixture.chat.promptRequests.cancellableWait()
     #expect(fixture.owner.wokenIds == ["sbx", "sbx"])
     #expect(fixture.chat.promptedTexts == ["try again"])
+  }
+
+  @Test("A refused wake shows the provider's reason and keeps the message for retry", arguments: [true, false])
+  func asyncWakeFailure(notified: Bool) async throws {
+    let fixture = try WakeFixture()
+    defer { fixture.tearDown() }
+    await fixture.machines.loadSandboxMachineProfiles()
+    fixture.controller.composerText = "try again"
+    await fixture.controller.send()
+    await fixture.owner.wakes.cancellableWait()
+    let reason = "No GPU is available on this Pod’s host. Try again later."
+    fixture.owner.failWake(reason)
+    if notified { await fixture.machines.loadSandboxMachineProfiles() }
+    await awaitObserved { fixture.controller.sandboxWakeFailure != nil }
+    #expect(fixture.controller.sandboxWakeFailure == reason)
+    #expect(fixture.controller.sandboxPower == .paused)
+    #expect(fixture.controller.hasUnsentMessages)
+    #expect(fixture.chat.promptedTexts.isEmpty)
   }
 
   @Test("Sending waits for owner confirmation even if the wake notification is missed", arguments: [true, false])
@@ -262,6 +289,7 @@ private final class WakeFixture {
 private final class WakeOwnerFakeServerClient: CodevisorServerClienting, @unchecked Sendable {
   private let lock = NSLock()
   private var _power: String? = "paused"
+  private var wakeError: String?
   private var _wokenIds: [String] = []
   let wakes = TestSignal()
 
@@ -273,10 +301,11 @@ private final class WakeOwnerFakeServerClient: CodevisorServerClienting, @unchec
   }
 
   func sandboxes() async throws -> [ServerSandbox] {
-    [
+    let (power, error) = lock.withLock { (_power, wakeError) }
+    return [
       ServerSandbox(
         id: "sbx", vendor: "modal", name: "Modal", state: "ready", profileId: "modal", deviceId: "sandbox",
-        power: power)
+        power: power, error: error)
     ]
   }
 
@@ -285,6 +314,13 @@ private final class WakeOwnerFakeServerClient: CodevisorServerClienting, @unchec
   }
 
   private var refuse = false
+
+  func failWake(_ reason: String) {
+    lock.withLock {
+      _power = "paused"
+      wakeError = reason
+    }
+  }
 
   func refuseNextWake() {
     lock.withLock { refuse = true }
