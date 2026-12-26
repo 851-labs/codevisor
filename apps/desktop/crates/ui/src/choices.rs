@@ -1,8 +1,8 @@
 use crate::{Activate, column, icon, muted, row};
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, InputPreference, IntoElement,
-    KeyDownEvent, KeystrokeEvent, Render, Role, ScrollStrategy, Subscription,
-    UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
+    AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, IntoElement, KeyDownEvent,
+    Render, Role, ScrollStrategy, Subscription, UniformListScrollHandle, Window, div, prelude::*,
+    px, uniform_list,
 };
 use gpui_component::{
     ActiveTheme, Icon, IconName, Sizable,
@@ -159,37 +159,18 @@ impl Picker {
         }
     }
 
-    pub fn with_inline_navigation(self, cx: &mut Context<Self>) -> Self {
-        cx.subscribe(&self.input, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::Focus => {
-                let listener = cx.listener(Self::navigate);
-                this.inline_keys = Some(cx.intercept_keystrokes(listener));
-            }
-            InputEvent::Blur => this.inline_keys = None,
-            _ => {}
-        })
-        .detach();
+    pub fn with_inline_navigation(mut self, cx: &mut Context<Self>) -> Self {
+        self.inline_keys = Some(Movement::listen(&self.input, cx, Self::navigate));
         self
     }
 
-    fn navigate(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(movement) = Movement::inline(&event.keystroke, cfg!(target_os = "macos")) else {
-            return;
-        };
-        let input = self.input.read(cx);
-        if event.input_preference == InputPreference::CharacterInput
-            || !input.focus_handle(cx).is_focused(window)
-            || input.is_composing()
-        {
-            return;
-        }
-        cx.stop_propagation();
-        window.prevent_default();
+    fn navigate(&mut self, movement: Movement, _: &mut Window, cx: &mut Context<Self>) -> bool {
         let next = movement.cycle(self.cursor, self.matches.len());
         if next != self.cursor {
             self.select(next);
             cx.notify();
         }
+        true
     }
 
     fn select(&mut self, index: usize) {

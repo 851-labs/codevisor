@@ -1,4 +1,8 @@
-use gpui::{Keystroke, Modifiers};
+use gpui::{
+    Context, Entity, Focusable, InputPreference, Keystroke, KeystrokeEvent, Modifiers,
+    Subscription, Window,
+};
+use gpui_component::input::{InputEvent, InputState};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Movement {
@@ -9,6 +13,38 @@ pub enum Movement {
 }
 
 impl Movement {
+    pub fn listen<T: 'static>(
+        input: &Entity<InputState>,
+        cx: &mut Context<T>,
+        apply: fn(&mut T, Self, &mut Window, &mut Context<T>) -> bool,
+    ) -> Subscription {
+        let mut keys = None;
+        cx.subscribe(input, move |_, input, event: &InputEvent, cx| match event {
+            InputEvent::Focus if keys.is_none() => {
+                let input = input.downgrade();
+                let listener = cx.listener(move |view, event: &KeystrokeEvent, window, cx| {
+                    let Some(movement) = Self::inline(&event.keystroke, cfg!(target_os = "macos"))
+                    else {
+                        return;
+                    };
+                    let Some(input) = input.upgrade() else { return };
+                    let input = input.read(cx);
+                    if event.input_preference != InputPreference::CharacterInput
+                        && input.focus_handle(cx).is_focused(window)
+                        && !input.is_composing()
+                        && apply(view, movement, window, cx)
+                    {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                    }
+                });
+                keys = Some(cx.intercept_keystrokes(listener));
+            }
+            InputEvent::Blur => keys = None,
+            _ => {}
+        })
+    }
+
     pub fn resolve(key: &str, modifiers: Modifiers) -> Option<Self> {
         if modifiers == Modifiers::control() {
             return match key {
@@ -29,7 +65,7 @@ impl Movement {
         }
     }
 
-    pub(super) fn inline(stroke: &Keystroke, mac: bool) -> Option<Self> {
+    fn inline(stroke: &Keystroke, mac: bool) -> Option<Self> {
         let modifiers = Modifiers {
             function: false,
             ..stroke.modifiers
@@ -50,7 +86,7 @@ impl Movement {
         }
     }
 
-    pub(super) fn cycle(self, current: usize, count: usize) -> usize {
+    pub fn cycle(self, current: usize, count: usize) -> usize {
         let last = count.saturating_sub(1);
         match self {
             Self::Up if current == 0 => last,
