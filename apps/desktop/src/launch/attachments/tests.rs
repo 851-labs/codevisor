@@ -3,6 +3,67 @@ use crate::{drafts::Drafts, profile::ServerState};
 use gpui::{ExternalPaths, Image};
 use uuid::Uuid;
 
+#[tokio::test]
+async fn mixed_copies_keep_good_files_in_order_and_identify_only_the_rejected_source()
+-> anyhow::Result<()> {
+    let input = tempfile::tempdir()?;
+    let profile = tempfile::tempdir()?;
+    let root = profile.path().join("attachments");
+    let names = ["one.txt", "oversized.bin", "missing.txt", "two.txt"];
+    for name in [names[0], names[3]] {
+        std::fs::write(input.path().join(name), name)?;
+    }
+    std::fs::File::create(input.path().join(names[1]))?.set_len(501 * 1024 * 1024)?;
+    let mut attachments = Attachments::default();
+    attachments.enqueue(names.map(|name| Source::File(input.path().join(name))));
+    assert_eq!(attachments.slots(0), LIMIT - 4);
+    let mut good = Vec::new();
+    let mut errors = Vec::new();
+    while let Some(job) = attachments.queued.pop_front() {
+        match job.prepare(root.clone()).await {
+            Ok(pending) => {
+                let mut files = pending.files()?;
+                assert_eq!(files.len(), 1);
+                good.push(files.remove(0).name);
+                pending.keep();
+            }
+            Err(error) => errors.push(error.to_string()),
+        }
+    }
+    assert_eq!(good, ["one.txt", "two.txt"]);
+    assert_eq!(errors.len(), 2);
+    assert!(errors[0].contains(names[1]) && errors[0].contains("500 MB"));
+    assert!(errors[1].contains(names[2]));
+    assert!(
+        !errors
+            .iter()
+            .any(|e| e.contains(input.path().to_str().unwrap()))
+    );
+    assert_eq!(std::fs::read_dir(root)?.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn cancelling_a_loading_item_cannot_remove_another_choice_with_the_same_name() {
+    let mut attachments = Attachments::default();
+    attachments.enqueue([Source::File("a.txt".into()), Source::File("a.txt".into())]);
+    let first = attachments.queued.pop_front().unwrap().ticket;
+    let second = attachments.queued.front().unwrap().ticket.clone();
+    assert_ne!(first.id, second.id);
+    attachments.staging = Some(Copying {
+        field: Field::Opening,
+        ticket: first.clone(),
+        _task: Task::ready(()),
+    });
+    assert!(attachments.is_copying(first.id));
+    assert!(attachments.cancel_copy(second.id));
+    assert!(!attachments.cancel_copy(second.id));
+    assert!(attachments.is_copying(first.id));
+    assert!(attachments.cancel_copy(first.id));
+    assert!(!attachments.is_copying(first.id));
+    assert_eq!(attachments.slots(0), LIMIT);
+}
+
 #[test]
 fn runner_pastes_leave_text_to_the_editor_and_reject_files_and_images() {
     let text = ClipboardItem::new_string("Keep this prompt".into());
@@ -40,20 +101,20 @@ fn no_drop_can_fit_after_a_corrupt_or_full_staged_count() {
 fn annotations_share_slots_with_queued_and_staging_files() {
     let mut attachments = Attachments::default();
     assert!(attachments.fits(LIMIT - 1, 1));
-    attachments.queued.push(Source::NamedImage(
-        "marked.png".into(),
-        Arc::new(Image::empty()),
-    ));
+    attachments.enqueue([
+        Source::NamedImage("marked.png".into(), Arc::new(Image::empty())),
+        Source::File("other.txt".into()),
+    ]);
     assert!(!attachments.fits(LIMIT - 1, 1));
-    attachments.staging = Some(Batch {
+    attachments.staging = Some(Copying {
         field: Field::Opening,
         _task: Task::ready(()),
-        count: 2,
+        ticket: copying::Ticket::new(&Source::File("stage.txt".into())),
     });
     assert!(!attachments.fits(LIMIT - 3, 1));
     assert!(attachments.fits(LIMIT - 4, 1));
     attachments.staging = None;
-    assert!(attachments.fits(LIMIT - 2, 1));
+    assert!(attachments.fits(LIMIT - 3, 1));
 }
 
 #[tokio::test]
@@ -118,10 +179,10 @@ fn handoff_is_idle_unless_a_picker_or_a_copy_still_owns_the_composer() {
     state.resume_chat();
     assert_eq!(wait.try_recv(), Err(TryRecvError::Empty));
     state.picking = false;
-    state.staging = Some(Batch {
+    state.staging = Some(Copying {
         field: Field::FollowUp,
         _task: Task::ready(()),
-        count: 1,
+        ticket: copying::Ticket::new(&Source::File("waiting.txt".into())),
     });
     state.resume_chat();
     assert_eq!(wait.try_recv(), Err(TryRecvError::Empty));

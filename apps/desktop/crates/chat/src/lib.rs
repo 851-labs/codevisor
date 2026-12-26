@@ -3,7 +3,8 @@ mod attachments;
 pub use attachments::{
     FileStore as AttachmentStore, PickedAttachments, PickedFile, is_photo, pick_attachments,
     thumbnail::{
-        attachment_strip, attachment_tile, remove_attachment_button, staged_attachment_face,
+        attachment_strip, attachment_tile, preparing_attachment_face, remove_attachment_button,
+        staged_attachment_face,
     },
 };
 mod bot;

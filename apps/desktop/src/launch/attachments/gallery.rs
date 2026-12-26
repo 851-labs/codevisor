@@ -20,7 +20,7 @@ impl Attachments {
     }
 
     fn reserved(&self) -> usize {
-        self.staging.as_ref().map_or(0, |batch| batch.count) + self.queued.len()
+        usize::from(self.staging()) + self.queued.len()
     }
 
     pub(super) fn slots(&self, staged: usize) -> usize {
@@ -87,9 +87,7 @@ impl Launcher {
                         "Attach up to {LIMIT} files per message."
                     );
                     this.attachments.error = None;
-                    this.attachments
-                        .queued
-                        .push(Source::NamedImage(name, image));
+                    this.attachments.enqueue([Source::NamedImage(name, image)]);
                     this.stage_next(field, cx);
                     Ok(())
                 })?

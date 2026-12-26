@@ -257,9 +257,7 @@ impl Launcher {
         let clipboard = composer::quote_clipboard(&self.editor);
         let input = column()
             .gap(px(4.))
-            .when(!self.draft.files.is_empty(), |d| {
-                d.child(self.thumbnails(cx))
-            })
+            .when(self.has_thumbnails(), |d| d.child(self.thumbnails(cx)))
             .child(
                 clipboard
                     .mx(px(-4.))
@@ -332,9 +330,7 @@ impl Launcher {
             })
             .child(div().flex_1())
             .when(
-                self.sending.is_some()
-                    || self.attachments.staging()
-                    || matches!(self.promotion, Promotion::Running { .. }),
+                self.sending.is_some() || matches!(self.promotion, Promotion::Running { .. }),
                 |d| d.child(Spinner::new().small()),
             )
             .child(
