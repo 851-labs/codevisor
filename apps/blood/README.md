@@ -1,0 +1,37 @@
+# Codevisor Blood development client
+
+This experimental native desktop client uses Blood and its UI package. It runs independently of the shipping clients. Development has been verified on Apple silicon with Blood 0.0.24 and this repository's Node and Bun dependencies.
+
+## Start the client
+
+Install [Blood 0.0.24](https://github.com/anomalyco/blood/releases/tag/v0.0.24) on your PATH or set `BLOOD_BIN` to the absolute path of the compiler. Fetch the locked toolchain packages once from the client directory. Use a cache outside the checkout.
+
+```sh
+(cd apps/blood && "${BLOOD_BIN:-blood}" --frozen pkg fetch)
+node apps/blood/dev.mjs run
+```
+
+The default launch opens an offline New Chat window. The build goes to `tmp/blood/build`. On macOS the development bundle identity is specific to this checkout.
+
+For a comparison against Swift, start `bun run dev` in the checkout. In another terminal, run the following command.
+
+```sh
+node apps/blood/dev.mjs run --worktree
+```
+
+The launcher reads the checkout's server port record and verifies the local process, boot, health and machine identity. It requests navigation and available models at launch. Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It omits live generation, raw tool output, files and attributed messages. It makes no server writes.
+
+Use Command-B for the sidebar and Command-N to return to your draft. Choose a project and a model, type to filter models, then press Return to accept the first filtered match. Drafts and selections last for the current run. Reopen a chat for fresh text and restart the client to refresh the workspace list or catalog.
+
+The reader currently supports ordinary worktree chats. Sending, attachments, full Markdown and tool rendering, interactive bot pages, live synchronization, settings and other pane types are still missing. The app currently uses a light theme.
+
+## Verify a change
+
+```sh
+node apps/blood/dev.mjs check
+node apps/blood/dev.mjs lint
+node apps/blood/dev.mjs test
+node --test apps/blood/*.test.mjs
+```
+
+For comparisons, use the [desktop screenshot tool](../desktop/README.md#compare-with-swift). Match the machine, sidebar state, project, model, reasoning selection and display scale before comparing windows.

@@ -1,0 +1,149 @@
+namespace codevisor
+
+enum Msg {
+    ToggleSidebar
+    Mode { bots: bool }
+    Compose
+    Workspace { index: u64 }
+    SideChat { workspace: u64, index: u64 }
+    Poll
+    Open { menu: Menu }
+    SelectModel { choice: Choice }
+    Reasoning { index: u64 }
+    Filter { query: str }
+    Project { index: Option<u64> }
+    Dismiss
+    Edit { change: ui.FieldChange }
+}
+
+struct State {
+    sidebar: bool = true
+    bots: bool = false
+    draft: ui.TextField = ui.TextField {}
+    navigation: Navigation = Navigation {}
+    icons: Vec<ui.ImageId> = []
+    workspace: Option<u64> = .None
+    chat: u64 = 0
+    reader: Reader = Reader {}
+    project: Option<u64> = .None
+    menu: Menu = .Closed
+    query: str = ""
+    model: Option<Choice> = .None
+    effort: Option<u64> = .None
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .ToggleSidebar => s.sidebar = !s.sidebar
+        .Mode { bots } => {
+            s.bots = bots
+            request(mut s)
+            s.menu = .Closed
+        }
+        .Open { menu } => {
+            s.menu = if s.menu == menu { .Closed } else { menu }
+            if s.menu is .Models {
+                s.query = ""
+                cmds.focus(ui.key("root").child("main").child("form").child("models").child("filter").child("search"))
+            }
+        }
+        .Filter { query } => s.query = move query
+        .SelectModel { choice } => {
+            select_model(mut s, choice)
+            s.menu = .Closed
+        }
+        .Reasoning { index } => {
+            if s.model is .Some(choice) && index < s.navigation.catalog[choice.provider].efforts.len() {
+                s.effort = .Some(index)
+            }
+            s.menu = .Closed
+        }
+        .Dismiss => s.menu = .Closed
+        .Project { index } => {
+            s.project = index
+            s.menu = .Closed
+        }
+        .Workspace { index } => {
+            if index < s.navigation.workspaces.len() {
+                s.workspace = .Some(index)
+                s.chat = 0
+                request(mut s)
+                s.menu = .Closed
+            }
+        }
+        .Poll => {}
+        .SideChat { workspace, index } => {
+            if workspace < s.navigation.workspaces.len() && index < s.navigation.workspaces[workspace].chats.len() {
+                s.workspace = .Some(workspace)
+                s.chat = index
+                request(mut s)
+                s.menu = .Closed
+            }
+        }
+        .Compose => {
+            s.bots = false
+            s.workspace = .None
+            s.chat = 0
+            request(mut s)
+            s.menu = .Closed
+            cmds.focus(ui.key("root").child("main").child("form").child("card").child("content").child("input"))
+        }
+        .Edit { change } => { let _ = s.draft.apply_change(change) }
+    }
+    move cmds
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let width = v.width()
+    let height = v.height()
+    let visible = s.sidebar && width >= 660.0
+    let inset: f32 = if visible { 270.0 } else { 0.0 }
+    let root = v.style(ui.Style { bg: .Some(ink(0xffffff)) })
+    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        if visible { sidebar(s, mut v) }
+        v.col("main", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            header(s, visible, width - inset, mut v)
+            if !s.bots {
+                if s.workspace is .Some(index) {
+                    if s.reader.wanted.is_empty() {
+                        workspace_view(s.navigation.workspaces[index], mut v)
+                    } else {
+                        conversation(s, width - inset, mut v)
+                    }
+                } else {
+                    launcher(s, width - inset, height, mut v)
+                }
+            }
+        }
+    }
+    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
+    if s.menu != .Closed { v.key(.Escape, ui.Mods {}, .Dismiss) }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let (nav, live) = provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() > 0 && (args[0] == "--snapshot" || args[0] == "--reader") {
+            let input = packet()?
+            (std.json.decode<Navigation>(input)?, args[0] == "--reader")
+        } else { (Navigation {}, false) }
+    }
+    provide { ui.WindowHost } {
+        let mode = ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 420.0, min_h_pt: 320.0 }
+        let window = ui.Window.open(1280.0, 820.0, "Codevisor Blood", .Light, mode)
+        if !window.is_open() { return 2u8 }
+        defer window.close()
+        let icons = upload_icons(mut window, nav.artwork)
+        let state = State { navigation: move nav, icons: move icons }
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        if live {
+            provide { std.tasks.PoolTasks, std.sys.Host } {
+                serve(mut window, mut scene, mut state)
+            }
+        } else {
+            window.run_with(mut scene, mut state, 16, draw, on)
+        }
+        0u8
+    }
+}

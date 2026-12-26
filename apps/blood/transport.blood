@@ -1,0 +1,97 @@
+namespace codevisor
+
+@derive(std.Json) struct Line {
+    user: bool
+    seconds: i64 = -1
+    text: str
+}
+
+@derive(std.Json) struct Reply {
+    session: str
+    ok: bool
+    lines: Vec<Line> = []
+}
+
+fn packet() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let data = std.bytes.Bytes.new()
+    while data.len() < 1048576 {
+        let count = std.sys.Stdio.read_in_max(mut data, 1048576 - data.len())?
+        if count == 0 { return data.to_str()? }
+        if data.byte(data.len() - 1) == 10u8 { return data.to_str()? }
+    }
+    ""
+}
+
+fn query(session: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let bytes = std.bytes.of_str("${session}\n")
+    std.sys.Stdio.write_out(bytes)?
+    std.json.decode<Reply>(packet()?)?
+}
+
+fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) needs { std.sys.Stdio } {
+    loop {
+        let session = requests.recv() ?? ""
+        if session.is_empty() { break }
+        let reply = query(session) ?? Reply { session: session.clone(), ok: false }
+        let _ = replies.send(move reply)
+    }
+}
+
+fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost } {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    scope {
+        let worker = fork { receive(requests, replies) }
+        window.run_with(mut scene, mut state, 16, draw, |mut s, move m, move cmds| {
+            let tick = m is .Poll
+            let next = on(mut s, move m, move cmds)
+            pump(mut s.reader, requests, replies, tick, mut next)
+            move next
+        })
+        requests.close()
+        replies.close()
+        let _ = std.tasks.Task.join_ok(move worker)
+    }
+}
+
+struct Reader {
+    wanted: str = ""
+    pending: bool = false
+    superseded: bool = false
+    reply: Option<Reply> = .None
+}
+
+fn request(mut s: State) {
+    s.reader.superseded = s.reader.pending
+    s.reader.wanted = ""
+    s.reader.reply = .None
+    if s.bots { return }
+    let .Some(i) = s.workspace else { return }
+    if s.chat < s.navigation.workspaces[i].chats.len() {
+        s.reader.wanted = s.navigation.workspaces[i].chats[s.chat].id.clone()
+    }
+}
+
+fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if r.pending {
+        if !tick { return }
+        if replies.try_recv() is .Ok(reply) {
+            r.pending = false
+            if !r.superseded {
+                if reply.session == r.wanted {
+                    r.reply = .Some(move reply)
+                } else {
+                    r.reply = .Some(Reply { session: r.wanted.clone(), ok: false })
+                }
+            }
+        }
+    }
+    if !r.pending && !r.wanted.is_empty() && r.reply is .None {
+        r.pending = requests.try_send(r.wanted.clone()) is .Ok
+        r.superseded = false
+        if !r.pending { r.reply = .Some(Reply { session: r.wanted.clone(), ok: false }) }
+    }
+    if r.pending { cmds.after(std.time.millis(32), .Poll) }
+}

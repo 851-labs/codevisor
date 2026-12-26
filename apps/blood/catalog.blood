@@ -1,0 +1,166 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum Menu { Closed, Projects, Models, Effort }
+@derive(Copy, Eq) struct Choice { provider: u64, model: u64 }
+@derive(std.Json) struct Provider {
+    id: str
+    name: str
+    models: Vec<OptionItem>
+    efforts: Vec<OptionItem>
+    effort: str
+}
+
+@derive(std.Json) struct OptionItem { id: str, name: str }
+
+fn upload_icons(mut window: ui.Window, artwork: Vec<Vec<u8>>) -> Vec<ui.ImageId> needs { ui.WindowHost } {
+    let icons = Vec.new<ui.ImageId>()
+    for i in 0..artwork.len() {
+        if artwork[i].len() != 1024 {
+            icons.push(ui.ImageId.none())
+            continue
+        }
+        let bytes = Vec.with_capacity<u8>(4096)
+        for j in 0..1024u64 {
+            bytes.push(145u8)
+            bytes.push(145u8)
+            bytes.push(145u8)
+            bytes.push(artwork[i][j])
+        }
+        icons.push(window.upload_image(bytes, 32, 32))
+    }
+    move icons
+}
+
+fn select_model(mut s: State, choice: Choice) {
+    if choice.provider >= s.navigation.catalog.len() { return }
+    if choice.model >= s.navigation.catalog[choice.provider].models.len() { return }
+    if s.model is .Some(old) && old.provider == choice.provider {
+        s.model = .Some(choice)
+        return
+    }
+    s.model = .Some(choice)
+    s.effort = .None
+    for i in 0..s.navigation.catalog[choice.provider].efforts.len() {
+        if s.navigation.catalog[choice.provider].efforts[i].id == s.navigation.catalog[choice.provider].effort {
+            s.effort = .Some(i)
+        }
+    }
+}
+
+fn model_controls(s: State, mut v: ui.View<Msg>) {
+    let row = ui.Box { h: .Fill, w: .Hug, gap: 5.0, align: .Center }
+    v.row("model", row) { mut v =>
+        if !s.navigation.catalog.is_empty() { v.on_click(.Open { menu: .Models }) }
+        if s.model is .Some(current) {
+            if current.provider < s.icons.len() && !s.icons[current.provider].is_none() {
+                v.image("harness", ui.Size { w: 16.0, h: 16.0 }, s.icons[current.provider])
+            }
+            let m = s.navigation.catalog[current.provider].models[current.model].name.clone()
+            compact(mut v, "label", m, 12.0, ui.FACE_MEDIUM, 148.0, 0x000000)
+        } else {
+            label(mut v, "label", "Select a model", 12.0, ui.FACE_MEDIUM, 0x242424)
+        }
+    }
+    if s.model is .Some(choice) && !s.navigation.catalog[choice.provider].efforts.is_empty() {
+        v.row("reasoning", row) { mut v =>
+            v.on_click(.Open { menu: .Effort })
+            if s.effort is .Some(i) {
+                compact(mut v, "effort", s.navigation.catalog[choice.provider].efforts[i].name, 12.0, ui.FACE_REGULAR, 70.0, 0x888888)
+            } else {
+                label(mut v, "effort", "Reasoning", 12.0, ui.FACE_REGULAR, 0x888888)
+            }
+        }
+    }
+}
+
+fn matches(text: str, query: str) -> bool {
+    if query.is_empty() { return true }
+    if query.len() > text.len() { return false }
+    for start in 0..(text.len() - query.len() + 1) {
+        let identical = for j in 0..query.len() {
+            if lower(text.byte(start + j)) != lower(query.byte(j)) { break false }
+        } else { true }
+        if identical { return true }
+    }
+    false
+}
+
+priv fn lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+fn filtered_models(catalog: Vec<Provider>, query: str) -> Vec<Choice> {
+    let results = Vec.new<Choice>()
+    for i in 0..catalog.len() {
+        let all = matches(catalog[i].name, query)
+        for j in 0..catalog[i].models.len() {
+            if all || matches(catalog[i].models[j].name, query) || matches(catalog[i].models[j].id, query) {
+                results.push(Choice { provider: i, model: j })
+            }
+        }
+    }
+    move results
+}
+
+fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
+    let panel = v.style(glass(14.0))
+    v.col("models", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(5.0), style: panel }) { mut v =>
+        let field = v.style(ui.Style { radius: 14.0, bg: .Some(ink(0xe3e3e3)) })
+        v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: field }) { mut v =>
+            symbol(mut v, "icon", "magnifyingglass", 13.0, 15.0, 0x767676)
+            let search = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+            v.field("search", "Search", s.query, ui.FieldSpec { h: .Fixed(28.0), style: search }, |move query| .Filter { query: move query })
+        }
+        let results = filtered_models(s.navigation.catalog, s.query)
+        if results.is_empty() {
+            v.row("empty", ui.Box { h: .Fixed(52.0), justify: .Center, align: .Center }) { mut v =>
+                label(mut v, "label", "No matching models", 13.0, ui.FACE_REGULAR, 0x767676)
+            }
+        } else {
+            let filtered = !s.query.is_empty()
+            if filtered { v.key(.Enter, ui.Mods {}, .SelectModel { choice: results[0] }) }
+            v.scroll("results:${s.query}", ui.Box { h: .Fill }) { mut v =>
+                for i in 0..results.len() {
+                    let choice = results[i]
+                    let section = i == 0 || choice.provider != results[i - 1].provider
+                    model_item(s.navigation.catalog[choice.provider], choice, s.model == .Some(choice), section, filtered && i == 0, mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn model_item(provider: Provider, choice: Choice, selected: bool, heading: bool, active: bool, mut v: ui.View<Msg>) {
+    if heading {
+        v.row(provider.id, ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(25.0, 0.0) }) { mut v =>
+            compact(mut v, "provider", provider.name, 12.0, ui.FACE_REGULAR, 292.0, 0x828282)
+        }
+    }
+    let style = selection(mut v, active)
+    let i = choice.model
+    v.row("${provider.id}:${provider.models[i].id}", ui.Box { h: .Fixed(24.0), align: .Center, style }) { mut v =>
+        v.on_click(.SelectModel { choice })
+        v.describe_click_label(provider.models[i].name)
+        if selected {
+            symbol(mut v, "check", "checkmark", 12.0, 24.0, 0x242424)
+        } else { v.spacer("spacing", .Fixed(24.0), .Fill) }
+        single_line(mut v, "title", provider.models[i].name, 13.0, 308.0, 0x242424)
+    }
+}
+
+fn effort_menu(s: State, height: f32, mut v: ui.View<Msg>) {
+    let .Some(choice) = s.model else { return }
+    let count = s.navigation.catalog[choice.provider].efforts.len()
+    let h = count.to_f32() * 26.0 + 12.0
+    let limit = if h > height { height } else { h }
+    let style = v.style(glass(12.0))
+    v.scroll("efforts", ui.Box { w: .Fixed(190.0), h: .Fixed(limit), pad: ui.Insets.all(6.0), style }) { mut v =>
+        for i in 0..count {
+            let item = selection(mut v, s.effort == .Some(i))
+            v.row_ix(i, ui.Box { h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: item }) { mut v =>
+                v.on_click(.Reasoning { index: i })
+                compact(mut v, "name", s.navigation.catalog[choice.provider].efforts[i].name, 13.0, ui.FACE_REGULAR, 158.0, 0x242424)
+            }
+        }
+    }
+}

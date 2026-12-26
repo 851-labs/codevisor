@@ -1,0 +1,72 @@
+namespace codevisor
+
+test "sidebar visibility follows the toolbar and command B" {
+    let state = State {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut state, .Activate { id: ui.key("root").child("sidebar").child("header").child("toggle") }, draw, on)
+    assert !state.sidebar
+    scene.input_with(mut state, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert state.sidebar
+}
+
+test "new chat centers the card and keeps it inside narrow windows" {
+    assert form_width(1010.0) == 720.0
+    assert form_width(500.0) == 468.0
+    assert form_width(20.0) == 0.0
+}
+
+test "the draft and selected project survive a trip through a workspace" {
+    let workspace = Workspace { name: "Build", project: "Code", id: "w" }
+    let project = Project { name: "Code", id: "p" }
+    let nav = Navigation { projects: [move project], workspaces: [move workspace] }
+    let state = State { navigation: move nav, draft: ui.TextField { value: "Draft" } }
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let root = ui.key("root")
+    let form = root.child("main").child("form")
+    scene.input_with(mut state, .Activate { id: form.child("options").child("project") }, draw, on)
+    assert state.menu == .Projects
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut state, .Activate { id: form.child("projects").child("p") }, draw, on)
+    assert state.project == .Some(0)
+    assert state.menu == .Closed
+    let list = root.child("sidebar").child("workspaces")
+    scene.input_with(mut state, .Activate { id: list.child("w") }, draw, on)
+    assert state.workspace == .Some(0)
+    scene.input_with(mut state, .Activate { id: list.child("new") }, draw, on)
+    assert state.workspace is .None
+    assert state.draft.value == "Draft"
+    assert state.project == .Some(0)
+}
+
+test "transcript has twenty four point gutters and an eight hundred thirty two point column" {
+    assert transcript_width(1280.0) == 832.0
+    assert transcript_width(1010.0) == 832.0
+    assert transcript_width(420.0) == 372.0
+}
+
+test "elapsed labels use completed turn times" {
+    assert worked(-1) == ""
+    assert worked(0) == "Worked for a moment"
+    assert worked(7) == "Worked for 7s"
+    assert worked(65) == "Worked for 1m 5s"
+}
+
+test "desktop composer stays centered with and without the sidebar" {
+    let state = State {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let card = ui.key("root").child("main").child("form").child("card")
+    let .Some(open) = scene.rect_of(card) else { assert false; return }
+    assert open.x == 415.0 && open.w == 720.0
+    assert open.h == 90.0 && open.y >= 342.0 && open.y < 345.0
+    scene.input_with(mut state, .Key { key: .Char {ch: 'b'}, mods: ui.Mods {cmd:true} }, draw, on)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let .Some(closed) = scene.rect_of(card) else { assert false; return }
+    assert closed.x == 280.0 && closed.w == 720.0
+    assert closed.y == open.y
+}
