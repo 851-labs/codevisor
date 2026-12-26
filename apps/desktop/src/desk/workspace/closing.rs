@@ -201,12 +201,10 @@ impl Desk {
             return;
         }
         if suppress {
-            self.profile.update(cx, |profile, _| {
-                profile
-                    .preferences
-                    .settings
-                    .confirm_before_closing_working_chat = false;
-                profile.save();
+            self.profile.update(cx, |profile, cx| {
+                profile.change_settings(cx, |settings| {
+                    settings.confirm_before_closing_working_chat = false
+                });
             });
         }
         self.notice = None;

@@ -233,9 +233,8 @@ impl Shell {
                         .settings
                         .alpha_updates_enabled
                         != preferences.alpha_updates_enabled;
-                    self.profile.update(cx, |profile, _| {
-                        profile.preferences.settings = preferences;
-                        profile.save();
+                    self.profile.update(cx, |profile, cx| {
+                        profile.change_settings(cx, |settings| *settings = preferences);
                     });
                     if changed {
                         for server in &self.desks {
