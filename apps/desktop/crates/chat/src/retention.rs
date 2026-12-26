@@ -1,13 +1,15 @@
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     rc::{Rc, Weak},
 };
 
 use desktop_core::ConnectionId;
 use gpui::{App, Context, Entity, Global};
 
-use crate::{ChatEvent, ChatPane, ComposerDraft, action::SessionApi, attachments::Chip};
+use crate::{
+    ChatEvent, ChatPane, ComposerDraft, action::SessionApi, attachments::Chip, question::Draft,
+};
 
 pub fn clear_retained_drafts(
     profile: &std::path::Path,
@@ -45,10 +47,17 @@ pub(crate) struct Retained {
     pub files: Vec<Entity<Chip>>,
 }
 
-type Entries = RefCell<HashMap<SessionKey, Retained>>;
+const SAVED_QUESTIONS: usize = 32;
 
 #[derive(Default)]
-struct Drafts(HashMap<ConnectionId, Rc<Entries>>);
+struct Entries {
+    drafts: HashMap<SessionKey, Retained>,
+    expanded: HashSet<SessionKey>,
+    questions: VecDeque<(SessionKey, Draft)>,
+}
+
+#[derive(Default)]
+struct Drafts(HashMap<ConnectionId, Rc<RefCell<Entries>>>);
 impl Global for Drafts {}
 
 impl Drafts {
@@ -71,7 +80,7 @@ impl Drafts {
 
 pub(crate) struct Retention {
     key: SessionKey,
-    entries: Weak<Entries>,
+    entries: Weak<RefCell<Entries>>,
 }
 
 impl Retention {
@@ -80,7 +89,11 @@ impl Retention {
     }
 
     pub fn take(&self) -> Option<Retained> {
-        self.entries.upgrade()?.borrow_mut().remove(&self.key)
+        self.entries
+            .upgrade()?
+            .borrow_mut()
+            .drafts
+            .remove(&self.key)
     }
 
     pub fn save(&self, draft: ComposerDraft, files: Vec<Entity<Chip>>) {
@@ -89,9 +102,53 @@ impl Retention {
         };
         let mut entries = entries.borrow_mut();
         if draft.is_empty() && files.is_empty() {
-            entries.remove(&self.key);
+            entries.drafts.remove(&self.key);
         } else {
-            entries.insert(self.key.clone(), Retained { draft, files });
+            entries
+                .drafts
+                .insert(self.key.clone(), Retained { draft, files });
+        }
+    }
+
+    pub fn progress_expanded(&self) -> bool {
+        self.entries
+            .upgrade()
+            .is_some_and(|entries| entries.borrow().expanded.contains(&self.key))
+    }
+
+    pub fn toggle_progress(&self) {
+        let Some(entries) = self.entries.upgrade() else {
+            return;
+        };
+        let expanded = &mut entries.borrow_mut().expanded;
+        if !expanded.remove(&self.key) {
+            expanded.insert(self.key.clone());
+        }
+    }
+
+    pub fn save_question(&self, draft: Draft) {
+        let Some(entries) = self.entries.upgrade() else {
+            return;
+        };
+        let questions = &mut entries.borrow_mut().questions;
+        questions.retain(|(key, _)| key != &self.key);
+        if draft.resumable() {
+            questions.push_front((self.key.clone(), draft));
+            questions.truncate(SAVED_QUESTIONS);
+        }
+    }
+
+    pub fn resume_question(&self, draft: &mut Draft) {
+        let Some(entries) = self.entries.upgrade() else {
+            return;
+        };
+        let questions = &mut entries.borrow_mut().questions;
+        if let Some(index) = questions.iter().position(|(key, _)| key == &self.key)
+            && let Some((_, saved)) = questions.remove(index)
+            && saved.request == draft.request
+        {
+            *draft = saved;
+            draft.info = None;
         }
     }
 
@@ -101,6 +158,9 @@ impl Retention {
         }
     }
 }
+
+#[cfg(test)]
+mod conversation_tests;
 
 #[cfg(test)]
 mod tests {

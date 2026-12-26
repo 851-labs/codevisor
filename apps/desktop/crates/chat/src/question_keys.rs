@@ -15,6 +15,10 @@ pub(crate) enum Command<'a> {
 }
 
 impl Draft {
+    pub fn transcript_shortcuts(&self) -> bool {
+        !self.request.questions.is_empty() && self.request.setup().is_none()
+    }
+
     pub fn key<'a>(&mut self, event: &'a KeyDownEvent) -> Option<Command<'a>> {
         let key = &event.keystroke;
         let modifiers = key.modifiers;
@@ -50,8 +54,7 @@ impl Draft {
                 Command::Advance
             }
             _ => {
-                if !self.current().options.is_empty()
-                    && !self.current().is_secret
+                if !self.current().is_secret
                     && let [digit @ b'1'..=b'9'] = semantic.as_bytes()
                     && usize::from(digit - b'0') <= count
                 {
@@ -65,10 +68,7 @@ impl Draft {
                     .key_char
                     .as_deref()
                     .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))?;
-                if self.request.inline()
-                    && !self.current().is_secret
-                    && !self.current().options.is_empty()
-                {
+                if self.request.inline() && !self.current().is_secret {
                     Command::Composer(text)
                 } else if self.type_answer(text) {
                     Command::Edit
@@ -106,14 +106,27 @@ mod tests {
     }
 
     #[test]
-    fn digits_are_literal_in_free_form_and_secret_answers_even_before_focus() {
-        for secret in [false, true] {
-            let mut q = draft(json!({"id":"input","allowsOther":true,"isSecret":secret}));
-            assert_eq!(q.key(&key("1")), Some(Command::Edit));
-            assert_eq!(q.text(), "1");
-            assert_eq!(q.key(&key("2")), Some(Command::Edit));
-            assert_eq!(q.answers().unwrap()["input"].answers, ["12"]);
+    fn free_form_questions_require_explicit_other_before_answering() {
+        let mut q = draft(json!({"id":"input","allowsOther":true,"options":[]}));
+        for text in ["W", "h", "y", "2", "?"] {
+            assert_eq!(q.key(&key(text)), Some(Command::Composer(text)));
+            assert_eq!(q.answers(), None);
         }
+        assert_eq!(q.key(&key("1")), Some(Command::Toggle(0)));
+        q.choose(0, true);
+        q.set_text("Blue".into());
+        assert_eq!(q.answers().unwrap()["input"].answers, ["Blue"]);
+        assert_eq!(q.key(&key("w")), Some(Command::Composer("w")));
+        assert_eq!(q.text(), "Blue");
+    }
+
+    #[test]
+    fn digits_are_literal_in_secret_answers_even_before_focus() {
+        let mut q = draft(json!({"id":"input","allowsOther":true,"isSecret":true}));
+        assert_eq!(q.key(&key("1")), Some(Command::Edit));
+        assert_eq!(q.text(), "1");
+        assert_eq!(q.key(&key("2")), Some(Command::Edit));
+        assert_eq!(q.answers().unwrap()["input"].answers, ["12"]);
         let mut secret = draft(json!({"id":"token","isSecret":true,"options":[{"label":"Skip"}]}));
         assert_eq!(secret.key(&key("1")), None);
         assert_eq!(secret.key(&key("a")), None);
@@ -192,6 +205,25 @@ mod tests {
                 q.answers().unwrap()["pick"].answers,
                 [if multi { "A" } else { "B" }]
             );
+        }
+    }
+
+    #[test]
+    fn plan_shortcuts_work_with_a_transcript_focus_but_setup_owns_its_own_keys() {
+        let mut q = Draft::new(crate::question::Request::plan());
+        assert!(q.transcript_shortcuts());
+        assert_eq!(q.key(&key("2")), Some(Command::Toggle(1)));
+        q.choose(1, true);
+        assert!(q.feedback());
+        q.request.approval = false;
+        assert!(q.transcript_shortcuts());
+        assert_eq!(q.key(&key("up")), Some(Command::Highlight));
+        assert_eq!(q.highlight, 0);
+        assert_eq!(q.key(&key("down")), Some(Command::Highlight));
+        assert_eq!(q.key(&key("enter")), Some(Command::Advance));
+        for presentation in ["computerUsePermissions", "browserExtensionWaiting"] {
+            let setup = draft(json!({"id":"input","presentation":presentation,"allowsOther":true}));
+            assert!(!setup.transcript_shortcuts());
         }
     }
 

@@ -110,6 +110,23 @@ impl Draft {
         }
     }
 
+    pub fn resumable(&self) -> bool {
+        self.request.inline()
+            && !self.request.approval
+            && !self.request.question_id.trim().is_empty()
+            && self.request.questions.iter().all(|spec| {
+                !spec.is_secret
+                    && !spec.is_approval
+                    && spec.presentation.is_none()
+                    && spec.plugin_setup.is_none()
+            })
+            && (self.page != 0
+                || self
+                    .responses
+                    .iter()
+                    .any(|response| !response.selected.is_empty() || !response.text.is_empty()))
+    }
+
     pub fn current(&self) -> &Spec {
         &self.request.questions[self.page]
     }
