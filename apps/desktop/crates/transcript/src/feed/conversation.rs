@@ -6,7 +6,7 @@ use serde_json::Value;
 
 impl Session {
     pub(super) fn load_failure(&self, error: anyhow::Error) -> Update {
-        if (self.capture || self.chat_connection.is_some())
+        if (self.capture || self.chat_connection.is_some() || self.bot.is_some())
             && let Some(scope) = crate::cache::revocation(&error)
         {
             return Update::ForgetSnapshot(scope);
@@ -36,7 +36,10 @@ impl Session {
 
     pub(super) fn install(&mut self, page: Page) {
         if self.capture {
-            self.preview = Some(crate::cache::Snapshot::capture(&page));
+            self.preview = Some(match &self.bot {
+                Some(log) => crate::cache::Snapshot::conversation(log, page.event_cursor),
+                None => crate::cache::Snapshot::capture(&page),
+            });
         }
         self.cursor = self.cursor.max(page.event_cursor);
         if let Some(mirror) = &mut self.mirror {
@@ -75,7 +78,12 @@ impl Session {
         let payload = &event.payload;
         if event.kind == "bot.message" {
             let message = bot_history::Message::deserialize(&payload["message"])?;
-            self.changed |= log.posted(&event.subject_id, message)?;
+            if log.posted(&event.subject_id, message)? {
+                self.changed = true;
+                if self.capture {
+                    self.preview = Some(crate::cache::Snapshot::conversation(log, event.id));
+                }
+            }
             self.refresh = true;
             return Ok(true);
         }
@@ -95,7 +103,11 @@ impl Session {
 
     pub(super) fn history_update(&mut self) -> Update {
         if let Some(log) = &self.bot {
-            return Update::Conversation(self.history.clone(), Box::new(log.clone()));
+            return Update::Conversation(
+                self.history.clone(),
+                Box::new(log.clone()),
+                self.preview.take(),
+            );
         }
         for turn in &self.history.turns {
             if turn.item.role == "assistant" {

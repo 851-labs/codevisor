@@ -1,7 +1,7 @@
 use super::{Log, Outbox, Typing};
 use crate::{
     TranscriptPane, bot_thread,
-    cache::Revocation,
+    cache::{Kind, Revocation},
     feed::Source,
     model::History,
     rows::{self, Disclosure, Line},
@@ -60,11 +60,11 @@ impl Log {
 
 impl TranscriptPane {
     pub fn set_bot_archived(&mut self, archived: bool, cx: &mut Context<Self>) {
+        if archived && self.cache.is_some() {
+            self.forget_snapshot(Revocation::Chat, cx);
+            cx.notify();
+        }
         let Some(conversation) = &mut self.conversation else {
-            if archived && self.cache.is_some() {
-                self.forget_snapshot(Revocation::Chat, cx);
-                cx.notify();
-            }
             return;
         };
         if conversation.archived == archived {
@@ -92,7 +92,13 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::open(client, session_id, Source::BotConversation, window, cx)
+        Self::open(
+            client,
+            session_id,
+            Source::BotConversation { capture: false },
+            window,
+            cx,
+        )
     }
 
     pub fn set_bot_conversation(&mut self, bot: bool, cx: &mut Context<Self>) {
@@ -109,14 +115,16 @@ impl TranscriptPane {
             previous.typing.release(cx);
         }
         let switching = self.feed.is_some();
-        let source = if bot {
+        if switching {
             self.forget_snapshot(Revocation::Chat, cx);
+        }
+        let kind = if bot { Kind::Bot } else { Kind::Chat };
+        let capture = self.host.is_some() && self.open_snapshot_cache(kind, cx);
+        let source = if bot {
             self.conversation = Some(Conversation::new(&self.client, &self.session_id, cx));
-            Source::BotConversation
+            Source::BotConversation { capture }
         } else {
-            Source::Chat {
-                capture: !switching && self.host.is_some() && self.open_snapshot_cache(cx),
-            }
+            Source::Chat { capture }
         };
         self.feed = Some(source.subscribe(&self.client, &self.session_id, cx));
         self.bot_thread = bot_thread::Page::Conversation;
