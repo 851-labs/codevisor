@@ -41,7 +41,6 @@ impl Shell {
             let owner = owner.clone();
             cx.defer(move |cx| {
                 let _ = main.update(cx, |_, window, cx| {
-                    tray::show(window, cx);
                     let _ = owner.update(cx, |shell, cx| shell.request_quit(window, cx));
                 });
             });
@@ -123,6 +122,8 @@ impl Shell {
         ) {
             return true;
         }
+        #[cfg(not(target_os = "macos"))]
+        tray::show(w, cx);
         crate::confirm::ask(
             crate::confirm::Question::Quit,
             w,

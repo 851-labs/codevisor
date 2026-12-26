@@ -145,10 +145,7 @@ impl Shell {
             MenuBarAction::Settings => {
                 self.open_settings(crate::desk::settings::Request::Open, window, cx)
             }
-            MenuBarAction::Quit => {
-                show(window, cx);
-                self.request_quit(window, cx);
-            }
+            MenuBarAction::Quit => self.request_quit(window, cx),
         }
     }
 }

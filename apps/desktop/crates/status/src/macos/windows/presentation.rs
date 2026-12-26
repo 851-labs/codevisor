@@ -35,6 +35,14 @@ impl WindowState {
         }
     }
 
+    fn app_window(self) -> bool {
+        self.style.contains(NSWindowStyleMask::Titled) && !self.panel
+    }
+
+    pub(super) fn can_host_quit(self) -> bool {
+        self.app_window() && self.visible && !self.minimized
+    }
+
     pub(super) fn hide_step(self, simple_fullscreen: bool) -> Step {
         if self.style.contains(NSWindowStyleMask::FullScreen) {
             Step::ExitFullScreen
@@ -55,10 +63,7 @@ fn dock_policy(
     closing: Option<usize>,
 ) -> NSApplicationActivationPolicy {
     let has_app_window = windows.into_iter().any(|window| {
-        Some(window.id) != closing
-            && window.style.contains(NSWindowStyleMask::Titled)
-            && !window.panel
-            && (window.visible || window.minimized)
+        Some(window.id) != closing && window.app_window() && (window.visible || window.minimized)
     });
     if has_app_window {
         NSApplicationActivationPolicy::Regular
@@ -118,6 +123,12 @@ mod tests {
         let regular = NSApplicationActivationPolicy::Regular;
         let accessory = NSApplicationActivationPolicy::Accessory;
 
+        assert!(WINDOW.can_host_quit());
+        assert!(
+            ![minimized, panel, untitled, hidden]
+                .iter()
+                .any(|state| state.can_host_quit())
+        );
         assert_eq!(dock_policy([], None), accessory);
         assert_eq!(dock_policy([WINDOW], None), regular);
         assert_eq!(dock_policy([WINDOW, minimized], Some(1)), regular);

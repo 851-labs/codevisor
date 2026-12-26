@@ -15,8 +15,11 @@ use objc2_app_kit::{
     NSVariableStatusItemLength,
 };
 use objc2_foundation::{NSData, NSObject, NSObjectProtocol, NSSize, NSString, ns_string};
-pub use windows::MainWindow;
 use windows::Windows;
+pub use windows::{
+    MainWindow,
+    quit::{QuitConfirmation, confirm_quit},
+};
 
 const POINT_SIZE: u32 = 18;
 

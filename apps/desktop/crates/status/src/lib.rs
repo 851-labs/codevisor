@@ -21,7 +21,7 @@ use gpui::{AsyncApp, Global, Window};
 use menu::Actions;
 pub use menu::MenuBarAction;
 #[cfg(target_os = "macos")]
-pub use platform::MainWindow;
+pub use platform::{MainWindow, QuitConfirmation, confirm_quit};
 #[cfg(target_os = "linux")]
 pub use platform::{restore_after_map, window_bounds};
 

@@ -13,12 +13,17 @@ raw-window-handle = { version = "0.6", features = ["std"] }
 resvg = { version = "0.49", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
   "std",
+  "block2",
   "NSAccessibilityProtocols",
+  "NSAlert",
   "NSApplication",
+  "NSApplicationScripting",
   "NSButton",
+  "NSCell",
   "NSControl",
   "NSImage",
   "NSMenu",

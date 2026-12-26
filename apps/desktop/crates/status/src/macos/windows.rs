@@ -1,4 +1,5 @@
 mod presentation;
+pub(super) mod quit;
 mod transitions;
 
 use anyhow::{Context, Result, bail, ensure};
