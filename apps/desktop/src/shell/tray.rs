@@ -109,18 +109,9 @@ impl Shell {
     }
 
     fn store_mode(&self, enabled: bool, cx: &mut Context<Self>) {
-        self.profile.update(cx, |profile, _| {
-            if profile.preferences.settings.menu_bar_mode != enabled {
-                profile.preferences.settings.menu_bar_mode = enabled;
-                profile.save();
-            }
+        self.profile.update(cx, |profile, cx| {
+            profile.change_settings(cx, |settings| settings.menu_bar_mode = enabled);
         });
-        if let Some(scene) = self.settings()
-            && let Some(view) = scene.read(cx).view().cloned()
-        {
-            let preferences = self.profile.read(cx).preferences.settings.clone();
-            view.update(cx, |v, cx| v.set_preferences(preferences, cx));
-        }
         cx.notify();
     }
 

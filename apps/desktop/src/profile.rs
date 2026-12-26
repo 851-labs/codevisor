@@ -6,6 +6,7 @@ pub(crate) use directory::{Directory, ResetTarget};
 pub(crate) mod launch;
 mod reset;
 mod restoration;
+mod settings;
 pub(crate) mod sidebar;
 mod storage;
 pub(crate) mod window;

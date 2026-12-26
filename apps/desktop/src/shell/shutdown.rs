@@ -130,9 +130,10 @@ impl Shell {
             |shell, suppress, w, cx| {
                 shell.remember_window(w, cx);
                 if suppress {
-                    shell.profile.update(cx, |profile, _| {
-                        profile.preferences.settings.confirm_before_quitting = false;
-                        profile.save();
+                    shell.profile.update(cx, |profile, cx| {
+                        profile.change_settings(cx, |settings| {
+                            settings.confirm_before_quitting = false
+                        });
                     });
                 }
                 desktop_ui::close_window(w, cx);

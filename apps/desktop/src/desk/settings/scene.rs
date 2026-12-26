@@ -211,6 +211,15 @@ impl Scene {
                     v.set_plugin_callback_scheme(&scheme);
                 }
                 v.set_preferences(preferences, cx);
+                cx.subscribe(
+                    &self.profile,
+                    |pane, _, settings: &desktop_settings::SettingsPreferences, cx| {
+                        if pane.preferences() != settings {
+                            pane.set_preferences(settings.clone(), cx);
+                        }
+                    },
+                )
+                .detach();
                 v.set_local_network(network, cx);
                 v.set_cloud_session(self.cloud.clone(), cx);
                 if let Some(saved) = self.navigation.take() {
