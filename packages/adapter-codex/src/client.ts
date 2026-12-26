@@ -43,6 +43,18 @@ interface Pending {
   readonly reject: (error: Error) => void
 }
 
+const untrustedFolderNotice = [
+  /Project-local config, hooks, and exec policies are disabled/,
+  /^\d+\. .*[\\/]\.codex$/,
+  /^To load project-local config/
+]
+
+export const codexExitWording = {
+  exitMessage: "codex app-server exited",
+  isHarmlessStderr: (line: string): boolean =>
+    untrustedFolderNotice.some((pattern) => pattern.test(line))
+}
+
 /* v8 ignore start */
 export const spawnCodexClient: CodexConnector = async (request) => {
   const child = spawn(
@@ -67,7 +79,7 @@ export const spawnCodexClient: CodexConnector = async (request) => {
     child.once("error", reject)
   })
   const transport = makeNdjsonTransport(childStdioEndpoint(child), {
-    exitMessage: "codex app-server exited",
+    ...codexExitWording,
     isolateCodexHistory: true
   })
   const client = wireCodexClient(transport)

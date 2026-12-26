@@ -302,7 +302,7 @@ describe("sandbox lifetime", () => {
       }
     ])
     const clones = harness.toolCalls.filter((call) => call.tool === "codevisor.projects.clone")
-    expect(clones.at(-1)?.args["startsOnNewBranch"]).toBe(false)
+    expect(clones.at(-1)?.args["startsOnNewBranch"]).toBe(true)
     expect(harness.toolCalls.at(-1)).toMatchObject({
       tool: "codevisor.workspaces.upsert",
       args: { workspaceId: "id-2", name: "Renamed box" }

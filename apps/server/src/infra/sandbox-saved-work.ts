@@ -1,10 +1,11 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { SavedProjectWork, type Sandbox } from "@codevisor/api"
+import { PushedProjectBranch, SavedProjectWork, type Sandbox } from "@codevisor/api"
 import { sandboxRemote, type SandboxRemote, type SandboxProvider } from "@codevisor/sandboxes"
 import { Schema } from "effect"
 
+import { isRecord } from "../unknown-values.js"
 import { forgetBroughtBackChats, keptChatsOf, type KeptChats } from "./sandbox-saved-chats.js"
 import type { SandboxSetupProgress } from "./sandbox-setup-log.js"
 import type { SandboxDeps } from "./sandboxes.js"
@@ -18,6 +19,7 @@ export interface SavedWorkStore {
 export type KeptWork = Pick<Sandbox, "hasSavedWork" | "workLost"> & KeptChats
 
 const decodeWork = Schema.decodeUnknownSync(SavedProjectWork)
+const decodeBranch = Schema.decodeUnknownSync(PushedProjectBranch)
 
 export const makeSavedWorkStore = (dataDir: string): SavedWorkStore => {
   const folder = join(dataDir, "sandbox-saved-work")
@@ -37,7 +39,7 @@ export const makeSavedWorkStore = (dataDir: string): SavedWorkStore => {
 
 type ArchivedMachine = Sandbox & { readonly providerMachineId: string }
 
-export const keepWork = async (
+export const keepBranch = async (
   deps: SandboxDeps,
   provider: SandboxProvider,
   machine: ArchivedMachine,
@@ -45,13 +47,16 @@ export const keepWork = async (
 ): Promise<KeptWork> => {
   try {
     const remote = sandboxRemote(provider, machine)
-    const saved = await remote.request("POST", savedWorkPath(machine.remoteProjectId))
-    await deps.savedWork.put(workspaceId, decodeWork(saved))
+    const path = projectPath(machine.remoteProjectId, "pushed-branch")
+    const { branch } = decodeBranch(await remote.request("GET", path))
+    if (branch === undefined) return {}
+    await deps.savedWork.put(workspaceId, { branch })
     return { hasSavedWork: true }
   } catch (cause) {
-    const workLost = `Its branch and unpushed work couldn't be saved when it was archived: ${messageOf(cause)}`
-    deps.log(`Sandbox ${machine.name} (${machine.id}): ${workLost}`)
-    return { workLost }
+    deps.log(
+      `Sandbox ${machine.name} (${machine.id}): couldn't read which branch it was on: ${messageOf(cause)}`
+    )
+    return {}
   }
 }
 
@@ -60,9 +65,6 @@ export const keptWorkOf = (machine: Sandbox): KeptWork => ({
   ...(machine.workLost === undefined ? {} : { workLost: machine.workLost }),
   ...keptChatsOf(machine)
 })
-
-export const startsOnNewBranch = (machine: Sandbox): boolean =>
-  machine.restoresWorkspace !== true || machine.hasSavedWork !== true
 
 export interface WorkDestination {
   readonly remote: SandboxRemote
@@ -77,7 +79,8 @@ export const bringBackWork = async (
 ): Promise<void> => {
   if (machine.restoresWorkspace !== true || machine.workspaceId === undefined) return
   if (machine.hasSavedWork !== true) {
-    setup.log(`${notKept} ${machine.workLost ?? archivedBeforeWorkWasKept}`)
+    setup.log(startsFresh)
+    if (machine.workLost !== undefined) setup.log(machine.workLost)
     return
   }
   const work = await deps.savedWork.get(machine.workspaceId)
@@ -86,8 +89,8 @@ export const bringBackWork = async (
       `The work ${machine.name} had before it was archived isn't on this Mac. Restore it from the Mac that archived it.`
     )
   }
-  await remote.request("PUT", savedWorkPath(remoteProjectId), work)
-  setup.log(`Brought back ${work.branch ?? "its detached checkout"} with its unpushed work`)
+  const answer = await remote.request("PUT", projectPath(remoteProjectId, "saved-work"), work)
+  setup.log(broughtBack(work, answer))
 }
 
 export const forgetBroughtBackWork = async (deps: SandboxDeps, machine: Sandbox): Promise<void> => {
@@ -97,13 +100,23 @@ export const forgetBroughtBackWork = async (deps: SandboxDeps, machine: Sandbox)
   await forgetBroughtBackChats(deps, machine)
 }
 
-const notKept = "Its earlier branch and unpushed work weren't kept, so it starts on a new branch."
+const startsFresh =
+  "It starts on a new branch. Codevisor keeps a sandbox's chats, not its project files."
 
-const archivedBeforeWorkWasKept = "It was archived before Codevisor kept a sandbox's work."
+const broughtBack = (work: SavedProjectWork, answer: unknown): string => {
+  if ("bundle" in work)
+    return `Brought back ${work.branch ?? "its detached checkout"} with its unpushed work`
+  if (isRecord(answer) && answer["restored"] === false)
+    return `${work.branch} is no longer on the remote, so it starts on a new branch`
+  return `Checked out ${work.branch}`
+}
 
-const savedWorkPath = (remoteProjectId: string | undefined): string => {
+const projectPath = (
+  remoteProjectId: string | undefined,
+  resource: "pushed-branch" | "saved-work"
+): string => {
   if (remoteProjectId === undefined) throw new Error("the sandbox didn't say where its project is")
-  return `/v1/projects/${remoteProjectId}/saved-work`
+  return `/v1/projects/${remoteProjectId}/${resource}`
 }
 
 const messageOf = (cause: unknown): string =>

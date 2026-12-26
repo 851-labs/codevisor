@@ -107,14 +107,16 @@ export const SAVED_WORK = {
   bundle: "YnVuZGxl"
 }
 
-export const savesWork = (request: ExecRequest): boolean =>
-  request.script.includes("-X 'POST'") && request.script.includes("/saved-work'")
+export const PUSHED_BRANCH = { branch: "codevisor/pear" }
+
+export const readsBranch = (request: ExecRequest): boolean =>
+  request.script.includes("-X 'GET'") && request.script.includes("/pushed-branch'")
 
 export const restoresWork = (request: ExecRequest): boolean =>
   request.script.includes("-X 'PUT'") && request.script.includes("/saved-work'")
 
-const savingWork = (request: ExecRequest): ExecResult =>
-  savesWork(request) ? ok(JSON.stringify(SAVED_WORK)) : ok()
+const onPushedBranch = (request: ExecRequest): ExecResult =>
+  readsBranch(request) ? ok(JSON.stringify(PUSHED_BRANCH)) : ok()
 
 export const readyHarness =
   (harnessId: string) =>
@@ -147,7 +149,7 @@ export const sandboxHarness = async (options: SandboxHarnessOptions = {}) => {
       return bootstrapRun(options, presences, request.script)
     }
     curls.push(request)
-    return options.onCurl?.(request) ?? savingWork(request)
+    return options.onCurl?.(request) ?? onPushedBranch(request)
   }
   const fake: FakeSandboxProvider = makeFakeSandboxProvider({
     onExec,

@@ -27,6 +27,14 @@ type PlacedSandbox = Sandbox & { readonly machineId: string }
 
 export type SavedChatsDeps = Pick<SandboxDeps, "savedChats" | "remoteTools" | "clock" | "log">
 
+interface Saving {
+  readonly deps: SavedChatsDeps
+  readonly machine: PlacedSandbox
+  readonly workspaceId: string
+  readonly room: { left: number }
+  readonly leftOut: Array<string>
+}
+
 const decodeList = Schema.decodeUnknownSync(SavedChatList)
 const decodeItem = Schema.decodeUnknownSync(SavedChatItem)
 const decodeChunk = Schema.decodeUnknownSync(SavedChatFileChunk)
@@ -34,10 +42,11 @@ const decodeChunk = Schema.decodeUnknownSync(SavedChatFileChunk)
 export const keepChats = async (
   deps: SavedChatsDeps,
   machine: PlacedSandbox,
-  workspaceId: string
+  workspaceId: string,
+  maxBytes = Number.POSITIVE_INFINITY
 ): Promise<KeptChats> => {
   try {
-    const saved = await saveChats(deps, machine, workspaceId)
+    const saved = await saveChats(deps, machine, workspaceId, maxBytes)
     return saved === 0 ? {} : { hasSavedChats: true }
   } catch (cause) {
     await deps.savedChats.remove(workspaceId).catch(() => undefined)
@@ -91,24 +100,66 @@ export const forgetBroughtBackChats = async (
 const saveChats = async (
   deps: SavedChatsDeps,
   machine: PlacedSandbox,
-  workspaceId: string
+  workspaceId: string,
+  maxBytes: number
 ): Promise<number> => {
   const list = decodeList(await ask(deps, machine, { action: "list", workspaceId }))
   if (list.chats.length === 0) return 0
 
   await deps.savedChats.begin(workspaceId)
-  const budget = { left: SAVED_CHAT_FILES_MAX_BYTES }
-  const leftOut: Array<string> = []
-  const chats: Array<SavedChatsManifest["chats"][number]> = []
-  const fetched = new Set<string>()
-  for (const chat of list.chats) {
-    for (const itemId of chat.itemIds) {
-      const item = decodeItem(await ask(deps, machine, { action: "item", itemId }))
-      await deps.savedChats.addItem(workspaceId, chat.session.id, item)
+  const saving: Saving = {
+    deps,
+    machine,
+    workspaceId,
+    room: { left: maxBytes },
+    leftOut: []
+  }
+  for (const chat of list.chats) await keepItems(saving, chat)
+  const newestFirst = list.chats.toSorted(byLatestActivity)
+  const resumes = await keepResumes(saving, newestFirst)
+  const files = await keepFiles(saving, newestFirst)
+
+  const chats = list.chats.map(({ session }) => {
+    const resume = resumes.get(session.id)
+    return {
+      session,
+      files: files.get(session.id) ?? [],
+      ...(resume === undefined ? {} : { resume })
     }
+  })
+  const { leftOut } = saving
+  for (const line of leftOut) deps.log(`Sandbox ${machine.name} (${machine.id}): ${line}`)
+  const { format, panes } = list
+  await deps.savedChats.finish(workspaceId, { format, chats, panes, leftOut })
+  return chats.length
+}
+
+const byLatestActivity = (left: SavedChat, right: SavedChat): number =>
+  latestActivity(right).localeCompare(latestActivity(left))
+
+const latestActivity = ({ session }: SavedChat): string => session.updatedAt ?? session.createdAt
+
+const keepItems = async (saving: Saving, { session, itemIds }: SavedChat): Promise<void> => {
+  const { deps, machine, workspaceId, room } = saving
+  for (const itemId of itemIds) {
+    const item = decodeItem(await ask(deps, machine, { action: "item", itemId }))
+    await deps.savedChats.addItem(workspaceId, session.id, item)
+    room.left -= Buffer.byteLength(JSON.stringify(item))
+  }
+}
+
+const keepFiles = async (
+  saving: Saving,
+  chats: ReadonlyArray<SavedChat>
+): Promise<ReadonlyMap<string, ReadonlyArray<FileMetadata>>> => {
+  const { deps, machine, workspaceId, room, leftOut } = saving
+  const budget = { left: SAVED_CHAT_FILES_MAX_BYTES }
+  const fetched = new Set<string>()
+  const kept = new Map<string, ReadonlyArray<FileMetadata>>()
+  for (const chat of chats) {
     const files: Array<FileMetadata> = []
     for (const file of chat.files) {
-      const reason = fetched.has(file.id) ? undefined : leftOutReason(file, budget)
+      const reason = fetched.has(file.id) ? undefined : leftOutReason(file, budget, room)
       if (reason !== undefined) {
         leftOut.push(leftOutLine(file, chat, reason))
         continue
@@ -117,30 +168,35 @@ const saveChats = async (
       fetched.add(file.id)
       files.push(file)
     }
-    const resume = await keepResume(deps, machine, workspaceId, chat, leftOut)
-    chats.push({ session: chat.session, files, ...(resume === undefined ? {} : { resume }) })
+    kept.set(chat.session.id, files)
   }
-  for (const line of leftOut) deps.log(`Sandbox ${machine.name} (${machine.id}): ${line}`)
-  const { format, panes } = list
-  await deps.savedChats.finish(workspaceId, { format, chats, panes, leftOut })
-  return chats.length
+  return kept
+}
+
+const keepResumes = async (
+  saving: Saving,
+  chats: ReadonlyArray<SavedChat>
+): Promise<ReadonlyMap<string, SavedChatResume>> => {
+  const kept = new Map<string, SavedChatResume>()
+  for (const chat of chats) {
+    const resume = await keepResume(saving, chat)
+    if (resume !== undefined) kept.set(chat.session.id, resume)
+  }
+  return kept
 }
 
 const keepResume = async (
-  deps: SavedChatsDeps,
-  machine: PlacedSandbox,
-  workspaceId: string,
-  { session, resume }: SavedChat,
-  leftOut: Array<string>
+  { deps, machine, workspaceId, room, leftOut }: Saving,
+  { session, resume }: SavedChat
 ): Promise<SavedChatResume | undefined> => {
   if (resume === undefined) return undefined
   const size = resume.files.reduce((total, file) => total + file.sizeBytes, 0)
-  if (size > SAVED_CHAT_RESUME_MAX_BYTES) {
-    leftOut.push(
-      `${coldLine(session.title)}: its agent session is ${megabytes(size)}, over the ${megabytes(SAVED_CHAT_RESUME_MAX_BYTES)} kept per chat`
-    )
+  const tooBig = resumeTooBig(size, room)
+  if (tooBig !== undefined) {
+    leftOut.push(`${coldLine(session.title)}: its agent session is ${megabytes(size)}, ${tooBig}`)
     return undefined
   }
+  room.left -= size
   try {
     for (const [index, file] of resume.files.entries()) {
       await fetchResumeFile(deps, machine, workspaceId, { sessionId: session.id, index }, file)
@@ -150,6 +206,13 @@ const keepResume = async (
     leftOut.push(`${coldLine(session.title)}: ${messageOf(cause)}`)
     return undefined
   }
+}
+
+const resumeTooBig = (size: number, room: Saving["room"]): string | undefined => {
+  if (size > SAVED_CHAT_RESUME_MAX_BYTES)
+    return `over the ${megabytes(SAVED_CHAT_RESUME_MAX_BYTES)} kept per chat`
+  if (size > room.left) return "more than the recovery copy had room for"
+  return undefined
 }
 
 const coldLine = (title: string): string =>
@@ -176,14 +239,20 @@ const fetchResumeFile = async (
   }
 }
 
-const leftOutReason = (file: FileMetadata, budget: { left: number }): string | undefined => {
+const leftOutReason = (
+  file: FileMetadata,
+  budget: { left: number },
+  room: Saving["room"]
+): string | undefined => {
   if (file.sizeBytes > SAVED_CHAT_FILE_MAX_BYTES) {
     return `it is over the ${megabytes(SAVED_CHAT_FILE_MAX_BYTES)} kept per attachment`
   }
   if (file.sizeBytes > budget.left) {
     return `this sandbox's attachments passed the ${megabytes(SAVED_CHAT_FILES_MAX_BYTES)} kept per sandbox`
   }
+  if (file.sizeBytes > room.left) return "the recovery copy had no room left for it"
   budget.left -= file.sizeBytes
+  room.left -= file.sizeBytes
   return undefined
 }
 

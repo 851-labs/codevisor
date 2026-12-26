@@ -145,7 +145,7 @@ const isLoopback = (redirectUri: string): boolean => new URL(redirectUri).hostna
 export const fakeOAuthMcpServer = async (
   clock: McpOAuthClock,
   accessTokenLifetimeSeconds = 3600,
-  options: { readonly loopbackOnly?: boolean } = {}
+  options: { readonly loopbackOnly?: boolean; readonly noRegistration?: boolean } = {}
 ) => {
   let sequence = 0
   const next = (prefix: string): string => `${prefix}-${++sequence}`
@@ -309,7 +309,7 @@ export const fakeOAuthMcpServer = async (
           issuer: base,
           authorization_endpoint: `${base}/authorize`,
           token_endpoint: `${base}/token`,
-          registration_endpoint: `${base}/register`,
+          ...(options.noRegistration === true ? {} : { registration_endpoint: `${base}/register` }),
           response_types_supported: ["code"],
           grant_types_supported: ["authorization_code", "refresh_token"],
           code_challenge_methods_supported: ["S256"],

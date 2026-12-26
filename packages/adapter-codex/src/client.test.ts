@@ -5,7 +5,7 @@ import { makeNdjsonTransport } from "@codevisor/agent-runtime"
 import type { StdioEndpoint } from "@codevisor/agent-runtime"
 import { describe, expect, it, vi } from "vitest"
 
-import { wireCodexClient } from "./client.js"
+import { codexExitWording, wireCodexClient } from "./client.js"
 
 interface FakeChild {
   readonly endpoint: StdioEndpoint
@@ -54,7 +54,7 @@ const makeFakeChild = (): FakeChild => {
 }
 
 const makeClient = (child: FakeChild) =>
-  wireCodexClient(makeNdjsonTransport(child.endpoint, { exitMessage: "codex app-server exited" }))
+  wireCodexClient(makeNdjsonTransport(child.endpoint, codexExitWording))
 
 describe("codex client over the ndjson transport", () => {
   it("round-trips an outbound request", async () => {
@@ -227,6 +227,22 @@ describe("codex client over the ndjson transport", () => {
     const child = makeFakeChild()
     const client = makeClient(child)
     const reply = client.request("turn/start")
+    child.exit()
+    await expect(reply).rejects.toThrow("codex app-server exited")
+  })
+
+  it("doesn't blame the untrusted folder notice for an exit", async () => {
+    const child = makeFakeChild()
+    const client = makeClient(child)
+    const reply = client.request("turn/start")
+    child.stderr.write(
+      [
+        "\u001b[2m2026-12-19T05:14:20.123456Z\u001b[0m \u001b[31mERROR\u001b[0m \u001b[2mcodex_app_server\u001b[0m\u001b[2m:\u001b[0m Project-local config, hooks, and exec policies are disabled in the following folders until the project is trusted, but skills still load.",
+        "    1. C:\\Users\\someone\\project\\.codex",
+        "    To load project-local config, hooks, and exec policies, add C:\\Users\\someone\\project as a trusted project in C:\\Users\\someone\\.codex\\config.toml.",
+        ""
+      ].join("\n")
+    )
     child.exit()
     await expect(reply).rejects.toThrow("codex app-server exited")
   })

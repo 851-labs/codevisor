@@ -49,6 +49,12 @@ describe("summarizeProcessFailure", () => {
     expect(summarizeProcessFailure(prose, "FALLBACK")).toMatch(/^the harness could not start/)
   })
 
+  it("reads through terminal colors", () => {
+    const colored = "\u001b[31mError:\u001b[0m the login expired"
+
+    expect(summarizeProcessFailure(colored, "FALLBACK")).toBe("the login expired")
+  })
+
   it("clamps to a single short line", () => {
     const long = `Error: ${"word ".repeat(200)}`
     const result = summarizeProcessFailure(long, "FALLBACK")

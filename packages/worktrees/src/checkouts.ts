@@ -28,7 +28,8 @@ import {
 } from "./git.js"
 import { listProjectGitBranches, worktreeStartPoint } from "./project-branches.js"
 import { folderSetupSource, readEnvFiles, writeEnvFiles } from "./project-env-files.js"
-import { restoreSavedWork, saveWork } from "./saved-work.js"
+import { checkoutPushedBranch, pushedBranch } from "./pushed-branch.js"
+import { restoreSavedWork } from "./saved-work.js"
 import {
   deleteSnapshot,
   listSnapshotRefWorktreeIds,
@@ -47,6 +48,7 @@ export const CHECKOUT_METHODS = [
   "addWorktree",
   "checkoutChanges",
   "checkoutNewBranch",
+  "checkoutPushedBranch",
   "chooseCloneDestination",
   "claimNamedFolder",
   "cloneRepository",
@@ -74,6 +76,7 @@ export const CHECKOUT_METHODS = [
   "probeRemote",
   "pruneWorktreeRegistrations",
   "publishToRemote",
+  "pushedBranch",
   "readEnvFiles",
   "recordTurnStartSnapshot",
   "releaseBranch",
@@ -83,7 +86,6 @@ export const CHECKOUT_METHODS = [
   "restoreSavedWork",
   "restoreWorktree",
   "rollbackFailedWorktree",
-  "saveWork",
   "snapshotWorktree",
   "sweepWorktreeTrash",
   "trashDirectory",
@@ -112,6 +114,7 @@ const fixedCheckouts = {
   addWorktree,
   checkoutChanges,
   checkoutNewBranch,
+  checkoutPushedBranch,
   chooseCloneDestination,
   claimNamedFolder,
   cloneRepository,
@@ -141,6 +144,7 @@ const fixedCheckouts = {
   probeRemote,
   pruneWorktreeRegistrations,
   publishToRemote,
+  pushedBranch,
   readEnvFiles,
   recordTurnStartSnapshot,
   releaseBranch,
@@ -154,7 +158,6 @@ const fixedCheckouts = {
   restoreSavedWork,
   restoreWorktree,
   rollbackFailedWorktree,
-  saveWork,
   snapshotWorktree,
   sweepWorktreeTrash,
   trashDirectory: async (...args: Parameters<typeof trashDirectory>): Promise<TrashHandle> =>

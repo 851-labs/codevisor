@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util"
+
 export const maxFailureDetailLength = 240
 
 const stackFramePattern = /^at\s/
@@ -34,9 +36,15 @@ export const clampFailureDetail = (
   return clamped.length === 0 ? undefined : clamped
 }
 
-export const summarizeProcessFailure = (stderr: string, fallback: string): string => {
-  const lines = stderr.split(/\r?\n/).map((line) => line.trim())
-  const meaningful = lines.filter((line) => !isNoise(line))
+export const summarizeProcessFailure = (
+  stderr: string,
+  fallback: string,
+  isHarmless: (line: string) => boolean = () => false
+): string => {
+  const lines = stripVTControlCharacters(stderr)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+  const meaningful = lines.filter((line) => !isNoise(line) && !isHarmless(line))
 
   const missing = meaningful.findIndex((line) => dyldMissingPattern.test(line))
   if (missing >= 0) {

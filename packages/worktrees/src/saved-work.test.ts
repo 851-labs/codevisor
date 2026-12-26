@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 
 import { testTempDir } from "./git-test-support.js"
 import { GitError } from "./git.js"
-import { restoreSavedWork, saveWork } from "./saved-work.js"
+import { restoreSavedWork, type SavedWork } from "./saved-work.js"
 
 const git = (cwd: string, ...args: ReadonlyArray<string>): string =>
   execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
@@ -41,17 +41,33 @@ const workedOn = (clone: string): void => {
   rmSync(join(clone, "removed.txt"))
 }
 
-describe("work saved from a checkout", () => {
+const legacyWork = (repo: string): SavedWork => {
+  const ref = "refs/codevisor/archived/saved-work"
+  const head = git(repo, "rev-parse", "HEAD")
+  git(repo, "add", "-A")
+  const snapshot = git(repo, "commit-tree", git(repo, "write-tree"), "-p", head, "-m", "saved")
+  git(repo, "reset")
+  git(repo, "update-ref", ref, snapshot)
+  const file = join(repo, ".git", "saved-work.bundle")
+  git(repo, "bundle", "create", file, ref, "--not", "--remotes")
+  return {
+    branch: git(repo, "branch", "--show-current"),
+    head,
+    snapshot,
+    bundle: readFileSync(file)
+  }
+}
+
+describe("work an older Codevisor saved from a checkout", () => {
   it("comes back in a fresh clone: branch, unpushed commits, and uncommitted changes", async () => {
     const { cloneAs } = originWithClone()
     const first = cloneAs("first")
     workedOn(first)
 
-    const saved = await saveWork(first)
+    const saved = legacyWork(first)
     const second = cloneAs("second")
     await restoreSavedWork(second, saved)
 
-    expect(saved.branch).toBe("codevisor/pear")
     expect(git(second, "branch", "--show-current")).toBe("codevisor/pear")
     expect(git(second, "log", "-1", "--format=%s")).toBe("never pushed")
     expect(git(second, "rev-parse", "HEAD")).toBe(git(first, "rev-parse", "HEAD"))
@@ -67,7 +83,7 @@ describe("work saved from a checkout", () => {
     const { origin, cloneAs } = originWithClone()
     const first = cloneAs("first")
     workedOn(first)
-    const saved = await saveWork(first)
+    const saved = legacyWork(first)
     git(origin, "checkout", "--orphan", "rewritten")
     git(origin, "commit", "--allow-empty", "-m", "history replaced")
     git(origin, "branch", "-D", "main")
