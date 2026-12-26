@@ -175,31 +175,18 @@ impl Launcher {
     pub(crate) fn choose_project(
         &mut self,
         machine: &str,
+        connection: ConnectionId,
         mut project: Selection,
-        confirmed: Option<(ConnectionId, ProjectDirectory)>,
+        directory: Option<ProjectDirectory>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.configuration_locked() || self.draft.target.pane().is_some() {
-            return;
+            return false;
         }
-        let current = self.draft.machine == machine && self.routed();
-        let directory = match confirmed {
-            Some((connection, directory)) => {
-                let client = if current {
-                    &self.client
-                } else if let Some(route) = self.fleet.route(machine) {
-                    &route.client
-                } else {
-                    return;
-                };
-                if client.connection_id() != connection || client.is_runner() {
-                    return;
-                }
-                Some(directory)
+        if self.draft.machine == machine && self.routed() {
+            if self.client.connection_id() != connection {
+                return false;
             }
-            None => None,
-        };
-        if current {
             self.clear_sandbox(cx);
             if self.client.is_runner() {
                 project.new_worktree = false;
@@ -210,8 +197,14 @@ impl Launcher {
             self.save_draft(cx);
             cx.notify();
         } else {
+            if self.fleet.route(machine).is_none_or(|route| {
+                route.client.connection_id() != connection || route.client.is_runner()
+            }) {
+                return false;
+            }
             self.move_draft(machine, Target::resolved(project, directory), None, cx);
         }
+        self.draft.machine == machine && self.connection() == Some(connection)
     }
 
     fn move_draft(

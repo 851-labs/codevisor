@@ -154,13 +154,11 @@ impl Desk {
         if let Some(project) = project
             && (!self.visible || self.bots.is_none())
         {
-            let confirmed = picker
-                .read(cx)
-                .directory(project)
-                .map(|d| (client.connection_id(), d));
+            let directory = picker.read(cx).directory(project);
+            let connection = client.connection_id();
             self.get_started(w, cx);
             self.home.update(cx, |launcher, cx| {
-                launcher.choose_project(&target, project.clone(), confirmed, cx)
+                launcher.choose_project(&target, connection, project.clone(), directory, cx);
             });
         }
         if let Some(id) = picker.read(cx).added_project_id().map(str::to_owned) {

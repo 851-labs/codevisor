@@ -56,7 +56,13 @@ impl ProjectPreferences {
                 || self.prefers_worktree(machine, project),
                 |location| location == Location::NewWorktree,
             );
-        self.last.insert(machine.to_owned(), selection);
+        self.remember_project(machine, selection);
+    }
+
+    pub fn remember_project(&mut self, machine: &str, default: Selection) {
+        if !machine.trim().is_empty() && !default.id.trim().is_empty() {
+            self.last.insert(machine.to_owned(), default);
+        }
     }
 
     pub(crate) fn remember_default(&mut self, project: &Project) {
