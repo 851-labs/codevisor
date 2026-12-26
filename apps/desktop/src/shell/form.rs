@@ -66,10 +66,10 @@ impl Shell {
                             .loading(busy)
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     )
-                    .when_some(connections::Worktree::current(), |form, worktree| {
+                    .when_some(self.worktree.clone(), |form, worktree| {
                         form.child(
                             Button::new("worktree-server")
-                                .label("Connect to Worktree Server")
+                                .label(worktree.label())
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, w, cx| {
                                     this.connect_worktree(worktree.clone(), w, cx)

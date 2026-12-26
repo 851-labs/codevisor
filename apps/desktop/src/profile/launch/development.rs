@@ -1,4 +1,5 @@
 use super::INVALID;
+use crate::profile::local;
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -17,6 +18,8 @@ const MAX_METADATA_BYTES: u64 = 16 * 1024;
 struct Saved {
     profile: Option<String>,
     cloud: String,
+    #[serde(rename = "localNode")]
+    local_node: Option<PathBuf>,
 }
 
 pub(super) struct Launch {
@@ -25,6 +28,7 @@ pub(super) struct Launch {
     profile: PathBuf,
     pub(super) scheme: String,
     cloud: String,
+    local_node: Option<PathBuf>,
 }
 
 impl Launch {
@@ -71,6 +75,16 @@ impl Launch {
             }
         };
         ensure!(identifier == expected, INVALID);
+        if let Some(node) = &saved.local_node {
+            ensure!(
+                profile == local::root(repo).join("client")
+                    && saved.cloud.is_empty()
+                    && node.is_absolute()
+                    && node.file_name() == Some("node".as_ref())
+                    && !node.components().any(|c| c == Component::ParentDir),
+                INVALID
+            );
+        }
         let worktree = repo.file_name().and_then(|s| s.to_str()).context(INVALID)?;
         Ok(Self {
             repo: repo.to_owned(),
@@ -78,6 +92,7 @@ impl Launch {
             profile,
             scheme: format!("codevisor-dev-{}", &callback[..10]),
             cloud: local_origin(&saved.cloud).unwrap_or_default().to_owned(),
+            local_node: saved.local_node,
         })
     }
 
@@ -87,6 +102,14 @@ impl Launch {
                 ensure!(env::var_os(name).as_deref() == Some(value), INVALID);
             }
             ensure!(env::var("CODEVISOR_DESKTOP_CLOUD").is_ok(), INVALID);
+            ensure!(self.local_node.is_some() == local::requested(), INVALID);
+            if let Some(node) = &self.local_node {
+                ensure!(
+                    env::var_os(local::NODE).as_deref() == Some(node.as_os_str())
+                        && env::var("CODEVISOR_DESKTOP_CLOUD").as_deref() == Ok(""),
+                    INVALID
+                );
+            }
             return Ok(());
         }
 
@@ -108,6 +131,11 @@ impl Launch {
             .arg(FLAG)
             .envs(self.identity())
             .env("CODEVISOR_DESKTOP_CLOUD", &self.cloud);
+        if let Some(node) = &self.local_node {
+            command.arg(local::FLAG).env(local::NODE, node);
+        } else {
+            command.env_remove(local::NODE);
+        }
         for name in [
             "CODEVISOR_DESKTOP_DEVELOPMENT_CLOUD",
             "CODEVISOR_DESKTOP_DEVELOPMENT_ORIGIN",
@@ -152,12 +180,52 @@ mod tests {
     use std::{collections::BTreeMap, ffi::OsStr};
 
     #[test]
+    fn finder_only_restarts_node_for_the_dedicated_local_profile() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let repo = root.path();
+        let artifacts = repo.join("apps/desktop/.artifacts");
+        fs::create_dir_all(&artifacts)?;
+        let bundle = artifacts.join("Codevisor Rust (test).app");
+        let name = digest(repo.to_str().unwrap())?;
+        let load = |suffix: &str, node: &str, cloud: &str| -> Result<Launch> {
+            let profile = repo.join(suffix);
+            let key = digest(&format!("rust:{}\0{}", repo.display(), profile.display()))?;
+            let identifier = format!("{PREFIX}{name}.{key}");
+            fs::write(
+                artifacts.join(format!("{identifier}.json")),
+                serde_json::json!({"profile":profile,"cloud":cloud,"localNode":node}).to_string(),
+            )?;
+            Launch::load(&bundle, &identifier)
+        };
+        let local = "tmp/desktop/local-server/client";
+        let node = "/opt/homebrew/bin/node";
+        assert!(load("other", node, "").is_err());
+        assert!(load(local, "/bin/sh", "").is_err());
+        assert!(load(local, "relative/node", "").is_err());
+        assert!(load(local, "/opt/local/../node", "").is_err());
+        assert!(load(local, node, "https://cloud.codevisor.dev").is_err());
+        let launch = load(local, node, "")?;
+        let command = launch.reopen(Path::new("/binary"));
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [FLAG, "--codevisor-desktop-local-server"]
+        );
+        let vars: BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(
+            vars[OsStr::new("CODEVISOR_DESKTOP_LOCAL_NODE")],
+            Some(OsStr::new(node))
+        );
+        Ok(())
+    }
+
+    #[test]
     fn finder_reopens_the_original_worktree_without_replaying_connection_settings() -> Result<()> {
         let repo = Path::new("/worktrees/alpha");
         let id = digest("/worktrees/alpha")?;
         let saved = Saved {
             profile: None,
             cloud: "http://localhost:4200".into(),
+            local_node: None,
         };
         let launch = Launch::new(repo, &format!("{PREFIX}{id}"), saved)?;
         let command = launch.reopen(Path::new("/app"));
@@ -236,6 +304,7 @@ mod tests {
                 Saved {
                     profile: None,
                     cloud: cloud.into(),
+                    local_node: None,
                 },
             )?;
             let command = launch.reopen(Path::new("/app"));

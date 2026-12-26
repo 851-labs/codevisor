@@ -4,11 +4,17 @@ An independent GPUI client for Codevisor Server. It shares the server's data and
 
 ## Run from the repository root
 
+For a standalone development session, run `node apps/desktop/dev.mjs run --local-server` from a full checkout with Bun dependencies installed and a compatible Node runtime. This builds the Rust app and fills in missing server and networking builds. It reuses existing server files so other development sessions can keep running. After editing server code, rebuild that workspace separately. Use `--no-build` to skip all builds. The launcher needs working native server dependencies, including SQLite and the terminal module. Packaged clients still require a separate server.
+
+Rust starts its own loopback server on an available port and verifies its process and startup identity before connecting. The server stops when Rust exits. An unexpected stop on the selected server triggers one automatic recovery attempt. If it stops again within a minute, use **Connect to Local Server** to retry.
+
+The client profile lives in `tmp/desktop/local-server/client`. The server keeps its own database, home, caches, repositories and worktrees beside that profile. Deleting app data leaves the server and its projects intact. Keep any work you want to save outside temporary storage. This mode skips worktree server discovery and Cloud sign-in and cannot be combined with `--profile`, `--welcome`, `--connect` or `--server`. Harness discovery can run installed tools and download files. As with other local servers, opening an existing folder gives the server access to it.
+
 On macOS start `bun run dev` in the worktree, then run `node apps/desktop/dev.mjs run` in another terminal. The launcher looks for this worktree's development server and uses a separate app identifier and profile. It never reads the Swift client's saved credentials.
 
 If the server starts later or restarts, choose **File → Connect to Server… → Connect to Worktree Server**. The development client checks the local process and boot identity, shows startup progress, and waits for a healthy server. Escape returns to the picker. The worktree action leaves server startup to `bun run dev` and ignores the manual address and token.
 
-On Linux and Windows use `node apps/desktop/dev.mjs run --connect` and enter the address and optional token of a reachable development server. An existing server is required. For a repeatable launch use `--server https://your-server` or set `CODEVISOR_DESKTOP_SERVER` and `CODEVISOR_DESKTOP_TOKEN` together. Keep tokens out of arguments and version control. Use `--profile PATH` for a fresh test profile.
+To connect to an existing server on any platform, run `node apps/desktop/dev.mjs run --connect` and enter the address and optional token of a reachable development server. For a repeatable launch use `--server https://your-server` or set `CODEVISOR_DESKTOP_SERVER` and `CODEVISOR_DESKTOP_TOKEN` together. Keep tokens out of arguments and version control. Use `--profile PATH` for a fresh test profile.
 
 On Linux, a virtual GPU can produce a black window even after the server connects. Use `node apps/desktop/dev.mjs run --connect --software-rendering` with Mesa OpenGL for an Xvfb session or to diagnose rendering problems.
 

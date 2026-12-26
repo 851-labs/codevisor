@@ -142,7 +142,11 @@ impl Shell {
                 if route == Route::Development {
                     owner.adopt_legacy(&mut profile.preferences);
                 }
-                profile.preferences.last_server = Some(client.base_url().to_owned());
+                if !(client.development_boot().is_some()
+                    && self.worktree.as_ref().is_some_and(Worktree::is_local))
+                {
+                    profile.preferences.last_server = Some(client.base_url().to_owned());
+                }
                 profile.save();
             });
         }

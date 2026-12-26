@@ -57,9 +57,18 @@ pub(super) fn read(repo: &Path) -> Result<Record> {
             _ => anyhow::bail!("Invalid worktree directory"),
         }
     }
+    records(&data, Boot::live)
+}
+
+pub(super) fn read_owned(data: &Path, boot: &Boot) -> Result<Record> {
+    ensure!(Kind::at(data)? == Kind::Directory);
+    records(data, |candidate| Ok(candidate == boot))
+}
+
+fn records(data: &Path, live: impl Fn(&Boot) -> Result<bool>) -> Result<Record> {
     let port = read_file::<Port>(&data.join("server-port.json"))?;
     let progress = read_file::<Progress>(&data.join("server-startup.json"))?;
-    resolve(port, progress, Boot::live)
+    resolve(port, progress, live)
 }
 
 fn resolve(
@@ -88,7 +97,7 @@ fn resolve(
     Ok(Record::Missing)
 }
 
-fn read_file<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+pub(super) fn read_file<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     match Kind::at(path)? {
         Kind::File => (),
         Kind::Missing => return Ok(None),

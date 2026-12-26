@@ -4,6 +4,7 @@ use desktop_core::profile_path as paths;
 pub(crate) use directory::{Directory, ResetTarget};
 #[cfg(target_os = "macos")]
 pub(crate) mod launch;
+pub(crate) mod local;
 pub(crate) mod previews;
 mod reset;
 mod restoration;
