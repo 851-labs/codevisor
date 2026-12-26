@@ -1,3 +1,4 @@
+mod runtime;
 use super::Catalog;
 use crate::config::Scope;
 use desktop_core::{Client, ConnectionId};
@@ -20,6 +21,7 @@ impl Global for Connections {}
 struct Directories {
     owner: Arc<()>,
     generation: Arc<()>,
+    runtime: runtime::Runtime,
     entries: VecDeque<Arc<Lookup>>,
 }
 
@@ -162,10 +164,18 @@ impl Directories {
     fn invalidate(&mut self) {
         self.generation = Arc::default();
         self.entries.clear();
+        self.runtime = runtime::Runtime::default();
     }
 }
 
 impl Catalog {
+    pub(crate) fn generation(client: &Client, cx: &mut App) -> Option<Weak<()>> {
+        cx.default_global::<Connections>()
+            .0
+            .get(&client.connection_id())
+            .map(|entries| Arc::downgrade(&entries.generation))
+    }
+
     pub fn register<T: 'static>(client: &Client, cx: &mut Context<T>) {
         if client.is_runner() {
             return;

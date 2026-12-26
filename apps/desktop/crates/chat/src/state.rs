@@ -83,6 +83,15 @@ impl ChatPane {
         }
         let scope = Scope::new(&detail);
         let first = self.detail.is_none();
+        let replaced = !detail.runner
+            && self.detail.as_ref().is_some_and(|prior| {
+                let old = &prior.session;
+                let new = &detail.session;
+                old.agent_session_id != new.agent_session_id
+                    || old.created_at != new.created_at
+                    || old.project_id != new.project_id
+                    || old.is_archived != new.is_archived
+            });
         if self
             .detail
             .as_ref()
@@ -106,22 +115,25 @@ impl ChatPane {
         if first && self.menu.kind == Some(crate::menu::Kind::Slash) {
             self.refresh_skills(cx);
         }
-        let changed = self.scope.as_ref() != Some(&scope);
+        let changed = replaced || self.scope.as_ref() != Some(&scope);
         if changed {
-            if self
-                .scope
-                .as_ref()
-                .is_some_and(|previous| !previous.same_context(&scope))
+            if replaced
+                || self
+                    .scope
+                    .as_ref()
+                    .is_some_and(|previous| !previous.same_context(&scope))
             {
                 self.catalog = Catalog::default();
             }
             self.scope = Some(scope);
+            self.model_recovery = Recovery::default();
             self.load_capabilities(cx);
         }
         self.rebuild_configuration(changed, cx);
     }
 
     pub(crate) fn inspect(&mut self, cx: &mut Context<Self>) {
+        self.model_recovery = Recovery::default();
         if let Some(scope) = self.scope.as_ref().filter(|s| s.fresh) {
             Catalog::forget_directory(&self.api.client, Some(&scope.cwd), cx);
         }
@@ -146,8 +158,12 @@ impl ChatPane {
         };
         let client = self.api.client.clone();
         let shared = Catalog::for_chat(&client, &scope, cx);
+        let generation = Catalog::generation(&client, cx);
+        let current = scope.clone();
         let verify = self.model_recovery.start();
-        self.capability_error = None;
+        if !verify {
+            self.capability_error = None;
+        }
         self.capabilities = Some(run(
             cx,
             async move {
@@ -160,6 +176,7 @@ impl ChatPane {
                     return query.await;
                 }
                 let mut catalog: Catalog = client.get(&scope.path()).await?;
+                catalog.generation = generation;
                 if client.is_runner() {
                     anyhow::ensure!(
                         catalog
@@ -175,35 +192,67 @@ impl ChatPane {
                 }
                 Ok(catalog)
             },
-            |this, result, cx| {
+            move |this, result, cx| {
                 this.capabilities = None;
-                let delay = this.model_recovery.complete(result.as_ref().err());
-                match result {
+                if this.scope.as_ref() != Some(&current) || !this.outbox.read(cx).active() {
+                    return;
+                }
+                let delay = match result {
                     Ok(catalog) if !catalog.current() => {
                         this.catalog.invalidate();
+                        this.model_recovery = Recovery::default();
                         return;
                     }
-                    Ok(catalog) => {
-                        let active = catalog
-                            .harnesses
-                            .iter()
-                            .find(|c| c.harness.id == this.harness());
-                        if let Some(cap) = active
-                            && cap.inspection_failed
-                        {
-                            this.capability_error =
-                                Some(format!("Couldn’t load models for {}.", cap.harness.name));
-                        }
-                        this.catalog.refresh(catalog);
+                    Ok(catalog) => this.accept_models(&current, catalog, cx),
+                    Err(error) => {
+                        this.capability_error = Some(error.to_string());
+                        this.model_recovery.complete(Some(&error))
                     }
-                    Err(error) => this.capability_error = Some(error.to_string()),
-                }
+                };
                 this.rebuild_configuration(true, cx);
                 if let Some(delay) = delay {
                     this.retry_read(recovery::Read::Models, delay, cx);
                 }
             },
         ));
+    }
+
+    fn accept_models(
+        &mut self,
+        scope: &Scope,
+        mut catalog: Catalog,
+        cx: &mut Context<Self>,
+    ) -> Option<Duration> {
+        let restored = self.bot == crate::BotState::Ordinary
+            && self
+                .detail
+                .as_ref()
+                .is_some_and(|detail| catalog.recover_chat_controls(&self.api.client, detail, cx));
+        let failed = catalog
+            .capability(&scope.harness)
+            .filter(|cap| cap.inspection_failed);
+        self.capability_error = failed.map(|cap| {
+            let name = &cap.harness.name;
+            if restored {
+                format!("Couldn’t refresh models for {name}. Using previous chat controls.")
+            } else {
+                format!("Couldn’t load models for {name}.")
+            }
+        });
+        let retry = !self.api.client.is_runner()
+            && failed.is_some_and(|cap| {
+                cap.harness.available()
+                    && scope
+                        .account
+                        .as_deref()
+                        .is_none_or(|id| Some(id) == cap.harness.active_id())
+            });
+        self.catalog.refresh(catalog);
+        if retry {
+            self.model_recovery.inspection_failed()
+        } else {
+            self.model_recovery.complete(None)
+        }
     }
 
     pub(crate) fn harness(&self) -> &str {
