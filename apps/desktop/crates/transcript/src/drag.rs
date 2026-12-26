@@ -46,6 +46,13 @@ pub(crate) enum Extent {
 }
 
 impl Extent {
+    pub fn within(index: usize, id: &str, range: Range<usize>, rendered: &str) -> Self {
+        let anchor = Endpoint::new(index, id, range.start, rendered);
+        let mut focus = anchor.clone();
+        focus.offset = rendered.floor_char_boundary(range.end);
+        Self::between(anchor, focus)
+    }
+
     pub fn between(anchor: Endpoint, focus: Endpoint) -> Self {
         Self::Span { anchor, focus }
     }
