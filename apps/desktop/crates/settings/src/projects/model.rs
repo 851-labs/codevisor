@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::{Context as _, ensure};
+pub(super) use desktop_ui::project_defaults::checkout_route;
 use desktop_ui::project_defaults::{self, OfflineCheckout, Status};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -70,7 +71,7 @@ enum NamePart {
     Text(Vec<u8>),
 }
 
-fn name_order(name: &str) -> Vec<NamePart> {
+pub(super) fn name_order(name: &str) -> impl Ord + use<> {
     name.to_lowercase()
         .as_bytes()
         .chunk_by(|left, right| left.is_ascii_digit() == right.is_ascii_digit())
@@ -85,7 +86,7 @@ fn name_order(name: &str) -> Vec<NamePart> {
             let digits = &part[start..];
             NamePart::Number(digits.len(), digits.to_vec())
         })
-        .collect()
+        .collect::<Vec<_>>()
 }
 
 impl Group {
@@ -95,8 +96,8 @@ impl Group {
             let key = checkout
                 .project
                 .repo_key
-                .as_ref()
-                .map(|key| format!("repo|{key}"))
+                .as_deref()
+                .map(project_defaults::repository_route)
                 .unwrap_or_else(|| checkout.route());
             members.entry(key).or_default().push(checkout);
         }
@@ -144,12 +145,8 @@ impl Group {
     }
 
     pub fn sync_status<'a>(&self, cx: &'a App) -> Option<&'a Status> {
-        self.git().find_map(|checkout| {
-            project_defaults::status(
-                checkout.machine.connection(),
-                checkout.project.repo_key.as_deref()?,
-                cx,
-            )
+        self.members.iter().find_map(|checkout| {
+            project_defaults::status(checkout.machine.connection(), &self.id, cx)
         })
     }
 
@@ -182,7 +179,7 @@ impl Group {
             })
             || self
                 .offline_locations(status)
-                .any(|row| matches(&row.name) || matches(&row.path))
+                .any(|row| matches(&row.title) || matches(&row.name) || matches(&row.path))
     }
 
     pub fn git(&self) -> impl Iterator<Item = &Checkout> {
@@ -281,10 +278,6 @@ impl Checkout {
         );
         Ok(updated)
     }
-}
-
-pub(super) fn checkout_route(machine: &str, project: &str) -> String {
-    format!("project|{machine}|{}", project.to_ascii_uppercase())
 }
 
 impl Record {

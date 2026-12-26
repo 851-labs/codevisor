@@ -510,7 +510,7 @@ impl Desk {
                     self.inspector_activity(cx);
                 }
                 let refresh_bots = delta.affects_bot_navigation();
-                if delta.affects_projects() {
+                if delta.affects_project_list(&self.nav) {
                     cx.emit(ProjectUpdate);
                 }
                 let unchanged = self.bot_navigation.as_mut().is_some_and(|bots| {
@@ -899,9 +899,8 @@ impl Desk {
         &self.machine
     }
 
-    pub(crate) fn verified_projects(&self) -> Option<&[desktop_core::navigation::Project]> {
-        (!self.loading && self.offline.is_none() && !self.client.is_runner())
-            .then_some(&self.nav.projects)
+    pub(crate) fn verified_navigation(&self) -> Option<&Navigation> {
+        (!self.loading && self.offline.is_none() && !self.client.is_runner()).then_some(&self.nav)
     }
 
     pub fn machine_id(&self) -> &str {

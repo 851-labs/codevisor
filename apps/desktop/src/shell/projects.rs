@@ -16,7 +16,7 @@ impl Shell {
             let desk = server.desk.read(cx);
             let client = desk.connected_client();
             (server.device.is_none()
-                && desk.verified_projects().is_some()
+                && desk.verified_navigation().is_some()
                 && client.is_local_installation(desk.machine()))
             .then_some(index)
         }))

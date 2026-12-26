@@ -4,7 +4,7 @@ use crate::{
     profile::sidebar::projects::{Fleet, Job, Registry, Scope},
 };
 use desktop_core::ConnectionId;
-use desktop_projects::defaults::{self, Checkout, Decision};
+use desktop_projects::defaults::{self, Decision, Inventory};
 use desktop_ui::project_defaults::{self, Edit};
 use gpui::{App, Context, Entity, Task};
 use std::{
@@ -76,7 +76,7 @@ impl Shell {
         if self.resetting || !self.desks.iter().any(|entry| entry.desk == desk) {
             return;
         }
-        if desk.read(cx).verified_projects().is_some()
+        if desk.read(cx).verified_navigation().is_some()
             && let Some(view) = self
                 .settings()
                 .and_then(|scene| scene.read(cx).view().cloned())
@@ -106,7 +106,7 @@ impl Shell {
             .iter()
             .filter_map(|entry| {
                 let desk = entry.desk.read(cx);
-                desk.verified_projects()?;
+                desk.verified_navigation()?;
                 let client = desk.connected_client();
                 let device = routes.devices.get(&client.connection_id())?;
                 if !routes.approved(desk.machine_id(), &client)
@@ -134,12 +134,12 @@ impl Shell {
                 .online
                 .iter()
                 .any(|(_, (_, client))| client.connection_id() == connection)
-                && let Some(rows) = desk.verified_projects()
+                && let Some(nav) = desk.verified_navigation()
             {
                 registry.observe(
                     &fleet,
                     connection,
-                    Checkout::collect(desk.machine_id(), rows),
+                    Inventory::collect(desk.machine_id(), &nav.projects, &nav.active_imports()),
                 );
             }
         }

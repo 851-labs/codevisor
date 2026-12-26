@@ -48,6 +48,7 @@ pub struct Navigation {
 pub struct Project {
     pub id: String,
     pub name: String,
+    pub origin: Option<String>,
     #[serde(default)]
     pub created_at: String,
     #[serde(default)]

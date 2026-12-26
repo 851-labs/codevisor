@@ -249,6 +249,7 @@ fn disconnected_locations_are_searchable_but_never_become_live_members() {
     let mut group = Group::by_repository(rows.clone()).pop().unwrap();
     let copy = |server: &str, path: &str| OfflineCheckout {
         server: server.into(),
+        title: "Alternate title".into(),
         project: "a".into(),
         path: path.into(),
         name: "Lab workstation".into(),
@@ -262,6 +263,7 @@ fn disconnected_locations_are_searchable_but_never_become_live_members() {
     assert_eq!(group.offline_locations(status).count(), 1);
     assert_eq!(group.git().count(), 1);
     assert!(group.matches_search("workstation", status));
+    assert!(group.matches_search("alternate title", status));
     assert!(group.matches_search("/library/other", status));
     assert!(!group.matches_search("/stale", status));
     assert!(!group.matches_search("workstation", None));
@@ -273,4 +275,72 @@ fn disconnected_locations_are_searchable_but_never_become_live_members() {
     assert_eq!(group.offline_locations(status).count(), 0);
     assert!(!group.matches_search("workstation", status));
     assert_eq!(group.git().count(), 2);
+}
+
+#[test]
+fn projects_with_only_offline_copies_are_read_only_and_follow_the_verified_catalog() {
+    use super::listing::{Entry, Offline};
+    use desktop_ui::project_defaults::{Catalog, OfflineCheckout, Status};
+
+    let routes = ProjectRoutes::default();
+    let local = Machine::fixture(&routes, "local");
+    let repo = "example.test/owner/repo";
+    let connected = Group::by_repository(active(&local, vec![project("local", "2", Some(repo))]));
+    let offline = |server: &str, project: &str, title: &str| Status {
+        offline: vec![OfflineCheckout {
+            server: server.into(),
+            project: project.into(),
+            title: title.into(),
+            path: format!("/private-work/{project}"),
+            name: "Archive laptop".into(),
+            icon: None,
+        }]
+        .into(),
+        ..Status::default()
+    };
+    let catalog = Catalog::from([
+        (
+            "repo|example.test/owner/repo".into(),
+            offline("peer", "linked", "Duplicate"),
+        ),
+        (
+            "repo|other.test/team/work".into(),
+            offline("peer", "remote", "Project 11"),
+        ),
+        (
+            "project|peer|NOTES".into(),
+            offline("peer", "notes", "Project 1"),
+        ),
+        (
+            "project|local|2".into(),
+            offline("local", "2", "Stale local folder"),
+        ),
+        ("repo|empty".into(), Status::default()),
+    ]);
+    let rows = Entry::list(&connected, Some(&catalog));
+    assert_eq!(
+        rows.iter().map(Entry::title).collect::<Vec<_>>(),
+        ["Project 1", "Project 2", "Project 11"]
+    );
+    assert!(matches!(
+        rows.as_slice(),
+        [Entry::Offline(_), Entry::Live(_), Entry::Offline(_)]
+    ));
+    assert_eq!(Entry::list(&connected, None).len(), 1);
+    let repo = Offline::resolve("repo|other.test/team/work", Some(&catalog)).unwrap();
+    assert!(repo.matches("archive laptop"));
+    assert!(repo.matches("private-work/remote"));
+    assert!(repo.matches("other.test/team"));
+    assert!(repo.matches("project 11"));
+    assert!(!repo.matches("notes"));
+    assert_eq!(
+        Offline::resolve("project|peer|REMOTE", Some(&catalog))
+            .unwrap()
+            .id,
+        repo.id
+    );
+    assert!(Offline::resolve("project|PEER|remote", Some(&catalog)).is_none());
+    assert!(Offline::resolve("remote", Some(&catalog)).is_none());
+    assert!(Offline::resolve("project|peer|NOTES", None).is_none());
+    assert!(Offline::resolve("repo|empty", Some(&catalog)).is_none());
 }

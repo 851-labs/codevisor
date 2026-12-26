@@ -63,6 +63,34 @@ enum Table {
 }
 
 impl Navigation {
+    pub fn active_imports(&self) -> HashSet<String> {
+        self.imports_with_sessions(self.sessions.iter())
+    }
+
+    fn imports_with_sessions<'a>(
+        &self,
+        sessions: impl Iterator<Item = &'a crate::navigation::Session>,
+    ) -> HashSet<String> {
+        let mut missing = self
+            .projects
+            .iter()
+            .filter(|p| p.origin.as_deref() == Some("imported"))
+            .map(|p| p.id.to_ascii_lowercase())
+            .collect::<HashSet<_>>();
+        let mut active = HashSet::new();
+        if !missing.is_empty() {
+            for session in sessions {
+                if let Some(id) = missing.take(&session.project_id.to_ascii_lowercase()) {
+                    active.insert(id);
+                    if missing.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        active
+    }
+
     pub fn apply(&mut self, delta: Delta) {
         let Delta {
             changes,
@@ -160,6 +188,39 @@ fn discard_replaced<T>(
 }
 
 impl Delta {
+    pub fn affects_project_list(&self, nav: &Navigation) -> bool {
+        if self.affects_projects() {
+            return true;
+        }
+        if self.sessions().is_empty() && !self.deleted.iter().any(|d| d.table == Table::Sessions)
+            || !nav
+                .projects
+                .iter()
+                .any(|p| p.origin.as_deref() == Some("imported"))
+        {
+            return false;
+        }
+        if let Some(next) = self.single_session_update()
+            && nav
+                .session(&next.id)
+                .is_some_and(|old| old.project_id == next.project_id)
+        {
+            return false;
+        }
+        let changed = self
+            .deleted
+            .iter()
+            .filter(|d| d.table == Table::Sessions)
+            .map(|d| d.id.as_str())
+            .chain(self.sessions().iter().map(|s| s.id.as_str()))
+            .collect::<HashSet<_>>();
+        let unchanged = nav
+            .sessions
+            .iter()
+            .filter(|s| !changed.contains(s.id.as_str()));
+        nav.active_imports() != nav.imports_with_sessions(self.sessions().iter().chain(unchanged))
+    }
+
     pub fn affects_projects(&self) -> bool {
         self.complete
             || !self.changes.projects.is_empty()

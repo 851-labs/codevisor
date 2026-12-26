@@ -5,7 +5,7 @@ mod tests;
 use super::{Owner, Route};
 use desktop_account::MachineAccess;
 use desktop_core::{ConnectionId, navigation::DefaultChange};
-use desktop_projects::defaults::{Checkout, Decision, Endpoint};
+use desktop_projects::defaults::{Checkout, Decision, Endpoint, Inventory};
 use desktop_ui::project_defaults::{Edit, Member};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -20,7 +20,8 @@ pub(crate) struct Registry {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Machine {
     scope: Scope,
-    projects: Vec<Checkout>,
+    #[serde(flatten)]
+    inventory: Inventory,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -189,7 +190,7 @@ impl Registry {
         });
     }
 
-    pub fn observe(&mut self, fleet: &Fleet, connection: ConnectionId, projects: Vec<Checkout>) {
+    pub fn observe(&mut self, fleet: &Fleet, connection: ConnectionId, inventory: Inventory) {
         let Some(host) = fleet.host(connection) else {
             return;
         };
@@ -197,16 +198,18 @@ impl Registry {
             .machines
             .iter()
             .position(|machine| &machine.scope == host);
-        if index.is_some_and(|i| self.machines[i].projects == projects) {
+        if index.is_some_and(|i| self.machines[i].inventory == inventory) {
             return;
         }
         let new = Machine {
             scope: host.clone(),
-            projects,
+            inventory,
         };
         match index {
             Some(i) => Arc::make_mut(&mut self.machines)[i] = new,
-            None if !new.projects.is_empty() => Arc::make_mut(&mut self.machines).push(new),
+            None if !new.inventory.projects.is_empty() || !new.inventory.folders.is_empty() => {
+                Arc::make_mut(&mut self.machines).push(new)
+            }
             _ => {}
         }
     }
@@ -214,7 +217,7 @@ impl Registry {
     fn member(&self, fleet: &Fleet, member: &Member) -> Option<Registration> {
         let scope = fleet.host(member.connection)?;
         let machine = self.machines.iter().find(|m| m.scope == *scope)?;
-        let project = machine.projects.iter().find(|row| {
+        let project = machine.inventory.projects.iter().find(|row| {
             row.repository == member.repository
                 && row.id == member.project
                 && row.path == member.path
@@ -257,7 +260,7 @@ impl Registry {
                         .iter()
                         .filter(|m| fleet.offline(&m.scope) && !from.host.overlaps(&m.scope))
                     {
-                        for project in machine.projects.iter().filter(|project| {
+                        for project in machine.inventory.projects.iter().filter(|project| {
                             &project.repository == repo
                                 && project.review(project, &change) == Decision::Apply
                         }) {
