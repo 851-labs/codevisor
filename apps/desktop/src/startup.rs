@@ -14,6 +14,11 @@ use tokio::sync::mpsc;
 mod activation;
 mod previews;
 
+pub(crate) fn traffic_light_position() -> gpui::Point<gpui::Pixels> {
+    let inset = px((appearance::TITLEBAR_HEIGHT - 14.) / 2.);
+    point(inset, inset)
+}
+
 struct Startup {
     #[cfg(target_os = "macos")]
     activation: activation::Owner,
@@ -147,7 +152,7 @@ impl Startup {
             titlebar: Some(TitlebarOptions {
                 title: Some("Codevisor Rust Alpha".into()),
                 appears_transparent: cfg!(target_os = "macos"),
-                traffic_light_position: Some(point(px(18.), px(18.))),
+                traffic_light_position: Some(traffic_light_position()),
             }),
             ..crate::profile::window::options(frame, cx)
         };

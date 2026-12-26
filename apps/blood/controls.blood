@@ -72,16 +72,16 @@ priv fn mode_option(mut v: ui.View<Msg>, title: str, bots: bool, selected: bool)
     v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(.Mode { bots })
         let weight = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
-        label(mut v, "name", title, 13.0, weight, 0x242424)
+        label(mut v, "name", title, 13.0, weight, 0x000000)
     }
 }
 
 fn sidebar(s: State, mut v: ui.View<Msg>) {
-    let side = v.style(ui.Style { bg: .Some(ink(0xebeced)) })
+    let side = v.style(ui.Style { bg: .Some(ink(0xecedee)) })
     v.col("sidebar", ui.Box { w: .Fixed(270.0), h: .Fill, style: side }) { mut v =>
         v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
-            let mode = v.style(ui.Style { bg: .Some(ink(0xf7f7f7)), radius: 19.0, border_w: 1.0, border: .Some(ink(0xc9caca)) })
-            v.row("mode", ui.Box { w: .Fixed(114.0), h: .Fixed(38.0), pad: ui.Insets.all(5.0), style: mode }) { mut v =>
+            let mode = v.style(ui.Style { bg: .Some(ink(0xf2f3f4)), radius: 19.0, border_w: 1.0, border: .Some(ink(0xc9caca)) })
+            v.row("mode", ui.Box { w: .Fixed(114.0), h: .Fixed(38.0), pad: ui.Insets.all(5.0), gap: 6.0, style: mode }) { mut v =>
                 mode_option(mut v, "Bots", true, s.bots)
                 mode_option(mut v, "Code", false, !s.bots)
             }

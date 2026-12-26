@@ -54,21 +54,21 @@ fn selection(mut v: ui.View<Msg>, active: bool) -> ui.StyleId {
 fn workspace_list(s: State, mut v: ui.View<Msg>) {
     v.scroll("workspaces", ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 8.0), gap: 1.0 }) { mut v =>
         if !s.navigation.checkout.is_empty() {
-            let badge = v.style(ui.Style { radius: 9.0, bg: .Some(ink(0xd7b529)) })
+            let badge = v.style(ui.Style { radius: 9.0, bg: .Some(ink(0xd6b429)) })
             v.row("checkout", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: badge }) { mut v =>
-                symbol(mut v, "bug", "ladybug.fill", 14.0, 18.0, 0x121212)
-                label(mut v, "name", s.navigation.checkout, 13.0, ui.FACE_MEDIUM, 0x121212)
+                symbol(mut v, "bug", "ladybug.fill", 16.0, 18.0, 0x000000)
+                label(mut v, "name", s.navigation.checkout, 13.0, ui.FACE_MEDIUM, 0x000000)
             }
         }
         let active = selection(mut v, s.workspace is .None)
         v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
             v.on_click(.Compose)
             symbol(mut v, "compose", "square.and.pencil", 13.0, 18.0, 0x747474)
-            label(mut v, "label", "New chat", 13.0, ui.FACE_MEDIUM, 0x242424)
+            label(mut v, "label", "New chat", 13.0, ui.FACE_MEDIUM, 0x000000)
         }
         for i in 0..s.navigation.workspaces.len() {
             if !s.navigation.workspaces[i].heading.is_empty() {
-                v.row_ix(i, ui.Box { h: .Fixed(29.0), align: .End, pad: ui.Insets { left: 12.0, bottom: 3.0 } }) { mut v =>
+                v.row_ix(i, ui.Box { h: .Fixed(29.0), align: .End, pad: ui.Insets { left: 12.0, bottom: 4.0 } }) { mut v =>
                     compact(mut v, "name", s.navigation.workspaces[i].heading, 11.0, ui.FACE_MEDIUM, 224.0, 0x888888)
                 }
             }

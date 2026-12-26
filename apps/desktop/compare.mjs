@@ -46,7 +46,12 @@ function measure(reference, candidate, [left, top, w, h], dx, dy) {
 export function displacement(reference, candidate, region) {
   if (!region) throw new Error("Choose a control with --region to measure its displacement.")
   const baseline = difference(reference, candidate, region)
-  let best = { dx: 0, dy: 0, mean: baseline.mean }
+  return bestOffset(reference, candidate, region, baseline.mean)
+}
+
+function bestOffset(reference, candidate, region, baseline) {
+  let best = { dx: 0, dy: 0, mean: baseline }
+  if (baseline === 0) return best
   const [left, top, w, h] = region
   for (let dy = -4; dy <= 4; dy++) {
     for (let dx = -4; dx <= 4; dx++) {
@@ -80,11 +85,43 @@ async function capture(path) {
   return { data, width: info.width, height: info.height }
 }
 
+export function regions(values) {
+  if (!values?.length) return [undefined]
+  return values.map((value) => {
+    if (value === "full") return undefined
+    if (!/^\d+,\d+,\d+,\d+$/.test(value))
+      throw new Error("Use --region x,y,width,height or --region full")
+    return value.split(",").map(Number)
+  })
+}
+
+export function physicalRegions(areas, windowSize, reference) {
+  if (!windowSize) return areas
+  if (!/^[1-9]\d*x[1-9]\d*$/.test(windowSize)) throw new Error("Use --window widthxheight")
+  const [width, height] = windowSize.split("x").map(Number)
+  if (
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    reference.width * height !== reference.height * width
+  )
+    throw new Error("The reference capture must match the window's aspect ratio.")
+  const scale = reference.width / width
+  return areas.map((area) => {
+    if (!area) return undefined
+    const [left, top, w, h] = area
+    if (left + w > width || top + h > height) throw new Error("Region exceeds the logical window.")
+    const x = Math.round(left * scale)
+    const y = Math.round(top * scale)
+    return [x, y, Math.round((left + w) * scale) - x, Math.round((top + h) * scale) - y]
+  })
+}
+
 async function compare() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
-      region: { type: "string" },
+      window: { type: "string" },
+      region: { type: "string", multiple: true },
       exact: { type: "boolean" },
       displacement: { type: "boolean" }
     }
@@ -92,15 +129,22 @@ async function compare() {
   const [source, ...files] = positionals
   if (!files.length)
     throw new Error("Pass a Swift PNG followed by at least one same-size client PNG.")
-  const region = values.region?.split(",").map(Number)
-  if (region && region.length !== 4) throw new Error("Use --region x,y,width,height")
+  const areas = regions(values.region)
+  if (values.displacement && !areas.some(Boolean))
+    throw new Error("Choose a control with --region to measure its displacement.")
   const reference = await capture(source)
+  const resolved = physicalRegions(areas, values.window, reference)
   for (const file of files) {
     const candidate = await capture(file)
-    const metrics = difference(reference, candidate, region)
-    const offset = values.displacement ? displacement(reference, candidate, region) : undefined
-    console.log(JSON.stringify({ source, file, region, ...metrics, offset }))
-    if (values.exact && metrics.different) process.exitCode = 1
+    for (const region of resolved) {
+      const metrics = difference(reference, candidate, region)
+      const offset =
+        values.displacement && region
+          ? bestOffset(reference, candidate, region, metrics.mean)
+          : undefined
+      console.log(JSON.stringify({ source, file, region, ...metrics, offset }))
+      if (values.exact && metrics.different) process.exitCode = 1
+    }
   }
 }
 

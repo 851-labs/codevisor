@@ -58,8 +58,8 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
 }
 
 fn composer(s: State, field: ui.TextField, mut v: ui.View<Msg>) {
-    let gradient = ui.Gradient { from: ink(0xfafafa), to: ink(0xfefefe), vertical: true }
-    let card = v.style(ui.Style { bg: .Some(ink(0xfefefe)), clip_children: true, ..glass(25.0) })
+    let gradient = ui.Gradient { from: ink(0xf8f8f8), to: ink(0xfefefe), vertical: true }
+    let card = v.style(ui.Style { bg: .Some(ink(0xfefefe)), shadow_alpha: 0.08, clip_children: true, ..glass(25.0) })
     let sheen = v.style(ui.Style { gradient: .Some(gradient) })
     v.stack("card", ui.Box { h: .Fixed(90.0), style: card }) { mut v =>
         v.rect("sheen", ui.Box { h: .Fixed(25.0), style: sheen })
