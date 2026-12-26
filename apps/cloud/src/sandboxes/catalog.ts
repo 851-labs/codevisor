@@ -37,7 +37,13 @@ const StoredAccount = Schema.Struct({
 export type StoredAccount = typeof StoredAccount.Type
 
 const decodeAccount = Schema.decodeUnknownOption(StoredAccount)
-const decodeProfile = Schema.decodeUnknownOption(SandboxProfile)
+const storedProfile = Schema.decodeUnknownOption(SandboxProfile)
+const decodeProfile = (raw: unknown) =>
+  Option.map(storedProfile(raw), (profile) => {
+    if (profile.provider !== "runpod" || !("pauseAfter" in profile.values)) return profile
+    const { pauseAfter: _removed, ...values } = profile.values
+    return { ...profile, values }
+  })
 
 export interface Catalog {
   readonly accounts: () => Promise<ReadonlyArray<SandboxAccount>>

@@ -118,9 +118,8 @@ export const codevisorSandboxApiTools: ReadonlyArray<CodevisorApiToolSpec> = [
     "List the account's sandboxes, whichever machine made them: id, name, vendor (provider), " +
       "profile, project, state (creating, bootstrapping, syncing, cloning, ready, destroying, " +
       "failed, archived), the setup steps so far, error, and once ready the sandbox's machineId, " +
-      "its remoteProjectId and workspaceId, and agentId when one was started on it. power is " +
-      "paused when Codevisor paused it after its profile's Pause after time with no chat " +
-      "running, or waking; wake it with sandboxes.wake() before talking to it.",
+      "its remoteProjectId and workspaceId, and agentId when one was started on it. If power is " +
+      "paused, call sandboxes.wake() before talking to it. While it starts, power is waking.",
     "GET",
     "/v1/sandboxes"
   ),
@@ -184,9 +183,8 @@ export const codevisorSandboxApiTools: ReadonlyArray<CodevisorApiToolSpec> = [
   ),
   apiTool(
     "sandboxes.pause",
-    "Pause a running sandbox now instead of waiting for its profile's Pause after time, so " +
-      "it stops costing compute; files are kept. power reads paused once it has stopped; " +
-      "wake it with sandboxes.wake().",
+    "Pause a running cloud sandbox to stop compute charges. On Runpod only /workspace survives " +
+      "a pause and storage charges continue. Once power reads paused, wake it with sandboxes.wake().",
     "POST",
     "/v1/sandboxes/:id/pause"
   ),

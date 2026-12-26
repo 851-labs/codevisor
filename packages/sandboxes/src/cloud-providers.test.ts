@@ -428,8 +428,7 @@ describe("provider catalog", () => {
           gpuCount: 1,
           dataCenter: "any",
           volumeGB: 50,
-          image: "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404",
-          pauseAfter: "never"
+          image: "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
         },
         secrets: 1
       },

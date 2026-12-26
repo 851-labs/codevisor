@@ -1,4 +1,4 @@
-import { SandboxProviderError } from "@codevisor/sandboxes/core"
+import { RUNPOD_DEFINITION, SandboxProviderError } from "@codevisor/sandboxes/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
@@ -6,25 +6,27 @@ import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
 afterEach(() => vi.unstubAllGlobals())
 
 describe("cloud sandbox power management", { timeout: 30_000 }, () => {
-  it("clears a previous stop time once and stops scheduling idle deadlines for Never", async () => {
-    const world = await fakeSandboxWorld()
+  it("retires a previous Runpod stop once and ignores a saved 30-minute timeout", async () => {
+    const world = await fakeSandboxWorld("in-place", { id: "runpod" })
     const sandbox = await readySandbox(world)
     const { clock } = world.deps.services.runtime
-    const { catalog, records } = world.deps
+    const { records } = world.deps
+    const expiresAt = new Date(clock.now() + 3_600_000).toISOString()
+    await records.put({ ...sandbox, expiresAt })
     const clearAutoStop = vi.fn(() => Promise.resolve())
-    Object.assign(world.provider.pausing ?? {}, { clearAutoStop })
-    const profile = (await catalog.profiles())[0]!
-    await catalog.updateProfile(profile.id, {
-      ...profile,
-      values: { ...profile.values, pauseAfter: "never" }
+    const { pause, wake } = world.provider.pausing!
+    Object.assign(world.provider, {
+      definition: RUNPOD_DEFINITION,
+      pausing: { pause, wake, clearAutoStop }
     })
-    await records.put({ ...sandbox, expiresAt: new Date(clock.now() + 3_600_000).toISOString() })
+
+    const [profile] = await world.deps.catalog.profiles()
+    expect(profile?.values).not.toHaveProperty("pauseAfter")
     await world.manager.tend()
     expect((await records.existing(sandbox.id)).expiresAt).toBeUndefined()
     await clock.sleep(6 * 3_600_000)
     await world.manager.tend()
-    expect(clearAutoStop.mock.calls).toEqual([[sandbox.providerMachineId]])
-    expect(world.provider.keptAlive).toHaveLength(0)
+    expect(clearAutoStop.mock.calls).toEqual([[sandbox.providerMachineId, expiresAt]])
     expect((await records.existing(sandbox.id)).power).toBeUndefined()
   })
 
@@ -106,24 +108,5 @@ describe("cloud sandbox power management", { timeout: 30_000 }, () => {
     await world.manager.start(sandbox.id)
     await world.settled()
     expect((await world.deps.records.existing(sandbox.id)).power).toBeUndefined()
-  })
-
-  it("renews a lease during GPU work and counts idle time from the last GPU activity", async () => {
-    const world = await fakeSandboxWorld()
-    const sandbox = await readySandbox(world)
-    const busy = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false)
-    Object.assign(world.provider.pausing ?? {}, { busy })
-    const { clock } = world.deps.services.runtime
-
-    await clock.sleep(31 * 60_000)
-    await world.manager.tend()
-    expect(world.provider.keptAlive.at(-1)?.untilMs).toBeGreaterThan(clock.now())
-    await clock.sleep(29 * 60_000)
-    await world.manager.tend()
-    expect((await world.deps.records.existing(sandbox.id)).power).toBeUndefined()
-
-    await clock.sleep(60_000)
-    await world.manager.tend()
-    expect((await world.deps.records.existing(sandbox.id)).power).toBe("paused")
   })
 })
