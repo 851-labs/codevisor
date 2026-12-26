@@ -1,19 +1,17 @@
 use super::{ChatAvailability, ChatMachine, Host};
 use crate::{
     api::Data,
-    catalog::{Availability, Vendors},
+    catalog::Vendors,
     machine::{Machine, ServerInfo},
 };
 use anyhow::{Result, ensure};
 use desktop_core::Client;
 use std::collections::{HashMap, HashSet};
-use tokio::task::JoinSet;
 
-pub(super) type Peers = HashMap<String, Peer>;
+pub(super) type Peers = HashMap<String, Client>;
 
 pub(super) struct Peer {
     pub host: Host,
-    pub availability: Option<Availability>,
     pub capabilities: Vec<String>,
 }
 
@@ -35,46 +33,12 @@ pub(super) fn composer_id<'a>(
     Ok(Some(id))
 }
 
-pub(super) async fn load_peers(data: &Data, peers: &[(String, Client)]) -> Peers {
-    let mut checks = JoinSet::new();
-    let mut seen = HashSet::new();
-    for machine in data
-        .machines
-        .iter()
-        .filter(|m| m.online && m.can_disconnect())
-    {
-        if !seen.insert(&machine.id) {
-            continue;
-        }
-        let Some(device) = data
-            .device(machine)
-            .filter(|d| d.online && d.ephemeral.is_none())
-        else {
-            continue;
-        };
-        let Some(client) = approved(peers, &machine.id).filter(|client| !client.is_runner()) else {
-            continue;
-        };
-        let id = machine.id.clone();
-        let device_id = device.device_id.clone();
-        let checks_profiles = data
-            .catalog
-            .profiles
-            .iter()
-            .any(|profile| data.catalog.placement(profile).id == Some(id.as_str()));
-        checks.spawn(Peer::load(client, id, device_id, checks_profiles));
-    }
-
-    let mut result = Peers::new();
-    while let Some(checked) = checks.join_next().await {
-        if let Ok(Ok(peer)) = checked {
-            result.insert(peer.host.info.id.clone(), peer);
-        }
-    }
-    result
-}
-
-pub(super) fn choices(data: &Data, composer: &Host, peers: &Peers) -> Result<Vec<ChatMachine>> {
+pub(super) fn choices(
+    data: &Data,
+    composer: &Host,
+    routes: &[(String, Client)],
+) -> Result<(Vec<ChatMachine>, Peers)> {
+    let mut peers = Peers::new();
     let mut machines = Vec::new();
     let mut ids = HashSet::new();
     let mut devices = HashSet::new();
@@ -99,7 +63,13 @@ pub(super) fn choices(data: &Data, composer: &Host, peers: &Peers) -> Result<Vec
             ensure!(devices.insert(&device.device_id), "Ambiguous machine list.");
         }
 
-        let peer = peers.get(&machine.id);
+        if machine.can_disconnect()
+            && machine.online
+            && device.is_some_and(|d| d.online)
+            && let Some(client) = approved(routes, &machine.id).filter(|c| !c.is_runner())
+        {
+            peers.insert(machine.id.clone(), client);
+        }
         let mut choice = ChatMachine {
             id: machine.id.clone(),
             name: machine.name.clone(),
@@ -110,7 +80,7 @@ pub(super) fn choices(data: &Data, composer: &Host, peers: &Peers) -> Result<Vec
             connection_id: None,
             features: Vec::new(),
             capabilities: Vec::new(),
-            availability: machine_availability(machine, peer),
+            availability: machine_availability(machine, peers.contains_key(&machine.id)),
         };
         if machine.is_current {
             choice.connection_id = Some(composer.client.connection_id());
@@ -120,15 +90,11 @@ pub(super) fn choices(data: &Data, composer: &Host, peers: &Peers) -> Result<Vec
             choice
                 .capabilities
                 .clone_from(&data.catalog.vendors.capabilities);
-        } else if let Some(peer) = peer {
-            choice.connection_id = Some(peer.host.client.connection_id());
-            choice.features.clone_from(&peer.host.info.features);
-            choice.capabilities.clone_from(&peer.capabilities);
         }
         machines.push(choice);
     }
     machines.sort_by_key(|machine| !machine.is_current);
-    Ok(machines)
+    Ok((machines, peers))
 }
 
 fn approved(peers: &[(String, Client)], id: &str) -> Option<Client> {
@@ -142,44 +108,30 @@ fn approved(peers: &[(String, Client)], id: &str) -> Option<Client> {
     (name == id && matching.next().is_none() && !aliased).then(|| candidate.clone())
 }
 
-fn machine_availability(machine: &Machine, peer: Option<&Peer>) -> ChatAvailability {
+fn machine_availability(machine: &Machine, checking: bool) -> ChatAvailability {
     if !machine.online {
         return ChatAvailability::Unavailable("Offline".into());
     }
-    if machine.is_current || peer.is_some() {
+    if machine.is_current {
         ChatAvailability::Available
+    } else if checking {
+        ChatAvailability::Checking
     } else {
         ChatAvailability::Unavailable("This machine isn’t connected.".into())
     }
 }
 
 impl Peer {
-    async fn load(
-        client: Client,
-        id: String,
-        device_id: String,
-        checks_profiles: bool,
-    ) -> Result<Self> {
+    pub(super) async fn load(client: Client, id: &str, device_id: String) -> Result<Self> {
         let info: ServerInfo = client.get("/v1/info").await?;
         ensure!(
             info.id == id && info.cloud_device_id == Some(device_id),
             "The sandbox host changed."
         );
         let host = Host::new(client, &info)?;
-        let (vendors, availability) =
-            tokio::join!(host.client.get::<Vendors>("/v1/sandbox-providers"), async {
-                if checks_profiles {
-                    host.client
-                        .get::<Availability>("/v1/sandbox-profiles/availability")
-                        .await
-                        .ok()
-                } else {
-                    None
-                }
-            },);
+        let vendors = host.client.get::<Vendors>("/v1/sandbox-providers").await;
         Ok(Self {
             host,
-            availability,
             capabilities: vendors.unwrap_or_default().capabilities,
         })
     }

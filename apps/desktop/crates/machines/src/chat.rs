@@ -1,3 +1,4 @@
+mod checks;
 mod direct;
 mod machines;
 mod profiles;
@@ -64,6 +65,15 @@ impl ChatMachines {
         cloud: Option<CloudSession>,
         peers: Vec<(String, Client)>,
     ) -> Result<Self> {
+        Self::load_with_progress(client, cloud, peers, |_| {}).await
+    }
+
+    pub async fn load_with_progress(
+        client: Client,
+        cloud: Option<CloudSession>,
+        peers: Vec<(String, Client)>,
+        progress: impl FnMut(&Self),
+    ) -> Result<Self> {
         if client.is_runner() {
             let info = ServerInfo::load(&client).await?;
             return Ok(Self {
@@ -85,7 +95,7 @@ impl ChatMachines {
         let expected = machines::composer_id(&client, &peers)?;
         let mut api = Api::new(client);
         api.cloud = cloud;
-        let data = api.sandbox_data(Scope::Profiles).await?;
+        let data = api.sandbox_data(Scope::Choices).await?;
         let info = data
             .info
             .as_ref()
@@ -95,12 +105,13 @@ impl ChatMachines {
             "The current machine changed. Refresh before trying again."
         );
         let composer = Host::new(api.server, info)?;
-        let peers = if expected.is_some() {
-            machines::load_peers(&data, &peers).await
+        let routes = if expected.is_some() {
+            peers.as_slice()
         } else {
-            machines::Peers::new()
+            &[]
         };
-        Self::from_data(data, composer, api.cloud, peers)
+        let (catalog, checks) = Self::checking(data, composer, api.cloud, routes)?;
+        checks.resolve(catalog, progress).await
     }
 
     pub fn machine(&self, id: &str) -> Option<&ChatMachine> {
@@ -109,6 +120,23 @@ impl ChatMachines {
 
     pub fn profile(&self, id: &str) -> Option<&SandboxProfile> {
         self.profiles.iter().find(|profile| profile.id == id)
+    }
+
+    pub fn checks_pending(&self) -> bool {
+        self.machines
+            .iter()
+            .any(|row| row.availability == ChatAvailability::Checking)
+            || self
+                .profiles
+                .iter()
+                .any(|row| row.availability == ChatAvailability::Checking)
+    }
+
+    pub fn reset_profile_checks(&mut self) {
+        self.creators.clear();
+        for profile in &mut self.profiles {
+            profile.availability = ChatAvailability::Checking;
+        }
     }
 
     pub fn reserve(&self, request: SandboxRequest) -> Result<SandboxReservation> {
@@ -141,20 +169,21 @@ impl ChatMachines {
         Ok(creator)
     }
 
-    fn from_data(
+    fn checking(
         data: Data,
         composer: Host,
         cloud: Option<CloudSession>,
-        peers: machines::Peers,
-    ) -> Result<Self> {
-        let machines = machines::choices(&data, &composer, &peers)?;
+        routes: &[(String, Client)],
+    ) -> Result<(Self, checks::Checks)> {
+        let (machines, peers) = machines::choices(&data, &composer, routes)?;
         let mut choices = Self {
             machines,
             ..Self::default()
         };
-        choices.add_profiles(&data, &composer, cloud.as_ref(), &peers);
+        let mut checks = checks::Checks::new(composer, cloud, peers);
+        choices.add_profiles(&data, &mut checks);
         choices.warnings = data.warnings;
-        Ok(choices)
+        Ok((choices, checks))
     }
 }
 
@@ -208,12 +237,18 @@ pub(crate) struct Host {
 
 impl Host {
     fn new(client: Client, info: &ServerInfo) -> Result<Self> {
-        let valid = |id: &str| !id.is_empty() && id.trim() == id && !id.contains(char::is_control);
         ensure!(
-            valid(&info.id)
-                && info.cloud_device_id.as_deref().is_none_or(valid)
-                && info.machine_id.as_deref().is_some_and(valid),
-            "Missing machine identifier."
+            client.matches_server(
+                &info.id,
+                info.machine_id.as_deref(),
+                info.cloud_device_id.as_deref()
+            ) && info
+                .cloud_device_id
+                .as_deref()
+                .is_none_or(|id| !id.is_empty()
+                    && id.trim() == id
+                    && !id.contains(char::is_control)),
+            "The machine changed. Refresh before trying again."
         );
         Ok(Self {
             client,

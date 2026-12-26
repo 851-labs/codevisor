@@ -1,9 +1,7 @@
-use super::{
-    machines::{Peer, Peers},
-    *,
-};
+use super::{machines::Peer, *};
 use crate::catalog::{Accounts, Availability, Profiles};
 use serde_json::{from_value, json};
+mod progressive;
 
 fn info(id: &str, device: &str) -> ServerInfo {
     from_value(json!({
@@ -14,7 +12,17 @@ fn info(id: &str, device: &str) -> ServerInfo {
 }
 
 fn host(info: &ServerInfo) -> Host {
-    let client = Client::new("https://example.invalid", None).unwrap();
+    let client = Client::new("http://127.0.0.1:31415", None).unwrap();
+    client
+        .bind_local(&desktop_core::navigation::Machine {
+            id: info.id.clone(),
+            machine_id: info.machine_id.clone(),
+            name: info.name.clone(),
+            platform: info.platform.clone(),
+            version: info.version.clone(),
+            features: info.features.clone(),
+        })
+        .unwrap();
     Host::new(client, info).unwrap()
 }
 
@@ -68,18 +76,51 @@ fn data() -> Data {
     data
 }
 
-fn choices(data: Data, peer: Option<Peer>) -> ChatMachines {
-    let composer = host(data.info.as_ref().unwrap());
-    let peers = peer
-        .into_iter()
-        .map(|p| (p.host.info.id.clone(), p))
-        .collect();
-    ChatMachines::from_data(data, composer, None, peers).unwrap()
+struct Studio {
+    capabilities: Vec<String>,
+    availability: Option<Availability>,
 }
 
-fn studio() -> Peer {
-    Peer {
-        host: host(&info("there", "peer")),
+impl Studio {
+    fn peer(&self) -> Peer {
+        Peer {
+            host: host(&info("there", "peer")),
+            capabilities: self.capabilities.clone(),
+        }
+    }
+}
+
+fn choices(mut data: Data, studio: Option<Studio>) -> ChatMachines {
+    let composer = host(data.info.as_ref().unwrap());
+    let local = composer.client.connection_id();
+    let availability = Availability {
+        profiles: std::mem::take(&mut data.catalog.availability),
+    };
+    let peer = studio.as_ref().map(Studio::peer);
+    let routes = peer
+        .iter()
+        .map(|p| (p.host.info.id.clone(), p.host.client.clone()))
+        .collect::<Vec<_>>();
+    let (mut catalog, mut checks) = ChatMachines::checking(data, composer, None, &routes).unwrap();
+    let id = peer.as_ref().map(|p| p.host.client.connection_id());
+    checks.accept_peer(&mut catalog, "there", peer);
+    checks.accept(
+        &mut catalog,
+        checks::Endpoint::Machine(local),
+        Some(availability),
+    );
+    if let Some(id) = id {
+        checks.accept(
+            &mut catalog,
+            checks::Endpoint::Machine(id),
+            studio.unwrap().availability,
+        );
+    }
+    catalog
+}
+
+fn studio() -> Studio {
+    Studio {
         availability: Some(from_value(json!({"profiles":[{"profileId":"vm"}]})).unwrap()),
         capabilities: vec!["tart".into()],
     }
@@ -194,7 +235,7 @@ fn conflicting_roster_entries_cannot_redirect_a_machine_selection() {
         }))
         .unwrap(),
     );
-    assert!(ChatMachines::from_data(data, composer, None, Peers::new()).is_err());
+    assert!(ChatMachines::checking(data, composer, None, &[]).is_err());
 }
 
 #[test]
@@ -245,4 +286,34 @@ fn preflight_rechecks_the_actual_hosts_profile_and_capability() {
         .values
         .insert("host".into(), Value::Text("here".into()));
     assert!(profile.verify(&host).is_err());
+}
+
+#[test]
+fn progressive_profiles_publish_metadata_without_allowing_a_reservation() {
+    let data = data();
+    let composer = host(data.info.as_ref().unwrap());
+    let (catalog, _) = ChatMachines::checking(
+        data,
+        composer,
+        None,
+        &[("there".into(), studio().peer().host.client)],
+    )
+    .unwrap();
+    assert_eq!(
+        catalog.profile("vm").unwrap().availability,
+        ChatAvailability::Checking
+    );
+    assert_eq!(
+        catalog.profile("vm").unwrap().host_name.as_deref(),
+        Some("Studio")
+    );
+    let other = catalog.machine("there").unwrap();
+    assert_eq!(other.availability, ChatAvailability::Checking);
+    assert!(other.connection_id.is_none());
+    assert!(matches!(
+        catalog.profile("missing").unwrap().availability,
+        ChatAvailability::Unavailable(_)
+    ));
+    assert!(catalog.reserve(request()).is_err());
+    assert!(catalog.restore(request()).is_err());
 }

@@ -72,20 +72,35 @@ impl Identity {
             }
     }
 
+    fn matches_server(
+        &self,
+        server: &str,
+        installation: Option<&str>,
+        device: Option<&str>,
+    ) -> bool {
+        let Kind::Server {
+            instance,
+            device: expected,
+        } = &self.kind
+        else {
+            return false;
+        };
+        self.id == server
+            && installation == Some(instance)
+            && expected.as_deref().is_none_or(|id| device == Some(id))
+    }
+
     pub(crate) fn decode(&self, info: Value) -> Result<Machine> {
-        ensure!(info["id"].as_str() == Some(&self.id), IdentityMismatch);
+        let server = info["id"].as_str().context(IdentityMismatch)?;
         let device = info["cloudDeviceId"].as_str();
         match &self.kind {
-            Kind::Server {
-                instance,
-                device: expected,
-            } => ensure!(
-                info["machineId"].as_str() == Some(instance)
-                    && expected.as_ref().is_none_or(|id| device == Some(id)),
+            Kind::Server { .. } => ensure!(
+                self.matches_server(server, info["machineId"].as_str(), device),
                 IdentityMismatch
             ),
             Kind::Runner(sandbox) => ensure!(
-                device == Some(&sandbox.device)
+                server == self.id
+                    && device == Some(&sandbox.device)
                     && self.id == sandbox.device
                     && info.get("machineId").is_none()
                     && info["kind"] == "remote",
@@ -240,6 +255,18 @@ impl Client {
 
     pub fn verified_server_id(&self) -> Option<&str> {
         self.0.verified.get().map(|identity| identity.id.as_str())
+    }
+
+    pub fn matches_server(
+        &self,
+        server: &str,
+        installation: Option<&str>,
+        device: Option<&str>,
+    ) -> bool {
+        self.0
+            .verified
+            .get()
+            .is_some_and(|identity| identity.matches_server(server, installation, device))
     }
 
     pub fn runner_device(&self) -> Option<&str> {

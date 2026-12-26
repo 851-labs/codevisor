@@ -20,7 +20,7 @@ impl Launcher {
         if plan.requires_review {
             return Some("Choose the sandbox profile again to confirm where this chat will run.");
         }
-        if self.fleet.loading_catalog() && plan.reservation.is_none() {
+        if self.fleet.checking_profile(&plan.choice.profile) && plan.reservation.is_none() {
             return Some("Checking sandbox availability…");
         }
         let Some(profile) = self.fleet.catalog.profile(&plan.choice.profile) else {
