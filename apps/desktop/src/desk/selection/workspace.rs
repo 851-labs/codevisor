@@ -154,7 +154,7 @@ impl Desk {
         let saved = Workspace {
             id: row.id.clone(),
             project: row.project.clone(),
-            archived: false,
+            archived: request.archived(),
             chat: None,
         };
         let focus = self

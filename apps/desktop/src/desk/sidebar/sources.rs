@@ -14,6 +14,7 @@ impl Desk {
         tree.rows(&tree.roots)
             .into_iter()
             .map(|(ws, _)| super::tree::key(ws))
+            .chain(tree.archived.iter().map(|ws| super::tree::key(ws)))
             .collect()
     }
 
@@ -80,7 +81,9 @@ impl Desk {
         let saved = self
             .workspace_offers()
             .iter()
-            .filter(|offer| !live.contains(offer.owner().server.as_str()))
+            .filter(|offer| {
+                !offer.rows().is_empty() && !live.contains(offer.owner().server.as_str())
+            })
             .count();
         self.sidebar_host(cx)
             .state

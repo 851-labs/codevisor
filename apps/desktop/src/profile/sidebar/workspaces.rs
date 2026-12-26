@@ -1,17 +1,19 @@
+mod records;
 #[cfg(test)]
 mod tests;
+
 use super::projects::{Fleet, Scope};
 use desktop_core::{
     ConnectionId,
     navigation::{Navigation, Workspace},
 };
+use records::Archived;
+pub(crate) use records::Row;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
 
 const MAX_ROWS: usize = 256;
+const MAX_ARCHIVES: usize = 64;
 const MAX_MACHINES: usize = 16;
 
 #[derive(Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,15 +24,8 @@ pub(crate) struct Index(Arc<Vec<Arc<List>>>);
 struct List {
     scope: Scope,
     rows: Vec<Row>,
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Row {
-    pub id: String,
-    pub project: String,
-    created: String,
-    pub title: String,
-    pub project_name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    archives: Vec<Archived>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -43,7 +38,13 @@ pub(crate) struct Offer {
 #[derive(Clone)]
 pub(crate) struct Request {
     list: Arc<List>,
-    index: usize,
+    position: Position,
+}
+
+#[derive(Clone, Copy)]
+enum Position {
+    Active(usize),
+    Archived(usize),
 }
 
 fn valid_id(value: &str) -> bool {
@@ -59,59 +60,6 @@ fn label(value: &str) -> String {
         .collect()
 }
 
-fn rows(server: &str, nav: &Navigation, visible: impl Fn(&Workspace) -> bool) -> Vec<Row> {
-    let mut projects = HashMap::new();
-    for project in &nav.projects {
-        projects
-            .entry(project.id.to_ascii_lowercase())
-            .and_modify(|p| *p = None)
-            .or_insert(Some(project));
-    }
-    let mut known = HashSet::new();
-    let mut duplicates = HashSet::new();
-    for ws in &nav.workspaces {
-        let id = ws.id.to_ascii_lowercase();
-        if !known.insert(id.clone()) {
-            duplicates.insert(id);
-        }
-    }
-    nav.workspaces
-        .iter()
-        .filter_map(|ws| {
-            if ws.server_id != server
-                || ws.is_archived
-                || !visible(ws)
-                || ![&ws.id, &ws.project_id, &ws.created_at]
-                    .into_iter()
-                    .all(|id| valid_id(id))
-                || duplicates.contains(&ws.id.to_ascii_lowercase())
-            {
-                return None;
-            }
-            let project = projects
-                .get(&ws.project_id.to_ascii_lowercase())
-                .copied()
-                .flatten()?;
-            if project.is_bot || project.id != ws.project_id {
-                return None;
-            }
-            let title = label(&ws.name);
-            Some(Row {
-                id: ws.id.clone(),
-                project: project.id.clone(),
-                created: ws.created_at.clone(),
-                title: if title.is_empty() {
-                    "Workspace".into()
-                } else {
-                    title
-                },
-                project_name: label(&project.name),
-            })
-        })
-        .take(MAX_ROWS)
-        .collect()
-}
-
 impl TryFrom<Vec<List>> for Index {
     type Error = &'static str;
 
@@ -119,19 +67,13 @@ impl TryFrom<Vec<List>> for Index {
         if lists.len() > MAX_MACHINES
             || lists.iter().enumerate().any(|(i, list)| {
                 let owner = list.scope.owner();
-                let mut ids = HashSet::new();
                 owner.device().is_none_or(|device| !valid_id(device))
                     || !valid_id(&owner.server)
                     || owner.instance().is_none_or(|id| !valid_id(id))
                     || lists[..i]
                         .iter()
                         .any(|prev| prev.scope.overlaps(&list.scope))
-                    || list.rows.len() > MAX_ROWS
-                    || list.rows.is_empty()
-                    || list
-                        .rows
-                        .iter()
-                        .any(|row| !row.valid() || !ids.insert(row.id.to_ascii_lowercase()))
+                    || !list.valid_rows()
             })
         {
             return Err("Invalid workspace search index");
@@ -203,24 +145,14 @@ impl Index {
         else {
             return;
         };
-        let rows = rows(&scope.owner().server, nav, visible);
-        if self
-            .0
-            .iter()
-            .any(|list| &list.scope == scope && list.rows == rows)
-        {
+        let next = List::collect(scope, nav, visible);
+        if self.0.iter().any(|list| **list == next) {
             return;
         }
         self.remove(|other| scope.overlaps(other));
-        if !rows.is_empty() {
+        if !next.empty() {
             let lists = Arc::make_mut(&mut self.0);
-            lists.insert(
-                0,
-                Arc::new(List {
-                    scope: scope.clone(),
-                    rows,
-                }),
-            );
+            lists.insert(0, Arc::new(next));
             lists.truncate(MAX_MACHINES);
         }
     }
@@ -276,7 +208,18 @@ impl Offer {
     pub fn requests(&self) -> impl Iterator<Item = Request> + '_ {
         (0..self.list.rows.len()).map(|index| Request {
             list: self.list.clone(),
-            index,
+            position: Position::Active(index),
+        })
+    }
+
+    pub fn archives(&self) -> impl Iterator<Item = (&str, &str, Request)> + '_ {
+        self.list.archives.iter().enumerate().map(|(index, entry)| {
+            let time = entry.at.as_deref().unwrap_or(&entry.row.created);
+            let request = Request {
+                list: self.list.clone(),
+                position: Position::Archived(index),
+            };
+            (entry.row.id.as_str(), time, request)
         })
     }
 
@@ -287,11 +230,27 @@ impl Offer {
 
 impl Request {
     pub fn same_workspace(&self, other: &Self) -> bool {
-        self.list.scope == other.list.scope && self.row().same_workspace(other.row())
+        self.list.scope == other.list.scope
+            && self.row().same_workspace(other.row())
+            && self.archive().map(|a| (&a.at, &a.main)) == other.archive().map(|a| (&a.at, &a.main))
+    }
+
+    fn archive(&self) -> Option<&Archived> {
+        match self.position {
+            Position::Archived(index) => Some(&self.list.archives[index]),
+            Position::Active(_) => None,
+        }
+    }
+
+    pub fn archived(&self) -> bool {
+        self.archive().is_some()
     }
 
     pub fn row(&self) -> &Row {
-        &self.list.rows[self.index]
+        match self.position {
+            Position::Active(index) => &self.list.rows[index],
+            Position::Archived(index) => &self.list.archives[index].row,
+        }
     }
 
     pub fn device(&self) -> &str {
@@ -308,30 +267,5 @@ impl Request {
 
     pub fn verified_on(&self, fleet: &Fleet, connection: ConnectionId) -> bool {
         fleet.host(connection) == Some(&self.list.scope) && self.list.machine(fleet).is_some()
-    }
-
-    pub fn matches(&self, nav: &Navigation, visible: impl Fn(&Workspace) -> bool) -> bool {
-        let expected = self.row();
-        rows(&self.list.scope.owner().server, nav, |ws| {
-            ws.id == expected.id && visible(ws)
-        })
-        .iter()
-        .any(|ws| ws.same_workspace(expected))
-    }
-}
-
-impl Row {
-    fn valid(&self) -> bool {
-        [&self.id, &self.project, &self.created]
-            .into_iter()
-            .all(|id| valid_id(id))
-            && !self.title.trim().is_empty()
-            && [&self.title, &self.project_name].into_iter().all(|s| {
-                s.len() <= 400 && s.chars().count() <= 100 && !s.contains(char::is_control)
-            })
-    }
-
-    fn same_workspace(&self, other: &Self) -> bool {
-        self.id == other.id && self.project == other.project && self.created == other.created
     }
 }

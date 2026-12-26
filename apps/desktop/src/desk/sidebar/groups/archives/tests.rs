@@ -22,6 +22,7 @@ fn archived_entries_share_order_and_page_limits_including_time_zones() {
         combined(
             &[&late, &early],
             kept.into_iter(),
+            std::iter::empty(),
             &HashSet::new(),
             selected,
             3,
@@ -44,12 +45,14 @@ fn archived_entries_share_order_and_page_limits_including_time_zones() {
 fn only_cloud_entries_and_arrival_of_a_live_copy() {
     let kept = [("notes", "2026-01-01", &1), ("garden", "2026-02-01", &2)];
     let mut held = HashSet::new();
-    let (records, more) = combined(&[], kept.into_iter(), &held, None, 10).unwrap();
+    let (records, more) =
+        combined(&[], kept.into_iter(), std::iter::empty(), &held, None, 10).unwrap();
     assert!(!more);
     assert!(matches!(records.as_slice(), [Row::Cloud(2), Row::Cloud(1)]));
     held.insert("notes".into());
-    let (records, _) = combined(&[], kept.into_iter(), &held, None, 10).unwrap();
+    let (records, _) =
+        combined(&[], kept.into_iter(), std::iter::empty(), &held, None, 10).unwrap();
     assert!(matches!(records.as_slice(), [Row::Cloud(2)]));
     held.insert("garden".into());
-    assert!(combined(&[], kept.into_iter(), &held, None, 10).is_none());
+    assert!(combined(&[], kept.into_iter(), std::iter::empty(), &held, None, 10).is_none());
 }

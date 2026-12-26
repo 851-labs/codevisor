@@ -52,6 +52,30 @@ fn raw(id: &str) -> Value {
         "handle":"test","serverId":"server","rootDirectory":"/do/not/save"})
 }
 
+fn archived(id: &str, when: &str) -> Value {
+    let mut ws = raw(id);
+    ws["isArchived"] = json!(true);
+    ws["archivedAt"] = json!(when);
+    ws["mainSessionId"] = json!("original-chat");
+    ws
+}
+
+#[test]
+fn archive_only_peer_survives_restart_without_exposing_active_results_or_chat_content() {
+    let access = access();
+    let index = saved(&access, &navigation(vec![archived("past", "2026-04-02")]));
+    let data = serde_json::to_string(&index).unwrap();
+    let restored: Index = serde_json::from_str(&data).unwrap();
+    let offers = restored.offers(&fleet(&access));
+    assert_eq!(offers.len(), 1);
+    assert!(offers[0].rows().is_empty());
+    assert_eq!(offers[0].requests().count(), 0);
+    assert!(data.contains("Sailboat"));
+    for excluded in ["Session text", "/do/not/save", "Private bot"] {
+        assert!(!data.contains(excluded));
+    }
+}
+
 fn navigation(rows: Vec<Value>) -> Navigation {
     serde_json::from_value(json!({"eventCursor":3,"workspaces":rows,"panes":[], "checkouts":[],
         "projects":[{"id":"p","name":"Harbor","locations":[]},{"id":"bot","name":"Private bot","locations":[],"isBot":true}],
@@ -71,6 +95,16 @@ fn saved(access: &MachineAccess, nav: &Navigation) -> Index {
 }
 
 impl Offer {
+    pub(crate) fn archive_fixture(id: &str, when: &str) -> Self {
+        Self::archived_list(&[id], when)
+    }
+
+    pub(crate) fn archived_list(ids: &[&str], when: &str) -> Self {
+        let access = access();
+        let nav = navigation(ids.iter().map(|id| archived(id, when)).collect());
+        saved(&access, &nav).offers(&fleet(&access)).pop().unwrap()
+    }
+
     pub(crate) fn fixture(
         ids: &[&str],
         prefs: &mut crate::profile::Preferences,
@@ -321,4 +355,87 @@ fn workspace_search_rejects_oversized_and_duplicate_saved_rows_without_losing_ot
         assert!(sidebar.workspace_search_v1.is_empty());
         assert_eq!(sidebar.fleet.mode, Some(super::super::Mode::Bots));
     }
+}
+
+#[test]
+fn saved_archive_requires_the_original_revision_on_a_verified_peer() {
+    let access = access();
+    let record = archived("ws", "2026-05-02");
+    let saved_archive = Offer::archive_fixture("ws", "2026-05-02");
+    let (_, when, request) = saved_archive.archives().next().unwrap();
+    assert!(request.archived());
+    assert_eq!(when, "2026-05-02");
+    let mut live = fleet(&access);
+    let host = peer(&access, "installation");
+    let connection = host.1.1.connection_id();
+    live.online.push(host);
+    assert!(request.verified_on(&live, connection));
+    assert!(request.matches(&navigation(vec![record.clone()]), |_| true));
+    assert!(!request.matches(&navigation(vec![record.clone()]), |_| false));
+    assert!(!request.matches(&navigation(vec![record.clone(), raw("WS")]), |_| true));
+    for (field, value) in [
+        ("isArchived", json!(false)),
+        ("serverId", json!("elsewhere")),
+        ("projectId", json!("bot")),
+        ("createdAt", json!("later")),
+        ("archivedAt", json!("2026-05-03")),
+        ("mainSessionId", json!("replacement-chat")),
+    ] {
+        let mut changed = record.clone();
+        changed[field] = value;
+        assert!(
+            !request.matches(&navigation(vec![changed]), |_| true),
+            "{field}"
+        );
+    }
+    let mut index = saved(&access, &navigation(vec![record]));
+    index.observe(&live, connection, &navigation(vec![raw("ws")]), |_| true);
+    let updated = index.offers(&fleet(&access)).pop().unwrap();
+    assert_eq!(updated.archives().count(), 0);
+    assert!(!request.same_workspace(&updated.requests().next().unwrap()));
+    let mut sidebar = Selections {
+        workspace_search_v1: saved(&access, &navigation(vec![archived("ws", "2026-05-02")])),
+        ..Default::default()
+    };
+    sidebar.signed_out();
+    assert!(
+        !serde_json::to_string(&sidebar)
+            .unwrap()
+            .contains("Sailboat")
+    );
+}
+
+#[test]
+fn saved_archives_keep_the_latest_independently_of_the_active_limit() {
+    let access = access();
+    let active = (0..MAX_ROWS + 3).map(|id| raw(&format!("open-{id}")));
+    let past = (0..MAX_ARCHIVES + 3)
+        .map(|id| archived(&format!("archive-{id}"), &format!("{}-01-01", 2000 + id)));
+    let index = saved(&access, &navigation(active.chain(past).collect()));
+    let offer = index.offers(&fleet(&access)).pop().unwrap();
+    assert_eq!(offer.requests().count(), MAX_ROWS);
+    assert_eq!(offer.archives().count(), MAX_ARCHIVES);
+    assert_eq!(offer.archives().last().unwrap().0, "archive-3");
+}
+
+#[test]
+fn saved_archive_records_reject_malformed_and_ambiguous_identities() {
+    let access = access();
+    let nav = navigation(vec![raw("open"), archived("ws", "2026-01-01")]);
+    let valid = serde_json::to_value(saved(&access, &nav)).unwrap();
+    let mut duplicate = valid.clone();
+    duplicate[0]["archives"][0]["row"]["id"] = json!("OPEN");
+    let mut invalid = valid.clone();
+    invalid[0]["archives"][0]["main"] = json!("chat\n");
+    let mut oversized = valid.clone();
+    oversized[0]["archives"] = json!(vec![valid[0]["archives"][0].clone(); MAX_ARCHIVES + 1]);
+    for data in [duplicate, invalid, oversized] {
+        assert!(serde_json::from_value::<Index>(data).is_err());
+    }
+    let mut legacy = valid;
+    legacy[0].as_object_mut().unwrap().remove("archives");
+    let old: Index = serde_json::from_value(legacy).unwrap();
+    let offer = old.offers(&fleet(&access)).pop().unwrap();
+    assert_eq!(offer.requests().count(), 1);
+    assert_eq!(offer.archives().count(), 0);
 }

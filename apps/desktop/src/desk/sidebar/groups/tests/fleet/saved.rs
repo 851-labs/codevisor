@@ -9,7 +9,92 @@ fn listing<'a>(host: &'a Host, offer: &'a Offer, prefs: &Preferences) -> Listing
         Vec::new(),
         std::slice::from_ref(offer),
         prefs,
+        std::iter::empty(),
     )
+}
+
+#[test]
+fn saved_archives_stay_out_of_active_groups_and_yield_to_their_live_machine() {
+    let mut home = Host::new("mac", 1);
+    home.state.collapsed.remove(&Id::Archive.key());
+    let mut prefs = Preferences::default();
+    let offer = Offer::archive_fixture("0", "2026-04-02");
+    offer.pin(&mut prefs, "0");
+    let list = listing(&home, &offer, &prefs);
+    assert_eq!(list.groups.len(), 2);
+    assert_eq!(list.groups[0].id, Id::List);
+    assert_eq!(titles(&list, &list.groups[0]), ["Workspace 0"]);
+    let archived = &list.groups[1];
+    assert_eq!(archived.id, Id::Archive);
+    assert_eq!(titles(&list, archived), ["Sailboat"]);
+    assert!(
+        matches!(list.visible_rows(archived).next().unwrap().entry, Entry::Saved(row) if row.request.archived() && row.request.device() == "peer")
+    );
+    assert_eq!(list.destinations().len(), 1);
+    assert_eq!(list.sections().len(), 1);
+    let live = Host::new("server", 1);
+    let online = listing(&live, &offer, &prefs);
+    assert!(online.groups.iter().all(|group| group.id != Id::Archive));
+}
+
+#[test]
+fn show_more_advances_past_an_entire_saved_archive_page() {
+    let mut home = Host::new("mac", 1);
+    home.state.collapsed.remove(&Id::Archive.key());
+    let ids = (0..=PAGE).map(|i| format!("old-{i}")).collect::<Vec<_>>();
+    let ids = ids.iter().map(String::as_str).collect::<Vec<_>>();
+    let offers = [Offer::archived_list(&ids, "2026-04-02")];
+    let page = |limit| {
+        Listing::with_saved(
+            &[home.source()],
+            &home.state,
+            Some(limit),
+            Vec::new(),
+            &offers,
+            &Preferences::default(),
+            std::iter::empty(),
+        )
+    };
+    let first = page(PAGE);
+    let next = first.next_archive_limit().unwrap();
+    assert_eq!(next, 2 * PAGE);
+    let second = page(next);
+    assert_eq!(
+        titles(&second, second.groups.last().unwrap()).len(),
+        PAGE + 1
+    );
+    assert_eq!(second.next_archive_limit(), None);
+}
+
+#[test]
+fn saved_archives_share_page_limits_and_do_not_hide_selected_live_archives() {
+    let mut home = Host::new("mac", 1);
+    home.state.collapsed.remove(&Id::Archive.key());
+    home.nav.workspaces[0].is_archived = true;
+    home.nav.workspaces[0].archived_at = Some("2026-04-01".into());
+    let offer = Offer::archive_fixture("0", "2026-04-02");
+    let page = |host: &Host| {
+        let list = Listing::with_saved(
+            &[host.source()],
+            &host.state,
+            Some(1),
+            Vec::new(),
+            std::slice::from_ref(&offer),
+            &Preferences::default(),
+            std::iter::empty(),
+        );
+        let group = list.groups.last().unwrap();
+        (titles(&list, group), group.more)
+    };
+    home.state.selected = None;
+    assert_eq!(page(&home), (vec!["Sailboat".to_owned()], true));
+    home.state.selected = Some("0".into());
+    assert_eq!(
+        page(&home),
+        (vec!["Sailboat".to_owned(), "Workspace 0".to_owned()], false)
+    );
+    home.state.collapsed.insert(Id::Archive.key());
+    assert_eq!(page(&home), (vec!["Workspace 0".to_owned()], false));
 }
 
 #[test]
@@ -50,6 +135,7 @@ fn saved_sidebar_obeys_explicit_flat_grouping_and_yields_to_live_ownership() {
         Vec::new(),
         std::slice::from_ref(&offer),
         &prefs,
+        std::iter::empty(),
     );
     assert_eq!(
         titles(&live, &live.groups[0]),
@@ -130,6 +216,7 @@ fn saved_sidebar_respects_collapsed_list_and_keeps_the_palette_separate() {
         vec![],
         std::slice::from_ref(&offer),
         &prefs,
+        std::iter::empty(),
     );
     assert!(palette.groups.iter().all(|g| g.saved.is_empty()));
     let entries = palette.destinations();
