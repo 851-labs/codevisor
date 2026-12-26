@@ -38,7 +38,11 @@ impl Routes {
         settings: &mut SettingsPane,
         cx: &mut Context<SettingsPane>,
     ) {
-        settings.set_machine_routes(self.settings_peers(desk.machine_id(), &desk.client), cx);
+        settings.set_machine_routes(
+            &desk.machine.name,
+            self.settings_peers(desk.machine_id(), &desk.client),
+            cx,
+        );
         let local = if desk.client.is_remote() {
             self.local.clone()
         } else {

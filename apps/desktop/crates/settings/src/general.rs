@@ -1,13 +1,20 @@
 use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod choices;
+mod delivery;
+mod sharing;
+use choices::Choices;
+pub use choices::OfflineChoices;
+use delivery::Live;
+
 const SETTINGS: &str = "/v1/sync/settings";
 
 #[derive(Deserialize)]
 pub(super) struct Synced {
     entries: Vec<Entry>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct Entry {
     key: String,
     value: Value,
@@ -15,14 +22,20 @@ struct Entry {
     deleted: bool,
     timestamp: Stamp,
 }
-#[derive(Deserialize, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Deserialize, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "camelCase")]
 struct Stamp {
     wall_ms: u64,
     counter: u64,
+    #[serde(default)]
+    device_id: String,
 }
 
 impl Synced {
+    fn record(&self, key: &str) -> Option<&Entry> {
+        self.entries.iter().find(|e| e.key == key)
+    }
+
     pub(super) fn get(&self, key: &str) -> &Value {
         self.entries
             .iter()
@@ -37,8 +50,9 @@ impl Synced {
         let latest = self
             .entries
             .iter()
-            .map(|e| e.timestamp)
+            .map(|e| &e.timestamp)
             .max()
+            .cloned()
             .unwrap_or_default();
         let counter = if latest.wall_ms >= now {
             latest.counter.saturating_add(1)
@@ -51,10 +65,6 @@ impl Synced {
             "timestamp": {"wallMs": now.max(latest.wall_ms), "counter": counter, "deviceId": device}
         })
     }
-}
-
-fn sync(key: &'static str, value: Value) -> Action {
-    write_setting(SETTINGS, key.to_owned(), value)
 }
 
 pub(super) fn write_setting(path: &'static str, key: String, value: Value) -> Action {
@@ -82,14 +92,39 @@ pub(super) fn write_setting(path: &'static str, key: String, value: Value) -> Ac
     })
 }
 
-struct General(Option<Synced>);
+struct General(Option<Live>);
 
-pub(super) fn local() -> Box<dyn Screen> {
-    Box::new(General(None))
-}
+impl SettingsPane {
+    pub(super) fn load_general(&mut self, client: Option<Client>, cx: &mut Context<Self>) {
+        self.screen = Some(Box::new(General(None)));
+        let Some(client) = client else { return };
+        let origin = client.connection_id();
+        self.loading = Some(desktop_ui::run(
+            cx,
+            Live::load(client),
+            move |pane, result, cx| {
+                if pane.client().is_none_or(|c| c.connection_id() != origin)
+                    || pane.current_tab() != SettingsTab::General
+                {
+                    return;
+                }
+                pane.loading = None;
+                let live = result.ok();
+                if let Some(settings) = &live {
+                    pane.remember_choices(settings.choices, cx);
+                }
+                pane.display(Box::new(General(live)), cx);
+            },
+        ));
+    }
 
-pub(super) async fn load(client: &Client) -> Result<Box<dyn Screen>> {
-    Ok(Box::new(General(client.get(SETTINGS).await.ok())))
+    fn remember_choices(&mut self, latest: Choices, cx: &mut Context<Self>) {
+        let local = &mut self.preferences.offline_choices;
+        if local.last_seen != Some(latest) {
+            local.last_seen = Some(latest);
+            self.changed(cx);
+        }
+    }
 }
 
 impl Screen for General {
@@ -99,29 +134,7 @@ impl Screen for General {
         if let Some(registration) = desktop_ui::browser_sign_in::setting(ui.cx) {
             view = view.child(ui.section("Sign-In Links", vec![div().child(registration)]));
         }
-        if let Some(settings) = &self.0 {
-            view = view
-                .child(retention(ui, settings))
-                .child(permissions(ui))
-                .child(privacy(ui, settings));
-        } else if ui.pane.client().is_none() {
-            view = view.child(permissions(ui)).child(ui.section(
-                "Synced Settings",
-                vec![ui.connect("Manage privacy and chat retention across your machines.")],
-            ));
-        } else if ui.pane.loading.is_some() {
-            view = view
-                .child(ui.empty("Loading privacy and chat retention…"))
-                .child(permissions(ui));
-        } else {
-            let retry = ui.button("retry-sync", "Retry", Action::new(SettingsPane::refresh));
-            let warning = ui
-                .line("Unable to load privacy and chat retention.", "")
-                .child(retry);
-            view = view
-                .child(permissions(ui))
-                .child(ui.section("Synced Settings", vec![warning]));
-        }
+        view = sharing::sections(view, ui, self.0.as_ref());
         let delete = Action::event(SettingsEvent::DeleteAppData).confirm(
             "Delete Rust Alpha’s local app data?",
             "This clears the current Rust Alpha profile and signs you out. Your projects and chats stay on their machines. This can’t be undone.",
@@ -130,55 +143,6 @@ impl Screen for General {
         view.child(ui.section("Data",vec![ui.line("Delete app data","Removes local caches, sign-in, and settings. Projects and chats on your machines aren’t changed.")
             .child(ui.button("delete-local","Delete…",delete).danger())]))
     }
-}
-
-fn retention(ui: &Ui, settings: &Synced) -> Div {
-    let choices = [
-        ("7-days", "After 7 days"),
-        ("30-days", "After 30 days"),
-        ("90-days", "After 90 days"),
-        ("never", "Never"),
-    ];
-    let selected = settings.get("archivedChatRetention").as_str();
-    let index = choices
-        .iter()
-        .position(|(id, _)| Some(*id) == selected)
-        .unwrap_or(1);
-    let items = choices
-        .into_iter()
-        .enumerate()
-        .map(|(i, (id, label))| {
-            let mut action = sync("archivedChatRetention", json!(id));
-            if i < index {
-                action = action.confirm(
-                    "Delete archived chats sooner?",
-                    format!(
-                        "{} on all your machines. Older chats and attachments can’t be recovered.",
-                        label
-                    ),
-                    "Change Retention",
-                );
-            }
-            (label.into(), i == index, action)
-        })
-        .collect();
-    ui.section("Archived Chats",vec![ui.line("Delete archived chats","").child(ui.menu("retention",choices[index].1,items))])
-        .child(ui.note("Archived chats and their attachments are deleted on all your machines after this long. So are images left in a draft."))
-}
-
-fn privacy(ui: &Ui, settings: &Synced) -> Div {
-    let rows = [
-        ("shareAnalytics", "Share usage analytics"),
-        ("shareCrashReports", "Send crash and error reports"),
-    ]
-    .into_iter()
-    .map(|(key, title)| {
-        let on = settings.get(key).as_bool().unwrap_or(true);
-        ui.line(title, "")
-            .child(ui.toggle(key, title, on, sync(key, json!(!on))))
-    })
-    .collect();
-    ui.section("Privacy",rows).child(ui.note("Anonymous, and applies to every computer on your account. Prompts, responses, code, file paths, browser content, and terminal commands are never included."))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

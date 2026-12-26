@@ -21,8 +21,19 @@ pub struct SettingsPreferences {
     pub custom_sounds: Vec<String>,
     pub alpha_updates_enabled: bool,
     pub offline_developer_mode: bool,
+    #[serde(
+        skip_serializing_if = "general::OfflineChoices::empty",
+        deserialize_with = "read_offline_choices"
+    )]
+    pub offline_choices: general::OfflineChoices,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub harness_install_methods: BTreeMap<String, String>,
+}
+
+fn read_offline_choices<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<general::OfflineChoices, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).unwrap_or_default())
 }
 
 fn appearance(theme: &str) -> (&'static str, &'static str) {
@@ -72,6 +83,7 @@ impl Default for SettingsPreferences {
             custom_sounds: vec![],
             alpha_updates_enabled: false,
             offline_developer_mode: false,
+            offline_choices: general::OfflineChoices::default(),
             harness_install_methods: BTreeMap::new(),
         }
     }
@@ -252,6 +264,38 @@ mod tests {
                 .unwrap()
                 .get("openAtLogin")
                 .is_none()
+        );
+    }
+}
+
+#[cfg(test)]
+mod offline_tests {
+    use super::SettingsPreferences;
+    use serde_json::json;
+
+    #[test]
+    fn offline_choices_survive_the_profile_round_trip_without_claiming_other_keys() {
+        let original = SettingsPreferences {
+            offline_choices: serde_json::from_value(json!({
+                "pending": {"shareAnalytics": false, "archivedChatRetention": "never"}
+            }))
+            .unwrap(),
+            ..SettingsPreferences::default()
+        };
+        let stored = serde_json::to_value(&original).unwrap();
+        assert_eq!(
+            stored["offlineChoices"]["pending"],
+            json!({
+                "shareAnalytics": false, "archivedChatRetention": "never"
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<SettingsPreferences>(stored).unwrap(),
+            original
+        );
+        assert_eq!(
+            serde_json::from_value::<SettingsPreferences>(json!({})).unwrap(),
+            SettingsPreferences::default()
         );
     }
 }

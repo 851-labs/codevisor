@@ -18,12 +18,7 @@ impl SettingsPane {
             self.client().cloned()
         };
         match (page, client) {
-            (Page::Tab(General), client) => {
-                self.screen.get_or_insert_with(general::local);
-                if let Some(client) = client {
-                    self.load(cx, async move { general::load(&client).await });
-                }
-            }
+            (Page::Tab(General), client) => self.load_general(client, cx),
             (Page::Tab(Notifications), _) => self.load(cx, notifications::load()),
             (Page::Tab(Shortcuts), _) => self.screen = Some(Box::new(shortcuts::ShortcutsPage)),
             (Page::Tab(Developer), _) => self.screen = Some(Box::new(features::Developer)),
