@@ -80,7 +80,7 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let group = Group::new(file, row, &self.rows);
+        let group = Group::new(file, row, &self.rows, &self.session_id);
         self.show_group(row, group, window, cx);
     }
 

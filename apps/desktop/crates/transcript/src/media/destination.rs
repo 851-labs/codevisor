@@ -13,6 +13,22 @@ enum Location<'a> {
     Device,
 }
 
+impl File {
+    pub(crate) fn session_path(session: &str, path: &str, line: Option<u32>) -> Option<Self> {
+        if session.is_empty() {
+            return None;
+        }
+        let name = leaf(path)?.to_owned();
+        let source = Source::Path {
+            path: path.to_owned(),
+            session: session.to_owned(),
+        };
+        let mut file = Self::named(source, name);
+        file.line = line;
+        Some(file)
+    }
+}
+
 impl TranscriptPane {
     pub(crate) fn inline_file(&self, row: &str, target: &str) -> Option<File> {
         if self.media.viewer.is_some() {
@@ -59,16 +75,11 @@ fn resolve<'a>(
                 Location::Document(document) => in_document(document, &path)?,
                 _ => path,
             };
-            let Some(name) = leaf(&path).map(str::to_owned) else {
-                return Some(Destination::Folder(path));
+            return match File::session_path(session, &path, line) {
+                Some(file) => Some(Destination::File(file)),
+                None if session.is_empty() => None,
+                None => Some(Destination::Folder(path)),
             };
-            let source = Source::Path {
-                path,
-                session: session.to_owned(),
-            };
-            let mut file = File::named(source, name);
-            file.line = line;
-            return Some(Destination::File(file));
         }
         Some(Link::Attachment(id)) => {
             let source = Source::File(id);
