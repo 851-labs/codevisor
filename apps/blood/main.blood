@@ -13,13 +13,15 @@ enum Msg {
     Filter { query: str }
     Project { index: Option<u64> }
     Dismiss
-    Edit { change: ui.FieldChange }
+    Edit { target: Option<u64>, change: ui.FieldChange }
 }
 
 struct State {
     sidebar: bool = true
     bots: bool = false
     draft: ui.TextField = ui.TextField {}
+    drafts: Vec<ChatDraft> = []
+    active_draft: Option<u64> = .None
     navigation: Navigation = Navigation {}
     icons: Vec<ui.ImageId> = []
     files: Vec<ui.ImageId> = []
@@ -89,7 +91,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.menu = .Closed
             cmds.focus(ui.key("root").child("main").child("form").child("card").child("content").child("input"))
         }
-        .Edit { change } => { let _ = s.draft.apply_change(change) }
+        .Edit { target, change } => edit_draft(mut s, target, change)
     }
     move cmds
 }

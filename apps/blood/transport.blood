@@ -9,6 +9,9 @@ namespace codevisor
 @derive(std.Json) struct Reply {
     route: str
     ok: bool
+    harness: str = ""
+    model: str = ""
+    effort: str = ""
     lines: Vec<Line> = []
     document: Option<str> = .None
 }
@@ -68,6 +71,7 @@ fn request(mut s: State) {
     s.reader.superseded = s.reader.pending
     s.reader.wanted = ""
     s.reader.reply = .None
+    defer switch_draft(mut s)
     if s.bots { return }
     let .Some(i) = s.workspace else { return }
     if s.tab is .Some(j) {
