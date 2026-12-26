@@ -3,7 +3,6 @@ mod canvas;
 mod drawing;
 mod export;
 mod model;
-#[cfg(target_os = "macos")]
 mod pages;
 mod scrubber;
 mod toolbar;
@@ -73,19 +72,13 @@ impl TranscriptPane {
         let kind = media.read(cx).markup_kind()?;
         let id = media.entity_id();
         let button = control("mark-up", "Mark Up", I::Paintbrush);
-        #[cfg(target_os = "macos")]
         if kind == Kind::Pdf {
             return Some(pages::picker(button, media, cx));
         }
-        let page = if kind == Kind::Pdf {
-            Some(*media.read(cx).visible_pdf_pages().first()?)
-        } else {
-            None
-        };
         Some(
             button
                 .on_click(cx.listener(move |pane, _, window, cx| {
-                    pane.start_markup(id, kind, page, window, cx);
+                    pane.start_markup(id, kind, None, window, cx);
                 }))
                 .into_any_element(),
         )

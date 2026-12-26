@@ -99,14 +99,20 @@ impl Viewer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(not(target_os = "macos"))]
-        if let Phase::Pdf(doc) = &mut self.phase
-            && doc.key(&event.keystroke, cx)
+        if let Some(key) = pdf_key::PdfKey::from_key(&event.keystroke, cx.platform_info().is_mac())
+            && match &mut self.phase {
+                #[cfg(target_os = "macos")]
+                Phase::Native(view) => view.pdf_key(key),
+                #[cfg(not(target_os = "macos"))]
+                Phase::Pdf(doc) => doc.key(key),
+                _ => false,
+            }
         {
             cx.stop_propagation();
+            cx.notify();
             return;
         }
-        let Some(image) = self.display_image() else {
+        let Phase::Picture(image) = &self.phase else {
             return;
         };
         if !event.keystroke.modifiers.secondary(cx) {
@@ -125,7 +131,22 @@ impl Viewer {
     }
 
     fn controls(&self, size: Size<Pixels>, cx: &Context<Self>) -> Div {
-        let factor = self.zoom.factor;
+        Self::zoom_controls(
+            self.zoom.factor,
+            1.,
+            self.zoom.max_factor(size),
+            move |viewer, factor| viewer.zoom.scale(size, factor, None),
+            cx,
+        )
+    }
+
+    pub(super) fn zoom_controls(
+        factor: f32,
+        min: f32,
+        max: f32,
+        apply: impl Fn(&mut Self, f32) + Copy + 'static,
+        cx: &Context<Self>,
+    ) -> Div {
         row()
             .absolute()
             .bottom(px(12.))
@@ -138,27 +159,25 @@ impl Viewer {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 tool("minus", I::ZoomOut, "Zoom out", cx)
-                    .when(factor <= 1., |button| button.opacity(0.45))
+                    .when(factor <= min, |button| button.opacity(0.45))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.zoom.scale(size, factor / 1.25, None);
+                        apply(this, factor / 1.25);
                         cx.notify();
                     })),
             )
             .child(
                 button("fit", format!("{:.0}%", factor * 100.), false, cx).on_click(cx.listener(
                     move |this, _, _, cx| {
-                        this.zoom.scale(size, 1., None);
+                        apply(this, 1.);
                         cx.notify();
                     },
                 )),
             )
             .child(
                 tool("plus", I::ZoomIn, "Zoom in", cx)
-                    .when(factor >= self.zoom.max_factor(size), |button| {
-                        button.opacity(0.45)
-                    })
+                    .when(factor >= max, |button| button.opacity(0.45))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.zoom.scale(size, factor * 1.25, None);
+                        apply(this, factor * 1.25);
                         cx.notify();
                     })),
             )
