@@ -1,8 +1,8 @@
 use crate::{api::Attachment, output::Output, plugin::PluginApp};
 use serde_json::Value;
-use similar::{ChangeTag, TextDiff};
 use std::sync::Arc;
 
+mod edit;
 mod shell;
 #[cfg(test)]
 mod tests;
@@ -32,6 +32,7 @@ pub(crate) struct Tool {
 #[derive(Debug)]
 pub(crate) enum Part {
     Code(Output),
+    Edit(edit::Edit),
     Source { label: String, uri: String },
     File(String),
     Image(Arc<str>),
@@ -79,14 +80,10 @@ impl Tool {
             apps: Vec::new(),
             generated: generated_image(payload),
         };
-        for location in array(&payload["locations"]) {
-            if let Some(path) = location["path"].as_str() {
-                tool.parts.push(Part::File(path.to_owned()));
-            }
-        }
         if !tool.workflow(payload) && !tool.read_file(payload) {
             tool.details(payload);
         }
+        tool.prepend_locations(array(&payload["locations"]));
         if payload["parentToolCallId"].is_string()
             && let Some(image) = tool.generated.take()
         {
@@ -113,6 +110,27 @@ impl Tool {
             }
         }
         tool
+    }
+
+    fn prepend_locations(&mut self, locations: &[Value]) {
+        if locations.is_empty() {
+            return;
+        }
+        let mut shown = self
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::File(path) => Some(path.as_str()),
+                _ => None,
+            })
+            .collect::<std::collections::HashSet<_>>();
+        let links = locations
+            .iter()
+            .filter_map(|location| location["path"].as_str())
+            .filter(|path| shown.insert(path))
+            .map(|path| Part::File(path.to_owned()))
+            .collect::<Vec<_>>();
+        self.parts.splice(..0, links);
     }
 
     pub(super) fn add_file(&mut self, value: &Value) {
@@ -191,34 +209,7 @@ impl Tool {
                     });
                 }
             }
-            "diff" => {
-                let old = value["oldText"].as_str().unwrap_or_default();
-                let new = value["newText"].as_str().unwrap_or_default();
-                let path = string(value, "path");
-                self.parts
-                    .retain(|p| !matches!(p,Part::File(s) if *s==path));
-                self.parts.push(Part::File(path));
-                if old.len() + new.len() > 512 * 1024 {
-                    self.code("Before", old.to_owned(), "");
-                    self.code("After", new.to_owned(), "");
-                    return;
-                }
-                let diff = TextDiff::configure()
-                    .algorithm(similar::Algorithm::Patience)
-                    .diff_lines(old, new);
-                for change in diff.iter_all_changes() {
-                    match change.tag() {
-                        ChangeTag::Insert => self.added += 1,
-                        ChangeTag::Delete => self.removed += 1,
-                        _ => {}
-                    }
-                }
-                self.code(
-                    "Changes",
-                    diff.unified_diff().context_radius(3).to_string(),
-                    "diff",
-                );
-            }
+            "diff" => self.edit(value),
             "terminal" => self.code("Terminal", string(value, "terminalId"), ""),
             "image" => self.image(value),
             "resource" => self.raw("Resource", &value["resource"]),

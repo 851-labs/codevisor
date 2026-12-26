@@ -253,7 +253,7 @@ fn tool_details_include_sources_diffs_and_command_output() {
     );
     assert!(matches!(&t.parts[3],Part::File(path) if path=="file.rs"));
     assert!(
-        matches!(&t.parts[4],Part::Code(output) if output.text.contains("-two\n+three\n+four"))
+        matches!(&t.parts[4],Part::Edit(edit) if edit.output.text.contains("-two\n+three\n+four"))
     );
     assert_eq!((t.added, t.removed), (2, 1));
 }

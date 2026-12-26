@@ -253,10 +253,18 @@ pub(crate) fn quote(role: &str, id: &str, text: &str) -> String {
 }
 
 pub(crate) fn copy_button(text: SharedString, cx: &App) -> impl IntoElement + use<> {
+    copy_named(text, "Copy text", cx)
+}
+
+pub(crate) fn copy_named(
+    text: SharedString,
+    label: &'static str,
+    cx: &App,
+) -> impl IntoElement + use<> {
     row()
         .id("copy")
         .role(gpui::Role::Button)
-        .aria_label("Copy text")
+        .aria_label(label)
         .size(px(22.))
         .justify_center()
         .rounded(px(5.))

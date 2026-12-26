@@ -112,3 +112,25 @@ fn structured_shell_data_is_not_parsed_out_of_displayed_text_or_ordinary_json() 
     value["rawOutput"] = body.into();
     assert_eq!(code(&Tool::new(&value)), ["echo", body]);
 }
+
+#[test]
+fn selectable_edit_lines_exclude_patch_markers_without_losing_real_prefixes() {
+    let tool = Tool::new(&json!({"kind":"edit","content":[
+        {"type":"diff","path":"demo.rs","oldText":"    old();\n","newText":"    run();\n++count;\n// 🦐\n"}
+    ]}));
+    let text = code(&tool);
+    assert!(
+        text.is_empty(),
+        "selecting code from a raw patch also selects the gutters"
+    );
+    assert_eq!((tool.added, tool.removed), (3, 1));
+}
+
+#[test]
+fn two_files_with_identical_edits_have_independent_selections() {
+    let tool = Tool::new(&json!({"kind":"edit","content":[
+        {"type":"diff","path":"demo.rs","oldText":"a","newText":"b"},
+        {"type":"diff","path":"demo.ts","oldText":"a","newText":"b"}
+    ]}));
+    assert_eq!(tool.parts.len(), 4);
+}
