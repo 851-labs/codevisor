@@ -87,9 +87,8 @@ impl Launcher {
         }
         let harness = self
             .selection
-            .model()
-            .map(|m| m.harness.as_str())
-            .or_else(|| self.draft.preferred.as_ref().map(|(id, _)| id.as_str()))
+            .harness()
+            .or_else(|| self.draft.harness())
             .unwrap_or_default();
         self.client
             .updating(self.draft.identity.pending_session(), harness)

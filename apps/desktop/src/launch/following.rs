@@ -134,6 +134,7 @@ pub(super) struct Following {
     pub(super) editor: Entity<TextareaState>,
     history: History,
     pub(super) authorized: bool,
+    default_model: Option<Box<super::ModelSelection>>,
     selection: super::ModelSelection,
     handoff: handoff::Handoff,
 }
@@ -196,6 +197,7 @@ impl Launcher {
             editor,
             history: History::default(),
             authorized: false,
+            default_model: None,
             selection: Default::default(),
             handoff: Default::default(),
         });
@@ -209,9 +211,22 @@ impl Launcher {
         }
     }
 
-    pub(super) fn begin_following(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn opening_controls(&self) -> &super::ModelSelection {
+        self.following
+            .as_ref()
+            .and_then(|next| next.default_model.as_deref())
+            .unwrap_or(&self.selection)
+    }
+
+    pub(super) fn begin_following(
+        &mut self,
+        default_model: Option<super::ModelSelection>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.prepare_following(window, cx);
         if let Some(next) = &mut self.following {
+            next.default_model = default_model.map(Box::new);
             next.authorized = true;
             next.history = History::default();
             let draft = &self.draft.next;

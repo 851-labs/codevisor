@@ -29,11 +29,57 @@ impl ModelSelection {
         matches!(self, Self::Ready { .. })
     }
 
+    pub(in crate::launch) fn default_for_send(
+        &self,
+        catalog: &Catalog,
+        draft: &ActiveDraft,
+        runner: bool,
+    ) -> Option<Self> {
+        let Self::Prepared { harness, .. } = self else {
+            return None;
+        };
+        if runner
+            || draft.goal
+            || draft.sandbox.is_some()
+            || draft.preferred.is_some()
+            || draft
+                .prepared_harness
+                .as_ref()
+                .is_some_and(|id| id != harness)
+            || !catalog.current()
+            || !draft.parameters.keys().all(|id| {
+                self.options()
+                    .iter()
+                    .any(|option| option.id == *id && option.mode())
+            })
+        {
+            return None;
+        }
+        let model = catalog.current_model(harness)?;
+        let mut parameters = draft.parameters.clone();
+        let mut config = ComposerConfig::resolve(catalog, &model, &mut parameters)?;
+        if parameters != draft.parameters
+            || draft
+                .mode
+                .as_deref()
+                .is_some_and(|mode| !config.set_mode(mode))
+        {
+            return None;
+        }
+        Some(Self::Ready {
+            model,
+            config,
+            scoped: None,
+        })
+    }
+
     pub(in crate::launch) fn remember_prepared(&self, draft: &mut ActiveDraft) {
         if let Self::Prepared { harness, .. } = self {
-            draft.prepared_harness =
-                (draft.goal || draft.mode.is_some() || !draft.parameters.is_empty())
-                    .then(|| harness.clone());
+            draft.prepared_harness = (draft.identity.pending_session().is_some()
+                || draft.goal
+                || draft.mode.is_some()
+                || !draft.parameters.is_empty())
+            .then(|| harness.clone());
         }
     }
 
