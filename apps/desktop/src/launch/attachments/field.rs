@@ -55,6 +55,15 @@ impl Attachments {
         self.staging() || self.picking || self.preview.is_some()
     }
 
+    pub(in crate::launch) fn follow_up_pending(&self) -> bool {
+        self.picking
+            || self.preview.is_some()
+            || self
+                .staging
+                .as_ref()
+                .is_some_and(|copy| copy.field == Field::FollowUp)
+    }
+
     pub(in crate::launch) fn ready_for_chat(&mut self) -> Option<oneshot::Receiver<()>> {
         if !self.pending() {
             return None;
