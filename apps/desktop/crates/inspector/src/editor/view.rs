@@ -38,10 +38,7 @@ impl Source {
             Document::Save => self.editable(cx) && self.buffer(cx).can_save(false),
             Document::GoToLine => true,
             Document::TogglePreview => self.preview_action(cx).is_some(),
-            Document::NextMatch | Document::PreviousMatch => {
-                let search = self.editor.read(cx).search_session();
-                !self.preview && search.is_active() && !search.matcher.is_empty()
-            }
+            Document::NextMatch | Document::PreviousMatch => self.can_step(cx),
         }
     }
 
@@ -62,16 +59,8 @@ impl Source {
                     self.toggle_preview(window, cx);
                 }
             }
-            Document::NextMatch => {
-                return self
-                    .editor
-                    .update(cx, |state, cx| state.next_search_match(cx).is_some());
-            }
-            Document::PreviousMatch => {
-                return self
-                    .editor
-                    .update(cx, |state, cx| state.previous_search_match(cx).is_some());
-            }
+            Document::NextMatch => self.find_step(false, window, cx),
+            Document::PreviousMatch => self.find_step(true, window, cx),
         }
         true
     }
@@ -317,6 +306,10 @@ impl Render for Source {
                 }))
                 .child(self.line_prompt(cx))
             })
+            .when_some(self.active_find(cx), |view, search| {
+                view.capture_action(cx.listener(Self::dismiss_find))
+                    .child(self.find_bar(search, cx))
+            })
             .when_some(self.buffer(cx).issue.as_ref(), |view, issue| {
                 view.child(self.issue(issue, cx))
             })
@@ -349,7 +342,10 @@ impl Render for Source {
                     .w_full()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(self.body(cx)),
+                    .child(self.body(cx))
+                    .when(self.has_matches(cx), |body| {
+                        self.track_find_viewport(body, cx)
+                    }),
             )
             .when(
                 self.has_text(cx)

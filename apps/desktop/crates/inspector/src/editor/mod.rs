@@ -1,6 +1,7 @@
 mod backup;
 mod buffer;
 mod conflict;
+mod find;
 mod lightbox;
 mod links;
 mod markup;
@@ -42,6 +43,7 @@ pub(super) struct Source {
     editor: Entity<EditorState>,
     focus: FocusHandle,
     line: Entity<InputState>,
+    search: Option<find::Find>,
     pub(crate) document: Entity<SharedDocument>,
     applied: Option<u64>,
     pending_viewport: Option<session::Viewport>,
@@ -87,8 +89,6 @@ impl Source {
                 .language(language(location.name()))
                 .line_number(session.numbers)
                 .soft_wrap(session.wrap)
-                .searchable(true)
-                .replaceable(true)
         });
         let line = cx.new(|cx| InputState::new(window, cx).placeholder("Line:column"));
         let mut source = Self {
@@ -99,6 +99,7 @@ impl Source {
             editor,
             focus: cx.focus_handle(),
             line,
+            search: None,
             applied: None,
             pending_viewport: session.viewport,
             covered: false,
@@ -175,6 +176,7 @@ impl Source {
             .document
             .update(cx, |doc, cx| doc.edit(text, event, cx));
         self.applied = Some(revision);
+        self.refresh_find(cx);
         if matches!(self.viewer, Some(Rendered::Html { .. })) {
             self.update_media(window, cx);
         }
@@ -313,6 +315,7 @@ impl Source {
                 self.pending_line = Some(line);
             }
         } else if rendered && self.can_preview() && !self.preview {
+            self.close_find(cx);
             self.preview = true;
             self.show_line = false;
             self.update_media(window, cx);
@@ -344,20 +347,8 @@ impl Source {
         self.show_line = false;
     }
 
-    pub(super) fn find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_find(cx) {
-            return;
-        }
-        self.show_source();
-        let replace = replace && self.editable(cx);
-        self.editor.update(cx, |state, cx| {
-            state.focus(window, cx);
-            state.open_search(replace, cx);
-        });
-        cx.notify();
-    }
-
     fn prompt_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_find(cx);
         self.show_line = true;
         self.line.update(cx, |state, cx| {
             state.focus(window, cx);

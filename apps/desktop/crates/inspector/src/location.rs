@@ -5,7 +5,7 @@ use crate::{
 use desktop_core::Client;
 use desktop_media::attachment::Attachment;
 
-const TEXT_LIMIT: u64 = 4 * 1024 * 1024;
+pub(crate) const TEXT_LIMIT: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Location {
