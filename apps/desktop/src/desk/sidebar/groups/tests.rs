@@ -289,11 +289,47 @@ fn cross_section_drag_uses_the_right_revision_and_only_the_destination_neighbour
 }
 
 #[test]
+fn activity_distinguishes_approval_from_input_and_limits_from_other_failures() {
+    use crate::desk::sidebar::activity::{StatusIndex, WorkspaceActivity};
+    let (nav, state, _, _) = fixture(1);
+    let ws = &nav.workspaces[0];
+    for (wire, title) in [
+        (
+            json!({"sidebarState":"waitingForUser","actionRequired":true,"actionRequiredKind":"approval"}),
+            "Needs Approval",
+        ),
+        (
+            json!({"sidebarState":"waitingForUser","actionRequired":true,"actionRequiredKind":"question"}),
+            "Needs Input",
+        ),
+        (
+            json!({"sidebarState":"errored","lastTurnFailure":"usageLimit"}),
+            "Usage Limit",
+        ),
+        (
+            json!({"sidebarState":"idle","lastTurnFailure":"error"}),
+            "Failed",
+        ),
+    ] {
+        let mut record = json!({"id":"chat","serverId":"host","projectId":"project","title":"Test","harnessId":"codex","createdAt":""});
+        record
+            .as_object_mut()
+            .unwrap()
+            .extend(wire.as_object().unwrap().clone());
+        let chat: desktop_core::navigation::Session = serde_json::from_value(record).unwrap();
+        let status = StatusIndex::default()
+            .resolve(WorkspaceActivity::Chat(&chat))
+            .unwrap();
+        let label = subtitle(&state, ws, Some(status.title()), "Project", false, None);
+        assert_eq!(label, format!("{title} · Project · handle-0"));
+    }
+}
+
+#[test]
 fn terminal_activity_respects_the_workspace_status_preference() {
     let (nav, mut state, _, _) = fixture(1);
     let ws = &nav.workspaces[0];
-    let label =
-        |state: &ServerState| subtitle(state, ws, Some("inProgress"), "Project", false, None);
+    let label = |state: &ServerState| subtitle(state, ws, Some("Working"), "Project", false, None);
     assert_eq!(label(&state), "Working · Project · handle-0");
     state.row_details.remove(&RowDetail::Status);
     assert_eq!(label(&state), "Project · handle-0");

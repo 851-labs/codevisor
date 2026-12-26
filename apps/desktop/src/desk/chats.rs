@@ -184,6 +184,11 @@ impl Desk {
                 drafts.save_chat(&storage, &session_key, saved);
                 return;
             }
+            if matches!(event, ChatEvent::SetupChanged) {
+                cx.emit(super::fleet::PeerUpdate::Sidebar);
+                cx.notify();
+                return;
+            }
             if this.bot_pages.pane(&source).is_some() {
                 let link=match event {
                     ChatEvent::OpenDocument(target) => Some(target.clone()),
@@ -215,7 +220,7 @@ impl Desk {
                         return;
                     }
                     ChatEvent::ThreadChanged => {this.show(false,window,cx);return;}
-                    ChatEvent::DraftChanged(_) => return,
+                    ChatEvent::DraftChanged(_) | ChatEvent::SetupChanged => return,
                 };
                 this.send_to_peer(PeerTarget { connection, action }, cx);
                 return;
@@ -226,7 +231,7 @@ impl Desk {
                 ChatEvent::OpenFile(path) => this.open_document(path.clone(), window, cx),
                 ChatEvent::OpenDocument(target) => this.open_chat_document(&session_key, target, window, cx),
                 ChatEvent::ThreadChanged => this.show(false, window, cx),
-                ChatEvent::DraftChanged(_) => {}
+                ChatEvent::DraftChanged(_) | ChatEvent::SetupChanged => {}
             }
         }).detach();
         idle::watch(&pane.id, &chat, cx);

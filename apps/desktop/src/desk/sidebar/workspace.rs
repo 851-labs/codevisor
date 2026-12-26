@@ -1,9 +1,15 @@
 use super::keyboard::{Controls, SidebarButton, Slot};
-use super::{Action, Desk, Row, activity::WorkspaceActivity};
+use super::{
+    Action, Desk, Row,
+    activity::{Status, WorkspaceActivity},
+};
 use crate::controls::tool;
 use desktop_core::navigation::{Pane, PullRequest, Workspace};
 use desktop_ui::{icon, row};
-use gpui::{Context, Div, MouseButton, Stateful, Window, prelude::*, px};
+use gpui::{
+    App, Context, Div, HighlightStyle, Hsla, MouseButton, Stateful, StyledText, Window, div,
+    prelude::*, px,
+};
 use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 
@@ -75,6 +81,7 @@ impl Lifecycle {
 pub(super) struct WorkspaceRow<'a> {
     pub owner: &'a Desk,
     pub activity: WorkspaceActivity<'a>,
+    pub status: Option<Status>,
     pub workspace: &'a Workspace,
     pub target: &'a Row,
     pub selected: bool,
@@ -99,7 +106,7 @@ impl WorkspaceRow<'_> {
     fn label(
         &self,
         tabs: &super::tabs::WorkspaceTabs<'_>,
-        subtitle: String,
+        subtitle: Subtitle,
         cx: &Context<Desk>,
     ) -> gpui::Stateful<Div> {
         let workspace = self.workspace;
@@ -109,28 +116,28 @@ impl WorkspaceRow<'_> {
             self.target.clone()
         };
         let id = format!("{}-{}", self.owner.machine.id, workspace.id);
-        let archived = workspace.is_archived;
-        let state = self.activity.state();
-        let mark = if state == Some("inProgress") {
-            super::rows::starting(cx)
-        } else {
-            let active = state.is_some_and(|state| !matches!(state, "idle" | ""));
-            let mark = match (&self.activity, state) {
-                (_, _) if archived => icon(IconName::Archive, 16.),
-                (_, Some("waitingForUser")) => icon(IconName::CircleQuestionMark, 16.),
-                (_, Some("errored")) => icon(IconName::TriangleAlert, 16.),
-                (_, Some("unread")) => icon(IconName::CircleDot, 16.),
-                (WorkspaceActivity::Chat(session), _) => {
-                    desktop_icons::harness(&session.harness_id, 16.)
-                }
-                _ => icon(IconName::Grid2x2, 16.),
-            };
-            mark.text_color(if active {
-                cx.theme().primary
-            } else {
-                cx.theme().muted_foreground
-            })
-            .into_any_element()
+        let unread = matches!(self.activity, WorkspaceActivity::Chat(chat)
+            if (chat.unread_count > 0 || chat.display_state() == "unread") &&
+                (chat.is_detached || chat.created_by_agent_id.is_none() || chat.created_by_agent_machine_id.is_none()));
+        let mark = match self.status {
+            Some(Status::SettingUp | Status::Working(_)) => super::rows::starting(cx),
+            Some(status) if status != Status::Waiting || !unread => icon(status.icon(), 16.)
+                .text_color(status.color(cx))
+                .into_any_element(),
+            _ if unread => icon(IconName::CircleDot, 16.)
+                .text_color(cx.theme().primary)
+                .into_any_element(),
+            _ => {
+                let mark = match self.activity {
+                    _ if workspace.is_archived => icon(IconName::Archive, 16.),
+                    WorkspaceActivity::Chat(session) => {
+                        desktop_icons::harness(&session.harness_id, 16.)
+                    }
+                    _ => icon(IconName::Grid2x2, 16.),
+                };
+                mark.text_color(cx.theme().muted_foreground)
+                    .into_any_element()
+            }
         };
         super::rows::sidebar_row(
             format!("workspace-{id}"),
@@ -140,8 +147,8 @@ impl WorkspaceRow<'_> {
             mark,
             cx,
         )
-        .when_some(super::groups::activity_label(state), |line, label| {
-            line.aria_description(label)
+        .when_some(self.status, |line, status| {
+            line.aria_description(status.title())
         })
         .on_sidebar_action(cx, move |this, _, window, cx| {
             target.perform(Action::Select { keep: false }, this, window, cx);
@@ -151,7 +158,7 @@ impl WorkspaceRow<'_> {
     pub fn render(
         &self,
         tabs: &super::tabs::WorkspaceTabs<'_>,
-        subtitle: String,
+        subtitle: Subtitle,
         keys: &mut Controls,
         cx: &Context<Desk>,
     ) -> Stateful<Div> {
@@ -240,5 +247,68 @@ impl Row {
         if !self.archived() && self.owner(source, cx).is_some() {
             source.archive_workspace_on(self.at.connection, &self.at.workspace, window, cx);
         }
+    }
+}
+
+impl Status {
+    fn color(self, cx: &App) -> Hsla {
+        let colors = cx.global::<crate::appearance::SidebarInk>();
+        match self {
+            Self::Input | Self::Approval | Self::Limited => colors.attention,
+            Self::Failed => colors.failure,
+            _ => colors.secondary,
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Input => IconName::MessageCircleQuestionMark,
+            Self::Approval => IconName::Hand,
+            Self::Limited => IconName::Gauge,
+            Self::Failed => IconName::TriangleAlert,
+            Self::Waiting => IconName::Hourglass,
+            Self::SettingUp => IconName::Hammer,
+            Self::Working(_) => IconName::Zap,
+        }
+    }
+}
+
+pub(super) struct Subtitle {
+    pub text: String,
+    prefix: Option<(usize, Hsla)>,
+}
+
+impl From<String> for Subtitle {
+    fn from(text: String) -> Self {
+        Self { text, prefix: None }
+    }
+}
+
+impl Subtitle {
+    pub fn new(text: String, label: Option<&str>, status: Option<Status>, cx: &App) -> Self {
+        let prefix = label
+            .zip(status)
+            .filter(|(s, _)| text.starts_with(s))
+            .map(|(s, status)| (s.len(), status.color(cx)));
+        Self { text, prefix }
+    }
+
+    pub fn render(self, cx: &App) -> Div {
+        let highlights = self.prefix.map(|(n, color)| {
+            (
+                0..n,
+                HighlightStyle {
+                    color: Some(color),
+                    font_weight: Some(gpui::FontWeight::MEDIUM),
+                    ..Default::default()
+                },
+            )
+        });
+        div()
+            .text_size(px(11.))
+            .line_height(px(13.))
+            .text_color(cx.global::<crate::appearance::SidebarInk>().secondary)
+            .truncate()
+            .child(StyledText::new(self.text).with_highlights(highlights))
     }
 }

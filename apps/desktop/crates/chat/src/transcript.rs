@@ -5,6 +5,10 @@ use gpui::{Context, Entity, Window};
 impl gpui::EventEmitter<desktop_browser::PluginSettings> for ChatPane {}
 
 impl ChatPane {
+    pub fn is_setting_up(&self, cx: &gpui::App) -> bool {
+        self.transcript.read(cx).is_setting_up()
+    }
+
     pub(super) fn observe_transcript(
         transcript: &Entity<TranscriptPane>,
         window: &mut Window,
@@ -68,7 +72,13 @@ impl ChatPane {
         .detach();
         cx.subscribe(transcript, Self::model_fallback).detach();
         let mut idle = false;
+        let mut setting_up = false;
         cx.observe_in(transcript, window, move |this, transcript, window, cx| {
+            let setup = transcript.read(cx).is_setting_up();
+            if setting_up != setup {
+                setting_up = setup;
+                cx.emit(ChatEvent::SetupChanged);
+            }
             this.sync_thread(transcript.read(cx).has_open_bot_thread(), cx);
             this.confirm_messages(cx);
             if !this.api.client.is_runner() {

@@ -8,7 +8,7 @@ mod runner;
 
 pub use activity::{AgentPaneStatus, TerminalActivity};
 pub use agent_checkout::AgentCheckout;
-pub use attention::{Attention, AttentionMark};
+pub use attention::{ActionRequiredKind, Attention, AttentionMark, TurnFailure};
 pub use bot_preview::{BotMessagePreview, ConfigSelections};
 pub use git::{Git, PullRequest, PullRequestChecks, PullRequestState};
 use serde::Deserialize;
@@ -117,6 +117,8 @@ pub struct Session {
     pub has_unread_error: bool,
     #[serde(default)]
     pub action_required: bool,
+    pub action_required_kind: Option<ActionRequiredKind>,
+    pub last_turn_failure: Option<TurnFailure>,
     #[serde(default)]
     pub pending_plan_approval: bool,
     #[serde(default)]

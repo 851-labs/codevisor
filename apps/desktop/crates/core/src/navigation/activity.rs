@@ -102,6 +102,15 @@ impl Navigation {
 }
 
 impl Session {
+    pub fn working_since_ms(&self) -> Option<i64> {
+        if self.display_state() != "inProgress" {
+            return None;
+        }
+        chrono::DateTime::parse_from_rfc3339(self.sidebar_state_changed_at.as_deref()?)
+            .ok()
+            .map(|d| d.timestamp_millis())
+    }
+
     pub fn display_state(&self) -> &str {
         if !self.sandbox_suspended || self.sidebar_state != "inProgress" {
             return &self.sidebar_state;

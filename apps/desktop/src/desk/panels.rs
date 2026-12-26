@@ -234,7 +234,12 @@ impl Desk {
             )
     }
 
-    pub(super) fn drawer(&self, side: Side, window: &Window, cx: &Context<Self>) -> Option<Div> {
+    pub(super) fn drawer(
+        &self,
+        side: Side,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let panel = match side {
             Sidebar => self.sidebar(270., window, cx),
             Inspector => self.inspector_panel(self.inspector.as_ref()?, 300., cx),

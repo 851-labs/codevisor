@@ -1,5 +1,6 @@
 pub(super) mod activity;
 mod drag;
+mod elapsed;
 mod git;
 mod groups;
 mod headings;
@@ -37,7 +38,12 @@ use gpui_kit_assets::IconName;
 use tabs::TabIndex;
 
 impl Desk {
-    pub(super) fn sidebar(&self, width: f32, window: &gpui::Window, cx: &Context<Self>) -> Div {
+    pub(super) fn sidebar(
+        &self,
+        width: f32,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let menu = Menu::new(cx);
         if let Some(b) = &self.bots {
             return column()
@@ -52,6 +58,7 @@ impl Desk {
         let worktree = std::env::var("CODEVISOR_DESKTOP_WORKTREE").ok();
         let new_chat_index = usize::from(worktree.is_some());
         let mut keyboard = self.sections.keyboard.borrow_mut();
+        let mut clock = elapsed::Clock::now();
         let mut frame = keyboard.frame(window, new_chat_index);
         let sidebar = column()
             .flex_none()
@@ -98,11 +105,12 @@ impl Desk {
                             .row(keyboard::Key::NewChat, true, cx)
                             .primary(self.new_chat(cx), cx),
                     )
-                    .children(self.groups(new_chat_index, &mut frame, cx))
+                    .children(self.groups(new_chat_index, &mut frame, &mut clock, cx))
                     .context_menu(move |m, w, cx| menu.sidebar(m, w, cx)),
             )
             .children(self.footer(cx));
         frame.finish(&self.sections.scroll);
+        clock.watch(window, cx);
         sidebar
     }
 

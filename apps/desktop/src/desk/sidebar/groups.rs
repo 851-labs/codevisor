@@ -408,15 +408,6 @@ pub(super) fn order(
     }))
 }
 
-pub(super) fn activity_label(activity: Option<&str>) -> Option<&'static str> {
-    match activity {
-        Some("waitingForUser") => Some("Waiting for you"),
-        Some("errored") => Some("Error"),
-        Some("inProgress") => Some("Working"),
-        _ => None,
-    }
-}
-
 pub(super) fn subtitle(
     state: &ServerState,
     ws: &Workspace,
@@ -431,7 +422,7 @@ pub(super) fn subtitle(
             RowDetail::Project if !names_project => project,
             RowDetail::Branch => branch.unwrap_or(""),
             RowDetail::Handle if ws.handle != ws.name => &ws.handle,
-            RowDetail::Status => activity_label(activity).unwrap_or(""),
+            RowDetail::Status => activity.unwrap_or(""),
             _ => "",
         };
         if !value.is_empty() && !parts.contains(&value) {
