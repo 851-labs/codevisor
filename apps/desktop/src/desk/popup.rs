@@ -144,16 +144,15 @@ impl Menu {
             menu = menu
                 .item(action("Return to Workspace", Command::Dock).icon(IconName::PanelsTopLeft));
         } else if !floating {
+            let can_split =
+                !desk.archived() && !desk.showing_bot_page() && layout.can_split_pane(id);
             for (label, direction) in [
                 ("Split Right", Direction::Right),
                 ("Split Left", Direction::Left),
                 ("Split Down", Direction::Down),
                 ("Split Up", Direction::Up),
             ] {
-                let fits = desk
-                    .pane_size(id)
-                    .is_some_and(|size| direction.can_split(size));
-                menu = menu.item(action(label, Command::Split(direction)).disabled(!fits));
+                menu = menu.item(action(label, Command::Split(direction)).disabled(!can_split));
             }
             if !protected && layout.can_float(id) {
                 menu = menu.separator().item(action("Float", Command::Float));

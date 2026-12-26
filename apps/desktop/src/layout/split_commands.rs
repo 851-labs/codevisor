@@ -24,8 +24,8 @@ impl Tree {
 }
 
 impl Layout {
-    pub(crate) fn can_split_focused(&self) -> bool {
-        self.tabs.iter().any(|tab| tab.accepts_split(&self.focus))
+    pub(crate) fn can_split_pane(&self, id: &str) -> bool {
+        !self.is_floating(id) && self.active().is_some_and(|tab| tab.accepts_split(id))
     }
 
     pub fn cycle(&mut self, step: isize, split: bool) {

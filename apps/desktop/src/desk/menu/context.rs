@@ -114,7 +114,7 @@ impl Desk {
                 protected_tab: layout.tabs.len() > 1
                     && primary
                         .is_some_and(|p| layout.active().is_some_and(|tree| tree.contains(&p.id))),
-                can_split: !self.showing_bot_page() && layout.can_split_focused(),
+                can_split: !self.showing_bot_page() && layout.can_split_pane(&layout.focus),
                 tabs: layout.tabs.len(),
                 floating: layout.is_floating(&layout.focus),
                 can_float: !is_main && layout.can_float(&layout.focus),
