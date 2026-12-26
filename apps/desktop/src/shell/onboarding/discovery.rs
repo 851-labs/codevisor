@@ -1,3 +1,4 @@
+use crate::shell::readiness::git;
 use desktop_core::{Client, navigation::Project};
 use desktop_onboarding::{FirstRunStatus, Setup, Step};
 use serde::Deserialize;
@@ -5,8 +6,7 @@ use serde_json::Value;
 use std::time::Duration;
 use tokio::time::{sleep, timeout};
 
-const GIT_POLL_INTERVAL: Duration = Duration::from_secs(2);
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 const DISCOVERY_WINDOW: Duration = Duration::from_secs(15);
 const DISCOVERY_RETRY: Duration = Duration::from_millis(500);
 
@@ -34,7 +34,7 @@ impl Check {
         }
         timeout(DISCOVERY_WINDOW, async {
             loop {
-                let answer = timeout(HEALTH_TIMEOUT, read())
+                let answer = timeout(LOOKUP_TIMEOUT, read())
                     .await
                     .unwrap_or_else(|error| Err(error.into()));
                 if !answer
@@ -67,36 +67,24 @@ struct Readiness {
     state: String,
 }
 
-async fn health(client: &Client) -> anyhow::Result<Value> {
-    timeout(HEALTH_TIMEOUT, client.get("/v1/health")).await?
-}
-
-fn git_missing(response: anyhow::Result<Value>) -> bool {
-    response.is_ok_and(|body| body.get("git").and_then(Value::as_str) == Some("missing"))
-}
-
 impl Discovery {
-    pub async fn wait_for_git(client: &Client) {
-        if client.is_remote() {
-            return;
-        }
-        loop {
-            sleep(GIT_POLL_INTERVAL).await;
-            if !git_missing(health(client).await) {
-                return;
-            }
-        }
+    fn checks_local_setup(client: &Client, local_installation: bool) -> bool {
+        local_installation && !client.is_remote()
     }
 
-    pub async fn load(client: &Client, check: Check) -> anyhow::Result<Option<Self>> {
-        if !client.is_remote() {
+    pub async fn load(
+        client: &Client,
+        check: Check,
+        local_installation: bool,
+    ) -> anyhow::Result<Option<Self>> {
+        if Self::checks_local_setup(client, local_installation) {
             match check.lookup(|| FirstRunStatus::load(client), sleep).await {
                 Ok(status)
                     if check != Check::Requested
                         || status.is_new_install()
                         || status.has_questions() =>
                 {
-                    return Ok(Some(Self::first(status, check, health(client)).await));
+                    return Ok(Some(Self::first(status, check, git::health(client)).await));
                 }
                 Err(error) if matches!(check, Check::Poll | Check::AfterGit) => return Err(error),
                 _ => {}
@@ -119,7 +107,7 @@ impl Discovery {
     ) -> Self {
         let starting_setup =
             matches!(check, Check::Automatic | Check::Requested) && status.is_new_install();
-        if starting_setup && git_missing(health.await) {
+        if starting_setup && git::missing(health.await) {
             return Self::MissingGit(status);
         }
         Self::First(status)
@@ -251,6 +239,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_forwarded_loopback_server_cannot_offer_local_folder_or_login_questions() {
+        let client = Client::new("http://127.0.0.1:4200", None).unwrap();
+        let remote = Client::remote("http://127.0.0.1:4200", "test".into()).unwrap();
+        assert!(!Discovery::checks_local_setup(&client, false));
+        assert!(Discovery::checks_local_setup(&client, true));
+        assert!(!Discovery::checks_local_setup(&remote, true));
+    }
+
+    #[tokio::test]
     async fn no_automatic_setup_or_followup_queries_on_remote_connections() {
         for client in [
             Client::new("https://example.invalid", None).unwrap(),
@@ -262,7 +259,12 @@ mod tests {
                 Check::Questions,
                 Check::AfterGit,
             ] {
-                assert!(Discovery::load(&client, check).await.unwrap().is_none());
+                assert!(
+                    Discovery::load(&client, check, false)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
             }
         }
     }

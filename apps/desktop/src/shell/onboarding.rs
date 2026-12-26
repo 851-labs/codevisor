@@ -1,5 +1,6 @@
 mod discovery;
 
+use super::readiness::git;
 use super::*;
 use desktop_core::ConnectionId;
 use desktop_onboarding::{
@@ -270,6 +271,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let id = client.connection_id();
+        let local = self.matching_server(id, cx).is_some_and(|server| {
+            readiness::local_installation(&client, server.desk.read(cx).machine())
+        });
         self.guide.task = Some(run_in(
             w,
             cx,
@@ -277,7 +281,7 @@ impl Shell {
                 if matches!(check, Check::Poll) {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
-                Discovery::load(&client, check).await
+                Discovery::load(&client, check, local).await
             },
             move |shell, result, w, cx| {
                 shell.guide.task = None;
@@ -350,15 +354,16 @@ impl Shell {
         self.guide.task = Some(run_in(
             w,
             cx,
-            async move {
-                Discovery::wait_for_git(&client).await;
-                Ok(())
-            },
-            move |shell, _, w, cx| {
+            async move { git::wait(&client).await },
+            move |shell, result, w, cx| {
                 shell.guide.task = None;
                 let Some(server) = shell.matching_server(id, cx) else {
                     return;
                 };
+                if result.is_err() {
+                    shell.present(Screen::SetupUnavailable(id), w, cx);
+                    return;
+                }
                 let client = server.desk.read(cx).connected_client();
                 shell.present(Screen::Connecting { slow: false }, w, cx);
                 shell.inspect_server(client, Check::AfterGit, w, cx);
