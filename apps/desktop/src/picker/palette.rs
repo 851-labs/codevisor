@@ -19,7 +19,8 @@ pub(crate) struct Palette {
     pub(super) input: Entity<InputState>,
     pub(super) sections: Vec<Section>,
     pub(super) results: Results,
-    pub(super) cursor: usize,
+    pub(super) cursor: Option<usize>,
+    pub(super) revision: u64,
     pub(super) scroll: ListState,
     query: String,
     parked: Point<Pixels>,
@@ -27,6 +28,8 @@ pub(crate) struct Palette {
 }
 
 impl EventEmitter<Pick> for Palette {}
+pub(crate) struct RefreshWorkspaces;
+impl EventEmitter<RefreshWorkspaces> for Palette {}
 
 impl Palette {
     pub(crate) fn new(
@@ -65,7 +68,8 @@ impl Palette {
             scroll: ListState::new(results.rows.len(), ListAlignment::Top, px(100.))
                 .with_uniform_item_height(px(ITEM_HEIGHT)),
             results,
-            cursor: 0,
+            cursor: Some(0),
+            revision: 0,
             query: String::new(),
             parked: window.mouse_position(),
             _keys: keys,
@@ -74,6 +78,34 @@ impl Palette {
 
     pub(crate) fn height(&self) -> f32 {
         self.results.height()
+    }
+
+    pub(crate) fn selected_index(&self) -> Option<usize> {
+        self.results.selected(self.cursor?)
+    }
+
+    pub(crate) fn update_workspaces(
+        &mut self,
+        start: usize,
+        workspaces: Vec<Section>,
+        keep: Option<usize>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let empty = self.results.items.is_empty();
+        self.sections.truncate(start);
+        self.sections.extend(workspaces);
+        self.results = Results::filter(&self.sections, &self.query);
+        self.cursor = if empty {
+            Some(0)
+        } else {
+            keep.and_then(|idx| self.results.items.iter().position(|hit| hit.index == idx))
+        };
+        self.reset_scroll(window);
+        if let Some(cursor) = self.cursor.filter(|c| *c > 0) {
+            self.center(cursor);
+        }
+        cx.notify();
     }
 
     pub(crate) fn refresh_workspaces(
@@ -95,11 +127,23 @@ impl Palette {
         }
         self.query = query.to_owned();
         self.results = Results::filter(&self.sections, query);
-        self.cursor = 0;
+        self.cursor = Some(0);
+        self.reset_scroll(window);
+        cx.notify();
+    }
+
+    fn reset_scroll(&mut self, window: &Window) {
+        self.revision = self.revision.wrapping_add(1);
         self.parked = window.mouse_position();
         self.scroll
             .reset_with_uniform_height(self.results.rows.len(), px(ITEM_HEIGHT));
-        cx.notify();
+    }
+
+    fn center(&self, cursor: usize) {
+        let height = f32::from(self.scroll.viewport_bounds().size.height);
+        if let Some(offset) = self.results.centered(cursor, height) {
+            self.scroll.scroll_to(offset);
+        }
     }
 
     fn key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -120,19 +164,25 @@ impl Palette {
             Key::Cancel => cx.emit(Pick::Cancel),
             Key::Select(index) => cx.emit(Pick::Selected(index)),
             Key::Accept => {
-                if let Some(index) = self.results.selected(self.cursor) {
+                if let Some(index) = self.selected_index() {
                     cx.emit(Pick::Selected(index));
                 }
             }
             Key::Move(movement) => {
-                let next = movement.clamped(self.cursor, self.results.items.len());
+                let count = self.results.items.len();
+                let next = self.cursor.map_or_else(
+                    || match movement {
+                        desktop_ui::choices::Movement::Up | desktop_ui::choices::Movement::Last => {
+                            count.saturating_sub(1)
+                        }
+                        _ => 0,
+                    },
+                    |cursor| movement.clamped(cursor, count),
+                );
                 self.parked = window.mouse_position();
-                if next != self.cursor {
-                    self.cursor = next;
-                    let height = f32::from(self.scroll.viewport_bounds().size.height);
-                    if let Some(offset) = self.results.centered(next, height) {
-                        self.scroll.scroll_to(offset);
-                    }
+                if self.cursor != Some(next) {
+                    self.cursor = Some(next);
+                    self.center(next);
                     cx.notify();
                 }
             }
@@ -144,8 +194,8 @@ impl Palette {
             return;
         }
         self.parked = position;
-        if self.cursor != cursor && cursor < self.results.items.len() {
-            self.cursor = cursor;
+        if self.cursor != Some(cursor) && cursor < self.results.items.len() {
+            self.cursor = Some(cursor);
             cx.notify();
         }
     }

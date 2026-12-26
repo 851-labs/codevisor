@@ -262,7 +262,7 @@ fn code_target(
     }
 }
 
-fn workspace(
+pub(super) fn workspace(
     nav: &Navigation,
     server: &str,
     saved: &Workspace,

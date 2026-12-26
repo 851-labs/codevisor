@@ -6,9 +6,10 @@ use crate::{
 };
 use desktop_core::ConnectionId;
 use desktop_inspector::InspectorTab;
-use gpui::{Action, App, Context, FocusHandle, Window, prelude::*};
+use gpui::{Action, App, Context, FocusHandle, Window};
 use gpui_kit_assets::IconName;
 use uuid::Uuid;
+mod refresh;
 
 pub(super) enum Target {
     Command(Command),
@@ -18,6 +19,7 @@ pub(super) enum Target {
     Document(desktop_inspector::Document),
     Pane(FocusHandle, Box<dyn Action>),
     Workspace(String),
+    Reconnect(crate::profile::sidebar::workspaces::Request),
     Pending {
         owner: ConnectionId,
         id: Uuid,
@@ -39,6 +41,7 @@ impl Target {
             Self::RenameChat(_)
             | Self::Document(_)
             | Self::Workspace(_)
+            | Self::Reconnect(_)
             | Self::Pending { .. }
             | Self::Bot { .. }
             | Self::Peer(_) => true,
@@ -61,6 +64,7 @@ impl Target {
             Self::Command(
                 NewChat | NewBot | NewProject | Settings | ToggleSidebar | ShowSettings(_)
             ) | Self::Workspace(_)
+                | Self::Reconnect(_)
                 | Self::Pending { .. }
                 | Self::Bot { .. }
                 | Self::Peer(_)
@@ -162,10 +166,7 @@ impl Desk {
         let workspace = self.state.selected.clone();
         let pane = self.layout().map(|layout| layout.focus.clone());
         let launch = self.selected_launch();
-        let Catalog {
-            sections, targets, ..
-        } = self.palette_catalog(window, cx);
-        let picker = cx.new(|cx| Palette::new(sections, PaletteScope::Workspace, window, cx));
+        let (picker, targets) = self.workspace_palette(window, cx);
         cx.subscribe_in(
             &picker,
             window,
@@ -189,7 +190,7 @@ impl Desk {
                 } else {
                     this.focus_current(window, cx);
                 }
-                if let Some(target) = Target::selected(&targets, event, same_pane) {
+                if let Some(target) = Target::selected(&targets.take(), event, same_pane) {
                     this.run_palette_target(target, window, cx);
                 }
             },
@@ -256,6 +257,9 @@ impl Desk {
                 }
             }
             Target::Pending { owner, id } => self.open_pending(*owner, *id, window, cx),
+            Target::Reconnect(request) => {
+                cx.emit(crate::desk::DeskEvent::ReconnectWorkspace(request.clone()))
+            }
             Target::Bot {
                 machine,
                 connection,

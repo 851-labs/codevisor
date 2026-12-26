@@ -1,7 +1,7 @@
 use super::{Routes, Shell};
 use crate::{
     desk::{Desk, ProjectUpdate},
-    profile::sidebar::projects::{Fleet, Job, Registry, Scope},
+    profile::sidebar::projects::{Job, Registry},
 };
 use desktop_core::ConnectionId;
 use desktop_projects::defaults::{self, Decision, Inventory};
@@ -15,7 +15,6 @@ use uuid::Uuid;
 
 #[derive(Default)]
 pub(super) struct Delivery {
-    routes: Routes,
     active: Option<(Request, Task<()>)>,
     retry: HashMap<Uuid, Instant>,
     timer: Option<Task<()>>,
@@ -47,15 +46,9 @@ impl Shell {
     }
 
     pub(in crate::shell) fn stop_project_sync(&mut self, cx: &mut App) {
+        self.machines.routes = Routes::default();
         self.machines.projects = Delivery::default();
         project_defaults::publish(Default::default(), cx);
-    }
-
-    pub(super) fn forget_project_machine(&mut self, device: &str, cx: &mut Context<Self>) {
-        let mut registry = self.profile.read(cx).preferences.shared_projects.clone();
-        registry.forget(device);
-        self.save_projects(registry, cx);
-        self.stop_project_sync(cx);
     }
 
     pub(super) fn configure_project_defaults(&mut self, routes: &Routes, cx: &mut Context<Self>) {
@@ -63,7 +56,7 @@ impl Shell {
             self.stop_project_sync(cx);
             return;
         }
-        self.machines.projects.routes = routes.clone();
+        self.machines.routes = routes.clone();
         self.project_sync(None, cx);
     }
 
@@ -84,46 +77,17 @@ impl Shell {
             let connection = desk.read(cx).connected_client().connection_id();
             view.update(cx, |pane, cx| pane.project_changed(connection, cx));
         }
-        if self.machines.projects.routes.account.is_some() {
+        if self.machines.routes.account.is_some() {
             self.project_sync(None, cx);
         }
     }
 
     fn project_sync(&mut self, edit: Option<Edit>, cx: &mut Context<Self>) {
-        let routes = &self.machines.projects.routes;
-        let Some(account) = routes
-            .account
-            .as_deref()
-            .filter(|_| !self.resetting && self.cloud.is_some())
-        else {
+        let Some(access) = &self.machines.access else {
             return;
         };
-        let Some(access) = self.machines.access.as_ref() else {
+        let Some(fleet) = self.fleet_for(&self.machines.routes, access, cx) else {
             return;
-        };
-        let online = self
-            .desks
-            .iter()
-            .filter_map(|entry| {
-                let desk = entry.desk.read(cx);
-                desk.verified_navigation()?;
-                let client = desk.connected_client();
-                let device = routes.devices.get(&client.connection_id())?;
-                if !routes.approved(desk.machine_id(), &client)
-                    || client.verified_server_id() != Some(desk.machine_id())
-                    || (client.is_relayed() && !self.owns_relay(device, &client, cx))
-                {
-                    return None;
-                }
-                let host = Scope::verified(account, desk.owner(), device, access)?;
-                Some((host, (desk.machine().clone(), client)))
-            })
-            .collect();
-        let account = account.to_owned();
-        let fleet = Fleet {
-            account: &account,
-            access,
-            online,
         };
         let mut registry = self.profile.read(cx).preferences.shared_projects.clone();
         registry.reconcile(&fleet);

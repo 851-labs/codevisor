@@ -4,6 +4,11 @@ use desktop_machines::{MachinesPane, RemoteDestination};
 use gpui::{Context, Entity, Window};
 
 impl Desk {
+    pub(crate) fn participates_in_fleet(&self) -> bool {
+        self.owner.direct_origin().is_none()
+            && self.routes.approved(self.machine_id(), &self.client)
+    }
+
     pub(crate) fn approved_device(&self) -> Option<&str> {
         if !self.routes.approved(&self.machine.id, &self.client) {
             return None;

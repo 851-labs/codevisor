@@ -1,5 +1,6 @@
 mod archives;
 mod bots;
+mod fleet;
 mod guest;
 mod offline;
 mod projects;
@@ -7,6 +8,7 @@ mod reconnect;
 mod recovery;
 mod runner;
 mod sandboxes;
+mod workspaces;
 use super::{Shell, remember::Persistence};
 use desktop_account::MachineAccess;
 use desktop_core::Client;
@@ -26,6 +28,7 @@ pub(super) struct Machines {
     archives: archives::Catalog,
     bot_guests: bots::Catalog,
     projects: projects::Delivery,
+    routes: Routes,
     refresh: Option<gpui::Task<()>>,
 }
 
@@ -141,7 +144,7 @@ impl Shell {
             self.forget_bot_lists(|owner| owner.device() == Some(device), cx);
             self.profile
                 .update(cx, |p, cx| p.previews.forget_device(device, cx));
-            self.forget_project_machine(device, cx);
+            self.forget_machine_records(device, cx);
             self.publish_saved_bots(cx);
             self.machines.reconnect.reject_identity(device);
             self.machines.recovery.forget(device);
@@ -232,6 +235,7 @@ impl Shell {
         let endpoints = self.sandbox_endpoints(cx);
         self.configure_sandbox_groups(endpoints.clone(), w, cx);
         self.configure_project_defaults(&routes, cx);
+        self.publish_workspace_search(cx);
         self.configure_archives(cx);
         self.configure_guest_bots(endpoints, cx);
         self.publish_saved_bots(cx);
@@ -318,7 +322,7 @@ impl Shell {
                 self.profile
                     .update(cx, |p, cx| p.previews.forget_device(device_id, cx));
                 self.forget_bot_lists(|owner| owner.device() == Some(device_id), cx);
-                self.forget_project_machine(device_id, cx);
+                self.forget_machine_records(device_id, cx);
                 account.update(cx, |pane, cx| pane.forget_machine(device_id, cx));
                 self.machines.recovery.forget(device_id);
                 self.remote_disconnected(device_id, w, cx);

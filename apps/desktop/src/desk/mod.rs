@@ -37,6 +37,7 @@ pub(crate) use commands::{Command, application_palette};
 mod screen;
 mod secondary;
 mod selection;
+pub(crate) use selection::Restore;
 mod sidebar;
 mod subagents;
 mod view;
@@ -79,6 +80,7 @@ pub enum DeskEvent {
     IdentityMismatch,
     RunnerArchived(desktop_core::ConnectionId),
     Peer(fleet::PeerTarget),
+    ReconnectWorkspace(crate::profile::sidebar::workspaces::Request),
     Settings(settings::Request),
     Reconnected,
     SetupChanged,
@@ -143,6 +145,7 @@ pub struct Desk {
     sandbox_group: Option<desktop_machines::SandboxGroup>,
     sandbox_suspended: bool,
     cloud_archives: std::rc::Rc<[desktop_machines::CloudArchive]>,
+    workspace_offers: std::rc::Rc<[crate::profile::sidebar::workspaces::Offer]>,
     pending_destination: Option<desktop_machines::RemoteDestination>,
     peers: Vec<fleet::Peer>,
     host_fetch: Option<Task<()>>,
@@ -201,6 +204,9 @@ impl EventEmitter<DeskEvent> for Desk {}
 
 pub(crate) struct ProjectUpdate;
 impl EventEmitter<ProjectUpdate> for Desk {}
+
+pub(crate) struct WorkspaceIndexUpdate;
+impl EventEmitter<WorkspaceIndexUpdate> for Desk {}
 
 impl Desk {
     pub fn new(
@@ -344,6 +350,7 @@ impl Desk {
             sandbox_group: None,
             sandbox_suspended: false,
             cloud_archives: Default::default(),
+            workspace_offers: Default::default(),
             pending_destination: None,
             peers: Vec::new(),
             host_fetch: None,
@@ -426,6 +433,7 @@ impl Desk {
                     format!("Reconnecting to {name}…")
                 });
                 cx.emit(ProjectUpdate);
+                cx.emit(WorkspaceIndexUpdate);
                 cx.emit(fleet::PeerUpdate::Sidebar);
                 self.refresh_agent_sources(window, cx);
                 self.configure_bots(cx);
@@ -477,6 +485,7 @@ impl Desk {
                 self.sync_runner_settings(&nav.sessions, cx);
                 self.nav = *nav;
                 cx.emit(ProjectUpdate);
+                cx.emit(WorkspaceIndexUpdate);
                 self.publish_attention(changes, cx);
                 self.publish_bot_navigation(cx);
                 self.inspector_activity(cx);
@@ -521,6 +530,9 @@ impl Desk {
                 let refresh_bots = delta.affects_bot_navigation();
                 if delta.affects_project_list(&self.nav) {
                     cx.emit(ProjectUpdate);
+                }
+                if self.routes.account.is_some() && delta.affects_workspace_search(&self.nav) {
+                    cx.emit(WorkspaceIndexUpdate);
                 }
                 let unchanged = self.bot_navigation.as_mut().is_some_and(|bots| {
                     bots.advance_if_unchanged(
