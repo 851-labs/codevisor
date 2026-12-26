@@ -114,7 +114,7 @@ impl Launcher {
             self.reconsider_after_staging = true;
             return true;
         }
-        if self.sending.is_some() || self.draft.identity.created() {
+        if self.sending() || self.draft.identity.created() {
             return true;
         }
         self.save_draft(cx);

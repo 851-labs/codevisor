@@ -108,10 +108,7 @@ impl Launcher {
             },
             move |this, result, cx| {
                 this.resolving = None;
-                if !this.routed()
-                    || this.client.connection_id() != connection
-                    || this.sending.is_some()
-                {
+                if !this.routed() || this.client.connection_id() != connection || this.sending() {
                     return;
                 }
                 match result {

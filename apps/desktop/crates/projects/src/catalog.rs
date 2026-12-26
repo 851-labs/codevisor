@@ -124,15 +124,18 @@ impl Catalog {
         self.peers.clear();
     }
 
-    pub fn checkout(&self, machine: &str, repository: &str) -> Option<&Project> {
-        self.projects
-            .iter()
-            .filter(|project| {
-                project.machine() == Some(machine)
-                    && project.is_git()
-                    && project.repository() == Some(repository)
-            })
-            .min_by(|a, b| a.member_order(b))
+    pub fn checkout(&self, machine: &str, repository: &str) -> Result<Option<&Project>> {
+        let mut matches = self.projects.iter().filter(|project| {
+            project.machine() == Some(machine)
+                && project.is_git()
+                && project.repository() == Some(repository)
+        });
+        let checkout = matches.next();
+        ensure!(
+            matches.next().is_none(),
+            "Several folders match this repository. Choose the project on the destination machine."
+        );
+        Ok(checkout)
     }
 
     pub fn for_picker(&self) -> Vec<&Project> {

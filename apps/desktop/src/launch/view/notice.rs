@@ -79,6 +79,7 @@ impl Launcher {
             }
             _ if self.error.is_some() => (self.error.as_deref()?, Notice::Setup),
             _ if self.runner_destination() => return None,
+            _ if self.sending() && self.draft.target.missing().is_some() => return None,
             _ if self
                 .draft
                 .target
@@ -91,7 +92,7 @@ impl Launcher {
                 )
             }
             _ if self.draft.target.missing().is_some() => (
-                "You’ll be asked to set up this project before the first message is sent.",
+                "Sending will clone this repository on the selected machine. You can review any local env files first.",
                 Notice::Info,
             ),
             _ if self
@@ -111,7 +112,7 @@ impl Launcher {
                     .draft
                     .identity
                     .resumes_worktree(self.draft.target.selection())
-                && self.sending.is_none()
+                && !self.sending()
                 && self.worktree.is_none() =>
             {
                 (
@@ -121,7 +122,7 @@ impl Launcher {
             }
             _ if self.draft.slot.is_some()
                 && self.draft.identity.created()
-                && self.sending.is_none()
+                && !self.sending()
                 && !self.sandbox.busy()
                 && !self.draft.goal =>
             {

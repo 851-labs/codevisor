@@ -47,7 +47,7 @@ impl Options {
 
     pub fn pending(missing: MissingCheckout, catalog: &Catalog) -> Self {
         let restore = |project| Draft::restore(project, missing.new_worktree, catalog);
-        if let Some(project) = catalog.checkout(&missing.machine_id, &missing.repo_key) {
+        if let Ok(Some(project)) = catalog.checkout(&missing.machine_id, &missing.repo_key) {
             return Self::new(restore(project), true);
         }
         let draft = catalog

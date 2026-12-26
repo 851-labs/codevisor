@@ -151,6 +151,7 @@ impl Launcher {
             next.cancel_handoff();
         }
         self.sending = None;
+        self.checkout = None;
         self.waiting = None;
         if let Some(id) = self.attachments.opening {
             self.attachments.cancel_opening(id);

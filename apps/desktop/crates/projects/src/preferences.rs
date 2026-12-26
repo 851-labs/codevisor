@@ -65,6 +65,21 @@ impl ProjectPreferences {
         }
     }
 
+    pub(crate) fn remember_checkout(
+        &mut self,
+        machine: &str,
+        previous: Option<&Selection>,
+        selection: &Selection,
+        catalog: &Catalog,
+    ) -> bool {
+        if self.last_selection(machine) != previous {
+            return false;
+        }
+        self.remember_selection(machine, Some(selection), catalog);
+        self.last_selection(machine)
+            .is_some_and(|current| current.id == selection.id)
+    }
+
     pub(crate) fn remember_default(&mut self, project: &Project) {
         if !project.is_git() {
             return;

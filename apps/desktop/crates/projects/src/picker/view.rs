@@ -72,6 +72,9 @@ impl ProjectPicker {
             sheet()
         };
         menu::bindings(panel, cx)
+            .when(matches!(self.entry, Entry::Checkout(_)), |view| {
+                view.h_auto()
+            })
             .track_focus(&self.opening_focus)
             .child(heading(match self.entry {
                 Entry::Checkout(_) => "Set Up Project",

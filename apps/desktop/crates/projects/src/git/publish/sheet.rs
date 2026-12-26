@@ -1,16 +1,22 @@
 use super::{Publish, Review};
-use crate::git::{CloneSheet, Phase};
+use crate::git::{CloneSheet, Phase, Purpose};
 use desktop_ui::run_in;
-use gpui::{App, Context, Window};
+use gpui::{App, Context, Focusable, Window};
 use std::sync::Arc;
 
 impl CloneSheet {
     pub(crate) fn publishing(
         plan: Box<Publish>,
+        for_send: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut sheet = Self::new(plan.source.clone().into(), window, cx);
+        let purpose = if for_send {
+            Purpose::Review
+        } else {
+            Purpose::Clone
+        };
+        let mut sheet = Self::build(plan.source.clone().into(), purpose, window, cx);
         sheet.publish = Some(plan);
         sheet
     }
@@ -33,7 +39,10 @@ impl CloneSheet {
                     Ok((review, check))
                         if check.access.ok && review.url == this.url.read(cx).value().trim() =>
                     {
-                        window.focus(&this.focus, cx);
+                        if !this.purpose.embedded() || this.url.focus_handle(cx).is_focused(window)
+                        {
+                            window.focus(&this.focus, cx);
+                        }
                         Phase::Reviewed(check, Arc::new(review))
                     }
                     Ok((_, check)) if !check.access.ok => Phase::Checked(check),
@@ -76,11 +85,16 @@ impl CloneSheet {
                     return;
                 }
                 match result {
+                    Ok(target) if this.purpose.embedded() => {
+                        *this = Self::for_send(target, false, window, cx)
+                    }
                     Ok(target) => *this = Self::new(target, window, cx),
                     Err(err) => {
                         this.error = Some(err.to_string());
                         this.phase = Phase::Editing;
-                        crate::widgets::focus(&this.url, window, cx);
+                        if !this.purpose.embedded() || this.focus.is_focused(window) {
+                            crate::widgets::focus(&this.url, window, cx);
+                        }
                     }
                 }
             },

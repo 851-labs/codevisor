@@ -237,7 +237,7 @@ impl Launcher {
 
     pub(super) fn following_active(&self) -> bool {
         self.following.as_ref().is_some_and(|next| next.authorized)
-            && (self.sending.is_some() || self.sandbox.busy())
+            && (self.sending() || self.sandbox.busy())
             && self.git_prompt().is_none()
             && !matches!(self.promotion, Promotion::Locked)
     }

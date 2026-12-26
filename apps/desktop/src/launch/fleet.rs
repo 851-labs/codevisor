@@ -204,6 +204,16 @@ impl Launcher {
             self.client = route.client.clone();
         }
         let moved = self.client.connection_id() != prior;
+        if revoked && self.draft.target.missing().is_some() && self.sending() {
+            self.stop_sending();
+            self.send_error = Some(
+                "The connection changed during project setup. Reconnect and try again.".into(),
+            );
+        } else if let Some(checkout) = &self.checkout {
+            checkout.picker.update(cx, |picker, cx| {
+                picker.set_routes(self.fleet.projects(), w, cx)
+            });
+        }
         if revoked || moved || !self.routed() {
             if self.fleet.waiting.take().is_some() {
                 self.fleet.notice =

@@ -10,7 +10,7 @@ impl Launcher {
     pub fn set_pane_cwd(&mut self, cwd: String, cx: &mut Context<Self>) {
         if self.draft.target.pane().is_none()
             || self.pane_cwd.as_ref() == Some(&cwd)
-            || self.sending.is_some()
+            || self.sending()
         {
             return;
         }
@@ -28,7 +28,7 @@ impl Launcher {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        if self.sending.is_some() || !self.routed() {
+        if self.sending() || !self.routed() {
             return;
         }
         if self.client.is_runner() && !self.runner_ready() {
@@ -58,7 +58,7 @@ impl Launcher {
                 if !this.routed()
                     || this.client.connection_id() != connection
                     || this.draft.target.selection() != Some(&selection)
-                    || this.sending.is_some()
+                    || this.sending()
                 {
                     return;
                 }
@@ -86,29 +86,27 @@ impl Launcher {
         }
     }
 
-    pub(crate) fn finish_checkout(
+    pub(crate) fn inherit_checkout(
         &mut self,
-        expected: &MissingCheckout,
-        selection: Selection,
-        directory: Option<ProjectDirectory>,
-        w: &mut Window,
+        connection: desktop_core::ConnectionId,
+        previous: Option<&Selection>,
         cx: &mut Context<Self>,
     ) {
-        if !self.routed()
-            || self.draft.target.missing() != Some(expected)
-            || self.configuration_locked()
+        if self.connection() == Some(connection)
+            && !self.configuration_locked()
+            && self.menu.is_none()
+            && !self.attachments.staging()
+            && self
+                .draft
+                .follows_project(previous, &self.editor.read(cx).value())
+            && let Some(selection) = cx
+                .global::<desktop_projects::ProjectPreferences>()
+                .last_selection(&self.draft.machine)
+                .cloned()
         {
-            return;
+            self.apply_target(Target::Pending(selection), cx);
+            cx.notify();
         }
-        let target = Target::resolved(selection, directory);
-        if target.pending() || !self.can_submit(cx) {
-            self.apply_target(target, cx);
-            return;
-        }
-        self.draft.target = target;
-        self.save_draft(cx);
-        self.reset_skills(cx);
-        self.submit(w, cx);
     }
 
     pub(super) fn apply_target(&mut self, next: Target, cx: &mut Context<Self>) {

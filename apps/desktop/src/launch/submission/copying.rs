@@ -8,7 +8,7 @@ use desktop_core::ConnectionId;
 use gpui::{Context, Window};
 use std::path::PathBuf;
 
-struct Opening {
+pub(super) struct Opening {
     connection: ConnectionId,
     machine: String,
     storage: String,
@@ -19,7 +19,7 @@ struct Opening {
 }
 
 impl Opening {
-    fn capture(active: &ActiveDraft, connection: ConnectionId) -> Option<Self> {
+    pub(super) fn capture(active: &ActiveDraft, connection: ConnectionId) -> Option<Self> {
         let draft = active.saved()?;
         if draft.identity != active.identity || draft.files != active.files {
             return None;
@@ -35,7 +35,7 @@ impl Opening {
         })
     }
 
-    fn matches(&self, active: &ActiveDraft, connection: ConnectionId) -> bool {
+    pub(super) fn matches(&self, active: &ActiveDraft, connection: ConnectionId) -> bool {
         self.connection == connection
             && self.machine == active.machine
             && self.storage == active.storage
@@ -50,6 +50,10 @@ impl Opening {
     }
 
     fn complete(original: &LaunchDraft, mut saved: LaunchDraft) -> bool {
+        saved.next.clone_from(&original.next);
+        if original.expected_files.is_none() {
+            return saved == *original;
+        }
         let before = original.files.len();
         let total = saved.files.len();
         if original.expected_files != Some(total)
@@ -65,7 +69,6 @@ impl Opening {
             return false;
         }
         saved.files.truncate(before);
-        saved.next.clone_from(&original.next);
         saved == *original
     }
 }

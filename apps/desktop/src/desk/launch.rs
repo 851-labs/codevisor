@@ -194,10 +194,24 @@ impl Desk {
                 device: device.clone(),
                 sandbox: sandbox.clone(),
             }),
-            LaunchEvent::Checkout(missing) if self.active_launcher() == launcher => {
-                self.setup_checkout(missing.clone(), window, cx)
+            LaunchEvent::CheckoutReady(connection, previous) => {
+                if launcher == &self.home
+                    || launcher != self.active_launcher()
+                    || !self.visible
+                    || launcher.read(cx).connection() != Some(*connection)
+                {
+                    return;
+                }
+                let destinations = self
+                    .peer(*connection)
+                    .filter(|peer| !peer.read(cx).visible)
+                    .map(|peer| peer.read(cx).home.clone());
+                for home in std::iter::once(self.home.clone()).chain(destinations) {
+                    home.update(cx, |home, cx| {
+                        home.inherit_checkout(*connection, previous.as_ref(), cx);
+                    });
+                }
             }
-            LaunchEvent::Checkout(_) => {}
             LaunchEvent::AddProject(machine) => self.add_project_on(machine, window, cx),
         }
     }

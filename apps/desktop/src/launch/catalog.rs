@@ -143,7 +143,7 @@ impl Launcher {
     }
 
     pub(crate) fn harnesses_changed(&mut self, cx: &mut Context<Self>) {
-        if self.sending.is_some() {
+        if self.sending() {
             self.catalog.invalidate();
             return;
         }

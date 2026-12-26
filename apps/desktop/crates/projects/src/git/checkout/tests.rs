@@ -1,5 +1,5 @@
 use super::*;
-use crate::git::Phase;
+use crate::git::{Phase, Purpose};
 use serde_json::json;
 
 const KEY: &str = "git.example/team/site";
@@ -74,7 +74,7 @@ fn a_missing_checkout_needs_an_access_check_on_the_still_connected_destination()
 }
 
 #[test]
-fn a_fresh_local_checkout_supersedes_a_pending_clone_even_if_the_peer_disappeared() {
+fn a_fresh_local_checkout_supersedes_a_pending_clone_only_if_unambiguous() {
     let mut routes = routes();
     routes.replace(vec![(
         "to".into(),
@@ -89,6 +89,32 @@ fn a_fresh_local_checkout_supersedes_a_pending_clone_even_if_the_peer_disappeare
     };
     assert_eq!(existing.id, "existing");
     assert_eq!(existing.path(), "/src/existing");
+
+    target.adopt(&project("to", "second", REMOTE));
+    assert!(Checkout::resolve(&pending(), &target, &routes).is_err());
+}
+
+#[test]
+fn a_background_clone_preserves_a_newer_project_selection() {
+    use crate::{ProjectPreferences, Selection};
+    let mut catalog = Catalog::default();
+    catalog.adopt(&project("to", "clone", REMOTE));
+    let selection = |id: &str| Selection {
+        id: id.into(),
+        name: id.into(),
+        new_worktree: false,
+    };
+    let mut prefs = ProjectPreferences::default();
+    let cloned = selection("clone");
+    assert!(prefs.remember_checkout("to", None, &cloned, &catalog));
+    assert_eq!(prefs.last_selection("to"), Some(&cloned));
+    let other = selection("other");
+    prefs.remember_project("to", other.clone());
+    assert!(!prefs.remember_checkout("to", Some(&cloned), &cloned, &catalog));
+    assert_eq!(prefs.last_selection("to"), Some(&other));
+    prefs.remember_selection("to", None, &catalog);
+    assert!(!prefs.remember_checkout("to", Some(&other), &cloned, &catalog));
+    assert!(prefs.last_selection("to").is_none());
 }
 
 #[test]
@@ -230,8 +256,9 @@ fn canceling_a_fork_access_check_closes_the_sheet_instead_of_editing_the_url() {
     let pending = Phase::Checking {
         _task: gpui::Task::ready(()),
     };
-    assert!(!pending.cancel_returns_to_form(true));
-    assert!(pending.cancel_returns_to_form(false));
-    assert!(!Phase::Editing.cancel_returns_to_form(false));
-    assert!(!Phase::SignedIn(None).cancel_returns_to_form(true));
+    assert!(!pending.cancel_returns_to_form(Purpose::Access));
+    assert!(!pending.cancel_returns_to_form(Purpose::Send));
+    assert!(pending.cancel_returns_to_form(Purpose::Clone));
+    assert!(!Phase::Editing.cancel_returns_to_form(Purpose::Clone));
+    assert!(!Phase::SignedIn(None).cancel_returns_to_form(Purpose::Access));
 }

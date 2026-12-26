@@ -22,12 +22,17 @@ impl Launcher {
         let text = summary(&composer::prompt(first));
         let handoff = self.following.as_ref().map(|next| &next.handoff);
         let delivered = matches!(handoff, Some(Handoff::Paused { .. }));
+        let review = self.review_checkout(cx);
         let status = if delivered {
             "First message sent"
         } else if matches!(handoff, Some(Handoff::Applying)) {
             "Applying follow-up settings…"
         } else if self.preparing_opening() {
             "Preparing attachments…"
+        } else if review {
+            "Review project setup"
+        } else if self.draft.target.missing().is_some() {
+            "Setting up project…"
         } else if self.draft.goal {
             "Setting goal…"
         } else if self.draft.identity.created() {
@@ -64,7 +69,7 @@ impl Launcher {
                     .role(Role::Status)
                     .aria_label(status)
                     .text_color(cx.theme().muted_foreground)
-                    .when(!delivered, |d| d.child(Spinner::new().small()))
+                    .when(!delivered && !review, |d| d.child(Spinner::new().small()))
                     .child(status)
                     .when_some(self.attachments.opening, |row, id| {
                         row.child(
