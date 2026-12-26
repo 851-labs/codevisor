@@ -1,6 +1,7 @@
 mod branches;
 mod clone_location;
 mod detail;
+mod listing;
 mod model;
 mod routes;
 #[cfg(test)]
@@ -8,6 +9,7 @@ mod tests;
 mod writes;
 
 use super::*;
+use desktop_ui::project_defaults;
 use gpui_kit_assets::IconName;
 use model::{Checkout, Group};
 use routes::Machine;
@@ -19,6 +21,7 @@ const PROJECTS: &str = "/v1/projects";
 const CLONE_SETTINGS: &str = "/v1/projects/clone-settings";
 
 struct Projects {
+    connection: desktop_core::ConnectionId,
     groups: Vec<Group>,
     folders: Vec<Arc<clone_location::Folder>>,
     warnings: Vec<String>,
@@ -104,14 +107,18 @@ pub(super) async fn load_with_routes(
     }
     routes.check()?;
     let groups = Group::by_repository(checkouts);
+    let connection = client.connection_id();
     if let Some(id) = id {
         let group = groups.into_iter().find(|group| group.matches_route(id));
         return Ok(Box::new(detail::Detail {
+            connection,
+            route: id.clone(),
             group: group.map(Arc::new),
             warnings,
         }));
     }
     Ok(Box::new(Projects {
+        connection,
         groups,
         folders,
         warnings,
@@ -135,11 +142,14 @@ impl Screen for Unavailable {
 
 impl Screen for Projects {
     fn body(&self, ui: &Ui) -> Div {
-        let mut rows: Vec<_> = self
-            .groups
+        let entries = listing::Entry::list(
+            &self.groups,
+            project_defaults::catalog(self.connection, ui.cx),
+        );
+        let mut rows: Vec<_> = entries
             .iter()
-            .filter(|group| group.matches_search(&ui.query, group.sync_status(ui.cx)))
-            .map(|group| group.row(ui))
+            .filter(|entry| entry.matches(ui))
+            .map(|entry| entry.row(ui))
             .collect();
         if rows.is_empty() {
             let message = if !ui.query.is_empty() {
@@ -152,7 +162,7 @@ impl Screen for Projects {
             rows.push(ui.empty(message));
         }
         let add = Action::new(|_, cx| cx.emit(SettingsEvent::AddProject));
-        let search = self.groups.len() > 6 || !ui.query.is_empty();
+        let search = entries.len() > 6 || !ui.query.is_empty();
         let actions = ui
             .actions()
             .when(search, |bar| bar.child(ui.search().flex_1().min_w_0()))
@@ -166,32 +176,6 @@ impl Screen for Projects {
                 let note = ui.note("When you start a chat in a project a machine doesn’t have yet, Codevisor clones it here. If the project lives under your home folder on another machine, the same path is used when it’s free.");
                 body.child(ui.section("Clone Location", folders).child(note))
             })
-    }
-}
-
-impl Group {
-    fn row(&self, ui: &Ui) -> Div {
-        let primary = self.primary();
-        let summary = primary
-            .project
-            .repo_key
-            .as_deref()
-            .map(public_repo)
-            .unwrap_or_else(|| primary.location.folder_path.clone());
-        let page = Page::Project(self.id.clone());
-        row()
-            .gap(px(10.))
-            .child(icon(IconName::Folder, 17.).text_color(ui.cx.theme().muted_foreground))
-            .child(
-                ui.link(
-                    self.id.clone(),
-                    primary.project.name.clone(),
-                    summary,
-                    Action::go(page),
-                )
-                .flex_1()
-                .min_w_0(),
-            )
     }
 }
 

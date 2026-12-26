@@ -31,12 +31,22 @@ pub struct Status {
 pub struct OfflineCheckout {
     pub server: String,
     pub project: String,
+    pub title: String,
     pub path: String,
     pub name: String,
     pub icon: Option<String>,
 }
 
-pub type Overview = HashMap<ConnectionId, HashMap<String, Status>>;
+pub type Catalog = HashMap<String, Status>;
+pub type Overview = HashMap<ConnectionId, Rc<Catalog>>;
+
+pub fn repository_route(repo: &str) -> String {
+    format!("repo|{repo}")
+}
+
+pub fn checkout_route(machine: &str, project: &str) -> String {
+    format!("project|{machine}|{}", project.to_ascii_uppercase())
+}
 type Handler = Rc<dyn Fn(Edit, &mut App)>;
 
 struct Sharing {
@@ -63,11 +73,15 @@ pub fn publish(overview: Overview, cx: &mut App) {
     }
 }
 
-pub fn status<'a>(connection: ConnectionId, repository: &str, cx: &'a App) -> Option<&'a Status> {
+pub fn catalog(connection: ConnectionId, cx: &App) -> Option<&Catalog> {
     cx.try_global::<Sharing>()?
         .overview
-        .get(&connection)?
-        .get(repository)
+        .get(&connection)
+        .map(Rc::as_ref)
+}
+
+pub fn status<'a>(connection: ConnectionId, route: &str, cx: &'a App) -> Option<&'a Status> {
+    catalog(connection, cx)?.get(route)
 }
 
 impl Edit {

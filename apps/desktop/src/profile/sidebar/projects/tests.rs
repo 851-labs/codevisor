@@ -31,11 +31,11 @@ fn online(id: &str, access: &MachineAccess) -> (Scope, Endpoint) {
 }
 
 fn project(server: &str) -> Checkout {
-    Checkout::collect(server,&[serde_json::from_value(json!({
+    Inventory::collect(server,&[serde_json::from_value(json!({
         "id":"app","createdAt":"2026-11-01","name":"Example","repoKey":"git.example/app",
         "locations":[{"serverId":server,"projectId":"app","id":"folder","folderPath":"/app","isGitRepository":true}],
         "defaultRunLocation":"projectDirectory"
-    })).unwrap()]).pop().unwrap()
+    })).unwrap()],&Default::default()).projects.pop().unwrap()
 }
 
 fn offline(access: &MachineAccess) -> (Registry, Fleet<'_>) {
@@ -49,7 +49,10 @@ fn offline(access: &MachineAccess) -> (Registry, Fleet<'_>) {
         registry.observe(
             &fleet,
             client.connection_id(),
-            vec![project(&scope.owner.server)],
+            Inventory {
+                projects: vec![project(&scope.owner.server)],
+                ..Default::default()
+            },
         );
     }
     fleet.online.pop();
@@ -141,7 +144,7 @@ fn conflicting_edits_stop_retrying_without_hiding_other_pending_settings() {
     let (mut registry, mut fleet) = offline(&access);
     let id = fleet.online[0].1.1.connection_id();
     assert_eq!(
-        registry.overview(&fleet, None)[&id]["git.example/app"]
+        registry.overview(&fleet, None)[&id]["repo|git.example/app"]
             .offline
             .len(),
         1
@@ -161,7 +164,7 @@ fn conflicting_edits_stop_retrying_without_hiding_other_pending_settings() {
     registry.complete(job.id, Decision::Conflict);
     assert_eq!(registry.jobs(&fleet).count(), 1);
     let overview = registry.overview(&fleet, None);
-    let status = &overview[&id]["git.example/app"];
+    let status = &overview[&id]["repo|git.example/app"];
     assert_eq!(status.conflicts, [job.id.as_u128()]);
     registry.edit(&fleet, Edit::Cancel(status.conflicts.clone()));
     assert_eq!(registry.pending.len(), 1);
@@ -232,7 +235,7 @@ fn offline_locations_follow_the_current_machine_and_disappear_on_reconnect_or_re
         serde_json::from_slice(&serde_json::to_vec(&registry).unwrap()).unwrap();
     let id = fleet.online[0].1.1.connection_id();
     let overview = restored.overview(&fleet, None);
-    let [row] = overview[&id]["git.example/app"].offline.as_ref() else {
+    let [row] = overview[&id]["repo|git.example/app"].offline.as_ref() else {
         panic!("expected one offline checkout")
     };
     assert_eq!(row.name, "Work laptop");
@@ -264,5 +267,42 @@ fn offline_locations_follow_the_current_machine_and_disappear_on_reconnect_or_re
     };
     assert!(restored.overview(&fleet, None).is_empty());
     fleet.account = "another";
+    assert!(restored.overview(&fleet, None).is_empty());
+}
+
+#[test]
+fn a_disconnected_project_needs_a_verified_viewer_but_no_local_checkout() {
+    let access = access();
+    let (_, mut fleet) = offline(&access);
+    fleet.online.push(online("peer", &access));
+    let mut registry = Registry::default();
+    let home = fleet.online[0].1.1.connection_id();
+    let peer = fleet.online[1].1.1.connection_id();
+    let inventory = Inventory {
+        projects: vec![project("peer")],
+        folders: vec![desktop_projects::defaults::Folder {
+            id: "notes".into(),
+            name: "Field notes".into(),
+            path: "/notes".into(),
+        }],
+    };
+    registry.observe(&fleet, peer, inventory);
+    let restored: Registry =
+        serde_json::from_slice(&serde_json::to_vec(&registry).unwrap()).unwrap();
+    assert!(restored.overview(&fleet, None).is_empty());
+    fleet.online.pop();
+    let data = restored.overview(&fleet, None);
+    assert_eq!(data.len(), 1);
+    assert_eq!(
+        data[&home]["repo|git.example/app"].offline[0].title,
+        "Example"
+    );
+    assert_eq!(
+        data[&home]["project|peer|NOTES"].offline[0].title,
+        "Field notes"
+    );
+    assert_eq!(data[&home]["project|peer|NOTES"].offline[0].path, "/notes");
+    assert!(!data.contains_key(&peer));
+    fleet.online.clear();
     assert!(restored.overview(&fleet, None).is_empty());
 }

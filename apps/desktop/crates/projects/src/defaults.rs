@@ -2,7 +2,7 @@ use crate::routes::{Routes, valid_id};
 use anyhow::{Result, ensure};
 use desktop_core::{
     Client,
-    navigation::{DefaultChange, Machine, Project, WorktreeBase},
+    navigation::{DefaultChange, Location, Machine, Project, WorktreeBase},
     segment,
 };
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,8 @@ use std::collections::HashSet;
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Checkout {
     pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub repository: String,
     pub folder: String,
     pub path: String,
@@ -30,8 +32,41 @@ fn valid(text: &str) -> bool {
     !text.is_empty() && text.trim() == text && !text.contains(char::is_control)
 }
 
-impl Checkout {
-    pub fn collect(server: &str, projects: &[Project]) -> Vec<Self> {
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Inventory {
+    pub projects: Vec<Checkout>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<Folder>,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
+fn location<'a>(server: &str, project: &'a Project) -> Option<&'a Location> {
+    let [folder] = project.locations.as_slice() else {
+        return None;
+    };
+    if project.is_scratch
+        || project.is_bot
+        || folder.server_id != server
+        || folder.project_id != project.id
+        || !valid_id(&project.id)
+        || !valid_id(&folder.id)
+        || !valid(&folder.folder_path)
+        || !valid(&project.created_at)
+        || !valid(project.name.trim())
+    {
+        return None;
+    }
+    Some(folder)
+}
+
+impl Inventory {
+    pub fn collect(server: &str, projects: &[Project], active_imports: &HashSet<String>) -> Self {
         let mut seen = HashSet::new();
         let mut duplicates = HashSet::new();
         for project in projects {
@@ -40,29 +75,37 @@ impl Checkout {
                 duplicates.insert(key);
             }
         }
-        let mut checkouts = projects
-            .iter()
-            .filter(|project| !duplicates.contains(&project.id.to_ascii_lowercase()))
-            .filter_map(|project| Self::capture(server, project))
-            .collect::<Vec<_>>();
-        checkouts.sort_by(|a, b| a.id.cmp(&b.id));
-        checkouts
+        let mut inventory = Self::default();
+        for project in projects {
+            let Some(folder) = location(server, project) else {
+                continue;
+            };
+            let id = project.id.to_ascii_lowercase();
+            if duplicates.contains(&id)
+                || (project.origin.as_deref() == Some("imported") && !active_imports.contains(&id))
+            {
+                continue;
+            }
+            if project.repo_key.is_none() {
+                inventory.folders.push(Folder {
+                    id: project.id.clone(),
+                    name: project.name.trim().into(),
+                    path: folder.folder_path.clone(),
+                });
+            } else if let Some(checkout) = Checkout::capture(project, folder) {
+                inventory.projects.push(checkout);
+            }
+        }
+        inventory.projects.sort_by(|a, b| a.id.cmp(&b.id));
+        inventory.folders.sort_by(|a, b| a.id.cmp(&b.id));
+        inventory
     }
+}
 
-    fn capture(server: &str, project: &Project) -> Option<Self> {
-        let [folder] = project.locations.as_slice() else {
-            return None;
-        };
+impl Checkout {
+    fn capture(project: &Project, folder: &Location) -> Option<Self> {
         let repository = project.repo_key.as_deref()?;
-        if project.is_scratch
-            || project.is_bot
-            || !folder.is_git_repository
-            || folder.server_id != server
-            || folder.project_id != project.id
-            || !valid_id(&project.id)
-            || !valid_id(&folder.id)
-            || !valid(&folder.folder_path)
-            || !valid(&project.created_at)
+        if !folder.is_git_repository
             || !valid(repository)
             || !repository
                 .split_once('/')
@@ -74,6 +117,7 @@ impl Checkout {
         }
         Some(Self {
             id: project.id.clone(),
+            name: project.name.trim().into(),
             repository: repository.to_owned(),
             folder: folder.id.clone(),
             path: folder.folder_path.clone(),
@@ -190,7 +234,7 @@ pub async fn deliver(
         .checked()?
         .patch::<Project>(&path, &change)
         .await?;
-    let saved = Checkout::capture(&server, &saved);
+    let saved = location(&server, &saved).and_then(|folder| Checkout::capture(&saved, folder));
     ensure!(
         saved.is_some_and(|row| to.review(&row, &change) == Decision::Done),
         "The checkout did not confirm the change."

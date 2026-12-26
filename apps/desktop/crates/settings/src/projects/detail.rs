@@ -4,6 +4,8 @@ use gpui_component::{button::Button, label::Label, menu::DropdownMenu, tooltip::
 use writes::Change;
 
 pub(super) struct Detail {
+    pub connection: desktop_core::ConnectionId,
+    pub route: String,
     pub group: Option<Arc<Group>>,
     pub warnings: Vec<String>,
 }
@@ -16,6 +18,30 @@ impl Screen for Detail {
     fn body(&self, ui: &Ui) -> Div {
         let body = ui.stack().children(warning_rows(ui, &self.warnings));
         let Some(group) = &self.group else {
+            if let Some(project) = listing::Offline::resolve(
+                &self.route,
+                project_defaults::catalog(self.connection, ui.cx),
+            ) {
+                let copies = project.copies.iter().collect::<Vec<_>>();
+                let repository = project.repository().map(|repo| {
+                    row()
+                        .gap(px(10.))
+                        .child("Repository")
+                        .child(value("repository".into(), repo))
+                });
+                let rows = repository
+                    .into_iter()
+                    .chain(
+                        copies
+                            .iter()
+                            .map(|copy| offline_row(None, &copies, copy, ui)),
+                    )
+                    .collect();
+                return body.child(
+                    ui.section(project.title(), rows)
+                        .child(ui.note("Connect to a listed machine to edit this project.")),
+                );
+            }
             let back = Action::new(|pane, cx| {
                 pane.history.forget_current();
                 pane.show(SettingsTab::Projects, cx);
@@ -44,7 +70,7 @@ impl Screen for Detail {
             .chain(
                 offline
                     .iter()
-                    .map(|copy| offline_row(group, &offline, copy, ui)),
+                    .map(|copy| offline_row(Some(group), &offline, copy, ui)),
             )
             .collect();
         body.when(git || repository.is_some(), |body| {
@@ -68,10 +94,15 @@ impl Screen for Detail {
     }
 }
 
-fn offline_row(group: &Group, copies: &[&OfflineCheckout], copy: &OfflineCheckout, ui: &Ui) -> Div {
+fn offline_row(
+    group: Option<&Group>,
+    copies: &[&OfflineCheckout],
+    copy: &OfflineCheckout,
+    ui: &Ui,
+) -> Div {
     let duplicate = group
-        .members
-        .iter()
+        .into_iter()
+        .flat_map(|g| &g.members)
         .any(|c| c.machine.name().eq_ignore_ascii_case(&copy.name))
         || copies
             .iter()

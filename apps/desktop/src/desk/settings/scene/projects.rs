@@ -30,7 +30,7 @@ impl Scene {
         }
         let owner = self.local_projects.as_ref()?.upgrade()?;
         let desk = owner.read(cx);
-        desk.verified_projects()?;
+        desk.verified_navigation()?;
         desk.connected_client()
             .is_local_installation(desk.machine())
             .then_some(owner)

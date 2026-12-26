@@ -166,3 +166,33 @@ fn workspace_archive_state_exposes_both_transitions_without_unrelated_refreshes(
     let session = batch(3, json!({"sessions":[session("one","renamed")]}));
     assert_eq!(session.workspace_archive_state("target"), None);
 }
+
+#[test]
+fn imported_projects_refresh_only_when_their_visibility_changes() {
+    let mut nav = initial();
+    nav.projects[0].origin = Some("imported".into());
+    let rename = batch(2, json!({"sessions":[session("one","renamed")]}));
+    assert!(!rename.affects_project_list(&nav));
+    nav.apply(rename);
+    let drop_one = batch(3, json!({"deleted":[{"table":"sessions","id":"one"}]}));
+    assert!(!drop_one.affects_project_list(&nav));
+    nav.apply(drop_one);
+    let last = batch(4, json!({"deleted":[{"table":"sessions","id":"two"}]}));
+    assert!(last.affects_project_list(&nav));
+    nav.apply(last);
+    let add = batch(5, json!({"sessions":[session("new","new")]}));
+    assert!(add.affects_project_list(&nav));
+    nav.apply(add);
+    let replaced = batch(
+        6,
+        json!({"sessions":[session("other","newer")],"deleted":[{"table":"sessions","id":"new"}]}),
+    );
+    assert!(!replaced.affects_project_list(&nav));
+    nav.apply(replaced);
+    let mut moved = session("other", "newer");
+    moved["projectId"] = json!("another");
+    let change = batch(7, json!({"sessions":[moved]}));
+    assert!(change.affects_project_list(&nav));
+    nav.projects[0].origin = None;
+    assert!(!change.affects_project_list(&nav));
+}

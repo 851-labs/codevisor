@@ -13,7 +13,13 @@ fn row() -> Value {
 }
 
 fn snapshot(value: Value) -> Option<Checkout> {
-    Checkout::collect("a", &[serde_json::from_value(value).unwrap()]).pop()
+    Inventory::collect(
+        "a",
+        &[serde_json::from_value(value).unwrap()],
+        &HashSet::new(),
+    )
+    .projects
+    .pop()
 }
 
 fn base(branch: &str) -> DefaultChange {
@@ -51,7 +57,11 @@ fn an_offline_copy_is_identified_by_its_git_registration_and_not_just_its_repo_k
     let mut other = row();
     other["id"] = json!("PROJECT");
     let projects: Vec<Project> = serde_json::from_value(json!([row(), other])).unwrap();
-    assert!(Checkout::collect("a", &projects).is_empty());
+    assert!(
+        Inventory::collect("a", &projects, &HashSet::new())
+            .projects
+            .is_empty()
+    );
 }
 
 #[test]
@@ -122,4 +132,73 @@ fn a_live_catalog_entry_must_still_match_the_checkout_registration_before_the_pa
         *current.pointer_mut(path).unwrap() = value;
         assert!(original.verified("a", &decode(current)).is_none(), "{path}");
     }
+}
+
+#[test]
+fn active_project_snapshots_keep_only_owned_locations_and_separate_folder_only_projects() {
+    let project = |id: &str| {
+        let mut value = row();
+        value["id"] = json!(id);
+        value["name"] = json!(format!("Example {id}"));
+        value["locations"][0]["projectId"] = json!(id);
+        value
+    };
+    let mut folder = project("plain");
+    folder["repoKey"] = Value::Null;
+    folder["locations"][0]["isGitRepository"] = json!(false);
+    let mut bot = project("bot");
+    bot["isBot"] = json!(true);
+    let mut scratch = project("scratch");
+    scratch["isScratch"] = json!(true);
+    let mut orphan = project("inactive");
+    orphan["origin"] = json!("imported");
+    let mut imported = project("active");
+    imported["origin"] = json!("imported");
+    let mut wrong = project("wrong");
+    wrong["locations"][0]["serverId"] = json!("other");
+    let mut duplicate = project("copy");
+    duplicate["locations"][0]["isGitRepository"] = json!(false);
+    let mut foreign = project("secret");
+    foreign["repoKey"] = json!("https://owner:pass@git.example/a");
+    let rows: Vec<Project> = serde_json::from_value(json!([
+        folder,
+        bot,
+        scratch,
+        orphan,
+        imported,
+        wrong,
+        duplicate,
+        project("COPY"),
+        foreign,
+        row()
+    ]))
+    .unwrap();
+    let ids = ["active".to_owned()].into();
+    let inventory = Inventory::collect("a", &rows, &ids);
+    assert_eq!(
+        inventory
+            .projects
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["active", "project"]
+    );
+    assert_eq!(inventory.projects[0].name, "Example active");
+    assert_eq!(inventory.folders.len(), 1);
+    assert_eq!(inventory.folders[0].id, "plain");
+    assert_eq!(inventory.folders[0].name, "Example plain");
+    assert!(!serde_json::to_string(&inventory).unwrap().contains("pass@"));
+}
+
+#[test]
+fn legacy_checkouts_work_without_a_display_name_and_renaming_never_changes_the_write_target() {
+    let checkout = snapshot(row()).unwrap();
+    let mut data = serde_json::to_value(&checkout).unwrap();
+    data.as_object_mut().unwrap().remove("name");
+    let legacy: Checkout = serde_json::from_value(data).unwrap();
+    assert!(legacy.name.is_empty());
+    assert!(legacy.matches(&checkout));
+    let mut renamed = checkout.clone();
+    renamed.name = "Renamed".into();
+    assert_eq!(legacy.review(&renamed, &base("different")), Decision::Apply);
 }
