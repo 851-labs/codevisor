@@ -16,6 +16,8 @@ mod navigation;
 mod notifications;
 mod plugins;
 mod preferences;
+mod saved_previews;
+pub use saved_previews::PreviewStatus;
 mod projects;
 mod routes;
 mod shortcuts;
@@ -162,6 +164,8 @@ impl SettingsPane {
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         Self::observe_search(&search, cx);
+        cx.observe_global::<PreviewStatus>(|_, cx| cx.notify())
+            .detach();
         Self::observe_skill_sync(cx);
         let mut pane = Self {
             voice: VoiceState::new(machine.as_ref().map(|m| m.client.clone())),

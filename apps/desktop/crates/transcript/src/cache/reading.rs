@@ -13,11 +13,12 @@ use gpui::{Context, FollowMode, ListAlignment, ListOffset, ListState, Pixels, px
 use std::{
     cell::Cell,
     rc::{Rc, Weak},
+    sync::Arc,
 };
 
 const EXTRA_PAGES: usize = 8;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct MessageKey {
     id: Box<str>,
     sequence: u64,
@@ -159,7 +160,7 @@ impl Reader {
         }
     }
 
-    pub(super) fn preview(&self, snapshot: Rc<Snapshot>) -> Display {
+    pub(super) fn preview(&self, snapshot: Arc<Snapshot>) -> Display {
         let list = ListState::new(snapshot.messages.len(), ListAlignment::Top, px(320.));
         list.set_follow_mode(FollowMode::Tail);
         if let Some(position) = self.resume.as_ref().map(|resume| &resume.position)
@@ -189,7 +190,7 @@ impl Reader {
 }
 
 pub(crate) struct Display {
-    pub snapshot: Rc<Snapshot>,
+    pub snapshot: Arc<Snapshot>,
     pub list: ListState,
     moved: Rc<Cell<bool>>,
 }
@@ -227,10 +228,14 @@ impl SessionCache {
         }
     }
 
-    fn current(&self) -> Option<Rc<Entry>> {
+    pub(super) fn current(&self) -> Option<Rc<Entry>> {
         let entry = self.entry.as_ref()?.upgrade()?;
         let token = entry.place.borrow().owner.upgrade()?;
         Rc::ptr_eq(&token, &self.reader.token).then_some(entry)
+    }
+
+    pub(super) fn can_preview(&self) -> bool {
+        !self.reader.cancelled && self.display.is_none()
     }
 
     pub(super) fn finish_preview(&mut self) {

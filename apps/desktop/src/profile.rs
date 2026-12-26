@@ -4,6 +4,7 @@ use desktop_core::profile_path as paths;
 pub(crate) use directory::{Directory, ResetTarget};
 #[cfg(target_os = "macos")]
 pub(crate) mod launch;
+pub(crate) mod previews;
 mod reset;
 mod restoration;
 mod settings;
@@ -187,11 +188,13 @@ pub struct Profile {
     pub drafts: Drafts,
     pub dir: PathBuf,
     pub(crate) directory: Directory,
+    pub(crate) previews: previews::Storage,
     saving: storage::Storage,
     reset: Option<reset::Reset>,
 }
 
 pub struct Writer {
+    previews: tokio::task::JoinHandle<()>,
     credentials: tokio::task::JoinHandle<()>,
     preferences: tokio::task::JoinHandle<()>,
     drafts: tokio::task::JoinHandle<()>,
@@ -217,10 +220,15 @@ impl Profile {
         let preferences = settings;
         let (saving, handle) = storage::Storage::start(directory.clone(), &preferences);
         let (credentials, credential_writer) = Credentials::new(directory.clone(), saving.clone())?;
+        let (previews, preview_writer) = previews::Storage::start(
+            directory.clone(),
+            preferences.settings.save_chat_previews && reset.is_none(),
+        );
         Ok((
             Self {
                 window_identity: desktop_control::WindowIdentity::new(),
                 credentials,
+                previews,
                 preferences,
                 dir,
                 directory,
@@ -229,6 +237,7 @@ impl Profile {
                 reset,
             },
             Writer {
+                previews: preview_writer,
                 preferences: handle,
                 drafts: draft_writer,
                 credentials: credential_writer,
@@ -248,7 +257,12 @@ impl Profile {
 impl Writer {
     pub async fn finish(self) {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            let _ = tokio::join!(self.preferences, self.drafts, self.credentials);
+            let _ = tokio::join!(
+                self.preferences,
+                self.drafts,
+                self.credentials,
+                self.previews
+            );
         })
         .await;
     }

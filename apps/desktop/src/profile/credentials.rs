@@ -8,8 +8,10 @@ use tokio::{
     task::JoinHandle,
 };
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedServer {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_id: Option<uuid::Uuid>,
     pub name: String,
     pub machine_id: String,
     pub instance_id: Option<String>,

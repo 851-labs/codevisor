@@ -10,7 +10,14 @@ impl Profile {
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut SettingsPreferences),
     ) {
+        let previews = self.preferences.settings.save_chat_previews;
         if let Some(settings) = self.save_settings(change) {
+            if previews != settings.save_chat_previews {
+                self.previews.set_enabled(settings.save_chat_previews);
+                if previews {
+                    desktop_transcript::clear_transcript_previews(cx);
+                }
+            }
             cx.emit(settings);
         }
     }

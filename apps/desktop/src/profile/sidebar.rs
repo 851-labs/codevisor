@@ -22,7 +22,7 @@ pub(crate) struct Owner {
     instance: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     runner: Option<String>,
-    route: Route,
+    pub(super) route: Route,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

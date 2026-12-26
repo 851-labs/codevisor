@@ -290,7 +290,7 @@ impl Shell {
                     .iter()
                     .any(|s| s.device.as_ref() == Some(&opening.device)) =>
             {
-                self.connected(client, machine, Some(opening), w, cx);
+                self.connected(client, machine, Some(opening), None, w, cx);
                 return;
             }
             Ok(_) => {

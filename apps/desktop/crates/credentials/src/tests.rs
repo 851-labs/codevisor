@@ -334,3 +334,65 @@ fn temporary_profile_credentials_are_restored_and_removed_across_system_aliases(
         Ok(())
     })
 }
+
+#[test]
+fn saved_preview_keys_are_private_to_one_profile_and_independent_of_login() {
+    block_on(async {
+        let store = Store::new(Path::new(PROFILE));
+        let mut other = Store::new(Path::new("mock/profile-b"));
+        assert!(store.profile.previews().unwrap().preview());
+        assert!(!store.profile.key(Cloud, SERVER).unwrap().preview());
+        other.backend = store.backend.clone();
+        store.set(Cloud, SERVER, "account").await.unwrap();
+        assert!(
+            store
+                .preview_cipher(|| anyhow::bail!("read only"))
+                .await
+                .is_err()
+        );
+        let mut recorded = false;
+        let cipher = store
+            .preview_cipher(|| {
+                recorded = true;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert!(recorded);
+        let text = b"Only a rendered excerpt".to_vec();
+        let sealed = cipher.seal(text.clone()).unwrap();
+        assert_ne!(sealed, cipher.seal(text.clone()).unwrap());
+        assert!(!sealed.windows(text.len()).any(|window| window == text));
+        let reopened = store
+            .preview_cipher(|| panic!("An existing key needs no new marker"))
+            .await
+            .unwrap();
+        assert_eq!(*reopened.open(sealed.clone()).unwrap(), text);
+        let mut corrupt = sealed.clone();
+        corrupt[0] ^= 1;
+        assert!(reopened.open(corrupt).is_err());
+        assert!(reopened.open(vec![1; 4]).is_err());
+        assert!(
+            other
+                .preview_cipher(|| Ok(()))
+                .await
+                .unwrap()
+                .open(sealed.clone())
+                .is_err()
+        );
+        store.delete_preview_key().await.unwrap();
+        store.delete_preview_key().await.unwrap();
+        assert!(
+            store
+                .preview_cipher(|| Ok(()))
+                .await
+                .unwrap()
+                .open(sealed)
+                .is_err()
+        );
+        assert_eq!(
+            store.get(Cloud, SERVER).await.unwrap().as_deref(),
+            Some("account")
+        );
+    });
+}

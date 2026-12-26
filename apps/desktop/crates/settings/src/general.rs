@@ -140,8 +140,11 @@ impl Screen for General {
             "This clears the current Rust Alpha profile and signs you out. Your projects and chats stay on their machines. This can’t be undone.",
             "Delete App Data",
         );
-        view.child(ui.section("Data",vec![ui.line("Delete app data","Removes local caches, sign-in, and settings. Projects and chats on your machines aren’t changed.")
-            .child(ui.button("delete-local","Delete…",delete).danger())]))
+        view.child(ui.section("Data",vec![
+            saved_previews::row(&ui.local()),
+            ui.line("Delete app data","Removes local caches, sign-in, and settings. Projects and chats on your machines aren’t changed.")
+                .child(ui.button("delete-local","Delete…",delete).danger())
+        ]))
     }
 }
 

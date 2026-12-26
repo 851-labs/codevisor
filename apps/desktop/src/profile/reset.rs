@@ -144,6 +144,7 @@ mod tests {
         profile.preferences.replace_token(
             "https://former.example".into(),
             super::super::SavedServer {
+                preview_id: None,
                 name: "private".into(),
                 machine_id: "old".into(),
                 instance_id: None,
@@ -160,6 +161,7 @@ mod tests {
         profile.preferences.replace_token(
             "https://desktop.example".into(),
             super::super::SavedServer {
+                preview_id: None,
                 name: "private".into(),
                 machine_id: "local".into(),
                 instance_id: None,

@@ -40,6 +40,12 @@ fn scroll_position(key: &str, current: f32, extent: f32, height: f32) -> Option<
 }
 
 impl SettingsPane {
+    fn visible_scroll(&self) -> &gpui::ScrollHandle {
+        self.confirmation
+            .as_ref()
+            .map_or(&self.scroll, |dialog| &dialog.scroll)
+    }
+
     pub fn current_tab(&self) -> SettingsTab {
         self.history.current.tab()
     }
@@ -210,12 +216,12 @@ impl SettingsPane {
             && self.focus.is_focused(window)
             && let Some(y) = scroll_position(
                 &key.key,
-                self.scroll.offset().y.into(),
-                self.scroll.max_offset().y.into(),
-                self.scroll.bounds().size.height.into(),
+                self.visible_scroll().offset().y.into(),
+                self.visible_scroll().max_offset().y.into(),
+                self.visible_scroll().bounds().size.height.into(),
             )
         {
-            self.scroll.set_offset(gpui::point(px(0.), px(y)));
+            self.visible_scroll().set_offset(gpui::point(px(0.), px(y)));
             cx.notify();
         } else if key.modifiers.secondary(cx) {
             match key.key.as_str() {
@@ -420,7 +426,7 @@ impl SettingsPane {
                         },
                     )
                     .size_full()
-                    .track_scroll(&self.scroll)
+                    .track_scroll(self.visible_scroll())
                     .overflow_y_scroll()
                     .flex_1()
                     .min_h_0()
@@ -429,7 +435,9 @@ impl SettingsPane {
                     .pb(px(20.))
                     .child(body),
             )
-            .child(gpui_component::scroll::Scrollbar::vertical(&self.scroll))
+            .child(gpui_component::scroll::Scrollbar::vertical(
+                self.visible_scroll(),
+            ))
     }
 
     pub(super) fn layout(&self, cx: &Context<Self>) -> impl IntoElement + use<> {

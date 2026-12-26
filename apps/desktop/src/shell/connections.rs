@@ -51,6 +51,7 @@ impl Shell {
         client: Client,
         machine: Machine,
         opening: Option<machines::Opening>,
+        remembered: Option<crate::profile::previews::Remembered>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -102,9 +103,9 @@ impl Shell {
             .is_some_and(|opening| !matches!(opening.target, machines::OpenTarget::Show(_)));
         let mut resume = false;
         let mut returning = None;
+        let owner =
+            crate::profile::sidebar::Owner::for_connection(&machine, &client, route.clone());
         if let Some(request) = &opening {
-            let owner =
-                crate::profile::sidebar::Owner::for_connection(&machine, &client, route.clone());
             let (arrival, message) = self
                 .accept_guest(&owner, &client, &request.target, cx)
                 .unwrap_or_else(|| self.machines.arrival(&owner, !background));
@@ -139,8 +140,7 @@ impl Shell {
         if !client.is_relayed() {
             self.profile.update(cx, |profile, _| {
                 if route == Route::Development {
-                    crate::profile::sidebar::Owner::new(&machine, route.clone())
-                        .adopt_legacy(&mut profile.preferences);
+                    owner.adopt_legacy(&mut profile.preferences);
                 }
                 profile.preferences.last_server = Some(client.base_url().to_owned());
                 profile.save();
@@ -171,12 +171,21 @@ impl Shell {
         if !replaced.is_empty() {
             self.disconnect_matching(|server| replaced.contains(&server.desk.entity_id()), w, cx);
         }
+        let previews = self.profile.update(cx, |profile, cx| {
+            let access = opening
+                .as_ref()
+                .and_then(|_| self.account.as_ref()?.read(cx).machine_access());
+            profile
+                .previews
+                .bind(&client, &owner, remembered, access.as_ref(), cx)
+        });
         let desk = cx.new(|cx| {
             Desk::new(
                 crate::desk::Connection {
                     client,
                     machine,
-                    route,
+                    owner,
+                    previews,
                 },
                 self.profile.clone(),
                 self.notifications.clone(),
@@ -394,6 +403,8 @@ impl Shell {
             return;
         };
         let owner = desk.read(cx).owner().clone();
+        self.profile
+            .update(cx, |p, cx| p.previews.forget_owner(&owner, cx));
         self.forget_bot_lists(|saved| saved == &owner, cx);
         let origin = server.origin.clone();
         let title = server.title.clone();
@@ -473,35 +484,4 @@ impl Shell {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_retired_worktree_feed_cannot_cancel_a_fresh_verification() {
-        let old = Client::worktree(4321, 41, "old".into()).unwrap();
-        let remote = Client::remote(old.base_url(), "fixture".into()).unwrap();
-        assert_eq!(
-            identity_notice(false, Some(true), &old),
-            IdentityNotice::Verifying
-        );
-        assert_eq!(
-            identity_notice(false, Some(true), &remote),
-            IdentityNotice::Warning
-        );
-        assert_eq!(
-            identity_notice(false, Some(false), &old),
-            IdentityNotice::Warning
-        );
-        assert_eq!(identity_notice(true, None, &old), IdentityNotice::Warning);
-        assert_eq!(identity_notice(false, None, &old), IdentityNotice::Picker);
-    }
-
-    #[test]
-    fn revocation_only_removes_matching_cloud_routes_and_signout_preserves_direct_servers() {
-        assert!(matches_relay(Some("one"), Some("one")));
-        assert!(!matches_relay(Some("one"), Some("two")));
-        assert!(!matches_relay(None, Some("one")));
-        assert!(matches_relay(Some("one"), None));
-        assert!(!matches_relay(None, None));
-    }
-}
+mod tests;

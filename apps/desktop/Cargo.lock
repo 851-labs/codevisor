@@ -1992,6 +1992,7 @@ name = "desktop-credentials"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "blocking",
  "futures-lite",
  "hex",

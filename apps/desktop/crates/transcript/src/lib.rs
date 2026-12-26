@@ -45,7 +45,12 @@ mod workflow;
 pub use accounts::{AutoResume, CancelAutoResume, OpenHarnessAccounts};
 pub use api::Attachment;
 pub use bot_history::{BotAction, BotDelivery, BotPending};
-pub use cache::{clear_transcript_previews, register_verified_connection, retire_transcripts};
+pub use cache::save_connection_previews;
+pub use cache::{Kind as PreviewKind, PreviewStorage, Snapshot as SavedPreview};
+pub use cache::{
+    clear_connection_previews, clear_transcript_previews, register_verified_connection,
+    retire_transcripts,
+};
 use desktop_core::Client;
 pub use feed::{ModelFallback, QueueUpdate, SessionProgress, SessionSummaryUpdate};
 use feed::{Request, Source, Update};

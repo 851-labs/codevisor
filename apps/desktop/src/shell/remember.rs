@@ -1,4 +1,5 @@
 use super::*;
+use crate::profile::previews::Remembered;
 use crate::profile::{Removal, Replacement, SavedServer};
 use anyhow::{Context as _, Result, ensure};
 use desktop_credentials::Kind;
@@ -6,7 +7,32 @@ use desktop_credentials::Kind;
 pub(super) enum Persistence {
     Temporary,
     Save(Option<String>),
-    Resume(SavedServer),
+    Resume(String, SavedServer),
+}
+
+#[derive(Debug)]
+struct LostAccess(&'static str);
+
+impl std::fmt::Display for LostAccess {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for LostAccess {}
+
+impl Persistence {
+    pub(super) fn rejected_origin(&self, error: &anyhow::Error) -> Option<&str> {
+        let Self::Resume(origin, _) = self else {
+            return None;
+        };
+        let rejected = error.is::<LostAccess>()
+            || desktop_core::sync::is_identity_mismatch(error)
+            || error
+                .downcast_ref::<desktop_core::ServerError>()
+                .is_some_and(|e| matches!(e.status.as_u16(), 401 | 403));
+        rejected.then_some(origin)
+    }
 }
 
 fn can_remember(client: &Client, token: bool) -> bool {
@@ -22,7 +48,9 @@ fn verify_server(machine_id: &str, instance: Option<&str>, expected: &SavedServe
             && instance.is_some_and(|id| {
                 !id.trim().is_empty() && expected.instance_id.as_deref().is_none_or(|old| old == id)
             }),
-        "This server has changed. Forget the saved connection and verify the new address."
+        LostAccess(
+            "This server has changed. Forget the saved connection and verify the new address."
+        )
     );
     Ok(())
 }
@@ -56,30 +84,39 @@ impl Shell {
         client: &Client,
         machine: &Machine,
         cx: &mut Context<Self>,
-    ) -> Result<()> {
+    ) -> Result<Option<Remembered>> {
         let token = match preference {
-            Persistence::Temporary => return Ok(()),
-            Persistence::Resume(saved) => {
-                verify_server(&machine.id, machine.machine_id.as_deref(), &saved)?;
-                if saved.instance_id.is_some() {
-                    use crate::profile::sidebar::{Owner, Route};
-                    let owner = Owner::new(machine, Route::Direct(client.base_url().to_owned()));
-                    self.profile.update(cx, |profile, _| {
-                        if owner.adopt_legacy(&mut profile.preferences) {
-                            profile.save();
-                        }
-                    });
-                } else {
-                    self.profile.update(cx, |profile, _| {
-                        if let Some(record) =
-                            profile.preferences.remembered.get_mut(client.base_url())
-                        {
-                            record.instance_id.clone_from(&machine.machine_id);
-                            profile.save();
-                        }
-                    });
+            Persistence::Temporary => return Ok(None),
+            Persistence::Resume(expected_origin, saved) => {
+                let origin = client.base_url();
+                ensure!(
+                    origin == expected_origin,
+                    "The saved address changed. Connect again."
+                );
+                if let Err(error) =
+                    verify_server(&machine.id, machine.machine_id.as_deref(), &saved)
+                {
+                    self.profile
+                        .update(cx, |profile, cx| profile.previews.forget_direct(origin, cx));
+                    return Err(error);
                 }
-                return Ok(());
+                use crate::profile::sidebar::{Owner, Route};
+                let owner = Owner::new(machine, Route::Direct(origin.to_owned()));
+                return self.profile.update(cx, |profile, _| {
+                    let record = profile
+                        .preferences
+                        .remembered
+                        .get_mut(origin)
+                        .filter(|current| **current == saved)
+                        .context("The saved connection changed. Connect again.")?;
+                    record.instance_id.clone_from(&machine.machine_id);
+                    let id = *record.preview_id.get_or_insert_with(uuid::Uuid::new_v4);
+                    if saved.instance_id.is_some() {
+                        owner.adopt_legacy(&mut profile.preferences);
+                    }
+                    profile.save();
+                    Ok(Some(Remembered::Saved(id)))
+                });
             }
             Persistence::Save(token) => token,
         };
@@ -87,10 +124,14 @@ impl Shell {
             self.warning = Some(
                 "Connected for this session. Saving a remote server token requires HTTPS.".into(),
             );
-            return Ok(());
+            return Ok(None);
         }
         let origin = client.base_url().to_owned();
+        self.profile
+            .update(cx, |p, cx| p.previews.forget_direct(&origin, cx));
+        let id = uuid::Uuid::new_v4();
         let saved = SavedServer {
+            preview_id: Some(id),
             name: machine.name.clone(),
             machine_id: machine.id.clone(),
             instance_id: machine.machine_id.clone(),
@@ -103,6 +144,7 @@ impl Shell {
                 change
             });
             self.save_credential(change, token, cx);
+            return Ok(Some(Remembered::Saving(id)));
         } else {
             let delete = self.profile.update(cx, |profile, _| {
                 let old_token = profile.preferences.forget_direct(&origin);
@@ -114,7 +156,7 @@ impl Shell {
                 self.delete_credential(Kind::Direct, origin, cx);
             }
         }
-        Ok(())
+        Ok(Some(Remembered::Saved(id)))
     }
 
     fn save_credential(&self, change: Replacement, secret: String, cx: &mut Context<Self>) {
@@ -124,10 +166,15 @@ impl Shell {
             .credentials
             .save(change.clone(), secret);
         desktop_ui::run(cx, save, move |this, result, cx| {
-            let current = this.profile.update(cx, |profile, _| {
+            let current = this.profile.update(cx, |profile, cx| {
                 let current = change.commit(&mut profile.preferences, result.is_ok());
                 if current {
                     profile.save();
+                    if result.is_ok() && change.kind() == Kind::Direct
+                        && let Some(id) = profile.preferences.remembered.get(&change.origin).and_then(|saved| saved.preview_id)
+                        && let Some(connection) = profile.previews.committed(&change.origin, id) {
+                            desktop_transcript::save_connection_previews(connection, cx);
+                    }
                 }
                 current
             });
@@ -211,6 +258,7 @@ impl Shell {
             .then(|| profile.credentials.get(Kind::Direct, origin));
         let origin = origin.to_owned();
         let expected = saved.clone();
+        let persistence = Persistence::Resume(origin.clone(), saved);
         let client = async move {
             let token = if let Some(read) = read {
                 let endpoint = Client::new(&origin, None)?;
@@ -222,20 +270,21 @@ impl Shell {
                 verify_server(&report.server_id, Some(&report.machine_id), &expected)?;
                 Some(
                     read.await?
-                        .context("No saved token. Connect again to update it.")?,
+                        .context(LostAccess("No saved token. Connect again to update it."))?,
                 )
             } else {
                 None
             };
             Client::new(&origin, token)
         };
-        self.start_connection(client, None, Persistence::Resume(saved), w, cx);
+        self.start_connection(client, None, persistence, w, cx);
         true
     }
 
     fn forget_server(&mut self, origin: &str, cx: &mut Context<Self>) {
         self.connecting = None;
-        let removed = self.profile.update(cx, |p, _| {
+        let removed = self.profile.update(cx, |p, cx| {
+            p.previews.forget_direct(origin, cx);
             if p.preferences.last_server.as_deref() == Some(origin) {
                 p.preferences.last_server = None;
             }
@@ -403,50 +452,4 @@ impl Shell {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn relay_urls_and_plaintext_remote_tokens_never_enter_saved_connections() {
-        let bridge = Client::remote("http://127.0.0.1:10001", "temporary".into()).unwrap();
-        let plain = Client::new("http://server.test:80", None).unwrap();
-        let direct = Client::new("https://server.test", None).unwrap();
-        let local = Client::new("http://127.0.0.1:10002", None).unwrap();
-        for token in [true, false] {
-            assert!(!can_remember(&bridge, token));
-            assert!(can_remember(&local, token));
-            assert!(can_remember(&direct, token));
-        }
-        assert!(!can_remember(&plain, true));
-        assert!(can_remember(&plain, false));
-    }
-
-    #[test]
-    fn loopback_development_cloud_sessions_do_not_use_the_system_keychain() {
-        assert!(!persistent_cloud("http://localhost:3876"));
-        assert!(!persistent_cloud("http://127.0.0.1:3876"));
-        assert!(persistent_cloud("https://example.test"));
-        assert!(!persistent_cloud("https://localhost:4000"));
-        assert!(!persistent_cloud("https://attacker.test/api"));
-        assert_eq!(
-            desktop_account::canonical_origin(" HTTPS://EXAMPLE.test:443/ ").as_deref(),
-            Some("https://example.test")
-        );
-    }
-
-    #[test]
-    fn resuming_the_same_origin_still_requires_the_expected_machine() {
-        let mut expected = SavedServer {
-            name: "A".into(),
-            machine_id: "known".into(),
-            instance_id: None,
-            needs_token: true,
-        };
-        assert!(verify_server("known", Some("original"), &expected).is_ok());
-        assert!(verify_server("known", None, &expected).is_err());
-        assert!(verify_server("replacement", Some("original"), &expected).is_err());
-        expected.instance_id = Some("original".into());
-        assert!(verify_server("known", Some("original"), &expected).is_ok());
-        assert!(verify_server("known", Some("replacement"), &expected).is_err());
-    }
-}
+mod tests;

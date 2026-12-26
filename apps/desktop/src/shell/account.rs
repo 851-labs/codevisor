@@ -177,7 +177,8 @@ impl Shell {
             AccountEvent::SignedOut => {
                 desktop_transcript::clear_transcript_previews(cx);
                 desktop_chat::model_picker::Catalog::expire(None, cx);
-                self.profile.update(cx, |profile, _| {
+                self.profile.update(cx, |profile, cx| {
+                    profile.change_settings(cx, |settings| settings.save_chat_previews = false);
                     profile.preferences.sidebar.signed_out();
                     profile.preferences.shared_projects = Default::default();
                     profile.save();

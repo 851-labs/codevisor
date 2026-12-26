@@ -1,4 +1,6 @@
 mod key;
+mod previews;
+pub use previews::PreviewCipher;
 
 #[cfg(not(test))]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
