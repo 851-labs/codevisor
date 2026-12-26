@@ -5,7 +5,7 @@ enum Msg {
     Mode { bots: bool }
     Compose
     Workspace { index: u64 }
-    SideChat { workspace: u64, index: u64 }
+    PickTab { workspace: u64, index: u64 }
     Poll
     Open { menu: Menu }
     SelectModel { choice: Choice }
@@ -22,8 +22,9 @@ struct State {
     draft: ui.TextField = ui.TextField {}
     navigation: Navigation = Navigation {}
     icons: Vec<ui.ImageId> = []
+    files: Vec<ui.ImageId> = []
     workspace: Option<u64> = .None
-    chat: u64 = 0
+    tab: Option<u64> = .None
     reader: Reader = Reader {}
     project: Option<u64> = .None
     menu: Menu = .Closed
@@ -66,16 +67,16 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Workspace { index } => {
             if index < s.navigation.workspaces.len() {
                 s.workspace = .Some(index)
-                s.chat = 0
+                s.tab = .None
                 request(mut s)
                 s.menu = .Closed
             }
         }
         .Poll => {}
-        .SideChat { workspace, index } => {
-            if workspace < s.navigation.workspaces.len() && index < s.navigation.workspaces[workspace].chats.len() {
+        .PickTab { workspace, index } => {
+            if workspace < s.navigation.workspaces.len() && index < s.navigation.workspaces[workspace].tabs.len() {
                 s.workspace = .Some(workspace)
-                s.chat = index
+                s.tab = .Some(index)
                 request(mut s)
                 s.menu = .Closed
             }
@@ -83,7 +84,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Compose => {
             s.bots = false
             s.workspace = .None
-            s.chat = 0
+            s.tab = .None
             request(mut s)
             s.menu = .Closed
             cmds.focus(ui.key("root").child("main").child("form").child("card").child("content").child("input"))
@@ -105,7 +106,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             header(s, visible, width - inset, mut v)
             if !s.bots {
                 if s.workspace is .Some(index) {
-                    if s.reader.wanted.is_empty() {
+                    if s.tab is .Some(j) && viewing_file(s) {
+                        document_view(s.reader, s.navigation.workspaces[index].tabs[j].format, width - inset, mut v)
+                    } else if s.reader.wanted.is_empty() {
                         workspace_view(s.navigation.workspaces[index], mut v)
                     } else {
                         conversation(s, width - inset, mut v)
@@ -135,7 +138,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         if !window.is_open() { return 2u8 }
         defer window.close()
         let icons = upload_icons(mut window, nav.artwork)
-        let state = State { navigation: move nav, icons: move icons }
+        let files = upload_icons(mut window, nav.files)
+        let state = State { navigation: move nav, icons: move icons, files: move files }
         let scene = ui.Scene.new<Msg>(1280.0, 820.0)
         if live {
             provide { std.tasks.PoolTasks, std.sys.Host } {

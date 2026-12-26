@@ -72,6 +72,8 @@ impl Source {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(target_os = "macos")]
+        view::register_source_font(cx);
         document.update(cx, SharedDocument::attach);
         cx.on_release(|this, cx| this.document.update(cx, SharedDocument::detach))
             .detach();

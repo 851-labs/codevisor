@@ -38,7 +38,7 @@ test("navigation includes only active, unambiguous local workspaces", () => {
   const result = projectNavigation(info, nav)
   assert.deepEqual(result.projects, [project])
   assert.deepEqual(result.workspaces, [
-    { id: "w", name: "QA", project: "Source", handle: "", chats: [] }
+    { id: "w", name: "QA", project: "Source", handle: "", tabs: [], home: null }
   ])
 })
 
@@ -113,7 +113,7 @@ test("workspace routes require the local chat, project and pane together", () =>
     sessions: [s, { ...s, id: "side" }]
   })
   assert.deepEqual(
-    result.workspaces[0].chats.map((c) => c.id),
+    [result.workspaces[0].home.id, ...result.workspaces[0].tabs.map((c) => c.id)],
     ["main", "side"]
   )
   assert.equal(result.routes.get("main").pane, "chat")

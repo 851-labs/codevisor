@@ -38,7 +38,7 @@ fn message_row(mut v: ui.View<Msg>, line: Line, width: f32) {
 
 fn history(mut v: ui.View<Msg>, reply: Reply, width: f32) {
     let padding = ui.Insets { top: 28.0, bottom: 52.0 }
-    v.scroll(reply.session, ui.Box { w: .Fixed(width), h: .Fill, gap: 24.0, pad: padding }) { mut v =>
+    v.scroll(reply.route, ui.Box { w: .Fixed(width), h: .Fill, gap: 24.0, pad: padding }) { mut v =>
         for i in 0..reply.lines.len() {
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
             v.row_ix(i, ui.Box { w: .Fixed(width), justify: align }) { mut v =>
@@ -56,10 +56,18 @@ fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
         let status = if s.reader.reply is .Some(result) {
             if result.ok { "No text to preview" } else { "Chat unavailable" }
         } else { "Loading conversation…" }
-        v.col("status", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            label(mut v, "message", status, 13.0, ui.FACE_REGULAR, 0x757575)
-        }
+        reader_status(status, mut v)
     }
+    readonly(mut v)
+}
+
+fn reader_status(status: str, mut v: ui.View<Msg>) {
+    v.col("status", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        label(mut v, "message", status, 13.0, ui.FACE_REGULAR, 0x757575)
+    }
+}
+
+fn readonly(mut v: ui.View<Msg>) {
     v.row("readonly", ui.Box { h: .Fixed(42.0), gap: 6.0, justify: .Center, align: .Center }) { mut v =>
         symbol(mut v, "lock", "lock", 11.0, 12.0, 0x858585)
         label(mut v, "notice", "Read-only preview", 12.0, ui.FACE_REGULAR, 0x757575)

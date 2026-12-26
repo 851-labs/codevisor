@@ -2,6 +2,8 @@ import { lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { conversation } from "./conversation.mjs"
+import { documentRoute, documentTab, documentRequest, documentReply } from "./documents.mjs"
+import { groupedWorkspaces } from "./sections.mjs"
 
 function validId(value) {
   return typeof value === "string" && /^[a-z0-9_-]{1,128}$/i.test(value)
@@ -106,7 +108,11 @@ export function projectNavigation(info, navigation) {
   const sessions = new Map(
     unique(navigation.sessions ?? []).map((session) => [session.id, session])
   )
-  const panes = unique(navigation.panes ?? [])
+  const panes = unique(navigation.panes ?? []).toSorted((a, b) => {
+    if (a.position === b.position) return a.id.localeCompare(b.id)
+    return (a.position ?? "\uffff") < (b.position ?? "\uffff") ? -1 : 1
+  })
+  const checkouts = unique(navigation.checkouts ?? [])
   const routes = new Map()
   const projects = new Map()
   for (const project of unique(navigation.projects)) {
@@ -127,10 +133,20 @@ export function projectNavigation(info, navigation) {
     })
     .slice(0, 128)
     .map((w) => {
-      const chats = []
+      const tabs = []
+      let home = null
       for (const pane of panes) {
+        if (pane.workspaceId !== w.id || (pane.resourceId !== w.mainSessionId && tabs.length >= 64))
+          continue
+        if (pane.paneType === "file") {
+          const route = documentRoute(pane, w, checkouts)
+          if (route) {
+            tabs.push(documentTab(route))
+            routes.set(route.id, route)
+          }
+          continue
+        }
         if (
-          pane.workspaceId !== w.id ||
           pane.paneType !== "chat" ||
           pane.providerId !== "codevisor" ||
           pane.resourceKind !== "session" ||
@@ -165,16 +181,16 @@ export function projectNavigation(info, navigation) {
           title: display(session.title) || "Chat",
           harness: validId(session.harnessId) ? session.harnessId : ""
         }
-        if (id === w.mainSessionId) chats.unshift(chat)
-        else chats.push(chat)
-        if (chats.length === 64) break
+        if (id === w.mainSessionId) home = chat
+        else tabs.push(chat)
       }
       return {
         name: display(w.name) || "Workspace",
         id: w.id,
         project: projects.get(w.projectId).name,
         handle: display(w.handle),
-        chats
+        tabs,
+        home
       }
     })
   return {
@@ -197,7 +213,7 @@ async function read(port, route) {
     redirect: "error",
     signal: AbortSignal.timeout(route === "capabilities" ? 15000 : 5000)
   })
-  if (!response.ok) throw new Error("Worktree request failed for " + route)
+  if (!response.ok) throw new Error("Worktree request failed")
   const chunks = []
   let bytes = 0
   for await (const chunk of response.body) {
@@ -216,11 +232,17 @@ async function verify(record) {
   return info
 }
 
+export function verifyTab(expected, fresh) {
+  if (!fresh || Object.keys(expected).some((key) => fresh[key] !== expected[key]))
+    throw new Error("Workspace tab no longer available")
+}
+
 export async function worktree(repo) {
   const record = worktreeRecord(repo)
   const before = await verify(record)
-  const [navigation, capabilities] = await Promise.all([
+  const [navigation, sections, capabilities] = await Promise.all([
     read(record.port, "navigation"),
+    read(record.port, "sync/workspace-sections").catch(() => null),
     read(record.port, "capabilities").catch(() => {
       console.warn("Model catalog unavailable")
       return null
@@ -230,6 +252,7 @@ export async function worktree(repo) {
   if (before.id !== after.id || before.machineId !== after.machineId)
     throw new Error("Machine changed while loading workspaces")
   const { routes, ...view } = projectNavigation(after, navigation)
+  view.workspaces = groupedWorkspaces(view.workspaces, sections)
   async function checkMachine() {
     const observed = worktreeRecord(repo)
     if (
@@ -244,11 +267,15 @@ export async function worktree(repo) {
   }
   async function open(id) {
     const expected = routes.get(id)
-    if (!expected) throw new Error("Unknown chat")
+    if (!expected) throw new Error("Unknown workspace tab")
     await checkMachine()
     const fresh = projectNavigation(after, await read(record.port, "navigation")).routes.get(id)
-    if (!fresh || Object.keys(expected).some((key) => fresh[key] !== expected[key]))
-      throw new Error("Chat no longer available")
+    verifyTab(expected, fresh)
+    if (expected.path) {
+      const file = await read(record.port, documentRequest(expected))
+      await checkMachine()
+      return documentReply(expected, file)
+    }
     const page = await read(record.port, "sessions/" + id)
     await checkMachine()
     return conversation(expected, page)
