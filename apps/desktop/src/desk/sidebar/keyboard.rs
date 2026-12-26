@@ -62,15 +62,28 @@ pub(super) struct Frame<'a> {
 
 pub(super) struct Controls {
     primary: FocusHandle,
-    action: Option<FocusHandle>,
-    action_available: bool,
+    actions: Vec<(Slot, FocusHandle)>,
+    visible: usize,
     show_action: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Slot {
+    Secondary,
+    Pin,
+    Rename,
+    Archive,
+    Restore,
+}
+
 impl Controls {
+    fn handles(&self) -> impl Iterator<Item = &FocusHandle> {
+        std::iter::once(&self.primary)
+            .chain(self.actions[..self.visible].iter().map(|(_, focus)| focus))
+    }
+
     fn focused(&self, window: &Window) -> bool {
-        self.primary.is_focused(window)
-            || self.action.as_ref().is_some_and(|f| f.is_focused(window))
+        self.handles().any(|f| f.is_focused(window))
     }
 
     pub fn primary(&self, row: Stateful<Div>, cx: &App) -> Stateful<Div> {
@@ -78,8 +91,19 @@ impl Controls {
     }
 
     pub fn action(&mut self, button: Stateful<Div>, cx: &App) -> Stateful<Div> {
-        self.action_available = true;
-        let focus = self.action.get_or_insert_with(|| cx.focus_handle());
+        self.named_action(Slot::Secondary, button, cx)
+    }
+
+    pub fn named_action(&mut self, slot: Slot, button: Stateful<Div>, cx: &App) -> Stateful<Div> {
+        let index = self.visible;
+        if let Some(found) = self.actions.iter().position(|(key, _)| *key == slot) {
+            debug_assert!(found >= index);
+            self.actions.swap(index, found);
+        } else {
+            self.actions.insert(index, (slot, cx.focus_handle()));
+        }
+        self.visible += 1;
+        let focus = &self.actions[index].1;
         focus_ring(button.track_focus(focus), cx)
             .when(self.show_action, |button| button.opacity(1.))
     }
@@ -113,14 +137,12 @@ impl Keyboard {
         let row = &self.rows[position].1;
         let key = event.keystroke.key.as_str();
         let modified = event.keystroke.modifiers.modified();
-        match key {
-            "right" if !modified && row.action_available => row.action.as_ref(),
-            "left" if !modified => Some(&row.primary),
-            _ => {
-                let index = movement(key, position, self.rows.len(), modified)?;
-                Some(&self.rows[index].1.primary)
-            }
+        if let Some(index) = movement(key, position, self.rows.len(), modified) {
+            return Some(&self.rows[index].1.primary);
         }
+        let column = row.handles().position(|f| f.is_focused(window))?;
+        row.handles()
+            .nth(horizontal(key, column, row.visible, modified)?)
     }
 }
 
@@ -128,8 +150,8 @@ impl Frame<'_> {
     pub fn row(&mut self, key: Key, selected: bool, cx: &App) -> &mut Controls {
         let mut row = self.keys.previous.remove(&key).unwrap_or_else(|| Controls {
             primary: cx.focus_handle(),
-            action: None,
-            action_available: false,
+            actions: Vec::new(),
+            visible: 0,
             show_action: false,
         });
         let focused = row.focused(self.window);
@@ -144,13 +166,16 @@ impl Frame<'_> {
             row.primary = row.primary.tab_stop(stop);
         }
         row.show_action = focused && self.window.last_input_was_keyboard();
-        row.action_available = false;
+        row.visible = 0;
         self.keys.rows.push((key, row));
         &mut self.keys.rows.last_mut().unwrap().1
     }
 
     pub fn finish(self, scroll: &ScrollHandle) {
         self.keys.previous.clear();
+        for (_, row) in &mut self.keys.rows {
+            row.actions.truncate(row.visible);
+        }
         let focused = self
             .window
             .last_input_was_keyboard()
@@ -162,6 +187,17 @@ impl Frame<'_> {
             scroll.scroll_to_item(index);
         }
         self.keys.last = focused;
+    }
+}
+
+fn horizontal(key: &str, column: usize, actions: usize, modified: bool) -> Option<usize> {
+    if modified || column > actions {
+        return None;
+    }
+    match key {
+        "left" => Some(column.saturating_sub(1)),
+        "right" if actions > 0 => Some((column + 1).min(actions)),
+        _ => None,
     }
 }
 

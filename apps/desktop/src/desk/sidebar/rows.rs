@@ -1,12 +1,13 @@
 use super::keyboard::{Controls, Frame, Key, SidebarButton};
-use super::{Action, Desk, Id, Menu, Row, Target, git, groups, tabs::SidebarTab};
+use super::{
+    Action, Desk, Id, Menu, Row, Target, groups, tabs::SidebarTab, workspace::WorkspaceRow,
+};
 use crate::{
     appearance,
     controls::tool,
     desk::pending::PendingRow,
     profile::{RowDetail, ServerState},
 };
-use desktop_core::navigation::Workspace;
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
     Animation, AnimationExt, App, Context, Div, FontWeight, MouseButton, Role, Stateful, div,
@@ -16,7 +17,7 @@ use gpui_component::{ActiveTheme, menu::ContextMenuExt, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 use std::time::Duration;
 
-fn sidebar_row(
+pub(super) fn sidebar_row(
     id: String,
     title: &str,
     subtitle: String,
@@ -29,6 +30,7 @@ fn sidebar_row(
         .id(id)
         .role(Role::Button)
         .aria_label(title.to_owned())
+        .aria_selected(selected)
         .px(px(10.))
         .gap(px(7.))
         .flex_none()
@@ -253,14 +255,21 @@ impl Desk {
                     selected,
                     cx,
                 );
-                let line = desk
-                    .workspace_row(workspace, selected, &tabs, subtitle, cx)
-                    .when_some(git.pull_request, |line, pr| {
-                        line.child(git::badge(&target, pr, keys, cx))
-                    })
-                    .when(show_machine, |line| {
-                        line.child(desk.machine_detail(&workspace.id, cx))
-                    });
+                let line = WorkspaceRow {
+                    owner: desk,
+                    workspace,
+                    target: &target,
+                    selected,
+                    main: if desk.client.is_runner() {
+                        index.main_chat(workspace)
+                    } else {
+                        None
+                    },
+                    pull_request: git.pull_request,
+                    show_machine,
+                    can_pin: listing.tree.can_pin(&workspace.server_id, &workspace.id),
+                }
+                .render(&tabs, subtitle, keys, cx);
                 let line = position(keys.primary(line, cx));
                 let line = if workspace.is_archived || depth != 0 || desk.client.is_runner() {
                     line
@@ -354,51 +363,7 @@ impl Desk {
         elements
     }
 
-    fn workspace_row(
-        &self,
-        workspace: &Workspace,
-        selected: bool,
-        tabs: &super::tabs::WorkspaceTabs<'_>,
-        subtitle: String,
-        cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let target = Row::new(self.client.connection_id(), workspace, tabs.main);
-        let id = format!("{}-{}", self.machine.id, workspace.id);
-        let archived = workspace.is_archived;
-        let state = tabs.session;
-        let glyph = match state.map(|s| s.sidebar_state.as_str()) {
-            Some("waitingForUser") => IconName::CircleQuestionMark,
-            Some("errored") => IconName::TriangleAlert,
-            Some("unread") => IconName::CircleDot,
-            Some("inProgress") => IconName::LoaderCircle,
-            _ if archived => IconName::Archive,
-            _ => IconName::MessageSquare,
-        };
-        let active = state.is_some_and(|s| s.sidebar_state != "idle");
-        let mark = if let Some(session) = state.filter(|_| !active && !archived) {
-            desktop_icons::harness(&session.harness_id, 16.)
-        } else {
-            icon(glyph, 16.)
-        };
-        let mark = mark.text_color(if active {
-            cx.theme().primary
-        } else {
-            cx.theme().muted_foreground
-        });
-        sidebar_row(
-            format!("workspace-{id}"),
-            &workspace.name,
-            subtitle,
-            selected,
-            mark,
-            cx,
-        )
-        .on_sidebar_action(cx, move |this, _, window, cx| {
-            target.perform(Action::Select { keep: false }, this, window, cx);
-        })
-    }
-
-    fn machine_detail(&self, id: impl std::fmt::Display, cx: &App) -> Stateful<Div> {
+    pub(super) fn machine_detail(&self, id: impl std::fmt::Display, cx: &App) -> Stateful<Div> {
         let name = self.machine.name.clone();
         div()
             .id(format!("machine-{}-{id}", self.machine.id))

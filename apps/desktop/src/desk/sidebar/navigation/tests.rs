@@ -148,3 +148,14 @@ fn archived_helper_actions_require_the_original_workspace_and_main_session() {
     nav.workspaces[1].is_archived = false;
     assert!(!archived.matches("home", &nav));
 }
+
+#[test]
+fn row_controls_cannot_act_on_a_new_workspace_with_a_reused_id() {
+    let (row, mut nav) = fixture();
+    let target = Row::new(row.at.connection, &nav.workspaces[0], None);
+    nav.workspaces[0].name = "A live rename".into();
+    assert!(target.matches("linux", &nav));
+    nav.workspaces[0].created_at = "later".into();
+    assert!(!target.matches("linux", &nav));
+    assert!(!row.matches("linux", &nav));
+}

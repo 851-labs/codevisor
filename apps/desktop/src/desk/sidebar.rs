@@ -14,6 +14,7 @@ use navigation::{Action, Location, Row};
 mod sections;
 mod tabs;
 mod tree;
+mod workspace;
 use super::popup::Menu;
 
 use drag::Target;

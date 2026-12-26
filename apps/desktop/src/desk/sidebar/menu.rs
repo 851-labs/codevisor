@@ -121,16 +121,7 @@ impl Menu {
             } else {
                 "Rename…"
             },
-            move |desk, w, cx| {
-                if target.owner(desk, cx).is_none() {
-                    return;
-                }
-                if let Some(pane) = target.pane_id() {
-                    desk.rename_chat_on(target.at.connection, pane, w, cx);
-                } else {
-                    desk.rename_workspace_on(target.at.connection, &target.at.workspace, w, cx);
-                }
-            },
+            move |desk, w, cx| target.rename(desk, w, cx),
         )
         .icon(IconName::Pencil)
     }
@@ -325,12 +316,7 @@ impl Menu {
                 .disabled(!restore)
         } else {
             let target = row.clone();
-            self.item("Archive…", move |desk, w, cx| {
-                if target.owner(desk, cx).is_none() {
-                    return;
-                }
-                desk.archive_workspace_on(target.at.connection, &target.at.workspace, w, cx);
-            })
+            self.item("Archive…", move |desk, w, cx| target.archive(desk, w, cx))
         };
         menu.separator().item(archive.icon(IconName::Archive))
     }
