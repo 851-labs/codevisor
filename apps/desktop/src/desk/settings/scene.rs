@@ -39,13 +39,18 @@ pub(crate) struct Scene {
     pending: Option<(Owner, Request)>,
     navigation: Option<LocalNavigation>,
     page: Option<Page>,
+    local_projects: Owner,
     overlay: Option<Overlay>,
     machine_target: Option<Request>,
     closing: bool,
 }
 
 impl Scene {
-    pub(crate) fn new(profile: Entity<Profile>, cloud: Option<CloudSession>) -> Self {
+    pub(crate) fn new(
+        profile: Entity<Profile>,
+        cloud: Option<CloudSession>,
+        local_projects: Owner,
+    ) -> Self {
         Self {
             profile,
             cloud,
@@ -53,6 +58,7 @@ impl Scene {
             pending: None,
             navigation: None,
             page: None,
+            local_projects,
             overlay: None,
             machine_target: None,
             closing: false,
@@ -206,6 +212,9 @@ impl Scene {
             .detach();
             let preferences = self.profile.read(cx).preferences.settings.clone();
             let network = self.profile.read(cx).preferences.local_network();
+            if page.owner.is_none() {
+                self.configure_local_projects(&page.view, cx);
+            }
             page.view.update(cx, |v, cx| {
                 if let Some(scheme) = desktop_ui::browser_sign_in::scheme(cx) {
                     v.set_plugin_callback_scheme(&scheme);

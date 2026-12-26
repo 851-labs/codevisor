@@ -154,6 +154,7 @@ impl Shell {
     }
 
     pub(super) fn configure_machines(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.sync_local_projects(w, cx);
         let access = self
             .machines
             .access

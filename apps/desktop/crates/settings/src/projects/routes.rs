@@ -8,8 +8,11 @@ use std::sync::{
 };
 use std::time::Duration;
 
+mod local;
+
 #[derive(Clone, Default)]
 pub(crate) struct ProjectRoutes {
+    local: Option<Client>,
     snapshot: Arc<Snapshot>,
     source: Arc<OnceLock<Identity>>,
 }

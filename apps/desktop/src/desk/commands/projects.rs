@@ -4,6 +4,25 @@ use desktop_projects::{ManageProjects, MissingCheckout, ProjectEvent, ProjectPic
 use gpui::{Context, Entity, Focusable, Window, prelude::*};
 
 impl Desk {
+    pub(crate) fn project_picker(
+        owner: &Entity<Self>,
+        include_peers: bool,
+        w: &mut Window,
+        cx: &mut Context<ProjectPicker>,
+    ) -> ProjectPicker {
+        let desk = owner.read(cx);
+        let machine = desk.machine_id().to_owned();
+        let mut picker = ProjectPicker::add_project(desk.connected_client(), &machine, w, cx);
+        if include_peers {
+            cx.observe_in(owner, w, |picker, desk, w, cx| {
+                picker.set_routes(desk.read(cx).project_routes(), w, cx);
+            })
+            .detach();
+            picker.set_routes(owner.read(cx).project_routes(), w, cx);
+        }
+        picker
+    }
+
     fn project_client(&self, machine: &str) -> Option<desktop_core::Client> {
         self.session_client(Some(machine))
             .filter(|client| !client.is_runner())
@@ -96,18 +115,7 @@ impl Desk {
                         return;
                     }
                     desk.dismiss(w, cx);
-                    if let Some(project) = project
-                        && desk.bots.is_none()
-                    {
-                        let confirmed = picker.read(cx).directory(project).map(|d| (connection, d));
-                        desk.navigate(None, w, cx);
-                        desk.home.update(cx, |launcher, cx| {
-                            launcher.choose_project(&target, project.clone(), confirmed, cx)
-                        });
-                    }
-                    if let Some(id) = picker.read(cx).added_project_id().map(str::to_owned) {
-                        desktop_projects::offer_session_import(client, id, w, cx);
-                    }
+                    desk.accept_project(picker, project.as_ref(), w, cx);
                 }
             },
         )
@@ -127,6 +135,37 @@ impl Desk {
         self.project_picker = Some(picker.downgrade());
         self.overlay = Some(Overlay::new(picker, 480., 450.));
         cx.notify();
+    }
+
+    pub(crate) fn accept_project(
+        &mut self,
+        picker: &Entity<ProjectPicker>,
+        project: Option<&desktop_projects::Selection>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = picker.read(cx).machine_id().to_owned();
+        let Some(client) = self
+            .project_client(&target)
+            .filter(|client| picker.read(cx).connection_id() == Some(client.connection_id()))
+        else {
+            return;
+        };
+        if let Some(project) = project
+            && (!self.visible || self.bots.is_none())
+        {
+            let confirmed = picker
+                .read(cx)
+                .directory(project)
+                .map(|d| (client.connection_id(), d));
+            self.get_started(w, cx);
+            self.home.update(cx, |launcher, cx| {
+                launcher.choose_project(&target, project.clone(), confirmed, cx)
+            });
+        }
+        if let Some(id) = picker.read(cx).added_project_id().map(str::to_owned) {
+            desktop_projects::offer_session_import(client, id, w, cx);
+        }
     }
 
     fn manage_projects_on(

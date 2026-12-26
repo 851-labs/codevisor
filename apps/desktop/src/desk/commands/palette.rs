@@ -115,11 +115,12 @@ impl Catalog {
 }
 
 pub(crate) fn application_palette(
+    projects: bool,
     debug_title: Option<&str>,
     cx: &App,
 ) -> (Vec<Section>, impl Fn(&Pick) -> Option<Command> + use<>) {
     let mut catalog = Catalog::new(false);
-    catalog.section("General", super::catalog::application(cx));
+    catalog.section("General", super::catalog::application(projects, cx));
     catalog.developer(debug_title, cx);
     (catalog.sections, move |event| {
         match Target::selected(&catalog.targets, event, true) {

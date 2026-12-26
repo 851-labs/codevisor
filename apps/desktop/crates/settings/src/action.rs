@@ -235,7 +235,8 @@ impl SettingsPane {
         work: impl Future<Output = Result<T>> + Send + 'static,
         finish: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
-        if self.machine.is_none() || self.saving {
+        let local = self.local_project_connection();
+        if self.machine.is_none() && local.is_none() || self.saving {
             return;
         }
         self.poll = None;
@@ -245,6 +246,9 @@ impl SettingsPane {
         self.message = None;
         desktop_ui::run(cx, work, move |pane, result, cx| {
             pane.saving = false;
+            if local.is_some() && local != pane.local_project_connection() {
+                return;
+            }
             match result {
                 Ok(value) => finish(pane, value, cx),
                 Err(error) => pane.error = Some(failure(&error, "complete this action")),

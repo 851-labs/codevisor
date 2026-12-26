@@ -107,29 +107,31 @@ fn general(cx: &App) -> impl Iterator<Item = Entry> + use<> {
     [
         command(NewChat, "New Chat", I::SquarePen, cx),
         command(NewBot, "New Bot…", I::Bot, cx),
-        command(NewProject, "New Project…", I::FolderPlus, cx),
     ]
     .into_iter()
-    .chain(application(cx))
+    .chain(application(true, cx))
 }
 
-pub(super) fn application(cx: &App) -> [Entry; 3] {
+pub(super) fn application(projects: bool, cx: &App) -> impl Iterator<Item = Entry> + use<> {
     let (settings, target) = command(Settings, "Settings…", I::Settings, cx);
-    [
-        (settings.alias("Preferences").alias("Prefs"), target),
-        command(
-            ShowSettings(SettingsTab::Shortcuts),
-            "Keyboard Shortcuts…",
-            I::Keyboard,
-            cx,
-        ),
-        command(
-            ShowSettings(SettingsTab::Updates),
-            "Check for Updates…",
-            I::CircleArrowDown,
-            cx,
-        ),
-    ]
+    projects
+        .then(|| command(NewProject, "New Project…", I::FolderPlus, cx))
+        .into_iter()
+        .chain([
+            (settings.alias("Preferences").alias("Prefs"), target),
+            command(
+                ShowSettings(SettingsTab::Shortcuts),
+                "Keyboard Shortcuts…",
+                I::Keyboard,
+                cx,
+            ),
+            command(
+                ShowSettings(SettingsTab::Updates),
+                "Check for Updates…",
+                I::CircleArrowDown,
+                cx,
+            ),
+        ])
 }
 
 fn navigation(bots: bool) -> impl Iterator<Item = (super::Command, &'static str, I)> {
