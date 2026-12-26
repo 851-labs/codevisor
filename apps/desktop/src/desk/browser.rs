@@ -17,24 +17,38 @@ use gpui::{Context, Entity, Window, prelude::*};
 use std::collections::HashMap;
 use uuid::Uuid;
 
-#[derive(Default)]
 pub(super) struct Tabs {
     presses: press::Presses,
     apps: apps::AppTabs,
     windows: windows::Windows,
     pending: HashMap<String, desktop_browser::BrowserPopup>,
     pub(super) labels: desktop_browser::TabLabels,
+    pub(super) icons: Entity<desktop_browser::TabIcons>,
 }
 
 impl Tabs {
-    pub(super) fn new(browser: &desktop_browser::BrowserProfile, cx: &mut Context<Desk>) -> Self {
+    pub(super) fn new(
+        browser: &desktop_browser::BrowserProfile,
+        client: &desktop_core::Client,
+        cx: &mut Context<Desk>,
+    ) -> Self {
+        let icons = cx.new(|_| desktop_browser::TabIcons::new(client.clone()));
+        cx.observe(&icons, |_, _, cx| {
+            cx.emit(super::fleet::PeerUpdate::Sidebar);
+            cx.notify();
+        })
+        .detach();
         let labels = browser.observe_tab_labels(cx, |desk, labels, cx| {
             desk.browser_tabs.labels = labels;
             cx.notify();
         });
         Self {
+            icons,
             labels,
-            ..Default::default()
+            presses: Default::default(),
+            apps: Default::default(),
+            windows: Default::default(),
+            pending: HashMap::new(),
         }
     }
 

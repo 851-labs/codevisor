@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { fileArt } from "./artwork.mjs"
+import { fileArt, pageArt } from "./artwork.mjs"
 import { runReader } from "./reader.mjs"
 import { worktree } from "./worktree.mjs"
 
@@ -16,13 +16,15 @@ const bundleId = createHash("sha256").update(cwd).digest("hex").slice(0, 12)
 const [command = "run", source] = process.argv.slice(2)
 const repo = resolve(cwd, "../..")
 
-async function harnessArt(catalog) {
-  if (catalog.length === 0) return []
+async function harnessArt() {
   const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
   const symbols = join(repo, "packages/swift/CodevisorUI/Symbols")
-  return Promise.all(
-    catalog.slice(0, 16).map(async ({ id }) => {
-      if (!/^[a-z0-9_-]+$/.test(id)) return []
+  const harnesses = readdirSync(symbols)
+    .filter((name) => /^harness-[a-z0-9_-]+\.svg$/i.test(name))
+    .slice(0, 64)
+    .map((name) => name.slice(8, -4))
+  const artwork = await Promise.all(
+    harnesses.map(async (id) => {
       try {
         const alpha = await sharp(join(symbols, "harness-" + id + ".svg"), { density: 192 })
           .resize(32, 32, { fit: "contain", background: "#0000" })
@@ -36,6 +38,7 @@ async function harnessArt(catalog) {
       }
     })
   )
+  return { harnesses, artwork }
 }
 
 function run(program, args, input) {
@@ -77,15 +80,26 @@ if (["check", "test", "lint"].includes(command)) {
     if (source && source !== "--worktree") throw new Error("Unknown development source")
     let client
     if (source) client = await worktree(repo)
-    const snapshot = client?.snapshot ?? { machine: "", workspaces: [], projects: [], catalog: [] }
-    const [artwork, files] = await Promise.all([
-      harnessArt(snapshot.catalog),
-      fileArt(repo, snapshot.workspaces)
-    ])
-    const input = JSON.stringify({ checkout: basename(repo), ...snapshot, artwork, files })
-    if (Buffer.byteLength(input) >= 2 ** 20) throw new Error("Worktree snapshot too large")
-    if (client) await runReader(binary, cwd, input, client.open)
-    else run(binary, ["--snapshot"], input)
+    try {
+      const snapshot = client?.snapshot ?? { workspaces: [] }
+      const [icons, files, pages] = await Promise.all([
+        client ? harnessArt() : {},
+        fileArt(repo, snapshot.workspaces),
+        pageArt(snapshot.workspaces, client?.favicon)
+      ])
+      const input = JSON.stringify({
+        checkout: basename(repo),
+        ...snapshot,
+        ...icons,
+        files,
+        pages
+      })
+      if (Buffer.byteLength(input) + 1 >= 2 ** 20) throw new Error("Worktree snapshot too large")
+      if (client) await runReader(binary, cwd, input, client.open)
+      else run(binary, ["--snapshot"], input)
+    } finally {
+      client?.close()
+    }
   }
 } else {
   throw new Error("Use run, build, check, lint or test.")

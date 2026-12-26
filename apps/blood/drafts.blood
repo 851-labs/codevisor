@@ -46,11 +46,8 @@ fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
 fn session_options(s: State, reply: Reply, mut v: ui.View<Msg>) {
     if reply.model.is_empty() { return }
     v.row("model", ui.Box { h: .Fill, w: .Hug, gap: 5.0, align: .Center }) { mut v =>
-        for i in 0..s.icons.len() {
-            if i < s.navigation.catalog.len() && s.navigation.catalog[i].id == reply.harness && !s.icons[i].is_none() {
-                v.image("harness", ui.Size { w: 16.0, h: 16.0 }, s.icons[i])
-                break
-            }
+        if harness_index(s, reply.harness) is .Some(i) {
+            v.image("harness", ui.Size { w: 16.0, h: 16.0 }, s.icons[i])
         }
         compact(mut v, "label", reply.model, 12.0, ui.FACE_MEDIUM, 148.0, 0x000000)
     }

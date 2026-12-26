@@ -70,3 +70,34 @@ test "desktop composer stays centered with and without the sidebar" {
     assert closed.x == 280.0 && closed.w == 720.0
     assert closed.y == open.y
 }
+
+test "browser and terminal tabs reject late chat replies and preserve the main draft" {
+    let chat = Tab { id: "main", title: "Chat" }
+    let page = Tab { id: "browser:a", kind: "browser", title: "Page", detail: "https://example.org" }
+    let shell = Tab { id: "terminal:b", kind: "terminal", title: "Shell", detail: "done" }
+    let w = Workspace { id: "ws", project: "Code", name: "Workspace", home: .Some(move chat), tabs: [move page, move shell] }
+    let s = State { navigation: Navigation { workspaces: [move w] }, workspace: .Some(0) }
+    request(mut s)
+    s.reader.pending = true
+    s.drafts[0].field.value = "unsent"
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let list = ui.key("root").child("sidebar").child("workspaces")
+    for id in ["browser:a", "terminal:b"] {
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        scene.input_with(mut s, .Activate { id: list.child(id) }, draw, on)
+        assert s.reader.wanted.is_empty()
+        assert s.reader.superseded
+        assert s.active_draft is .None
+        assert s.drafts.len() == 1
+    }
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(first) = scene.rect_of(list.child("browser:a").child("tab")) else { assert false; return }
+    let .Some(second) = scene.rect_of(list.child("terminal:b").child("tab")) else { assert false; return }
+    assert first.x == 18.0 && first.w == 242.0 && first.h == 28.0
+    assert second.y == first.y + 29.0
+    scene.input_with(mut s, .Activate { id: list.child("ws") }, draw, on)
+    assert s.reader.wanted == "main"
+    assert s.active_draft == .Some(0)
+    assert s.drafts[0].field.value == "unsent"
+}

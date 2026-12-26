@@ -14,6 +14,11 @@ use gpui_kit_assets::IconName;
 
 impl Launcher {
     pub(super) fn run_controls(&self, cx: &Context<Self>) -> Div {
+        let tint = |alpha| {
+            cx.theme()
+                .background
+                .blend(cx.theme().foreground.opacity(alpha))
+        };
         let group = material::elevated(row(), cx)
             .group("project-choices")
             .min_w_0()
@@ -21,10 +26,11 @@ impl Launcher {
             .px(px(6.))
             .py(px(4.))
             .rounded_full()
-            .bg(cx
-                .theme()
-                .background
-                .blend(cx.theme().foreground.opacity(0.022)))
+            .bg(gpui::linear_gradient(
+                180.,
+                gpui::linear_color_stop(tint(0.027), 0.3),
+                gpui::linear_color_stop(tint(0.01), 0.78),
+            ))
             .when_some(self.machine_control(cx), |group, picker| {
                 group
                     .child(picker)
@@ -165,11 +171,16 @@ fn run_label(image: IconName, value: SharedString, cx: &App) -> Div {
     material::control(cx)
         .gap(px(6.))
         .child(
-            row().w(px(14.)).flex_none().justify_center().child(
-                system_icon(name, image, 16)
-                    .points(12)
-                    .color(material::secondary(cx)),
-            ),
+            row()
+                .w(px(14.))
+                .flex_none()
+                .justify_center()
+                .pb(px(2.))
+                .child(
+                    system_icon(name, image, 16)
+                        .points(12)
+                        .color(material::secondary(cx)),
+                ),
         )
         .child(div().min_w_0().truncate().child(value))
 }

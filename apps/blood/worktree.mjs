@@ -2,6 +2,7 @@ import { lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { conversation } from "./conversation.mjs"
+import { discoverModels } from "./discovery.mjs"
 import { documentRoute, documentTab, documentRequest, documentReply } from "./documents.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 
@@ -75,6 +76,41 @@ function display(text) {
     .toWellFormed()
 }
 
+function paneSummary(pane, server) {
+  if (
+    pane.providerId !== "codevisor" ||
+    (pane.resourceServerId != null && pane.resourceServerId !== server)
+  )
+    return undefined
+  const kind = pane.paneType
+  const id = kind + ":" + pane.id
+  let metadata
+  try {
+    metadata = JSON.parse(pane.metadata ?? "{}")
+  } catch {
+    if (kind === "terminal") return undefined
+  }
+  if (kind === "terminal") {
+    if (metadata?.attachOnly || (pane.resourceKind != null && pane.resourceKind !== "terminal"))
+      return undefined
+    const title = display(pane.title) || display(pane.liveTitle) || "Terminal"
+    const states = ["working", "done", "blocked", "error", "idle"]
+    const detail = states.includes(pane.terminalActivity) ? pane.terminalActivity : ""
+    return { id, kind, title, detail }
+  }
+  if (pane.resourceKind != null || pane.resourceId != null) return undefined
+  const title = display(pane.title) || "Browser"
+  const url = typeof metadata?.url === "string" ? URL.parse(metadata.url) : null
+  const detail =
+    url && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password
+      ? url.origin
+      : ""
+  const tab = { id, kind, title, detail }
+  if (typeof metadata?.favicon === "string" && /^[0-9a-f]{64}$/.test(metadata.favicon))
+    tab.favicon = metadata.favicon
+  return tab
+}
+
 function choices(field) {
   const items = new Map()
   for (const option of field?.options ?? []) {
@@ -136,8 +172,14 @@ export function projectNavigation(info, navigation) {
       const tabs = []
       let home = null
       for (const pane of panes) {
-        if (pane.workspaceId !== w.id || (pane.resourceId !== w.mainSessionId && tabs.length >= 64))
+        if (pane.workspaceId !== w.id) continue
+        if (tabs.length >= 64 && (pane.paneType !== "chat" || pane.resourceId !== w.mainSessionId))
           continue
+        if (pane.paneType === "browser" || pane.paneType === "terminal") {
+          const tab = paneSummary(pane, info.id)
+          if (tab) tabs.push(tab)
+          continue
+        }
         if (pane.paneType === "file") {
           const route = documentRoute(pane, w, checkouts)
           if (route) {
@@ -208,17 +250,17 @@ export function projectNavigation(info, navigation) {
   }
 }
 
-async function read(port, route) {
+async function read(port, route, limit = 16 * 1024 * 1024, signal = AbortSignal.timeout(5000)) {
   const response = await fetch("http://127.0.0.1:" + port + "/v1/" + route, {
     redirect: "error",
-    signal: AbortSignal.timeout(route === "capabilities" ? 15000 : 5000)
+    signal
   })
   if (!response.ok) throw new Error("Worktree request failed")
   const chunks = []
   let bytes = 0
   for await (const chunk of response.body) {
     bytes += chunk.byteLength
-    if (bytes > 16 * 1024 * 1024) throw new Error("Worktree response too large")
+    if (bytes > limit) throw new Error("Worktree response too large")
     chunks.push(chunk)
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"))
@@ -240,13 +282,9 @@ export function verifyTab(expected, fresh) {
 export async function worktree(repo) {
   const record = worktreeRecord(repo)
   const before = await verify(record)
-  const [navigation, sections, capabilities] = await Promise.all([
+  const [navigation, sections] = await Promise.all([
     read(record.port, "navigation"),
-    read(record.port, "sync/workspace-sections").catch(() => null),
-    read(record.port, "capabilities").catch(() => {
-      console.warn("Model catalog unavailable")
-      return null
-    })
+    read(record.port, "sync/workspace-sections").catch(() => null)
   ])
   const after = await verify(record)
   if (before.id !== after.id || before.machineId !== after.machineId)
@@ -265,7 +303,20 @@ export async function worktree(repo) {
     if (current.id !== after.id || current.machineId !== after.machineId)
       throw new Error("Worktree machine changed")
   }
+  const stop = new AbortController()
+  const models = discoverModels(async () => {
+    await checkMachine()
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(45000)])
+    const capabilities = await read(record.port, "capabilities", 16 * 1024 * 1024, signal)
+    await checkMachine()
+    return projectCatalog(capabilities)
+  })
   async function open(id) {
+    if (id === "@models") {
+      const reply = models()
+      if (!reply.waiting && reply.ok) await checkMachine()
+      return reply
+    }
     const expected = routes.get(id)
     if (!expected) throw new Error("Unknown workspace tab")
     await checkMachine()
@@ -280,5 +331,9 @@ export async function worktree(repo) {
     await checkMachine()
     return conversation(expected, page)
   }
-  return { snapshot: { ...view, catalog: projectCatalog(capabilities ?? {}) }, open }
+  async function favicon(reference) {
+    if (!/^[0-9a-f]{64}$/.test(reference)) throw new Error("Invalid favicon reference")
+    return read(record.port, "browser/state/favicons/" + reference, 192 * 1024)
+  }
+  return { snapshot: view, open, favicon, close: () => stop.abort() }
 }

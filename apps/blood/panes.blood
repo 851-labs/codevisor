@@ -1,0 +1,50 @@
+namespace codevisor
+
+priv fn tab_art(art: u64, icons: Vec<ui.ImageId>, size: f32, mut v: ui.View<Msg>) -> bool {
+    if art == 0 || art > icons.len() || icons[art - 1].is_none() { return false }
+    v.row("art", ui.Box { w: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
+        v.image("icon", ui.Size { w: size, h: size }, icons[art - 1])
+    }
+    true
+}
+
+fn tab_icon(tab: Tab, s: State, mut v: ui.View<Msg>) {
+    if tab.kind == "browser" {
+        if !tab_art(tab.art, s.pages, 14.0, mut v) {
+            symbol(mut v, "page", "globe", 13.0, 18.0, 0x858585)
+        }
+    } else if tab.kind == "file" {
+        if !tab_art(tab.art, s.files, 14.0, mut v) {
+            symbol(mut v, "file", "text.document", 13.0, 18.0, 0x858585)
+        }
+    } else if tab.kind == "terminal" {
+        if tab.detail == "done" {
+            symbol(mut v, "unread", "circle.fill", 10.0, 18.0, 0x007aff)
+        } else if tab.detail == "blocked" {
+            symbol(mut v, "blocked", "circle", 10.0, 18.0, 0xff3b30)
+        } else if tab.detail == "error" {
+            symbol(mut v, "error", "circle.fill", 8.0, 18.0, 0xff3b30)
+        } else if tab.detail == "working" {
+            symbol(mut v, "working", "circle.dotted", 13.0, 18.0, 0x858585)
+        } else {
+            symbol(mut v, "terminal", "terminal", 13.0, 18.0, 0x858585)
+        }
+    } else {
+        if harness_index(s, tab.harness) is .Some(i) && tab_art(i + 1, s.icons, 13.0, mut v) {
+            return
+        }
+        symbol(mut v, "chat", "text.bubble", 13.0, 18.0, 0x858585)
+    }
+}
+
+fn pane_details(tab: Tab, s: State, available: f32, mut v: ui.View<Msg>) {
+    v.col("details", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        tab_icon(tab, s, mut v)
+        compact(mut v, "title", tab.title, 15.0, ui.FACE_SEMIBOLD, available - 48.0, 0x242424)
+        if !tab.detail.is_empty() {
+            compact(mut v, "detail", tab.detail, 13.0, ui.FACE_REGULAR, available - 48.0, 0x777777)
+        }
+        let label = if tab.kind == "browser" { "Browser tab at launch" } else { "Terminal status at launch" }
+        compact(mut v, "caption", label, 12.0, ui.FACE_REGULAR, available - 48.0, 0x777777)
+    }
+}

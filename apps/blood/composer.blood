@@ -19,7 +19,7 @@ fn launcher(s: State, available: f32, height: f32, mut v: ui.View<Msg>) {
             v.spacer("before", .Fill, .Fixed(21.0))
         }
         composer(s, s.draft, mut v)
-        v.spacer("after", .Fill, .Fixed(7.0))
+        v.spacer("after", .Fill, .Fixed(6.0))
         project_bar(s, form_width(available), mut v)
         if s.menu != .Closed {
             let reserved: f32 = if compact_menu { 193.0 } else { 244.0 }
@@ -37,17 +37,18 @@ fn launcher(s: State, available: f32, height: f32, mut v: ui.View<Msg>) {
 }
 
 fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
-    let options = v.style(glass(14.0))
-    v.row("options", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), gap: 4.5, style: options }) { mut v =>
+    let tint = ui.Gradient { from: ink(0xf9f9f9), to: ink(0xfdfdfd), vertical: true }
+    let options = v.style(ui.Style { gradient: .Some(tint), shadow_alpha: 0.08, ..glass(15.0) })
+    v.row("options", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0), gap: 4.0, style: options }) { mut v =>
         if !s.navigation.machine.is_empty() {
-            symbol(mut v, "machine", s.navigation.symbol, 16.0, 18.0, 0x858585)
+            symbol(mut v, "machine", s.navigation.symbol, 16.0, 18.0, 0x777777)
             compact(mut v, "host", s.navigation.machine, 12.0, ui.FACE_MEDIUM, width * 0.4, 0x000000)
             let rule = v.style(ui.Style { bg: .Some(ink(0xdadada)) })
             v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: rule })
         }
-        v.row("project", ui.Box { w: .Hug, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+        v.row("project", ui.Box { w: .Hug, h: .Fill, gap: 5.0, align: .Center }) { mut v =>
             if !s.navigation.projects.is_empty() { v.on_click(.Open { menu: .Projects }) }
-            symbol(mut v, "folder", "folder", 14.0, 16.0, 0x858585)
+            symbol(mut v, "folder", "folder", 15.0, 16.0, 0x777777)
             if s.project is .Some(i) {
                 compact(mut v, "name", s.navigation.projects[i].name, 12.0, ui.FACE_MEDIUM, width * 0.4, 0x000000)
             } else {

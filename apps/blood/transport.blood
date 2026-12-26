@@ -14,6 +14,8 @@ namespace codevisor
     effort: str = ""
     lines: Vec<Line> = []
     document: Option<str> = .None
+    catalog: Vec<Provider> = []
+    waiting: bool = false
 }
 
 fn packet() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
@@ -52,6 +54,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
             let tick = m is .Poll
             let next = on(mut s, move m, move cmds)
             pump(mut s.reader, requests, replies, tick, mut next)
+            finish_catalog(mut s, mut next)
             move next
         })
         requests.close()
@@ -75,7 +78,10 @@ fn request(mut s: State) {
     if s.bots { return }
     let .Some(i) = s.workspace else { return }
     if s.tab is .Some(j) {
-        s.reader.wanted = s.navigation.workspaces[i].tabs[j].id.clone()
+        let tab = s.navigation.workspaces[i].tabs[j]
+        if tab.kind == "file" || tab.kind == "chat" {
+            s.reader.wanted = tab.id.clone()
+        }
     } else if s.navigation.workspaces[i].home is .Some(home) {
         s.reader.wanted = home.id.clone()
     }
