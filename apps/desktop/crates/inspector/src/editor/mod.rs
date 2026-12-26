@@ -2,6 +2,7 @@ mod backup;
 mod buffer;
 mod conflict;
 mod find;
+mod indent;
 mod lightbox;
 mod links;
 mod markup;
@@ -121,6 +122,13 @@ impl Source {
     }
 
     fn bind(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.observe_window_activation(window, |this, window, cx| {
+            if this.observe_disk(window, cx) {
+                this.document
+                    .update(cx, |doc, cx| doc.activation(window.is_window_active(), cx));
+            }
+        })
+        .detach();
         cx.subscribe_in(
             &self.editor,
             window,
@@ -150,7 +158,7 @@ impl Source {
             &self.document,
             window,
             |this, doc, _: &shared::Poll, window, cx| {
-                if window.is_window_active() && this.focus.is_rendered(window) {
+                if window.is_window_active() && this.observe_disk(window, cx) {
                     doc.update(cx, SharedDocument::refresh);
                 }
             },
@@ -160,6 +168,21 @@ impl Source {
             this.sync(window, cx)
         })
         .detach();
+    }
+
+    fn observe_disk(&self, window: &Window, cx: &App) -> bool {
+        !self.location.saved() && self.focus.is_rendered(window) && self.current_page(cx)
+    }
+
+    fn editor_ready(&self, cx: &App) -> bool {
+        let content = &self.document.read(cx).content;
+        let editor = self.editor.read(cx);
+        self.editable(cx)
+            && self.current_page(cx)
+            && editor.is_editable()
+            && !editor.is_composing()
+            && self.applied == Some(content.revision)
+            && editor.text() == &content.text
     }
 
     fn edited(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {
