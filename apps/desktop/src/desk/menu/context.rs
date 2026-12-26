@@ -51,8 +51,7 @@ pub(super) struct Layout {
     pub can_reopen: bool,
     pub protected_pane: bool,
     pub protected_tab: bool,
-    pub split_horizontal: bool,
-    pub split_vertical: bool,
+    pub can_split: bool,
 }
 
 impl Layout {
@@ -107,9 +106,6 @@ impl Desk {
         let layout = self.layout().filter(|_| !self.archived()).map(|layout| {
             let primary = self.main_pane();
             let is_main = primary.is_some_and(|p| p.id == layout.focus);
-            let size = (!self.showing_bot_page())
-                .then(|| self.pane_size(&layout.focus))
-                .flatten();
             let mut state = Layout {
                 protected_pane: is_main
                     && self.presented_agent().is_none()
@@ -118,10 +114,7 @@ impl Desk {
                 protected_tab: layout.tabs.len() > 1
                     && primary
                         .is_some_and(|p| layout.active().is_some_and(|tree| tree.contains(&p.id))),
-                split_horizontal: size
-                    .is_some_and(|size| crate::layout::Direction::Right.can_split(size)),
-                split_vertical: size
-                    .is_some_and(|size| crate::layout::Direction::Down.can_split(size)),
+                can_split: !self.showing_bot_page() && layout.can_split_focused(),
                 tabs: layout.tabs.len(),
                 floating: layout.is_floating(&layout.focus),
                 can_float: !is_main && layout.can_float(&layout.focus),
@@ -293,20 +286,12 @@ impl State {
             ReloadTerminalConfig => self.pane == Pane::Terminal,
             SelectTab(index) => index < tabs,
             NextTab | PreviousTab => tabs > 1,
-            NextSplit | PreviousSplit | FocusSplit(_) => {
-                layout.is_some_and(|l| l.split && !l.floating)
-            }
+            NextSplit | PreviousSplit => layout.is_some_and(|l| l.split),
+            FocusSplit(_) => layout.is_some_and(|l| l.split && !l.floating),
             DetachSplit => layout.is_some_and(|l| l.split && !l.floating && !l.protected_pane),
             Close => layout.is_none_or(|l| !l.protected_pane),
-            CloseTab => layout.is_some_and(|l| !l.floating && !l.protected_tab),
-            Split(direction) => layout.is_some_and(|l| {
-                !l.floating
-                    && if direction.horizontal() {
-                        l.split_horizontal
-                    } else {
-                        l.split_vertical
-                    }
-            }),
+            CloseTab => layout.is_some_and(|l| !l.protected_tab),
+            Split(_) => layout.is_some_and(|l| !l.floating && l.can_split),
             Reopen => layout.is_some_and(|l| l.can_reopen),
             Dock => layout.is_some_and(|l| l.floating && !(self.runner && l.protected_pane)),
             Float => layout.is_some_and(|l| l.can_float),

@@ -6,6 +6,7 @@ mod focus;
 mod geometry;
 mod local;
 mod rearrange;
+mod split_commands;
 pub(crate) use rearrange::SplitDrop;
 pub(crate) mod runner;
 pub use local::{LocalTab, Subagent};
@@ -305,7 +306,7 @@ impl Layout {
     }
 
     pub fn group(&mut self, pane: &str, anchor: &str, direction: Direction) {
-        let Some(target) = self.tabs.iter().find(|tab| tab.contains(anchor)) else {
+        let Some(target) = self.tabs.iter().find(|tab| tab.accepts_split(anchor)) else {
             return;
         };
         if pane == anchor {
@@ -357,26 +358,6 @@ impl Layout {
         }
         self.tabs.push(Tree::Leaf(pane.into()));
     }
-
-    pub fn cycle(&mut self, step: isize, split: bool) {
-        let mut choices = Vec::new();
-        let index = if split && let Some(active) = self.active() {
-            active.leaves(&mut choices);
-            choices.retain(|id| !self.is_floating(id));
-            let Some(index) = choices.iter().position(|id| *id == self.focus) else {
-                return;
-            };
-            index
-        } else {
-            choices.extend(self.tabs.iter().map(|tab| self.tab_focus(tab)));
-            self.active_index()
-        };
-        if !choices.is_empty() {
-            let index = (index as isize + step).rem_euclid(choices.len() as isize);
-            let next = choices[index as usize].to_owned();
-            self.select(&next);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -402,14 +383,15 @@ mod tests {
     }
 
     #[test]
-    fn split_navigation_skips_floating_cards_and_leaves_their_focus_intact() {
+    fn split_navigation_moves_from_a_floating_card_into_docked_panes() {
         let mut layout = Layout::default();
         layout.reconcile(["first", "card", "second"]);
         layout.group("card", "first", Direction::Right);
         layout.group("second", "card", Direction::Down);
         assert!(layout.float("card"));
         layout.cycle(1, true);
-        assert_eq!(layout.focus, "card");
+        assert_eq!(layout.focus, "second");
+        assert!(layout.is_floating("card"));
         layout.select("first");
         layout.cycle(1, true);
         assert_eq!(layout.focus, "second");

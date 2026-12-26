@@ -43,7 +43,7 @@ fn runner_chat_tabs_stay_fixed_while_their_local_splits_can_close_or_move() {
             tabs: tabs.tabs.len(),
             split: matches!(tabs.active(), Some(Tree::Split { .. })),
             can_float: tabs.can_float(&tabs.focus),
-            split_horizontal: true,
+            can_split: true,
             ..Layout::default()
         };
         layout.protect_runner_chats(tabs, &nav);
@@ -222,8 +222,18 @@ fn bot_and_floating_menus_keep_commands_in_their_own_context() {
     assert!(offers(&state, &CloseTab));
     state.layout.as_mut().unwrap().floating = true;
     assert!(offers(&state, &Dock));
+    for action in [CloseTab, NextSplit, PreviousSplit] {
+        assert!(offers(&state, &action), "{action:?}");
+    }
+    for action in [
+        Split(Direction::Right),
+        FocusSplit(Direction::Left),
+        DetachSplit,
+    ] {
+        assert!(!state.allows(action), "{action:?}");
+    }
+    state.layout.as_mut().unwrap().protected_tab = true;
     assert!(!offers(&state, &CloseTab));
-    assert!(!offers(&state, &NextSplit));
 }
 
 #[test]
@@ -274,14 +284,15 @@ fn main_chat_is_protected_but_the_final_window_can_close() {
             split: true,
             protected_pane: true,
             protected_tab: true,
-            split_horizontal: true,
+            can_split: true,
             ..Layout::default()
         }),
         ..State::default()
     };
-    for action in [Close, CloseTab, Float, DetachSplit, Split(Direction::Down)] {
+    for action in [Close, CloseTab, Float, DetachSplit] {
         assert!(!state.allows(action));
     }
+    assert!(state.allows(Split(Direction::Down)));
     assert!(state.allows(Split(Direction::Right)));
     assert!(state.allows(NextSplit));
     state.layout = Some(Layout {
