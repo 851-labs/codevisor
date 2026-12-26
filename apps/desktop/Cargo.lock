@@ -1269,6 +1269,7 @@ dependencies = [
  "tokio",
  "unicode-segmentation",
  "uuid",
+ "winapi-util",
 ]
 
 [[package]]

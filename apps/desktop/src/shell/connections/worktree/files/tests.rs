@@ -80,3 +80,28 @@ fn redirected_data_and_port_files_are_ignored() {
     std::os::unix::fs::symlink(&path, root.join("server-port.json")).unwrap();
     assert!(read(temp.path()).is_err());
 }
+
+#[test]
+fn owned_startup_only_accepts_records_for_the_child_and_its_current_boot() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let child = Boot {
+        pid: std::process::id(),
+        id: "mine".into(),
+    };
+    let write = |pid, id| {
+        fs::write(
+            data.join("server-port.json"),
+            json!({"pid":pid,"bootId":id,"port":4811}).to_string(),
+        )
+        .unwrap()
+    };
+    write(child.pid, "stale");
+    assert!(matches!(read_owned(data, &child).unwrap(), Record::Missing));
+    write(child.pid + 1, "mine");
+    assert!(matches!(read_owned(data, &child).unwrap(), Record::Missing));
+    write(child.pid, "mine");
+    assert!(
+        matches!(read_owned(data, &child).unwrap(), Record::Listening(boot, 4811) if boot == child)
+    );
+}

@@ -84,6 +84,7 @@ impl Shell {
         let device = relay.as_ref().map(|(opening, _)| opening.device.clone());
         let expected_device = device.clone();
         let worktree = matches!(request, Request::Worktree(_));
+        let recovering = matches!(&request, Request::Worktree(tree) if tree.is_recovering());
         let (wake, retry) = tokio::sync::watch::channel(());
         let (send, mut progress) = tokio::sync::watch::channel(None);
         let observer = cx.spawn_in(w, async move |weak, cx| {
@@ -127,6 +128,9 @@ impl Shell {
                                     return;
                                 }
                             };
+                        if worktree {
+                            this.watch_local(&client, recovering, window, cx);
+                        }
                         this.connected(
                             client,
                             machine,

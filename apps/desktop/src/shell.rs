@@ -52,6 +52,7 @@ pub struct Shell {
     calls: Entity<desktop_voice::VoiceCallCenter>,
     notifications: desktop_notifications::ChatNotificationManager,
     profile: Entity<Profile>,
+    worktree: Option<connections::Worktree>,
     recovery_focus: gpui::FocusHandle,
     address: Entity<InputState>,
     token: Entity<InputState>,
@@ -248,6 +249,7 @@ impl Shell {
             #[cfg(feature = "voice")]
             calls,
             notifications,
+            worktree: connections::Worktree::current(&profile),
             profile: cx.new(|_| profile),
             recovery_focus: cx.focus_handle(),
             address,
@@ -280,7 +282,13 @@ impl Shell {
             return shell;
         }
         shell.restore_account(window, cx);
-        if let Some(server) = automatic {
+        if let Some(worktree) = shell
+            .worktree
+            .clone()
+            .filter(connections::Worktree::is_local)
+        {
+            shell.connect_worktree(worktree, window, cx);
+        } else if let Some(server) = automatic {
             shell.connect(server, env::var("CODEVISOR_DESKTOP_TOKEN").ok(), window, cx);
         } else if !shell.resume_server(window, cx)
             && (env::var_os("CODEVISOR_DESKTOP_PICK_SERVER").is_some()

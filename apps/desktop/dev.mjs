@@ -6,6 +6,7 @@ import { parseArgs } from "node:util"
 
 import { alpha, defaultProfile, developmentBundle } from "./dev-bundle.mjs"
 import { buildEnvironment, developmentCloud, softwareRendering } from "./dev-config.mjs"
+import { localBuild, localEnvironment, validateLocalOptions } from "./dev-local.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
 const repo = resolve(cwd, "../..")
@@ -34,6 +35,7 @@ async function launch() {
       server: { type: "string" },
       connect: { type: "boolean" },
       welcome: { type: "boolean" },
+      "local-server": { type: "boolean" },
       "software-rendering": { type: "boolean" },
       "no-build": { type: "boolean" },
       profile: { type: "string" },
@@ -41,12 +43,20 @@ async function launch() {
       features: { type: "string" }
     }
   })
+  validateLocalOptions(values)
   if (values.welcome && (values.server || values.connect)) {
     throw new Error("Choose one of --welcome, --connect or --server.")
   }
+  const product = developmentBinary(values)
+  if (values["local-server"]) {
+    if (!values["no-build"]) await prepareLocalServer()
+    const environment = localEnvironment(repo, process.env)
+    configureRendering(values, environment)
+    return startDesktop(product, environment, true)
+  }
   const server = values.server ?? process.env.CODEVISOR_DESKTOP_SERVER ?? ""
   const environment = { ...process.env }
-  const product = developmentBinary(values)
+  delete environment.CODEVISOR_DESKTOP_LOCAL_NODE
   const record = developmentServer()
   const dev = record?.origin
   if (record) {
@@ -64,10 +74,7 @@ async function launch() {
   if (localCloud && environment.CODEVISOR_DESKTOP_CLOUD === localCloud && existsSync(anchor)) {
     environment.CODEVISOR_NET_CA_FILE ??= anchor
   }
-  if (values["software-rendering"]) {
-    if (process.platform !== "linux") throw new Error("--software-rendering requires Linux")
-    Object.assign(environment, softwareRendering(environment))
-  }
+  configureRendering(values, environment)
   let profile = defaultProfile(repo)
   if (values.profile) profile = resolve(process.cwd(), values.profile)
   environment.CODEVISOR_DESKTOP_DATA = profile
@@ -75,6 +82,18 @@ async function launch() {
   environment.CODEVISOR_DESKTOP_REPO = repo
   configureConnection(values, environment, server, dev)
   await startDesktop(product, environment)
+}
+
+async function prepareLocalServer() {
+  const missing = localBuild(repo)
+  if (missing.net) {
+    const { ensureNodeAddon } = await import("../../packages/devtools/src/net-artifact.ts")
+    await ensureNodeAddon(repo)
+  }
+  if (missing.server)
+    run("bun", ["run", "--cwd", join(repo, "apps/server"), "build"], process.env, repo)
+  if (missing.windows)
+    run(process.execPath, [join(repo, "scripts/build-windows-helpers.mjs")], process.env, repo)
 }
 
 function developmentBinary(values) {
@@ -85,7 +104,13 @@ function developmentBinary(values) {
   return binaryPath(values.release)
 }
 
-async function startDesktop(product, environment) {
+function configureRendering(values, environment) {
+  if (!values["software-rendering"]) return
+  if (process.platform !== "linux") throw new Error("--software-rendering requires Linux")
+  Object.assign(environment, softwareRendering(environment))
+}
+
+async function startDesktop(product, environment, local = false) {
   if (!existsSync(product))
     throw new Error("No matching desktop binary found. Run without --no-build first.")
 
@@ -98,10 +123,12 @@ async function startDesktop(product, environment) {
       environment.CODEVISOR_DESKTOP_CLOUD
     )
     environment.CODEVISOR_DESKTOP_CALLBACK = appBundle.scheme
+    if (local) appBundle.launch.localNode = environment.CODEVISOR_DESKTOP_LOCAL_NODE
     const { stageMacApp } = await import("./dev-stage.mjs")
     executable = stageMacApp(join(cwd, ".artifacts"), product, appBundle)
     parameters.push("--codevisor-desktop-development")
   }
+  if (local) parameters.push("--codevisor-desktop-local-server")
   console.log("Rust desktop executable", executable)
   console.log("Profile", environment.CODEVISOR_DESKTOP_DATA)
   run(executable, parameters, environment)
