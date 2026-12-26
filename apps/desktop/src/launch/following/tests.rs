@@ -129,3 +129,45 @@ fn file_only_messages_remain_separate_until_the_destination_changes() {
     assert_eq!(restored.text, "next\n\nunsent");
     assert_eq!(restored.files, [first, second, draft]);
 }
+
+#[test]
+fn a_pending_goal_survives_relaunch_without_becoming_an_ordinary_send() {
+    let mut saved: FollowUps =
+        serde_json::from_str(r#"{"text":"my objective","goal":true}"#).unwrap();
+    for runner in [false, true] {
+        assert!(!saved.queue(runner));
+        assert_eq!(saved.text, "my objective");
+        assert!(saved.queued.is_empty());
+    }
+    assert_eq!(serde_json::to_value(saved).unwrap()["goal"], true);
+    assert!(
+        !serde_json::from_str::<FollowUps>(r#"{"goal":true}"#)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn model_changes_are_bound_to_the_destination_and_do_not_consume_the_follow_up() {
+    let mut saved: FollowUps = serde_json::from_str(
+        r#"{
+        "text":"later",
+        "settings":{"harness":"studio","original":"a","field":"model","parameters":{},
+          "model":{"from":"a","value":"b","action":"00000000-0000-4000-8000-000000000001"}}
+    }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&saved).unwrap()["settings"]["model"]["value"],
+        "b"
+    );
+    assert!(saved.queue(false));
+    saved.reset_destination();
+    assert!(
+        serde_json::to_value(&saved)
+            .unwrap()
+            .get("settings")
+            .is_none()
+    );
+    assert_eq!(saved.text, "later");
+}

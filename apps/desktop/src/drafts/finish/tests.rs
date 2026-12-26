@@ -171,3 +171,25 @@ async fn follow_up_files_have_one_owner_before_and_after_the_durable_move() -> a
     writer.await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn an_empty_armed_goal_moves_to_the_new_chat_without_becoming_an_ordinary_draft()
+-> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(root.path())?;
+    let draft = opening();
+    let queue = messages();
+    store.save_launcher("host", None, Some(draft.clone()));
+    assert!(store.begin_pending("host", "owner", Uuid::from_u128(3), &draft));
+    let mut handoff = launch(&draft, &queue);
+    let armed = ComposerDraft::default().arm_goal();
+    assert!(armed.is_empty());
+    handoff.composer = armed.clone();
+    assert!(store.complete(handoff));
+    assert_eq!(store.chat("peer", "session"), Some(armed));
+    store.save_chat("peer", "session", &ComposerDraft::default());
+    assert!(store.chat("peer", "session").is_none());
+    drop(store);
+    writer.await?;
+    Ok(())
+}

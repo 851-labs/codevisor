@@ -332,7 +332,7 @@ impl SessionApi {
         Ok(Effect::Goal(Some(goal)))
     }
 
-    async fn apply(&self, pick: &Pick, action_id: Uuid) -> Result<Vec<Setting>> {
+    pub(crate) async fn apply(&self, pick: &Pick, action_id: Uuid) -> Result<Vec<Setting>> {
         match pick {
             Pick::Mode(mode) => {
                 let body = json!({"modeId":mode,"clientActionId":action_id});

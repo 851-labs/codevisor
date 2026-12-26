@@ -53,7 +53,7 @@ impl Harness {
             .is_none_or(|(pinned, active)| pinned == active)
     }
 
-    pub(super) fn active_id(&self) -> Option<&str> {
+    pub(crate) fn active_id(&self) -> Option<&str> {
         let auth = self.auth.as_ref()?;
         auth.active_account_id.as_deref().or_else(|| {
             auth.accounts

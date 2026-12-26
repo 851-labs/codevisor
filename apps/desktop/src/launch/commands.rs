@@ -109,10 +109,17 @@ impl Launcher {
             self.draft.previous_effort(),
             !self.draft.identity.created(),
         );
-        self.commands
-            .following
-            .suggestions
-            .refresh(None, None, false);
+        let mut list = std::mem::take(&mut self.commands.following.suggestions);
+        let config = self.next_selection().and_then(ModelSelection::config);
+        let effort = self
+            .draft
+            .next
+            .settings
+            .as_ref()
+            .and_then(|s| s.previous_effort())
+            .or_else(|| self.draft.previous_effort());
+        list.refresh(config, effort, config.is_some());
+        self.commands.following.suggestions = list;
         cx.notify();
     }
 
@@ -145,6 +152,7 @@ impl Launcher {
             && !self.choices().dismissed
             && (self.loading.is_some()
                 || self.selection.pending()
+                || self.next_selection().is_some_and(ModelSelection::pending)
                 || self.resolving.is_some() && self.draft.target.pending()
                 || self.choices().suggestions.is_empty() && self.commands.loading.is_some())
     }
@@ -185,6 +193,11 @@ impl Launcher {
         };
         self.sync_commands(cx);
         if self.writing_follow_up() {
+            match choice {
+                Selection::Insert => {}
+                Selection::Configure(pick) => self.configure_next(&pick, cx),
+                Selection::Goal => self.toggle_next_goal(cx),
+            }
             self.save_follow_up(cx);
             self.focus(window, cx);
             return;

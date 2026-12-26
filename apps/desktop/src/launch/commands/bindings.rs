@@ -38,6 +38,8 @@ impl Launcher {
             }
             if this.show_commands() {
                 this.dismiss_commands(cx);
+            } else if this.writing_follow_up() && this.draft.next.goal {
+                this.toggle_next_goal(cx);
             } else if !this.following_active() && this.draft.goal {
                 this.toggle_goal(cx);
             } else {

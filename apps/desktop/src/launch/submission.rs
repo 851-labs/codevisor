@@ -185,6 +185,16 @@ impl Launcher {
             self.prepare_send(request, None, window, cx);
             return;
         }
+        if self.draft.next.settings.is_some() || self.draft.next.goal {
+            self.failed(
+                anyhow::anyhow!(
+                    "This sandbox can’t change follow-up settings. Clear them before sending."
+                ),
+                window,
+                cx,
+            );
+            return;
+        }
         if self.draft.next.staged_files().next().is_some() {
             self.failed(
                 anyhow::anyhow!(

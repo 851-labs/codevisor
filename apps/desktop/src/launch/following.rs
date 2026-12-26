@@ -1,11 +1,17 @@
 mod finish;
+mod handoff;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod view;
 
 use super::files::StagedFile;
 use super::{Launcher, Promotion};
-use desktop_chat::{OpeningMessage, composer::QuoteLinks, validate_runner_message};
+use desktop_chat::{
+    OpeningMessage,
+    composer::{FollowUpSettings, QuoteLinks},
+    validate_runner_message,
+};
 use gpui::{App, AppContext, Context, Entity, Focusable, Window};
 use gpui_component::input::{InputEvent, TextareaState};
 use serde::{Deserialize, Serialize};
@@ -19,6 +25,10 @@ pub(super) struct FollowUps {
     #[serde(skip_serializing_if = "QuoteLinks::is_implicit")]
     links: QuoteLinks,
     queued: Vec<OpeningMessage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) settings: Option<Box<FollowUpSettings>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) goal: bool,
 }
 
 impl FollowUps {
@@ -30,6 +40,7 @@ impl FollowUps {
     }
 
     pub(super) fn reset_destination(&mut self) {
+        self.settings = None;
         if !self.queued.is_empty() {
             (self.text, self.links) = self.recover("", &QuoteLinks::default());
             self.files = self.staged_files().cloned().collect();
@@ -38,7 +49,11 @@ impl FollowUps {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.queued.is_empty() && self.files.is_empty()
+        self.text.is_empty()
+            && self.queued.is_empty()
+            && self.files.is_empty()
+            && !self.goal
+            && self.settings.is_none()
     }
 
     fn parts(&self) -> impl Iterator<Item = (&str, &QuoteLinks)> {
@@ -59,7 +74,8 @@ impl FollowUps {
     }
 
     fn queue(&mut self, runner: bool) -> bool {
-        if self.text.trim().is_empty() && self.files.is_empty()
+        if self.goal
+            || self.text.trim().is_empty() && self.files.is_empty()
             || self.files.len() > desktop_chat::composer::MAX_FILES
             || runner && validate_runner_message(&self.text, !self.files.is_empty()).is_err()
         {
@@ -118,6 +134,8 @@ pub(super) struct Following {
     pub(super) editor: Entity<TextareaState>,
     history: History,
     pub(super) authorized: bool,
+    selection: super::ModelSelection,
+    handoff: handoff::Handoff,
 }
 
 impl Launcher {
@@ -178,6 +196,8 @@ impl Launcher {
             editor,
             history: History::default(),
             authorized: false,
+            selection: Default::default(),
+            handoff: Default::default(),
         });
     }
 
@@ -208,6 +228,7 @@ impl Launcher {
         cx.defer(move |cx| {
             let _ = launcher.update(cx, |this, cx| {
                 if this.following_active() {
+                    this.restore_next_selection(cx);
                     this.sync_commands(cx);
                 }
             });
@@ -222,7 +243,12 @@ impl Launcher {
     }
 
     pub(super) fn writing_follow_up(&self) -> bool {
-        self.following_active() && self.attachments.preview.is_none()
+        self.following_active()
+            && self.attachments.preview.is_none()
+            && self
+                .following
+                .as_ref()
+                .is_some_and(|next| next.handoff.editable())
     }
 
     fn can_queue(&self, cx: &App) -> bool {
@@ -231,6 +257,7 @@ impl Launcher {
         };
         let editor = next.editor.read(cx);
         self.writing_follow_up()
+            && !self.draft.next.goal
             && !editor.is_composing()
             && !self.attachments.follow_up_pending()
             && !self.follow_up_too_large()

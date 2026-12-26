@@ -15,6 +15,11 @@ pub(super) enum Menu {
 
 impl Launcher {
     fn picker_disabled(&self, kind: PickerKind) -> bool {
+        if self.following_active() {
+            return self
+                .next_selection()
+                .is_none_or(|selection| !selection.ready());
+        }
         self.configuration_locked()
             || !self.routed()
             || self.draft.target.pending()
@@ -52,20 +57,23 @@ impl Launcher {
     }
 
     fn contents(&self, kind: PickerKind) -> PickerMenu {
+        let selection = self.next_selection().unwrap_or(&self.selection);
         match kind {
             PickerKind::Models => {
-                let menu = self.catalog.model_menu(self.selection.model());
+                let menu = self.catalog.model_menu(selection.model());
                 if self.runner_destination() {
                     menu.for_managed_harness("codex")
+                } else if self.following_active() {
+                    menu.for_managed_harness(selection.harness().unwrap_or_default())
                 } else {
                     menu
                 }
             }
-            PickerKind::Modes => self.selection.config().map_or_else(
+            PickerKind::Modes => selection.config().map_or_else(
                 || PickerMenu::settings(kind, &[]),
                 |config| config.mode_menu(),
             ),
-            PickerKind::Parameters => PickerMenu::settings(kind, self.selection.options()),
+            PickerKind::Parameters => PickerMenu::settings(kind, selection.options()),
         }
     }
 
@@ -81,10 +89,19 @@ impl Launcher {
         self.dismiss_commands(cx);
         let menu = self.contents(kind);
         let picker = cx.new(|cx| ModelPicker::new(menu, window, cx));
-        cx.subscribe_in(&picker, window, Self::picker_event)
-            .detach();
+        let following = self.following_active();
+        cx.subscribe_in(
+            &picker,
+            window,
+            move |this, picker, event: &PickerEvent, w, cx| {
+                if following == this.following_active() {
+                    this.picker_event(picker, event, w, cx);
+                }
+            },
+        )
+        .detach();
         self.menu = Some(Menu::Model(picker));
-        if kind == PickerKind::Models {
+        if kind == PickerKind::Models && !following {
             if self.catalog.stale() && self.loading.is_none() {
                 super::Catalog::forget_directory(&self.client, self.cwd(), cx);
                 self.load_models(cx);
@@ -118,6 +135,10 @@ impl Launcher {
             return;
         }
         self.dismiss(window, cx);
+        if self.following_active() {
+            self.configure_next(event, cx);
+            return;
+        }
         match event {
             PickerEvent::Model(model) if self.runner_destination() && model.harness != "codex" => {}
             PickerEvent::Model(model) => self.resolve_model(model.clone(), true, cx),

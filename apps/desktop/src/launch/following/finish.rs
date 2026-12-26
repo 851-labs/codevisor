@@ -30,6 +30,10 @@ impl Launcher {
             return;
         }
         let submitted = self.following.as_ref().is_some_and(|next| next.authorized);
+        if submitted && self.draft.next.settings.is_some() {
+            self.apply_follow_up_settings(pane, goal_files, connection, window, cx);
+            return;
+        }
         if !submitted || self.draft.next.queued.is_empty() {
             self.complete_launch(pane, goal_files, connection, false, window, cx);
             return;
@@ -41,7 +45,10 @@ impl Launcher {
             cx,
             checkpoint,
             move |this, result, window, cx| {
-                if queue != this.draft.next.queued || this.attachments.pending() {
+                if queue != this.draft.next.queued
+                    || this.attachments.pending()
+                    || this.draft.next.settings.is_some()
+                {
                     this.sent(pane, goal_files, connection, window, cx);
                     return;
                 }
@@ -50,7 +57,7 @@ impl Launcher {
         ));
     }
 
-    fn complete_launch(
+    pub(super) fn complete_launch(
         &mut self,
         pane: Pane,
         goal_files: Option<ComposerDraft>,
@@ -82,7 +89,7 @@ impl Launcher {
         self.finish_launch(pane, connection, transferred, window, cx);
     }
 
-    fn follow_up_route(
+    pub(super) fn follow_up_route(
         &self,
         scope: &str,
         connection: ConnectionId,
@@ -135,6 +142,9 @@ impl Launcher {
         let storage = chat_storage(scope);
         let mut composer =
             goal_files.with_prompt(draft.next.text.clone(), draft.next.links.clone());
+        if draft.next.goal {
+            composer = composer.arm_goal();
+        }
         let mut queued = None;
         if !draft.next.queued.is_empty() || !draft.next.files.is_empty() {
             let Some((client, machine, instance)) = self.follow_up_route(scope, connection) else {

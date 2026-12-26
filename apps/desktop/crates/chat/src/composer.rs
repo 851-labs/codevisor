@@ -4,6 +4,7 @@ mod drop_target;
 #[cfg(target_os = "linux")]
 mod file_paste;
 mod focus;
+mod follow_up;
 mod toolbar;
 pub use crate::quotes::{QuoteLinks, clipboard as quote_clipboard, paste as paste_quote};
 pub use crate::slash::ComposerSkills;
@@ -12,6 +13,7 @@ pub use commands::{ComposerConfig, Selection, Suggestions};
 pub use drop_target::{drop_overlay, dropped_paths};
 #[cfg(target_os = "linux")]
 pub use file_paste::file_paste;
+pub use follow_up::FollowUpSettings;
 
 use desktop_transcript::TranscriptPane;
 use desktop_ui::{column, icon, row};
@@ -320,6 +322,12 @@ impl ChatPane {
 pub fn mode(name: &'static str, symbol: IconName, cx: &App) -> gpui::Stateful<Div> {
     row()
         .id(name)
+        .role(gpui::Role::Button)
+        .aria_label(match name {
+            "Plan" => "Turn off Plan",
+            "Goal" => "Turn off Goal",
+            _ => name,
+        })
         .flex_none()
         .text_color(cx.theme().primary)
         .bg(cx.theme().primary.opacity(0.1))
