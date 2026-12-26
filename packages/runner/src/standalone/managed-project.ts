@@ -79,11 +79,13 @@ export const managedProject = (
   const validateOpen = (body: unknown) => {
     const { session, project: target } = Object(body)
     if (
-      stringField(session, "harnessId") !== "codex" ||
+      !["codex", "claude-code"].includes(stringField(session, "harnessId") ?? "") ||
       stringField(session, "projectId")?.toLowerCase() !== id.toLowerCase() ||
-      (target && stringField(target, "folderPath") !== folderPath)
+      (target &&
+        stringField(session, "harnessId") === "codex" &&
+        stringField(target, "folderPath") !== folderPath)
     )
-      throw new HttpFailure(400, "Choose Codex and the project on this sandbox")
+      throw new HttpFailure(400, "Choose the project and an available chat on this sandbox")
   }
   const record: Project = {
     id,

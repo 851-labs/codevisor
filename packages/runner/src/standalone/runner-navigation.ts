@@ -25,7 +25,7 @@ const snapshotFor = (
   sessions: readonly SessionSummary[],
   eventCursor: number
 ): NavigationSnapshot => {
-  const main = sessions[0]
+  const main = sessions.find((session) => !session.createdByAgentId) ?? sessions[0]
   const workspaceId = main?.workspaceId
   const empty = {
     eventCursor,

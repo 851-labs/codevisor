@@ -10,6 +10,7 @@ import { Schema } from "effect"
 import { expect, it, onTestFinished } from "vitest"
 
 import { idleRuntime } from "../test-support.js"
+import { ensureAgentCheckout } from "./agent-checkout.js"
 import { archiveBranch, pushedBranch } from "./branch-sync.js"
 import { managedProject } from "./managed-project.js"
 import { gitIdentity, restoreLegacyWork } from "./managed-work.js"
@@ -211,4 +212,23 @@ it("rejects malformed keys and Git remotes outside GitHub before checkout", asyn
       home
     )
   ).rejects.toThrow("repository")
+})
+
+it("preserves a Claude agent's worktree across starts and refuses to archive its dirty files", async () => {
+  const home = directory()
+  await provisionRunner(home, enroll, cloud(setup), home)
+  const root = readStandaloneConfig(home).project!.folderPath
+  const id = crypto.randomUUID()
+  const cwd = root + "-worktrees/" + id
+  writeFileSync(join(root, "uncommitted"), "shared")
+  await ensureAgentCheckout(root, id, root)
+  expect(readFileSync(join(root, "uncommitted"), "utf8")).toBe("shared")
+  await expect(ensureAgentCheckout(root, id, home)).rejects.toThrow("checkout")
+  await ensureAgentCheckout(root, id, cwd)
+  expect(await runGit("status", ["status", "--porcelain"], cwd)).toBe("")
+  expect(await runGit("branch", ["branch", "--show-current"], cwd)).toBe("codevisor/agent-" + id)
+  writeFileSync(join(cwd, "changes"), "isolated")
+  await ensureAgentCheckout(root, id, cwd)
+  expect(readFileSync(join(cwd, "changes"), "utf8")).toBe("isolated")
+  await expect(archiveBranch(root, false)).rejects.toThrow("agent worktree")
 })

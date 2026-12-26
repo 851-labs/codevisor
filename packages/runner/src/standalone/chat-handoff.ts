@@ -82,7 +82,9 @@ export const chatHandoff = (
       if (
         live.some(
           ([id, binding]) =>
-            !active.has(id) || binding.harnessId !== "codex" || !binding.agentSessionId
+            !active.has(id) ||
+            !["codex", "claude-code"].includes(binding.harnessId) ||
+            !binding.agentSessionId
         )
       )
         throw new Error("Chat is still starting or cannot resume")

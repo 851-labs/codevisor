@@ -293,62 +293,113 @@ describe("chat commands", () => {
   })
 })
 
-it("continues the interrupted Codex turn once without ending it in Cloud or replaying its prompt", async () => {
-  const dir = dataDir()
-  const before = recordingRuntime()
-  let emit!: RuntimeEventSink
-  const runtime: AgentRuntimeService = {
-    ...before.runtime,
-    createAgentSession: (harness, cwd, sink) => {
-      emit = sink
-      return before.runtime.createAgentSession(harness, cwd, sink)
-    },
-    pauseForRestart: (subjectId) =>
-      Effect.promise(async () => {
-        await emit({
-          kind: "session.updated",
-          subjectId,
-          payload: { turnState: "ended", stopReason: "cancelled" }
+it.each(["codex", "claude-code"])(
+  "continues the interrupted %s turn once without ending it in Cloud or replaying its prompt",
+  async (harnessId) => {
+    const dir = dataDir()
+    const before = recordingRuntime()
+    let emit!: RuntimeEventSink
+    const runtime: AgentRuntimeService = {
+      ...before.runtime,
+      createAgentSession: (harness, cwd, sink) => {
+        emit = sink
+        return before.runtime.createAgentSession(harness, cwd, sink)
+      },
+      pauseForRestart: (subjectId) =>
+        Effect.promise(async () => {
+          await emit({
+            kind: "session.updated",
+            subjectId,
+            payload: { turnState: "ended", stopReason: "cancelled" }
+          })
+          before.finishTurn()
+          return { runtimeState: "retire" as const, resumesInterruptedTurn: true }
         })
-        before.finishTurn()
-        return { runtimeState: "retire" as const, resumesInterruptedTurn: true }
-      })
-  }
-  const first = commandsFor(dir, runtime)
-  const prompt = { type: "prompt", promptId: "original", text: "append once" } as const
-  await first.commands.run("chat", { ...start, harnessId: "codex" })
-  await first.commands.run("chat", prompt)
-  await expect(first.commands.pauseForUpdate()).rejects.toThrow("starting")
-  await emit({ kind: "session.updated", subjectId: "agent-1", payload: { turnState: "started" } })
-  await first.commands.pauseForUpdate()
-  await first.commands.idle()
-  expect(first.events).toHaveLength(1)
-  expect(first.activity).toEqual([true, false])
-  const after = recordingRuntime()
-  const resumed: string[] = []
-  const next = commandsFor(dir, {
-    ...after.runtime,
-    loadAgentSession: (harness, id, cwd, sink, account, gateway, options) => {
-      if (options?.resumeInterruptedTurn) resumed.push(id)
-      emit = sink
-      return after.runtime.loadAgentSession(harness, id, cwd, sink, account, gateway, options)
     }
-  })
-  await next.commands.settleLostTurns()
-  await next.commands.run("chat", prompt)
-  expect(after.calls).toEqual(["load agent-1"])
-  await emit({ kind: "session.updated", subjectId: "agent-1", payload: { turnState: "started" } })
-  await emit({
-    kind: "session.updated",
-    subjectId: "agent-1",
-    payload: { turnState: "ended", stopReason: "end_turn" }
-  })
-  expect(next.events).toHaveLength(1)
-  expect(next.activity).toEqual([true, false])
-  expect(next.events[0]?.[1].payload).toMatchObject({ turnState: "ended" })
-  expect(resumed).toEqual(["agent-1"])
-  const later = commandsFor(dir, recordingRuntime().runtime)
-  await later.commands.settleLostTurns()
-  expect(later.events).toEqual([])
-  expect(later.bindings.get("chat")?.promptId).toBeUndefined()
+    const first = commandsFor(dir, runtime)
+    const prompt = { type: "prompt", promptId: "original", text: "append once" } as const
+    await first.commands.run("chat", { ...start, harnessId })
+    await first.commands.run("chat", prompt)
+    await expect(first.commands.pauseForUpdate()).rejects.toThrow("starting")
+    await emit({ kind: "session.updated", subjectId: "agent-1", payload: { turnState: "started" } })
+    await first.commands.pauseForUpdate()
+    await first.commands.idle()
+    expect(first.events).toHaveLength(1)
+    expect(first.activity).toEqual([true, false])
+    const after = recordingRuntime()
+    const resumed: string[] = []
+    const next = commandsFor(dir, {
+      ...after.runtime,
+      loadAgentSession: (harness, id, cwd, sink, account, gateway, options) => {
+        if (options?.resumeInterruptedTurn) resumed.push(id)
+        emit = sink
+        return after.runtime.loadAgentSession(harness, id, cwd, sink, account, gateway, options)
+      }
+    })
+    await next.commands.settleLostTurns()
+    await next.commands.run("chat", prompt)
+    expect(after.calls).toEqual(["load agent-1"])
+    await emit({ kind: "session.updated", subjectId: "agent-1", payload: { turnState: "started" } })
+    await emit({
+      kind: "session.updated",
+      subjectId: "agent-1",
+      payload: { turnState: "ended", stopReason: "end_turn" }
+    })
+    expect(next.events).toHaveLength(1)
+    expect(next.activity).toEqual([true, false])
+    expect(next.events[0]?.[1].payload).toMatchObject({ turnState: "ended" })
+    expect(resumed).toEqual(["agent-1"])
+    const later = commandsFor(dir, recordingRuntime().runtime)
+    await later.commands.settleLostTurns()
+    expect(later.events).toEqual([])
+    expect(later.bindings.get("chat")?.promptId).toBeUndefined()
+  }
+)
+
+it("binds delegated Claude turns separately and grants tools only to Codex, including on reload", async () => {
+  const directory = dataDir()
+  const created: string[] = []
+  const tools = { name: "codevisor", url: "http://localhost", bearerToken: "private" }
+  const record = (id: string, harness: string, gateway: unknown) => {
+    expect(gateway).toBe(harness === "codex" ? tools : undefined)
+    created.push(harness + " " + id)
+  }
+  const connect = () =>
+    makeChatCommands({
+      runtime: {
+        ...idleRuntime(),
+        createAgentSession: (harness, _cwd, _sink, account, gateway) =>
+          Effect.sync(() => {
+            record(account!.id, harness, gateway)
+            return account!.id
+          }),
+        loadAgentSession: (harness, sessionId, _cwd, _sink, account, gateway) =>
+          Effect.sync(() => {
+            record(account!.id, harness, gateway)
+            return { sessionId, configOptions: [] }
+          }),
+        prompt: () => Effect.succeed({ stopReason: "end_turn" })
+      },
+      account: async (_binding, chatId) => ({ profileKind: "managed", env: {}, id: chatId }),
+      tools: () => tools,
+      bindings: openChatBindings(directory),
+      recover: async (id) => ({
+        start: { ...start, harnessId: id === "parent" ? "codex" : "claude-code" },
+        recap: ""
+      }),
+      sink: () => () => undefined,
+      log: () => undefined
+    })
+  for (const promptId of ["first", "second"]) {
+    const commands = connect()
+    for (const chat of ["parent", "child"])
+      await commands.run(chat, { type: "prompt", promptId, text: "continue" })
+    await commands.idle()
+  }
+  expect(created).toEqual([
+    "codex parent",
+    "claude-code child",
+    "codex parent",
+    "claude-code child"
+  ])
 })

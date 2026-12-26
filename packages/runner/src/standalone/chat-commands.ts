@@ -2,6 +2,7 @@ import {
   AgentRuntimeError,
   type AgentRuntimeService,
   type HarnessAccountContext,
+  type ToolGatewayConfig,
   type RuntimeEventSink
 } from "@codevisor/agent-runtime"
 import {
@@ -9,13 +10,18 @@ import {
   type RunnerChatCommand,
   type RunnerChatRecovery
 } from "@codevisor/api"
+import { HttpFailure } from "@codevisor/machine-routes"
 import { Effect } from "effect"
 
 import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
 import { chatHandoff } from "./chat-handoff.js"
 
 export interface ChatCommandsOptions {
-  readonly account?: ((binding: ChatBinding) => Promise<HarnessAccountContext>) | undefined
+  readonly account?:
+    | ((binding: ChatBinding, chatId: string) => Promise<HarnessAccountContext>)
+    | undefined
+  readonly tools?: ((chatId: string) => ToolGatewayConfig) | undefined
+  readonly forget?: ((chatId: string) => void) | undefined
   readonly runtime: AgentRuntimeService
   readonly bindings: ChatBindings
   readonly recover: (chatId: string, promptId: string) => Promise<RunnerChatRecovery | undefined>
@@ -49,6 +55,8 @@ type Prompt = Extract<RunnerChatCommand, { type: "prompt" }>
 
 export const makeChatCommands = ({
   account,
+  tools,
+  forget,
   runtime,
   bindings,
   recover,
@@ -89,8 +97,8 @@ export const makeChatCommands = ({
           binding.harnessId,
           binding.cwd,
           handoff.sink(chatId),
-          await account?.(binding),
-          undefined,
+          await account?.(binding, chatId),
+          binding.harnessId === "codex" ? tools?.(chatId) : undefined,
           options
         )
       )
@@ -106,8 +114,8 @@ export const makeChatCommands = ({
         binding.agentSessionId,
         binding.cwd,
         handoff.sink(chatId),
-        await account?.(binding),
-        undefined,
+        await account?.(binding, chatId),
+        binding.harnessId === "codex" ? tools?.(chatId) : undefined,
         resume ? { ...options, resumeInterruptedTurn: { stoppedTasks: [], notice: "" } } : options
       )
     )
@@ -170,7 +178,12 @@ export const makeChatCommands = ({
         await sink(chatId)({
           kind: "session.error",
           subjectId: chatId,
-          payload: { message: "Couldn't open the agent session. Check the sandbox and try again." }
+          payload: {
+            message:
+              cause instanceof HttpFailure
+                ? cause.message
+                : "Couldn't open the agent session. Check the sandbox and try again."
+          }
         })
         return undefined
       })
@@ -201,6 +214,7 @@ export const makeChatCommands = ({
         return
       case "close":
         await Effect.runPromise(runtime.closeAgentSession(agentSessionId))
+        forget?.(chatId)
     }
   }
 

@@ -644,8 +644,11 @@
         "@codevisor/processes": "workspace:*",
         "@codevisor/terminal": "workspace:*",
         "@codevisor/worktrees": "workspace:*",
+        "@modelcontextprotocol/node": "2.1.2",
+        "@modelcontextprotocol/server": "2.4.0",
         "cbor-x": "1.6.8",
         "effect": "4.0.0-beta.92",
+        "zod": "4.4.3",
       },
       "devDependencies": {
         "@codevisor/vitest-config": "workspace:*",

@@ -17,14 +17,16 @@ import { openEventJournal } from "../event-journal.js"
 import { makeEventDelivery } from "../runner-events.js"
 import type { RunnerHost } from "../runner-host.js"
 import { machineServices } from "../runner-process.js"
+import { agentGateway } from "./agent-gateway.js"
 import { syncProjectBranch } from "./branch-sync.js"
 import { openChatBindings } from "./chat-bindings.js"
 import { makeChatCommands } from "./chat-commands.js"
 import { chatInbox, runnerKeys } from "./chat-inbox.js"
 import { chatRecoveryClient } from "./chat-recovery.js"
 import { uploadChatEvents } from "./chat-uploads.js"
+import { claudeInstaller } from "./claude-install.js"
 import { managedProject } from "./managed-project.js"
-import { sessionRoutes } from "./session-routes.js"
+import { sessionRoutes, sessionRequest } from "./session-routes.js"
 import {
   discoverEndpoints,
   readStandaloneConfig,
@@ -70,8 +72,25 @@ export const startStandaloneRunner = async (
     ? managedProject(project, services.runtime, cloud, options.dataDir, device)
     : undefined
   const branches = project?.repoUrl ? syncProjectBranch(project, cloud, log) : undefined
+  const agents =
+    project &&
+    (await agentGateway({
+      request: sessionRequest(cloud),
+      root: project.folderPath,
+      dataDir: options.dataDir,
+      changed: () => sessions.changed(),
+      install: claudeInstaller(services.runtime)
+    }))
   const commands = makeChatCommands({
-    account: managed?.account,
+    account:
+      managed && agents
+        ? (binding, chatId) => {
+            if (binding.harnessId === "claude-code") return agents.account(chatId, binding.cwd)
+            return managed.account(binding)
+          }
+        : undefined,
+    tools: agents?.tools,
+    forget: agents?.forget,
     activity: branches?.activity,
     runtime: services.runtime,
     bindings,
@@ -166,6 +185,7 @@ export const startStandaloneRunner = async (
       services.saveTerminals()
       services.terminals.hangUp()
       await routes.close()
+      await agents?.close()
       uploads.close()
       await journal.saved()
       journal.close()

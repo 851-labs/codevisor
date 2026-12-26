@@ -30,7 +30,7 @@ const eventPage = Schema.decodeUnknownSync(
   })
 )
 
-const sessionRequest =
+export const sessionRequest =
   (options: UploadClientOptions) =>
   async (id: string, action: string, query: string, body?: unknown): Promise<unknown> => {
     const path = `/api/machine/sessions/${id}/${action}`
@@ -128,6 +128,7 @@ const attachEvents = (
 }
 
 interface SessionRoutes extends MachineSessionRoutes {
+  readonly changed: () => void
   readonly post: PostChatBatch
 }
 
@@ -180,6 +181,7 @@ export const sessionRoutes = (
     for (const wake of watchers.get(id) ?? []) wake()
   }
   return {
+    changed: () => navigation?.changed(),
     ...(navigation && { shellEvents: navigation.shellEvents }),
     async post(id, batch) {
       const result = await post(id, batch)

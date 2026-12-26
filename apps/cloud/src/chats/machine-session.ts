@@ -28,9 +28,9 @@ export interface SessionAccess extends AuthenticatedMachine {
   readonly cipher: ChatCipher
 }
 
-const workspaceForMachine = async (tx: CloudQueries, userId: string, deviceId: string) => {
+export const assignedWorkspace = async (tx: CloudQueries, userId: string, deviceId: string) => {
   const [workspace] = await tx
-    .select({ id: runnerWorkspace.id })
+    .select({ id: runnerWorkspace.id, record: sandboxRecord.record })
     .from(runnerWorkspace)
     .innerJoin(
       sandboxRecord,
@@ -42,40 +42,57 @@ const workspaceForMachine = async (tx: CloudQueries, userId: string, deviceId: s
         sql`${sandboxRecord.record}::jsonb->>'deviceId' = ${deviceId}`
       )
     )
-  return workspace?.id
+  return workspace
 }
+
+const workspaceForMachine = async (tx: CloudQueries, userId: string, deviceId: string) =>
+  (await assignedWorkspace(tx, userId, deviceId))?.id
 
 const createIfMissing = async (
   tx: CloudQueries,
   access: SessionAccess,
   request: OpenSessionRequest
 ) => {
-  const { chatId, userId, deviceId, cipher } = access
+  const { chatId, userId, deviceId } = access
   const { session, project } = request
   if (session.id !== chatId || (project?.id !== undefined && project.id !== session.projectId)) {
     throw new SandboxFailure(400, "The session and project IDs must match")
   }
   if (!project) return undefined
   if (!project.folderPath || !session.projectId) throw new SandboxFailure(400, "Choose a project")
-  const now = Date.now()
-  const settings = initialChatValues({
-    type: "start",
-    commandId: crypto.randomUUID(),
-    harnessId: session.harnessId,
-    cwd: project.folderPath,
-    ...(session.configSelections ? { configSelections: session.configSelections } : {})
-  })
+  const workspaceId = await workspaceForMachine(tx, userId, deviceId)
+  if (workspaceId && session.harnessId !== "codex") return undefined
   const summary: SessionSummary = {
     id: chatId,
     serverId: deviceId,
     projectId: session.projectId,
     harnessId: session.harnessId,
     title: session.title ?? "New Chat",
+    configSelections: session.configSelections,
     origin: session.origin ?? "codevisor",
     workspaceId: session.workspaceId,
     worktreeName: session.worktreeName,
-    createdAt: session.createdAt ?? new Date(now).toISOString()
+    createdAt: session.createdAt ?? new Date().toISOString()
   }
+  return insertSession(tx, access, summary, project.folderPath, workspaceId)
+}
+
+export const insertSession = async (
+  tx: CloudQueries,
+  access: SessionAccess,
+  summary: SessionSummary,
+  cwd: string,
+  workspaceId: string | undefined
+) => {
+  const { chatId, userId, deviceId, cipher } = access
+  const now = Date.now()
+  const settings = initialChatValues({
+    type: "start",
+    commandId: crypto.randomUUID(),
+    harnessId: summary.harnessId,
+    cwd,
+    ...(summary.configSelections ? { configSelections: summary.configSelections } : {})
+  })
   const sealedValues = await cipher.seal(
     chatAddress(chatId, "values"),
     JSON.stringify({ ...settings, session: summary })
@@ -86,8 +103,8 @@ const createIfMissing = async (
       chatId,
       userId,
       deviceId,
-      harnessId: session.harnessId,
-      workspaceId: await workspaceForMachine(tx, userId, deviceId),
+      harnessId: summary.harnessId,
+      workspaceId,
       updatedAt: now,
       sealedValues
     })
@@ -220,6 +237,7 @@ export const sessionSummary = ({
     ...session,
     ...(chat.nextPosition > 0 && { agentSessionId: session.agentSessionId ?? chat.chatId }),
     serverId: chat.deviceId,
+    ...(session.createdByAgentId && { createdByAgentMachineId: chat.deviceId }),
     workspaceId: chat.workspaceId ?? session.workspaceId,
     cwd: runnerStart.cwd,
     configSelections: runnerStart.configSelections,

@@ -11,7 +11,7 @@ import { managerContext } from "./manager-context.js"
 import { CLOUD_CREATOR } from "./manager.js"
 import { isStanding } from "./records.js"
 import { runnerCredential, setupForRunner } from "./runner-setup.js"
-import { sandboxServices } from "./services.js"
+import { sandboxServices, type SandboxServices } from "./services.js"
 import { requireConsent, sandboxBody, settledSandboxRequest } from "./settings-routes.js"
 import { credentialReferenceFor, sandboxToken, type CredentialReference } from "./tokens.js"
 
@@ -63,29 +63,37 @@ sandboxTokenRoutes.post(
           credentialId
         )
       else reference = await credentialReferenceFor(deps.environment, credentialId)
-      const crypto = services.runtime.signIns
-      if (crypto === undefined) throw new SandboxFailure(503, "Sign-ins aren't available here")
       const { rejected } = await sandboxBody(c, TokenRequest)
-      const realtime = accountRealtime(c.env, machine.userId)
-      const coordinate = async (
-        command: CredentialCommand
-      ): Promise<CredentialCoordinationResult> => {
-        const answer = await realtime.forward(`/credentials/${encodeURIComponent(credentialId)}`, {
-          method: "POST",
-          query: `?owner=${encodeURIComponent(CLOUD_CREATOR)}`,
-          body: JSON.stringify(command)
-        })
-        if (!answer.ok) throw new SandboxFailure(503, "Account sync is unavailable")
-        return decodeCoordination(await answer.json())
-      }
-      const token = await sandboxToken(
-        crypto,
-        coordinate,
-        services.runtime.clock,
-        services.runtime.newId,
-        reference,
-        rejected
-      )
-      return c.json(token)
+      return c.json(await issueSandboxToken(c.env, services, machine.userId, reference, rejected))
     })
 )
+
+export const issueSandboxToken = async (
+  env: CloudEnv,
+  services: SandboxServices,
+  userId: string,
+  reference: CredentialReference,
+  rejected?: string
+) => {
+  const credentialId = reference.id
+  const crypto = services.runtime.signIns
+  if (crypto === undefined) throw new SandboxFailure(503, "Sign-ins aren't available here")
+  const realtime = accountRealtime(env, userId)
+  const coordinate = async (command: CredentialCommand): Promise<CredentialCoordinationResult> => {
+    const answer = await realtime.forward(`/credentials/${encodeURIComponent(credentialId)}`, {
+      method: "POST",
+      query: `?owner=${encodeURIComponent(CLOUD_CREATOR)}`,
+      body: JSON.stringify(command)
+    })
+    if (!answer.ok) throw new SandboxFailure(503, "Account sync is unavailable")
+    return decodeCoordination(await answer.json())
+  }
+  return sandboxToken(
+    crypto,
+    coordinate,
+    services.runtime.clock,
+    services.runtime.newId,
+    reference,
+    rejected
+  )
+}
