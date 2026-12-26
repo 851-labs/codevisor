@@ -107,6 +107,7 @@ impl Peer {
                 match update {
                     PeerUpdate::Sidebar => {
                         if this.visible {
+                            this.refresh_palette_activity(cx);
                             cx.notify();
                         }
                     }
@@ -127,6 +128,7 @@ impl Peer {
                         if !activity_only {
                             this.reconcile_guest_tabs(connection, w, cx);
                         }
+                        this.refresh_palette_activity(cx);
                         if let Some(update) = origin.read(cx).bot_navigation.clone() {
                             this.bot_sidebar
                                 .update(cx, |sidebar, cx| sidebar.apply_navigation(&update, cx));

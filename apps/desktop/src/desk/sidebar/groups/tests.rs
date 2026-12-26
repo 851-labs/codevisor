@@ -289,6 +289,17 @@ fn cross_section_drag_uses_the_right_revision_and_only_the_destination_neighbour
 }
 
 #[test]
+fn terminal_activity_respects_the_workspace_status_preference() {
+    let (nav, mut state, _, _) = fixture(1);
+    let ws = &nav.workspaces[0];
+    let label =
+        |state: &ServerState| subtitle(state, ws, Some("inProgress"), "Project", false, None);
+    assert_eq!(label(&state), "Working · Project · handle-0");
+    state.row_details.remove(&RowDetail::Status);
+    assert_eq!(label(&state), "Project · handle-0");
+}
+
+#[test]
 fn subtitle_omits_project_heading_duplicate_branch_and_handle_matching_title() {
     let (mut nav, mut state, _, _) = fixture(1);
     let w = &mut nav.workspaces[0];

@@ -216,7 +216,9 @@ impl Desk {
                     window,
                     move |this, _, event: &TerminalEvent, w, cx| {
                         let title = match event {
-                            TerminalEvent::Title(title) => title.clone(),
+                            TerminalEvent::Title(title) => {
+                                Pane::normalize_live_title(title.clone()).unwrap_or_default()
+                            }
                             TerminalEvent::Exited(code) => format!("Terminal • exited {code}"),
                         };
                         this.live_title(&id, title, w, cx);

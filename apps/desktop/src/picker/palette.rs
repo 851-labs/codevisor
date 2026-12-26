@@ -76,6 +76,19 @@ impl Palette {
         self.results.height()
     }
 
+    pub(crate) fn refresh_workspaces(
+        &mut self,
+        lookup: impl Fn(desktop_core::ConnectionId, &str) -> super::Glyph,
+    ) -> bool {
+        let mut changed = false;
+        for section in &mut self.sections {
+            for choice in &mut section.choices {
+                changed |= choice.refresh_workspace(&lookup);
+            }
+        }
+        changed
+    }
+
     fn filter(&mut self, query: &str, window: &Window, cx: &mut Context<Self>) {
         if self.query == query {
             return;

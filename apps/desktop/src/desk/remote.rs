@@ -39,6 +39,7 @@ impl Desk {
         if changed {
             self.sandbox_suspended = suspended;
             self.nav.set_sandbox_suspended(suspended);
+            self.refresh_palette_activity(cx);
             if !self.loading && self.offline.is_none() {
                 self.publish_bot_navigation(cx);
                 self.refresh_agent_sources(w, cx);
@@ -129,6 +130,7 @@ impl Desk {
             });
         }
         self.configure_bots(cx);
+        self.refresh_palette_activity(cx);
         if self.restoring_selection() {
             cx.notify();
         }

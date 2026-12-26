@@ -1,3 +1,4 @@
+pub(super) mod activity;
 mod drag;
 mod git;
 mod groups;
