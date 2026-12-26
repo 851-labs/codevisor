@@ -36,6 +36,11 @@ fn both_draft_and_foreground_connections_check_the_live_device() {
         .confirm_identity(Some("one"), info(Some("one"), "instance"))
         .unwrap();
     assert_eq!(client.verified_server_id(), Some("server"));
+    assert!(client.matches_server("server", Some("instance"), Some("one")));
+    assert!(!client.matches_server("another", Some("instance"), Some("one")));
+    assert!(!client.matches_server("server", None, Some("one")));
+    assert!(!client.matches_server("server", Some("instance"), None));
+    assert!(!client.matches_server("server", Some("instance"), Some("two")));
     assert_eq!(client.machine_scope(&machine).as_deref(), Some("instance"));
     assert!(
         client
@@ -90,6 +95,7 @@ fn a_runner_needs_a_cloud_sandbox_binding_and_matching_device_before_use() {
     assert!(!clone.is_runner());
     let machine = client.confirm_identity(Some("cloud"), managed()).unwrap();
     assert_eq!(clone.runner_device(), Some("cloud"));
+    assert!(!clone.matches_server("cloud", None, Some("cloud")));
     assert!(machine.machine_id.is_none());
     assert_eq!(
         client.machine_scope(&machine).as_deref(),

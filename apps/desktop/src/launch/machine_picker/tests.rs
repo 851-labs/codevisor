@@ -323,3 +323,69 @@ fn refresh_keeps_the_highlight_by_identity_and_rejects_stale_actions() {
         None
     );
 }
+
+#[test]
+fn progressive_profiles_keep_the_first_machine_ready_during_a_slower_check() {
+    let mut results = Results::default();
+    let mut slow = profile("slow");
+    slow.availability = ChatAvailability::Checking;
+    let mut offline = profile("offline");
+    offline.availability = ChatAvailability::Unavailable("Its Mac is offline".into());
+    let list = catalog(vec![machine("mac")], vec![profile("vm"), slow, offline]);
+    results.search("vm");
+    results.refresh(list, true, &[]);
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results.item(0).unwrap().help(),
+        "Start a new sandbox from this profile"
+    );
+    assert_eq!(
+        choose(&results),
+        Some(Action::Emit(Event::Choose(Choice::Sandbox("vm".into()))))
+    );
+    results.search("slow");
+    assert_eq!(
+        results.item(0).unwrap().help(),
+        "Checking whether slow can start"
+    );
+    results.search("offline");
+    assert!(results.item(0).unwrap().help().contains("offline"));
+}
+
+#[test]
+fn progressive_profiles_preserve_an_explicit_management_shortcut() {
+    for action in [Target::ManageMachines, Target::ManageSandboxes] {
+        let mut results = Results::default();
+        results.search("studio");
+        results.navigate(if action == Target::ManageMachines {
+            Move::First
+        } else {
+            Move::Last
+        });
+        let mut profile = profile("Studio");
+        profile.availability = ChatAvailability::Checking;
+        results.refresh(catalog(vec![], vec![profile]), true, &[]);
+        assert_eq!(results.active, Some(action));
+        assert_eq!(results.len(), 1);
+    }
+}
+
+#[test]
+fn progressive_profiles_known_local_answer_survives_slow_peer_discovery() {
+    let mut results = Results::default();
+    let mut peer = machine("slow");
+    peer.availability = ChatAvailability::Checking;
+    results.refresh(
+        catalog(vec![machine("mac"), peer], vec![profile("vm")]),
+        true,
+        &[],
+    );
+    results.search("vm");
+    assert_eq!(
+        results.item(0).unwrap().help(),
+        "Start a new sandbox from this profile"
+    );
+    results.search("slow");
+    assert_eq!(results.item(0).unwrap().help(), "Checking slow");
+    assert!(choose(&results).is_none());
+}

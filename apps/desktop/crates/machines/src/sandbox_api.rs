@@ -20,6 +20,10 @@ pub(crate) enum Source {
 }
 
 impl Source {
+    pub(super) async fn availability(self, api: &Api) -> Result<Availability> {
+        self.get(api, "sandbox-profiles/availability").await
+    }
+
     pub fn for_operation(op: &Operation, data: &Data, signed_in: bool) -> Option<Self> {
         match op {
             Operation::Enable(_) => Some(Self::Cloud),
@@ -184,6 +188,7 @@ impl crate::CloudSession {
 
 #[derive(Clone, Copy)]
 pub(super) enum Scope {
+    Choices,
     Profiles,
     Settings,
 }
@@ -215,10 +220,17 @@ impl Snapshot {
             source.get(api, "sandbox-providers"),
             source.get(api, "sandbox-accounts"),
             source.get(api, "sandbox-profiles"),
-            source.get(api, "sandbox-profiles/availability"),
             async {
                 match scope {
-                    Scope::Profiles => Ok(Vec::new()),
+                    Scope::Choices => Ok(Availability {
+                        profiles: Vec::new(),
+                    }),
+                    Scope::Settings | Scope::Profiles => source.availability(api).await,
+                }
+            },
+            async {
+                match scope {
+                    Scope::Choices | Scope::Profiles => Ok(Vec::new()),
                     Scope::Settings => source.list(api).await,
                 }
             },

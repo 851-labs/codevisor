@@ -4,7 +4,7 @@ use super::{
     Choice, Event,
     choices::{Item, fold},
 };
-use desktop_machines::{ChatAvailability, ChatMachines};
+use desktop_machines::ChatMachines;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Target {
@@ -34,6 +34,7 @@ pub(super) struct Results {
     visible: Vec<usize>,
     query: String,
     pub active: Option<Target>,
+    automatic_footer: bool,
     pub loading: bool,
     pub warnings: String,
 }
@@ -42,10 +43,8 @@ impl Results {
     pub fn refresh(&mut self, mut catalog: ChatMachines, loading: bool, favorites: &[String]) {
         self.loading = loading;
         self.warnings = catalog.warnings.join("\n");
-        if loading {
-            for profile in &mut catalog.profiles {
-                profile.availability = ChatAvailability::Checking;
-            }
+        if loading && !catalog.checks_pending() {
+            catalog.reset_profile_checks();
         }
         self.items = Item::catalog(catalog);
         self.favorites(favorites);
@@ -87,12 +86,14 @@ impl Results {
         );
         self.visible
             .sort_by_key(|&i| self.items[i].rank.unwrap_or(usize::MAX));
-        if self
-            .active
-            .as_ref()
-            .is_some_and(|target| !self.enabled(target))
+        if self.automatic_footer
+            || self
+                .active
+                .as_ref()
+                .is_some_and(|target| !self.enabled(target))
         {
             self.active = None;
+            self.automatic_footer = false;
         }
         if self.active.is_none() && !self.query.is_empty() {
             self.active = self
@@ -102,6 +103,7 @@ impl Results {
                 .find(|item| item.enabled())
                 .map(|item| Target::Row(item.choice.clone()))
                 .or_else(|| (!self.loading).then_some(Target::ManageMachines));
+            self.automatic_footer = matches!(self.active, Some(Target::ManageMachines));
         }
     }
 
@@ -145,6 +147,7 @@ impl Results {
 
     pub fn hover(&mut self, target: Target, inside: bool) {
         if inside && self.enabled(&target) {
+            self.automatic_footer = false;
             self.active = Some(target);
         } else if self.query.is_empty() && self.active.as_ref() == Some(&target) {
             self.active = None;
@@ -171,6 +174,7 @@ impl Results {
             Move::Down => positions.find(|&i| current.is_none_or(|n| i > n)),
         };
         if let Some(index) = next.or(current) {
+            self.automatic_footer = false;
             self.active = Some(if let Some(item) = self.item(index) {
                 Target::Row(item.choice.clone())
             } else if index == count {

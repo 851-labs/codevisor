@@ -1,8 +1,5 @@
-use super::{
-    ChatAvailability, ChatMachine, ChatMachines, Creator, Host, SandboxProfile, machines::Peers,
-};
+use super::{ChatAvailability, ChatMachine, ChatMachines, SandboxProfile, checks::Checks};
 use crate::{
-    CloudSession,
     api::Data,
     catalog::{Catalog, Profile, ProfileStatus, cloud_hosted},
     fields::{Kind, Value},
@@ -49,51 +46,28 @@ impl Catalog {
 }
 
 impl ChatMachines {
-    pub(super) fn add_profiles(
-        &mut self,
-        data: &Data,
-        composer: &Host,
-        cloud: Option<&CloudSession>,
-        peers: &Peers,
-    ) {
+    pub(super) fn add_profiles(&mut self, data: &Data, checks: &mut Checks) {
         let mut seen = HashSet::new();
+        let signed_in = checks.cloud.is_some();
         for profile in &data.catalog.profiles {
             if profile.id.trim().is_empty() || !seen.insert(&profile.id) {
                 continue;
             }
             let placement = data.catalog.placement(profile);
-            let host_id = placement.id.unwrap_or(&composer.info.id);
+            let host_id = placement.id.unwrap_or(&checks.composer.info.id);
             let machine = self.machine(host_id);
-            let host = if host_id == composer.info.id {
-                Some(composer)
-            } else {
-                peers.get(host_id).map(|peer| &peer.host)
-            };
             let mut choice = SandboxProfile::from_profile(&data.catalog, profile, &placement);
             if placement.id.is_some() {
                 choice.host_name = machine.map(|m| m.name.clone());
             }
-            choice.availability =
-                availability(data, profile, &placement, machine, peers, cloud.is_some());
-            if matches!(
-                choice.availability,
-                ChatAvailability::Available | ChatAvailability::Full(_)
-            ) && let Some(host) = host
-            {
-                self.creators.insert(
-                    choice.id.clone(),
-                    Creator {
-                        composer: composer.clone(),
-                        host: host.clone(),
-                        cloud: cloud.cloned(),
-                        source: if choice.runs_in_cloud && cloud.is_some() {
-                            Source::Cloud
-                        } else {
-                            profile.source
-                        },
-                        profile: choice.clone(),
-                    },
-                );
+            choice.availability = availability(data, profile, &placement, machine, signed_in);
+            if choice.availability == ChatAvailability::Checking {
+                let source = if choice.runs_in_cloud && signed_in {
+                    Source::Cloud
+                } else {
+                    profile.source
+                };
+                checks.add(self.profiles.len(), &choice, source);
             }
             self.profiles.push(choice);
         }
@@ -194,7 +168,6 @@ fn availability(
     profile: &Profile,
     placement: &Placement<'_>,
     machine: Option<&ChatMachine>,
-    peers: &Peers,
     signed_in: bool,
 ) -> ChatAvailability {
     use ChatAvailability::*;
@@ -213,44 +186,16 @@ fn availability(
     if placement.required && placement.id.is_none() {
         return Unavailable("Choose a host in Sandbox Settings.".into());
     }
-    let Some(host) = machine.filter(|m| m.is_available()) else {
+    let Some(host) = machine.filter(|m| matches!(m.availability, Available | Checking)) else {
         return Unavailable("The sandbox host isn’t connected.".into());
     };
     if host.device_id.is_none() {
         return Unavailable("Connect this machine to your Codevisor account first.".into());
     }
-    let unsupported = placement
-        .capability
-        .is_some_and(|capability| !host.can_host(capability));
-    let cannot_run = || Unavailable(format!("{} can’t run this sandbox profile.", host.name));
-    let answers = if host.is_current {
-        &data.catalog.availability
-    } else {
-        let Some(answer) = peers
-            .get(&host.id)
-            .and_then(|peer| peer.availability.as_ref())
-        else {
-            return if unsupported {
-                cannot_run()
-            } else {
-                Unavailable("Couldn’t verify sandbox availability. Refresh to try again.".into())
-            };
-        };
-        &answer.profiles
-    };
-    let status = answers
-        .iter()
-        .find(|status| status.profile_id == profile.id);
-    if let Some(reason) = status.and_then(disabled) {
-        return reason;
-    }
-    if unsupported {
-        return cannot_run();
-    }
-    Available
+    Checking
 }
 
-fn disabled(answer: &ProfileStatus) -> Option<ChatAvailability> {
+pub(super) fn disabled(answer: &ProfileStatus) -> Option<ChatAvailability> {
     let reason = answer
         .disabled_reason
         .clone()

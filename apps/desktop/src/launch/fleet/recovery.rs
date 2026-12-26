@@ -24,7 +24,7 @@ impl Action {
 impl Launcher {
     fn sandbox_action(&self) -> Option<Action> {
         let plan = self.draft.sandbox.as_ref()?;
-        if self.fleet.loading_catalog()
+        if self.fleet.checking_profile(&plan.choice.profile)
             || self.fleet.waiting_for_connection()
             || self.readonly()
             || self.sandbox_unavailable().is_none()
@@ -109,6 +109,10 @@ mod tests {
         host.online = false;
         assert!(Pending::for_machine(&host, Purpose::SandboxHost).is_none());
         host.online = true;
+        host.availability = ChatAvailability::Checking;
+        assert!(Pending::for_machine(&host, Purpose::SandboxHost).is_none());
+        assert!(Pending::for_machine(&host, Purpose::Switch).is_none());
+        host.availability = ChatAvailability::Unavailable("Connect".into());
         host.connection_id = Some(
             desktop_core::Client::new("https://host.example.test", None)
                 .unwrap()

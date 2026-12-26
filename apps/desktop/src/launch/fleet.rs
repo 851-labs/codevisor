@@ -1,4 +1,5 @@
 mod direct;
+mod discovery;
 mod picker;
 mod recovery;
 mod routes;
@@ -45,7 +46,7 @@ impl Pending {
         let device = item.device_id.as_ref()?;
         (item.online
             && !item.is_current
-            && !item.is_available()
+            && matches!(item.availability, ChatAvailability::Unavailable(_))
             && item.connection_id.is_none()
             && !item.id.trim().is_empty()
             && !device.trim().is_empty())
@@ -91,6 +92,15 @@ impl Fleet {
 
     pub fn loading_catalog(&self) -> bool {
         self.loading.is_some()
+    }
+
+    pub fn checking_profile(&self, id: &str) -> bool {
+        self.loading_catalog()
+            && (!self.catalog.checks_pending()
+                || self
+                    .catalog
+                    .profile(id)
+                    .is_none_or(|profile| profile.availability == ChatAvailability::Checking))
     }
 
     pub fn waiting_for_connection(&self) -> bool {
@@ -282,72 +292,8 @@ impl Launcher {
             self.refresh_machine_picker(cx);
             return;
         };
-        let cloud = self.fleet.cloud.clone();
-        let peers = self
-            .fleet
-            .projects()
-            .into_iter()
-            .map(|(id, _, client)| (id, client))
-            .collect();
-        let source_id = source.machine.id.clone();
-        self.fleet.loading =
-            Some(run(
-                cx,
-                async move {
-                    source.verify().await?;
-                    let catalog = ChatMachines::load(source.client, cloud, peers).await?;
-                    anyhow::ensure!(
-                        catalog
-                            .machines
-                            .iter()
-                            .all(|row| !row.is_current || row.id == source_id),
-                        "The current machine changed."
-                    );
-                    Ok(catalog)
-                },
-                |this, result, cx| {
-                    this.fleet.loading = None;
-                    match result {
-                        Ok(catalog) => {
-                            this.fleet.catalog = catalog;
-                            if this
-                                .fleet
-                                .waiting
-                                .as_ref()
-                                .is_some_and(|pending| this.fleet.device(&pending.device).is_some())
-                                && let Some(pending) = this.fleet.waiting.take()
-                            {
-                                if this.fleet.catalog.machine(&pending.machine).is_some_and(
-                                    |item| {
-                                        item.is_available()
-                                            && item.device_id.as_ref() == Some(&pending.device)
-                                    },
-                                ) {
-                                    match pending.purpose {
-                                        Purpose::Switch => this.choose_machine(pending.machine, cx),
-                                        Purpose::SandboxHost => this.fleet.notice = None,
-                                    }
-                                } else {
-                                    this.fleet.notice = Some(
-                                        "The connected machine changed. Refresh the machine list."
-                                            .into(),
-                                    );
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            this.fleet.catalog = this.fleet.fallback(&this.draft.owner);
-                            if this.fleet.waiting.take().is_some()
-                                || matches!(this.menu, Some(Menu::Machine(_)))
-                                || this.draft.sandbox.is_some()
-                            {
-                                this.fleet.notice = Some(error.to_string());
-                            }
-                        }
-                    }
-                    this.refresh_machine_picker(cx);
-                },
-            ));
+        self.fleet.catalog.reset_profile_checks();
+        self.fleet.loading = Some(self.discover(source, cx));
         self.refresh_machine_picker(cx);
     }
 }
