@@ -122,16 +122,16 @@ impl Screen for Connect {
                     && ui.pane.network.available(false),
                 |body| {
                     let network = ui.pane.network;
-                    let row = ui
-                        .line("Connect over LAN", network.description(false))
-                        .child(network.control(false, ui.cx, move |pane, allowed, cx| {
-                            if pane.current_tab() == Machines
-                                && pane.machine.is_none()
-                                && pane.network == network
-                            {
-                                cx.emit(SettingsEvent::DirectPathsChanged(allowed));
-                            }
-                        }));
+                    let control = network.control(false, ui.cx, move |pane, allowed, cx| {
+                        if pane.current_tab() == Machines
+                            && pane.machine.is_none()
+                            && pane.network == network
+                        {
+                            cx.emit(SettingsEvent::DirectPathsChanged(allowed));
+                        }
+                    });
+                    let row =
+                        network.row(false, desktop_ui::LocalNetworkStatus::Normal, control, None);
                     body.child(ui.section("", vec![row]))
                 },
             )

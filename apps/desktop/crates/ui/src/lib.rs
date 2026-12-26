@@ -5,7 +5,7 @@ pub mod choices;
 pub mod clipboard;
 pub use activate::{ActionButton, Activate, Toggle};
 mod local_network;
-pub use local_network::LocalNetwork;
+pub use local_network::{LocalNetwork, ServerStatus as LocalNetworkStatus};
 #[cfg(target_os = "macos")]
 mod native;
 pub mod permissions;
