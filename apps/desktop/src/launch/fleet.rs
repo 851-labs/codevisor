@@ -1,3 +1,4 @@
+mod direct;
 mod picker;
 mod recovery;
 mod routes;
@@ -212,7 +213,7 @@ impl Launcher {
         self.sync_sandbox_route(w, cx);
         self.fleet.loading = None;
         self.fleet.catalog = self.fleet.fallback(&self.draft.owner);
-        self.fleet.dirty = self.fleet.can_connect();
+        self.fleet.dirty = self.fleet.can_connect() || self.direct_catalog().is_some();
         if self.fleet.waiting.is_some()
             || matches!(self.menu, Some(Menu::Machine(_)))
             || self.draft.sandbox.is_some()
@@ -254,7 +255,7 @@ impl Launcher {
         {
             self.refresh_machines(cx);
         } else {
-            self.fleet.dirty = self.fleet.can_connect();
+            self.fleet.dirty = self.fleet.can_connect() || self.direct_catalog().is_some();
             cx.notify();
         }
     }
@@ -265,9 +266,7 @@ impl Launcher {
         }
         self.fleet.dirty = false;
         if !self.fleet.can_connect() {
-            self.fleet.loading = None;
-            self.fleet.catalog = self.fleet.fallback(&self.draft.owner);
-            self.refresh_machine_picker(cx);
+            self.refresh_direct_profiles(cx);
             return;
         }
         let Some(source) = self

@@ -54,6 +54,8 @@ impl Shell {
                     } else {
                         self.machines_changed(w, cx);
                     }
+                } else if matches!(event, DeskEvent::SandboxProfilesChanged) {
+                    desk.update(cx, |desk, cx| desk.machines_changed(cx));
                 } else {
                     desk.update(cx, |desk, cx| desk.refresh_machine_settings(cx));
                 }

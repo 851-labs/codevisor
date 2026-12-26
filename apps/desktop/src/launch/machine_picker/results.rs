@@ -4,7 +4,7 @@ use super::{
     Choice, Event,
     choices::{Item, fold},
 };
-use desktop_machines::ChatMachines;
+use desktop_machines::{ChatAvailability, ChatMachines};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Target {
@@ -39,9 +39,14 @@ pub(super) struct Results {
 }
 
 impl Results {
-    pub fn refresh(&mut self, catalog: ChatMachines, loading: bool, favorites: &[String]) {
+    pub fn refresh(&mut self, mut catalog: ChatMachines, loading: bool, favorites: &[String]) {
         self.loading = loading;
         self.warnings = catalog.warnings.join("\n");
+        if loading {
+            for profile in &mut catalog.profiles {
+                profile.availability = ChatAvailability::Checking;
+            }
+        }
         self.items = Item::catalog(catalog);
         self.favorites(favorites);
     }

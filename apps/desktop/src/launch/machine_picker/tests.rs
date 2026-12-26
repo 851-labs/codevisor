@@ -163,6 +163,51 @@ fn online_remote_devices_can_request_connection_but_disabled_machines_are_skippe
 }
 
 #[test]
+fn refreshing_profiles_show_checking_without_losing_machine_or_favorite_selection() {
+    let mut results = Results::default();
+    let list = catalog(vec![machine("mac")], vec![profile("vm")]);
+    results.refresh(list.clone(), false, &["sandbox:vm".into()]);
+    results.navigate(Move::First);
+    let target = Some(Action::Emit(Event::Choose(Choice::Sandbox("vm".into()))));
+    assert_eq!(choose(&results), target);
+    results.refresh(list.clone(), true, &["sandbox:vm".into()]);
+    assert_eq!(
+        results.item(0).unwrap().help(),
+        "Checking whether vm can start"
+    );
+    assert_eq!(results.item(1).unwrap().help(), "Run this chat on mac");
+    assert_eq!(choose(&results), target);
+    results.refresh(list, false, &["sandbox:vm".into()]);
+    assert_eq!(
+        results.item(0).unwrap().help(),
+        "Start a new sandbox from this profile"
+    );
+    assert_eq!(choose(&results), target);
+}
+
+#[test]
+fn removing_the_last_profile_retires_its_keyboard_and_favorite_targets() {
+    let mut results = Results::default();
+    let choice = Choice::Sandbox("temp".into());
+    results.refresh(
+        catalog(vec![machine("mac")], vec![profile("temp")]),
+        false,
+        &[],
+    );
+    results.search("temp");
+    assert_eq!(
+        choose(&results),
+        Some(Action::Emit(Event::Choose(choice.clone())))
+    );
+    results.refresh(catalog(vec![machine("mac")], vec![]), false, &[]);
+    assert_eq!(results.len(), 0);
+    assert_eq!(results.action(&Target::Row(choice.clone())), None);
+    assert_eq!(results.action(&Target::Star(choice)), None);
+    results.search("");
+    assert_eq!(results.item(0).unwrap().name, "mac");
+}
+
+#[test]
 fn sandbox_profiles_report_capacity_and_checks_without_blocking_selection() {
     for (availability, help) in [
         (
