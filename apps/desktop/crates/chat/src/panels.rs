@@ -14,7 +14,16 @@ use crate::{
     session::{Goal, Plan},
 };
 
+pub(crate) type BotNotice = dyn Fn(&str, &gpui::App) -> Option<AnyElement>;
+
 impl ChatPane {
+    pub fn set_bot_notice(
+        &mut self,
+        render: impl Fn(&str, &gpui::App) -> Option<AnyElement> + 'static,
+    ) {
+        self.bot_notice = Some(Box::new(render));
+    }
+
     pub(crate) fn panels(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut panels = Vec::new();
         let runner = self.api.client.is_runner();
@@ -49,6 +58,11 @@ impl ChatPane {
                     .aria_label(message)
                     .into_any_element(),
             );
+        }
+        if self.bot == crate::BotState::Active
+            && let Some(render) = &self.bot_notice
+        {
+            panels.extend(render(&self.session_id, cx));
         }
         if let Some(error) = self.load_error.as_ref().or(self.capability_error.as_ref()) {
             panels.push(

@@ -9,13 +9,35 @@ use desktop_voice::{CallLauncher, CallTarget};
 use gpui::{AnyElement, App, Context};
 
 impl Desk {
-    pub(super) fn bot_call_controls(&self, cx: &Context<Self>) -> Vec<AnyElement> {
-        let Some(launcher) = self.bot_call(cx) else {
-            return Vec::new();
-        };
+    pub(in crate::desk) fn bind_call_notice(
+        chat: &mut desktop_chat::ChatPane,
+        desk: gpui::WeakEntity<Self>,
+    ) {
+        chat.set_bot_notice(move |session, cx| {
+            let current = desk.upgrade()?;
+            let active = current.read(cx);
+            active
+                .calls
+                .read(cx)
+                .failure_for(&active.machine.id, session)?;
+            let desk = desk.clone();
+            active.bot_call(cx)?.failure_notice(
+                &active.calls,
+                session,
+                move |cx| desk.upgrade()?.read(cx).bot_call(cx),
+                cx,
+            )
+        });
+    }
+
+    pub(super) fn bot_call_controls(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if !self.features.read(cx).voice() {
+            return None;
+        }
+        let launcher = self.bot_call(cx)?;
         let desk = cx.weak_entity();
         let sidebar = self.bot_sidebar.downgrade();
-        launcher.controls(
+        launcher.button(
             &self.calls,
             move |cx| desk.upgrade()?.read(cx).bot_call(cx),
             move |target, cx| {
@@ -30,8 +52,7 @@ impl Desk {
     fn bot_call(&self, cx: &App) -> Option<CallLauncher> {
         let bots = self.bots.as_ref()?;
         let enabled = self.features.read(cx).voice();
-        if !enabled
-            || !self.visible
+        if !self.visible
             || self.modal_open()
             || self.loading
             || self.offline.is_some()
@@ -49,12 +70,10 @@ impl Desk {
         let bot = bots.sidebar.read(cx).selected_home(workspace)?;
         let session = bot_session(&self.nav, workspace, pane, &self.machine.id)?;
         let target = call_target(&bot, self.client.connection_id(), session)?;
-        Some(CallLauncher::for_bot(
-            self.client.clone(),
-            bot.id,
-            target,
-            enabled,
-        ))
+        Some(
+            CallLauncher::for_bot(self.client.clone(), bot.id, target, enabled)
+                .with_installation(&self.installation),
+        )
     }
 }
 

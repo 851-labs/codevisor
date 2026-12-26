@@ -107,7 +107,15 @@ impl Desk {
         self.configure_chat(&chat, window, cx);
         Self::connect_file_editor(&chat, &pane.id, cx);
         let state = self.bot_state_on(connection, session, cx);
-        chat.update(cx, |pane, cx| pane.set_bot_state(state, window, cx));
+        #[cfg(feature = "voice")]
+        let local = (connection == self.client.connection_id()).then(|| cx.weak_entity());
+        chat.update(cx, |chat, chat_cx| {
+            #[cfg(feature = "voice")]
+            if let Some(desk) = local {
+                Self::bind_call_notice(chat, desk);
+            }
+            chat.set_bot_state(state, window, chat_cx);
+        });
         let drafts = self.profile.read(cx).drafts.clone();
         if connection == self.client.connection_id()
             && let Some(ws) = self.nav.workspace(&pane.workspace_id)
