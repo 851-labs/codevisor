@@ -131,7 +131,15 @@ impl Message {
                 }
             }
 
-            let target = pane.action_target(index, message, window, cx);
+            let target = match trigger {
+                Trigger::Pointer(point) => {
+                    let Some(target) = pane.pointer_target(index, point, window, cx) else {
+                        return menu;
+                    };
+                    target
+                }
+                _ => pane.action_target(index, message, window, cx),
+            };
             let owner = self.owner.clone();
             let action = move |add, window: &mut Window, cx: &mut App| {
                 let _ = owner.update(cx, |pane, cx| pane.message_action(&target, add, window, cx));

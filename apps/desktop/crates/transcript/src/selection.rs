@@ -1,3 +1,4 @@
+mod pointer;
 mod text;
 
 use crate::{

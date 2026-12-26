@@ -2310,6 +2310,7 @@ dependencies = [
  "tiny-skia",
  "tokio",
  "tokio-tungstenite",
+ "unicode-segmentation",
  "url",
 ]
 
