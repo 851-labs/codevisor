@@ -27,7 +27,7 @@ mod tests;
 mod updates;
 mod view;
 
-use crate::{drafts::Drafts, profile::ServerState};
+use crate::profile::{Profile, ServerState};
 use catalog::ModelSelection;
 use desktop_chat::{
     composer,
@@ -78,6 +78,7 @@ pub enum LaunchEvent {
 
 pub struct Launcher {
     draft: ActiveDraft,
+    profile: gpui::WeakEntity<Profile>,
     scope: String,
     fleet: fleet::Fleet,
     sandbox: sandbox::Setup,
@@ -113,12 +114,13 @@ impl Launcher {
     pub fn new(
         client: Client,
         owner: &crate::profile::sidebar::Owner,
-        drafts: Drafts,
+        profile: &Entity<Profile>,
         state: &ServerState,
         source: Origin,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let drafts = profile.read(cx).drafts.clone();
         if let Some(profile) = drafts.attachments.parent() {
             ModelPreferences::install(profile, cx);
         }
@@ -176,6 +178,7 @@ impl Launcher {
             editor,
             following: None,
             scope: owner.pending_scope(),
+            profile: profile.downgrade(),
             draft,
             fleet: Default::default(),
             sandbox: Default::default(),

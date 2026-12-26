@@ -211,6 +211,7 @@ impl Launcher {
         self.draft.sandbox = sandbox;
         self.draft.identity = Default::default();
         self.draft.target = target;
+        self.draft.machine_changed();
         self.client = route.client;
         self.remember_destination(cx);
         self.clear_destination_state(cx);

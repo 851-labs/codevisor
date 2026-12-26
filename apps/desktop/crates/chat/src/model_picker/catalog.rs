@@ -66,6 +66,23 @@ impl Catalog {
         }
     }
 
+    pub fn can_restore_on_switch(
+        &self,
+        carried: Option<&str>,
+        preferred: &(String, String),
+    ) -> bool {
+        self.current()
+            && !self.preferred_only()
+            && !self.harnesses.iter().any(|cap| {
+                Some(cap.harness.id.as_str()) == carried
+                    && (cap.harness.available() || cap.inspection_failed)
+            })
+            && self
+                .capability(&preferred.0)
+                .is_some_and(|cap| !cap.inspection_failed)
+            && self.find(preferred).is_some()
+    }
+
     pub fn current_model(&self, harness: &str) -> Option<Model> {
         let cap = self.capability(harness)?;
         if !cap.offers_models() {
@@ -233,6 +250,47 @@ pub(crate) fn capability_path(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn disabled_and_unready_harnesses_cannot_carry_a_model_to_the_destination() {
+        let catalog: Catalog = serde_json::from_value(json!({"harnesses":[
+            {"harness":{"id":"studio","enabled":true}},
+            {"harness":{"id":"disabled","enabled":false}},
+            {"harness":{"id":"unready","enabled":true,"readiness":{"state":"missing"}}},
+            {"harness":{"id":"uncertain","enabled":false},"inspectionFailed":true}
+        ]}))
+        .unwrap();
+        let fallback = ("studio".into(), String::new());
+        assert!(catalog.can_restore_on_switch(Some("disabled"), &fallback));
+        assert!(catalog.can_restore_on_switch(Some("unready"), &fallback));
+        assert!(!catalog.can_restore_on_switch(Some("uncertain"), &fallback));
+        assert!(
+            !catalog.can_restore_on_switch(Some("unready"), &("disabled".into(), String::new()))
+        );
+    }
+
+    #[test]
+    fn destination_defaults_only_replace_a_missing_harness_in_a_complete_catalog() {
+        let mut catalog: Catalog = serde_json::from_value(json!({"harnesses":[
+            {"harness":{"id":"studio","enabled":true},"configOptions":[
+                {"id":"model","name":"Model","currentValue":"large","options":[{"name":"Large","value":"large"}]}]},
+            {"harness":{"id":"assistant","enabled":true},"inspectionFailed":true}
+        ]})).unwrap();
+        let preferred = ("studio".into(), "large".into());
+        assert!(catalog.can_restore_on_switch(Some("absent"), &preferred));
+        assert!(catalog.can_restore_on_switch(None, &preferred));
+        assert!(!catalog.can_restore_on_switch(Some("studio"), &preferred));
+        assert!(!catalog.can_restore_on_switch(Some("assistant"), &preferred));
+        assert!(!catalog.can_restore_on_switch(Some("absent"), &("studio".into(), "gone".into())));
+        catalog.preferred_only = true;
+        assert!(!catalog.can_restore_on_switch(Some("absent"), &preferred));
+        catalog.preferred_only = false;
+        catalog.harnesses[0].inspection_failed = true;
+        assert!(!catalog.can_restore_on_switch(Some("absent"), &preferred));
+        catalog.harnesses[0].inspection_failed = false;
+        catalog.generation = Some(std::sync::Weak::new());
+        assert!(!catalog.can_restore_on_switch(Some("absent"), &preferred));
+    }
 
     #[test]
     fn current_model_uses_the_offered_value_on_the_matching_harness_only() {

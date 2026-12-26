@@ -159,6 +159,7 @@ impl Launcher {
 
     fn catalog_loaded(&mut self, catalog: Catalog, cx: &mut Context<Self>) {
         self.catalog.refresh(catalog);
+        self.resolve_machine_default(cx);
         self.promote_if_ready(cx);
         let preferred = self.selection.preferred(&self.draft);
         let retry = matches!(self.selection, ModelSelection::Retry { .. });
@@ -314,7 +315,9 @@ impl Launcher {
             self.configure(&exit, cx);
         }
         self.merge_commands(cx);
-        self.save_draft(cx);
+        if explicit || self.draft.initial.is_none() {
+            self.save_draft(cx);
+        }
         cx.notify();
     }
 

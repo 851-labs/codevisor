@@ -13,9 +13,8 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Launcher> {
-        let drafts = profile.read(cx).drafts.clone();
         let launcher =
-            cx.new(|cx| Launcher::new(client, owner, drafts, state, source.into(), window, cx));
+            cx.new(|cx| Launcher::new(client, owner, profile, state, source.into(), window, cx));
         cx.observe(&launcher, |desk, view, cx| desk.update_launch(&view, cx))
             .detach();
         Self::connect_harness_settings(&launcher, Launcher::connection, window, cx);

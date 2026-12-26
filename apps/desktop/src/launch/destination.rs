@@ -30,6 +30,31 @@ impl RememberedDestination {
 }
 
 impl Launcher {
+    pub(super) fn resolve_machine_default(&mut self, cx: &Context<Self>) {
+        if !self.draft.moved_model {
+            return;
+        }
+        let profile = self.profile.upgrade();
+        let preferred = self.fleet.route(&self.draft.machine).and_then(|route| {
+            if self.runner_destination()
+                || self.connection() != Some(route.client.connection_id())
+                || !matches!(self.selection, super::ModelSelection::Empty)
+            {
+                return None;
+            }
+            profile
+                .as_ref()?
+                .read(cx)
+                .preferences
+                .servers
+                .get(&route.scope)?
+                .preferred_model
+                .as_ref()
+        });
+        self.draft.resolve_machine_default(&self.catalog, preferred);
+        self.save_draft(cx);
+    }
+
     pub(super) fn remember_destination(&mut self, cx: &mut Context<Self>) {
         self.draft.initial = None;
         if self.draft.slot.is_some() || self.draft.target.pane().is_some() {
@@ -94,6 +119,7 @@ impl Launcher {
             self.draft.initial = None;
             return;
         };
+        let sandbox = saved.sandbox.clone();
         if composer.server != self.draft.owner {
             let project = cx
                 .try_global::<ProjectPreferences>()
@@ -102,11 +128,12 @@ impl Launcher {
             self.draft.target = Target::selected(project);
             self.draft.machine = composer.server.clone();
             self.draft.destination = Some(composer);
+            self.draft.preferred = None;
+            self.draft.parameters.clear();
+            self.draft.machine_changed();
         }
-        self.draft.sandbox = saved
-            .sandbox
-            .clone()
-            .map(|choice| choice.plan(&self.fleet.channel, Some(account.to_owned())));
+        self.draft.sandbox =
+            sandbox.map(|choice| choice.plan(&self.fleet.channel, Some(account.to_owned())));
         self.draft.initial = None;
     }
 }
