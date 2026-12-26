@@ -386,12 +386,6 @@ impl Desk {
         self.reveal_pane(pane, None, window, cx);
     }
 
-    fn remember_model(&mut self, key: (String, String), cx: &mut Context<Self>) {
-        self.state.preferred_model = Some(key);
-        self.apply_bot_options(cx);
-        self.save(cx);
-    }
-
     fn receive(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
         let previous = self.destination();
         let first = self.loading;

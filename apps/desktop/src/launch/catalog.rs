@@ -106,6 +106,40 @@ impl ModelSelection {
 }
 
 impl Launcher {
+    pub(crate) fn inherit_model(
+        &mut self,
+        connection: desktop_core::ConnectionId,
+        key: &(String, String),
+        cx: &mut Context<Self>,
+    ) {
+        if self.connection() != Some(connection)
+            || self.runner_destination()
+            || self.configuration_locked()
+            || self.attachments.staging()
+            || self.menu.is_some()
+            || matches!(
+                self.selection,
+                ModelSelection::Resolving { retry: Some(_), .. } | ModelSelection::Retry { .. }
+            )
+            || !self.draft.inherit_model(key, &self.editor.read(cx).value())
+        {
+            return;
+        }
+        self.loading = None;
+        self.selection = ModelSelection::Empty;
+        self.error = None;
+        if !self.draft.target.pending()
+            && !self.catalog.stale()
+            && let Some(model) = self.catalog.find(key)
+        {
+            self.resolve_model(model, false, cx);
+        } else if self.resolving.is_none() {
+            self.catalog = Catalog::default();
+            self.reload(cx);
+        }
+        self.merge_commands(cx);
+    }
+
     pub(crate) fn harnesses_changed(&mut self, cx: &mut Context<Self>) {
         if self.sending.is_some() {
             self.catalog.invalidate();
@@ -233,8 +267,12 @@ impl Launcher {
             return;
         };
         if explicit {
+            self.draft.keep_model();
             ModelPreferences::remember_model(&model, cx);
-            cx.emit(LaunchEvent::Preferred(model.key()));
+            cx.emit(LaunchEvent::Preferred(
+                self.client.connection_id(),
+                model.key(),
+            ));
         }
         let key = model.key();
         let same_harness = self.draft.preferred.as_ref().is_some_and(|k| k.0 == key.0);
@@ -308,7 +346,13 @@ impl Launcher {
                 }
                 setting.current_value.clone_from(value);
                 self.draft.parameters.insert(id.clone(), value.clone());
-                ModelPreferences::remember_setting(model, setting, cx);
+                self.draft.keep_model();
+                if ModelPreferences::remember_setting(model, setting, cx) {
+                    cx.emit(LaunchEvent::Preferred(
+                        self.client.connection_id(),
+                        model.key(),
+                    ));
+                }
             }
             PickerEvent::Mode(id) if !runner && config.set_mode(id) => {
                 self.draft.mode = Some(id.clone())

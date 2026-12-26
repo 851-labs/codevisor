@@ -36,6 +36,24 @@ impl Desk {
         launcher
     }
 
+    fn remember_model(
+        &mut self,
+        source: &Entity<Launcher>,
+        key: &(String, String),
+        cx: &mut Context<Self>,
+    ) {
+        if source != &self.home {
+            self.home.update(cx, |home, cx| {
+                home.inherit_model(self.client.connection_id(), key, cx);
+            });
+        }
+        if self.state.preferred_model.as_ref() != Some(key) {
+            self.state.preferred_model = Some(key.clone());
+            self.apply_bot_options(cx);
+            self.save(cx);
+        }
+    }
+
     fn launcher_event(
         &mut self,
         launcher: &Entity<Launcher>,
@@ -134,15 +152,14 @@ impl Desk {
                     self.save(cx);
                 }
             }
-            LaunchEvent::Preferred(key) => {
-                if let Some(connection) = launcher.read(cx).connection()
-                    && connection != self.client.connection_id()
-                {
-                    if let Some(peer) = self.peer(connection) {
-                        peer.update(cx, |peer, cx| peer.remember_model(key.clone(), cx));
-                    }
-                } else {
-                    self.remember_model(key.clone(), cx);
+            LaunchEvent::Preferred(connection, key) => {
+                if launcher.read(cx).connection() != Some(*connection) {
+                    return;
+                }
+                if *connection == self.client.connection_id() {
+                    self.remember_model(launcher, key, cx);
+                } else if let Some(peer) = self.peer(*connection) {
+                    peer.update(cx, |peer, cx| peer.remember_model(launcher, key, cx));
                 }
             }
             LaunchEvent::Settings => {

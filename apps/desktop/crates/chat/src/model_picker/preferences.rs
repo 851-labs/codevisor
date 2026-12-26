@@ -112,14 +112,16 @@ impl ModelPreferences {
         cx.default_global::<Self>().edit(Edit::Recent(model.into()));
     }
 
-    pub fn remember_setting(model: &Model, option: &crate::Setting, cx: &mut App) {
-        if option.model_setting() && option.offers(&option.current_value) {
-            cx.default_global::<Self>().edit(Edit::Setting(
-                model.into(),
-                option.id.clone(),
-                option.current_value.clone(),
-            ));
+    pub fn remember_setting(model: &Model, option: &crate::Setting, cx: &mut App) -> bool {
+        if !option.model_setting() || !option.offers(&option.current_value) {
+            return false;
         }
+        cx.default_global::<Self>().edit(Edit::Setting(
+            model.into(),
+            option.id.clone(),
+            option.current_value.clone(),
+        ));
+        true
     }
 
     pub fn settings(model: &Model, cx: &App) -> BTreeMap<String, String> {

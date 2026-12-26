@@ -19,6 +19,7 @@ pub struct LaunchDraft {
     pub(super) destination: Option<Destination>,
     sandbox: Option<super::sandbox::Plan>,
     model: Option<(String, String)>,
+    follows_model_defaults: bool,
     parameters: BTreeMap<String, String>,
     pub(super) identity: Identity,
     goal: bool,
@@ -99,6 +100,7 @@ pub(super) struct ActiveDraft {
     pub store: Drafts,
     pub target: Target,
     pub preferred: Option<(String, String)>,
+    follows_model_defaults: bool,
     pub parameters: BTreeMap<String, String>,
     pub files: Vec<StagedFile>,
     pub identity: Identity,
@@ -161,6 +163,8 @@ impl ActiveDraft {
             sandbox: saved.sandbox.filter(|_| home),
             store,
             target,
+            follows_model_defaults: saved.follows_model_defaults
+                || (saved.model.is_none() && saved.parameters.is_empty()),
             preferred: saved.model.or_else(|| state.preferred_model.clone()),
             parameters: saved.parameters,
             files: saved.files,
@@ -170,6 +174,33 @@ impl ActiveDraft {
             efforts: saved.efforts,
         };
         (draft, saved.text)
+    }
+
+    pub fn keep_model(&mut self) {
+        self.follows_model_defaults = false;
+    }
+
+    pub fn inherit_model(&mut self, key: &(String, String), text: &str) -> bool {
+        if !self.follows_model_defaults
+            || self.slot.is_some()
+            || self.target.pane().is_some()
+            || self.target.missing().is_some()
+            || self.destination.is_some()
+            || self.initial.is_some()
+            || self.sandbox.is_some()
+            || self.identity.pending_session().is_some()
+            || self.goal
+            || self.mode.is_some()
+            || !text.is_empty()
+            || !self.files.is_empty()
+            || !self.next.is_empty()
+        {
+            return false;
+        }
+        self.preferred = Some(key.clone());
+        self.parameters.clear();
+        self.save(text);
+        true
     }
 
     pub fn previous_effort(&self) -> Option<&str> {
@@ -243,6 +274,7 @@ impl ActiveDraft {
             || self.goal
             || self.mode.is_some()
             || self.identity.pending_session().is_some()
+            || (!self.follows_model_defaults && self.preferred.is_some())
             || !self.parameters.is_empty())
         .then(|| LaunchDraft {
             text: text.to_owned(),
@@ -254,6 +286,7 @@ impl ActiveDraft {
             missing: self.target.missing().cloned(),
             sandbox: self.sandbox.clone(),
             model: self.preferred.clone(),
+            follows_model_defaults: self.follows_model_defaults,
             parameters: self.parameters.clone(),
             identity: self.identity.clone(),
             goal: self.goal,
