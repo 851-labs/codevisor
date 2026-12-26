@@ -1,5 +1,6 @@
 mod git;
 mod guest;
+mod selection;
 
 use super::{LaunchEvent, Launcher, Route, Target, start::Start};
 use anyhow::{Context as _, Result, ensure};
@@ -17,6 +18,8 @@ pub(super) struct Plan {
     pub choice: Choice,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_account: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requires_review: bool,
     channel: String,
     reservation: Option<Reserved>,
 }
@@ -59,6 +62,7 @@ impl Choice {
         Plan {
             choice: self,
             cloud_account: account,
+            requires_review: false,
             channel: channel.into(),
             reservation: None,
         }
@@ -67,9 +71,11 @@ impl Choice {
 
 impl Plan {
     pub(super) fn matches(&self, profile: &SandboxProfile, account: Option<&str>) -> bool {
-        self.cloud_account
-            .as_deref()
-            .is_none_or(|id| Some(id) == account)
+        !self.requires_review
+            && self
+                .cloud_account
+                .as_deref()
+                .is_none_or(|id| Some(id) == account)
             && self.choice.profile == profile.id
             && self.choice.account == profile.account_id
             && self.choice.host == profile.host_machine_id
@@ -77,6 +83,10 @@ impl Plan {
     }
 
     fn request(&mut self, project: &str, harness: Option<String>) -> Result<SandboxRequest> {
+        ensure!(
+            !self.requires_review,
+            "Choose the sandbox profile again after connecting."
+        );
         let reservation = self.reservation.get_or_insert_with(|| Reserved {
             id: Uuid::new_v4().to_string(),
             project: project.to_owned(),
@@ -116,36 +126,6 @@ impl Setup {
 }
 
 impl Launcher {
-    pub(super) fn sandbox_unavailable(&self) -> Option<&str> {
-        let plan = self.draft.sandbox.as_ref()?;
-        if self.fleet.account.is_none() && cfg!(feature = "relay") {
-            return Some("Sign in to Codevisor Cloud to use this sandbox.");
-        }
-        if !self.routed() || !self.fleet.can_connect() {
-            return Some("Connect to an approved machine to use this sandbox.");
-        }
-        if self.fleet.loading_catalog() && plan.reservation.is_none() {
-            return Some("Checking sandbox availability…");
-        }
-        let Some(profile) = self.fleet.catalog.profile(&plan.choice.profile) else {
-            return Some(
-                "This sandbox profile is unavailable. Choose another destination or refresh.",
-            );
-        };
-        if !plan.matches(profile, self.fleet.account.as_deref()) {
-            return Some("This sandbox profile changed. Review it before sending.");
-        }
-        if plan.reservation.is_none() && !profile.is_available() {
-            return Some(
-                profile
-                    .availability
-                    .reason()
-                    .unwrap_or("Checking sandbox availability…"),
-            );
-        }
-        None
-    }
-
     pub(super) fn revoke_sandbox(&mut self, cx: &mut Context<Self>) {
         if self.draft.sandbox.is_some() {
             self.stop_sending();
@@ -201,44 +181,6 @@ impl Launcher {
             interactive: self.sandbox.interactive,
             ..Setup::default()
         };
-    }
-
-    pub(super) fn select_sandbox(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.configuration_locked() || self.draft.target.pane().is_some() || !self.routed() {
-            return;
-        }
-        self.cancel_machine_switch();
-        let Some(profile) = self.fleet.catalog.profile(id) else {
-            self.fleet.notice = Some("Refresh the sandbox profiles and try again.".into());
-            return;
-        };
-        if !self.fleet.can_connect() {
-            self.fleet.notice = Some("Connect to an approved machine to use this sandbox.".into());
-            return;
-        }
-        let plan =
-            Choice::from_profile(profile).plan(&self.fleet.channel, self.fleet.account.clone());
-        if self
-            .draft
-            .sandbox
-            .as_ref()
-            .is_some_and(|p| p.matches(profile, self.fleet.account.as_deref()))
-        {
-            self.fleet.notice = None;
-            self.sandbox.interactive = true;
-            self.remember_destination(cx);
-            self.prewarm_sandbox(cx);
-            return;
-        }
-        self.clear_sandbox(cx);
-        self.fleet.notice = None;
-        self.send_error = None;
-        self.draft.identity = Default::default();
-        self.draft.sandbox = Some(plan);
-        self.sandbox.interactive = true;
-        self.remember_destination(cx);
-        self.save_draft(cx);
-        self.prewarm_sandbox(cx);
     }
 
     pub(super) fn prewarm_sandbox(&mut self, cx: &mut Context<Self>) {

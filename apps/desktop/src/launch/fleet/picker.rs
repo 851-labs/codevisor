@@ -12,15 +12,18 @@ impl Launcher {
     }
 
     pub(in crate::launch) fn machine_control(&self, cx: &Context<Self>) -> Option<Popover> {
-        if !self.fleet.visible() && self.draft.sandbox.is_none() && self.draft.destination.is_none()
-        {
-            return None;
-        }
         let picker = if let Some(Menu::Machine(picker)) = &self.menu {
             Some(picker)
         } else {
             None
         };
+        if picker.is_none()
+            && !self.fleet.visible()
+            && self.draft.sandbox.is_none()
+            && self.draft.destination.is_none()
+        {
+            return None;
+        }
         let busy = self.fleet.switching() || self.fleet.waiting.is_some() || self.sandbox.busy();
         let trigger = machine_picker::trigger(
             &self.machine_choice(),

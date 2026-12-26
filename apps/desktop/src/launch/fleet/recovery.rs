@@ -31,7 +31,10 @@ impl Launcher {
         {
             return None;
         }
-        if self.fleet.account.is_none() && cfg!(feature = "relay") {
+        if !cfg!(feature = "relay") {
+            return Some(Action::Sandboxes);
+        }
+        if self.fleet.account.is_none() {
             return Some(Action::Account);
         }
         if !self.routed() || !self.fleet.can_connect() {

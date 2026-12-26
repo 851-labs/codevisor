@@ -1,4 +1,19 @@
 use super::*;
+
+#[test]
+fn a_profile_selected_before_machine_approval_cannot_reserve_after_relaunch() {
+    let mut plan: Plan = serde_json::from_value(serde_json::json!({
+        "profile":"profile", "provider":"tart", "channel":"stable", "requires_review":true
+    }))
+    .unwrap();
+    assert!(plan.request("project", None).is_err());
+    assert!(plan.reservation.is_none());
+    let mut restored: Plan = serde_json::from_slice(&serde_json::to_vec(&plan).unwrap()).unwrap();
+    assert!(restored.request("project", None).is_err());
+    let mut approved = plan.choice.plan("stable", Some("signed-in".into()));
+    assert!(approved.request("project", None).is_ok());
+}
+
 #[test]
 fn a_restored_reservation_reuses_the_same_sandbox_and_rejects_a_changed_project() {
     let mut plan = Choice {

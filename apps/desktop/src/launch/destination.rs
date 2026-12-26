@@ -68,6 +68,11 @@ impl Launcher {
         if !self.fleet.can_connect()
             || !self.routed()
             || self.client.is_runner()
+            || self
+                .draft
+                .sandbox
+                .as_ref()
+                .is_some_and(|plan| plan.requires_review)
             || self.draft.machine == self.draft.owner && self.draft.sandbox.is_none()
         {
             return None;
