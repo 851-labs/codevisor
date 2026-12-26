@@ -118,7 +118,7 @@ pub(crate) enum Pick {
     Config { id: String, value: String },
 }
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub(crate) struct Configuration {
     pub options: Vec<Setting>,
     pub modes: Option<Modes>,

@@ -54,6 +54,13 @@ impl ComposerDraft {
         self
     }
 
+    pub fn arm_goal(mut self) -> Self {
+        if self.goal == GoalMode::Off {
+            self.goal = GoalMode::Armed;
+        }
+        self
+    }
+
     pub fn with_quote_links(mut self, links: QuoteLinks) -> Self {
         self.quote_links = links;
         self
@@ -67,6 +74,10 @@ impl ComposerDraft {
         self.prompt.is_empty()
             && self.attachments.is_empty()
             && !matches!(self.goal, GoalMode::Editing { .. })
+    }
+
+    pub fn needs_handoff(&self) -> bool {
+        !self.is_empty() || self.goal == GoalMode::Armed
     }
 }
 
@@ -85,10 +96,7 @@ pub(crate) struct DraftState {
 
 impl DraftState {
     pub(crate) fn is_idle(&self) -> bool {
-        self.queue.is_none()
-            && self.saved.is_empty()
-            && self.saved.goal == GoalMode::Off
-            && self.pending_quotes.is_empty()
+        self.queue.is_none() && !self.saved.needs_handoff() && self.pending_quotes.is_empty()
     }
 
     pub fn queue_id(&self) -> Option<&str> {

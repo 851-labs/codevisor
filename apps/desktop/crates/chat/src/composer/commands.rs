@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, rc::Rc};
 
 mod draft;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ComposerConfig {
     configuration: Configuration,
     model_only: bool,
@@ -65,6 +65,13 @@ impl ComposerConfig {
         self.configuration
             .plan()
             .map(|(on, pick)| (on, event(pick)))
+    }
+
+    pub fn current_mode(&self) -> Option<&str> {
+        self.configuration
+            .modes
+            .as_ref()
+            .map(|mode| mode.current_mode_id.as_str())
     }
 
     pub fn mode_title(&self) -> Option<&str> {

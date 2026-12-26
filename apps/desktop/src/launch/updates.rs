@@ -144,6 +144,12 @@ impl Launcher {
     }
 
     pub(super) fn stop_sending(&mut self) {
+        if self.following_active() {
+            self.menu = None;
+        }
+        if let Some(next) = self.following.as_mut() {
+            next.cancel_handoff();
+        }
         self.sending = None;
         self.waiting = None;
         if let Some(id) = self.attachments.opening {

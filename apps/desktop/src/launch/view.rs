@@ -276,58 +276,84 @@ impl Launcher {
         self.bindings(card, cx)
     }
 
-    fn toolbar(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn model_bar(&self, row: Div, cx: &Context<Self>) -> Div {
+        let following = self.following_active();
         let runner = self.runner_destination();
-        let interactive = self.can_submit(cx);
-        let controls = match self.draft.identity.runner_config() {
-            Some(saved) => self.selection.staged_controls(saved),
-            None => self.selection.controls(runner),
+        let (controls, loading, goal) = if following {
+            let Some(selection) = self.next_selection() else {
+                return row;
+            };
+            if selection.model().is_none() {
+                return row;
+            }
+            (
+                selection.controls(false),
+                selection.pending(),
+                self.draft.next.goal,
+            )
+        } else {
+            let controls = match self.draft.identity.runner_config() {
+                Some(saved) => self.selection.staged_controls(saved),
+                None => self.selection.controls(runner),
+            };
+            let loading = (!self.draft.identity.runner_staged()
+                && (self.loading.is_some() || self.selection.pending()))
+                || (runner || self.draft.target.pending()) && self.resolving.is_some();
+            (controls, loading, self.draft.goal)
         };
         let initial =
             !self.models_ready() && self.model_picker().is_none() && controls.selected.is_none();
-        row()
+        row.when(!initial, |d| {
+            d.child(self.model_chip(PickerChip::Model(controls.selected), cx))
+        })
+        .when_some(controls.parameters, |d, summary| {
+            d.child(self.model_chip(PickerChip::Parameters(&summary), cx))
+        })
+        .when_some(controls.mode, |d, setting| {
+            d.child(self.model_chip(PickerChip::Mode(setting), cx))
+        })
+        .when(loading, |d| d.child(Spinner::new().xsmall()))
+        .when_some(controls.exit_plan, |d, exit| {
+            d.child(
+                composer::mode("Plan", IconName::Map, cx).on_click(cx.listener(
+                    move |this, _, w, cx| {
+                        if following {
+                            this.configure_next(&exit, cx);
+                        } else {
+                            this.configure(&exit, cx);
+                        }
+                        this.focus(w, cx);
+                    },
+                )),
+            )
+        })
+        .when(goal, |d| {
+            d.child(
+                composer::mode("Goal", IconName::Target, cx).on_click(cx.listener(
+                    move |this, _, w, cx| {
+                        if following {
+                            this.toggle_next_goal(cx);
+                        } else {
+                            this.toggle_goal(cx);
+                        }
+                        this.focus(w, cx);
+                    },
+                )),
+            )
+        })
+    }
+
+    fn toolbar(&self, cx: &Context<Self>) -> Div {
+        let interactive = self.can_submit(cx);
+        let bar = row()
             .h(px(26.))
             .text_size(px(12.))
             .min_w_0()
             .gap(px(10.))
-            .when(!runner, |d| d.child(self.attach_button(cx)))
-            .when(!initial, |d| {
-                d.child(self.model_chip(PickerChip::Model(controls.selected), cx))
-            })
-            .when_some(controls.parameters, |d, summary| {
-                d.child(self.model_chip(PickerChip::Parameters(&summary), cx))
-            })
-            .when_some(controls.mode, |d, setting| {
-                d.child(self.model_chip(PickerChip::Mode(setting), cx))
-            })
-            .when(
-                (!self.draft.identity.runner_staged()
-                    && (self.loading.is_some() || self.selection.pending()))
-                    || (runner || self.draft.target.pending()) && self.resolving.is_some(),
-                |d| d.child(Spinner::new().xsmall()),
-            )
-            .when_some(controls.exit_plan, |d, exit| {
-                d.child(
-                    composer::mode("Plan", IconName::Map, cx).on_click(cx.listener(
-                        move |this, _, w, cx| {
-                            this.configure(&exit, cx);
-                            this.focus(w, cx);
-                        },
-                    )),
-                )
-            })
-            .when(self.draft.goal, |d| {
-                d.child(
-                    composer::mode("Goal", IconName::Target, cx)
-                        .when(runner, |chip| {
-                            chip.role(Role::Button).aria_label("Turn off Goal")
-                        })
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            this.toggle_goal(cx);
-                            this.focus(w, cx);
-                        })),
-                )
-            })
+            .when(!self.runner_destination(), |d| {
+                d.child(self.attach_button(cx))
+            });
+        self.model_bar(bar, cx)
             .child(div().flex_1())
             .when(
                 self.sending.is_some() || matches!(self.promotion, Promotion::Running { .. }),

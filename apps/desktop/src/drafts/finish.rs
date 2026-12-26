@@ -67,7 +67,7 @@ impl Drafts {
                 return false;
             }
             if let Some(prior) = state.data.get(destination)
-                && ((!composer.is_empty() && prior.chats.contains_key(session))
+                && ((composer.needs_handoff() && prior.chats.contains_key(session))
                     || queued.is_some_and(|(id, _)| {
                         prior
                             .outboxes
@@ -84,7 +84,7 @@ impl Drafts {
                 return false;
             }
             let target = state.data.entry(destination.to_owned()).or_default();
-            if !composer.is_empty() {
+            if composer.needs_handoff() {
                 target.chats.insert(session.to_owned(), composer);
             }
             if let Some((instance, snapshot)) = queued {

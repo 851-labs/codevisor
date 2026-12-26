@@ -1,5 +1,5 @@
-use super::Launcher;
-use crate::controls::tool;
+use super::{Launcher, handoff::Handoff};
+use crate::controls::{pill, tool};
 use desktop_chat::composer;
 use desktop_transcript::QuotedPrompt;
 use desktop_ui::{Spinner, column, row};
@@ -20,7 +20,13 @@ impl Launcher {
     pub(in crate::launch) fn opening(&self, cx: &Context<Self>) -> Div {
         let first = self.editor.read(cx);
         let text = summary(&composer::prompt(first));
-        let status = if self.preparing_opening() {
+        let handoff = self.following.as_ref().map(|next| &next.handoff);
+        let delivered = matches!(handoff, Some(Handoff::Paused { .. }));
+        let status = if delivered {
+            "First message sent"
+        } else if matches!(handoff, Some(Handoff::Applying)) {
+            "Applying follow-up settings…"
+        } else if self.preparing_opening() {
             "Preparing attachments…"
         } else if self.draft.goal {
             "Setting goal…"
@@ -58,7 +64,7 @@ impl Launcher {
                     .role(Role::Status)
                     .aria_label(status)
                     .text_color(cx.theme().muted_foreground)
-                    .child(Spinner::new().small())
+                    .when(!delivered, |d| d.child(Spinner::new().small()))
                     .child(status)
                     .when_some(self.attachments.opening, |row, id| {
                         row.child(
@@ -79,6 +85,63 @@ impl Launcher {
         if !writing && pending.is_empty() {
             return None;
         }
+        match &next.handoff {
+            Handoff::Applying => return None,
+            Handoff::Paused { reason, .. } => {
+                let queued = !pending.queued.is_empty();
+                let retry = if queued {
+                    "Retry settings and send"
+                } else {
+                    "Retry settings"
+                };
+                let open = if queued {
+                    "Open chat without sending"
+                } else {
+                    "Open chat"
+                };
+                return Some(
+                    column()
+                        .gap(px(8.))
+                        .text_sm()
+                        .child(
+                            div()
+                                .id("pending-setting-error")
+                                .role(Role::Status)
+                                .aria_label(reason.clone())
+                                .child(reason.clone()),
+                        )
+                        .when(queued, |d| {
+                            d.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(match pending.queued.len() {
+                                        1 => "Your follow-up hasn’t been sent.".to_owned(),
+                                        n => format!("Your {n} follow-ups haven’t been sent."),
+                                    }),
+                            )
+                        })
+                        .child(
+                            row()
+                                .gap(px(8.))
+                                .flex_wrap()
+                                .child(
+                                    pill("retry-next-settings", retry, cx)
+                                        .child(retry)
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            this.resume_follow_ups(true, w, cx)
+                                        })),
+                                )
+                                .child(pill("skip-next-settings", open, cx).child(open).on_click(
+                                    cx.listener(|this, _, w, cx| {
+                                        this.resume_follow_ups(false, w, cx)
+                                    }),
+                                )),
+                        ),
+                );
+            }
+            Handoff::Editing => {}
+        }
         let label = if writing {
             "Queued after the first message"
         } else {
@@ -87,6 +150,39 @@ impl Launcher {
         let queue = column()
             .min_w_0()
             .gap(px(4.))
+            .when(
+                (pending.settings.is_some() || pending.goal)
+                    && (!writing
+                        || self
+                            .next_selection()
+                            .is_none_or(|s| !s.pending() && !s.ready())),
+                |queue| {
+                    queue.child(
+                        row()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .text_xs()
+                            .child(if writing {
+                                "Couldn’t load the follow-up settings."
+                            } else if pending.goal {
+                                "Draft goal"
+                            } else {
+                                "Follow-up settings saved"
+                            })
+                            .child(
+                                tool(
+                                    "clear-next-settings",
+                                    "Clear follow-up settings",
+                                    IconName::X,
+                                    cx,
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.clear_next_settings(cx)),
+                                ),
+                            ),
+                    )
+                },
+            )
             .when(!pending.queued.is_empty(), |d| {
                 d.child(
                     div()
@@ -214,12 +310,22 @@ impl Launcher {
         } else {
             self.can_queue(cx)
         };
-        let hint = self
-            .runner_destination()
-            .then(|| desktop_chat::validate_runner_message(&pending.text, false).err())
-            .flatten()
-            .filter(|_| !pending.text.trim().is_empty())
-            .unwrap_or("Follow-ups will queue after the first message.");
+        let hint = if pending.goal {
+            "Finish setting this goal when the chat opens."
+        } else if pending.settings.is_some() {
+            "Changes apply to the chat after the first message is sent."
+        } else {
+            self.runner_destination()
+                .then(|| desktop_chat::validate_runner_message(&pending.text, false).err())
+                .flatten()
+                .filter(|_| !pending.text.trim().is_empty())
+                .unwrap_or("Follow-ups will queue after the first message.")
+        };
+        let controls = row()
+            .min_w_0()
+            .gap(px(8.))
+            .text_size(px(12.))
+            .when(self.supports_files(), |d| d.child(self.attach_button(cx)));
         let card = desktop_chat::composer_surface(cx)
             .relative()
             .p(px(11.))
@@ -241,28 +347,24 @@ impl Launcher {
                     })),
             )
             .child(
-                row()
-                    .min_w_0()
-                    .gap(px(8.))
-                    .when(self.supports_files(), |d| d.child(self.attach_button(cx)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(hint),
-                    )
-                    .child(
-                        composer::send_button(enabled, cx)
-                            .aria_label("Queue follow-up")
-                            .when(enabled, |d| {
-                                d.on_click(cx.listener(|this, _, window, cx| {
-                                    this.queue_follow_up(window, cx)
-                                }))
-                            }),
-                    ),
+                self.model_bar(controls, cx).child(div().flex_1()).child(
+                    composer::send_button(enabled, cx)
+                        .aria_label("Queue follow-up")
+                        .when(enabled, |d| {
+                            d.on_click(
+                                cx.listener(|this, _, window, cx| this.queue_follow_up(window, cx)),
+                            )
+                        }),
+                ),
             )
             .when(self.show_commands(), |card| card.child(self.popup(cx)));
-        Some(queue.gap(px(8.)).child(self.bindings(card, cx)))
+        Some(
+            queue.gap(px(8.)).child(self.bindings(card, cx)).child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(hint),
+            ),
+        )
     }
 }
