@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process"
+
 import { describe, expect, it } from "vitest"
 
 import {
@@ -40,8 +42,29 @@ describe("base64url", () => {
     }
   })
 
-  it("rejects non-base64url input", () => {
-    expect(() => fromBase64Url("not valid!")).toThrow("invalid base64url input")
+  it("handles a 6 MiB archive slice within a 96 MiB heap", () => {
+    const script = `
+      import { toBase64Url, fromBase64Url } from "./index.ts"
+
+      const blocks = 2 * 1024 * 1024
+      const bytes = new Uint8Array(3 * blocks + 2)
+      const slice = bytes.subarray(1, -1).fill(255)
+      const expected = "_".repeat(4 * blocks)
+      const encoded = toBase64Url(slice)
+      const decoded = fromBase64Url(expected)
+      process.stdout.write(String(encoded === expected && Buffer.compare(decoded, slice) === 0))
+    `
+    const args = ["--max-old-space-size=96", "--input-type=module", "--eval", script]
+    const result = execFileSync(process.execPath, args, {
+      cwd: new URL(".", import.meta.url),
+      encoding: "utf8",
+      stdio: "pipe"
+    })
+    expect(result).toBe("true")
+  })
+
+  it.each(["not valid!", "AA==", "A", "AAAAA"])("rejects invalid base64url %j", (value) => {
+    expect(() => fromBase64Url(value)).toThrow("invalid base64url input")
   })
 })
 
