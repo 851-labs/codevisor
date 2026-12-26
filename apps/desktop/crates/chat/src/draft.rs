@@ -1,4 +1,7 @@
+mod deferred;
 mod files;
+
+pub(crate) use deferred::PendingQuotes;
 
 use std::mem;
 
@@ -77,11 +80,15 @@ struct QueueEdit {
 pub(crate) struct DraftState {
     saved: ComposerDraft,
     queue: Option<QueueEdit>,
+    pub(crate) pending_quotes: PendingQuotes,
 }
 
 impl DraftState {
     pub(crate) fn is_idle(&self) -> bool {
-        self.queue.is_none() && self.saved.is_empty() && self.saved.goal == GoalMode::Off
+        self.queue.is_none()
+            && self.saved.is_empty()
+            && self.saved.goal == GoalMode::Off
+            && self.pending_quotes.is_empty()
     }
 
     pub fn queue_id(&self) -> Option<&str> {
@@ -247,8 +254,15 @@ impl ChatPane {
     }
 
     pub(crate) fn retain_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Retained { draft, files }) = self.retention.take() {
+        if let Some(Retained {
+            draft,
+            files,
+            pending_quotes,
+        }) = self.retention.take()
+        {
             self.draft.saved = draft;
+            self.draft.pending_quotes = pending_quotes;
+            self.draft.pending_quotes.revalidate(self.bot);
             self.files = files;
             for file in &self.files {
                 Self::observe_file(file, cx);
@@ -266,8 +280,11 @@ impl ChatPane {
                 this.retention.save_question(question);
             }
             this.draft.leave_queue(&mut this.files);
-            this.retention
-                .save(mem::take(&mut this.draft.saved), mem::take(&mut this.files));
+            this.retention.save(Retained {
+                draft: mem::take(&mut this.draft.saved),
+                files: mem::take(&mut this.files),
+                pending_quotes: mem::take(&mut this.draft.pending_quotes),
+            });
         })
         .detach();
     }

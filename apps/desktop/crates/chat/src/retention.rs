@@ -8,7 +8,8 @@ use desktop_core::ConnectionId;
 use gpui::{App, Context, Entity, Global};
 
 use crate::{
-    ChatEvent, ChatPane, ComposerDraft, action::SessionApi, attachments::Chip, question::Draft,
+    ChatEvent, ChatPane, ComposerDraft, action::SessionApi, attachments::Chip,
+    draft::PendingQuotes, question::Draft,
 };
 
 pub fn clear_retained_drafts(
@@ -42,9 +43,11 @@ impl SessionKey {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct Retained {
     pub draft: ComposerDraft,
     pub files: Vec<Entity<Chip>>,
+    pub pending_quotes: PendingQuotes,
 }
 
 const SAVED_QUESTIONS: usize = 32;
@@ -96,17 +99,16 @@ impl Retention {
             .remove(&self.key)
     }
 
-    pub fn save(&self, draft: ComposerDraft, files: Vec<Entity<Chip>>) {
+    pub fn save(&self, content: Retained) {
         let Some(entries) = self.entries.upgrade() else {
             return;
         };
         let mut entries = entries.borrow_mut();
-        if draft.is_empty() && files.is_empty() {
+        if content.draft.is_empty() && content.files.is_empty() && content.pending_quotes.is_empty()
+        {
             entries.drafts.remove(&self.key);
         } else {
-            entries
-                .drafts
-                .insert(self.key.clone(), Retained { draft, files });
+            entries.drafts.insert(self.key.clone(), content);
         }
     }
 
@@ -152,8 +154,12 @@ impl Retention {
         }
     }
 
+    pub fn active(&self) -> bool {
+        self.entries.strong_count() != 0
+    }
+
     pub fn emit(&self, event: ChatEvent, cx: &mut Context<ChatPane>) {
-        if self.entries.strong_count() != 0 {
+        if self.active() {
             cx.emit(event);
         }
     }
@@ -172,15 +178,46 @@ mod tests {
         serde_json::from_value(json!({"prompt":"unfinished"})).unwrap()
     }
 
+    fn retained() -> Retained {
+        Retained {
+            draft: draft(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn deferred_quote_alone_reopens_once_and_disconnect_invalidates_delayed_callbacks() {
+        let client = Client::new("https://example.invalid", None).unwrap();
+        let key = SessionKey::new(&SessionApi::new(client.clone(), "chat"));
+        let mut store = Drafts::default();
+        let first = store.open(key.clone());
+        let quote = r#"<codevisor-quote role="assistant" message="one">text</codevisor-quote>"#;
+        let mut kept = Retained::default();
+        kept.pending_quotes
+            .push(quote.into(), crate::BotState::Ordinary);
+        first.save(kept);
+        let other = store.open(SessionKey::new(&SessionApi::new(client, "other")));
+        assert!(other.take().is_none());
+        let reopened = store.open(key.clone());
+        assert!(reopened.active());
+        let mut kept = reopened.take().unwrap();
+        assert!(reopened.take().is_none());
+        assert_eq!(kept.pending_quotes.take(crate::BotState::Ordinary), [quote]);
+        kept.pending_quotes
+            .push(quote.into(), crate::BotState::Ordinary);
+        store.retire(Some(key.connection()));
+        assert!(!reopened.active());
+        reopened.save(kept);
+        assert!(store.open(key).take().is_none());
+    }
+
     #[test]
     fn only_clones_of_the_same_connection_and_session_share_retained_content() {
         let url = "http://127.0.0.1:1234";
         let client = Client::new(url, Some("fixture-one".into())).unwrap();
         let mut store = Drafts::default();
         let key = |client, id| SessionKey::new(&SessionApi::new(client, id));
-        store
-            .open(key(client.clone(), "chat"))
-            .save(draft(), Vec::new());
+        store.open(key(client.clone(), "chat")).save(retained());
         for other in [
             Client::new(url, Some("fixture-two".into())).unwrap(),
             Client::new(url, None).unwrap(),
@@ -201,14 +238,14 @@ mod tests {
         let mut store = Drafts::default();
         let key = SessionKey::new(&SessionApi::new(client, "chat"));
         let old = store.open(key.clone());
-        old.save(draft(), Vec::new());
+        old.save(retained());
         store.retire(None);
         let new = store.open(key);
         assert!(new.take().is_none());
-        old.save(draft(), Vec::new());
+        old.save(retained());
         assert!(new.take().is_none());
-        new.save(draft(), Vec::new());
-        old.save(ComposerDraft::default(), Vec::new());
+        new.save(retained());
+        old.save(Retained::default());
         assert_eq!(new.take().unwrap().draft, draft());
     }
 
@@ -221,11 +258,11 @@ mod tests {
         let mut store = Drafts::default();
         let (first, second) = (key(), key());
         let stale = store.open(first.clone());
-        stale.save(draft(), vec![]);
-        store.open(second.clone()).save(draft(), vec![]);
+        stale.save(retained());
+        store.open(second.clone()).save(retained());
         store.retire(Some(first.connection()));
         let reopened = store.open(first);
-        stale.save(draft(), vec![]);
+        stale.save(retained());
         assert!(reopened.take().is_none());
         assert_eq!(store.open(second).take().unwrap().draft, draft());
     }

@@ -128,7 +128,15 @@ impl Render for ChatPane {
                     )
                 });
         }
-        let approval = self.question.as_ref().is_some_and(|q| !q.request.in_turn());
+        let approval = self.showing_approval();
+        let mut waiting = None;
+        if !self.draft.pending_quotes.is_empty() && self.retention.active() {
+            if self.can_insert_deferred_quotes(cx) {
+                cx.defer_in(window, Self::insert_deferred_quotes);
+            } else {
+                waiting = self.draft.pending_quotes.notice();
+            }
+        }
         let compact = self.compact_bot();
         let dock = column()
             .w_full()
@@ -138,6 +146,14 @@ impl Render for ChatPane {
             .pb(px(16.))
             .gap(px(8.))
             .children(self.panels(cx))
+            .when_some(waiting, |dock, text| {
+                dock.child(
+                    desktop_ui::muted(text.clone(), cx)
+                        .id("pending-quotes")
+                        .role(gpui::Role::Status)
+                        .aria_label(text),
+                )
+            })
             .when_some(self.child_agents.clone(), |dock, agents| {
                 if compact {
                     dock.child(div().pl(px(compact::INSET)).child(agents))
@@ -187,8 +203,39 @@ impl Render for ChatPane {
 }
 
 impl ChatPane {
+    pub(crate) fn showing_approval(&self) -> bool {
+        self.question.as_ref().is_some_and(|q| !q.request.in_turn())
+    }
+
+    pub(crate) fn editor_locked(&self) -> bool {
+        self.saving() || self.busy == Some(Busy::Answer)
+    }
+
     fn composer_readonly(&self, cx: &App) -> bool {
-        !self.can_compose(cx) || self.saving() || self.busy == Some(Busy::Answer)
+        !self.can_compose(cx) || self.editor_locked()
+    }
+
+    fn can_insert_deferred_quotes(&self, cx: &App) -> bool {
+        self.draft.editing_message()
+            && !self.showing_approval()
+            && !self.composer_readonly(cx)
+            && !self.editor.read(cx).is_composing()
+    }
+
+    fn insert_deferred_quotes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.retention.active() || !self.can_insert_deferred_quotes(cx) {
+            return;
+        }
+        let pending = self.draft.deferred_quotes(self.bot);
+        if pending.is_empty() {
+            return;
+        }
+        self.editor.update(cx, |editor, cx| {
+            for text in pending {
+                quotes::insert(editor, text, window, cx);
+            }
+        });
+        self.editor_changed(cx);
     }
 
     fn composer(&self, compact: bool, cx: &mut Context<Self>) -> Div {

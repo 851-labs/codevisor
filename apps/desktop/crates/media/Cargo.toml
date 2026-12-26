@@ -46,7 +46,7 @@ hayro = { workspace = true, features = ["embed-fonts", "embed-cmaps"] }
 cc = "1"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-raw-window-handle = "0.6"
+raw-window-handle = { version = "0.6", features = ["std"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com = "0.39"
