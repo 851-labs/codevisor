@@ -23,7 +23,8 @@ fn an_older_login_response_keeps_folders_that_arrived_during_sign_in() {
         Completion::SignIn
     );
     assert!(!setup.finished_questions());
-    assert!(setup.finish_sign_in());
+    assert!(setup.finish_sign_in(Step::Done));
+    assert_eq!(setup.models, Step::Done);
     assert!(matches!(setup.question(), Some(Question::Folder(folder)) if folder.id == "late"));
     let decline = setup
         .answer(setup.question().unwrap().decline(), 3)

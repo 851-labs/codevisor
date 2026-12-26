@@ -37,7 +37,7 @@ pub(super) struct Account {
     organization_id: Option<String>,
     pub auth_state: String,
     profile_kind: String,
-    is_active: bool,
+    pub(super) is_active: bool,
     can_login: bool,
     can_logout: bool,
 }
@@ -161,10 +161,10 @@ impl Account {
 }
 
 impl Auth {
-    pub async fn load(&mut self, id: &str, host: &Host, remote: bool) -> Result<()> {
+    pub async fn load(&mut self, page: &AccountPage, remote: bool) -> Result<()> {
         self.validate_methods()?;
-        self.filter_methods(id, remote);
-        self.accounts = list(host, id).await?;
+        self.filter_methods(&page.id, remote);
+        self.accounts = load_accounts(&page.host, page.account_api()).await?;
         Ok(())
     }
 
@@ -219,7 +219,7 @@ impl Auth {
             .min_by_key(|a| (a.empty_default(), !a.is_active))
     }
 
-    pub fn requested_sign_in(&self, h: &Harness, host: &Host) -> Option<Action> {
+    pub fn requested_sign_in(&self, h: &Harness, page: &AccountPage) -> Option<Action> {
         if h.id == "codex" && self.login_methods.is_empty() {
             return None;
         }
@@ -227,7 +227,7 @@ impl Auth {
         if account.is_none() && !self.supports_multiple_accounts {
             return None;
         }
-        let target = Target::new(h, host, account);
+        let target = Target::new(h, page, account);
         if self.login_methods.len() <= 1 {
             return Some(target.start(self.login_methods.first()));
         }
@@ -256,7 +256,7 @@ impl Auth {
         }))
     }
 
-    pub fn section(&self, ui: &Ui, h: &Harness, host: &Host) -> Div {
+    pub fn section(&self, ui: &Ui, h: &Harness, page: &AccountPage) -> Div {
         let mut rows = vec![];
         if let Some(notice) = &self.notice {
             rows.push(ui.note(notice.message.clone()));
@@ -267,10 +267,10 @@ impl Auth {
             .filter(|a| !a.empty_default())
             .collect();
         for account in &accounts {
-            rows.push(self.row(ui, h, host, account));
+            rows.push(self.row(ui, h, page, account));
         }
         if accounts.is_empty() {
-            if let Some(sign_in) = self.requested_sign_in(h, host) {
+            if let Some(sign_in) = self.requested_sign_in(h, page) {
                 rows.push(
                     ui.line("Not signed in", format!("Sign in to use {}.", h.name))
                         .child(
@@ -283,9 +283,9 @@ impl Auth {
                 rows.push(ui.note(self.status()));
             }
         } else if self.supports_multiple_accounts {
-            rows.push(ui.actions().child(self.sign_in_control(ui, h, host, None)));
+            rows.push(ui.actions().child(self.sign_in_control(ui, h, page, None)));
         }
-        let refresh = host.save(Call::Post(
+        let refresh = page.host.save(Call::Post(
             format!("/v1/harnesses/auth/refresh?harnessId={}", segment(&h.id)),
             json!({}),
         ));
@@ -300,10 +300,10 @@ impl Auth {
         &self,
         ui: &Ui,
         h: &Harness,
-        host: &Host,
+        page: &AccountPage,
         account: Option<&Account>,
     ) -> gpui::AnyElement {
-        let target = Target::new(h, host, account);
+        let target = Target::new(h, page, account);
         let (id, label, description) = match account {
             Some(a) => (
                 format!("login-{}", a.id),
@@ -330,9 +330,9 @@ impl Auth {
             .into_any_element()
     }
 
-    fn row(&self, ui: &Ui, h: &Harness, host: &Host, account: &Account) -> Div {
+    fn row(&self, ui: &Ui, h: &Harness, page: &AccountPage, account: &Account) -> Div {
         use gpui_kit_assets::IconName;
-        let path = AccountApi::member(&h.id, &account.id);
+        let path = page.account_api().for_member(&account.id);
         let mark = if account.is_active {
             IconName::CircleCheck
         } else {
@@ -347,14 +347,18 @@ impl Auth {
             && !account.satisfied()
             && !(h.id == "codex" && self.login_methods.is_empty())
         {
-            row = row.child(self.sign_in_control(ui, h, host, Some(account)));
+            row = row.child(self.sign_in_control(ui, h, page, Some(account)));
         }
         if !account.is_active && account.satisfied() {
             row = row.child(
                 ui.button(
                     format!("activate-{}", account.id),
                     "Use",
-                    host.save(path.activate()),
+                    if page.scope == Scope::ClaudeSetup {
+                        page.activate(path.clone())
+                    } else {
+                        page.host.save(path.activate())
+                    },
                 )
                 .accessibility_label(format!("Use {}", account.label)),
             );
@@ -363,13 +367,16 @@ impl Auth {
             format!("account-{}", account.id),
             "More",
             format!("More account actions for {}", account.label),
-            account.commands(h, host, &path),
+            account.commands(h, &page.host, &path),
         ))
     }
 }
 
 pub(super) async fn list(host: &Host, id: &str) -> Result<Vec<Account>> {
-    let api = AccountApi::new(id);
+    load_accounts(host, AccountApi::new(id)).await
+}
+
+async fn load_accounts(host: &Host, api: AccountApi) -> Result<Vec<Account>> {
     let accounts: Vec<Account> = host.send(api.list()).await?;
     let mut seen = std::collections::HashSet::new();
     anyhow::ensure!(

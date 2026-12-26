@@ -235,6 +235,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn claude_setup_binds_local_accounts_while_settings_keeps_shared_accounts() {
+        let client = Client::new("http://127.0.0.1:4001", None).unwrap();
+        let mut routes = HarnessRoutes::default();
+        routes.replace(vec![("desk".into(), client.clone())]);
+        let host = routes.current(&client).unwrap();
+        let setup = AccountPage::claude_setup(host.clone());
+        let settings = AccountPage::new(host, "claude-code");
+        assert!(matches!(
+            settings.account_api().list(),
+            Call::PostField(_, _, "accounts")
+        ));
+        assert!(
+            matches!(setup.account_api().list(), Call::Get(path) if path == "/v1/harnesses/claude-code/accounts")
+        );
+        assert!(!setup.same_account(&settings));
+        assert!(setup.connected_to(&client));
+        let replacement = Client::new("http://127.0.0.1:4001", None).unwrap();
+        assert!(!setup.connected_to(&replacement));
+        routes.replace(vec![("desk".into(), replacement.clone())]);
+        assert!(!setup.connected_to(&client));
+        let relay = Client::remote("http://127.0.0.1:4002", "test".into()).unwrap();
+        routes.replace(vec![("guest".into(), relay.clone())]);
+        let guest = routes.current(&relay).unwrap();
+        assert!(!AccountPage::claude_setup(guest).connected_to(&relay));
+    }
+
+    #[tokio::test]
     async fn current_machine_opens_account_management_in_the_harness_scope() {
         let client = Client::new("http://127.0.0.1:4001", None).unwrap();
         let mut routes = HarnessRoutes::default();

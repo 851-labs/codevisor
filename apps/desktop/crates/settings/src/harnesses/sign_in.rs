@@ -3,15 +3,14 @@ use accounts::{Account, Method};
 
 #[derive(Clone)]
 pub(super) struct Target {
-    host: Host,
-    harness: String,
+    page: AccountPage,
     name: String,
     account_id: Option<String>,
 }
 
 #[derive(Clone)]
 struct Login {
-    host: Host,
+    page: AccountPage,
     account: AccountApi,
     name: String,
     draft: Option<Account>,
@@ -51,10 +50,9 @@ enum Step {
 }
 
 impl Target {
-    pub fn new(harness: &Harness, host: &Host, account: Option<&Account>) -> Self {
+    pub fn new(harness: &Harness, page: &AccountPage, account: Option<&Account>) -> Self {
         Self {
-            host: host.clone(),
-            harness: harness.id.clone(),
+            page: page.clone(),
             name: harness.name.clone(),
             account_id: account.map(|a| a.id.clone()),
         }
@@ -70,10 +68,13 @@ impl Target {
         let target = self.clone();
         let id = method.id.clone();
         let note = method.description.clone().unwrap_or_default();
-        let destination = if AccountApi::new(&self.harness).shared_accounts() {
-            format!("This saves a shared sign-in through {}.", self.host.name)
+        let destination = if self.page.account_api().shared_accounts() {
+            format!(
+                "This saves a shared sign-in through {}.",
+                self.page.host.name
+            )
         } else {
-            format!("This saves the key on {}.", self.host.name)
+            format!("This saves the key on {}.", self.page.host.name)
         };
         Action::edit(move || {
             let target = target.clone();
@@ -92,6 +93,9 @@ impl Target {
     fn login(&self, body: Value) -> Action {
         let target = self.clone();
         Action::new(move |pane, cx| {
+            if !target.page.current_in(pane) {
+                return;
+            }
             let target = target.clone();
             let body = body.clone();
             pane.run(
@@ -99,7 +103,12 @@ impl Target {
                 async move {
                     let login = target.prepare().await?;
                     let api_key = body.get("apiKey").is_some();
-                    match login.host.send::<Flow>(login.account.login(body)).await {
+                    match login
+                        .page
+                        .host
+                        .send::<Flow>(login.account.login(body))
+                        .await
+                    {
                         Ok(flow) => {
                             anyhow::ensure!(
                                 valid_id(&flow.id)
@@ -121,19 +130,19 @@ impl Target {
 
     async fn prepare(self) -> Result<Login> {
         let (account, draft) = if let Some(id) = self.account_id {
-            (AccountApi::member(&self.harness, &id), None)
+            (self.page.account_api().for_member(&id), None)
         } else {
-            let api = AccountApi::new(&self.harness);
-            let created: Account = self.host.send(api.create(None)).await?;
+            let api = self.page.account_api();
+            let created: Account = self.page.host.send(api.create(None)).await?;
             anyhow::ensure!(
                 api.accepts(&created) && created.fresh_draft(),
                 "Unexpected sign-in draft"
             );
-            let account = AccountApi::member(&self.harness, &created.id);
+            let account = api.for_member(&created.id);
             (account, Some(created))
         };
         Ok(Login {
-            host: self.host,
+            page: self.page,
             account,
             name: self.name,
             draft,
@@ -146,15 +155,15 @@ impl Login {
         let Some(created) = &self.draft else {
             return Ok(());
         };
-        let current: Account = self.host.send(self.account.probe()).await?;
+        let current: Account = self.page.host.send(self.account.probe()).await?;
         if self.account.accepts(&current) && current.is_empty_draft(created) {
-            self.host.send::<Value>(self.account.remove()).await?;
+            self.page.host.send::<Value>(self.account.remove()).await?;
         }
         Ok(())
     }
 
     fn present(self, flow: Flow, pane: &mut SettingsPane, cx: &mut Context<SettingsPane>) {
-        if !self.host.connected() {
+        if !self.page.current_in(pane) {
             return;
         }
         let mut open = None;
@@ -183,9 +192,9 @@ impl Login {
                 .field(Field::new("device", "Verification code").info(user_code.clone()))
                 .extra("Copy Code", Action::copy(user_code, "Code copied."))
                 .extra("Open Browser", Action::link(verification_url)),
-            Step::Terminal { .. } if !self.host.current() => self.wait_form().note(format!(
+            Step::Terminal { .. } if !self.page.host.current() => self.wait_form().note(format!(
                 "Complete sign-in in the terminal on {}.",
-                self.host.name
+                self.page.host.name
             )),
             Step::Terminal {
                 terminal_id,
@@ -206,10 +215,10 @@ impl Login {
         let cancel = self.account.cancel(&flow.id);
         let login = self.clone();
         form = form.cancel(async move {
-            login.host.send::<Value>(cancel).await?;
+            login.page.host.send::<Value>(cancel).await?;
             login.discard_draft().await
         });
-        form.poll = Some(self.host.clone().watch(
+        form.poll = Some(self.page.host.clone().watch(
             self.account.probe(),
             cx,
             |account: &Account| account.satisfied() || account.auth_state == "error",
@@ -227,7 +236,7 @@ impl Login {
             let login = login.clone();
             let call = login.account.answer(&id, v.text("code"));
             let expected = (id.clone(), account_id.clone());
-            let host = login.host.clone();
+            let host = login.page.host.clone();
             Ok(host.then(call, move |pane, flow: Flow, cx| {
                 if flow.id != expected.0 || flow.account_id != expected.1 {
                     pane.error = Some(
@@ -254,7 +263,7 @@ impl Login {
             "Check Sign-In",
             move |_| {
                 let login = login.clone();
-                let host = login.host.clone();
+                let host = login.page.host.clone();
                 Ok(host.then(login.account.probe(), move |pane, account, cx| {
                     login.checked(account, pane, cx)
                 }))
@@ -263,7 +272,7 @@ impl Login {
     }
 
     fn checked(&self, account: Account, pane: &mut SettingsPane, cx: &mut Context<SettingsPane>) {
-        if !self.host.connected() || !self.account.accepts(&account) {
+        if !self.page.current_in(pane) || !self.account.accepts(&account) {
             pane.error =
                 Some("The response didn’t match this account. Cancel and try again.".into());
             return;
@@ -291,20 +300,52 @@ impl Login {
         pane.form = None;
         pane.focus_pending = true;
         pane.scroll = gpui::ScrollHandle::new();
-        let host = self.host.clone();
-        let activate = self.account.activate();
-        pane.run(
-            cx,
-            async move { Ok(host.send::<Value>(activate).await.is_ok()) },
-            |pane, active, cx| {
-                pane.saved(cx);
-                if !active {
-                    pane.message = Some(
-                        "Sign-in finished. Check the account and choose Use to make it active."
-                            .into(),
-                    );
-                }
-            },
-        );
+        self.page.activate(self.account.clone()).invoke(pane, cx);
+    }
+}
+
+impl AccountPage {
+    pub(super) fn activate(&self, account: AccountApi) -> Action {
+        let page = self.clone();
+        Action::new(move |pane, cx| {
+            if !page.current_in(pane) {
+                return;
+            }
+            let page = page.clone();
+            let host = page.host.clone();
+            let setup = page.scope == Scope::ClaudeSetup;
+            let account = account.clone();
+            pane.run(
+                cx,
+                async move {
+                    let call = account.activate();
+                    if setup {
+                        Ok(host
+                            .send::<Vec<Account>>(call)
+                            .await
+                            .is_ok_and(|rows| account.confirms_activation(&rows)))
+                    } else {
+                        Ok(host.send::<Value>(call).await.is_ok())
+                    }
+                },
+                move |pane, active, cx| {
+                    if !page.current_in(pane) {
+                        return;
+                    }
+                    if active && setup {
+                        pane.changed(cx);
+                        pane.dismiss(cx);
+                        return;
+                    }
+                    pane.saved(cx);
+                    if !active {
+                        pane.message = Some(
+                            "Sign-in finished. Check the account and choose Use to make it active."
+                                .into(),
+                        );
+                    }
+                },
+            );
+        })
     }
 }

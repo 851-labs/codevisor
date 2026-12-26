@@ -233,9 +233,13 @@ impl Shell {
             return;
         };
         let client = server.desk.read(cx).connected_client();
+        let models = server.desk.update(cx, |desk, cx| {
+            desk.harnesses_changed(cx);
+            desk.setup_launcher().read(cx).model_status(id)
+        });
         self.guide.pane = Some(pane.clone());
         self.update_cover(cx);
-        pane.update(cx, |pane, cx| pane.finish_sign_in(id, cx));
+        pane.update(cx, |pane, cx| pane.finish_sign_in(id, models, cx));
         self.inspect_server(client, Check::Poll, w, cx);
         cx.notify();
     }
@@ -314,7 +318,7 @@ impl Shell {
                         pane.update(cx, |pane, cx| pane.update_status(id, status.clone(), cx));
                     }
                 } else {
-                    let state = launcher.read(cx).model_status();
+                    let state = launcher.read(cx).model_status(id);
                     let setup = found.setup(&client, title, state);
                     shell.present(
                         if check == Check::Questions {
@@ -327,7 +331,7 @@ impl Shell {
                     );
                     shell.guide.models = Some(cx.observe(&launcher, move |shell, launcher, cx| {
                         if let Some(pane) = &shell.guide.pane {
-                            let state = launcher.read(cx).model_status();
+                            let state = launcher.read(cx).model_status(id);
                             pane.update(cx, |pane, cx| pane.update_models(id, state, cx));
                         }
                     }));

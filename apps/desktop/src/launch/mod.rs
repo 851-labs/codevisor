@@ -255,9 +255,11 @@ impl Launcher {
         self.focus(window, cx);
     }
 
-    pub fn model_status(&self) -> desktop_onboarding::Step {
+    pub fn model_status(&self, connection: desktop_core::ConnectionId) -> desktop_onboarding::Step {
         use desktop_onboarding::Step;
-        if !self.models_ready() || self.selection.pending() {
+        if self.connection() != Some(connection) {
+            Step::Skipped
+        } else if !self.models_ready() || self.selection.pending() {
             Step::Running
         } else if self.catalog.has_models() {
             Step::Done

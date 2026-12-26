@@ -1,7 +1,5 @@
 use super::{OpenTarget, Opening, Shell};
-use desktop_core::{
-    Client, ConnectionId, ServerError, navigation::Machine, sync::is_identity_mismatch,
-};
+use desktop_core::{Client, ConnectionId, navigation::Machine, sync::is_identity_mismatch};
 use desktop_machines::CloudSession;
 use gpui::{App, Context, Task, Window};
 use std::{
@@ -337,7 +335,9 @@ async fn verify_connected(
             return None;
         }
         if !matches!(opening.target, OpenTarget::Restore)
-            || !result.as_ref().is_err_and(transient_info_failure)
+            || !result
+                .as_ref()
+                .is_err_and(crate::shell::readiness::transient_read)
         {
             return Some(result);
         }
@@ -345,22 +345,6 @@ async fn verify_connected(
         delay = (delay * 2).min(MAX_VERIFY_DELAY);
     }
     None
-}
-
-fn transient_info_failure(error: &anyhow::Error) -> bool {
-    if is_identity_mismatch(error) {
-        return false;
-    }
-    if let Some(server) = error.downcast_ref::<ServerError>() {
-        return matches!(server.status.as_u16(), 408 | 429 | 500..=599);
-    }
-    if error.is::<std::io::Error>() || error.is::<tokio::time::error::Elapsed>() {
-        return true;
-    }
-    error.source().is_some()
-        && !error.is::<serde_json::Error>()
-        && !error.is::<&'static str>()
-        && !error.is::<String>()
 }
 
 impl OpenTarget {

@@ -178,10 +178,15 @@ impl Onboarding {
         }
     }
 
-    pub fn finish_sign_in(&mut self, connection: ConnectionId, cx: &mut Context<Self>) {
+    pub fn finish_sign_in(
+        &mut self,
+        connection: ConnectionId,
+        models: Step,
+        cx: &mut Context<Self>,
+    ) {
         if let Screen::Setup(setup) = &mut self.screen
             && setup.connection == connection
-            && setup.finish_sign_in()
+            && setup.finish_sign_in(models)
         {
             self.reset_focus(cx);
         }

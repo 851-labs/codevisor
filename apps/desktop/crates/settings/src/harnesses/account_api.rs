@@ -14,6 +14,14 @@ impl AccountApi {
             harness,
             "claude-code" | "codex" | "muse-code" | "antigravity" | "grok-build"
         );
+        Self::collection(harness, shared)
+    }
+
+    pub fn machine(harness: &str) -> Self {
+        Self::collection(harness, false)
+    }
+
+    fn collection(harness: &str, shared: bool) -> Self {
         let resource = if shared {
             "shared-accounts"
         } else {
@@ -28,12 +36,15 @@ impl AccountApi {
     }
 
     pub fn member(harness: &str, id: &str) -> Self {
-        let mut api = Self::new(harness);
-        if !api.shared {
-            api.path.push_str(&format!("/{}", segment(id)));
+        Self::new(harness).for_member(id)
+    }
+
+    pub fn for_member(mut self, id: &str) -> Self {
+        if !self.shared {
+            self.path.push_str(&format!("/{}", segment(id)));
         }
-        api.id = Some(id.to_owned());
-        api
+        self.id = Some(id.to_owned());
+        self
     }
 
     fn shared(&self, action: &'static str, mut body: Value) -> Call {
@@ -66,6 +77,21 @@ impl AccountApi {
             && valid_id(&account.id)
             && account.supported_profile()
             && self.id.as_ref().is_none_or(|id| id == &account.id)
+    }
+
+    pub fn confirms_activation(&self, rows: &[accounts::Account]) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        let valid = rows
+            .iter()
+            .all(|row| row.harness_id == self.harness && valid_id(&row.id) && seen.insert(&row.id));
+        let mut active = rows.iter().filter(|row| row.is_active);
+        valid
+            && !self.shared
+            && self.id.is_some()
+            && active
+                .next()
+                .is_some_and(|row| self.accepts(row) && row.auth_state == "authenticated")
+            && active.next().is_none()
     }
 
     pub fn matches_flow(&self, account_id: &str, api_key: bool) -> bool {
@@ -216,6 +242,31 @@ mod tests {
                 json!({"action":"cancel","accountId":"shared-x","flowId":"attempt"})
             );
         }
+    }
+
+    #[test]
+    fn machine_claude_stays_local_for_every_step_of_sign_in() {
+        let api = AccountApi::machine("claude-code");
+        let root = "/v1/harnesses/claude-code/accounts";
+        assert!(matches!(api.list(), Call::Get(path) if path == root));
+        assert!(matches!(api.create(None), Call::Post(path, _) if path == root));
+        let member = api.for_member("profile");
+        let base = format!("{root}/profile");
+        for (call, suffix) in [
+            (member.login(json!({})), "login"),
+            (member.probe(), "auth/probe"),
+            (member.answer("flow", "code"), "login/flow/answer"),
+            (member.activate(), "activate"),
+            (member.logout(), "logout"),
+        ] {
+            assert!(matches!(call, Call::Post(path, _) if path == format!("{base}/{suffix}")));
+        }
+        assert!(
+            matches!(member.cancel("flow"), Call::Delete(path) if path == format!("{base}/login/flow"))
+        );
+        assert!(matches!(member.remove(), Call::Delete(path) if path == base));
+        assert!(member.matches_flow("profile", false));
+        assert!(!member.matches_flow("52e0aaf4-b4cd-44a1-87b9-371447cb99cd", false));
     }
 
     #[test]

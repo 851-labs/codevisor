@@ -133,6 +133,22 @@ async fn request<T>(work: impl Future<Output = anyhow::Result<T>>) -> anyhow::Re
     timeout(REQUEST_TIMEOUT, work).await?
 }
 
+pub(super) fn transient_read(error: &anyhow::Error) -> bool {
+    if desktop_core::sync::is_identity_mismatch(error) {
+        return false;
+    }
+    if let Some(server) = error.downcast_ref::<ServerError>() {
+        return matches!(server.status.as_u16(), 408 | 429 | 500..=599);
+    }
+    if error.is::<io::Error>() || error.is::<Elapsed>() {
+        return true;
+    }
+    error.source().is_some()
+        && !error.is::<serde_json::Error>()
+        && !error.is::<&'static str>()
+        && !error.is::<String>()
+}
+
 enum Check {
     Boot,
     Health,

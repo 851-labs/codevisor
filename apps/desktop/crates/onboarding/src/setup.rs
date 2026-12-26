@@ -207,10 +207,11 @@ impl Setup {
         Completion::Updated
     }
 
-    pub(crate) fn finish_sign_in(&mut self) -> bool {
+    pub(crate) fn finish_sign_in(&mut self, models: Step) -> bool {
         if !matches!(self.submission, Submission::SigningIn) {
             return false;
         }
+        self.models = models;
         self.submission = Submission::Idle;
         true
     }

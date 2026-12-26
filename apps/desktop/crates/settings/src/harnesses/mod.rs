@@ -269,15 +269,14 @@ impl Screen for Detail {
 
 impl SettingsPane {
     pub fn sign_in_to_claude(&mut self, cx: &mut Context<Self>) {
-        if self.busy() || self.client().is_some_and(Client::is_remote) {
+        if self.busy() {
             return;
         }
-        if let Some(host) = self.current_host() {
-            AccountPage::new(host, "claude-code")
-                .sign_in()
-                .invoke(self, cx);
+        if let Some(host) = self.current_host().filter(Host::local) {
+            AccountPage::claude_setup(host).sign_in().invoke(self, cx);
         } else {
-            self.show_harness("claude-code", cx);
+            self.error = Some("Reconnect to this machine to sign in to Claude Code.".into());
+            cx.notify();
         }
     }
 }
