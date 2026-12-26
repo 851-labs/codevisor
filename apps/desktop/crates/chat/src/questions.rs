@@ -91,6 +91,9 @@ impl ChatPane {
                 .is_some_and(|picker| picker.focus_handle(cx).is_focused(window));
         self.advance = None;
         self.option_scroll = gpui::ScrollHandle::new();
+        if let Some(draft) = &mut self.question {
+            self.retention.resume_question(draft);
+        }
         self.setup = self
             .question
             .as_ref()
@@ -99,30 +102,30 @@ impl ChatPane {
         if self.question.is_some() {
             self.menu.close();
         }
-        self.secret
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.answer
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.sync_answer_inputs(window, cx);
         if focused {
-            self.focus(window, cx);
+            if self.question.as_ref().is_some_and(Draft::accepts_text) {
+                self.focus_answer(window, cx);
+            } else {
+                self.focus(window, cx);
+            }
         } else {
             self.invalidate_question(false, cx);
         }
         cx.notify();
     }
 
-    pub(crate) fn update_answer(&self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(draft) = &self.question else {
-            return;
-        };
-        let placeholder = if draft.feedback() {
+    fn sync_answer_inputs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self.question.as_ref();
+        let placeholder = if draft.is_some_and(Draft::feedback) {
             "What should change? (optional)"
         } else {
             "Type your answer"
         };
-        let secret = draft.current().is_secret;
-        let secret_text = if secret { draft.text() } else { "" };
-        let answer_text = if secret { "" } else { draft.text() };
+        let secret = draft.is_some_and(|d| d.current().is_secret);
+        let text = draft.map_or("", Draft::text);
+        let secret_text = if secret { text } else { "" };
+        let answer_text = if secret { "" } else { text };
         self.secret.update(cx, |input, cx| {
             if input.value().as_ref() != secret_text {
                 input.set_value(secret_text.to_owned(), window, cx);
@@ -136,15 +139,30 @@ impl ChatPane {
                 input.set_selected_range(end..end, cx);
             }
         });
+    }
+
+    fn focus_answer(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let secret = self
+            .question
+            .as_ref()
+            .is_some_and(|d| d.current().is_secret);
+        let handle = if secret {
+            self.secret.focus_handle(cx)
+        } else {
+            self.answer.focus_handle(cx)
+        };
+        handle.focus(window, cx);
+    }
+
+    pub(crate) fn update_answer(&self, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = &self.question else {
+            return;
+        };
+        self.sync_answer_inputs(window, cx);
         self.invalidate_question(true, cx);
         self.reveal_option.set(true);
         if focus && draft.accepts_text() {
-            let handle = if secret {
-                self.secret.focus_handle(cx)
-            } else {
-                self.answer.focus_handle(cx)
-            };
-            handle.focus(window, cx);
+            self.focus_answer(window, cx);
         } else {
             self.question_focus.focus(window, cx);
         }

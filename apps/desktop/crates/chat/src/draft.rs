@@ -260,6 +260,11 @@ impl ChatPane {
             });
         }
         cx.on_release(|this, _| {
+            if this.busy != Some(crate::submission::Busy::Answer)
+                && let Some(question) = this.question.take()
+            {
+                this.retention.save_question(question);
+            }
             this.draft.leave_queue(&mut this.files);
             this.retention
                 .save(mem::take(&mut this.draft.saved), mem::take(&mut this.files));

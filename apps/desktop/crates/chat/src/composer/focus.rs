@@ -86,7 +86,7 @@ impl ChatPane {
         let Some(draft) = &self.question else {
             return;
         };
-        if !draft.request.inline()
+        if !draft.transcript_shortcuts()
             || window.default_prevented()
             || !self.question_focus.is_rendered(window)
             || self.composing_answer(cx)

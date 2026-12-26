@@ -2,8 +2,8 @@ mod delivery;
 mod fallback;
 pub(crate) use fallback::FallbackNotice;
 
-use desktop_ui::{column, icon, row};
-use gpui::{AnyElement, Context, Div, FontWeight, div, prelude::*, px};
+use desktop_ui::{Activate, column, icon, row};
+use gpui::{AnyElement, Context, Div, FontWeight, Role, div, prelude::*, px};
 use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 
@@ -116,18 +116,25 @@ impl ChatPane {
             .iter()
             .find(|e| e.status == "in_progress")
             .or_else(|| entries.iter().find(|e| e.status == "pending"));
-        let title = if self.expanded {
+        let expanded = self.retention.progress_expanded();
+        let title = if expanded {
             "Progress"
         } else {
             step.map_or("", |e| e.content.as_str())
         };
-        let arrow = if self.expanded {
+        let arrow = if expanded {
             IconName::ChevronDown
         } else {
             IconName::ChevronRight
         };
         let header = row()
             .id("progress")
+            .role(Role::Button)
+            .aria_label(format!("Progress, {done} of {} done", entries.len()))
+            .aria_expanded(expanded)
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(|s| s.text_color(cx.theme().foreground))
             .cursor_pointer()
             .h(px(24.))
             .gap(px(6.))
@@ -135,8 +142,8 @@ impl ChatPane {
             .child(format!("{done}/{}", entries.len()))
             .child(div().flex_1().truncate().child(title.to_owned()))
             .child(icon(arrow, 11.))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.expanded = !this.expanded;
+            .on_activate(cx.listener(|this, _, _, cx| {
+                this.retention.toggle_progress();
                 cx.notify();
             }));
         controls::surface(cx)
@@ -145,7 +152,7 @@ impl ChatPane {
             .text_size(px(11.))
             .text_color(cx.theme().muted_foreground)
             .child(header)
-            .when(self.expanded, |s| {
+            .when(expanded, |s| {
                 s.child(
                     column()
                         .id("todos")
