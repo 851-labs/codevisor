@@ -1,4 +1,5 @@
 use super::{Choice, Entry, Model, Picker, Selection};
+use desktop_ui::choices::Movement;
 use std::sync::Arc;
 
 fn entry(name: &str, folder: bool) -> Entry {
@@ -35,26 +36,32 @@ fn arrows_skip_headers_and_return_uses_the_requested_destination() {
         picker.selection(false),
         Some(Selection::Current("/repo/src/notes.md".into()))
     );
-    assert_eq!(picker.step(true), Some(3));
+    assert_eq!(picker.step(Movement::Down), Some(3));
     assert_eq!(
         picker.selection(false),
         Some(Selection::Search("/repo/src".into()))
     );
-    assert_eq!(picker.step(true), Some(4));
-    assert_eq!(picker.step(true), None);
+    assert_eq!(picker.step(Movement::Down), Some(4));
+    assert_eq!(picker.step(Movement::Down), Some(1));
+    assert_eq!(picker.step(Movement::Up), Some(4));
     assert_eq!(
         picker.selection(true),
         Some(Selection::NewTab("/repo/main.rs".into()))
     );
-    assert_eq!(picker.step(false), Some(3));
-    assert_eq!(picker.step(false), Some(1));
+    assert_eq!(picker.step(Movement::Up), Some(3));
+    assert_eq!(picker.step(Movement::Up), Some(1));
+    assert_eq!(picker.step(Movement::Last), Some(4));
+    assert_eq!(picker.step(Movement::First), Some(1));
     model.search(Some(vec![entry("matched.rs", false)]));
     picker.rebuild(&model);
     assert_eq!(picker.cursor, Some(0));
     assert_eq!(picker.choices.len(), 1);
+    assert_eq!(picker.step(Movement::Up), Some(0));
+    assert_eq!(picker.step(Movement::Down), Some(0));
     model.search(Some(Vec::new()));
     picker.rebuild(&model);
     assert_eq!(picker.selection(false), None);
+    assert_eq!(picker.step(Movement::Up), None);
 }
 
 #[test]
@@ -144,4 +151,30 @@ fn a_recent_file_and_its_directory_entry_have_distinct_stable_accessibility_ids(
     picker.recent.clear();
     picker.rebuild(&model);
     assert_eq!(ids(&picker), before[1..]);
+}
+
+#[test]
+fn up_from_the_first_filtered_result_opens_the_last_file() {
+    let mut model = Model::new("/repo".into());
+    model.search(Some(vec![
+        entry("Atlas.txt", false),
+        entry("Cedar.txt", false),
+        entry("Zephyr.txt", false),
+    ]));
+    let mut picker = Picker::default();
+    picker.rebuild(&model);
+    assert_eq!(picker.step(Movement::Up), Some(2));
+    assert_eq!(
+        picker.selection(false),
+        Some(Selection::Current("/repo/Zephyr.txt".into()))
+    );
+    assert_eq!(
+        picker.selection(true),
+        Some(Selection::NewTab("/repo/Zephyr.txt".into()))
+    );
+    assert_eq!(picker.step(Movement::Down), Some(0));
+    assert_eq!(
+        picker.selection(false),
+        Some(Selection::Current("/repo/Atlas.txt".into()))
+    );
 }

@@ -1,8 +1,8 @@
 use super::{entry::file_icon, *};
-use desktop_ui::{Activate, column, icon, muted, row};
+use desktop_ui::{Activate, choices::Movement, column, icon, muted, row};
 use gpui_component::{
     ActiveTheme,
-    input::{Escape, Input, MoveDown, MoveUp, Search},
+    input::{Escape, Input, Search},
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName as I;
@@ -29,6 +29,7 @@ impl Section {
 
 #[derive(Default)]
 pub(super) struct Picker {
+    _keys: Option<Subscription>,
     recent: Vec<Arc<Entry>>,
     retired: HashSet<String>,
     choices: Vec<Choice>,
@@ -95,15 +96,21 @@ impl Picker {
             .position(|c| matches!(c, Choice::Entry(..)));
     }
 
-    fn step(&mut self, forward: bool) -> Option<usize> {
-        let mut index = self.cursor?;
-        loop {
-            index = index.checked_add_signed(if forward { 1 } else { -1 })?;
+    fn step(&mut self, movement: Movement) -> Option<usize> {
+        let count = self.choices.len();
+        let mut index = movement.cycle(self.cursor?, count);
+        let advance = match movement {
+            Movement::First | Movement::Down => Movement::Down,
+            Movement::Last | Movement::Up => Movement::Up,
+        };
+        for _ in 0..count {
             if let Choice::Entry(..) = self.choices.get(index)? {
                 self.cursor = Some(index);
                 return Some(index);
             }
+            index = advance.cycle(index, count);
         }
+        None
     }
 
     fn choose(&mut self, entry: &Arc<Entry>) -> bool {
@@ -138,7 +145,10 @@ impl Tree {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut tree = Self::new(client, root, window, cx);
-        tree.picker = Some(Picker::default());
+        tree.picker = Some(Picker {
+            _keys: Some(Movement::listen(&tree.search, cx, Self::step_choice)),
+            ..Picker::default()
+        });
         tree
     }
 
@@ -185,15 +195,20 @@ impl Tree {
         }
     }
 
-    fn step_choice(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.read(cx).is_composing() || window.modifiers().modified() {
-            return;
+    fn step_choice(
+        &mut self,
+        movement: Movement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.can_activate(window, cx) {
+            return false;
         }
-        if let Some(index) = self.picker.as_mut().and_then(|p| p.step(forward)) {
+        if let Some(index) = self.picker.as_mut().and_then(|p| p.step(movement)) {
             self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
             cx.notify();
         }
-        cx.stop_propagation();
+        true
     }
 
     fn choice(&self, index: usize, cx: &Context<Self>) -> AnyElement {
@@ -284,12 +299,6 @@ impl Tree {
             .gap(px(7.))
             .key_context(crate::keyboard::TREE)
             .aria_label("Open File")
-            .capture_action(
-                cx.listener(|this, _: &MoveDown, win, cx| this.step_choice(true, win, cx)),
-            )
-            .capture_action(
-                cx.listener(|this, _: &MoveUp, win, cx| this.step_choice(false, win, cx)),
-            )
             .capture_action(cx.listener(|this, _: &Search, win, cx| {
                 this.focus_search(win, cx);
                 cx.stop_propagation();
