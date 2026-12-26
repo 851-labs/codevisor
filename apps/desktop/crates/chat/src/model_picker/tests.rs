@@ -228,6 +228,56 @@ fn favorites_and_recents_deduplicate_by_harness_and_id_and_keep_the_keyboard_tar
 }
 
 #[test]
+fn searching_uses_harness_order_even_after_browsing_a_recent_match() {
+    let catalog = catalog();
+    let recent = catalog.find(&("other".into(), "family/a".into())).unwrap();
+    let prefs: Saved = serde_json::from_value(json!({
+        "composer.recentModels":[{"harnessID":"other","modelValue":"family/a"}]
+    }))
+    .unwrap();
+    let mut results = Results::new(catalog.model_menu(Some(&recent)), &prefs);
+    assert_eq!(results.heading(0), Some("Recent"));
+    results.search("family/a");
+    assert_eq!(results.heading(0), Some("Studio · Équipe"));
+    assert_eq!(results.heading(1), Some("Other"));
+    assert_eq!(results.visible.len(), 2);
+    assert!(
+        matches!(results.action(0), Some(PickerEvent::Model(choice)) if choice.harness=="agent")
+    );
+    results.navigate(Move::Down);
+    results.refresh(Some(catalog.model_menu(Some(&recent))), &prefs);
+    assert_eq!(
+        results.action(results.index().unwrap()),
+        Some(PickerEvent::Dismiss)
+    );
+    results.search("Alpha");
+    assert_eq!(results.index(), Some(0));
+    results.search("  ");
+    assert_eq!(results.heading(0), Some("Recent"));
+    assert_eq!(results.index(), None);
+}
+
+#[test]
+fn search_keeps_favorites_first_and_recent_models_in_their_own_groups() {
+    let prefs: Saved = serde_json::from_value(json!({
+        "composer.favoriteModels":[{"harnessID":"other","modelValue":"family/c"}],
+        "composer.recentModels":[
+            {"harnessID":"agent","modelValue":"family/b"},
+            {"harnessID":"other","modelValue":"family/c"}]
+    }))
+    .unwrap();
+    let mut results = Results::new(catalog().model_menu(None), &prefs);
+    results.search("family/");
+    assert_eq!(results.visible.len(), 4);
+    assert_eq!(results.heading(0), Some("Favorites"));
+    assert_eq!(results.active().unwrap().title, "Gamma");
+    assert_eq!(results.heading(1), Some("Studio · Équipe"));
+    assert_eq!(results.heading(2), None);
+    assert_eq!(results.row(2).unwrap().title, "Beta");
+    assert_eq!(results.heading(3), Some("Other"));
+}
+
+#[test]
 fn empty_and_failed_inspections_do_not_offer_fake_defaults_or_carry_models_across_accounts() {
     let mut catalog = catalog();
     let failed = |account: &str| {

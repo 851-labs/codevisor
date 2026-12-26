@@ -26,7 +26,8 @@ pub(super) struct Item {
 
 pub(super) struct Results {
     pub menu: PickerMenu,
-    ordered: Vec<Item>,
+    browsing: Vec<Item>,
+    searching: Option<Vec<Item>>,
     pub visible: Vec<Item>,
     pub full_heading_count: usize,
     query: String,
@@ -38,7 +39,8 @@ impl Results {
     pub fn new(menu: PickerMenu, prefs: &Saved) -> Self {
         let mut results = Self {
             menu,
-            ordered: Vec::new(),
+            browsing: Vec::new(),
+            searching: None,
             visible: Vec::new(),
             full_heading_count: 0,
             query: String::new(),
@@ -56,10 +58,16 @@ impl Results {
             .copied();
         let footer = self.footer_active();
         let old_menu = menu.map(|menu| std::mem::replace(&mut self.menu, menu));
-        self.ordered = self.menu.ordered(prefs);
-        self.full_heading_count = (0..self.ordered.len())
-            .filter(|&index| self.heading_in(&self.ordered, index).is_some())
-            .count();
+        self.browsing = self.menu.ordered(&prefs.favorites, &prefs.recent);
+        self.searching = self
+            .browsing
+            .iter()
+            .any(|item| item.section == Section::Recent)
+            .then(|| self.menu.ordered(&prefs.favorites, &[]));
+        self.full_heading_count = self.heading_count(&self.browsing);
+        if let Some(order) = &self.searching {
+            self.full_heading_count = self.full_heading_count.max(self.heading_count(order));
+        }
         self.filter();
 
         if footer && self.has_footer() {
@@ -85,17 +93,21 @@ impl Results {
     }
 
     fn filter(&mut self) {
+        self.visible.clear();
+        self.cursor.reset();
+        if self.query.is_empty() {
+            self.visible.extend_from_slice(&self.browsing);
+            return;
+        }
         let query = fold(&self.query);
         let terms: Vec<_> = query.split_whitespace().collect();
-        self.visible.clear();
-        self.visible
-            .extend(self.ordered.iter().copied().filter(|item| {
-                let row = &self.menu.rows[item.index];
-                terms.iter().all(|term| row.search.contains(term))
-            }));
-        self.cursor.reset();
+        let order = self.searching.as_ref().unwrap_or(&self.browsing);
+        self.visible.extend(order.iter().copied().filter(|item| {
+            let row = &self.menu.rows[item.index];
+            terms.iter().all(|term| row.search.contains(term))
+        }));
         self.cursor
-            .reconcile(Navigation::Menu, self.visible.len(), !self.query.is_empty());
+            .reconcile(Navigation::Menu, self.visible.len(), true);
     }
 
     pub fn highlight(&mut self, key: &ModelKey) {
@@ -168,6 +180,12 @@ impl Results {
         self.heading_in(&self.visible, index)
     }
 
+    fn heading_count(&self, items: &[Item]) -> usize {
+        (0..items.len())
+            .filter(|&index| self.heading_in(items, index).is_some())
+            .count()
+    }
+
     fn heading_in(&self, items: &[Item], index: usize) -> Option<&str> {
         let item = items.get(index)?;
         let row = &self.menu.rows[item.index];
@@ -192,12 +210,9 @@ impl Results {
 }
 
 impl PickerMenu {
-    fn ordered(&self, prefs: &Saved) -> Vec<Item> {
+    fn ordered(&self, favorites: &[ModelKey], recent: &[ModelKey]) -> Vec<Item> {
         let mut ranks = HashMap::new();
-        for (section, keys) in [
-            (Section::Favorite, &prefs.favorites),
-            (Section::Recent, &prefs.recent),
-        ] {
+        for (section, keys) in [(Section::Favorite, favorites), (Section::Recent, recent)] {
             for (rank, key) in keys.iter().enumerate() {
                 ranks.entry(key).or_insert((section, rank));
             }
