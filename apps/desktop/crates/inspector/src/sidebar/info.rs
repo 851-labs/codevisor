@@ -1,7 +1,7 @@
 use super::{Inspector, InspectorEvent, clients::Scope, place::Place};
 use crate::{WorkspaceChange, paths, widgets::*};
 use desktop_core::navigation::PullRequestState;
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{Activate, column, icon, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use gpui_kit_assets::IconName as I;
@@ -35,7 +35,12 @@ impl Inspector {
             let title = format!("PR #{}: {}", pr.number, pr.title);
             let (status, colour) = pull_request_status(pr.state, pr.is_draft, cx);
             let link = self
-                .event("pr", InspectorEvent::OpenUrl(pr.url.clone()), cx)
+                .event(
+                    format!("pr-{}", pr.number),
+                    title.clone(),
+                    InspectorEvent::OpenUrl(pr.url.clone()),
+                    cx,
+                )
                 .child(div().text_color(colour).child(icon(I::GitPullRequest, 15.)))
                 .child(
                     column().min_w_0().flex_1().child(label(title)).child(
@@ -68,10 +73,16 @@ impl Inspector {
     pub(super) fn event(
         &self,
         id: impl Into<ElementId>,
+        name: impl Into<SharedString>,
         event: InspectorEvent,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         self.scoped_event(Scope::Workspace, id, event, cx)
+            .role(Role::Button)
+            .aria_label(name)
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(|s| s.text_color(cx.theme().link))
     }
 
     pub(super) fn scoped_event(
@@ -88,9 +99,11 @@ impl Inspector {
             .min_w_0()
             .cursor_pointer()
             .hover(|s| s.text_color(cx.theme().link))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_activate(cx.listener(move |this, _, window, cx| {
                 cx.stop_propagation();
-                this.emit_scoped(scope.clone(), event.clone(), cx);
+                if this.can_activate(cx) && !window.has_active_prompt() {
+                    this.emit_scoped(scope.clone(), event.clone(), cx);
+                }
             }))
     }
 
@@ -168,18 +181,20 @@ impl Inspector {
     fn changes(&self, another_checkout: bool, cx: &Context<Self>) -> Div {
         let changes = &self.data.changes;
         let count = changes.files.len();
+        let review = if another_checkout {
+            "Review workspace changes"
+        } else {
+            "Review changes"
+        };
         let mut rows = vec![
             self.event(
                 "review",
+                review,
                 InspectorEvent::Changes(WorkspaceChange::Review),
                 cx,
             )
             .child(icon(I::GitCompare, 15.))
-            .child(label(if another_checkout {
-                "Review workspace changes"
-            } else {
-                "Review changes"
-            }))
+            .child(label(review))
             .when(!self.clients.workspace.is_runner(), |row| {
                 row.child(muted(
                     format!("{count}{}", if changes.truncated { "+" } else { "" }),
@@ -189,16 +204,18 @@ impl Inspector {
             .child(icon(I::ChevronRight, 12.))
             .into_any_element(),
         ];
-        for (ix, file) in changes.files.iter().take(self.visible_changes).enumerate() {
+        for file in changes.files.iter().take(self.visible_changes) {
             let path = file.path.clone();
             let title = file.path.clone();
             let mut line = row()
+                .id(format!("change-{path}"))
                 .w_full()
                 .min_w_0()
                 .gap(px(4.))
                 .child(
                     self.event(
-                        ("file-diff", ix),
+                        "file-diff",
+                        format!("View diff for {path}"),
                         InspectorEvent::Changes(WorkspaceChange::Diff(path.clone())),
                         cx,
                     )
@@ -218,15 +235,21 @@ impl Inspector {
                 );
             if let Some(id) = &file.session_id {
                 line = line.child(
-                    self.event(("author", ix), InspectorEvent::OpenSession(id.clone()), cx)
-                        .w(px(16.))
-                        .child(icon(I::MessageSquare, 12.)),
+                    self.event(
+                        format!("author-{id}"),
+                        format!("Open chat for {path}"),
+                        InspectorEvent::OpenSession(id.clone()),
+                        cx,
+                    )
+                    .w(px(16.))
+                    .child(icon(I::MessageSquare, 12.)),
                 );
             }
             if file.status.as_deref() != Some("deleted") {
                 line = line.child(
                     self.event(
-                        ("edit", ix),
+                        "edit",
+                        format!("Edit {path}"),
                         InspectorEvent::Changes(WorkspaceChange::Edit(path)),
                         cx,
                     )

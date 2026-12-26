@@ -234,6 +234,7 @@ impl Review {
                 let mut state = DiffState::new(files, cx)
                     .with_mode(self.mode)
                     .with_context_lines(Some(viewport::CONTEXT))
+                    .with_min_collapsed_lines(viewport::MIN_FOLD)
                     .with_expansion_lines(viewport::STEP);
                 state.set_files_collapsed(collapse, true, cx);
                 state
