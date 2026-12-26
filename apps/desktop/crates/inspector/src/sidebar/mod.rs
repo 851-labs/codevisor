@@ -87,6 +87,7 @@ pub struct Inspector {
     errors: BTreeMap<&'static str, String>,
     files_root: String,
     tree: Option<Entity<Tree>>,
+    file_observation: Rc<dyn Fn(&App) -> bool>,
     files_changed: bool,
     tree_callbacks: TreeCallbacks,
     active_file: Option<String>,
@@ -171,6 +172,7 @@ impl Inspector {
             errors: BTreeMap::new(),
             files_root,
             tree: None,
+            file_observation: Rc::new(|_| true),
             files_changed: false,
             tree_callbacks: TreeCallbacks::default(),
             active_file: None,
@@ -196,7 +198,7 @@ impl Inspector {
                 let alive = cx.update(|window, cx| {
                     weak.update(cx, |this, cx| {
                         if window.is_window_active() && this.focus.is_rendered(window) {
-                            this.poll(cx);
+                            this.poll(window, cx);
                         }
                     })
                     .is_ok()
@@ -351,16 +353,10 @@ impl Inspector {
         )
     }
 
-    fn poll(&mut self, cx: &mut Context<Self>) {
+    fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tick = self.tick.wrapping_add(1);
         match self.tab {
-            Tab::Files if self.files_changed => {
-                if let Some(tree) = &self.tree
-                    && tree.update(cx, Tree::refresh_when_idle)
-                {
-                    self.files_changed = false;
-                }
-            }
+            Tab::Files if self.can_activate(cx) => self.poll_files(window, cx),
             Tab::Machine if self.tick.is_multiple_of(3) => {
                 self.load_stats(cx);
                 self.load_desktop(cx);

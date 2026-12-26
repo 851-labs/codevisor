@@ -156,6 +156,8 @@ impl Desk {
         let menu = super::popup::Menu::new(cx).agent_workspaces();
         let view = cx.new(|cx| {
             let owner = desk.clone();
+            let file_owner = desk.clone();
+            let file_connection = files.as_ref().map(|source| source.connection);
             let id = cx.entity_id();
             let inspector = Inspector::open(
                 clients,
@@ -173,6 +175,14 @@ impl Desk {
                 cx,
             )
             .with_agent_workspace_menu(menu)
+            .observe_files_while(move |cx| {
+                file_owner.upgrade().is_some_and(|owner| {
+                    let desk = owner.read(cx);
+                    file_connection
+                        .and_then(|connection| desk.preview_owner(connection, cx))
+                        .is_some_and(|owner| !owner.loading)
+                })
+            })
             .with_activation_guard(move |cx| {
                 owner.upgrade().is_some_and(|owner| {
                     let desk = owner.read(cx);

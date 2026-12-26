@@ -1,5 +1,6 @@
 use super::{FileRoute, Inspector, InspectorEvent, Scope, Tab, Tree, TreeCallbacks, TreeKey};
-use gpui::{Context, Entity, Window};
+use gpui::{App, Context, Entity, Window};
+use std::rc::Rc;
 
 pub struct InspectorFiles {
     key: TreeKey,
@@ -13,6 +14,22 @@ impl InspectorFiles {
 }
 
 impl Inspector {
+    pub fn observe_files_while(mut self, live: impl Fn(&App) -> bool + 'static) -> Self {
+        self.file_observation = Rc::new(live);
+        self
+    }
+
+    pub(super) fn poll_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tree) = &self.tree
+            && (self.file_observation)(cx)
+            && tree.update(cx, |tree, cx| {
+                tree.poll_files(self.files_changed, &self.file_observation, window, cx)
+            })
+        {
+            self.files_changed = false;
+        }
+    }
+
     pub fn take_files(&mut self) -> Option<InspectorFiles> {
         let key = self
             .clients

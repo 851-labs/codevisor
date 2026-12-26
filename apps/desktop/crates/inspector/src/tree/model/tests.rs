@@ -25,6 +25,7 @@ fn tree() -> Model {
 }
 
 mod search;
+mod visible;
 
 #[test]
 fn expansion_and_search_preserve_order_and_hide_git() {

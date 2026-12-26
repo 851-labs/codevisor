@@ -186,6 +186,7 @@ impl Tree {
             "tree",
             self.model.rows.len(),
             cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                this.observation.visible = range.clone();
                 let focused = window.is_window_active()
                     && (this.focus.is_focused(window)
                         || matches!(this.form, Some(Edit::Rename(_))));
