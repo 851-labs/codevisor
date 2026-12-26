@@ -1,3 +1,5 @@
+import { Buffer } from "node:buffer"
+
 import { chacha20poly1305 } from "@noble/ciphers/chacha.js"
 import { x25519 } from "@noble/curves/ed25519.js"
 import { hkdf } from "@noble/hashes/hkdf.js"
@@ -29,19 +31,13 @@ export interface CloudKeyPair {
 
 const BASE64URL = /^[A-Za-z0-9_-]*$/
 
-export const toBase64Url = (bytes: Uint8Array): string => {
-  let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
-}
+export const toBase64Url = (bytes: Uint8Array): string =>
+  Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64url")
 
 export const fromBase64Url = (encoded: string): Uint8Array => {
-  if (!BASE64URL.test(encoded)) throw new Error("invalid base64url input")
-  const padded = encoded + "=".repeat((4 - (encoded.length % 4)) % 4)
-  const binary = atob(padded.replaceAll("-", "+").replaceAll("_", "/"))
-  const bytes = new Uint8Array(binary.length)
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
-  return bytes
+  const valid = encoded.length % 4 !== 1 && BASE64URL.test(encoded)
+  if (!valid) throw new Error("invalid base64url input")
+  return new Uint8Array(Buffer.from(encoded, "base64url"))
 }
 
 export const generateDeviceKeyPair = (): CloudKeyPair => {
