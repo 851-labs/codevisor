@@ -5,10 +5,12 @@ use crate::{
     bot_history::Log,
     find_index,
 };
+use std::ops::Range;
 
 pub(super) const MAX_MESSAGES: usize = 32;
 pub(super) const MAX_BYTES: usize = 64 * 1024;
 pub(super) const MAX_MESSAGE_BYTES: usize = 8192;
+const MAX_LINKS: usize = 16;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Snapshot {
@@ -21,6 +23,15 @@ pub(crate) struct Message {
     pub(super) key: Option<MessageKey>,
     pub user: bool,
     pub text: Box<str>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<Link>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Link {
+    pub label: Range<usize>,
+    pub target: usize,
+    pub passage: Option<Range<usize>>,
 }
 
 impl Snapshot {
@@ -31,14 +42,15 @@ impl Snapshot {
     pub fn is_valid(&self) -> bool {
         let mut remaining = MAX_BYTES;
         self.messages.len() <= MAX_MESSAGES
-            && self.messages.iter().all(|m| {
+            && self.messages.iter().enumerate().all(|(index, m)| {
                 let key = m.key.as_ref().map_or(0, MessageKey::len);
-                let size = key.saturating_add(m.text.len());
+                let size = m.size();
                 if key > 256
                     || size > remaining
                     || size > MAX_MESSAGE_BYTES
                     || m.text.trim().is_empty()
                     || m.text.contains("<codevisor-event")
+                    || !m.valid_links(&self.messages[..index])
                 {
                     return false;
                 }
@@ -54,7 +66,7 @@ impl Snapshot {
             .iter()
             .rev()
             .take(count)
-            .filter_map(|item| Message::from_text(item, &item.text));
+            .filter_map(|item| Some((item, Message::from_text(item, &item.text)?)));
         Self::newest(page.event_cursor, messages)
     }
 
@@ -79,31 +91,107 @@ impl Snapshot {
                     "assistant" => turn.response()?.1.text.as_str(),
                     _ => return None,
                 };
-                Message::from_text(&turn.item, text)
+                Some((&turn.item, Message::from_text(&turn.item, text)?))
             });
         Self::newest(cursor, messages)
     }
 
-    fn newest(cursor: u64, newest_first: impl Iterator<Item = Message>) -> Self {
+    fn newest<'a>(cursor: u64, newest_first: impl Iterator<Item = (&'a Item, Message)>) -> Self {
         let mut messages = Vec::new();
         let mut remaining = MAX_BYTES;
-        for message in newest_first {
-            let size = message.text.len() + message.key.as_ref().map_or(0, MessageKey::len);
+        for (item, message) in newest_first {
+            let size = message.size();
             if size > remaining {
                 break;
             }
             remaining -= size;
-            messages.push(message);
+            messages.push((item, message));
         }
         messages.reverse();
+        for index in (1..messages.len()).rev() {
+            let (earlier, later) = messages.split_at_mut(index);
+            let (item, message) = &mut later[0];
+            message.link(item, earlier, &mut remaining);
+        }
         Self {
             cursor,
-            messages: messages.into_boxed_slice(),
+            messages: messages.into_iter().map(|(_, message)| message).collect(),
         }
     }
 }
 
 impl Message {
+    fn size(&self) -> usize {
+        self.text
+            .len()
+            .saturating_add(self.key.as_ref().map_or(0, MessageKey::len))
+            .saturating_add(std::mem::size_of_val(self.links.as_slice()))
+    }
+
+    fn valid_links(&self, earlier: &[Self]) -> bool {
+        if self.links.len() > MAX_LINKS || (!self.user && !self.links.is_empty()) {
+            return false;
+        }
+        let mut end = 0;
+        self.links.iter().all(|link| {
+            if link.label.start < end {
+                return false;
+            }
+            end = link.label.end;
+            self.text
+                .get(link.label.clone())
+                .is_some_and(|text| text.starts_with('“') && text.ends_with('”'))
+                && earlier.get(link.target).is_some_and(|target| {
+                    target.key.is_some()
+                        && link.passage.as_ref().is_none_or(|range| {
+                            target
+                                .text
+                                .get(range.clone())
+                                .is_some_and(|text| !text.trim().is_empty())
+                        })
+                })
+        })
+    }
+
+    fn link(&mut self, item: &Item, earlier: &[(&Item, Self)], remaining: &mut usize) {
+        if !self.user || !item.text.contains("<codevisor-quote ") {
+            return;
+        }
+        let bytes = std::mem::size_of::<Link>();
+        let count = MAX_LINKS.min((*remaining).min(MAX_MESSAGE_BYTES - self.size()) / bytes);
+        if count == 0 {
+            return;
+        }
+        for (label, quote) in crate::quote::Quote::displayed_links(&item.text) {
+            if !self
+                .text
+                .get(label.clone())
+                .is_some_and(|text| text.ends_with('”'))
+            {
+                break;
+            }
+            let mut targets = earlier.iter().enumerate().filter(|(_, (candidate, _))| {
+                candidate.session_id.eq_ignore_ascii_case(&item.session_id)
+                    && quote.targets(candidate)
+            });
+            let Some((target, (_, message))) = targets.next() else {
+                continue;
+            };
+            if targets.next().is_some() || message.key.is_none() {
+                continue;
+            }
+            self.links.push(Link {
+                label,
+                target,
+                passage: quote.passage(&message.text),
+            });
+            *remaining -= bytes;
+            if self.links.len() == count {
+                break;
+            }
+        }
+    }
+
     fn from_text(item: &Item, text: &str) -> Option<Self> {
         if item.origin.is_some()
             || item.sent_by_agent_id.is_some()
@@ -144,6 +232,10 @@ impl Message {
             key,
             user: item.role == "user",
             text: text.into_boxed_str(),
+            links: Vec::new(),
         })
     }
 }
+
+#[cfg(test)]
+mod tests;

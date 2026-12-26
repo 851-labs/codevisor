@@ -88,7 +88,7 @@ pub(super) fn content_len(text: &str) -> usize {
     text.split_whitespace().map(str::len).sum()
 }
 
-fn locate(text: &str, quote: &str, source_end: usize) -> Option<Range<usize>> {
+pub(super) fn locate(text: &str, quote: &str, source_end: usize) -> Option<Range<usize>> {
     if quote.trim().is_empty() {
         return None;
     }

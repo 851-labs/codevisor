@@ -1,4 +1,7 @@
 use super::{Entry, SessionCache, Snapshot};
+mod links;
+pub(crate) use links::Jump;
+use links::{Movement, Reference};
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -44,6 +47,7 @@ impl MessageKey {
 #[derive(Clone)]
 struct Position {
     message: MessageKey,
+    quote: Option<Reference>,
     row: Option<Box<str>>,
     offset: Pixels,
     pages_read: usize,
@@ -68,6 +72,7 @@ impl Position {
         }
         Some(Self {
             message: MessageKey::new(&row.turn.item)?,
+            quote: None,
             pages_read,
             row: Some(row.id.as_str().into()),
             offset: if distance == 0 {
@@ -178,13 +183,15 @@ impl Reader {
                 },
             });
         }
-        let moved = Rc::new(Cell::new(false));
-        let observed = moved.clone();
-        list.set_scroll_handler(move |_, _, _| observed.set(true));
+        let movement = Rc::new(Cell::new(None));
+        let observed = movement.clone();
+        list.set_scroll_handler(move |_, _, _| observed.set(Some(Movement::Scroll)));
         Display {
             snapshot,
             list,
-            moved,
+            movement,
+            jump: None,
+            clear: None,
         }
     }
 }
@@ -192,11 +199,16 @@ impl Reader {
 pub(crate) struct Display {
     pub snapshot: Arc<Snapshot>,
     pub list: ListState,
-    moved: Rc<Cell<bool>>,
+    movement: Rc<Cell<Option<Movement>>>,
+    pub jump: Option<Rc<Jump>>,
+    clear: Option<gpui::Task<()>>,
 }
 
 impl Display {
     fn position(&self) -> Option<Position> {
+        if let Some(Movement::Quote(source, link)) = self.movement.get() {
+            return self.quote_position(source, link);
+        }
         if self.list.is_following_tail() {
             return None;
         }
@@ -204,6 +216,7 @@ impl Display {
         let message = self.snapshot.messages.get(top.item_ix)?.key.clone()?;
         Some(Position {
             message,
+            quote: None,
             row: None,
             pages_read: 0,
             offset: top.offset_in_item,
@@ -223,7 +236,9 @@ impl SessionCache {
         if let Some(entry) = self.current() {
             entry.place.borrow_mut().position = None;
         }
-        if let Some(display) = self.display() {
+        if let Some(display) = &mut self.display {
+            display.jump = None;
+            display.clear = None;
             display.list.set_follow_mode(FollowMode::Tail);
         }
     }
@@ -241,7 +256,7 @@ impl SessionCache {
     pub(super) fn finish_preview(&mut self) {
         if let Some(display) = self.display.take()
             && !self.reader.cancelled
-            && (display.moved.get()
+            && (display.movement.get().is_some()
                 || (self.reader.resume.is_none() && !display.list.is_following_tail()))
             && let Some(entry) = self.current()
         {
@@ -338,6 +353,7 @@ impl TranscriptPane {
     }
 
     pub(crate) fn cancel_position_restore(&mut self) {
+        self.quote.cancel_cached();
         if let Some(cache) = &mut self.cache {
             cache.cancel_restore();
         }
@@ -348,6 +364,14 @@ impl TranscriptPane {
             .conversation
             .as_ref()
             .map_or(&self.history, |c| &c.log.messages);
+        if self.list.is_following_tail()
+            && let Some(quote) = self
+                .cache
+                .as_ref()
+                .and_then(|cache| cache.live_quote(history))
+        {
+            self.quote = crate::quote::Reveal::cached(quote);
+        }
         if let Some(cache) = &mut self.cache
             && let Some(request) = cache.restore_position(&self.list, &self.rows, history)
         {

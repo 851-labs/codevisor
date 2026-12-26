@@ -327,3 +327,5 @@ fn a_changed_cursor_without_older_messages_does_not_trigger_another_fetch() {
     back.loaded(&fetch, history.before.as_deref(), false);
     assert!(back.restore_position(&list, &rows, &history).is_none());
 }
+
+mod links;
