@@ -48,13 +48,7 @@ impl Tool {
             return false;
         };
 
-        if !self
-            .parts
-            .iter()
-            .any(|part| matches!(part,Part::File(p) if p == path))
-        {
-            self.parts.push(Part::File(path.to_owned()));
-        }
+        self.parts.push(Part::File(path.to_owned()));
         self.code(
             "Output",
             file_text(&text),

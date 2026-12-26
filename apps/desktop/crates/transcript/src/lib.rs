@@ -17,6 +17,7 @@ mod media;
 pub use media::{ComposerFile, StagedAttachments};
 mod model;
 mod output;
+mod patch;
 mod pictures;
 mod plugin;
 mod prefetch;

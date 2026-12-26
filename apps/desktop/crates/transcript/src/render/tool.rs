@@ -189,6 +189,7 @@ impl TranscriptPane {
                     .into_any_element()
             }
             Part::Code(output) => self.output(format!("{id}:code:{index}"), output, live, cx),
+            Part::Edit(edit) => edit.render(self, format!("{id}:edit:{index}"), live, cx),
             Part::Attachment(file) => self
                 .attachment(
                     id,

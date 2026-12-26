@@ -1,17 +1,13 @@
 use super::File;
 use crate::{
-    TranscriptPane, api::Attachment, attachment::Preview, excerpt::Excerpt, markdown,
+    TranscriptPane, api::Attachment, attachment::Preview, excerpt::Excerpt, markdown, patch::Patch,
     pictures::Source,
 };
 use desktop_media::preview::Kind;
 use desktop_ui::{Spinner, column, icon, muted, row};
 use gpui::{Context, Div, FontWeight, ObjectFit, Stateful, black, div, img, prelude::*, px, white};
-use gpui_component::{
-    ActiveTheme, Sizable,
-    diff::{Diff, DiffFile, DiffState},
-};
+use gpui_component::{ActiveTheme, Sizable};
 use gpui_kit_assets::IconName;
-use std::sync::Arc;
 
 pub(crate) enum Placement<'a> {
     User,
@@ -189,7 +185,10 @@ impl TranscriptPane {
                 files,
                 lines,
                 truncated,
-            })) => (Patch { id, files, lines }.into_any_element(), truncated),
+            })) => (
+                Patch::attachment(id, files, lines).into_any_element(),
+                truncated,
+            ),
         };
         let header = header
             .child(icon(IconName::ExternalLink, 12.))
@@ -211,29 +210,6 @@ impl TranscriptPane {
                     .child("Open to see more"),
             )
         }))
-    }
-}
-
-#[derive(IntoElement)]
-struct Patch {
-    id: String,
-    files: Arc<[DiffFile]>,
-    lines: usize,
-}
-
-impl RenderOnce for Patch {
-    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
-        let state = window.use_keyed_state(self.id, cx, |_, cx| {
-            DiffState::new(self.files.iter().cloned(), cx)
-        });
-        div()
-            .w_full()
-            .h(px((self.lines as f32 * 19.).clamp(100., 320.)))
-            .child(
-                Diff::new(&state)
-                    .render_header_prefix(|file, _, cx| desktop_icons::file(file.path(), 14., cx))
-                    .size_full(),
-            )
     }
 }
 
