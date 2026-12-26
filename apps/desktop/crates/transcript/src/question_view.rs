@@ -229,7 +229,7 @@ impl TranscriptPane {
             || (request.server_id.is_none() && request.catalog_id.is_none())
         {
             body = body.child(muted("Unavailable", cx));
-        } else if let Some(host) = self.host.as_ref().filter(|_| !self.bot_archived()) {
+        } else if let Some(host) = self.host.as_ref().filter(|_| !self.bot_read_only()) {
             let connect = host.connect.clone();
             let request = request.clone();
             body = body.child(

@@ -69,9 +69,9 @@ impl ChatPane {
                 notice(error.clone(), cx)
                     .child(
                         tool("refresh", IconName::RefreshCw, "Retry", cx).on_click(cx.listener(
-                            |this, _, w, cx| {
+                            |this, _, _, cx| {
                                 if this.load_error.is_some() {
-                                    this.refresh(w, cx);
+                                    this.refresh(cx);
                                 } else {
                                     this.inspect(cx);
                                 }

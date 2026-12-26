@@ -4,7 +4,7 @@ mod snapshot;
 #[cfg(test)]
 mod tests;
 
-use crate::TranscriptPane;
+use crate::{BotState, TranscriptPane};
 use desktop_core::{Client, ConnectionId, ServerError};
 use gpui::{App, Context, Global};
 pub(crate) use reading::{Display, Jump};
@@ -221,6 +221,16 @@ pub(crate) struct SessionCache {
 }
 
 impl SessionCache {
+    fn revoke_archived(cache: &mut Option<Self>, state: BotState, store: &mut Connections) -> bool {
+        if state == BotState::Archived
+            && let Some(cache) = cache.take()
+        {
+            cache.forget(Revocation::Chat, store);
+            return true;
+        }
+        false
+    }
+
     pub fn pending(client: &Client, id: &str, cx: &mut Context<TranscriptPane>) -> Option<Self> {
         let cache = cx.try_global::<Connections>()?.session(client, id)?;
         cx.observe_global::<Connections>(|pane, cx| {
@@ -307,6 +317,10 @@ impl SessionCache {
 }
 
 impl TranscriptPane {
+    pub(crate) fn update_bot_cache(&mut self, state: BotState, cx: &mut App) -> bool {
+        SessionCache::revoke_archived(&mut self.cache, state, cx.default_global::<Connections>())
+    }
+
     pub fn archived(
         client: Client,
         session_id: String,

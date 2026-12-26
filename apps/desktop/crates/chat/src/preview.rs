@@ -110,6 +110,11 @@ impl ChatPane {
                 self.outbox.update(cx, |outbox, cx| outbox.fail_wake(cx));
             }
             self.previews.hidden_since = (!visible).then(std::time::Instant::now);
+            if visible {
+                self.resume_reads(cx);
+            } else {
+                self.pause_reads();
+            }
             if visible
                 && self.catalog.stale()
                 && self.capabilities.is_none()

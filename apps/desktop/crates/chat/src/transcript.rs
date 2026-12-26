@@ -16,12 +16,9 @@ impl ChatPane {
             |_, _, request: &desktop_browser::PluginSettings, cx| cx.emit(request.clone()),
         )
         .detach();
-        cx.subscribe_in(transcript, window, Self::session_progress)
-            .detach();
-        cx.subscribe_in(transcript, window, Self::queue_update)
-            .detach();
-        cx.subscribe_in(transcript, window, Self::session_summary)
-            .detach();
+        cx.subscribe(transcript, Self::session_progress).detach();
+        cx.subscribe(transcript, Self::queue_update).detach();
+        cx.subscribe(transcript, Self::session_summary).detach();
         cx.subscribe(
             transcript,
             |pane, _, action: &desktop_transcript::BotAction, cx| {
@@ -95,7 +92,7 @@ impl ChatPane {
             |this, _, event: &TranscriptEvent, window, cx| match event {
                 TranscriptEvent::Quote(text) => this.insert(text.clone(), window, cx),
                 TranscriptEvent::OpenFile(path) => cx.emit(ChatEvent::OpenFile(path.clone())),
-                TranscriptEvent::RefreshSession => this.refresh(window, cx),
+                TranscriptEvent::RefreshSession => this.refresh(cx),
             },
         )
         .detach();

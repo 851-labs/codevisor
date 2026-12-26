@@ -68,7 +68,7 @@ impl Query {
 struct Lookup {
     query: Query,
     generation: Weak<()>,
-    response: OnceCell<Result<Catalog, String>>,
+    response: OnceCell<Result<Catalog, Arc<anyhow::Error>>>,
 }
 
 impl Lookup {
@@ -88,16 +88,36 @@ impl Lookup {
             .response
             .get_or_init(|| async {
                 if self.generation.upgrade().is_none() {
-                    return Err("Model list changed. Refresh models to try again.".to_owned());
+                    return Err(Arc::new(anyhow::anyhow!(
+                        "Model list changed. Refresh models to try again."
+                    )));
                 }
-                let mut catalog = load.await.map_err(|error| format!("{error:#}"))?;
+                let mut catalog = load.await.map_err(Arc::new)?;
                 catalog.preferred_only = self.query.harness.is_some();
                 catalog.validated_at = Some(Instant::now());
                 catalog.generation = Some(self.generation.clone());
                 Ok(catalog)
             })
             .await;
-        result.clone().map_err(anyhow::Error::msg)
+        result
+            .as_ref()
+            .cloned()
+            .map_err(|error| anyhow::Error::new(SharedError(error.clone())))
+    }
+}
+
+#[derive(Debug)]
+struct SharedError(Arc<anyhow::Error>);
+
+impl std::fmt::Display for SharedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for SharedError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref().as_ref())
     }
 }
 

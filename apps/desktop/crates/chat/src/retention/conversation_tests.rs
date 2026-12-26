@@ -106,11 +106,18 @@ fn secrets_setup_and_permission_requests_do_not_survive_close() {
     let mut plan = request();
     plan.approval = true;
     for excluded in [secret, setup, approval, plan] {
-        session.save_question(filled(excluded.clone()));
-        let mut blank = Draft::new(excluded);
-        session.resume_question(&mut blank);
-        assert_eq!(blank.page, 0);
-        assert!(!blank.selected(1));
+        for loading in [false, true] {
+            let draft = filled(excluded.clone());
+            if loading {
+                session.suspend_question(&mut Some(draft), crate::BotState::Loading, None);
+            } else {
+                session.save_question(draft);
+            }
+            let mut blank = Draft::new(excluded.clone());
+            session.resume_question(&mut blank);
+            assert_eq!(blank.page, 0);
+            assert!(!blank.selected(1));
+        }
     }
 }
 
@@ -149,4 +156,49 @@ fn untouched_forms_do_not_evict_edits_and_old_answers_are_bounded() {
         memory.open(session(i)).resume_question(&mut blank);
         assert_eq!(blank.page, usize::from(i > 0));
     }
+}
+
+#[test]
+fn unavailable_bot_preserves_unsubmitted_pages_through_repeated_updates() {
+    let mut memory = Drafts::default();
+    let session = memory.open(key(&client(), "chat"));
+    let mut draft = Some(filled(request()));
+    assert!(session.suspend_question(&mut draft, crate::BotState::Loading, None));
+    assert!(draft.is_none());
+    assert!(!session.suspend_question(&mut draft, crate::BotState::Loading, None));
+    let mut fresh = Draft::new(request());
+    session.resume_question(&mut fresh);
+    assert_eq!(fresh.page, 1);
+    assert_eq!(fresh.text(), "Pentagon");
+    fresh.navigate(false);
+    assert!(fresh.selected(1));
+}
+
+#[test]
+fn archiving_after_a_disconnect_revokes_the_retained_answer() {
+    let mut memory = Drafts::default();
+    let session = memory.open(key(&client(), "chat"));
+    session.save_question(filled(request()));
+    session.suspend_question(&mut None, crate::BotState::Archived, None);
+    let mut fresh = Draft::new(request());
+    session.resume_question(&mut fresh);
+    assert_eq!(fresh.page, 0);
+    assert!(!fresh.selected(1));
+}
+
+#[test]
+fn unavailability_does_not_reoffer_an_answer_already_being_sent() {
+    let mut memory = Drafts::default();
+    let session = memory.open(key(&client(), "chat"));
+    let mut draft = Some(filled(request()));
+    session.suspend_question(
+        &mut draft,
+        crate::BotState::Loading,
+        Some(crate::submission::Busy::Answer),
+    );
+    let mut fresh = Draft::new(request());
+    session.resume_question(&mut fresh);
+    assert!(draft.is_none());
+    assert_eq!(fresh.page, 0);
+    assert!(!fresh.selected(1));
 }

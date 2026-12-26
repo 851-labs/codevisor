@@ -117,8 +117,8 @@ impl ChatPane {
             window,
             cx,
             async move { api.send_app(&prompt).await },
-            |pane, result, window, cx| match result {
-                Ok(()) => pane.changed(window, cx),
+            |pane, result, _, cx| match result {
+                Ok(()) => pane.changed(cx),
                 Err(_) => pane.error = Some("Couldn’t send the app’s message to this chat.".into()),
             },
         );

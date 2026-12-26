@@ -1,10 +1,12 @@
+mod recovery;
+pub(crate) use recovery::Recovery;
 mod refresh;
 pub(crate) use refresh::Refresh;
 use std::time::Duration;
 
 use desktop_transcript::{SessionSummaryUpdate, TranscriptPane};
 use desktop_ui::run;
-use gpui::{Context, Entity, Window};
+use gpui::{Context, Entity};
 
 use crate::{
     ChatPane,
@@ -17,7 +19,6 @@ impl ChatPane {
     pub fn sync_runner_settings(
         &mut self,
         session: &desktop_core::navigation::Session,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(device) = self.api.client.runner_device()
@@ -31,18 +32,17 @@ impl ChatPane {
                 )
             })
         {
-            self.refresh(window, cx);
+            self.refresh(cx);
         }
     }
 
     pub(super) fn session_summary(
         &mut self,
-        source: &Entity<TranscriptPane>,
+        source: Entity<TranscriptPane>,
         update: &SessionSummaryUpdate,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if source == &self.transcript
+        if source == self.transcript
             && self.bot == crate::BotState::Ordinary
             && self.session_id == self.api.session
             && self.refresh_task.is_none()
@@ -59,7 +59,7 @@ impl ChatPane {
         {
             return;
         }
-        self.refresh(window, cx);
+        self.refresh(cx);
     }
 
     pub(super) fn update_history(&mut self, cx: &gpui::App) {
@@ -130,6 +130,7 @@ impl ChatPane {
 
     pub fn harnesses_changed(&mut self, cx: &mut Context<Self>) {
         self.capabilities = None;
+        self.model_recovery = Recovery::default();
         self.catalog = Catalog::default();
         self.capability_error = None;
         if self.previews.hidden_since.is_none() {
@@ -145,10 +146,14 @@ impl ChatPane {
         };
         let client = self.api.client.clone();
         let shared = Catalog::for_chat(&client, &scope, cx);
+        let verify = self.model_recovery.start();
         self.capability_error = None;
         self.capabilities = Some(run(
             cx,
             async move {
+                if verify {
+                    client.verify_connection().await?;
+                }
                 if scope.selections.is_empty()
                     && let Some(query) = shared
                 {
@@ -172,6 +177,7 @@ impl ChatPane {
             },
             |this, result, cx| {
                 this.capabilities = None;
+                let delay = this.model_recovery.complete(result.as_ref().err());
                 match result {
                     Ok(catalog) if !catalog.current() => {
                         this.catalog.invalidate();
@@ -193,6 +199,9 @@ impl ChatPane {
                     Err(error) => this.capability_error = Some(error.to_string()),
                 }
                 this.rebuild_configuration(true, cx);
+                if let Some(delay) = delay {
+                    this.retry_read(recovery::Read::Models, delay, cx);
+                }
             },
         ));
     }
@@ -266,12 +275,12 @@ impl ChatPane {
             && self.detail.as_ref().is_some_and(Detail::running)
     }
 
-    pub(crate) fn defer_refresh(&self, window: &Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |weak, cx| {
+    pub(crate) fn defer_refresh(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |weak, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(350))
                 .await;
-            let _ = weak.update_in(cx, |this, window, cx| this.refresh(window, cx));
+            let _ = weak.update(cx, |this, cx| this.refresh(cx));
         })
         .detach();
     }

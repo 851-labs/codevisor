@@ -47,7 +47,7 @@ impl ChatPane {
             }
             Err(error) => {
                 self.error = Some(error.to_string());
-                self.refresh(window, cx);
+                self.refresh(cx);
             }
         }
         cx.notify();

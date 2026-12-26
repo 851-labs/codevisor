@@ -1,8 +1,8 @@
 use crate::{BotState, ChatPane};
 use desktop_core::ConnectionId;
 use desktop_transcript::{QueueUpdate, SessionProgress, TranscriptPane};
-use desktop_ui::run_in;
-use gpui::{Context, Entity, Window};
+use desktop_ui::run;
+use gpui::{Context, Entity};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Refresh {
@@ -39,11 +39,11 @@ impl Refresh {
 impl ChatPane {
     fn live_source(
         &self,
-        source: &Entity<TranscriptPane>,
+        source: Entity<TranscriptPane>,
         connection: ConnectionId,
         id: &str,
     ) -> bool {
-        source == &self.transcript
+        source == self.transcript
             && connection == self.connection_id()
             && self.session_id == id
             && self.api.session == id
@@ -63,16 +63,15 @@ impl ChatPane {
 
     pub(crate) fn session_progress(
         &mut self,
-        source: &Entity<TranscriptPane>,
+        source: Entity<TranscriptPane>,
         event: &SessionProgress,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.live_source(source, event.connection_id, &event.session_id) {
             return;
         }
         if !self.live_server(&event.server_id) {
-            self.refresh(window, cx);
+            self.refresh(cx);
             return;
         }
         if let Some(detail) = &mut self.detail {
@@ -84,14 +83,13 @@ impl ChatPane {
                 return;
             }
         }
-        self.request_detail(Refresh::Through(event.cursor), window, cx);
+        self.request_detail(Refresh::Through(event.cursor), cx);
     }
 
     pub(crate) fn queue_update(
         &mut self,
-        source: &Entity<TranscriptPane>,
+        source: Entity<TranscriptPane>,
         event: &QueueUpdate,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.live_source(source, event.connection_id, &event.session_id) {
@@ -101,15 +99,15 @@ impl ChatPane {
             detail.invalidate_summary();
         }
         if !self.live_server(&event.server_id) || !self.live_queue(event, cx) {
-            self.refresh(window, cx);
+            self.refresh(cx);
         }
     }
 
-    pub(crate) fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.request_detail(Refresh::Force, window, cx);
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.request_detail(Refresh::Force, cx);
     }
 
-    fn request_detail(&mut self, requested: Refresh, window: &mut Window, cx: &mut Context<Self>) {
+    fn request_detail(&mut self, requested: Refresh, cx: &mut Context<Self>) {
         if let Some(detail) = &mut self.detail {
             detail.invalidate_summary();
         }
@@ -123,11 +121,16 @@ impl ChatPane {
         let api = self.api.clone();
         let connection = api.client.connection_id();
         let read = self.outbox.read(cx).reads.begin();
-        self.refresh_task = Some(run_in(
-            window,
+        let verify = self.detail_recovery.start();
+        self.refresh_task = Some(run(
             cx,
-            async move { api.detail(read).await },
-            move |this, result, window, cx| {
+            async move {
+                if verify {
+                    api.client.verify_connection().await?;
+                }
+                api.detail(read).await
+            },
+            move |this, result, cx| {
                 if this.connection_id() != connection {
                     return;
                 }
@@ -140,11 +143,12 @@ impl ChatPane {
                     }
                     let cursor = result.as_ref().ok().map(|detail| detail.event_cursor);
                     if !outbox.reads.accepts(read, cursor) {
-                        this.refresh(window, cx);
+                        this.refresh(cx);
                         return;
                     }
                 }
                 let mut accepted = None;
+                let delay = this.detail_recovery.complete(result.as_ref().err());
                 match result {
                     Ok(detail)
                         if detail.belongs_to(&this.session_id)
@@ -169,6 +173,7 @@ impl ChatPane {
                                 .coverage(queued)
                                 .filter(|_| this.live_server(&detail.session.server_id));
                             this.apply_detail(detail, through, cx);
+                            this.resume_reads(cx);
                         }
                     }
                     Ok(_) => this.load_error = Some("Session does not belong to this chat.".into()),
@@ -181,7 +186,9 @@ impl ChatPane {
                     this.outbox.update(cx, |outbox, cx| outbox.fail_wake(cx));
                 }
                 if let Some(next) = requested.follow_up(queued, accepted) {
-                    this.request_detail(next, window, cx);
+                    this.request_detail(next, cx);
+                } else if let Some(delay) = delay {
+                    this.retry_read(super::recovery::Read::Detail, delay, cx);
                 }
             },
         ));

@@ -88,7 +88,7 @@ impl ChatPane {
         cx: &mut Context<Self>,
     ) {
         if self.retryable_turn(cx) != Some(turn.assistant_id.as_str()) {
-            self.refresh(window, cx);
+            self.refresh(cx);
             cx.notify();
             return;
         }
@@ -108,16 +108,16 @@ impl ChatPane {
             window,
             cx,
             async move { api.send(&prompt).await },
-            move |pane, result, window, cx| {
+            move |pane, result, _, cx| {
                 pane.busy = None;
                 match result {
                     Ok(_) => {
                         pane.retried = Some(assistant);
-                        pane.changed(window, cx);
+                        pane.changed(cx);
                     }
                     Err(error) => {
                         pane.error = Some(error.to_string());
-                        pane.refresh(window, cx);
+                        pane.refresh(cx);
                     }
                 }
             },

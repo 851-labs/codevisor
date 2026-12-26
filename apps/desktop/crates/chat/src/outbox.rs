@@ -177,22 +177,18 @@ impl Outbox {
     ) -> Entity<Self> {
         let outbox = Self::obtain(api, cx);
         Self::watch_queue(&outbox, cx);
-        cx.subscribe_in(
-            &outbox,
-            window,
-            |pane, outbox, event: &Finished, window, cx| {
-                if !outbox.read(cx).active() {
-                    return;
-                }
-                if let Some(error) = &event.error {
-                    pane.error = Some(error.clone());
-                }
-                pane.changed(window, cx);
-                cx.notify();
-            },
-        )
+        cx.subscribe(&outbox, |pane, outbox, event: &Finished, cx| {
+            if !outbox.read(cx).active() {
+                return;
+            }
+            if let Some(error) = &event.error {
+                pane.error = Some(error.clone());
+            }
+            pane.changed(cx);
+            cx.notify();
+        })
         .detach();
-        Self::watch_receipts(&outbox, window, cx);
+        Self::watch_receipts(&outbox, cx);
         let mut empty = outbox.read(cx).entries.is_empty();
         let mut turn_id: Option<String> = None;
         cx.observe_in(&outbox, window, move |pane, outbox, window, cx| {

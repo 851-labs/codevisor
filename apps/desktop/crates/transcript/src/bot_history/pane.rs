@@ -9,12 +9,31 @@ use crate::{
 use desktop_core::Client;
 use gpui::{Context, FollowMode, Window};
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BotState {
+    #[default]
+    Loading,
+    Ordinary,
+    Active,
+    Archived,
+}
+
+impl BotState {
+    pub fn writable(self) -> bool {
+        matches!(self, Self::Ordinary | Self::Active)
+    }
+
+    pub fn conversation(self) -> bool {
+        matches!(self, Self::Active | Self::Archived)
+    }
+}
+
 pub(crate) struct Conversation {
     pub log: Log,
     pub(crate) recent: bot_thread::Recent,
     pub(super) outbox: Outbox,
     pub typing: Typing,
-    pub archived: bool,
+    pub read_only: bool,
 }
 
 impl Conversation {
@@ -24,13 +43,13 @@ impl Conversation {
             recent: Default::default(),
             outbox: Outbox::default(),
             typing: Typing::new(client, session, cx),
-            archived: false,
+            read_only: false,
         }
     }
 
     pub fn rows(&self, context: &History, disclosure: &Disclosure, interactive: bool) -> Vec<Line> {
         let outbox = interactive.then_some(&self.outbox);
-        self.log.rows(context, disclosure, outbox, self.archived)
+        self.log.rows(context, disclosure, outbox, self.read_only)
     }
 }
 
@@ -40,18 +59,18 @@ impl Log {
         context: &History,
         disclosure: &Disclosure,
         outbox: Option<&Outbox>,
-        archived: bool,
+        read_only: bool,
     ) -> Vec<Line> {
         let merged = outbox
-            .filter(|_| !archived)
+            .filter(|_| !read_only)
             .and_then(|pending| pending.merge(&self.messages));
         let mut rows = rows::bot_timeline(
             merged.as_ref().unwrap_or(&self.messages),
             context,
             disclosure,
-            outbox.is_some() && !archived,
+            outbox.is_some() && !read_only,
         );
-        if self.working && !archived {
+        if self.working && !read_only {
             rows.push(Line::BotTyping);
         }
         rows
@@ -59,31 +78,34 @@ impl Log {
 }
 
 impl TranscriptPane {
-    pub fn set_bot_archived(&mut self, archived: bool, cx: &mut Context<Self>) {
-        if archived && self.cache.is_some() {
-            self.forget_snapshot(Revocation::Chat, cx);
+    pub fn set_bot_state(&mut self, state: BotState, cx: &mut Context<Self>) {
+        if state != BotState::Loading {
+            self.set_bot_conversation(state.conversation(), cx);
+        }
+        if self.update_bot_cache(state, cx) {
             cx.notify();
         }
+        let read_only = !state.writable();
         let Some(conversation) = &mut self.conversation else {
             return;
         };
-        if conversation.archived == archived {
+        if conversation.read_only == read_only {
             return;
         }
-        conversation.archived = archived;
+        conversation.read_only = read_only;
         self.reset_selection(cx);
         self.project(cx);
         self.list.remeasure();
     }
 
-    pub(crate) fn bot_archived(&self) -> bool {
+    pub(crate) fn bot_read_only(&self) -> bool {
         self.conversation
             .as_ref()
-            .is_some_and(|conversation| conversation.archived)
+            .is_some_and(|conversation| conversation.read_only)
     }
 
     pub(crate) fn interactive(&self) -> bool {
-        self.host.is_some() && !self.bot_archived()
+        self.host.is_some() && !self.bot_read_only()
     }
 
     pub fn new_bot(
@@ -101,7 +123,7 @@ impl TranscriptPane {
         )
     }
 
-    pub fn set_bot_conversation(&mut self, bot: bool, cx: &mut Context<Self>) {
+    fn set_bot_conversation(&mut self, bot: bool, cx: &mut Context<Self>) {
         if self.subagent.is_some()
             || self.bot_thread.is_reader()
             || (self.feed.is_some() && self.conversation.is_some() == bot)

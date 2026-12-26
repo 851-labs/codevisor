@@ -468,7 +468,7 @@ impl Desk {
                     &self.nav,
                     &nav.sessions,
                 );
-                self.sync_runner_settings(&nav.sessions, window, cx);
+                self.sync_runner_settings(&nav.sessions, cx);
                 self.nav = *nav;
                 cx.emit(ProjectUpdate);
                 self.publish_attention(changes, cx);
@@ -521,7 +521,7 @@ impl Desk {
                         &delta,
                     )
                 });
-                self.sync_runner_settings(delta.sessions(), window, cx);
+                self.sync_runner_settings(delta.sessions(), cx);
                 self.nav.apply(*delta);
                 self.publish_attention(changes, cx);
                 if unchanged {

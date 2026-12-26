@@ -4,16 +4,9 @@ use crate::{
     config::Pick,
     submission::Busy,
 };
-use gpui::{App, Context, Focusable, Window};
+use gpui::{App, Context, Window};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum BotState {
-    #[default]
-    Loading,
-    Ordinary,
-    Active,
-    Archived,
-}
+pub use desktop_transcript::BotState;
 
 impl ChatPane {
     pub fn session_id(&self) -> &str {
@@ -39,10 +32,12 @@ impl ChatPane {
         if self.bot == state {
             return;
         }
-        if !state.writable() && self.editor.focus_handle(cx).is_focused(window) {
-            self.pane_focus.focus(window, cx);
-        }
         self.bot = state;
+        if state == BotState::Archived {
+            self.pause_reads();
+        } else {
+            self.resume_reads(cx);
+        }
         self.draft.pending_quotes.revalidate(state);
         self.menu.close();
         self.menu.bot_controls = false;
@@ -63,12 +58,8 @@ impl ChatPane {
             self.plugin = None;
             self.advance = None;
         }
-        self.transcript.update(cx, |pane, cx| {
-            if state != BotState::Loading {
-                pane.set_bot_conversation(state.conversation(), cx);
-            }
-            pane.set_bot_archived(!state.writable(), cx);
-        });
+        self.transcript
+            .update(cx, |pane, cx| pane.set_bot_state(state, cx));
         if state != BotState::Loading {
             let placeholder = if state.conversation() {
                 "Message"
@@ -93,41 +84,37 @@ impl ChatPane {
     }
 
     pub(crate) fn sync_active_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let request = if self.writable_session(cx) {
-            if self.has_open_bot_thread(cx) {
-                return;
-            }
-            self.transcript
-                .read(cx)
-                .pending_question()
-                .filter(|request| !request.approval || !self.api.client.is_runner())
-        } else {
-            None
-        };
+        let state = self.outbox.read(cx).bot;
+        if !state.writable() {
+            self.suspend_question(state, window, cx);
+            return;
+        }
+        if state != self.bot || self.has_open_bot_thread(cx) {
+            return;
+        }
+        let request = self
+            .transcript
+            .read(cx)
+            .pending_question()
+            .filter(|request| !request.approval || !self.api.client.is_runner());
         if request != self.question.as_ref().map(|draft| &draft.request) {
             self.sync_question(request.cloned(), window, cx);
         }
     }
 }
 
-impl BotState {
+pub(super) trait BotActions: Sized {
+    fn can_write(self, current: Self) -> bool;
+    fn delivery(self, requested: Delivery, after_sequence: Option<u64>) -> Option<Delivery>;
+    fn allows(self, action: &Action) -> bool;
+}
+
+impl BotActions for BotState {
     fn can_write(self, current: Self) -> bool {
         self == current && self.writable()
     }
 
-    pub(crate) fn writable(self) -> bool {
-        matches!(self, Self::Ordinary | Self::Active)
-    }
-
-    pub(crate) fn conversation(self) -> bool {
-        matches!(self, Self::Active | Self::Archived)
-    }
-
-    pub(crate) fn delivery(
-        self,
-        requested: Delivery,
-        after_sequence: Option<u64>,
-    ) -> Option<Delivery> {
+    fn delivery(self, requested: Delivery, after_sequence: Option<u64>) -> Option<Delivery> {
         match self {
             Self::Ordinary => Some(requested),
             Self::Active => Some(Delivery::Bot { after_sequence }),
@@ -135,7 +122,7 @@ impl BotState {
         }
     }
 
-    pub(crate) fn allows(self, action: &Action) -> bool {
+    fn allows(self, action: &Action) -> bool {
         match self {
             Self::Ordinary => true,
             Self::Active => matches!(

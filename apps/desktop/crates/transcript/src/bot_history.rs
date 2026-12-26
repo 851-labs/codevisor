@@ -9,6 +9,7 @@ mod typing;
 pub(crate) use log::{Log, Message, Page};
 use outbox::Outbox;
 pub use outbox::{BotAction, BotDelivery, BotPending};
+pub use pane::BotState;
 pub(crate) use pane::Conversation;
 pub(crate) use typing::Step;
 use typing::Typing;

@@ -45,7 +45,7 @@ mod workflow;
 
 pub use accounts::{AutoResume, CancelAutoResume, OpenHarnessAccounts};
 pub use api::Attachment;
-pub use bot_history::{BotAction, BotDelivery, BotPending};
+pub use bot_history::{BotAction, BotDelivery, BotPending, BotState};
 pub use cache::save_connection_previews;
 pub use cache::{Kind as PreviewKind, PreviewStorage, Snapshot as SavedPreview};
 pub use cache::{

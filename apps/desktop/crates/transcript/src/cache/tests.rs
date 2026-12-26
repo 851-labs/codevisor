@@ -367,3 +367,35 @@ fn evicting_a_loading_pane_cannot_hide_a_delayed_access_denial() {
     expired.forget(Revocation::Connection, &mut store);
     assert!(store.session(&local, "other").is_none());
 }
+
+#[test]
+fn unavailable_bot_keeps_the_preview_and_next_snapshot_but_archival_revokes_both() {
+    let mut store = Connections::default();
+    let client = client();
+    store.register(client.connection_id());
+    let open = |store: &mut Connections| {
+        let mut cache = store.session(&client, "bot").unwrap();
+        cache.restore(store, Kind::Bot);
+        cache
+    };
+    let mut active = Some(open(&mut store));
+    save(active.as_mut().unwrap(), 1, "before");
+    for state in [BotState::Loading, BotState::Active] {
+        assert!(!SessionCache::revoke_archived(
+            &mut active,
+            state,
+            &mut store
+        ));
+        assert_eq!(first(&open(&mut store)), Some("before"));
+    }
+    save(active.as_mut().unwrap(), 2, "after");
+    let viewer = open(&mut store);
+    assert_eq!(first(&viewer), Some("after"));
+    assert!(SessionCache::revoke_archived(
+        &mut active,
+        BotState::Archived,
+        &mut store
+    ));
+    assert!(active.is_none() && viewer.retired());
+    assert_eq!(first(&open(&mut store)), None);
+}

@@ -27,7 +27,7 @@ impl TranscriptPane {
             || self.host.is_none()
             || self.subagent.is_some()
             || self.bot_thread.is_reader()
-            || self.bot_archived()
+            || self.bot_read_only()
             || self.client.is_runner()
         {
             return None;
@@ -53,7 +53,7 @@ impl TranscriptPane {
     pub(super) fn edit_control(&self, viewer: &Viewer, cx: &Context<Self>) -> Option<Button> {
         let page = viewer.page()?;
         let state = page.read(cx).state;
-        let (title, glyph, action) = edit_action(state, self.bot_archived())?;
+        let (title, glyph, action) = edit_action(state, self.bot_read_only())?;
         let id = page.entity_id();
         Some(
             control("lightbox-edit", title, glyph).on_click(cx.listener(move |pane, _, _, cx| {
@@ -61,7 +61,7 @@ impl TranscriptPane {
                     return;
                 };
                 if current.entity_id() == id
-                    && edit_action(current.read(cx).state, pane.bot_archived())
+                    && edit_action(current.read(cx).state, pane.bot_read_only())
                         .is_some_and(|(_, _, next)| action == next)
                 {
                     current.update(cx, |_, cx| cx.emit(action));
@@ -80,7 +80,7 @@ impl Viewer {
     }
 }
 
-fn edit_action(state: PageState, archived: bool) -> Option<(&'static str, I, PageAction)> {
+fn edit_action(state: PageState, read_only: bool) -> Option<(&'static str, I, PageAction)> {
     if state.editing {
         let title = if state.preview.is_some() {
             "Show Preview"
@@ -88,7 +88,7 @@ fn edit_action(state: PageState, archived: bool) -> Option<(&'static str, I, Pag
             "Stop Editing"
         };
         Some((title, I::Eye, PageAction::StopEditing))
-    } else if state.can_edit && !archived {
+    } else if state.can_edit && !read_only {
         Some(("Edit", I::Pencil, PageAction::StartEditing))
     } else {
         None
