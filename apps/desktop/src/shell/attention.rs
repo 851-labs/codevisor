@@ -37,6 +37,55 @@ fn target<'a>(
 }
 
 impl Shell {
+    fn notice_origin(&self, origin: &Entity<Desk>, cx: &App) -> bool {
+        let Some(server) = self.desks.iter().find(|server| &server.desk == origin) else {
+            return false;
+        };
+        let client = origin.read(cx).connected_client();
+        !self.resetting
+            && (!client.is_relayed()
+                || server
+                    .device
+                    .as_deref()
+                    .is_some_and(|device| self.owns_relay(device, &client, cx)))
+    }
+
+    pub(super) fn restore_issue(
+        &self,
+        origin: &Entity<Desk>,
+        name: &str,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_component::{
+            WindowExt,
+            notification::{Notification, NotificationDelivery},
+        };
+        let Some(visible) = self.current.map(|i| &self.desks[i].desk) else {
+            return;
+        };
+        let owner = origin.read(cx);
+        if !self.notice_origin(origin, cx)
+            || (visible != origin
+                && !visible.read(cx).recognizes_peer(
+                    owner.connected_client().connection_id(),
+                    origin,
+                    cx,
+                ))
+        {
+            return;
+        }
+        let label = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = format!("“{}” on {}", label(name), label(&owner.machine().name));
+        window.push_notification(
+            Notification::warning(message.to_owned())
+                .title(title)
+                .delivery(NotificationDelivery::InApp),
+            cx,
+        );
+    }
+
     pub(super) fn harness_notice(
         &mut self,
         origin: &Entity<Desk>,
@@ -48,16 +97,7 @@ impl Shell {
             WindowExt,
             notification::{Notification, NotificationDelivery},
         };
-        let Some(server) = self.desks.iter().find(|server| &server.desk == origin) else {
-            return;
-        };
-        let client = origin.read(cx).connected_client();
-        if self.resetting
-            || (client.is_relayed()
-                && !server
-                    .device
-                    .as_deref()
-                    .is_some_and(|device| self.owns_relay(device, &client, cx)))
+        if !self.notice_origin(origin, cx)
             || !origin.update(cx, |desk, cx| desk.accept_harness_notice(notice, cx))
         {
             return;

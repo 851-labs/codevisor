@@ -16,6 +16,11 @@ pub enum Update {
     Snapshot(Machine, Box<Navigation>),
     Machine(Machine),
     HarnessNotice(HarnessNotice),
+    ArchiveRestoreIncomplete {
+        workspace: String,
+        project: String,
+        created_at: String,
+    },
     Delta(Box<Delta>),
     Catalog,
     HarnessSettings,
@@ -24,9 +29,16 @@ pub enum Update {
     FeatureFlags,
     SandboxProfiles,
     SandboxRecords,
-    Availability { channel: String, available: bool },
-    Mcp { id: Option<String> },
-    PluginSubscriptions { session_id: Option<String> },
+    Availability {
+        channel: String,
+        available: bool,
+    },
+    Mcp {
+        id: Option<String>,
+    },
+    PluginSubscriptions {
+        session_id: Option<String>,
+    },
     Bots,
     BotSections,
     WorkspaceSections,

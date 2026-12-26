@@ -148,7 +148,12 @@ async fn follow(
             pause.publish(&pauses);
         }
         if let Some(mut update) = update {
-            if expected.is_runner() && matches!(update, Update::HarnessNotice(_)) {
+            if expected.is_runner()
+                && matches!(
+                    update,
+                    Update::HarnessNotice(_) | Update::ArchiveRestoreIncomplete { .. }
+                )
+            {
                 continue;
             }
             if expected.is_runner()

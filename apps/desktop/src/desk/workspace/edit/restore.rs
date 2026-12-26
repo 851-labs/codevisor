@@ -1,14 +1,130 @@
 use super::{Desk, Navigation, Workspace, WorkspaceEdit, code_workspace, same_workspace};
+use crate::desk::DeskEvent;
 use anyhow::{Result, ensure};
 use desktop_core::{Client, navigation::Machine, segment, sync::verified_navigation};
 use desktop_ui::run_in;
 use gpui::{App, Context, Window};
 use serde::Deserialize;
 use serde_json::json;
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 const CHANGED: &str = "This archive or its owner changed. Refresh and review the workspace.";
 
+fn failure(error: &anyhow::Error) -> String {
+    if let Some(server) = error.downcast_ref::<desktop_core::ServerError>()
+        && server.status.as_u16() == 422
+        && let Some(path) = server
+            .message
+            .strip_prefix("spawn ")
+            .and_then(|s| s.strip_suffix(" ENOENT"))
+        && path.rsplit(['/', '\\']).next().is_some_and(|name| {
+            name.eq_ignore_ascii_case("git") || name.eq_ignore_ascii_case("git.exe")
+        })
+    {
+        return "Couldn’t restore the workspace. Check that the project folder and Git are available on this machine, then try again.".into();
+    }
+    format!("Couldn’t restore the workspace. {error:#}")
+}
+
+fn unique_workspace<'a>(nav: &'a Navigation, id: &str) -> Option<&'a Workspace> {
+    let mut candidates = nav
+        .workspaces
+        .iter()
+        .filter(|ws| ws.id.eq_ignore_ascii_case(id));
+    let current = candidates.next()?;
+    (current.id == id && candidates.next().is_none()).then_some(current)
+}
+
+fn same_restore(nav: &Navigation, expected: &Workspace) -> bool {
+    unique_workspace(nav, &expected.id).is_some_and(|current| {
+        current.server_id == expected.server_id
+            && current.project_id == expected.project_id
+            && current.created_at == expected.created_at
+            && (!current.is_archived || current.archived_at == expected.archived_at)
+    })
+}
+
+#[derive(Default)]
+pub(super) struct Restores(RefCell<HashMap<String, Rc<Workspace>>>);
+
+impl Restores {
+    fn watch(&self, ws: &Workspace) -> Rc<Workspace> {
+        let attempt = Rc::new(ws.clone());
+        self.0.borrow_mut().insert(ws.id.clone(), attempt.clone());
+        attempt
+    }
+
+    pub(super) fn cancel(&self, id: &str) {
+        self.0.borrow_mut().remove(id);
+    }
+
+    fn pending(&self, attempt: &Rc<Workspace>) -> bool {
+        self.0
+            .borrow()
+            .get(&attempt.id)
+            .is_some_and(|current| Rc::ptr_eq(current, attempt))
+    }
+
+    fn finish(&self, attempt: &Rc<Workspace>) -> bool {
+        if !self.pending(attempt) {
+            return false;
+        }
+        self.cancel(&attempt.id);
+        true
+    }
+
+    fn incomplete(
+        &self,
+        nav: &Navigation,
+        server: &str,
+        id: &str,
+        project: &str,
+        created_at: &str,
+    ) -> Option<String> {
+        let mut pending = self.0.borrow_mut();
+        let expected = pending.get(id)?;
+        if expected.server_id != server
+            || expected.project_id != project
+            || expected.created_at != created_at
+            || !same_restore(nav, expected)
+        {
+            return None;
+        }
+        pending.remove(id).map(|ws| ws.name.clone())
+    }
+}
+
+impl super::Archives {
+    pub(in crate::desk) fn reconcile_restores(&self, nav: &Navigation) {
+        self.restores
+            .0
+            .borrow_mut()
+            .retain(|id, expected| self.active(id) || same_restore(nav, expected));
+    }
+}
+
 impl Desk {
+    pub(in crate::desk) fn restore_incomplete(
+        &self,
+        workspace: &str,
+        project: &str,
+        created_at: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(name) = self.archives.restores.incomplete(
+            &self.nav,
+            &self.machine.id,
+            workspace,
+            project,
+            created_at,
+        ) {
+            cx.emit(DeskEvent::RestoreIssue {
+                name,
+                message: "The workspace reopened, but some files couldn’t be restored. Check your worktrees before continuing.".into(),
+            });
+        }
+    }
+
     pub(in crate::desk) fn restore_target(&self, id: &str, cx: &App) -> Option<WorkspaceEdit> {
         self.workspace_edit(id, cx)
             .filter(|edit| edit.workspace.is_archived && !self.archives.active(id))
@@ -30,6 +146,7 @@ impl Desk {
         let Ok(lease) = self.archives.begin(id) else {
             return;
         };
+        let attempt = self.archives.restores.watch(&edit.workspace);
         let client = self.client.clone();
         let machine = self.machine.clone();
         run_in(
@@ -39,12 +156,42 @@ impl Desk {
             move |this, result, _, cx| {
                 drop(lease);
                 if let Err(e) = result {
-                    this.notice = Some(format!("{e:#}"));
+                    if this.archives.restores.finish(&attempt) {
+                        cx.emit(DeskEvent::RestoreIssue {
+                            name: attempt.name.clone(),
+                            message: failure(&e),
+                        });
+                    }
+                    this.refresh();
+                } else {
+                    this.wait_for_restore_events(attempt, cx);
                 }
-                this.refresh();
                 cx.notify();
             },
         )
+        .detach();
+    }
+
+    fn wait_for_restore_events(&self, attempt: Rc<Workspace>, cx: &mut Context<Self>) {
+        self.archives.reconcile_restores(&self.nav);
+        if !self.archives.restores.pending(&attempt) {
+            return;
+        }
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(30))
+                .await;
+            let _ = weak.update(cx, |this, _| {
+                if this.archives.restores.finish(&attempt)
+                    && this
+                        .nav
+                        .workspace(&attempt.id)
+                        .is_some_and(|ws| same_workspace(&attempt, ws))
+                {
+                    this.refresh();
+                }
+            });
+        })
         .detach();
     }
 }
@@ -77,6 +224,7 @@ impl WorkspaceEdit {
                 && restored.id == ws.id
                 && restored.server_id == machine.id
                 && restored.project_id == ws.project_id
+                && restored.created_at == ws.created_at
                 && restored.main_session_id == ws.main_session_id,
             "The machine didn’t confirm the restored workspace."
         );
@@ -87,9 +235,7 @@ impl WorkspaceEdit {
         let ws = &self.workspace;
         if !ws.is_archived
             || ws.server_id != server
-            || !nav
-                .workspace(&ws.id)
-                .is_some_and(|fresh| same_workspace(ws, fresh))
+            || !unique_workspace(nav, &ws.id).is_some_and(|fresh| same_workspace(ws, fresh))
         {
             return false;
         }
@@ -117,10 +263,13 @@ impl WorkspaceEdit {
 }
 
 #[cfg(test)]
+mod recovery_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn target(nav: &Navigation) -> (WorkspaceEdit, Bot) {
+    pub(super) fn target(nav: &Navigation) -> (WorkspaceEdit, Bot) {
         (
             WorkspaceEdit {
                 workspace: nav.workspaces[1].clone(),

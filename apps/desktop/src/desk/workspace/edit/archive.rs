@@ -22,20 +22,24 @@ mod impact;
 mod tests;
 
 #[derive(Default)]
-pub(in crate::desk) struct Archives(RefCell<HashMap<String, Weak<()>>>);
+pub(in crate::desk) struct Archives {
+    active: RefCell<HashMap<String, Weak<()>>>,
+    pub(super) restores: super::restore::Restores,
+}
 
 impl Archives {
     pub(in crate::desk) fn active(&self, id: &str) -> bool {
-        self.0
+        self.active
             .borrow()
             .get(id)
             .is_some_and(|lease| lease.strong_count() > 0)
     }
 
     pub(super) fn begin(&self, id: &str) -> Result<Rc<()>> {
-        let mut active = self.0.borrow_mut();
+        let mut active = self.active.borrow_mut();
         active.retain(|_, lease| lease.strong_count() > 0);
         ensure!(!active.contains_key(id), IN_PROGRESS);
+        self.restores.cancel(id);
         let lease = Rc::new(());
         active.insert(id.to_owned(), Rc::downgrade(&lease));
         Ok(lease)
