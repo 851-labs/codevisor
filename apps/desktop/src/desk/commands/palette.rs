@@ -2,7 +2,7 @@ use super::{Command, Desk};
 use crate::{
     desk::panels::Side,
     overlay::Overlay,
-    picker::{Choice, Palette, Pick, Section},
+    picker::{Choice, Palette, PaletteScope, Pick, Section},
 };
 use desktop_core::ConnectionId;
 use desktop_inspector::InspectorTab;
@@ -77,6 +77,13 @@ pub(super) struct Catalog {
 }
 
 impl Catalog {
+    pub(super) fn developer(&mut self, title: Option<&str>, cx: &App) {
+        if let Some(title) = title {
+            let (item, target) = command(Command::ToggleDebug, title, IconName::Activity, cx);
+            self.section("Developer", [(item.alias("Toggle Debug Overlay"), target)]);
+        }
+    }
+
     pub(super) fn new(runner: bool) -> Self {
         Self {
             runner,
@@ -105,6 +112,21 @@ impl Catalog {
             });
         }
     }
+}
+
+pub(crate) fn application_palette(
+    debug_title: Option<&str>,
+    cx: &App,
+) -> (Vec<Section>, impl Fn(&Pick) -> Option<Command> + use<>) {
+    let mut catalog = Catalog::new(false);
+    catalog.section("General", super::catalog::application(cx));
+    catalog.developer(debug_title, cx);
+    (catalog.sections, move |event| {
+        match Target::selected(&catalog.targets, event, true) {
+            Some(Target::Command(command)) => Some(*command),
+            _ => None,
+        }
+    })
 }
 
 pub(super) fn choice(action: &dyn Action, title: &str, icon: IconName, cx: &App) -> Choice {
@@ -142,7 +164,7 @@ impl Desk {
         let Catalog {
             sections, targets, ..
         } = self.palette_catalog(window, cx);
-        let picker = cx.new(|cx| Palette::new(sections, window, cx));
+        let picker = cx.new(|cx| Palette::new(sections, PaletteScope::Workspace, window, cx));
         cx.subscribe_in(
             &picker,
             window,

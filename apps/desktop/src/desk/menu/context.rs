@@ -33,7 +33,9 @@ pub(super) enum Pane {
 pub(super) enum Surface {
     #[default]
     Inactive,
-    Shell,
+    Shell {
+        available: bool,
+    },
     Desk,
     Secondary,
 }
@@ -176,7 +178,7 @@ impl Desk {
 }
 
 impl State {
-    pub(in crate::desk) fn debug_title(&self) -> &'static str {
+    pub(crate) fn debug_title(&self) -> &'static str {
         if self.debug {
             "Hide Debug Overlay"
         } else {
@@ -184,9 +186,10 @@ impl State {
         }
     }
 
-    pub(crate) fn shell_window() -> Self {
+    pub(crate) fn shell_window(available: bool, debug: bool) -> Self {
         Self {
-            surface: Surface::Shell,
+            surface: Surface::Shell { available },
+            debug,
             ..Self::default()
         }
     }
@@ -234,8 +237,9 @@ impl State {
     }
 
     pub(in crate::desk) fn allows(&self, action: Command) -> bool {
-        if self.surface == Surface::Shell {
-            return matches!(action, Settings | ShowSettings(_) | Account | Close);
+        if let Surface::Shell { available } = self.surface {
+            return matches!(action, Settings | ShowSettings(_) | Account | Close)
+                || available && matches!(action, Palette | ToggleDebug);
         }
         if self.surface == Surface::Inactive {
             return false;
@@ -426,10 +430,29 @@ mod tests {
     }
 
     #[test]
+    fn the_connection_screen_exposes_the_palette_and_overlay_without_workspace_actions() {
+        let state = State::shell_window(true, false);
+        assert_eq!(state.debug_title(), "Show Debug Overlay");
+        assert_eq!(
+            State::shell_window(true, true).debug_title(),
+            "Hide Debug Overlay"
+        );
+        for action in [Palette, ToggleDebug] {
+            assert!(offers(&state, &action));
+            assert!(!offers(&State::shell_window(false, false), &action));
+            assert!(!offers(&State::default(), &action));
+            assert!(!offers(&State::settings_window(), &action));
+        }
+        for action in [NewChat, NewTab, NewProject, Bots, Archive, ToggleSidebar] {
+            assert!(!state.allows(action));
+        }
+    }
+
+    #[test]
     fn keyboard_shortcuts_are_available_before_connecting_and_in_secondary_windows() {
         let shortcuts = ShowSettings(desktop_settings::SettingsTab::Shortcuts);
         for state in [
-            State::shell_window(),
+            State::shell_window(true, false),
             State::settings_window(),
             State::transcript_window(),
             State::browser_window(|_| false),

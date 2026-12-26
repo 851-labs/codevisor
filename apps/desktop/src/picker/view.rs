@@ -69,7 +69,7 @@ impl Palette {
             .when(count == 0, |view| {
                 view.items_center()
                     .justify_center()
-                    .child(muted("No matching commands or workspaces", cx))
+                    .child(muted(self.empty, cx))
             })
             .when(count > 0, |view| {
                 view.child(

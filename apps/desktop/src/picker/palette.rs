@@ -9,7 +9,13 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
+pub(crate) enum PaletteScope {
+    Application,
+    Workspace,
+}
+
 pub(crate) struct Palette {
+    pub(super) empty: &'static str,
     pub(super) input: Entity<InputState>,
     pub(super) sections: Vec<Section>,
     pub(super) results: Results,
@@ -23,9 +29,20 @@ pub(crate) struct Palette {
 impl EventEmitter<Pick> for Palette {}
 
 impl Palette {
-    pub(crate) fn new(sections: Vec<Section>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search commands and workspaces…"));
+    pub(crate) fn new(
+        sections: Vec<Section>,
+        scope: PaletteScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (placeholder, empty) = match scope {
+            PaletteScope::Application => ("Search commands…", "No matching commands"),
+            PaletteScope::Workspace => (
+                "Search commands and workspaces…",
+                "No matching commands or workspaces",
+            ),
+        };
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         cx.subscribe_in(
             &input,
             window,
@@ -42,6 +59,7 @@ impl Palette {
         input.update(cx, |field, cx| field.focus(window, cx));
         let results = Results::filter(&sections, "");
         Self {
+            empty,
             input,
             sections,
             scroll: ListState::new(results.rows.len(), ListAlignment::Top, px(100.))

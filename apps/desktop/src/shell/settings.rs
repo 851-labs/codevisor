@@ -19,7 +19,14 @@ impl Shell {
         if self.resetting {
             return;
         }
+        if *command != Command::Palette {
+            self.palette = None;
+        }
         match command {
+            Command::Palette => self.toggle_connection_palette(w, cx),
+            Command::ToggleDebug if self.connection_commands_available(w, cx) => {
+                self.toggle_metrics(w, cx)
+            }
             Command::Settings => self.open_settings(Request::Open, w, cx),
             Command::ShowSettings(tab) => self.open_settings(Request::Tab(*tab), w, cx),
             Command::Account => {
