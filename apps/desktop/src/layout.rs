@@ -5,6 +5,7 @@ pub mod floating;
 mod focus;
 mod geometry;
 mod local;
+mod prune;
 mod rearrange;
 mod split_commands;
 pub(crate) use rearrange::SplitDrop;
@@ -67,26 +68,6 @@ impl Tree {
 
     pub fn without(self, pane: &str) -> Option<Self> {
         self.retain(&mut |id| id != pane)
-    }
-
-    fn retain(self, keep: &mut impl FnMut(&str) -> bool) -> Option<Self> {
-        match self {
-            Self::Leaf(ref id) => keep(id).then_some(self),
-            Self::Split {
-                direction,
-                ratio,
-                first,
-                second,
-            } => match (first.retain(keep), second.retain(keep)) {
-                (Some(first), Some(second)) => Some(Self::Split {
-                    direction,
-                    ratio: geometry::valid_ratio(ratio).unwrap_or(0.5),
-                    first: Box::new(first),
-                    second: Box::new(second),
-                }),
-                (a, b) => a.or(b),
-            },
-        }
     }
 
     fn split(&mut self, anchor: &str, id: &str, direction: Direction) -> bool {

@@ -250,8 +250,9 @@ impl Desk {
     }
 
     fn finish_close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.destination();
         self.reconcile(window, cx);
-        self.show(true, window, cx);
+        self.show(previous != self.destination(), window, cx);
         self.save(cx);
     }
 

@@ -106,4 +106,6 @@ impl Tree {
 }
 
 #[cfg(test)]
+mod proportions;
+#[cfg(test)]
 mod tests;
