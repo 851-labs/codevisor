@@ -1,9 +1,10 @@
-use super::{Desk, REVIEW, WorkspaceEdit, archive_message, runner::RunnerArchive, same_workspace};
+use super::{Desk, REVIEW, WorkspaceEdit, runner::RunnerArchive, same_workspace};
 use crate::desk::DeskEvent;
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::{Client, ConnectionId, navigation::Machine, segment};
 use desktop_ui::run_in;
 use gpui::{App, Context, Window};
+use impact::Impact;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -14,6 +15,8 @@ use std::{
 
 const IN_PROGRESS: &str = "This workspace is already being archived.";
 const PENDING: &str = "Finish or discard the pending chat before archiving this workspace.";
+
+mod impact;
 
 #[cfg(test)]
 mod tests;
@@ -61,6 +64,7 @@ pub(super) struct Archive {
     client: Client,
     machine: Machine,
     runner: Option<RunnerArchive>,
+    impact: Impact,
 }
 
 impl Archive {
@@ -90,20 +94,26 @@ impl Archive {
             (host.editable_workspace(id, cx).context(REVIEW)?, None)
         };
         ensure!(!edit.workspace.is_archived, REVIEW);
+        let impact = Impact::capture(
+            &edit.workspace,
+            &host.nav,
+            source.sidebar_desks(cx).map(|desk| &desk.nav),
+        );
         Ok(Self {
             edit,
             client: host.client.clone(),
             machine: host.machine.clone(),
             runner,
+            impact,
         })
     }
 
     pub(super) fn message(&self) -> String {
-        let mut message = archive_message(&self.edit.workspace.name, &self.edit.machine);
-        if self.runner.is_some() {
-            message.push_str(" Archiving removes this sandbox. Push your changes and copy any ignored files you want to keep first.");
-        }
-        message
+        self.impact.message(
+            &self.edit.workspace.name,
+            &self.edit.machine,
+            self.runner.is_some(),
+        )
     }
 
     fn check(&self, source: &Desk, cx: &App) -> Result<()> {
@@ -114,7 +124,9 @@ impl Archive {
             cx,
         )?;
         ensure!(
-            self.edit.same_target(&current.edit) && self.runner == current.runner,
+            self.edit.same_target(&current.edit)
+                && self.runner == current.runner
+                && self.impact == current.impact,
             REVIEW
         );
         Ok(())
