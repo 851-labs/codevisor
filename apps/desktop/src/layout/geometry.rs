@@ -1,5 +1,6 @@
-use super::{DIVIDER, Direction, Layout, Tree, floating::Size};
-use std::borrow::Cow;
+#[cfg(test)]
+use super::Layout;
+use super::{DIVIDER, Direction, Tree, floating::Size};
 
 pub(super) const MIN_WIDTH: f32 = 320.;
 pub(super) const MIN_HEIGHT: f32 = 280.;
@@ -41,23 +42,6 @@ impl Direction {
                 height: length,
                 ..area
             }
-        }
-    }
-}
-
-impl Layout {
-    pub fn resize_at(&mut self, before: &str, after: &str, offset: f32, length: f32) -> bool {
-        let index = self.active_index();
-        match self.docked() {
-            Some(Cow::Borrowed(_)) => self.tabs[index].resize_at(before, after, offset, length),
-            Some(Cow::Owned(mut visible)) => {
-                if !visible.resize_at(before, after, offset, length) {
-                    return false;
-                }
-                visible.apply_ratios(&mut self.tabs[index]);
-                true
-            }
-            None => false,
         }
     }
 }
@@ -105,6 +89,7 @@ impl Tree {
             .is_some()
     }
 
+    #[cfg(test)]
     pub fn resize(&mut self, before: &str, after: &str, value: f32) {
         if let Some(value) = valid_ratio(value) {
             let _ = self.resize_divider(before, after, Resize::Ratio(value));
@@ -124,6 +109,7 @@ impl Tree {
         let in_first = first.contains(before);
         if in_first && second.contains(after) {
             let (offset, length) = match change {
+                #[cfg(test)]
                 Resize::Ratio(value) => {
                     *ratio = value;
                     return Some(1.);
@@ -154,22 +140,8 @@ impl Tree {
         Some(a + b)
     }
 
-    fn splits_along(&self, axis: Direction) -> bool {
+    pub(super) fn splits_along(&self, axis: Direction) -> bool {
         matches!(self, Self::Split { direction, .. } if direction.horizontal() == axis.horizontal())
-    }
-
-    fn apply_ratios(&self, target: &mut Self) {
-        if let Self::Split {
-            ratio,
-            first,
-            second,
-            ..
-        } = self
-        {
-            target.resize(first.first(), second.first(), *ratio);
-            first.apply_ratios(target);
-            second.apply_ratios(target);
-        }
     }
 
     fn minimum(&self, axis: Direction) -> f32 {
@@ -239,8 +211,12 @@ impl Tree {
 }
 
 enum Resize {
+    #[cfg(test)]
     Ratio(f32),
-    Drag { offset: f32, length: f32 },
+    Drag {
+        offset: f32,
+        length: f32,
+    },
 }
 
 struct Track {
@@ -425,11 +401,13 @@ mod tests {
     }
 
     #[test]
-    fn drag_uses_only_visible_siblings_and_keeps_the_hidden_divider() {
+    fn drag_uses_only_visible_siblings_and_keeps_the_hidden_width() {
         let mut layout = pair(Right);
         layout.group("c", "b", Right);
         assert!(layout.float("b"));
         assert!(!layout.resize_at("a", "b", 500., 801.));
+        assert!(!layout.resize_at("a", "c", 600., 801.));
+        assert!(layout.resize_at("a", "c", 400., 801.));
         assert!(layout.resize_at("a", "c", 600., 801.));
         let size = area(801., 601.);
         assert_eq!(
@@ -437,6 +415,8 @@ mod tests {
             Some(area(320., 601.))
         );
         assert!(layout.dock("b"));
-        assert_eq!(layout.active().unwrap().splits()[1].fractions, [0.5, 0.5]);
+        let splits = layout.active().unwrap().splits();
+        let hidden = splits[0].fractions[1] * splits[1].fractions[0];
+        assert!((hidden - 0.25).abs() < 0.000001);
     }
 }

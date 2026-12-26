@@ -443,6 +443,9 @@ impl Desk {
                             .child(
                                 tool(format!("close-tab-{id}"), "Close tab", IconName::X, cx)
                                     .map(|button| keys.action(button, cx))
+                                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                        window.prevent_default()
+                                    })
                                     .on_sidebar_action(cx, move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         close.perform(Action::Close, this, window, cx);

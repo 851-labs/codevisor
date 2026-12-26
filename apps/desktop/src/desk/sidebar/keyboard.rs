@@ -172,6 +172,7 @@ impl Frame<'_> {
     }
 
     pub fn finish(self, scroll: &ScrollHandle) {
+        self.recover_removed_tab();
         self.keys.previous.clear();
         for (_, row) in &mut self.keys.rows {
             row.actions.truncate(row.visible);
@@ -187,6 +188,29 @@ impl Frame<'_> {
             scroll.scroll_to_item(index);
         }
         self.keys.last = focused;
+    }
+
+    fn recover_removed_tab(&self) {
+        for (key, row) in &self.keys.previous {
+            let Key::Tab(connection, workspace, _) = key else {
+                continue;
+            };
+            let Some(from) = row.handles().find(|handle| handle.is_focused(self.window)) else {
+                continue;
+            };
+            let parent = Key::Workspace(*connection, workspace.clone());
+            let Some((_, target)) = self.keys.rows.iter().find(|(key, _)| *key == parent) else {
+                return;
+            };
+            let from = from.clone();
+            let to = target.primary.clone();
+            self.window.on_next_frame(move |window, cx| {
+                if from.is_focused(window) {
+                    to.focus(window, cx);
+                }
+            });
+            return;
+        }
     }
 }
 
