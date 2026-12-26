@@ -2,22 +2,30 @@ use crate::{TranscriptPane, api::Item};
 use desktop_core::ConnectionId;
 
 impl TranscriptPane {
-    pub fn has_chat_prompt(&self, connection: ConnectionId, session: &str, message: &str) -> bool {
-        self.ready
+    pub fn chat_prompt_sequence(
+        &self,
+        connection: ConnectionId,
+        session: &str,
+        message: &str,
+    ) -> Option<u64> {
+        if !(self.ready
             && self.host.is_some()
             && self.conversation.is_none()
             && self.subagent.is_none()
             && !self.bot_thread.is_reader()
             && !self.client.is_runner()
             && self.client.connection_id() == connection
-            && self.session_id == session
-            && self
-                .history
-                .turns
-                .iter()
-                .rev()
-                .take(32)
-                .any(|turn| turn.item.confirms(session, message))
+            && self.session_id == session)
+        {
+            return None;
+        }
+        self.history
+            .turns
+            .iter()
+            .rev()
+            .take(32)
+            .find(|turn| turn.item.confirms(session, message))
+            .map(|turn| turn.item.sequence)
     }
 }
 

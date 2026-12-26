@@ -207,7 +207,11 @@ impl ChatPane {
         let steering = self.configuration.steering
             && !self.api.client.is_runner()
             && !self.outbox.read(cx).paused();
-        let delivery = Delivery::resolve(self.running(), steering, queue);
+        let delivery = self
+            .outbox
+            .read(cx)
+            .entries
+            .draft_delivery(self.running(), steering, queue);
         if self.enqueue(text, PromptSource::Draft, delivery, cx) {
             self.message_sent(window, cx);
         }

@@ -1,12 +1,22 @@
-use super::{Detail, HistoryPage, Message};
+use super::{Detail, HistoryPage, Message, same_message_id};
 
-impl Detail {
-    pub fn accepts_opening(&self) -> bool {
-        self.messages().is_empty() && self.next_before.is_none()
+#[derive(PartialEq, Eq)]
+struct Entry {
+    id: Option<String>,
+    text: String,
+}
+
+fn append(entries: &mut Vec<Entry>, id: Option<&str>, text: &str) {
+    let text = text.trim();
+    if !text.is_empty() && entries.last().is_none_or(|e| e.text != text) {
+        entries.push(Entry {
+            id: id.filter(|id| !id.is_empty()).map(str::to_owned),
+            text: text.to_owned(),
+        });
     }
 }
 
-fn prompts(session: &str, messages: &[Message]) -> Vec<String> {
+fn prompts(session: &str, messages: &[Message]) -> Vec<Entry> {
     let mut entries = Vec::new();
     for m in messages.iter().filter(|m| {
         m.is_prompt()
@@ -17,10 +27,7 @@ fn prompts(session: &str, messages: &[Message]) -> Vec<String> {
                 .and_then(|resource| resource.fields.first())
                 .is_none_or(|field| field.size_bytes <= m.text.encode_utf16().count() * 2)
     }) {
-        let text = m.text.trim();
-        if !text.is_empty() && entries.last().is_none_or(|e| e != text) {
-            entries.push(text.to_owned());
-        }
+        append(&mut entries, m.message_id.as_deref(), &m.text);
     }
     entries
 }
@@ -28,7 +35,7 @@ fn prompts(session: &str, messages: &[Message]) -> Vec<String> {
 #[derive(Default)]
 pub(crate) struct History {
     session: String,
-    entries: Vec<String>,
+    entries: Vec<Entry>,
     index: Option<usize>,
     tail_start: usize,
     tail_cursor: Option<String>,
@@ -40,13 +47,13 @@ impl History {
         self.index = None;
     }
 
-    pub fn update(&mut self, detail: &Detail, opening: Option<&str>) -> bool {
+    pub fn update(&mut self, detail: &Detail, turn: Option<(&str, &str)>) -> bool {
         let session = &detail.session.id;
         let mut entries = prompts(session, detail.messages());
-        if detail.accepts_opening()
-            && let Some(text) = opening.map(str::trim).filter(|s| !s.is_empty())
+        if let Some((id, text)) = turn
+            && !detail.echoed(id, None)
         {
-            entries.push(text.to_owned());
+            append(&mut entries, Some(id), text);
         }
         let same_session = self.session.eq_ignore_ascii_case(session);
         if same_session
@@ -55,9 +62,20 @@ impl History {
         {
             return false;
         }
-        let index = self
-            .index
-            .filter(|_| same_session && self.entries == entries);
+        let index = self.index.filter(|_| same_session).and_then(|index| {
+            let selected = &self.entries[index];
+            if let Some(id) = &selected.id {
+                return entries.iter().position(|e| {
+                    e.id.as_deref()
+                        .is_some_and(|other| same_message_id(id, other, detail.runner))
+                        && e.text == selected.text
+                });
+            }
+            let suffix = &self.entries[index..];
+            entries
+                .ends_with(suffix)
+                .then(|| entries.len() - suffix.len())
+        });
         *self = Self {
             index,
             session: session.clone(),
@@ -70,7 +88,7 @@ impl History {
     }
 
     pub fn before(&self, current: &str) -> Option<&str> {
-        if (self.index == Some(0) && self.entries[0] == current)
+        if (self.index == Some(0) && self.entries[0].text == current)
             || (self.entries.is_empty() && current.is_empty())
         {
             self.next.as_deref()
@@ -81,7 +99,11 @@ impl History {
 
     pub fn prepend(&mut self, page: HistoryPage) {
         let mut older = prompts(&self.session, &page.items);
-        if older.last() == self.entries.first() {
+        if older
+            .last()
+            .zip(self.entries.first())
+            .is_some_and(|(a, b)| a.text == b.text)
+        {
             older.pop();
         }
         self.tail_start += older.len();
@@ -97,7 +119,7 @@ impl History {
 
     pub fn step(&mut self, current: &str, older: bool) -> Option<&str> {
         let mut index = match self.index {
-            Some(index) if self.entries[index] == current => index,
+            Some(index) if self.entries[index].text == current => index,
             _ if current.is_empty() => self.entries.len(),
             _ => {
                 self.index = None;
@@ -113,7 +135,7 @@ impl History {
             index += 1;
         }
         self.index = (index < self.entries.len()).then_some(index);
-        Some(self.entries.get(index).map_or("", String::as_str))
+        Some(self.entries.get(index).map_or("", |entry| &entry.text))
     }
 }
 

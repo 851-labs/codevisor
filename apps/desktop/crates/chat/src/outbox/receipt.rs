@@ -43,7 +43,7 @@ impl ChatPane {
         self.outbox.update(cx, |state, cx| {
             let transcript = self.transcript.read(cx);
             if state.entries.confirm_chat(|message| {
-                transcript.has_chat_prompt(self.connection_id(), &self.session_id, message)
+                transcript.chat_prompt_sequence(self.connection_id(), &self.session_id, message)
             }) {
                 state.drain(cx);
             }

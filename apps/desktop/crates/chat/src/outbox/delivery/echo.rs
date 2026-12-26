@@ -2,21 +2,37 @@ use super::{Attempt, Confirmation, Deliveries, Detail, Placement, same_message_i
 
 impl Deliveries {
     pub(in crate::outbox) fn reconcile_echoes(&mut self, detail: &Detail) {
+        self.reconcile_turn(detail);
         self.pending
             .retain(|entry| !detail.echoed(&entry.id, entry.attribution.as_ref()));
         self.sending
             .retain(|entry| !detail.echoed(&entry.prompt.message_id, None));
     }
 
-    pub(in crate::outbox) fn confirm_chat(&mut self, delivered: impl Fn(&str) -> bool) -> bool {
+    pub(in crate::outbox) fn confirm_chat(
+        &mut self,
+        delivered: impl Fn(&str) -> Option<u64>,
+    ) -> bool {
         if self.runner {
             return false;
         }
         let before = self.sending.len() + self.pending.len();
-        self.sending
-            .retain(|entry| entry.delivery().is_bot() || !delivered(&entry.prompt.message_id));
-        self.pending
-            .retain(|entry| entry.attribution.is_some() || !delivered(&entry.id));
+        let mut confirmed = |id: &str, text: &mut String| {
+            let Some(sequence) = delivered(id) else {
+                return false;
+            };
+            if let Some(turn) = self.turn.as_mut().filter(|t| t.id == id) {
+                turn.echo = Some((sequence, std::mem::take(text)));
+            }
+            true
+        };
+        self.sending.retain_mut(|entry| {
+            entry.delivery().is_bot()
+                || !confirmed(&entry.prompt.message_id, &mut entry.prompt.text)
+        });
+        self.pending.retain_mut(|entry| {
+            entry.attribution.is_some() || !confirmed(&entry.id, &mut entry.text)
+        });
         self.sending.len() + self.pending.len() != before
     }
 

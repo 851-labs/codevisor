@@ -30,8 +30,8 @@ fn a_live_prompt_acknowledges_only_its_own_send_before_or_after_http_completion(
         if before {
             entries.finish("mine", Ok(super::receipt("sent")));
         }
-        assert!(!entries.confirm_chat(|id| id == "peer"));
-        assert!(entries.confirm_chat(|id| id == "mine"));
+        assert!(!entries.confirm_chat(|id| (id == "peer").then_some(2)));
+        assert!(entries.confirm_chat(|id| (id == "mine").then_some(2)));
         assert!(!entries.awaiting_echo("mine"));
         if !before {
             entries.finish("mine", Err("timeout".into()));
@@ -40,10 +40,10 @@ fn a_live_prompt_acknowledges_only_its_own_send_before_or_after_http_completion(
     }
     let mut bot = super::Deliveries::default();
     bot.push(super::bot_prompt("bot"), vec![]);
-    assert!(!bot.confirm_chat(|_| true));
+    assert!(!bot.confirm_chat(|_| Some(1)));
     let mut runner = super::Deliveries::new(true);
     super::start(&mut runner, "runner");
-    assert!(!runner.confirm_chat(|_| true));
+    assert!(!runner.confirm_chat(|_| Some(1)));
 }
 
 #[test]

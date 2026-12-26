@@ -1,5 +1,6 @@
 mod echo;
 mod message;
+mod turn;
 mod wake;
 
 pub(crate) use message::{Message, Notice};
@@ -21,6 +22,7 @@ pub(crate) struct Deliveries {
     runner: bool,
     resume: Option<Box<wake::Target>>,
     next_order: u64,
+    turn: Option<turn::Turn>,
     sending: VecDeque<Outgoing>,
     pending: Vec<Pending>,
 }
@@ -86,6 +88,7 @@ impl Deliveries {
     }
 
     pub(super) fn forget_confirmations(&mut self) {
+        self.turn = None;
         self.pending.clear();
     }
 
@@ -311,6 +314,7 @@ impl Deliveries {
     }
 
     pub(super) fn reconcile(&mut self, detail: &Detail, snapshot: QueueSnapshot) {
+        self.reconcile_turn(detail);
         self.pending
             .retain_mut(|item| item.still_pending(detail, snapshot));
         if !detail.runner {
