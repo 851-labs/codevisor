@@ -34,10 +34,10 @@ pub(super) fn batches(presence: &Presence, routes: Vec<(Machine, Client, String)
     let mut hosts = HashMap::new();
     let mut guests = HashMap::<&str, Vec<Route>>::new();
     for route in distinct(routes, Route::conflicts) {
-        let Some(device) = route.registration(presence) else {
+        let Some(device) = route.identity(presence) else {
             continue;
         };
-        if device.ephemeral.is_none() && !route.client.is_runner() {
+        if device.ephemeral.is_none() && !route.client.is_runner() && route.online(device) {
             hosts.insert(device.device_id.as_str(), route);
         } else if let Some(owner) = route.guest_owner(device) {
             guests.entry(owner).or_default().push(route);
@@ -95,6 +95,14 @@ impl Route {
     }
 
     pub(super) fn registration<'a>(&self, presence: &'a Presence) -> Option<&'a Device> {
+        self.identity(presence).filter(|device| self.online(device))
+    }
+
+    fn online(&self, device: &Device) -> bool {
+        device.online && (!self.client.is_relayed() || device.tunnel.is_some())
+    }
+
+    pub(super) fn identity<'a>(&self, presence: &'a Presence) -> Option<&'a Device> {
         if !self
             .ids()
             .all(|id| valid_id(id) && !id.eq_ignore_ascii_case(CLOUD))
@@ -108,8 +116,6 @@ impl Route {
                 || row.server_id.as_deref().is_some_and(|id| self.claims(id))
         }))?;
         (device.device_id == self.device
-            && device.online
-            && (!self.client.is_relayed() || device.tunnel.is_some())
             && device
                 .server_id
                 .as_ref()
@@ -117,7 +123,7 @@ impl Route {
         .then_some(device)
     }
 
-    fn guest_owner<'a>(&self, device: &'a Device) -> Option<&'a str> {
+    pub(super) fn guest_owner<'a>(&self, device: &'a Device) -> Option<&'a str> {
         let origin = device.ephemeral.as_ref()?;
         let owner = origin.owner_device_id.as_deref()?;
         if !self.client.is_relayed() || !valid_id(owner) || self.claims(owner) {

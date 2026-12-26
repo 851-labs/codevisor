@@ -43,10 +43,17 @@ impl Shell {
             self.identity_mismatch(desk, w, cx);
             return;
         }
-        if matches!(event, DeskEvent::SandboxProfilesChanged) {
+        if matches!(
+            event,
+            DeskEvent::SandboxProfilesChanged | DeskEvent::SandboxRecordsChanged
+        ) {
             if self.desks.iter().any(|server| &server.desk == desk) {
                 if desk.read(cx).can_connect_draft() {
-                    self.machines_changed(w, cx);
+                    if matches!(event, DeskEvent::SandboxRecordsChanged) {
+                        self.sandbox_records_changed(w, cx);
+                    } else {
+                        self.machines_changed(w, cx);
+                    }
                 } else {
                     desk.update(cx, |desk, cx| desk.refresh_machine_settings(cx));
                 }
@@ -106,6 +113,7 @@ impl Shell {
             }
             DeskEvent::IdentityMismatch
             | DeskEvent::SandboxProfilesChanged
+            | DeskEvent::SandboxRecordsChanged
             | DeskEvent::CheckCloudArchives
             | DeskEvent::RunnerArchived(_)
             | DeskEvent::Reconnected

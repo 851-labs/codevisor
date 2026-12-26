@@ -1,4 +1,4 @@
-use super::{Pane, Session};
+use super::{Navigation, Pane, Session};
 use serde::{Deserialize, Deserializer};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,15 +47,38 @@ impl Pane {
     }
 }
 
+impl Navigation {
+    pub fn set_sandbox_suspended(&mut self, suspended: bool) {
+        for session in &mut self.sessions {
+            session.sandbox_suspended = suspended;
+        }
+    }
+}
+
 impl Session {
+    pub fn display_state(&self) -> &str {
+        if !self.sandbox_suspended || self.sidebar_state != "inProgress" {
+            return &self.sidebar_state;
+        }
+        if self.has_unread_error {
+            "errored"
+        } else if self.action_required || self.pending_plan_approval {
+            "waitingForUser"
+        } else if self.unread_count > 0 {
+            "unread"
+        } else {
+            "idle"
+        }
+    }
+
     pub fn pane_status(&self) -> Option<AgentPaneStatus> {
         if self.has_unread_error {
             return Some(AgentPaneStatus::Error);
         }
-        if self.action_required {
+        if self.action_required || (self.sandbox_suspended && self.pending_plan_approval) {
             return Some(AgentPaneStatus::ActionRequired);
         }
-        if self.sidebar_state == "inProgress" {
+        if self.display_state() == "inProgress" {
             return Some(AgentPaneStatus::Working);
         }
         (self.unread_count > 0).then_some(AgentPaneStatus::Unread)
@@ -65,7 +88,6 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::navigation::Navigation;
     use serde_json::{Value, json};
 
     fn terminal(activity: Option<&str>) -> Value {
@@ -123,6 +145,32 @@ mod tests {
         let mut chat: Pane = serde_json::from_value(terminal(Some("done"))).unwrap();
         chat.pane_type = "chat".into();
         assert_eq!(chat.terminal_agent_status(), None);
+    }
+
+    #[test]
+    fn a_suspended_guest_quiets_only_the_work_indicator_and_never_the_turn() {
+        use AgentPaneStatus as Status;
+        let mut session: Session = serde_json::from_value(json!({
+            "id":"chat","title":"Chat","projectId":"project","harnessId":"assistant",
+            "createdAt":"","sidebarState":"inProgress","sandboxSuspended":true
+        }))
+        .unwrap();
+        assert_eq!(session.pane_status(), Some(Status::Working));
+        session.sandbox_suspended = true;
+        assert_eq!(session.pane_status(), None);
+        assert_eq!(session.display_state(), "idle");
+        session.unread_count = 1;
+        assert_eq!(session.pane_status(), Some(Status::Unread));
+        assert_eq!(session.display_state(), "unread");
+        session.action_required = true;
+        assert_eq!(session.display_state(), "waitingForUser");
+        assert_eq!(session.pane_status(), Some(Status::ActionRequired));
+        session.has_unread_error = true;
+        assert_eq!(session.display_state(), "errored");
+        assert_eq!(session.pane_status(), Some(Status::Error));
+        assert_eq!(session.sidebar_state, "inProgress");
+        session.sandbox_suspended = false;
+        assert_eq!(session.display_state(), "inProgress");
     }
 
     #[test]

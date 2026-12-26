@@ -153,7 +153,7 @@ impl<'a, 'b> Sources<'a, 'b> {
                 let session = self.nodes[leaf].chat.session;
                 self.nodes[parent].children.push(leaf);
                 self.nodes[parent].waiting |=
-                    session.sidebar_state == "inProgress" && creator(session).is_some();
+                    session.display_state() == "inProgress" && creator(session).is_some();
                 counts[parent] -= 1;
                 if counts[parent] == 0 {
                     leaves.push(parent);

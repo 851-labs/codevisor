@@ -422,7 +422,7 @@ pub(super) fn subtitle(
             RowDetail::Project if !names_project => project,
             RowDetail::Branch => branch.unwrap_or(""),
             RowDetail::Handle if ws.handle != ws.name => &ws.handle,
-            RowDetail::Status => match session.map(|s| s.sidebar_state.as_str()) {
+            RowDetail::Status => match session.map(|s| s.display_state()) {
                 Some("waitingForUser") => "Waiting for you",
                 Some("errored") => "Error",
                 Some("inProgress") => "Working",

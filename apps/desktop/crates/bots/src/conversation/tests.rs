@@ -190,11 +190,17 @@ fn a_peer_without_bots_only_contributes_live_attached_activity_to_the_qualified_
         snapshot.conversations[0].motion(false, activity.agents.iter())
     };
     assert_eq!(motion(&peer), Motion::Waiting);
+    peer.set_sandbox_suspended(true);
+    assert_eq!(motion(&peer), Motion::Sleeping);
+    peer.set_sandbox_suspended(false);
+    assert_eq!(motion(&peer), Motion::Waiting);
     peer.sessions[0].sidebar_state = "waitingForUser".into();
+    peer.set_sandbox_suspended(true);
     assert_eq!(motion(&peer), Motion::Idle);
     peer.sessions[0].is_detached = true;
     assert_eq!(motion(&peer), Motion::Sleeping);
     peer.sessions[0].is_detached = false;
+    peer.set_sandbox_suspended(false);
     peer.sessions[0].created_by_agent_machine_id = None;
     assert_eq!(motion(&peer), Motion::Sleeping);
 }
@@ -229,4 +235,34 @@ fn unrelated_projects_cannot_hide_duplicate_or_conflicting_ownership() {
         nav.workspaces.remove(0);
         nav.workspaces[0].main_session_id = Some(SESSION.into());
     });
+}
+
+#[test]
+fn suspension_stops_the_typing_indicator_without_losing_attention_or_advancing_history() {
+    let mut nav = navigation();
+    nav.sessions[0].sidebar_state = "inProgress".into();
+    nav.sessions[0].talking_to_agent = true;
+    let before = Navigation::from_verified(&nav);
+    let project = |nav: &Verified| {
+        Navigation::from_verified(nav)
+            .snapshot("desk", vec![bot()])
+            .conversations
+            .remove(0)
+    };
+    assert_eq!(
+        project(&nav).motion(false, std::iter::empty()),
+        Motion::Calling
+    );
+    nav.set_sandbox_suspended(true);
+    assert_ne!(
+        project(&nav).motion(false, std::iter::empty()),
+        Motion::Calling
+    );
+    assert_eq!(project(&nav).activity, Activity::Idle);
+    assert!(Navigation::from_verified(&nav) != before);
+    nav.sessions[0].action_required = true;
+    assert_eq!(project(&nav).activity, Activity::NeedsInput);
+    nav.sessions[0].action_required = false;
+    nav.set_sandbox_suspended(false);
+    assert!(Navigation::from_verified(&nav) == before);
 }

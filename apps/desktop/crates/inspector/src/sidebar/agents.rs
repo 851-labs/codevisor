@@ -398,7 +398,7 @@ impl Agent {
             title: title.to_owned(),
             subtitle: subtitle(session, project_name, handle),
             harness: session.harness_id.clone(),
-            working: session.sidebar_state == "inProgress",
+            working: session.display_state() == "inProgress",
             mark: Mark::for_chat(session, quiet),
             attention,
             pull_request: pull_request.map(|pr| Badge {
@@ -411,7 +411,7 @@ impl Agent {
 }
 
 fn subtitle(session: &Session, project: Option<&str>, handle: Option<&str>) -> String {
-    let status = match session.sidebar_state.as_str() {
+    let status = match session.display_state() {
         "waitingForUser" => Some("Needs Input"),
         "inProgress" => Some("Working"),
         "errored" => Some("Failed"),
@@ -428,7 +428,7 @@ fn subtitle(session: &Session, project: Option<&str>, handle: Option<&str>) -> S
 
 impl Mark {
     fn for_chat(session: &Session, quiet: bool) -> Self {
-        match session.sidebar_state.as_str() {
+        match session.display_state() {
             "waitingForUser" => Self::Input,
             "errored" => Self::Error,
             _ if !quiet && session.has_unread_error => Self::Error,

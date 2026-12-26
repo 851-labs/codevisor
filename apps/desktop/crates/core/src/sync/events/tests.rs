@@ -224,6 +224,17 @@ fn update_status_preserves_the_channel_and_does_not_mask_future_events() {
 }
 
 #[test]
+fn sandbox_power_changes_invalidate_machine_state_without_a_profile_edit() {
+    let mut events = Events::new("server", 0);
+    let frame=br#"{"serverId":"server","id":1,"kind":"sync.changed","payload":{"namespace":"sandbox-records"}}"#;
+    assert!(matches!(
+        events.decode(frame).unwrap(),
+        Some(Update::SandboxRecords)
+    ));
+    assert!(events.decode(frame).unwrap().is_none());
+}
+
+#[test]
 fn changes_to_hosts_and_profiles_invalidate_sandbox_choices_only_once_per_frame() {
     let mut events = Events::new("server", 0);
     for (index, namespace) in ["sandbox-accounts", "sandbox-profiles"]

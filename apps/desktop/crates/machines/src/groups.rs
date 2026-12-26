@@ -14,7 +14,20 @@ use std::{collections::HashMap, sync::Arc};
 use tokio::task::JoinSet;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct SandboxGroups(HashMap<ConnectionId, SandboxGroup>);
+pub struct SandboxGroups(HashMap<ConnectionId, Display>);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Display {
+    Group(SandboxGroup),
+    Suspended(SandboxSuspension),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SandboxSuspension {
+    pub provider: String,
+    pub owner_device_id: String,
+    pub owner: Option<ConnectionId>,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SandboxGroup {
@@ -56,13 +69,23 @@ impl SandboxGroups {
     }
 
     pub fn get(&self, guest: ConnectionId) -> Option<&SandboxGroup> {
-        self.0.get(&guest)
+        match self.0.get(&guest)? {
+            Display::Group(group) => Some(group),
+            Display::Suspended(_) => None,
+        }
+    }
+
+    pub fn suspended(&self, guest: ConnectionId) -> Option<&SandboxSuspension> {
+        match self.0.get(&guest)? {
+            Display::Suspended(suspension) => Some(suspension),
+            Display::Group(_) => None,
+        }
     }
 
     fn unambiguous(matches: Vec<Match>) -> Self {
         Self(
             distinct(matches, Match::conflicts)
-                .map(|found| (found.guest, found.group))
+                .map(|found| (found.guest, found.display))
                 .collect(),
         )
     }
@@ -71,43 +94,46 @@ impl SandboxGroups {
 struct Match {
     guest: ConnectionId,
     sandbox_id: String,
-    group: SandboxGroup,
+    display: Display,
 }
 
 impl Match {
     fn conflicts(&self, other: &Self) -> bool {
         self.guest == other.guest
             || self.sandbox_id.eq_ignore_ascii_case(&other.sandbox_id)
-            || (self
-                .group
-                .profile_id
-                .eq_ignore_ascii_case(&other.group.profile_id)
-                && self.group != other.group)
+            || matches!((&self.display, &other.display), (Display::Group(a), Display::Group(b))
+                if a.profile_id.eq_ignore_ascii_case(&b.profile_id) && a != b)
     }
 }
 
 impl Batch {
     async fn load(self, cloud: CloudSession, presence: Arc<Presence>) -> Option<Vec<Match>> {
         let (source, api) = self.api(cloud)?;
-        let guests = verify_routes(self.guests, self.server.as_ref()).await?;
-
-        let (sandboxes, profiles) =
-            tokio::try_join!(source.list(&api), source.profiles(&api)).ok()?;
         if let Some(owner) = &self.server {
             owner.verify().await?;
         }
+        let (sandboxes, profiles) = tokio::join!(source.list(&api), source.profiles(&api));
         let records = Records {
-            sandboxes,
-            profiles,
+            sandboxes: sandboxes.ok()?,
+            profiles: profiles.unwrap_or_default(),
         };
-        Some(
-            guests
-                .into_iter()
-                .filter_map(|(guest, info)| {
-                    records.resolve(guest, &info, &presence, self.server.as_ref())
-                })
-                .collect(),
-        )
+        let mut found = Vec::new();
+        let mut online = Vec::new();
+        for guest in self.guests {
+            if let Some(sleeping) = records.suspended(&guest, &presence, self.server.as_ref()) {
+                found.push(sleeping);
+            } else if guest.registration(&presence).is_some() && !records.profiles.is_empty() {
+                online.push(guest);
+            }
+        }
+        let guests = verify_routes(online).await;
+        if let Some(owner) = &self.server {
+            owner.verify().await?;
+        }
+        found.extend(guests.into_iter().filter_map(|(guest, info)| {
+            records.resolve(guest, &info, &presence, self.server.as_ref())
+        }));
+        Some(found)
     }
 
     fn api(&self, cloud: CloudSession) -> Option<(Source, Api)> {
@@ -123,10 +149,7 @@ impl Batch {
     }
 }
 
-async fn verify_routes(
-    guests: Vec<Route>,
-    owner: Option<&Route>,
-) -> Option<Vec<(ConnectionId, ServerInfo)>> {
+async fn verify_routes(guests: Vec<Route>) -> Vec<(ConnectionId, ServerInfo)> {
     let mut checks = JoinSet::new();
     for guest in guests {
         checks.spawn(async move {
@@ -134,16 +157,13 @@ async fn verify_routes(
             Some((guest.client.connection_id(), info))
         });
     }
-    if let Some(owner) = owner {
-        owner.verify().await?;
-    }
     let mut verified = Vec::new();
     while let Some(check) = checks.join_next().await {
         if let Ok(Some(guest)) = check {
             verified.push(guest);
         }
     }
-    (!verified.is_empty()).then_some(verified)
+    verified
 }
 
 fn distinct<T>(items: Vec<T>, conflicts: fn(&T, &T) -> bool) -> impl Iterator<Item = T> {

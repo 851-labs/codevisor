@@ -195,8 +195,11 @@ fn orchard_has_a_creator_connection_without_a_mac_placement() {
             batches[0].server.as_ref(),
         )
         .unwrap();
-    assert_eq!(found.group.owner, Some(owner.1.connection_id()));
-    assert!(found.group.host_machine_id.is_none());
+    let Display::Group(group) = found.display else {
+        panic!()
+    };
+    assert_eq!(group.owner, Some(owner.1.connection_id()));
+    assert!(group.host_machine_id.is_none());
 
     presence.machines[1]
         .ephemeral
@@ -307,10 +310,13 @@ fn cloud_profiles_have_no_new_chat_route_even_with_a_connected_mac() {
     let mut data = cloud_records();
     let info = info("vm", "guest");
     let found = data.resolve(connection, &info, &presence, None).unwrap();
-    assert_eq!(found.group.owner_device_id, "codevisor-cloud");
-    assert_eq!(found.group.provider, "daytona");
-    assert!(found.group.owner.is_none());
-    assert!(found.group.host_machine_id.is_none());
+    let Display::Group(group) = found.display else {
+        panic!()
+    };
+    assert_eq!(group.owner_device_id, "codevisor-cloud");
+    assert_eq!(group.provider, "daytona");
+    assert!(group.owner.is_none());
+    assert!(group.host_machine_id.is_none());
     data.sandboxes[0].source = Source::Server;
     assert!(data.resolve(connection, &info, &presence, None).is_none());
 
@@ -336,7 +342,9 @@ fn a_standalone_runner_requires_the_exact_live_sandbox_and_its_current_device() 
         }))
         .unwrap(),
     );
-    let group = resolve(&data).unwrap().group;
+    let Display::Group(group) = resolve(&data).unwrap().display else {
+        panic!()
+    };
     assert_eq!(group.account_id.as_deref(), Some("account"));
     assert!(group.owner.is_none());
     data.sandboxes[0].id = "another".into();
@@ -364,7 +372,7 @@ fn profile_and_sandbox_collisions_between_owners_only_hide_the_ambiguous_guests(
     let entry = |connection, profile: &str, sandbox: &str| Match {
         guest: connection,
         sandbox_id: sandbox.into(),
-        group: SandboxGroup {
+        display: Display::Group(SandboxGroup {
             profile_id: profile.into(),
             name: "Cloud VM".into(),
             provider: "modal".into(),
@@ -372,7 +380,7 @@ fn profile_and_sandbox_collisions_between_owners_only_hide_the_ambiguous_guests(
             owner: None,
             host_machine_id: None,
             account_id: None,
-        },
+        }),
     };
     let groups = SandboxGroups::unambiguous(vec![
         entry(hosted, "PROFILE", "another-box"),
@@ -388,3 +396,5 @@ fn profile_and_sandbox_collisions_between_owners_only_hide_the_ambiguous_guests(
     ]);
     assert_eq!(groups, SandboxGroups::default());
 }
+
+mod suspended;

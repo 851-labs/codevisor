@@ -76,6 +76,7 @@ pub(super) struct Peer {
 
 pub(super) enum PeerUpdate {
     Navigation,
+    Activity,
     Machine,
     Sidebar,
     Bots,
@@ -109,9 +110,12 @@ impl Peer {
                             cx.notify();
                         }
                     }
-                    PeerUpdate::Navigation | PeerUpdate::Machine => {
-                        let machine = origin.read(cx).machine.clone();
-                        this.update_machine(connection, machine, w, cx);
+                    PeerUpdate::Navigation | PeerUpdate::Machine | PeerUpdate::Activity => {
+                        let activity_only = matches!(update, PeerUpdate::Activity);
+                        if !activity_only {
+                            let machine = origin.read(cx).machine.clone();
+                            this.update_machine(connection, machine, w, cx);
+                        }
                         if matches!(update, PeerUpdate::Machine) {
                             this.desktop_changed(connection, cx);
                             return;
@@ -120,12 +124,15 @@ impl Peer {
                         if !this.visible {
                             return;
                         }
-                        this.reconcile_guest_tabs(connection, w, cx);
+                        if !activity_only {
+                            this.reconcile_guest_tabs(connection, w, cx);
+                        }
                         if let Some(update) = origin.read(cx).bot_navigation.clone() {
                             this.bot_sidebar
                                 .update(cx, |sidebar, cx| sidebar.apply_navigation(&update, cx));
                         }
-                        if w.is_window_active()
+                        if !activity_only
+                            && w.is_window_active()
                             && !this.modal_open()
                             && this.current().is_some_and(|pane| {
                                 pane.resource_server_id.as_deref()

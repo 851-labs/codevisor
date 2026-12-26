@@ -224,6 +224,15 @@ fn peer_children_match_the_owner_pair_and_keep_their_own_connections() {
     );
     assert!(agents.children[0].mark == super::Mark::Waiting);
     assert_eq!(agents.children[0].subtitle, "Waiting");
+    let mut sleeping = remote.clone();
+    sleeping.set_sandbox_suspended(true);
+    let paused = Agents::across("desk", "ROOT", &[("peer", &peer, &sleeping), owner]);
+    assert!(paused.children[0].mark == super::Mark::Harness);
+    assert!(!paused.children[0].subtitle.contains("Waiting"));
+    assert_eq!(
+        paused.children[0].route.client.connection_id(),
+        peer.connection_id()
+    );
     assert!(agents.children[1].mark == super::Mark::Harness);
     assert!(!agents.replace(Agents::across("desk", "root", &[owner, guest])));
     assert!(Agents::across("desk", "root", &[guest]).children.is_empty());
