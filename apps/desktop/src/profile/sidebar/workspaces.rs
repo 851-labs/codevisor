@@ -245,6 +245,34 @@ impl Index {
 }
 
 impl Offer {
+    pub fn status(&self) -> &'static str {
+        if self.connectable {
+            "Reconnect"
+        } else {
+            "Offline"
+        }
+    }
+
+    pub fn owner(&self) -> &super::Owner {
+        self.list.scope.owner()
+    }
+
+    pub fn rows(&self) -> &[Row] {
+        &self.list.rows
+    }
+
+    pub fn repositories<'a>(
+        &self,
+        registry: &'a super::projects::Registry,
+    ) -> HashMap<&'a str, &'a str> {
+        registry
+            .projects(&self.list.scope)
+            .iter()
+            .filter(|project| !project.repository.trim().is_empty())
+            .map(|project| (project.id.as_str(), project.repository.as_str()))
+            .collect()
+    }
+
     pub fn requests(&self) -> impl Iterator<Item = Request> + '_ {
         (0..self.list.rows.len()).map(|index| Request {
             list: self.list.clone(),

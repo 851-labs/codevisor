@@ -10,7 +10,7 @@ use gpui::{App, Context, Entity};
 use std::{collections::HashSet, rc::Rc};
 
 const UNAVAILABLE: &str = "This workspace is no longer available. Check Machines and try again.";
-const OFFLINE: &str = "This machine is offline. Try again when it reconnects.";
+const DISCONNECTED: &str = "Couldn’t connect to the machine. Check Machines and try again.";
 
 impl Shell {
     fn workspace_index(&self, cx: &App) -> Index {
@@ -160,7 +160,9 @@ impl Shell {
                     && pane.connect_machine(device, None, cx)
             });
             if !started {
-                source.update(cx, |desk, cx| desk.workspace_connection_failed(OFFLINE, cx));
+                source.update(cx, |desk, cx| {
+                    desk.workspace_connection_declined(request, cx)
+                });
                 return;
             }
             self.machines.reconnect.dialing.insert(device.into());
@@ -188,7 +190,7 @@ impl Shell {
                 .machines
                 .connecting(device)
                 .then_some(None)
-                .ok_or(OFFLINE);
+                .ok_or(DISCONNECTED);
         };
         let desk = peer.desk.read(cx);
         let connection = desk.connected_client().connection_id();

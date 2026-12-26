@@ -1,3 +1,4 @@
+mod saved;
 use super::keyboard::{Controls, Frame, Key, SidebarButton};
 use super::{
     Action, Desk, Id, Menu, Row, Target, groups,
@@ -197,6 +198,11 @@ impl Desk {
                         .ml(px(indent))
                 };
                 let workspace = match item.entry {
+                    groups::Entry::Saved(saved) => {
+                        let line = self.saved_row(saved, &group.id, state, frame, cx);
+                        elements.push(position(line).into_any_element());
+                        continue;
+                    }
                     groups::Entry::CloudArchive(archive) => {
                         let keys = frame.row(Key::CloudArchive(archive.id().to_owned()), false, cx);
                         let subtitle = archive.project().map_or_else(

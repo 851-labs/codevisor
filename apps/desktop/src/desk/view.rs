@@ -333,6 +333,28 @@ impl Render for Desk {
                             )
                         },
                     )
+                    .when_some(self.workspace_notice(), |d, message| {
+                        d.child(
+                            row()
+                                .px_3()
+                                .gap_2()
+                                .child(div().flex_1().text_color(cx.theme().danger).child(message))
+                                .child(
+                                    keyboard_button(
+                                        tool(
+                                            "dismiss-workspace-notice",
+                                            "Dismiss",
+                                            IconName::X,
+                                            cx,
+                                        ),
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| this.cancel_workspace_connection(cx),
+                                    )),
+                                ),
+                        )
+                    })
                     .when_some(
                         self.offline.clone().or_else(|| self.notice.clone()),
                         |d, msg| {

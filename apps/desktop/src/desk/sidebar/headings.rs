@@ -44,6 +44,9 @@ impl Desk {
             Id::Machine(id) if *id == self.machine.id => {
                 (group.title.as_str(), Symbol::Named(IconName::Monitor))
             }
+            Id::Machine(_) if !group.saved.is_empty() => {
+                (group.title.as_str(), Symbol::Named(IconName::Network))
+            }
             Id::Machine(id) => self
                 .peers
                 .iter()
@@ -78,6 +81,9 @@ impl Desk {
                 header.child(keys.action(button, cx))
             });
 
+        if group.roots.is_empty() && !group.saved.is_empty() {
+            return header.into_any_element();
+        }
         self.draggable(header, Target::Header(id.clone()), title.to_owned(), cx)
             .context_menu(move |menu_view, _, cx| menu.heading(&id, menu_view, cx))
             .into_any_element()

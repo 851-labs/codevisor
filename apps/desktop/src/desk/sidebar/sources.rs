@@ -73,9 +73,18 @@ impl Desk {
     }
 
     pub(super) fn sidebar_grouping(&self, cx: &App) -> Grouping {
+        let live: std::collections::HashSet<_> = self
+            .sidebar_desks(cx)
+            .map(|desk| desk.machine.id.as_str())
+            .collect();
+        let saved = self
+            .workspace_offers()
+            .iter()
+            .filter(|offer| !live.contains(offer.owner().server.as_str()))
+            .count();
         self.sidebar_host(cx)
             .state
-            .effective_grouping(self.sidebar_desks(cx).count())
+            .effective_grouping(live.len() + saved)
     }
 
     pub(super) fn edit_sidebar(

@@ -1,6 +1,7 @@
 mod archives;
 mod placement;
 mod rows;
+mod saved;
 
 use super::{
     Desk,
@@ -8,7 +9,10 @@ use super::{
 };
 use crate::{
     desk::pending::PendingRow,
-    profile::{RowDetail, ServerState},
+    profile::{
+        Preferences, RowDetail, ServerState,
+        sidebar::workspaces::{Offer, Request},
+    },
 };
 use anyhow::{Context, Result};
 use desktop_core::{
@@ -18,6 +22,7 @@ use desktop_core::{
 use desktop_machines::SandboxGroup;
 use gpui::App;
 use placement::MainGroups;
+use saved::Memberships;
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -82,6 +87,7 @@ pub(super) struct Group<'a> {
     pub title: String,
     pub sandbox: Option<&'a SandboxGroup>,
     pub roots: Vec<&'a Workspace>,
+    pub saved: Vec<Saved<'a>>,
     pub closed: bool,
     pub more: bool,
 }
@@ -94,10 +100,16 @@ impl<'a> Group<'a> {
             title: title.into(),
             sandbox: None,
             roots: Vec::new(),
+            saved: Vec::new(),
             closed,
             more: false,
         }
     }
+}
+
+pub(super) struct Saved<'a> {
+    pub offer: &'a Offer,
+    pub request: Request,
 }
 
 pub(super) struct Listing<'a> {
@@ -111,6 +123,7 @@ pub(super) struct Listing<'a> {
 }
 
 pub(super) enum Entry<'a, 'p> {
+    Saved(&'p Saved<'a>),
     CloudArchive(&'a desktop_machines::CloudArchive),
     Workspace(&'a Workspace),
     Pending(&'p PendingRow),
@@ -158,19 +171,6 @@ pub(super) fn repo(project: &desktop_core::navigation::Project) -> Option<&str> 
         .filter(|key| !project.is_bot && !project.is_scratch && !key.trim().is_empty())
 }
 
-fn ambiguous_members<'a>(navs: impl IntoIterator<Item = &'a Navigation>) -> HashSet<String> {
-    let mut known = HashSet::new();
-    let mut duplicates = HashSet::new();
-    for nav in navs {
-        for ws in &nav.workspaces {
-            if !known.insert(ws.id.to_ascii_lowercase()) {
-                duplicates.insert(ws.id.to_ascii_lowercase());
-            }
-        }
-    }
-    duplicates
-}
-
 impl Desk {
     pub(in crate::desk) fn palette_workspaces<'a>(&'a self, cx: &'a App) -> Vec<&'a Workspace> {
         self.workspace_listing(None, cx).destinations()
@@ -188,7 +188,14 @@ impl Desk {
         } else {
             Vec::new()
         };
-        let mut listing = Listing::fleet(&sources, state, limit, pending);
+        let mut listing = Listing::with_saved(
+            &sources,
+            state,
+            limit,
+            pending,
+            self.workspace_offers(),
+            &self.profile.read(cx).preferences,
+        );
         if let Some(limit) = limit
             && !self.cloud_archives.is_empty()
         {
@@ -233,11 +240,30 @@ impl<'a> Listing<'a> {
         )
     }
 
+    #[cfg(test)]
     fn fleet(
         sources: &[Source<'a>],
         state: &'a ServerState,
         archive_limit: Option<usize>,
         pending: Vec<PendingRow>,
+    ) -> Self {
+        Self::with_saved(
+            sources,
+            state,
+            archive_limit,
+            pending,
+            &[],
+            &Preferences::default(),
+        )
+    }
+
+    fn with_saved(
+        sources: &[Source<'a>],
+        state: &'a ServerState,
+        archive_limit: Option<usize>,
+        pending: Vec<PendingRow>,
+        offers: &'a [Offer],
+        preferences: &Preferences,
     ) -> Self {
         let active = &sources[0];
         let pending_selection = pending.iter().find(|row| row.selected);
@@ -264,24 +290,18 @@ impl<'a> Listing<'a> {
         } else {
             active.sections
         };
-        let ambiguous = if !sections.items.is_empty() && sources.len() > 1 {
-            ambiguous_members(sources.iter().map(|s| s.nav))
-        } else {
-            HashSet::new()
-        };
+        let saved: Vec<_> = offers
+            .iter()
+            .filter(|offer| !machines.contains_key(offer.owner().server.as_str()))
+            .collect();
+        let memberships = Memberships::new(sections, sources, &saved);
         let mut pinned = Group::new(Id::Pinned, "Pinned", state);
-        let mut main = MainGroups::new(sources, state, archive_limit.is_none());
+        let mut main = MainGroups::new(sources, state, archive_limit.is_none(), saved.len());
         let mut groups = Vec::new();
         let mut custom: Vec<_> = sections
             .items
             .iter()
             .map(|s| Group::new(Id::Custom(s.id), s.name.clone(), state))
-            .collect();
-        let by_id: HashMap<_, _> = sections
-            .items
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.id, i))
             .collect();
         let mut by_group = HashMap::<Id, Vec<PendingRow>>::new();
         let mut replacements = HashMap::new();
@@ -304,17 +324,20 @@ impl<'a> Listing<'a> {
             let source = machines[ws.server_id.as_str()];
             if tree.can_pin(&ws.server_id, &ws.id) && source.state.pinned.contains(&ws.id) {
                 pinned.roots.push(ws);
-            } else if let Some(i) = sections.membership(&ws.id).and_then(|id| by_id.get(&id))
-                && !ambiguous.contains(&ws.id.to_ascii_lowercase())
-            {
-                custom[*i].roots.push(ws);
+            } else if let Some(i) = memberships.section(&ws.id) {
+                custom[i].roots.push(ws);
             } else {
                 main.group(source, Some(&ws.project_id), None)
                     .roots
                     .push(ws);
             }
         }
-        if !pinned.roots.is_empty() {
+        if archive_limit.is_some() {
+            for offer in saved {
+                main.place_saved(offer, preferences, &memberships, &mut pinned, &mut custom);
+            }
+        }
+        if !pinned.roots.is_empty() || !pinned.saved.is_empty() {
             groups.push(pinned);
         }
         groups.extend(custom);

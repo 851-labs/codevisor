@@ -70,6 +70,47 @@ fn saved(access: &MachineAccess, nav: &Navigation) -> Index {
     index
 }
 
+impl Offer {
+    pub(crate) fn fixture(
+        ids: &[&str],
+        prefs: &mut crate::profile::Preferences,
+        repo: Option<&str>,
+    ) -> Self {
+        let access = access();
+        let nav = navigation(ids.iter().map(|id| raw(id)).collect());
+        let index = saved(&access, &nav);
+        let mut active = fleet(&access);
+        if let Some(repo) = repo {
+            let route = peer(&access, "installation");
+            let connection = route.1.1.connection_id();
+            active.online.push(route);
+            let project = serde_json::from_value(json!({
+                "id":"p","name":"Harbor","createdAt":"2026-01-01","repoKey":repo,
+                "locations":[{"serverId":"server","projectId":"p","id":"folder","folderPath":"/app","isGitRepository":true}]
+            })).unwrap();
+            let inventory = desktop_projects::defaults::Inventory::collect(
+                "server",
+                &[project],
+                &Default::default(),
+            );
+            prefs
+                .shared_projects
+                .observe(&active, connection, inventory);
+            active.online.clear();
+        }
+        index.offers(&active).pop().unwrap()
+    }
+
+    pub(crate) fn pin(&self, prefs: &mut crate::profile::Preferences, id: &str) {
+        prefs
+            .servers
+            .entry(self.list.scope.owner().state_key())
+            .or_default()
+            .pinned
+            .insert(id.into());
+    }
+}
+
 #[test]
 fn workspace_search_survives_restart_and_requires_a_live_registration() {
     let mut access = access();

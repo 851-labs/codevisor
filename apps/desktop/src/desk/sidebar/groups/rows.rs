@@ -16,7 +16,7 @@ impl<'a> Listing<'a> {
 
     pub(in crate::desk::sidebar) fn visible_rows<'p>(
         &'p self,
-        group: &Group<'a>,
+        group: &'p Group<'a>,
     ) -> impl Iterator<Item = VisibleRow<'a, 'p>> {
         let pending = self
             .pending
@@ -40,10 +40,11 @@ impl<'a> Listing<'a> {
         let archived = archives.iter().map(|row| (row.entry(), 0));
         pending
             .chain(workspaces)
+            .chain(group.saved.iter().map(|row| (Entry::Saved(row), 0)))
             .chain(archived)
             .filter_map(move |(entry, depth)| {
                 let selected = match &entry {
-                    Entry::CloudArchive(_) => false,
+                    Entry::CloudArchive(_) | Entry::Saved(_) => false,
                     Entry::Workspace(ws) => self.selected == Some(tree::key(ws)),
                     Entry::Pending(row) => row.selected,
                 };
@@ -63,7 +64,7 @@ impl<'a> Listing<'a> {
                 self.visible_rows(group)
                     .filter_map(|row| match row.entry {
                         Entry::Workspace(ws) => Some(ws),
-                        Entry::Pending(_) | Entry::CloudArchive(_) => None,
+                        Entry::Pending(_) | Entry::CloudArchive(_) | Entry::Saved(_) => None,
                     })
                     .collect::<Vec<_>>()
             })

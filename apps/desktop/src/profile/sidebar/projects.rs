@@ -171,6 +171,13 @@ impl Fleet<'_> {
 }
 
 impl Registry {
+    pub(super) fn projects(&self, scope: &Scope) -> &[Checkout] {
+        self.machines
+            .iter()
+            .find(|m| &m.scope == scope)
+            .map_or(&[], |m| m.inventory.projects.as_slice())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.machines.is_empty() && self.pending.is_empty()
     }
