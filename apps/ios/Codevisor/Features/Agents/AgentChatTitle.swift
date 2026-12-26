@@ -28,14 +28,18 @@ struct AgentChatTitle: ViewModifier {
       .toolbarBackground(target == nil ? .automatic : .hidden, for: .navigationBar)
       .environment(\.hasGlassChatTitle, target != nil)
       .overlay {
-        if target != nil { AgentStatusBarBackground() }
-      }
-      .toolbar {
         if let target, let inspector {
-          ToolbarItem(placement: .principal) {
-            AgentChatTitleButton(title: title, subtitle: subtitle) { inspector.wrappedValue = target }
+          GeometryReader { proxy in
+            AgentStatusBarBackground(topInset: proxy.safeAreaInsets.top)
+              .toolbar {
+                ToolbarItem(placement: .principal) {
+                  AgentChatTitleButton(title: title, subtitle: subtitle, barWidth: proxy.size.width) {
+                    inspector.wrappedValue = target
+                  }
+                }
+                .sharedBackgroundVisibility(.hidden)
+              }
           }
-          .sharedBackgroundVisibility(.hidden)
         }
       }
   }
@@ -45,7 +49,16 @@ private struct AgentChatTitleButton: View {
   static let height: CGFloat = 44
   let title: String
   let subtitle: String
+  let barWidth: CGFloat
   let action: () -> Void
+
+  private var maximumWidth: CGFloat {
+    let sideButtonWidth: CGFloat = 44
+    let edgeInset: CGFloat = 20
+    let spacing: CGFloat = 12
+    let reservedWidth = 2 * (edgeInset + sideButtonWidth + spacing)
+    return min(360, max(0, barWidth - reservedWidth))
+  }
 
   var body: some View {
     Button(action: action) {
@@ -60,7 +73,7 @@ private struct AgentChatTitleButton: View {
       }
       .lineLimit(1)
       .padding(.horizontal, 14)
-      .frame(maxWidth: 360, minHeight: Self.height, alignment: .leading)
+      .frame(maxWidth: maximumWidth, minHeight: Self.height, alignment: .leading)
       .contentShape(.capsule)
       .glassEffect(.regular.interactive(), in: .capsule)
     }
@@ -72,17 +85,17 @@ private struct AgentChatTitleButton: View {
 }
 
 private struct AgentStatusBarBackground: View {
+  let topInset: CGFloat
+
   var body: some View {
-    GeometryReader { proxy in
-      Rectangle()
-        .fill(.regularMaterial)
-        .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
-        .frame(height: max(0, proxy.safeAreaInsets.top - AgentChatTitleButton.height))
-        .frame(maxHeight: .infinity, alignment: .top)
-        .ignoresSafeArea(.container, edges: .top)
-    }
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
+    Rectangle()
+      .fill(.regularMaterial)
+      .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
+      .frame(height: max(0, topInset - AgentChatTitleButton.height))
+      .frame(maxHeight: .infinity, alignment: .top)
+      .ignoresSafeArea(.container, edges: .top)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
   }
 }
 
