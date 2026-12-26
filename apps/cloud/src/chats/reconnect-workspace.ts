@@ -1,6 +1,6 @@
 import { chatCipher, fromBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import { cloudChat } from "@codevisor/cloud-db/schema"
-import { and, eq, ne } from "drizzle-orm"
+import { and, asc, eq, ne } from "drizzle-orm"
 
 import type { CloudEnv } from "../env.js"
 import { afterCommit } from "./chat-routes.js"
@@ -20,26 +20,29 @@ export const reconnectWorkspace = async (
     eq(cloudChat.workspaceId, workspaceId),
     ne(cloudChat.deviceId, deviceId)
   )
-  const chats = await env.DB.select({ id: cloudChat.chatId }).from(cloudChat).where(pending)
-  for (const { id } of chats) {
-    const moved = await env.DB.transaction(async (tx) => {
-      const [chat] = await tx
-        .select()
-        .from(cloudChat)
-        .where(and(pending, eq(cloudChat.chatId, id)))
-        .for("update")
-      if (!chat) return undefined
-      return followSandbox(tx, chat, cipher, key, deviceId)
-    })
-    if (moved)
-      await afterCommit(
-        env,
-        undefined,
-        moved.chat,
-        cipher,
-        moved.revision,
-        moved.command,
-        moved.sealedKey
-      )
+  const transfers = await env.DB.transaction(async (tx) => {
+    const chats = await tx
+      .select()
+      .from(cloudChat)
+      .where(pending)
+      .orderBy(asc(cloudChat.chatId))
+      .for("update")
+    const moved = []
+    for (const chat of chats) {
+      const transfer = await followSandbox(tx, chat, cipher, key, deviceId)
+      if (transfer) moved.push(transfer)
+    }
+    return moved
+  })
+  for (const moved of transfers) {
+    await afterCommit(
+      env,
+      undefined,
+      moved.chat,
+      cipher,
+      moved.revision,
+      moved.command,
+      moved.sealedKey
+    )
   }
 }

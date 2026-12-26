@@ -1,6 +1,7 @@
 import { HttpFailure } from "@codevisor/machine-routes"
 import { gitCurrentBranch, runGit } from "@codevisor/worktrees"
 
+import { checkAgentWorktrees } from "./agent-checkout.js"
 import type { UploadClientOptions } from "./chat-upload-client.js"
 import type { ManagedProject } from "./standalone-config.js"
 
@@ -102,6 +103,7 @@ export const pushedBranch = async (folder: string) => {
 
 export const archiveBranch = async (folder: string, hasOrigin: boolean) => {
   const git = (...args: string[]) => runGit("workspace-archive", args, folder)
+  await checkAgentWorktrees(folder)
   const changed = await git("status", "--porcelain", "--untracked-files=normal")
   if (changed || (await git("stash", "list", "-1")))
     throw new HttpFailure(409, "Please commit and push your changes before archiving this sandbox.")

@@ -6,13 +6,13 @@ The Linux builds produce `codevisor-runner-linux-<arch>` artifacts for x64 and a
 
 The alpha release publishes the runner archives and checksums alongside the server. Stable promotion publishes the same bytes at the stable version's URL. Cloud requires a matching `runnerArchiveBaseURL` and `runnerProtocol: 1` in the requested channel's server manifest. Both Linux core archives must declare protocol 1, which includes the native client's info and health checks. Older releases use the full server. Cloud pins the download URL for recovery and advances it after a successful update.
 
-Updates groups running sandboxes by provider. Cloud stages and verifies a compatible release before stopping the runner. Active Codex chats resume their interrupted turns on the same device, and queued prompts stay in Cloud. Older runners without pause support can update when idle. If the replacement fails to connect, the sandbox restarts the previous runner.
+Updates groups running sandboxes by provider. Cloud stages and verifies a compatible release before stopping the runner. Active Codex chats and Claude Code subagents resume their interrupted turns on the same device, and queued prompts stay in Cloud. Older runners without pause support can update when idle. If the replacement fails to connect, the sandbox restarts the previous runner.
 
 Codevisor Cloud uses the same runner across Linux sandbox providers, including those that can't preinstall the full server. Start a new sandbox from the native composer with Codex selected, a synced Codex sign-in, and a GitHub HTTPS repository or scratch project. Other starts keep their existing setup. No app setting is needed.
 
 Cloud passes a single-use invite over standard input. After redemption, the joining machine receives its project, the sandbox chat key, a reference to the selected Codex account, and a GitHub token for cloning if one is available. The runner fetches Codex tokens on demand. Cloud keeps the chat key encrypted with the other sandbox secrets.
 
-Git is the source for a replacement checkout. The runner checks the current branch during live turns and when the last turn ends. It sends Cloud only the branch name when it finds a corresponding remote-tracking ref on `origin`. It never pushes work automatically. Local commits, edits, untracked files and private Codex session files stay on the sandbox disk.
+Git is the source for a replacement checkout. The runner checks the current branch during live turns and when the last turn ends. It sends Cloud only the branch name when it finds a corresponding remote-tracking ref on `origin`. It never pushes work automatically. Local commits, edits, untracked files and private agent session files stay on the sandbox disk.
 
 A replacement clones the repository and checks out the last reported branch from `origin`. If that branch is missing it tries the workspace branch (`codevisor/<project ID>`), then uses the repository's default branch as the starting point. A scratch project without a repository starts empty. Push work to the project remote before releasing a sandbox.
 
@@ -31,7 +31,15 @@ Use a glibc Linux image. Install the chosen agent CLI separately. Start `bin/cod
 
 With the network archive installed, the Swift client can open a session, send text, stream and replay events, page through history, mark messages read, cancel and answer questions. Open a new session with a project whose folder is already on the sandbox. The first prompt launches the agent. Cloud stores the session metadata and transcript encrypted with the chat key.
 
-This path is experimental. The managed runner exposes one project and Codex. Attachments and full app navigation still need the server. A steering request queues the message if a turn is active.
+This path is experimental. The managed runner starts new chats with Codex in one project. Attachments and full app navigation still need the server. A steering request queues the message if a turn is active.
+
+## Claude Code subagents
+
+Codex can use `agents_start` to delegate a task to Claude Code on the same sandbox. The runner reuses an installed Claude CLI or installs it on first use. Cloud pins the selected synced Claude account to the child chat. A local gateway handles credential refresh. If the account is missing, connect Claude Code and sync its sign-in, then retry.
+
+The default `shared` checkout includes uncommitted changes. Choose `worktree` for a separate branch based on HEAD. To preserve that work across machine replacement, commit and push the returned branch to `origin`. The replacement uses that branch if available.
+
+Codex can list its children, send follow-ups, check status and wait for a reply. Each child has its own encrypted chat in the workspace. Both chats move to the replacement before either resumes.
 
 ## Recovering a chat
 

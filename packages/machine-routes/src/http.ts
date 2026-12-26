@@ -101,3 +101,38 @@ export const requestedByteRange = (
   }
   return { start, end: Math.min(requestedEnd, size - 1) }
 }
+
+const localhostAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"])
+
+export const isDirectLocalRequest = (request: IncomingMessage): boolean => {
+  if (!localhostAddresses.has(request.socket.remoteAddress ?? "")) return false
+  return !Object.keys(request.headers).some(
+    (name) =>
+      name === "forwarded" ||
+      name === "via" ||
+      name === "x-real-ip" ||
+      name.startsWith("x-forwarded-")
+  )
+}
+
+export class BoundedBody {
+  private readonly chunks: Buffer[] = []
+  private size = 0
+
+  constructor(private readonly maxBytes: number) {}
+
+  accept(chunk: Buffer): boolean {
+    this.size += Buffer.byteLength(chunk)
+    if (this.size > this.maxBytes) return false
+    this.chunks.push(Buffer.from(chunk))
+    return true
+  }
+
+  bytes(): Buffer<ArrayBuffer> {
+    return Buffer.concat(this.chunks)
+  }
+
+  text(): string {
+    return this.bytes().toString("utf8")
+  }
+}

@@ -4,7 +4,13 @@ import type { Project, ProjectLocation } from "@codevisor/api"
 import { AttachmentStoreError, DatabaseError, isMissingRecord } from "@codevisor/db"
 import type { CodevisorDatabaseService } from "@codevisor/db"
 import { SharedCredentialError } from "@codevisor/harness-manager"
-import { failureMessage, HttpFailure, run, writeJson } from "@codevisor/machine-routes"
+import {
+  failureMessage,
+  HttpFailure,
+  isDirectLocalRequest,
+  run,
+  writeJson
+} from "@codevisor/machine-routes"
 import { McpSetupError, NativeMcpError } from "@codevisor/mcp"
 import { SkillsError } from "@codevisor/skills"
 import { CloneError, GitError, type CheckoutService } from "@codevisor/worktrees"
@@ -80,6 +86,8 @@ export const assertLocationFolderExists = async (
 
 export { appendAndPublish } from "./routes/mac-chat-store.js"
 export {
+  BoundedBody,
+  isDirectLocalRequest,
   failureMessage,
   HttpFailure,
   readJson,
@@ -227,41 +235,6 @@ const parseBearerToken = (header: string | undefined): string | undefined => {
     return undefined
   }
   return header.slice("Bearer ".length)
-}
-
-const localhostAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"])
-
-export const isDirectLocalRequest = (request: IncomingMessage): boolean => {
-  if (!localhostAddresses.has(request.socket.remoteAddress ?? "")) return false
-  return !Object.keys(request.headers).some(
-    (name) =>
-      name === "forwarded" ||
-      name === "via" ||
-      name === "x-real-ip" ||
-      name.startsWith("x-forwarded-")
-  )
-}
-
-export class BoundedBody {
-  private readonly chunks: Buffer[] = []
-  private size = 0
-
-  constructor(private readonly maxBytes: number) {}
-
-  accept(chunk: Buffer): boolean {
-    this.size += Buffer.byteLength(chunk)
-    if (this.size > this.maxBytes) return false
-    this.chunks.push(Buffer.from(chunk))
-    return true
-  }
-
-  bytes(): Buffer<ArrayBuffer> {
-    return Buffer.concat(this.chunks)
-  }
-
-  text(): string {
-    return this.bytes().toString("utf8")
-  }
 }
 
 const writeUnexpectedFailure = (

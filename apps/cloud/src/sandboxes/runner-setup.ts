@@ -17,12 +17,19 @@ import type { ManagerDeps, RecordWriter } from "./manager-deps.js"
 import type { StoredSandbox } from "./records.js"
 import { stepper } from "./setup-steps.js"
 
-const codexAccount = async (environment: MachineEnvironment, pinned?: string) => {
+export const runnerAccount = async (
+  environment: MachineEnvironment,
+  harnessId: "codex" | "claude-code",
+  pinned?: string
+) => {
   const entries = await environment.entries(SHARED_ACCOUNTS_NAMESPACE)
-  const account = selectedSharedAccount(entries, "codex", pinned)
+  const account = selectedSharedAccount(entries, harnessId, pinned)
   if (!account?.credential || !("key" in account.credential)) return undefined
   return { accountId: account.id, credential: account.credential }
 }
+
+const codexAccount = (environment: MachineEnvironment, pinned?: string) =>
+  runnerAccount(environment, "codex", pinned)
 
 const githubRepo = /^https:\/\/github\.com\/[a-z0-9_.-]+\/[a-z0-9_.-]+\/?$/i
 

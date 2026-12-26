@@ -37,6 +37,7 @@ import {
   sessionTranscript,
   type SessionAccess
 } from "./machine-session.js"
+import { runnerAgents, claudeToken } from "./runner-agents.js"
 
 type SessionContext = Context<MachineEnv>
 const sessionPath = "/api/machine/sessions/:chatId"
@@ -78,6 +79,22 @@ const bodyOf = async <S extends Schema.ConstraintDecoder<unknown>>(
   if (parsed._tag === "None") throw new SandboxFailure(400, "Invalid session request")
   return parsed.value
 }
+
+machineSessionRoutes.post(`${sessionPath}/agents`, (c) =>
+  respond(c, async (access) =>
+    runnerAgents(c.env, c.req.raw, access, await c.req.json().catch(() => undefined))
+  )
+)
+
+machineSessionRoutes.post(`${sessionPath}/claude-token`, (c) =>
+  respond(c, async (access) =>
+    claudeToken(
+      c.env,
+      access,
+      await bodyOf(c, Schema.Struct({ rejected: Schema.optional(Schema.String) }))
+    )
+  )
+)
 
 machineSessionRoutes.get(`${sessionPath}/navigation`, (c) =>
   respond(c, (access) => c.env.DB.transaction((tx) => machineNavigation(tx, access)))
@@ -173,11 +190,14 @@ machineSessionRoutes.post(`${sessionPath}/config`, (c) =>
   respond(c, async (access) => {
     const { configId, value } = await bodyOf(c, SetConfigRequest)
     if (!["model", "effort", "speed"].includes(configId) || !value.trim() || value.length > 512)
-      throw new SandboxFailure(400, "Invalid Codex setting")
+      throw new SandboxFailure(400, "Invalid harness setting")
     return c.env.DB.transaction(async (tx) => {
       const { values, runnerStart } = await loadSession(tx, access, "update")
-      if (runnerStart.harnessId !== "codex")
-        throw new SandboxFailure(422, "This runner only supports Codex")
+      if (
+        runnerStart.harnessId !== "codex" &&
+        !(runnerStart.harnessId === "claude-code" && values.session?.createdByAgentId)
+      )
+        throw new SandboxFailure(422, "This chat does not support runner settings")
       const configSelections = { ...runnerStart.configSelections, [configId]: value }
       const updated = { ...values, runnerStart: { ...runnerStart, configSelections } }
       await saveSessionValues(tx, access, updated)
