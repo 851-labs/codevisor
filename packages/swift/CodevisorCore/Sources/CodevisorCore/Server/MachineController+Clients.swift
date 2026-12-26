@@ -47,7 +47,7 @@ extension MachineController {
 
   public var sandboxMachineProfilesLoadKey: SandboxMachineProfilesLoadKey {
     SandboxMachineProfilesLoadKey(
-      sandboxDeviceIds: Set(sandboxCloudMachines.map(\.deviceId)),
+      sandboxPresence: Dictionary(uniqueKeysWithValues: sandboxCloudMachines.map { ($0.deviceId, $0.online) }),
       pendingArchiveMachines: pendingSandboxArchives,
       ownerAvailabilities: sandboxOwnerMachineIds.mapValues { $0.map(availability(for:)) },
       revision: sandboxSettingsRevision
@@ -106,7 +106,8 @@ extension MachineController {
       sandbox.power == nil || sandbox.power == SandboxPower.paused.rawValue
     else { return }
     sandboxMachineProfiles.setPower(
-      sandbox.power.flatMap(SandboxPower.init), device: cloud.deviceId, ownedBy: origin.ownerDeviceId)
+      sandbox.power.flatMap(SandboxPower.init), device: cloud.deviceId, ownedBy: origin.ownerDeviceId,
+      wakeFailure: sandbox.error)
   }
 
   private func requestSandboxWake(forMachineId id: String) async throws {

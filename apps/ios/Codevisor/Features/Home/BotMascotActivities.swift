@@ -9,12 +9,12 @@ struct BotMascotActivities {
       return .resting
     }
 
-    let cache = ChatControllerCache.shared
+    let statuses = HomeSidebarStatusSource(environment: environment)
     let agents = environment.projectList
     return BotMascotActivity(
-      isInTurn: cache.isInProgress(session),
+      isInTurn: statuses.isWorking(session),
       isTalkingToAgent: session.talkingToAgent,
-      hasWorkingAgents: agents.hasAgents(startedBy: session) { cache.isInProgress($0) },
+      hasWorkingAgents: agents.hasAgents(startedBy: session) { statuses.isWorking($0) },
       hasAgentsWaitingOnYou: agents.hasAgents(startedBy: session) { $0.sidebarState == .waitingForUser },
       hasMessages: session.latestBotMessage != nil
     )

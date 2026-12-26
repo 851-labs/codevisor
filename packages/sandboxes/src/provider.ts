@@ -136,6 +136,11 @@ export interface SandboxProvider {
   readonly pausing?: SandboxPausing
 }
 
+export interface SandboxProfileLimits {
+  readonly maximums: SandboxFieldMaximums
+  readonly choices?: Readonly<Record<string, ReadonlyArray<SandboxFieldChoice>>>
+}
+
 export interface SandboxAdapter {
   readonly definition: SandboxProviderDefinition
   readonly connect: (account: SandboxFieldValues) => SandboxProvider
@@ -144,6 +149,7 @@ export interface SandboxAdapter {
   readonly accountChoices?: (
     account: SandboxFieldValues
   ) => Promise<Readonly<Record<string, ReadonlyArray<SandboxFieldChoice>>>>
+  readonly accountLimits?: (account: SandboxFieldValues) => Promise<SandboxProfileLimits>
   readonly accountMaximums?: (account: SandboxFieldValues) => Promise<SandboxFieldMaximums>
 }
 

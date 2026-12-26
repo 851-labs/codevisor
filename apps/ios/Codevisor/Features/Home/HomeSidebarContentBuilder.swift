@@ -5,6 +5,7 @@ import Foundation
 @MainActor
 struct HomeSidebarContentBuilder {
   let environment: AppEnvironment
+  private var statuses: HomeSidebarStatusSource { HomeSidebarStatusSource(environment: environment) }
   let gitLookups: SidebarGitLookups
   var openWorkspaceId: UUID?
 
@@ -39,7 +40,7 @@ struct HomeSidebarContentBuilder {
     let archivedIDs = Set(environment.navigationStore.workspaceEntries.archived.map(\.id))
     let tree = SidebarWorkspaceTree(
       listedItems, pinnedIDs: preferences.pinnedIDs, hiddenParentIDs: homes.union(archivedIDs))
-    let statuses = HomeSidebarStatusSource(environment: environment).workspaces
+    let statuses = self.statuses.workspaces
     var content = HomeSidebarContent.make(
       listed: tree.roots,
       children: tree.children,
@@ -90,7 +91,7 @@ struct HomeSidebarContentBuilder {
   private func activity(of session: ChatSession) -> BotConversation.Activity {
     if session.hasUnreadError { return .failed }
     if session.actionRequired || session.pendingPlanApproval { return .waitingOnUser }
-    if ChatControllerCache.shared.isInProgress(session) { return .working }
+    if statuses.isWorking(session) { return .working }
     return .idle
   }
 
@@ -229,7 +230,7 @@ struct HomeSidebarContentBuilder {
           id: pane.id,
           title: paneTitle(pane, chat: chat, in: workspace),
           icon: paneIcon(pane, chat: chat, serverId: workspace.serverId),
-          status: chat.map(status(for:)) ?? status(forTerminal: pane),
+          status: chat.map(status(for:)) ?? status(forTerminal: pane, serverId: workspace.serverId),
           chatSessionId: chat?.id,
           tabId: owner.id,
           isMainChat: workspace.isMainChatPane(pane),
@@ -306,14 +307,14 @@ struct HomeSidebarContentBuilder {
   private func status(for session: ChatSession) -> HomeSessionStatus {
     if session.hasUnreadError { return .error }
     if session.actionRequired || session.pendingPlanApproval { return .actionRequired }
-    if ChatControllerCache.shared.isInProgress(session) { return .inProgress }
+    if statuses.isWorking(session) { return .inProgress }
     if session.unreadCount > 0 { return .unread }
     return .idle
   }
 
-  private func status(forTerminal pane: PaneDescriptorState) -> HomeSessionStatus {
+  private func status(forTerminal pane: PaneDescriptorState, serverId: String) -> HomeSessionStatus {
     switch pane.terminalAgentStatus {
-    case .working: .inProgress
+    case .working: environment.machines.sandboxPower(forMachineId: serverId) == nil ? .inProgress : .idle
     case .unread: .unread
     case .actionRequired: .actionRequired
     case .error: .error

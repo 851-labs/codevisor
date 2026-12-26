@@ -24,10 +24,13 @@ public struct SidebarChatActivity: Equatable, Sendable {
     self.failure = failure
   }
 
-  public init(session: ChatSession, isWorking: Bool, isSettingUp: Bool = false) {
+  public init(
+    session: ChatSession, isWorking: Bool, isSettingUp: Bool = false, sandboxPower: SandboxPower? = nil
+  ) {
     self.init(
-      request: Self.request(of: session), isSettingUp: isSettingUp, isWorking: isWorking,
-      workingSince: session.sidebarState == .inProgress ? session.sidebarStateChangedAt : nil,
+      request: Self.request(of: session), isSettingUp: sandboxPower == nil && isSettingUp,
+      isWorking: sandboxPower == nil && isWorking,
+      workingSince: sandboxPower == nil && session.sidebarState == .inProgress ? session.sidebarStateChangedAt : nil,
       failure: session.lastTurnFailure)
   }
 

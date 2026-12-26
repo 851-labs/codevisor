@@ -6,7 +6,7 @@ import {
   textField,
   type SandboxFieldValues
 } from "./fields.js"
-import { pauseAfterField } from "./pausing.js"
+import { NEVER_PAUSE, pauseAfterField, pauseChoices } from "./pausing.js"
 import {
   SandboxProviderError,
   type CreatedMachine,
@@ -72,7 +72,7 @@ export const INSTABOX_DEFINITION: SandboxProviderDefinition = {
       description:
         "Windows includes a 64 GB disk and an interactive desktop for Computer Use and screen sharing."
     }),
-    pauseAfterField({ never: false })
+    pauseAfterField({ never: true })
   ]
 }
 
@@ -136,10 +136,15 @@ export const instaboxAdapter = (clientForKey: (key: string) => InstaboxClient): 
       await client.list(ownerFilter("codevisor-verify"))
       return { identity }
     },
-    accountMaximums: async (account) => {
-      const plan = await clientFor(account).account()
-      const maximum = Math.max(defaultCpus, ...plan.sizes)
-      return { vcpus: maximum, windowsVcpus: maximum }
+    accountLimits: async (account) => {
+      const plan = await clientFor(account)
+        .account()
+        .catch(() => undefined)
+      const maximum = Math.max(defaultCpus, ...(plan?.sizes ?? []))
+      return {
+        maximums: plan ? { vcpus: maximum, windowsVcpus: maximum } : {},
+        choices: { pauseAfter: pauseChoices(plan?.alwaysOn === true) }
+      }
     }
   }
 }
@@ -225,6 +230,8 @@ const sourceFor = async (
   }
 
   const plan = await client.account()
+  if (options.pauseAfter === NEVER_PAUSE && !plan.alwaysOn)
+    throw failure("Never requires an InstaBox plan that supports always-on machines.")
   const idle = plan.alwaysOn ? { autoSuspendAfterSeconds: 0 } : {}
   if (snapshotId !== undefined) return { snapshotId, ...idle }
   if (platform === "win32") {

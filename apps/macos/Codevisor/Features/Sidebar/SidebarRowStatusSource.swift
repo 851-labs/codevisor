@@ -20,14 +20,14 @@ struct SidebarRowStatusSource {
   }
 
   private func activity(of chat: ChatSession) -> SidebarChatActivity {
-    SidebarChatActivity(session: chat, isWorking: isWorking(chat), isSettingUp: store?.isSettingUp(chat) == true)
-  }
-
-  private func isWorking(_ chat: ChatSession) -> Bool {
-    store?.isInProgress(chat) ?? (chat.sidebarState == .inProgress)
+    SidebarChatActivity(
+      session: chat, isWorking: store?.hasActiveTurn(chat) ?? (chat.sidebarState == .inProgress),
+      isSettingUp: store?.isSettingUp(chat) == true,
+      sandboxPower: environment.machines.sandboxPower(forMachineId: chat.serverId)?.power)
   }
 
   private func terminalActivity(of item: WorkspaceSidebarItem) -> SidebarChatActivity? {
+    guard environment.machines.sandboxPower(forMachineId: item.serverId) == nil else { return nil }
     let workspace = environment.navigationStore.workspaceEntries.entry(item.id).workspace
     guard workspace?.allPanes.contains(where: { $0.terminalAgentStatus == .working }) == true else { return nil }
     return SidebarChatActivity(isWorking: true)

@@ -84,11 +84,32 @@ describe("Runpod", () => {
     await expect(provider.create(spec, { dataCenter: "EU-1" })).rejects.toThrow("EU-1")
     expect(requests.map((r) => r.method)).toEqual(["GET", "GET"])
   })
+  it("leaves the provider stop time unset by default on create and wake", async () => {
+    const options = readProfileOptions(provider.definition, {})
+    const requests = exchange(catalog, running, stopped, running, running, exec, complete, exec)
+    const created = await provider.create(spec, options)
+    expect(await requests[1]?.json()).not.toHaveProperty("stopAt")
+    expect(created.expiresAt).toBeUndefined()
+    expect(await provider.pausing?.wake(machine, spec, options)).toEqual(machine)
+    expect(await requests[3]?.json()).toEqual({ action: "start" })
+  })
+  it("explains host GPU exhaustion on wake without disclosing the provider response", async () => {
+    const detail = "There are not enough free GPUs on the host machine to start this pod."
+    const requests = exchange(
+      stopped,
+      Response.json({ detail, hint: "sensitive" }, { status: 400 })
+    )
+    await expect(provider.pausing?.wake(machine, spec, {})).rejects.toThrow(
+      /^No GPU is available on this Pod’s host\. Try again later\.$/
+    )
+    expect(requests).toHaveLength(2)
+  })
   it("records a leased Pod before waiting for the terminal and reserves the requested persistent volume", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2026-12-18T12:00:00Z"))
     const options = readProfileOptions(provider.definition, {
       templateId: "gpu-dev",
+      pauseAfter: "30",
       gpuCount: 2,
       volumeGB: 100,
       dataCenter: "US-KS-2"
@@ -139,12 +160,19 @@ describe("Runpod", () => {
     )
     expect(await provider.pausing?.pause("pod")).toEqual(machine)
     expect(await requests[1]?.json()).toEqual({ action: "stop" })
-    const awake = await provider.pausing?.wake(machine, spec, {})
+    const awake = await provider.pausing?.wake(machine, spec, { pauseAfter: "30" })
+    expect(awake?.expiresAt).toBeDefined()
     expect(await requests[3]?.json()).toEqual({ action: "start", stopAt: awake?.expiresAt })
     const until = Date.parse("2027-01-03T06:00:00Z")
     await provider.pausing?.keepAlive?.("pod", until)
     expect(requests.at(-1)?.method).toBe("PATCH")
     expect(await requests.at(-1)?.json()).toEqual({ stopAt: "2027-01-03T06:00:00.000Z" })
+  })
+  it("removes a scheduled stop without restarting the Pod", async () => {
+    const requests = exchange(running)
+    await provider.pausing?.clearAutoStop?.("pod")
+    expect(requests[0]?.method).toBe("PATCH")
+    expect(await requests[0]?.json()).toEqual({ stopAt: null })
   })
   it("releases compute on a failed wake without deleting the workspace", async () => {
     const requests = exchange(stopped, running, running, denied(403), stopped)

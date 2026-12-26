@@ -79,6 +79,13 @@ export const tendSandbox = async (
     await deps.records.put({ ...sandbox, power: "paused" })
     return undefined
   }
+  const limit = pauseAfterMs(options)
+  if (limit === undefined && provider.pausing?.clearAutoStop && sandbox.expiresAt) {
+    await provider.pausing.clearAutoStop(providerMachineId)
+    const { expiresAt: _previous, ...unlimited } = sandbox
+    await deps.records.put(unlimited)
+    sandbox = unlimited
+  }
   const reach = sandboxReach(provider, sandbox)
   const archived =
     !sandbox.runner &&
@@ -91,7 +98,7 @@ export const tendSandbox = async (
     return undefined
   }
   const now = deps.services.runtime.clock.now()
-  const busy = await provider.pausing?.busy?.(providerMachineId)
+  const busy = limit !== undefined && (await provider.pausing?.busy?.(providerMachineId))
   const activity = await (sandbox.runner && sandbox.deviceId
     ? deps.services.store.runnerActivity(deps.userId, sandbox.deviceId)
     : activityOf(reach, now))
@@ -114,7 +121,7 @@ export const tendSandbox = async (
       await deps.log(sandbox.id, [`Saving a recovery copy failed: ${messageOf(cause)}`])
     }
   }
-  const limit = pauseAfterMs(options)
+  if (limit === undefined && provider.pausing?.clearAutoStop) return undefined
   if (limit !== undefined && now - lastActive >= limit) {
     await stopSandbox(deps, noted)
     return undefined

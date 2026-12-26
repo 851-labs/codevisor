@@ -75,6 +75,7 @@ struct SidebarRowContent {
 
   func icon(for item: SidebarWorkspaceListItem, isQuiet: Bool = false) -> SidebarWorkspaceIcon {
     if let chat = item.routingSession { return .chat(chat, isQuiet: isQuiet) }
+    guard environment.machines.sandboxPower(forMachineId: item.workspace.serverId) == nil else { return .workspace }
     return item.workspace.allPanes.contains { $0.terminalAgentStatus == .working } ? .workingTerminal : .workspace
   }
 

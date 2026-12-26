@@ -300,14 +300,12 @@ describe("Modal provider", () => {
     expect(calls).toEqual([{ deleteImage: "im-sb-1" }])
   })
 
-  it("can't wake a sandbox without a snapshot, and offers no Never", async () => {
+  it("requires a snapshot to wake even with idle pausing disabled", async () => {
     const pausing = makeModalProvider(fakeModal({}).client).pausing
+    const options = readProfileOptions(MODAL_DEFINITION, { pauseAfter: "never" })
 
-    await expect(pausing?.wake({ providerMachineId: "sb-1" }, spec, {})).rejects.toThrow(
+    await expect(pausing?.wake({ providerMachineId: "sb-1" }, spec, options)).rejects.toThrow(
       "This Modal sandbox has no snapshot to wake from"
-    )
-    expect(() => readProfileOptions(MODAL_DEFINITION, { pauseAfter: "never" })).toThrow(
-      "Pause when idle must be one of After 15 min, After 30 min, After 1 hr, After 4 hr"
     )
   })
 
@@ -431,7 +429,7 @@ describe("provider catalog", () => {
           dataCenter: "any",
           volumeGB: 50,
           image: "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404",
-          pauseAfter: "30"
+          pauseAfter: "never"
         },
         secrets: 1
       },
