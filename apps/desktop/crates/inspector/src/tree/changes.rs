@@ -39,6 +39,7 @@ impl Change {
     }
 
     fn apply(&self, tree: &mut Tree) {
+        tree.observation.reset();
         let removed = match self {
             Self::Removed(entries) => tree
                 .model

@@ -7,6 +7,7 @@ mod entry;
 mod keys;
 mod menu;
 mod model;
+mod observe;
 mod picker;
 mod removal;
 mod scope;
@@ -34,6 +35,7 @@ pub(super) struct Tree {
     client: Client,
     file_source: Arc<Client>,
     model: Model,
+    observation: observe::Observation,
     search: Entity<InputState>,
     compact: bool,
     show_search: bool,
@@ -97,6 +99,7 @@ impl Tree {
             file_source: Arc::new(client.clone()),
             client,
             model: Model::new(root),
+            observation: Default::default(),
             search,
             field,
             focus: cx.focus_handle().tab_stop(true),
@@ -134,6 +137,7 @@ impl Tree {
     }
 
     pub(super) fn hide(&mut self) -> bool {
+        self.observation.reset();
         self.hidden = true;
         self.hover = None;
         self.set_activation_guard(|_| false);
@@ -167,22 +171,6 @@ impl Tree {
         self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
-    pub fn refresh_when_idle(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy
-            || self.transfers.running()
-            || self.transfers.selecting()
-            || self.form.is_some()
-            || self.query_task.is_some()
-            || !self.loading.is_empty()
-            || self.model.searching
-            || self.message.is_some()
-        {
-            return false;
-        }
-        self.refresh(cx);
-        true
-    }
-
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.hover = None;
         if self.hidden || self.model.root.is_empty() {
@@ -202,6 +190,7 @@ impl Tree {
     }
 
     fn load(&mut self, path: String, cx: &mut Context<Self>) {
+        self.observation.reset();
         if self.loading.contains_key(&path) {
             return;
         }
@@ -276,6 +265,7 @@ impl Tree {
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
+        self.observation.reset();
         self.query_task = None;
         self.message = None;
         self.form = None;
@@ -323,6 +313,7 @@ impl Tree {
     }
 
     fn toggle(&mut self, path: String, cx: &mut Context<Self>) {
+        self.observation.reset();
         if self.model.open.remove(&path) {
             self.loading.remove(&path);
         } else {

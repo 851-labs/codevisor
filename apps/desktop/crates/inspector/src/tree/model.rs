@@ -1,4 +1,5 @@
 mod search;
+mod visible;
 
 use super::scope::{self, Subtrees};
 use crate::paths;
@@ -19,7 +20,7 @@ pub struct Listing {
     pub skipped_directories: usize,
 }
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub path: String,
