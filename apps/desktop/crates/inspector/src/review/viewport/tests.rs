@@ -148,3 +148,48 @@ fn partial_context_must_not_expand_an_entire_long_file_on_refresh() {
     reading.observe(&prior.prepared, &line(15));
     assert!(reading.revealed.is_empty());
 }
+
+#[test]
+fn short_context_is_visible_without_becoming_an_expanded_fold() {
+    for (before, after) in [(false, true), (true, true), (true, false)] {
+        for hidden in [1, 2, 3, 4, 20, 21] {
+            let leading = if before { 3 } else { 0 };
+            let trailing = if after { 3 } else { 0 };
+            let same = (0..hidden + leading + trailing)
+                .map(|i| format!("unchanged {i}\n"))
+                .collect::<String>();
+            let body = |label: &str| {
+                let first = if before {
+                    format!("{label} first\n")
+                } else {
+                    String::new()
+                };
+                let last = if after {
+                    format!("{label} last\n")
+                } else {
+                    String::new()
+                };
+                format!("{first}{same}{last}")
+            };
+            let current = page(vec![
+                json!({"path":"b","status":"modified","oldText":body("old"),"newText":body("new")}),
+            ]);
+            let start = usize::from(before) + leading + 1;
+            let mut reading = Reading::default();
+            for side in [Original, Modified] {
+                for row in [start, start + hidden - 1] {
+                    reading.observe(&current.prepared, &DiffLinePosition::new("b", side, row));
+                }
+            }
+            let expected = if (4..=20).contains(&hidden) {
+                vec![line(start)]
+            } else {
+                vec![]
+            };
+            assert_eq!(
+                reading.revealed, expected,
+                "before {before}, after {after}, hidden {hidden}"
+            );
+        }
+    }
+}

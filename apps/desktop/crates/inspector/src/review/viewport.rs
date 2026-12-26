@@ -5,7 +5,7 @@ use super::snapshot::Page;
 use crate::git::Change;
 use gpui::{Context, SharedString};
 use gpui_component::diff::{DiffLinePosition, DiffLineRange, DiffSide, DiffState};
-pub(super) use reading::{CONTEXT, Reading, STEP};
+pub(super) use reading::{CONTEXT, MIN_FOLD, Reading, STEP};
 
 #[derive(Default)]
 pub(super) struct Viewport {

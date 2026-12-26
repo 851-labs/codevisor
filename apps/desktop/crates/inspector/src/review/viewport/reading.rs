@@ -6,6 +6,7 @@ use similar::DiffOp;
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 pub(in crate::review) const CONTEXT: usize = 3;
+pub(in crate::review) const MIN_FOLD: usize = 4;
 pub(in crate::review) const STEP: usize = 20;
 const MAX_FOLDS: usize = 8;
 
@@ -31,13 +32,15 @@ fn expanded_context(prepared: &Prepared, line: &DiffLinePosition) -> Option<Diff
         DiffSide::Modified => new_index,
     } + leading
         + 1;
-    ((2..=STEP).contains(&hidden) && (start..start + hidden).contains(&line.line())).then(|| {
-        DiffLinePosition::new(
-            line.path().clone(),
-            DiffSide::Modified,
-            new_index + leading + 1,
-        )
-    })
+    ((MIN_FOLD..=STEP).contains(&hidden) && (start..start + hidden).contains(&line.line())).then(
+        || {
+            DiffLinePosition::new(
+                line.path().clone(),
+                DiffSide::Modified,
+                new_index + leading + 1,
+            )
+        },
+    )
 }
 
 #[derive(Default)]
