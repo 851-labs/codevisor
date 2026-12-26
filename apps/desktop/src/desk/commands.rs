@@ -216,11 +216,7 @@ impl Desk {
             }
             Palette => self.toggle_command_palette(window, cx),
             NewTab => self.new_tab(None, window, cx),
-            Split(direction) => {
-                if !self.layout().is_some_and(|l| l.is_floating(&l.focus)) {
-                    self.new_tab(Some(direction), window, cx);
-                }
-            }
+            Split(direction) => self.new_tab(Some(direction), window, cx),
             SideChat | Terminal | Browser | File | Changes => self.tab(command, window, cx),
             ToggleDebug => cx.emit(DeskEvent::ToggleDebug),
             ToggleSidebar => self.toggle_panel(super::panels::Side::Sidebar, window, cx),
@@ -247,9 +243,7 @@ impl Desk {
             }
             Close => self.close(window, cx),
             CloseTab => {
-                if let Some(layout) = self.layout()
-                    && !layout.is_floating(&layout.focus)
-                {
+                if let Some(layout) = self.layout() {
                     self.close_tab(&layout.focus.clone(), window, cx);
                 }
             }

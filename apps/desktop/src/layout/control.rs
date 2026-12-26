@@ -111,7 +111,11 @@ impl Layout {
             return Err("A new leaf needs a unique id");
         }
         if let Some((anchor, direction)) = split {
-            let previous = self.tab_focus(self.require_leaf(anchor)?).to_owned();
+            let tree = self.require_leaf(anchor)?;
+            if !tree.accepts_split(anchor) {
+                return Err("This split is too deeply nested to save. Open a new tab instead.");
+            }
+            let previous = self.tab_focus(tree).to_owned();
             let selected = self.focus.clone();
             self.group(&tab.id, anchor, direction);
             if !focus {
