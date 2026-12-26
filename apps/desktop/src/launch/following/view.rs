@@ -4,10 +4,7 @@ use desktop_chat::composer;
 use desktop_transcript::QuotedPrompt;
 use desktop_ui::{Spinner, column, row};
 use gpui::{Context, Div, Role, div, prelude::*, px};
-use gpui_component::{
-    ActiveTheme, Sizable,
-    input::{MoveDown, MoveUp},
-};
+use gpui_component::{ActiveTheme, Sizable};
 use gpui_kit_assets::IconName;
 
 fn summary(text: &str) -> String {
@@ -75,7 +72,7 @@ impl Launcher {
             )
     }
 
-    pub(in crate::launch) fn following_view(&self, cx: &Context<Self>) -> Option<Div> {
+    pub(in crate::launch) fn following_view(&self, cx: &mut Context<Self>) -> Option<Div> {
         let writing = self.following_active();
         let next = self.following.as_ref()?;
         let pending = &self.draft.next;
@@ -212,7 +209,11 @@ impl Launcher {
         let clipboard = self.clipboard(cx);
         #[cfg(not(target_os = "linux"))]
         let clipboard = composer::quote_clipboard(&editor);
-        let enabled = self.can_queue(cx);
+        let enabled = if self.show_commands() {
+            !self.loading_commands()
+        } else {
+            self.can_queue(cx)
+        };
         let hint = self
             .runner_destination()
             .then(|| desktop_chat::validate_runner_message(&pending.text, false).err())
@@ -220,6 +221,7 @@ impl Launcher {
             .filter(|_| !pending.text.trim().is_empty())
             .unwrap_or("Follow-ups will queue after the first message.");
         let card = desktop_chat::composer_surface(cx)
+            .relative()
             .p(px(11.))
             .gap(px(8.))
             .when(self.has_thumbnails(), |d| d.child(self.thumbnails(cx)))
@@ -260,12 +262,7 @@ impl Launcher {
                             }),
                     ),
             )
-            .capture_action(
-                cx.listener(|this, _: &MoveUp, window, cx| this.recall(true, window, cx)),
-            )
-            .capture_action(
-                cx.listener(|this, _: &MoveDown, window, cx| this.recall(false, window, cx)),
-            );
-        Some(queue.gap(px(8.)).child(card))
+            .when(self.show_commands(), |card| card.child(self.popup(cx)));
+        Some(queue.gap(px(8.)).child(self.bindings(card, cx)))
     }
 }

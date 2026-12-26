@@ -8,7 +8,7 @@ use crate::{
 use desktop_core::Client;
 use gpui::{Context, Window};
 use gpui_component::input::TextareaState;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, rc::Rc};
 
 mod draft;
 
@@ -103,7 +103,7 @@ fn event(pick: Pick) -> PickerEvent {
 
 #[derive(Default)]
 pub struct Suggestions {
-    commands: Commands,
+    commands: Rc<Commands>,
     token: Option<Token>,
     matches: Vec<Item>,
     cursor: Cursor,
@@ -121,7 +121,11 @@ impl Suggestions {
         let native = harness
             .and_then(|harness| catalog.capability(harness))
             .and_then(|cap| cap.skills.as_ref());
-        self.commands = Commands::merge(native, &extra.skills);
+        self.commands = Rc::new(Commands::merge(native, &extra.skills));
+    }
+
+    pub fn share_catalog(&mut self, other: &Self) {
+        self.commands.clone_from(&other.commands);
     }
 
     pub fn track(&mut self, editor: &TextareaState) -> bool {
@@ -282,6 +286,30 @@ mod tests {
         menu.refresh(None, None, true);
         assert!(menu.is_empty());
         assert_eq!(menu.selected(), None);
+    }
+
+    #[test]
+    fn follow_up_and_opening_share_skill_discovery_but_keep_independent_tokens_and_selection() {
+        let (catalog, model) = fixture();
+        let config = ComposerConfig::resolve(&catalog, &model, &mut BTreeMap::new()).unwrap();
+        let extra = serde_json::from_value(json!({"skills":[{"name":"ship"}]})).unwrap();
+        let mut opening = Suggestions::default();
+        opening.merge(&catalog, Some(&model.harness), &extra);
+        assert_eq!(query(&mut opening, "/plan", &config), ["/plan"]);
+        let mut next = Suggestions::default();
+        next.share_catalog(&opening);
+        for input in ["/", "$"] {
+            next.token = Token::parse(&Rope::from(input), 1..1, &[]);
+            next.refresh(None, None, false);
+            assert_eq!(next.len(), 2);
+            assert_eq!(next.row(0).unwrap().0, "$review");
+            assert_eq!(next.row(1).unwrap().0, "$ship");
+            next.navigate(false);
+            assert_eq!(next.selected(), Some(1));
+            assert_eq!(opening.selected(), Some(0));
+            assert_eq!(opening.row(0).unwrap().0, "/plan");
+            next.navigate(true);
+        }
     }
 
     #[test]

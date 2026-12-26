@@ -2,10 +2,11 @@ use super::Launcher;
 use desktop_ui::row;
 use gpui::{Context, Div, FontWeight, Role, Stateful, div, prelude::*, px, relative};
 use gpui_component::ActiveTheme;
+use std::rc::Rc;
 
 impl Launcher {
     pub(super) fn popup(&self, cx: &mut Context<Self>) -> Div {
-        let items = self.commands.suggestions.len();
+        let items = self.choices().suggestions.len();
         let body = if self.loading_commands() {
             let label = if !self.models_ready() || self.selection.pending() {
                 "Connecting to harness…"
@@ -25,7 +26,7 @@ impl Launcher {
                     range.filter_map(|index| this.choice(index, cx)).collect()
                 }),
             )
-            .track_scroll(&self.commands.scroll)
+            .track_scroll(&self.choices().scroll)
             .w_full()
             .h(px((items as f32 * 30.).min(self.popup_height)))
             .into_any_element()
@@ -48,8 +49,9 @@ impl Launcher {
     }
 
     fn choice(&self, index: usize, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        let (name, description, source) = self.commands.suggestions.row(index)?;
-        let active = self.commands.suggestions.selected() == Some(index);
+        let (name, description, source) = self.choices().suggestions.row(index)?;
+        let active = self.choices().suggestions.selected() == Some(index);
+        let version = self.choices().version.clone();
         let theme = cx.theme();
         let hover = theme.foreground.opacity(0.06);
         let secondary = if active {
@@ -105,9 +107,11 @@ impl Launcher {
                             .child(source.to_owned()),
                     )
                 })
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.choose_command(index, window, cx)),
-                ),
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if Rc::ptr_eq(&version, &this.choices().version) {
+                        this.choose_command(index, window, cx);
+                    }
+                })),
         )
     }
 }

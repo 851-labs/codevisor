@@ -86,6 +86,26 @@ fn abandoning_a_copy_wait_cannot_consume_a_new_submission() {
 }
 
 #[test]
+fn first_message_copies_leave_follow_up_recall_and_queueing_available() {
+    let mut state = Attachments::default();
+    assert!(!state.follow_up_pending());
+    state.staging = Some(Copying {
+        field: Field::Opening,
+        ticket: copying::Ticket::new(&Source::File("first.txt".into())),
+        _task: Task::ready(()),
+    });
+    let (id, _wait) = state.wait_for_opening().unwrap();
+    assert!(state.pending());
+    assert!(!state.follow_up_pending());
+    state.picking = true;
+    assert!(state.follow_up_pending());
+    state.picking = false;
+    assert!(state.cancel_opening(id));
+    state.staging.as_mut().unwrap().field = Field::FollowUp;
+    assert!(state.follow_up_pending());
+}
+
+#[test]
 fn only_opening_copies_can_defer_a_send_and_picker_or_copy_errors_hold_it() {
     let mut state = Attachments::default();
     assert_eq!(state.opening_copies(), None);

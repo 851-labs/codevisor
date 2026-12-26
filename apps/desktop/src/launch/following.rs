@@ -153,9 +153,8 @@ impl Launcher {
                 }
                 match event {
                     InputEvent::Change => {
-                        let next = &mut this.draft.next;
-                        (next.text, next.links) = QuoteLinks::capture(editor.read(cx));
-                        this.save_draft(cx);
+                        this.save_follow_up(cx);
+                        this.sync_commands(cx);
                         cx.notify();
                     }
                     InputEvent::PressEnter { shift: false, .. } => this.queue_follow_up(window, cx),
@@ -164,11 +163,30 @@ impl Launcher {
             },
         )
         .detach();
+        cx.observe(&editor, |this, editor, cx| {
+            if this.following_active()
+                && this
+                    .following
+                    .as_ref()
+                    .is_some_and(|next| next.editor == editor)
+            {
+                this.sync_commands(cx);
+            }
+        })
+        .detach();
         self.following = Some(Following {
             editor,
             history: History::default(),
             authorized: false,
         });
+    }
+
+    pub(super) fn save_follow_up(&mut self, cx: &Context<Self>) {
+        if let Some(next) = &self.following {
+            let pending = &mut self.draft.next;
+            (pending.text, pending.links) = QuoteLinks::capture(next.editor.read(cx));
+            self.save_draft(cx);
+        }
     }
 
     pub(super) fn begin_following(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -186,6 +204,14 @@ impl Launcher {
                 input.focus(window, cx);
             });
         }
+        let launcher = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = launcher.update(cx, |this, cx| {
+                if this.following_active() {
+                    this.sync_commands(cx);
+                }
+            });
+        });
     }
 
     pub(super) fn following_active(&self) -> bool {
@@ -206,7 +232,7 @@ impl Launcher {
         let editor = next.editor.read(cx);
         self.writing_follow_up()
             && !editor.is_composing()
-            && (!self.attachments.pending() || self.preparing_opening())
+            && !self.attachments.follow_up_pending()
             && !self.follow_up_too_large()
             && (!self.draft.next.text.trim().is_empty() || !self.draft.next.files.is_empty())
             && (self.draft.next.files.is_empty() || self.supports_files())
@@ -215,7 +241,15 @@ impl Launcher {
     }
 
     fn queue_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_queue(cx) {
+        if !self.writing_follow_up()
+            || self.menu.is_some()
+            || self
+                .following
+                .as_ref()
+                .is_none_or(|next| next.editor.read(cx).is_composing())
+            || self.accept_command(window, cx)
+            || !self.can_queue(cx)
+        {
             return;
         }
         let runner = self.runner_destination();
@@ -240,10 +274,10 @@ impl Launcher {
         cx.notify();
     }
 
-    fn recall(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn recall(&mut self, older: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !self.writing_follow_up()
             || !self.draft.next.files.is_empty()
-            || self.attachments.pending()
+            || self.attachments.follow_up_pending()
         {
             return;
         }
