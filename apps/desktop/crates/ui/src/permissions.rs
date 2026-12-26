@@ -26,6 +26,11 @@ pub const MICROPHONE: PermissionLink = PermissionLink {
     url: "ms-settings:privacy-microphone",
 };
 
+pub const LOCAL_NETWORK: PermissionLink = PermissionLink {
+    title: "Local Network",
+    url: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork",
+};
+
 impl PermissionLink {
     pub fn open(self, cx: &mut App) {
         cx.open_url(self.url);

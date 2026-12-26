@@ -3,19 +3,7 @@ use desktop_core::ConnectionId;
 use desktop_ui::LocalNetwork;
 use gpui::Context;
 
-#[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
-pub(crate) enum ServerStatus {
-    #[default]
-    Normal,
-    Denied,
-    Unconfirmed,
-}
-
-impl ServerStatus {
-    pub(crate) fn permission(denied: bool) -> Self {
-        if denied { Self::Denied } else { Self::Normal }
-    }
-}
+pub(crate) use desktop_ui::LocalNetworkStatus as ServerStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Target {
