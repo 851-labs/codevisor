@@ -1,5 +1,6 @@
 mod index;
 mod matches;
+mod navigation;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -11,6 +12,7 @@ use gpui_component::{
 };
 use index::Request;
 use matches::{Matches, Options, Replacement};
+use navigation::Navigation;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -22,7 +24,7 @@ pub(super) struct Find {
     replace: bool,
     indexed: Option<Arc<Request>>,
     running: Option<Task<()>>,
-    step: Option<(Range<usize>, bool)>,
+    navigation: Navigation,
     matches: Option<Matches>,
     marks: RangeDecorationCollection,
     marked_rows: Option<Range<usize>>,
@@ -62,7 +64,7 @@ impl Find {
             options: Options::default(),
             indexed: None,
             running: None,
-            step: None,
+            navigation: Navigation::Idle,
             matches: None,
             error: None,
         }
@@ -74,7 +76,7 @@ impl Find {
 
     fn clear(&mut self, cx: &mut App) {
         self.running = None;
-        self.step = None;
+        self.navigation.cancel_step();
         self.indexed = None;
         self.matches = None;
         self.marked_rows = None;
@@ -144,7 +146,7 @@ impl Source {
     pub(super) fn active_find(&self, cx: &App) -> Option<&Find> {
         self.search
             .as_ref()
-            .filter(|s| s.open && !self.preview && !self.show_line && self.can_find(cx))
+            .filter(|s| s.open && !self.show_line && self.can_find(cx))
     }
 
     pub(super) fn has_matches(&self, cx: &App) -> bool {
@@ -193,7 +195,7 @@ impl Source {
             .as_mut()
             .filter(|search| search.running.is_some())
         {
-            search.step = Some((selection, backwards));
+            search.navigation = Navigation::Step(selection, backwards);
             return;
         }
         if let Some(range) = self
@@ -205,7 +207,9 @@ impl Source {
         }
     }
 
-    fn select_match(&self, range: Range<usize>, cx: &mut Context<Self>) {
+    fn select_match(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.show_source();
+        self.pending_viewport = None;
         self.editor.update(cx, |editor, cx| {
             editor.unfold_at(editor.text().offset_to_position(range.start), cx);
             editor.set_selected_range(range, cx);
@@ -238,10 +242,12 @@ impl Source {
         search.error = None;
         match result {
             Ok(Replacement::All(next)) => {
+                self.show_source();
                 self.editor
                     .update(cx, |editor, cx| editor.replace_all(next, window, cx));
             }
             Ok(Replacement::Selection) => {
+                self.show_source();
                 self.editor
                     .update(cx, |editor, cx| editor.replace(replacement, window, cx));
                 self.refresh_find(cx);

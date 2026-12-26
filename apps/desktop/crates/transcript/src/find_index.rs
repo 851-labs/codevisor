@@ -27,7 +27,7 @@ pub(crate) struct Results {
     rows: Vec<Matches>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Matches {
     line: usize,
     pub id: String,
@@ -37,7 +37,7 @@ pub(crate) struct Matches {
 pub(crate) enum Navigation {
     Idle,
     Restoring(Bookmark, isize),
-    Searching(isize),
+    Searching(Option<Matches>, isize),
     Reveal,
 }
 
@@ -64,9 +64,22 @@ impl Bookmark {
 }
 
 impl Navigation {
+    pub fn refine(&self, results: &Results, rows: &[Line], top: usize) -> (Self, usize) {
+        let hit = match self {
+            Self::Searching(anchor, _) => anchor.as_ref(),
+            _ => results.current(),
+        };
+        if let Some(hit) = hit
+            && let Some(start) = hit.locate(rows)
+        {
+            return (Self::Searching(Some(hit.clone()), 0), start);
+        }
+        (Self::Searching(None, 0), top)
+    }
+
     pub fn step(&mut self, forward: bool, results: &mut Results) -> bool {
         let delta = if forward { 1 } else { -1 };
-        if let Self::Searching(pending) | Self::Restoring(_, pending) = self {
+        if let Self::Searching(_, pending) | Self::Restoring(_, pending) = self {
             *pending += delta;
             return false;
         }
@@ -89,9 +102,9 @@ impl Navigation {
                 *self = Self::Idle;
                 return false;
             }
-            *self = Self::Searching(*steps);
+            *self = Self::Searching(None, *steps);
         }
-        let Self::Searching(pending) = self else {
+        let Self::Searching(_, pending) = self else {
             if !results.preserve(previous) {
                 *self = Self::Idle;
             }

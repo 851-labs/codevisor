@@ -207,19 +207,18 @@ impl TranscriptPane {
     }
 
     fn query_changed(&mut self, cx: &mut Context<Self>) {
-        let start = self
-            .search
-            .results
-            .current()
-            .and_then(|hit| hit.locate(&self.rows))
-            .unwrap_or_else(|| self.list.logical_scroll_top().item_ix);
+        let (navigation, start) = self.search.navigation.refine(
+            &self.search.results,
+            &self.rows,
+            self.list.logical_scroll_top().item_ix,
+        );
         self.cancel_target_reveals();
         self.search.clear_results();
         cx.notify();
         if self.search.input.read(cx).value().is_empty() {
             return;
         }
-        self.search.navigation = Navigation::Searching(0);
+        self.search.navigation = navigation;
         self.search_rows(0, start, cx);
     }
 

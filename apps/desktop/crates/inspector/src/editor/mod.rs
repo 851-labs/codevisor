@@ -328,6 +328,7 @@ impl Source {
     ) {
         self.pending_line = None;
         if let Some(line) = line {
+            self.cancel_find_navigation();
             self.pending_viewport = None;
             self.show_line = false;
             if self.has_text(cx) {
@@ -338,7 +339,7 @@ impl Source {
                 self.pending_line = Some(line);
             }
         } else if rendered && self.can_preview() && !self.preview {
-            self.close_find(cx);
+            self.cancel_find_navigation();
             self.preview = true;
             self.show_line = false;
             self.update_media(window, cx);
@@ -365,13 +366,14 @@ impl Source {
     }
 
     fn show_source(&mut self) {
+        self.cancel_find_navigation();
         self.preview = false;
         self.viewer = None;
         self.show_line = false;
     }
 
     fn prompt_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_find(cx);
+        self.interrupt_find(window, cx);
         self.show_line = true;
         self.line.update(cx, |state, cx| {
             state.focus(window, cx);

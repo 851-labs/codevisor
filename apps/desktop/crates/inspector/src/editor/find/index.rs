@@ -100,8 +100,7 @@ impl Source {
             .is_none()
             .then_some("The search text is too long.");
         let position = editor.selected_range();
-        let step = search.step.take().filter(|(start, _)| *start == position);
-        if let Some((_, backwards)) = step
+        if let Some(backwards) = search.navigation.take_step(&position)
             && !search.busy(cx)
             && !editor.is_composing()
             && let Some(target) = search
