@@ -20,6 +20,8 @@ pub struct LaunchDraft {
     sandbox: Option<super::sandbox::Plan>,
     model: Option<(String, String)>,
     follows_model_defaults: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    moved_model: bool,
     parameters: BTreeMap<String, String>,
     pub(super) identity: Identity,
     goal: bool,
@@ -101,6 +103,7 @@ pub(super) struct ActiveDraft {
     pub target: Target,
     pub preferred: Option<(String, String)>,
     follows_model_defaults: bool,
+    pub(super) moved_model: bool,
     pub parameters: BTreeMap<String, String>,
     pub files: Vec<StagedFile>,
     pub identity: Identity,
@@ -165,6 +168,7 @@ impl ActiveDraft {
             target,
             follows_model_defaults: saved.follows_model_defaults
                 || (saved.model.is_none() && saved.parameters.is_empty()),
+            moved_model: saved.moved_model,
             preferred: saved.model.or_else(|| state.preferred_model.clone()),
             parameters: saved.parameters,
             files: saved.files,
@@ -178,6 +182,38 @@ impl ActiveDraft {
 
     pub fn keep_model(&mut self) {
         self.follows_model_defaults = false;
+        self.moved_model = false;
+    }
+
+    pub fn machine_changed(&mut self) {
+        self.moved_model = self.target.pane().is_none() && self.slot.is_none();
+    }
+
+    pub fn resolve_machine_default(
+        &mut self,
+        catalog: &super::Catalog,
+        preferred: Option<&(String, String)>,
+    ) -> bool {
+        if !std::mem::take(&mut self.moved_model)
+            || self.goal
+            || self.mode.is_some()
+            || self.target.pane().is_some()
+            || self.slot.is_some()
+            || self.identity.pending_session().is_some()
+        {
+            return false;
+        }
+        let Some(preferred) = preferred else {
+            return false;
+        };
+        let carried = self.preferred.as_ref().map(|key| key.0.as_str());
+        if !catalog.can_restore_on_switch(carried, preferred) {
+            return false;
+        }
+        self.preferred = Some(preferred.clone());
+        self.follows_model_defaults = true;
+        self.parameters.clear();
+        true
     }
 
     pub fn inherit_model(&mut self, key: &(String, String), text: &str) -> bool {
@@ -287,6 +323,7 @@ impl ActiveDraft {
             sandbox: self.sandbox.clone(),
             model: self.preferred.clone(),
             follows_model_defaults: self.follows_model_defaults,
+            moved_model: self.moved_model,
             parameters: self.parameters.clone(),
             identity: self.identity.clone(),
             goal: self.goal,
