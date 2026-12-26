@@ -15,6 +15,10 @@ namespace codevisor
 fn upload_icons(mut window: ui.Window, artwork: Vec<Vec<u8>>) -> Vec<ui.ImageId> needs { ui.WindowHost } {
     let icons = Vec.new<ui.ImageId>()
     for i in 0..artwork.len() {
+        if artwork[i].len() == 4096 {
+            icons.push(window.upload_image(artwork[i], 32, 32))
+            continue
+        }
         if artwork[i].len() != 1024 {
             icons.push(ui.ImageId.none())
             continue

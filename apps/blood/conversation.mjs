@@ -75,5 +75,5 @@ export function conversation(expected, page) {
     if (text.includes("<codevisor-quote")) continue
     lines.unshift({ user, text: text.toWellFormed(), seconds: elapsed(item) })
   }
-  return { session: session.id, ok: true, lines }
+  return { route: session.id, ok: true, lines }
 }

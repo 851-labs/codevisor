@@ -1,0 +1,148 @@
+import assert from "node:assert/strict"
+import { linkSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+import { fileArt } from "./artwork.mjs"
+import { documentRoute, documentRequest, documentReply } from "./documents.mjs"
+import { groupedWorkspaces } from "./sections.mjs"
+import { projectNavigation, verifyTab } from "./worktree.mjs"
+
+const workspace = {
+  id: "w",
+  serverId: "machine",
+  projectId: "p",
+  createdAt: "start",
+  isArchived: false,
+  name: "One"
+}
+const checkout = {
+  id: "root",
+  serverId: "machine",
+  projectId: "p",
+  path: resolve("sample"),
+  createdAt: "today"
+}
+const path = join(checkout.path, "one", "A file & #.md")
+const pane = {
+  id: "a",
+  workspaceId: "w",
+  resourceId: path,
+  resourceKind: "file",
+  paneType: "file",
+  providerId: "codevisor",
+  createdAt: "first",
+  checkoutId: "other"
+}
+
+test("file-only workspaces retain pane order, with no paths or contents in the UI snapshot", async () => {
+  const { routes, ...snapshot } = projectNavigation(
+    { id: "machine" },
+    {
+      workspaces: [workspace],
+      projects: [{ id: "p", name: "Sample" }],
+      checkouts: [checkout, { ...checkout, id: "other", path: resolve("alt") }],
+      panes: [
+        { ...pane, id: "b", resourceId: join(checkout.path, "Beta.txt"), position: "c" },
+        { ...pane, position: "b" }
+      ]
+    }
+  )
+  const view = snapshot.workspaces[0]
+  assert.equal(view.home, null)
+  assert.deepEqual(
+    view.tabs.map((t) => t.title),
+    ["A file & #.md", "Beta.txt"]
+  )
+  assert.equal(routes.get(view.tabs[0].id).checkout, "root")
+  assert.equal(JSON.stringify(snapshot).includes(checkout.path), false)
+  const repo = fileURLToPath(new URL("../../", import.meta.url))
+  const icons = await fileArt(repo, snapshot.workspaces)
+  assert.equal(icons[view.tabs[0].art - 1].length, 1024)
+})
+
+test("the exact path must be local to one registered project checkout", () => {
+  for (const change of [
+    { resourceId: resolve("sample-other", "doc.txt") },
+    { resourceId: "file.txt" },
+    { resourceId: join(checkout.path, "a") + "/../Z" },
+    { resourceServerId: "guest" },
+    { providerId: "plugin" },
+    { resourceKind: "session" },
+    { workspaceId: "different" },
+    { createdAt: null }
+  ]) {
+    assert.equal(documentRoute({ ...pane, ...change }, workspace, [checkout]), undefined)
+  }
+  for (const options of [
+    [{ ...checkout, projectId: "guest" }],
+    [{ ...checkout, serverId: "guest" }],
+    [checkout, { ...checkout, id: "twin" }]
+  ]) {
+    assert.equal(documentRoute(pane, workspace, options), undefined)
+  }
+  const nested = { ...checkout, id: "inner", path: join(checkout.path, "one") }
+  const route = documentRoute(pane, workspace, [checkout, nested])
+  assert.equal(route.checkout, "inner")
+  verifyTab(route, { ...route })
+  for (const key of Object.keys(route))
+    assert.throws(() => verifyTab(route, { ...route, [key]: "replaced" }))
+  assert.throws(() => verifyTab(route, undefined))
+})
+
+test("a request encodes the selected path and refuses links and non-text formats", (t) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "blood-file-")))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const route = { root, path: join(root, "Read #1 & 2%.md") }
+  writeFileSync(route.path, "A")
+  const url = new URL(documentRequest(route), "http://localhost/")
+  assert.deepEqual([...url.searchParams], [["path", route.path]])
+  const pdf = { root, path: join(root, "Manual.PDF") }
+  writeFileSync(pdf.path, "%PDF-1.0")
+  assert.throws(() => documentRequest(pdf), /Unsupported/)
+  const other = join(root, "linked.md")
+  symlinkSync(route.path, other)
+  assert.throws(() => documentRequest({ root, path: other }))
+  linkSync(route.path, join(root, "second.md"))
+  assert.throws(() => documentRequest(route))
+})
+
+test("read only bounded text from the exact path", () => {
+  const route = { id: "file:a", path }
+  assert.deepEqual(documentReply(route, { path, content: "λ\r\n" }), {
+    route: "file:a",
+    ok: true,
+    document: "λ\n"
+  })
+  assert.throws(() => documentReply(route, { path: "other", content: "wrong" }))
+  for (const content of ["a\0b", null, "%PDF-1.1", "λ".repeat(65537), "\n".repeat(2000)])
+    assert.throws(() => documentReply(route, { path, content }))
+})
+
+test("only current section memberships group rows and the original order survives within a section", () => {
+  const rows = [{ id: "a" }, { id: "b" }, { id: "c" }]
+  const timestamp = { wallMs: 5, counter: 1, deviceId: "e" }
+  const section = { key: "section:home", timestamp, value: { name: "Home", position: "bf8" } }
+  const member = { key: "member:b", timestamp, value: { section: "home" } }
+  const group = (extra) =>
+    groupedWorkspaces(rows, {
+      namespace: "workspace-sections",
+      entries: [...extra, section, member, { ...member, key: "member:c" }]
+    })
+  assert.deepEqual(group([]), [
+    { id: "b", heading: "Home" },
+    { id: "c" },
+    { id: "a", heading: "Workspaces" }
+  ])
+  assert.deepEqual(
+    group([{ ...section, deleted: true, timestamp: { ...timestamp, deviceId: "f" } }]),
+    groupedWorkspaces(rows, null)
+  )
+  assert.deepEqual(group([{ ...member, deleted: true, timestamp: { ...timestamp, counter: 2 } }]), [
+    { id: "c", heading: "Home" },
+    { id: "a", heading: "Workspaces" },
+    { id: "b" }
+  ])
+})

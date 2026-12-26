@@ -1,0 +1,44 @@
+namespace codevisor
+
+fn viewing_file(s: State) -> bool {
+    let .Some(i) = s.workspace else { return false }
+    let .Some(j) = s.tab else { return false }
+    !s.bots && s.navigation.workspaces[i].tabs[j].file
+}
+
+fn document_view(reader: Reader, format: str, available: f32, mut v: ui.View<Msg>) {
+    if reader.reply is .Some(reply) && reply.ok && reply.document is .Some(source) {
+        source_view(reply.route, source, format == "md" || format == "markdown", available, mut v)
+    } else {
+        let status = if reader.reply is .None { "Loading file…" } else { "Text preview unavailable" }
+        reader_status(status, mut v)
+    }
+    readonly(mut v)
+}
+
+fn source_view(route: str, source: str, markdown: bool, available: f32, mut v: ui.View<Msg>) {
+    let lines = source.split("\n")
+    let gutter = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(ink(0x898989)) })
+    let styles = source_styles(mut v)
+    let pad = ui.Insets { left: 3.0, right: 16.0, top: 16.0, bottom: 16.0 }
+    let width: f32 = if lines.len() > 999 { 32.0 } else { 24.0 }
+    v.scroll(route, ui.Box { h: .Fill, pad }) { mut v =>
+        let fence = ""
+        for i in 0..lines.len() {
+            let in_code = !fence.is_empty()
+            if markdown {
+                if in_code && lines[i].starts_with(fence) {
+                    fence = ""
+                } else if !in_code && (lines[i].starts_with("```") || lines[i].starts_with("~~~")) {
+                    fence = lines[i][0..3].clone()
+                }
+            }
+            let highlight = markdown && !in_code && fence.is_empty()
+            v.row_ix(i, ui.Box { gap: 18.0 }) { mut v =>
+                let number = i + 1
+                v.text_box("number", "${number}", .Fixed(width), .Fixed(16.0), gutter)
+                source_line(mut v, lines[i], highlight, available - width - 37.0, styles)
+            }
+        }
+    }
+}

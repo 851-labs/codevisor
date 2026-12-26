@@ -119,7 +119,7 @@ fn version(title: &'static str, text: SharedString, cx: &App) -> Div {
             Label::new(text)
                 .id(title)
                 .selectable(true)
-                .font_family(cx.theme().mono_font_family.clone())
+                .font_family(view::source_family(cx))
                 .text_size(px(12.)),
         )
 }
