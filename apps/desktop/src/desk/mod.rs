@@ -32,7 +32,7 @@ mod rename;
 mod runner;
 pub(crate) use runner::{RunnerChat, RunnerChatState};
 pub(crate) mod settings;
-pub(crate) use commands::Command;
+pub(crate) use commands::{Command, application_palette};
 #[cfg(feature = "screen")]
 mod screen;
 mod secondary;

@@ -20,6 +20,7 @@ pub struct SettingsPreferences {
     pub action_required_sound_path: String,
     pub custom_sounds: Vec<String>,
     pub alpha_updates_enabled: bool,
+    pub offline_developer_mode: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub harness_install_methods: BTreeMap<String, String>,
 }
@@ -70,6 +71,7 @@ impl Default for SettingsPreferences {
             action_required_sound_path: delivery.action_required.to_owned(),
             custom_sounds: vec![],
             alpha_updates_enabled: false,
+            offline_developer_mode: false,
             harness_install_methods: BTreeMap::new(),
         }
     }
@@ -187,6 +189,20 @@ mod tests {
         );
         assert!(!preferences.notifications_enabled);
         assert_eq!(serde_json::to_value(preferences).unwrap()["theme"], "dark");
+    }
+
+    #[test]
+    fn offline_developer_mode_is_opt_in_and_local_to_the_profile() {
+        let mut preferences: SettingsPreferences = serde_json::from_value(json!({})).unwrap();
+        assert!(!preferences.offline_developer_mode);
+        preferences.offline_developer_mode = true;
+        let saved = serde_json::to_value(&preferences).unwrap();
+        assert_eq!(saved["offlineDeveloperMode"], true);
+        assert_eq!(
+            serde_json::from_value::<SettingsPreferences>(saved).unwrap(),
+            preferences
+        );
+        assert!(!SettingsPreferences::default().offline_developer_mode);
     }
 
     #[test]

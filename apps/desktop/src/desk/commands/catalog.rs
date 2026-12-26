@@ -56,12 +56,13 @@ impl Desk {
                 }),
             );
         }
-        if self.features.read(cx).developer_mode() {
-            catalog.section(
-                "Developer",
-                [command(ToggleDebug, state.debug_title(), I::Activity, cx)],
-            );
-        }
+        catalog.developer(
+            self.features
+                .read(cx)
+                .developer_mode()
+                .then(|| state.debug_title()),
+            cx,
+        );
         self.palette_destinations(&mut catalog, cx);
         catalog
     }
@@ -102,13 +103,20 @@ fn workspace_commands(id: &str, pin: Option<bool>, cx: &App) -> Vec<Entry> {
     entries
 }
 
-fn general(cx: &App) -> [Entry; 6] {
-    let (settings, target) = command(Settings, "Settings…", I::Settings, cx);
+fn general(cx: &App) -> impl Iterator<Item = Entry> + use<> {
     [
         command(NewChat, "New Chat", I::SquarePen, cx),
         command(NewBot, "New Bot…", I::Bot, cx),
         command(NewProject, "New Project…", I::FolderPlus, cx),
-        (settings.alias("Preferences"), target),
+    ]
+    .into_iter()
+    .chain(application(cx))
+}
+
+pub(super) fn application(cx: &App) -> [Entry; 3] {
+    let (settings, target) = command(Settings, "Settings…", I::Settings, cx);
+    [
+        (settings.alias("Preferences").alias("Prefs"), target),
         command(
             ShowSettings(SettingsTab::Shortcuts),
             "Keyboard Shortcuts…",

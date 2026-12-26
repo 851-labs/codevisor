@@ -138,6 +138,20 @@ impl Screen for Developer {
             options,
         ));
         let view = ui.stack().child(ui.section("App Version", vec![channel]));
+        if ui.pane.machine.is_none() {
+            let title = "Developer Mode";
+            let row = ui.line(title, "Show the debug overlay command in the palette while disconnected. Connected machines use their own setting.").child(
+                ui.toggle("offline-developer", title, ui.pane.preferences.offline_developer_mode,
+                    Action::preference(|p| p.offline_developer_mode = !p.offline_developer_mode)),
+            );
+            return view.child(ui.section(
+                "Experimental Features",
+                vec![
+                    row,
+                    ui.connect("Manage other experimental features on a machine."),
+                ],
+            ));
+        }
         let Some(features) = ui.pane.features(ui.cx) else {
             return view.child(ui.section(
                 "Experimental Features",

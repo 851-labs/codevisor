@@ -6,6 +6,7 @@ mod form;
 mod machines;
 pub(crate) use machines::Routes;
 mod onboarding;
+mod palette;
 mod readiness;
 mod remember;
 mod reset;
@@ -42,6 +43,7 @@ pub struct Shell {
     settings: Option<gpui::WeakEntity<crate::desk::settings::Scene>>,
     guide: onboarding::Guide,
     metrics: Option<Entity<crate::metrics::DebugMetrics>>,
+    palette: Option<Overlay>,
     tray: Option<Task<()>>,
     save_bounds: Option<Task<()>>,
     #[cfg(feature = "voice")]
@@ -228,6 +230,7 @@ impl Shell {
             tray: None,
             save_bounds: None,
             metrics: None,
+            palette: None,
             #[cfg(feature = "voice")]
             calls,
             notifications,
@@ -289,10 +292,15 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let standalone = self.guide.pane.is_some() || self.current.is_none();
+        let available = self.connection_commands_available(window, cx);
+        if !available {
+            self.palette = None;
+        }
         let menu = if self.resetting {
             crate::desk::menu::State::default().render(window, cx)
         } else if standalone {
-            crate::desk::menu::State::shell_window().render(window, cx)
+            crate::desk::menu::State::shell_window(available, self.metrics.is_some())
+                .render(window, cx)
         } else {
             None
         };
@@ -403,5 +411,8 @@ impl Render for Shell {
                 },
             )
             .children(self.metrics.clone())
+            .when_some(self.palette.as_ref(), |d, overlay| {
+                d.child(overlay.render(window, |_, _, _| {}, cx))
+            })
     }
 }
