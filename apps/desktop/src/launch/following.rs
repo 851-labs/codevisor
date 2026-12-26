@@ -206,7 +206,7 @@ impl Launcher {
         let editor = next.editor.read(cx);
         self.writing_follow_up()
             && !editor.is_composing()
-            && !self.attachments.pending()
+            && (!self.attachments.pending() || self.preparing_opening())
             && !self.follow_up_too_large()
             && (!self.draft.next.text.trim().is_empty() || !self.draft.next.files.is_empty())
             && (self.draft.next.files.is_empty() || self.supports_files())

@@ -1,3 +1,5 @@
+mod copying;
+
 use super::{
     Chat, Identity, LaunchEvent, Launcher, Promotion,
     start::{Prepared, Start},
@@ -48,7 +50,9 @@ impl Launcher {
         if self.show_commands() {
             return true;
         }
-        if self.attachments.pending()
+        let preparing = self.opening_file_count();
+        if (self.attachments.pending() && preparing.is_none())
+            || self.draft.missing_files(preparing)
             || self.follow_up_too_large()
             || self.runner_blocker().is_some()
             || self.unsupported_goal()
@@ -62,7 +66,7 @@ impl Launcher {
             return false;
         }
         let has_text = editor.text().chars().any(|c| !c.is_whitespace());
-        if !has_text && (self.draft.goal || self.draft.files.is_empty()) {
+        if !has_text && (self.draft.goal || (self.draft.files.is_empty() && preparing.is_none())) {
             return false;
         }
         if self.draft.identity.configuration_bound() {
@@ -85,9 +89,19 @@ impl Launcher {
         if !self.promotion.ready() {
             return;
         }
+        self.draft.expected_files = self.opening_file_count();
         if !self.begin_send(cx) {
+            self.draft.expected_files = None;
             return;
         }
+        if self.draft.expected_files.is_some() {
+            self.wait_for_copies(window, cx);
+            return;
+        }
+        self.open_chat(false, window, cx);
+    }
+
+    fn open_chat(&mut self, following: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(missing) = self.draft.target.missing() {
             cx.emit(LaunchEvent::Checkout(missing.clone()));
             return;
@@ -132,7 +146,9 @@ impl Launcher {
         self.worktree = None;
         self.send_error = None;
         self.error = None;
-        self.begin_following(window, cx);
+        if !following {
+            self.begin_following(window, cx);
+        }
         if self.draft.sandbox.is_some() {
             self.review_sandbox(request, window, cx);
         } else {

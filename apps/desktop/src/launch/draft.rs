@@ -14,6 +14,8 @@ pub struct LaunchDraft {
     #[serde(skip_serializing_if = "QuoteLinks::is_implicit")]
     quote_links: QuoteLinks,
     pub files: Vec<StagedFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) expected_files: Option<usize>,
     pub(super) project: Option<Selection>,
     pub(super) missing: Option<MissingCheckout>,
     pub(super) destination: Option<Destination>,
@@ -40,6 +42,7 @@ impl LaunchDraft {
         !self.text.is_empty()
             || !self.next.is_empty()
             || !self.files.is_empty()
+            || self.expected_files.is_some()
             || self.goal
             || self.mode.is_some()
             || !self.parameters.is_empty()
@@ -109,6 +112,7 @@ pub(super) struct ActiveDraft {
     pub(super) moved_model: bool,
     pub parameters: BTreeMap<String, String>,
     pub files: Vec<StagedFile>,
+    pub expected_files: Option<usize>,
     pub identity: Identity,
     pub goal: bool,
     pub mode: Option<String>,
@@ -181,6 +185,7 @@ impl ActiveDraft {
             prepared_harness: saved.prepared_harness,
             parameters: saved.parameters,
             files: saved.files,
+            expected_files: saved.expected_files,
             identity: saved.identity,
             goal: saved.goal,
             mode: saved.mode,
@@ -335,6 +340,7 @@ impl ActiveDraft {
             next: self.next.clone(),
             quote_links: self.quote_links.clone(),
             files: self.files.clone(),
+            expected_files: self.expected_files,
             project: self.target.selection().cloned(),
             destination: self.destination.clone(),
             missing: self.target.missing().cloned(),

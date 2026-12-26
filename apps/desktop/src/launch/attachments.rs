@@ -28,6 +28,7 @@ const RUNNER_ATTACHMENTS_UNAVAILABLE: &str =
 pub(super) struct Attachments {
     session: Arc<()>,
     staging: Option<Copying>,
+    pub(super) opening: Option<uuid::Uuid>,
     picking: bool,
     ready: Option<tokio::sync::oneshot::Sender<()>>,
     scroll: gpui::ScrollHandle,
@@ -86,7 +87,7 @@ impl Attachments {
 }
 
 impl ActiveDraft {
-    fn owns_attachments(&self) -> bool {
+    pub(super) fn owns_attachments(&self) -> bool {
         match self.saved() {
             Some(saved) => {
                 saved.files == self.files && saved.next.staged_files().eq(self.next.staged_files())

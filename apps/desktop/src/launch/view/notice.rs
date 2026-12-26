@@ -24,10 +24,22 @@ impl Launcher {
         let update = self
             .updating()
             .map(|name| format!("Waiting for {name} to finish updating…"));
+        let missing = (self.draft.missing_files(None)
+            && !self.busy()
+            && !self.attachments.pending())
+        .then(|| {
+            let reason = self
+                .attachments
+                .error
+                .as_deref()
+                .unwrap_or("Attachment preparation was interrupted.");
+            format!("{reason} Reattach missing files or dismiss this warning to send without them.")
+        });
         let (error, kind) = match &self.promotion {
             _ if self.waiting.is_some() => (update.as_deref()?, Notice::Updating),
             Promotion::Failed(message) => (*message, Notice::Promotion),
             Promotion::Locked => ("This pane has changed. Your draft was kept.", Notice::Info),
+            _ if missing.is_some() => (missing.as_deref()?, Notice::Attachment),
             _ if self.attachments.error.is_some() => {
                 (self.attachments.error.as_deref()?, Notice::Attachment)
             }
@@ -159,6 +171,9 @@ impl Launcher {
                         .when(matches!(kind, Notice::Updating), |status| {
                             status.role(gpui::Role::Status).aria_label(error.to_owned())
                         })
+                        .when(matches!(kind, Notice::Attachment), |status| {
+                            status.role(gpui::Role::Alert).aria_label(error.to_owned())
+                        })
                         .child(error.to_owned()),
                 )
                 .when_some(self.waiting.as_ref(), |d, hold| {
@@ -205,7 +220,15 @@ impl Launcher {
                             tool("dismiss", "Dismiss", IconName::X, cx).on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     match kind {
-                                        Notice::Attachment => this.attachments.error = None,
+                                        Notice::Attachment => {
+                                            this.attachments.error = None;
+                                            if !this.busy()
+                                                && this.draft.expected_files.take().is_some()
+                                            {
+                                                this.send_error = None;
+                                                this.save_draft(cx);
+                                            }
+                                        }
                                         Notice::Send => {
                                             this.send_error = None;
                                             this.worktree = None;

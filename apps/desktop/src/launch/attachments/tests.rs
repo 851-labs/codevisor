@@ -65,6 +65,53 @@ fn cancelling_a_loading_item_cannot_remove_another_choice_with_the_same_name() {
 }
 
 #[test]
+fn abandoning_a_copy_wait_cannot_consume_a_new_submission() {
+    let mut state = Attachments::default();
+    assert!(state.wait_for_opening().is_none());
+    state.staging = Some(Copying {
+        field: Field::Opening,
+        ticket: copying::Ticket::new(&Source::File("ready.txt".into())),
+        _task: Task::ready(()),
+    });
+    let (a, mut first) = state.wait_for_opening().unwrap();
+    let (b, mut second) = state.wait_for_opening().unwrap();
+    assert_ne!(a, b);
+    use tokio::sync::oneshot::error::TryRecvError;
+    assert_eq!(first.try_recv(), Err(TryRecvError::Closed));
+    assert!(!state.cancel_opening(a));
+    assert_eq!(state.opening, Some(b));
+    assert!(state.cancel_opening(b));
+    assert!(state.opening.is_none());
+    assert_eq!(second.try_recv(), Err(TryRecvError::Closed));
+}
+
+#[test]
+fn only_opening_copies_can_defer_a_send_and_picker_or_copy_errors_hold_it() {
+    let mut state = Attachments::default();
+    assert_eq!(state.opening_copies(), None);
+    state.staging = Some(Copying {
+        field: Field::Opening,
+        ticket: copying::Ticket::new(&Source::File("ready.txt".into())),
+        _task: Task::ready(()),
+    });
+    state.enqueue([Source::File("second.txt".into())]);
+    assert_eq!(state.opening_copies(), Some(2));
+    assert_eq!(
+        state.opening_names().collect::<Vec<_>>(),
+        ["ready.txt", "second.txt"]
+    );
+    state.picking = true;
+    assert_eq!(state.opening_copies(), None);
+    state.picking = false;
+    state.error = Some("File rejected".into());
+    assert_eq!(state.opening_copies(), None);
+    state.error = None;
+    state.staging.as_mut().unwrap().field = Field::FollowUp;
+    assert_eq!(state.opening_copies(), None);
+    assert!(state.opening_names().next().is_none());
+}
+
+#[test]
 fn runner_pastes_leave_text_to_the_editor_and_reject_files_and_images() {
     let text = ClipboardItem::new_string("Keep this prompt".into());
     assert!(clipboard_files(&text, true).unwrap().is_empty());
