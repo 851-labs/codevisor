@@ -117,7 +117,7 @@ impl Checkout {
                 )?))
             };
         }
-        if let Some(project) = catalog.checkout(&missing.machine_id, &missing.repo_key) {
+        if let Some(project) = catalog.checkout(&missing.machine_id, &missing.repo_key)? {
             return Ok(Self::Existing(project.clone()));
         }
 

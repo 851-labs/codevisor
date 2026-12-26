@@ -179,7 +179,7 @@ impl Launcher {
             self.draft
                 .store
                 .pending_snapshot(&self.draft.storage, &slot.scope, slot.id)?;
-        info.busy = self.sending.is_some()
+        info.busy = self.sending()
             || self.fleet.switching()
             || self.sandbox.busy()
             || self.attachments.staging()
@@ -188,6 +188,10 @@ impl Launcher {
             "Send failed"
         } else if self.preparing_opening() {
             "Preparing attachments…"
+        } else if self.review_checkout(cx) {
+            "Review project setup"
+        } else if self.sending() && self.draft.target.missing().is_some() {
+            "Setting up project…"
         } else if self.waiting.is_some() {
             "Waiting for update…"
         } else if self.git_prompt().is_some() {
@@ -200,7 +204,7 @@ impl Launcher {
             .is_some_and(|view| view.read(cx).running())
         {
             "Setting up worktree…"
-        } else if self.sending.is_some() {
+        } else if self.sending() {
             if self.draft.identity.created() {
                 "Sending…"
             } else {

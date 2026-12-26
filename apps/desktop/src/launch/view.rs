@@ -98,7 +98,7 @@ impl Render for Launcher {
         let current_height = self.popup_height;
         let writing = self.following_active();
         let following = self.following_view(cx);
-        let scroll = following.is_some() || self.worktree.is_some();
+        let scroll = following.is_some() || self.worktree.is_some() || self.checkout.is_some();
         let form = column()
             .w_full()
             .min_w_0()
@@ -117,6 +117,18 @@ impl Render for Launcher {
                 )
             })
             .when(scroll, |form| form.flex_none())
+            .when_some(self.checkout.as_ref(), |form, checkout| {
+                form.child(
+                    column()
+                        .w_full()
+                        .flex_none()
+                        .rounded(px(14.))
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().background)
+                        .child(checkout.picker.clone()),
+                )
+            })
             .when_some(self.worktree.clone(), |d, view| d.flex_none().child(view))
             .when_some(self.notice(cx), |d, notice| d.child(notice))
             .when_some(self.runner_help(cx), |d, help| d.child(help))
@@ -356,7 +368,7 @@ impl Launcher {
         self.model_bar(bar, cx)
             .child(div().flex_1())
             .when(
-                self.sending.is_some() || matches!(self.promotion, Promotion::Running { .. }),
+                self.sending() || matches!(self.promotion, Promotion::Running { .. }),
                 |d| d.child(Spinner::new().small()),
             )
             .child(

@@ -15,7 +15,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::{
-    Activity, CloneSheet, Phase, Running,
+    Activity, CloneSheet, Phase, Purpose, Running,
     api::{AuthStatus, Check, guidance},
 };
 use crate::widgets::*;
@@ -185,11 +185,9 @@ impl CloneSheet {
                         button("clone", if copy { "Clone and Copy" } else { "Clone" })
                             .primary()
                             .disabled(!self.can_start(cx))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.clone_repository(window, cx)
-                                }),
-                            ),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.start_clone(Some(window), cx)
+                            })),
                     ),
             )
     }
@@ -386,13 +384,22 @@ impl Render for CloneSheet {
         let content = match &self.phase {
             Phase::Confirm(status) => self.sign_in_confirmation(status, cx),
             Phase::Running(job) => self.running(job, cx),
-            _ if self.access_only => self.access_prompt(cx),
+            _ if self.purpose == Purpose::Access => self.access_prompt(cx),
+            Phase::Checking { .. } if self.purpose == Purpose::Send => sheet()
+                .child(self.title("Set Up Project", cx))
+                .child(spinner("Checking Git access…", cx))
+                .child(self.cancel_button(cx)),
             _ => self
                 .publish
                 .as_ref()
                 .map_or_else(|| self.form(cx), |plan| self.publish_form(plan, cx)),
         };
         content
+            .when(self.purpose.embedded(), |view| match self.phase {
+                Phase::Checking { .. } if self.purpose == Purpose::Send => view.h_auto(),
+                Phase::Running(_) => view.h_auto(),
+                _ => view.h(px(420.)),
+            })
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
     }

@@ -238,21 +238,33 @@ impl ActiveDraft {
         true
     }
 
+    fn follows_defaults(&self, text: &str) -> bool {
+        self.follows_model_defaults
+            && self.slot.is_none()
+            && self.target.pane().is_none()
+            && self.target.missing().is_none()
+            && self.initial.is_none()
+            && self.sandbox.is_none()
+            && self.identity.pending_session().is_none()
+            && !self.goal
+            && self.mode.is_none()
+            && self.files.is_empty()
+            && self.next.is_empty()
+            && text.is_empty()
+    }
+
+    pub fn follows_project(&self, previous: Option<&Selection>, text: &str) -> bool {
+        self.follows_defaults(text)
+            && self.target.selection() == previous
+            && self
+                .saved()
+                .is_none_or(|draft| draft.text.is_empty() && draft.expected_files.is_none())
+    }
+
     pub fn inherit_model(&mut self, key: &(String, String), text: &str) -> bool {
-        if !self.follows_model_defaults
-            || self.slot.is_some()
-            || self.target.pane().is_some()
-            || self.target.missing().is_some()
+        if !self.follows_defaults(text)
             || self.destination.is_some()
-            || self.initial.is_some()
-            || self.sandbox.is_some()
             || self.prepared_harness.is_some()
-            || self.identity.pending_session().is_some()
-            || self.goal
-            || self.mode.is_some()
-            || !text.is_empty()
-            || !self.files.is_empty()
-            || !self.next.is_empty()
         {
             return false;
         }

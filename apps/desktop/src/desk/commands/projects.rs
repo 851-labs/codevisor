@@ -1,6 +1,6 @@
 use super::{Desk, Overlay};
 use crate::desk::fleet::{PeerAction, PeerTarget};
-use desktop_projects::{ManageProjects, MissingCheckout, ProjectEvent, ProjectPicker};
+use desktop_projects::{ManageProjects, ProjectEvent, ProjectPicker};
 use gpui::{Context, Entity, Focusable, Window, prelude::*};
 
 impl Desk {
@@ -42,27 +42,12 @@ impl Desk {
             return;
         };
         let picker = cx.new(|cx| ProjectPicker::add_project(client, machine, window, cx));
-        self.show_project_picker(picker, None, window, cx);
-    }
-
-    pub(in crate::desk) fn setup_checkout(
-        &mut self,
-        missing: MissingCheckout,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(client) = self.project_client(&missing.machine_id) else {
-            return;
-        };
-        let picker = cx.new(|cx| ProjectPicker::checkout(client, missing.clone(), w, cx));
-        let owner = self.active_launcher().clone();
-        self.show_project_picker(picker, Some((owner, missing)), w, cx);
+        self.show_project_picker(picker, window, cx);
     }
 
     fn show_project_picker(
         &mut self,
         picker: Entity<ProjectPicker>,
-        checkout: Option<(Entity<crate::launch::Launcher>, MissingCheckout)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -97,23 +82,6 @@ impl Desk {
                     desk.refresh();
                 }
                 if let ProjectEvent::Selected(project) = event {
-                    if let Some((owner, missing)) = &checkout {
-                        desk.dismiss(w, cx);
-                        if target == missing.machine_id
-                            && desk.state.selected.is_none()
-                            && desk.visible
-                            && desk.bots.is_none()
-                            && desk.active_launcher() == owner
-                            && owner.read(cx).connection() == Some(connection)
-                            && let Some(project) = project
-                        {
-                            let directory = picker.read(cx).directory(project);
-                            owner.update(cx, |home, cx| {
-                                home.finish_checkout(missing, project.clone(), directory, w, cx)
-                            });
-                        }
-                        return;
-                    }
                     desk.dismiss(w, cx);
                     desk.accept_project(picker, project.as_ref(), w, cx);
                 }

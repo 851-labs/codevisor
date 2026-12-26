@@ -245,7 +245,9 @@ impl ProjectPicker {
         cx.subscribe_in(&search, window, Self::on_input).detach();
         let opening_focus = cx.focus_handle();
         let page = if !entry.shows_projects() {
-            window.focus(&opening_focus, cx);
+            if !matches!(entry, Entry::Checkout(_)) {
+                window.focus(&opening_focus, cx);
+            }
             Page::Opening
         } else {
             focus(&search, window, cx);

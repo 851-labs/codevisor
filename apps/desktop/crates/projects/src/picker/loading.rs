@@ -31,9 +31,10 @@ impl Entry {
                 .project(&selection.id)
                 .is_some_and(|p| p.is_git() && p.repository().is_some() && p.machine().is_some()),
             Self::PendingLocation(missing) => !missing.repo_key.trim().is_empty(),
-            Self::Checkout(missing) => catalog
-                .checkout(&missing.machine_id, &missing.repo_key)
-                .is_none(),
+            Self::Checkout(missing) => matches!(
+                catalog.checkout(&missing.machine_id, &missing.repo_key),
+                Ok(None)
+            ),
             Self::AddProject { .. } => false,
         }
     }
@@ -51,7 +52,9 @@ impl ProjectPicker {
         self.page = Page::Opening;
         self.catalog = Rc::default();
         self.reindex(cx);
-        window.focus(&self.opening_focus, cx);
+        if !matches!(self.entry, Entry::Checkout(_)) {
+            window.focus(&self.opening_focus, cx);
+        }
         if let Some(message) = self.entry.disconnect_notice() {
             self.error = Some(message.to_owned());
         } else {
@@ -71,7 +74,9 @@ impl ProjectPicker {
             focus(&self.search, window, cx);
         } else {
             self.page = Page::Opening;
-            window.focus(&self.opening_focus, cx);
+            if !matches!(self.entry, Entry::Checkout(_)) {
+                window.focus(&self.opening_focus, cx);
+            }
         }
         self.reload(window, cx);
         if let Entry::AddProject { added_id } = &mut self.entry {
@@ -225,7 +230,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn losing_a_machine_retains_modal_focus_but_closes_transient_menus() {
+    fn losing_a_machine_reports_interrupted_setup_but_closes_transient_menus() {
         let selection = MissingCheckout {
             machine_id: "linux".into(),
             repo_key: "server/team/app".into(),

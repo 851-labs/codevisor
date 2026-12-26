@@ -109,10 +109,17 @@ impl RepositorySetup {
             grants.push(source);
             if project.can_publish() {
                 let plan = Box::new(Publish::new(route, target, project));
-                cx.new(|cx| CloneSheet::publishing(plan, window, cx))
+                cx.new(|cx| CloneSheet::publishing(plan, false, window, cx))
             } else {
                 let plan = Destination::from_folder(&route, &target, &project)?;
-                cx.new(|cx| CloneSheet::with_access(plan, check, window, cx))
+                cx.new(|cx| match check {
+                    Some(check) => {
+                        let mut sheet = CloneSheet::build(plan, super::Purpose::Access, window, cx);
+                        sheet.phase = super::Phase::Checked(check);
+                        sheet
+                    }
+                    None => CloneSheet::new(plan, window, cx),
+                })
             }
         } else {
             cx.new(|cx| CloneSheet::new(target.into(), window, cx))

@@ -1,4 +1,6 @@
+mod checkout;
 mod copying;
+pub(super) use checkout::Checkout;
 
 use super::{
     Chat, Identity, LaunchEvent, Launcher, Promotion,
@@ -102,10 +104,6 @@ impl Launcher {
     }
 
     fn open_chat(&mut self, following: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(missing) = self.draft.target.missing() {
-            cx.emit(LaunchEvent::Checkout(missing.clone()));
-            return;
-        }
         let text = composer::prompt(self.editor.read(cx)).trim().to_owned();
         let model = self.selection.model();
         let (harness, settings) = if let Some(saved) = self.draft.identity.runner_config() {
@@ -149,6 +147,14 @@ impl Launcher {
         if !following {
             self.begin_following(window, cx);
         }
+        if let Some(missing) = self.draft.target.missing() {
+            self.setup_checkout(missing.clone(), request, window, cx);
+            return;
+        }
+        self.start_chat(request, window, cx);
+    }
+
+    fn start_chat(&mut self, request: Start, window: &mut Window, cx: &mut Context<Self>) {
         if self.draft.sandbox.is_some() {
             self.review_sandbox(request, window, cx);
         } else {

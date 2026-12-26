@@ -67,8 +67,11 @@ pub enum LaunchEvent {
         device: String,
         sandbox: Option<String>,
     },
-    Checkout(desktop_projects::MissingCheckout),
     AddProject(String),
+    CheckoutReady(
+        desktop_core::ConnectionId,
+        Option<desktop_projects::Selection>,
+    ),
     Preferred(desktop_core::ConnectionId, (String, String)),
     Destination(Option<Box<RememberedDestination>>),
     Settings,
@@ -100,6 +103,7 @@ pub struct Launcher {
     loading: Option<Task<()>>,
     resolving: Option<Task<()>>,
     sending: Option<Task<()>>,
+    checkout: Option<submission::Checkout>,
     waiting: Option<std::rc::Rc<updates::Hold>>,
     update_observer: Option<(desktop_core::ConnectionId, Task<()>)>,
     error: Option<String>,
@@ -196,6 +200,7 @@ impl Launcher {
             loading: None,
             resolving: None,
             sending: None,
+            checkout: None,
             waiting: None,
             update_observer: None,
             error: None,
@@ -287,8 +292,12 @@ impl Launcher {
         self.attachments.preview.is_some() || self.busy()
     }
 
+    fn sending(&self) -> bool {
+        self.sending.is_some() || self.checkout.is_some()
+    }
+
     fn busy(&self) -> bool {
-        self.sending.is_some()
+        self.sending()
             || self.fleet.switching()
             || self.sandbox.busy()
             || matches!(self.promotion, Promotion::Locked)

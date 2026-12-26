@@ -249,6 +249,40 @@ fn missing_checkout() -> (Routes, Destination) {
 }
 
 #[test]
+fn only_sending_with_access_and_a_verified_empty_file_list_starts_cloning() {
+    use crate::git::{
+        Purpose,
+        api::{Access, Check},
+    };
+    let (mut routes, target) = missing_checkout();
+    let plan = target.plan.as_ref().unwrap();
+    let check = |ok, metadata: Option<Snapshot>| Check {
+        access: Access { ok, code: None },
+        status: None,
+        source: metadata.map(|metadata| {
+            Box::new(Review::new(
+                plan.source.client.connection_id(),
+                target.route.client.connection_id(),
+                metadata,
+            ))
+        }),
+    };
+    let empty = || Some(snapshot(json!([])).unwrap());
+    assert!(!Purpose::Send.auto_clone(&target, &check(false, empty())));
+    assert!(!Purpose::Send.auto_clone(&target, &check(true, None)));
+    assert!(!Purpose::Send.auto_clone(&target, &check(true, Some(source()))));
+    let ready = check(true, empty());
+    assert!(!Purpose::Clone.auto_clone(&target, &ready));
+    assert!(!Purpose::Access.auto_clone(&target, &ready));
+    assert!(!Purpose::Review.auto_clone(&target, &ready));
+    assert!(Purpose::Send.auto_clone(&target, &ready));
+    let (_other_routes, other) = missing_checkout();
+    assert!(!Purpose::Send.auto_clone(&other, &ready));
+    routes.revoke();
+    assert!(!Purpose::Send.auto_clone(&target, &ready));
+}
+
+#[test]
 fn unchecked_files_do_not_trigger_a_read_and_the_clone_preserves_the_reviewed_folder() {
     let (_routes, target) = missing_checkout();
     let plan = target.plan.as_ref().unwrap();

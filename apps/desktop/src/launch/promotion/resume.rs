@@ -33,7 +33,7 @@ impl Launcher {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sending.is_some()
+        if self.sending()
             || self.attachments.staging()
             || !self.draft.identity.created()
             || !self

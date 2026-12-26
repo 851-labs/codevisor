@@ -48,12 +48,21 @@ impl Review {
     }
 
     fn check<'a>(&self, target: &'a Destination, request: &CloneRequest) -> Result<&'a Plan> {
+        let plan = self.plan(target)?;
+        ensure!(request.url == plan.url, "{UNAVAILABLE}");
+        Ok(plan)
+    }
+
+    pub(super) fn ready_for_send(&self, target: &Destination) -> bool {
+        self.snapshot.env_files.is_empty() && self.plan(target).is_ok()
+    }
+
+    fn plan<'a>(&self, target: &'a Destination) -> Result<&'a Plan> {
         target.checked()?;
         let plan = target.plan.as_ref().context(UNAVAILABLE)?;
         ensure!(
             self.from == plan.source.client.connection_id()
                 && self.to == target.route.client.connection_id()
-                && request.url == plan.url
                 && self.snapshot.matches(&plan.source_id, &plan.folder),
             "{UNAVAILABLE}"
         );
