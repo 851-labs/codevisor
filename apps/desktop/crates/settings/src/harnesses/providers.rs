@@ -137,6 +137,7 @@ impl Providers {
         let profiles = match id {
             "pi" => None,
             "opencode" => Some(match &page.scope {
+                Scope::ClaudeSetup => anyhow::bail!("Unsupported provider"),
                 Scope::Shared => {
                     Profiles::shared(document.as_ref().context("Missing shared credentials")?)?
                 }

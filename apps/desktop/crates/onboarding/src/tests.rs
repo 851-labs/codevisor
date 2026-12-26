@@ -307,7 +307,13 @@ fn sign_in_handoff_requires_success_even_when_status_arrives_before_the_post_res
     assert_eq!(setup.finish(&retry, Ok(done.clone())), Completion::SignIn);
     assert_eq!(setup.finish(&retry, Ok(done)), Completion::Stale);
     assert!(!setup.ready());
-    setup.finish_sign_in();
+    setup.models = Step::Skipped;
+    assert!(setup.finish_sign_in(Step::Running));
+    assert!(!setup.ready());
+    assert_eq!(setup.models, Step::Running);
+    assert!(!setup.finish_sign_in(Step::Failed));
+    assert_eq!(setup.models, Step::Running);
+    setup.models = Step::Done;
     assert!(setup.ready());
 }
 

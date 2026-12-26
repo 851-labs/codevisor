@@ -183,7 +183,7 @@ impl Desk {
         self.features.read(cx).connected_agents()
     }
 
-    pub(super) fn harnesses_changed(&self, cx: &mut Context<Self>) {
+    pub(crate) fn harnesses_changed(&self, cx: &mut Context<Self>) {
         if self.client.is_runner() {
             return;
         }

@@ -1,4 +1,5 @@
 use super::*;
+use desktop_core::ServerError;
 use futures_util::FutureExt;
 use std::{cell::Cell, io};
 

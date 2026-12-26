@@ -4,7 +4,7 @@ use gpui_kit_assets::IconName;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AccountPage {
     pub(super) host: Host,
-    id: String,
+    pub(super) id: String,
     pub(super) scope: Scope,
     pub(crate) adding_provider: bool,
 }
@@ -12,6 +12,7 @@ pub(crate) struct AccountPage {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Scope {
     Shared,
+    ClaudeSetup,
     Machine { profile: Option<String> },
 }
 
@@ -32,6 +33,29 @@ enum Content {
 }
 
 impl AccountPage {
+    pub(super) fn claude_setup(host: Host) -> Self {
+        Self {
+            host,
+            id: "claude-code".into(),
+            scope: Scope::ClaudeSetup,
+            adding_provider: false,
+        }
+    }
+
+    pub(super) fn account_api(&self) -> AccountApi {
+        match self.scope {
+            Scope::Shared => AccountApi::new(&self.id),
+            Scope::Machine { .. } | Scope::ClaudeSetup => AccountApi::machine(&self.id),
+        }
+    }
+
+    pub(super) fn current_in(&self, pane: &SettingsPane) -> bool {
+        matches!(&pane.history.current, Page::HarnessAccounts(page) if self.same_account(page))
+            && pane
+                .client()
+                .is_some_and(|client| self.connected_to(client))
+    }
+
     pub(super) fn new(host: Host, id: &str) -> Self {
         let shared = Self::shares_accounts(id);
         Self {
@@ -67,7 +91,9 @@ impl AccountPage {
     }
 
     pub(super) fn connected_to(&self, client: &Client) -> bool {
-        self.host.connected() && self.host.belongs_to(client.connection_id())
+        self.host.connected()
+            && self.host.belongs_to(client.connection_id())
+            && (self.scope != Scope::ClaudeSetup || self.host.local() && self.id == "claude-code")
     }
 
     pub fn open(self) -> Action {
@@ -91,6 +117,9 @@ impl AccountPage {
                 cx,
                 async move { Ok(page.sheet(&client).await) },
                 |pane, sheet, cx| {
+                    if !sheet.page.current_in(pane) {
+                        return;
+                    }
                     let start = sheet.requested_sign_in();
                     pane.display(Box::new(sheet), cx);
                     if let Some(start) = start {
@@ -155,7 +184,7 @@ impl AccountPage {
         let Some(auth) = harness.auth.as_mut().filter(|auth| auth.required()) else {
             return Ok(Content::NotRequired);
         };
-        auth.load(&self.id, &self.host, server.is_remote()).await?;
+        auth.load(self, server.is_remote()).await?;
         Ok(Content::Accounts(Box::new(harness)))
     }
 }
@@ -172,7 +201,7 @@ impl Sheet {
         if !self.page.shared() && !auth.machine_sign_in_needed() {
             return None;
         }
-        auth.requested_sign_in(harness, &self.page.host)
+        auth.requested_sign_in(harness, &self.page)
     }
 
     fn heading(&self, ui: &Ui) -> Div {
@@ -182,7 +211,8 @@ impl Sheet {
             .client()
             .map(|client| self.roster.hosts(&ui.pane.harness_routes, client))
             .unwrap_or_default();
-        let selectable = hosts.iter().any(|host| host != &self.page.host);
+        let selectable = self.page.scope != Scope::ClaudeSetup
+            && hosts.iter().any(|host| host != &self.page.host);
         let scope = if self.page.shared() {
             format!("Shared accounts · {machine}")
         } else {
@@ -264,7 +294,7 @@ impl Screen for Sheet {
                 let Some(auth) = &harness.auth else {
                     return ui.empty("No accounts available");
                 };
-                auth.section(ui, harness, &self.page.host)
+                auth.section(ui, harness, &self.page)
             }
             Content::Providers(providers) => providers.body(ui, &self.page),
             Content::Devin(credentials) => credentials.body(ui, &self.page.host),

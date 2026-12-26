@@ -154,3 +154,40 @@ fn account_actions_are_bound_to_the_harness_and_account_returned_by_the_server()
     assert!(!api.accepts(&account("profile", "unknown", "authenticated")));
     assert!(!AccountApi::new("opencode").accepts(&account("..", "managed", "checking")));
 }
+
+#[test]
+fn setup_only_accepts_the_requested_authenticated_machine_account() {
+    let api = AccountApi::machine("claude-code").for_member("work");
+    let mut selected = account("work", "managed", "authenticated");
+    selected.harness_id = "claude-code".into();
+    selected.is_active = true;
+    assert!(api.confirms_activation(std::slice::from_ref(&selected)));
+    assert!(
+        !AccountApi::member("claude-code", "work")
+            .confirms_activation(std::slice::from_ref(&selected))
+    );
+    assert!(
+        !AccountApi::machine("claude-code").confirms_activation(std::slice::from_ref(&selected))
+    );
+    assert!(!api.confirms_activation(&[]));
+    assert!(!api.confirms_activation(&[selected.clone(), selected.clone()]));
+    let mut other = selected.clone();
+    other.id = "personal".into();
+    assert!(!api.confirms_activation(std::slice::from_ref(&other)));
+    assert!(!api.confirms_activation(&[selected.clone(), other.clone()]));
+    other.is_active = false;
+    assert!(api.confirms_activation(&[other, selected.clone()]));
+    for state in [
+        "checking",
+        "error",
+        "notRequired",
+        "expired",
+        "unauthenticated",
+    ] {
+        selected.auth_state = state.into();
+        assert!(!api.confirms_activation(std::slice::from_ref(&selected)));
+    }
+    selected.auth_state = "authenticated".into();
+    selected.harness_id = "codex".into();
+    assert!(!api.confirms_activation(std::slice::from_ref(&selected)));
+}
