@@ -174,9 +174,10 @@ impl Owner {
         {
             return false;
         }
-        let Some(legacy) = prefs.servers.remove(&self.server) else {
+        let Some(mut legacy) = prefs.servers.remove(&self.server) else {
             return false;
         };
+        legacy.preference_edits = Default::default();
         prefs.servers.insert(self.state_key(), legacy);
         true
     }

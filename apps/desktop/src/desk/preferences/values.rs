@@ -1,8 +1,8 @@
 use crate::{
     desk::sidebar::order,
-    profile::{Grouping, RowDetail, ServerState},
+    profile::{Grouping, PreferenceEdits, RowDetail, ServerState},
 };
-use desktop_core::preferences::{Changes, Preferences};
+use desktop_core::preferences::Preferences;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -79,8 +79,9 @@ impl Values {
         &mut self,
         incoming: Self,
         known: &Preferences,
-        edits: &mut Changes,
-    ) -> anyhow::Result<()> {
+        edits: &mut PreferenceEdits,
+    ) -> anyhow::Result<bool> {
+        let mut changed = false;
         for (name, value) in incoming.0 {
             let Some(previous) = self.0.insert(name, value.clone()) else {
                 continue;
@@ -93,8 +94,9 @@ impl Values {
                 && !edits.pending(name);
             let prior = (!deleted_flag && !previous.is_null()).then_some(previous);
             edits.record(name, prior, Some(value))?;
+            changed = true;
         }
-        Ok(())
+        Ok(changed)
     }
 }
 
@@ -104,7 +106,7 @@ fn strings(iter: impl Iterator<Item = String>) -> Value {
 
 pub(super) struct Incoming<'a> {
     pub document: &'a Preferences,
-    pub edits: &'a Changes,
+    pub edits: &'a PreferenceEdits,
 }
 
 impl Incoming<'_> {

@@ -254,7 +254,7 @@ impl Desk {
             }
         })
         .detach();
-        let state = owner.server_state(&profile.read(cx).preferences);
+        let mut state = owner.server_state(&profile.read(cx).preferences);
         cx.observe_window_bounds(window, Self::resize_window)
             .detach();
         cx.on_focus_lost(window, Self::recover_keyboard_focus)
@@ -311,7 +311,7 @@ impl Desk {
             home: Self::launcher(client.clone(), &owner, &profile, &state, None, window, cx),
             owner,
             installation,
-            replica: preferences::Replica::start(&client, &state, &profile, cx),
+            replica: preferences::Replica::start(&client, &mut state, &profile, cx),
             client,
             profile,
             machine,

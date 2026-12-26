@@ -2,21 +2,19 @@ mod values;
 
 use super::{Client, Desk, Profile, ServerState};
 use desktop_chat::model_picker::ModelPreferences;
-use desktop_core::preferences::{Changes, PreferenceSync, Preferences};
+use desktop_core::preferences::{PreferenceSync, Preferences};
 use desktop_projects::ProjectPreferences;
 use gpui::{App, Context, Entity, Task};
-use std::{
-    mem,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use values::{Incoming, Values};
+
+const SYNC_NOTICE: &str = "Couldn’t sync preferences. Select Refresh to try again.";
 
 pub(super) struct Replica {
     sync: PreferenceSync,
     local: Values,
     known: Preferences,
-    edits: Changes,
     loaded: bool,
     fetch: bool,
     job: Option<Task<()>>,
@@ -25,7 +23,7 @@ pub(super) struct Replica {
 impl Replica {
     pub fn start(
         client: &Client,
-        state: &ServerState,
+        state: &mut ServerState,
         profile: &Entity<Profile>,
         cx: &mut Context<Desk>,
     ) -> Option<Self> {
@@ -36,6 +34,7 @@ impl Replica {
             .filter(|id| !id.is_nil());
         let device = existing.unwrap_or_else(Uuid::new_v4);
         let sync = PreferenceSync::for_local(client, device).ok()?;
+        state.preference_edits.bind(device);
         if existing.is_none() {
             profile.update(cx, |profile, _| {
                 profile.preferences.preference_device = Some(device);
@@ -52,7 +51,6 @@ impl Replica {
             sync,
             local,
             known: Preferences::default(),
-            edits: Changes::default(),
             loaded: false,
             fetch: true,
             job: None,
@@ -77,66 +75,73 @@ impl Desk {
             values.sidebar(&self.state);
             self.record_preferences(values, cx);
         }
-        self.save(cx);
+        self.sync_preferences(true, cx);
         cx.emit(super::fleet::PeerUpdate::Sidebar);
     }
 
     fn save_favorites(&mut self, cx: &mut Context<Self>) {
-        self.record_preferences(favorites(cx), cx);
+        if self.record_preferences(favorites(cx), cx) {
+            self.sync_preferences(true, cx);
+        }
     }
 
-    fn record_preferences(&mut self, local: Values, cx: &mut Context<Self>) {
+    fn record_preferences(&mut self, local: Values, cx: &mut Context<Self>) -> bool {
         let Some(replica) = &mut self.replica else {
-            return;
+            return false;
         };
-        if replica
+        match replica
             .local
-            .record(local, &replica.known, &mut replica.edits)
-            .is_err()
+            .record(local, &replica.known, &mut self.state.preference_edits)
         {
-            self.notice =
-                Some("These preferences are too large to sync. They’re saved locally.".into());
-            cx.notify();
-        }
-        if !replica.edits.is_empty() {
-            self.sync_preferences(cx);
+            Ok(changed) => changed,
+            Err(_) => {
+                self.notice =
+                    Some("These preferences are too large to sync. They’re saved locally.".into());
+                cx.notify();
+                true
+            }
         }
     }
 
     pub(super) fn refresh_preferences(&mut self, cx: &mut Context<Self>) {
         if let Some(replica) = &mut self.replica {
             replica.fetch = true;
-            self.sync_preferences(cx);
+            self.sync_preferences(false, cx);
         }
     }
 
-    fn sync_preferences(&mut self, cx: &mut Context<Self>) {
-        let Some(replica) = &mut self.replica else {
+    fn sync_preferences(&mut self, persist: bool, cx: &mut Context<Self>) {
+        let available = self.replica.as_ref().filter(|replica| {
+            !self.loading
+                && self.offline.is_none()
+                && replica.job.is_none()
+                && (replica.fetch || !self.state.preference_edits.is_empty())
+        });
+        let changes = if available.is_some_and(|replica| replica.loaded) {
+            self.state.preference_edits.begin()
+        } else {
+            None
+        };
+        let start = available.is_some();
+        let saving = changes.is_some();
+        if persist || saving {
+            self.save(cx);
+        }
+        let Some(replica) = self.replica.as_mut().filter(|_| start) else {
             return;
         };
-        if self.loading
-            || self.offline.is_some()
-            || replica.job.is_some()
-            || (!replica.fetch && replica.edits.is_empty())
-        {
-            return;
-        }
         replica.fetch = false;
         let sync = replica.sync.clone();
-        let changes = if replica.loaded {
-            mem::take(&mut replica.edits)
-        } else {
-            Changes::default()
-        };
-        let retry = changes.clone();
+        let checkpoint = changes.map(|edits| (edits, self.profile.read(cx).flush()));
         let ready = ModelPreferences::ready(cx);
         replica.job = Some(desktop_ui::run(
             cx,
             async move {
                 ready.await;
-                if changes.is_empty() {
+                let Some((changes, checkpoint)) = checkpoint else {
                     return sync.load().await;
-                }
+                };
+                checkpoint.await?;
                 let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as i64;
                 sync.save(&changes, now)
                     .await?
@@ -151,18 +156,25 @@ impl Desk {
                     Ok(document) => {
                         replica.loaded = true;
                         replica.known.merge(document);
-                        this.adopt_preferences(cx);
-                        this.sync_preferences(cx);
+                        let settled = if saving {
+                            this.state.preference_edits.acknowledge();
+                            true
+                        } else {
+                            this.state.preference_edits.reconcile(&replica.known)
+                        };
+                        if this.state.preference_edits.is_empty()
+                            && this.notice.as_deref() == Some(SYNC_NOTICE)
+                        {
+                            this.notice = None;
+                            cx.notify();
+                        }
+                        this.adopt_preferences(settled, cx);
                     }
                     Err(_) => {
-                        let mut edits = retry;
-                        edits.append(mem::take(&mut replica.edits));
-                        replica.edits = edits;
-                        if !replica.edits.is_empty() {
-                            this.notice = Some(
-                                "Preferences saved locally. Sync will retry after reconnecting."
-                                    .into(),
-                            );
+                        replica.loaded = false;
+                        if !this.state.preference_edits.is_empty() {
+                            this.notice = Some(SYNC_NOTICE.into());
+                            cx.notify();
                         }
                     }
                 }
@@ -170,13 +182,14 @@ impl Desk {
         ));
     }
 
-    fn adopt_preferences(&mut self, cx: &mut Context<Self>) {
+    fn adopt_preferences(&mut self, settled: bool, cx: &mut Context<Self>) {
         let Some(replica) = &mut self.replica else {
             return;
         };
+        let edits = self.state.preference_edits.clone();
         let remote = Incoming {
             document: &replica.known,
-            edits: &replica.edits,
+            edits: &edits,
         };
         remote.apply(&mut self.state);
         if let Some(projects) = remote.list(values::PROJECTS)
@@ -194,12 +207,13 @@ impl Desk {
         }
         let mut local = favorites(cx);
         local.sidebar(&self.state);
-        if replica.local != local {
+        let changed = replica.local != local;
+        if changed {
             replica.local = local;
             cx.emit(super::fleet::PeerUpdate::Sidebar);
-            self.save(cx);
             cx.notify();
         }
+        self.sync_preferences(changed || settled, cx);
         self.unpin_archived(cx);
     }
 }
