@@ -17,10 +17,10 @@ pub struct PreferenceSync {
 }
 
 impl PreferenceSync {
-    pub fn for_development(client: &Client, device_id: Uuid) -> Result<Self> {
+    pub fn for_local(client: &Client, device_id: Uuid) -> Result<Self> {
         ensure!(
-            client.development_boot().is_some(),
-            "Client preferences require the approved local development server"
+            client.local_boot().is_some(),
+            "Client preferences require a verified local server"
         );
         ensure!(!device_id.is_nil(), "Missing preference device ID");
         Ok(Self {
@@ -66,8 +66,8 @@ impl PreferenceSync {
 
     async fn fetch(&self, changes: Option<&Request>) -> Result<Preferences> {
         ensure!(
-            self.client.verify_development_server().await?,
-            "Client preferences require the current development server."
+            self.client.verify_local_server().await?,
+            "Client preferences require the current local server."
         );
         let mut response = self
             .request(changes)?
@@ -104,22 +104,46 @@ mod tests {
     const DEVICE: Uuid = Uuid::from_u128(1);
 
     #[test]
-    fn only_the_approved_direct_development_connection_can_sync() -> Result<()> {
+    fn direct_and_relay_connections_without_launch_identity_cannot_sync() -> Result<()> {
         let local = Client::new(ORIGIN, None)?;
         let relay = Client::remote(ORIGIN, "fixture".into())?;
         let remote = Client::new("https://server.example", None)?;
-        assert!(PreferenceSync::for_development(&relay, DEVICE).is_err());
-        assert!(PreferenceSync::for_development(&remote, DEVICE).is_err());
-        assert!(PreferenceSync::for_development(&local, DEVICE).is_err());
+        assert!(PreferenceSync::for_local(&relay, DEVICE).is_err());
+        assert!(PreferenceSync::for_local(&remote, DEVICE).is_err());
+        assert!(PreferenceSync::for_local(&local, DEVICE).is_err());
         let approved = Client::worktree(4000, 42, "boot".into())?;
-        assert!(PreferenceSync::for_development(&approved, Uuid::nil()).is_err());
+        assert!(PreferenceSync::for_local(&approved, Uuid::nil()).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn packaged_local_server_uses_the_same_preference_document_without_granting_dev_access()
+    -> Result<()> {
+        let packaged = Client::packaged_server(
+            4000,
+            42,
+            "local".into(),
+            crate::ServerBuild {
+                version: "1.0".into(),
+                build_number: 14,
+                source_revision: "local".into(),
+            },
+        )?;
+        assert!(packaged.development_boot().is_none());
+        let sync = PreferenceSync::for_local(&packaged, DEVICE)?;
+        let request = sync.request(None)?.build()?;
+        assert_eq!(
+            request.url().as_str(),
+            "http://127.0.0.1:4000/v1/sync/client-preferences"
+        );
+        assert!(PreferenceSync::for_local(&packaged, Uuid::nil()).is_err());
         Ok(())
     }
 
     #[test]
     fn empty_changes_and_edits_before_the_first_read_finish_without_io() -> Result<()> {
         let client = Client::worktree(4000, 42, "boot".into())?;
-        let sync = PreferenceSync::for_development(&client, DEVICE)?;
+        let sync = PreferenceSync::for_local(&client, DEVICE)?;
         let mut changes = Changes::default();
         assert!(matches!(
             sync.save(&changes, 0).now_or_never(),
@@ -136,7 +160,7 @@ mod tests {
     #[test]
     fn reads_have_no_body_and_writes_use_only_the_client_preference_merge_route() -> Result<()> {
         let client = Client::worktree(4000, 42, "boot".into())?;
-        let sync = PreferenceSync::for_development(&client, DEVICE)?;
+        let sync = PreferenceSync::for_local(&client, DEVICE)?;
         let get = sync.request(None)?.build()?;
         assert_eq!(get.method(), Method::GET);
         assert!(get.body().is_none());

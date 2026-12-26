@@ -35,7 +35,7 @@ impl Replica {
             .preference_device
             .filter(|id| !id.is_nil());
         let device = existing.unwrap_or_else(Uuid::new_v4);
-        let sync = PreferenceSync::for_development(client, device).ok()?;
+        let sync = PreferenceSync::for_local(client, device).ok()?;
         if existing.is_none() {
             profile.update(cx, |profile, _| {
                 profile.preferences.preference_device = Some(device);
