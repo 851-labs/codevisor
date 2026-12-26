@@ -14,13 +14,15 @@ import { parseArgs } from "node:util"
 import { alpha } from "../dev-bundle.mjs"
 import { checkBinary, targets } from "./binary.mjs"
 import { desktopResources } from "./resources.mjs"
+import { prepareServer } from "./runtime.mjs"
 import { writeZip } from "./zip.mjs"
 
 const desktop = fileURLToPath(new URL("../", import.meta.url))
 const { name } = alpha
 const usage = [
-  "node apps/desktop/packaging/package.mjs --target TRIPLE --binary PATH [--out DIRECTORY]",
+  "node apps/desktop/packaging/package.mjs --target TRIPLE --binary PATH [--out DIRECTORY] [--server-runtime DIRECTORY]",
   "Provide an already built codevisor-desktop (Windows: codevisor-desktop.exe).",
+  "Optionally include a trusted, prepared Codevisor server for the same target.",
   "Targets:",
   ...Array.from(targets.keys(), (target) => "  " + target),
   "Creates a new target folder under --out (default apps/desktop/.artifacts/packages)."
@@ -35,11 +37,12 @@ export async function packageDesktop(args) {
   validateInput(binary, layout.input)
 
   const directory = join(out, target)
+  const server = options.runtime && prepareServer(options.runtime, target, directory)
   const archive = join(directory, "Codevisor-Rust-Alpha-" + target + ".zip")
   mkdirSync(out, { recursive: true })
   mkdirSync(directory)
   try {
-    const entries = stage(directory, layout, binary, target)
+    const entries = stage(directory, layout, binary, target, server)
     await writeZip(archive, entries)
     return [join(directory, layout.root), archive].join("\n")
   } catch (error) {
@@ -55,6 +58,7 @@ function parseOptions(args) {
     options: {
       target: { type: "string" },
       binary: { type: "string" },
+      "server-runtime": { type: "string" },
       out: { type: "string" },
       help: { type: "boolean", short: "h" }
     }
@@ -63,10 +67,15 @@ function parseOptions(args) {
   const keys = tokens.filter((token) => token.kind === "option").map((token) => token.name)
   if (new Set(keys).size !== keys.length) throw new Error("Duplicate option\n" + usage)
   if (!targets.has(values.target)) throw new Error("Missing or unsupported --target\n" + usage)
-  if (!values.binary || values.out === "") throw new Error(usage)
+  if (!values.binary || values.out === "" || values["server-runtime"] === "") throw new Error(usage)
   const out = resolve(values.out ?? join(desktop, ".artifacts", "packages"))
   if (/[\r\n]/.test(out)) throw new Error("Expected a single-line output directory")
-  return { target: values.target, binary: resolve(values.binary), out }
+  return {
+    target: values.target,
+    binary: resolve(values.binary),
+    out,
+    runtime: values["server-runtime"]
+  }
 }
 
 function layoutFor(os) {
@@ -89,13 +98,13 @@ function validateInput(binary, expected) {
   if (stat.size >= 0xffffffff) throw new Error("Client exceeds the ZIP32 size limit")
 }
 
-function stage(directory, layout, binary, target) {
+function stage(directory, layout, binary, target, server) {
   const entries = []
-  function add(relative, mode = 0o644) {
+  function add(relative, mode = 0o644, details) {
     const entryName = layout.root + "/" + relative
     const path = join(directory, entryName)
     mkdirSync(dirname(path), { recursive: true })
-    entries.push({ name: entryName, mode, path })
+    entries.push({ name: entryName, mode, path, ...details })
     return path
   }
 
@@ -105,8 +114,9 @@ function stage(directory, layout, binary, target) {
   for (const [relative, contents] of desktopResources(layout.os)) {
     writeFileSync(add(relative), contents, { flag: "wx" })
   }
+  if (server) server(add)
   if (process.platform !== "win32") {
-    for (const entry of entries) chmodSync(entry.path, entry.mode)
+    for (const entry of entries) if (!entry.link) chmodSync(entry.path, entry.mode)
   }
   return entries
 }

@@ -44,6 +44,17 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let screen = match screen.into() {
+            Screen::Welcome(account)
+                if self
+                    .worktree
+                    .as_ref()
+                    .is_some_and(connections::Worktree::is_packaged) =>
+            {
+                Screen::LocalWelcome(account)
+            }
+            screen => screen,
+        };
         if let Some(pane) = &self.guide.pane {
             pane.update(cx, |pane, cx| pane.show(screen, cx));
         } else {
@@ -280,6 +291,17 @@ impl Shell {
                 self.guide
                     .change_server(self.connecting.is_some(), self.current.is_some());
                 self.show_connections(w, cx);
+            }
+            Event::StartLocal => {
+                if let Some(server) = self
+                    .worktree
+                    .clone()
+                    .filter(connections::Worktree::is_packaged)
+                {
+                    self.guide
+                        .change_server(self.connecting.is_some(), self.current.is_some());
+                    self.connect_worktree(server, w, cx);
+                }
             }
             Event::Account => self.show_account(w, cx),
             Event::Dismiss | Event::ContinueAnyway(_) => {

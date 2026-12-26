@@ -250,7 +250,7 @@ impl Source for Client {
     }
 
     async fn info(&self) -> Result<Value> {
-        self.verify_development_server().await?;
+        self.verify_local_server().await?;
         self.get("/v1/info").await
     }
 

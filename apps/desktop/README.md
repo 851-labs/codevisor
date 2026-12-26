@@ -40,7 +40,7 @@ node apps/desktop/dev.mjs bundle
 
 The notification tests run independently of GPUI and Settings. The inspector receives its HTML preview from the app at startup. To check changes to that integration, run the desktop client and toggle Preview on an HTML file. When adding native source or header files to the browser or media crate, list them in its build script so incremental builds pick up edits.
 
-Bundle produces local unsigned output under apps/desktop/.artifacts. It does not package a server, register a release channel, or replace the existing macOS or iOS apps.
+`bundle` produces an unsigned development client under `apps/desktop/.artifacts`. For an independent Rust Alpha app and ZIP, see [local packaging](packaging/README.md). The `package` command can include a prepared Codevisor Server with `--server-runtime`. Use `run-package` with a disposable profile for isolated testing. Both packaging paths leave the release channels and existing macOS and iOS apps alone.
 
 ## Compare with Swift
 

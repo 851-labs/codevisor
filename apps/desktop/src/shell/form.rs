@@ -1,6 +1,35 @@
 use super::*;
 
 impl Shell {
+    fn local_button(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
+        let worktree = self
+            .worktree
+            .as_ref()
+            .filter(|tree| self.show_local_button(tree, cx))?
+            .clone();
+        Some(
+            row()
+                .gap_2()
+                .child(
+                    Button::new("worktree-server")
+                        .flex_1()
+                        .label(worktree.label())
+                        .when(worktree.is_packaged(), |button| {
+                            button.tooltip(
+                                "Run the bundled server and open it automatically next time",
+                            )
+                        })
+                        .disabled(self.connecting.is_some())
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            if this.connecting.is_none() && this.show_local_button(&worktree, cx) {
+                                this.connect_worktree(worktree.clone(), w, cx);
+                            }
+                        })),
+                )
+                .children(self.packaged_choice(None, cx)),
+        )
+    }
+
     pub(super) fn form(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.connecting.is_some();
         column()
@@ -66,16 +95,7 @@ impl Shell {
                             .loading(busy)
                             .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     )
-                    .when_some(self.worktree.clone(), |form, worktree| {
-                        form.child(
-                            Button::new("worktree-server")
-                                .label(worktree.label())
-                                .disabled(busy)
-                                .on_click(cx.listener(move |this, _, w, cx| {
-                                    this.connect_worktree(worktree.clone(), w, cx)
-                                })),
-                        )
-                    })
+                    .children(self.local_button(cx))
                     .when(Self::cloud_origin().is_some(), |d| {
                         d.child(
                             Button::new("connect-cloud")

@@ -363,6 +363,7 @@ impl Shell {
                                 }
                             })),
                     )
+                    .children(self.packaged_choice(Some(&server.desk), cx))
                     .when_some(remembered, |d, origin| {
                         d.child(
                             Button::new(("forget-open", i))

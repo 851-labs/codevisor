@@ -1,4 +1,5 @@
-mod development;
+mod local;
+pub use local::ServerBuild;
 pub(crate) mod identity;
 pub(crate) mod pause;
 mod requests;
@@ -39,7 +40,7 @@ struct Connection {
     window_id: OnceLock<String>,
     sandbox: Option<identity::CloudSandbox>,
     verified: OnceLock<identity::Identity>,
-    development: Option<development::Development>,
+    local: Option<local::Boot>,
     endpoint: Endpoint,
     relayed: bool,
     http: reqwest::Client,
@@ -49,8 +50,8 @@ struct Connection {
 impl Client {
     pub fn new(base: &str, token: Option<String>) -> Result<Self> {
         let endpoint = Endpoint::new(base)?;
-        let development = development::Development::launched(&endpoint)?;
-        Self::connect(endpoint, token, false, development)
+        let local = local::Boot::launched(&endpoint)?;
+        Self::connect(endpoint, token, false, local)
     }
 
     pub fn remote(base: &str, token: String) -> Result<Self> {
@@ -74,7 +75,7 @@ impl Client {
         endpoint: Endpoint,
         token: Option<String>,
         relayed: bool,
-        development: Option<development::Development>,
+        local: Option<local::Boot>,
     ) -> Result<Self> {
         let authorization = token
             .as_deref()
@@ -106,7 +107,7 @@ impl Client {
             window_id: OnceLock::new(),
             sandbox: None,
             verified: OnceLock::new(),
-            development,
+            local,
             endpoint,
             relayed,
             http,

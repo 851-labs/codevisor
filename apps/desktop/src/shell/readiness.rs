@@ -21,7 +21,7 @@ pub(super) enum Status {
 }
 
 pub(super) async fn probe(client: &Client) -> Status {
-    match request(client.verify_development_server()).await {
+    match request(client.verify_local_server()).await {
         Ok(false) => return Status::Direct,
         Err(error) => return Check::Boot.failure(error),
         Ok(true) => {}
@@ -34,7 +34,7 @@ pub(super) async fn probe(client: &Client) -> Status {
         .inspect(
             client.get("/v1/health"),
             client.get("/v1/info"),
-            client.verify_development_server(),
+            client.verify_local_server(),
         )
         .await;
     if let Status::Ready(machine) = &status
@@ -52,7 +52,7 @@ struct Boot {
 
 impl Boot {
     fn current(client: &Client) -> Option<Self> {
-        let (pid, boot_id) = client.development_boot()?;
+        let (pid, boot_id) = client.local_boot()?;
         Some(Self {
             pid,
             boot_id: boot_id.to_owned(),
@@ -85,7 +85,7 @@ impl Boot {
         }
         if !info.identifies_machine() {
             return Status::Failed(
-                "Codevisor Server returned an invalid machine identity. Check the development server and retry.".into(),
+                "Codevisor Server returned an invalid machine identity. Check Codevisor Server and retry.".into(),
             );
         }
         match request(confirm).await {
@@ -126,7 +126,8 @@ fn valid_id(id: &str) -> bool {
 
 fn changed_server() -> Status {
     Status::Failed(
-        "Couldn’t verify this worktree’s server. If you restarted it, choose Change Server and connect to this worktree again.".into(),
+        "Couldn’t verify the local server. Choose Change Server and reconnect to verify it again."
+            .into(),
     )
 }
 
@@ -159,7 +160,7 @@ enum Check {
 impl Check {
     fn failure(self, error: anyhow::Error) -> Status {
         let subject = match self {
-            Self::Boot => "the development server’s identity",
+            Self::Boot => "the local server’s identity",
             Self::Health => "server health",
             Self::Machine => "machine information",
         };
@@ -168,7 +169,7 @@ impl Check {
         }
         if error.is::<Elapsed>() {
             return Status::Waiting(format!(
-                "Timed out checking {subject}. Check that the development server is running."
+                "Timed out checking {subject}. Check that Codevisor Server is running."
             ));
         }
         if error.is::<serde_json::Error>() {
@@ -182,17 +183,17 @@ impl Check {
         {
             if cause.kind() == io::ErrorKind::ConnectionRefused {
                 return Status::Waiting(
-                    "The connection was refused. Check that this worktree’s development server is running.".into(),
+                    "The connection was refused. Check that Codevisor Server is running.".into(),
                 );
             }
             return Status::Waiting(format!(
-                "Lost the connection while checking {subject}. Check that the development server is running."
+                "Lost the connection while checking {subject}. Check that Codevisor Server is running."
             ));
         }
         match self {
             Self::Boot => changed_server(),
             _ => Status::Waiting(format!(
-                "Couldn’t read {subject}. Check the development server and retry."
+                "Couldn’t read {subject}. Check Codevisor Server and retry."
             )),
         }
     }
@@ -207,9 +208,7 @@ fn http_failure(subject: &str, code: u16) -> Status {
         401 | 403 => Status::Failed(format!(
             "{message} Check access to this server and reconnect."
         )),
-        _ => Status::Failed(format!(
-            "{message} Check the development server log and retry."
-        )),
+        _ => Status::Failed(format!("{message} Check the server log and retry.")),
     }
 }
 

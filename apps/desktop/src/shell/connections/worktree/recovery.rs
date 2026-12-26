@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 impl Worktree {
     pub(in crate::shell::connections) fn is_recovering(&self) -> bool {
-        self.recovering.is_some()
+        self.recovering
     }
 }
 
@@ -18,10 +18,10 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(local) = self.worktree.as_ref().and_then(|tree| tree.local.as_ref()) else {
+        let Some(local) = self.worktree.as_ref().and_then(Worktree::local) else {
             return;
         };
-        let Some((pid, boot)) = client.development_boot() else {
+        let Some((pid, boot)) = client.local_boot() else {
             return;
         };
         let Some(mut exited) = local.watch(pid, boot) else {
@@ -65,11 +65,15 @@ impl Shell {
             return;
         }
         if restart && let Some(mut worktree) = self.worktree.clone() {
-            worktree.recovering = Some(Box::new(owner));
+            worktree.expected = Some(Box::new(owner));
+            worktree.recovering = true;
             self.connect_worktree(worktree, w, cx);
         } else {
             self.show_connections(w, cx);
-            self.error = Some("The local server stopped again. Check the development terminal, then choose Connect to Local Server to retry.".into());
+            self.error = Some(
+                "The local server stopped again. Check its data folder, then reconnect to retry."
+                    .into(),
+            );
             cx.notify();
         }
     }

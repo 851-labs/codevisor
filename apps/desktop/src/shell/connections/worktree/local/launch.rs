@@ -1,5 +1,5 @@
 use super::{
-    Launch,
+    Launch, Runtime,
     folders::{DATABASE, LOCATIONS},
 };
 use anyhow::{Result, ensure};
@@ -13,7 +13,10 @@ use tokio::process::Command;
 
 impl Launch {
     pub(super) fn entry(&self) -> PathBuf {
-        self.repo.join("apps/server/dist/main.js")
+        match &self.runtime {
+            Runtime::Development(repo) => repo.join("apps/server/dist/main.js"),
+            Runtime::Packaged(package) => package.entry(),
+        }
     }
 
     pub(super) fn command(&self, root: &Path, boot: &str) -> Result<Command> {
@@ -63,6 +66,14 @@ impl Launch {
         for (key, folder) in LOCATIONS {
             command.env(key, root.join(folder));
         }
+        if matches!(self.runtime, Runtime::Packaged(_)) {
+            command
+                .env("CODEVISOR_APP_HOSTED", "1")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            #[cfg(unix)]
+            command.process_group(0);
+        }
         #[cfg(unix)]
         command.env("SHELL", "/bin/sh").env("LANG", "en_US.UTF-8");
         #[cfg(windows)]
@@ -99,6 +110,9 @@ impl Launch {
         #[cfg(windows)]
         {
             let system = system_root()?;
+            if let Runtime::Packaged(package) = &self.runtime {
+                paths.extend(package.tools());
+            }
             paths.extend([system.join("System32"), system]);
             if let Some(base) = env::var_os("ProgramFiles")
                 .map(PathBuf::from)
@@ -108,7 +122,8 @@ impl Launch {
             }
         }
         let git = if cfg!(windows) { "git.exe" } else { "git" };
-        if !paths.iter().any(|dir| dir.join(git).is_file())
+        if matches!(self.runtime, Runtime::Development(_))
+            && !paths.iter().any(|dir| dir.join(git).is_file())
             && let Some(path) = env::var_os("PATH")
             && let Some(dir) =
                 env::split_paths(&path).find(|dir| dir.is_absolute() && dir.join(git).is_file())

@@ -19,7 +19,7 @@ fn launch() -> (tempfile::TempDir, Launch) {
     (
         temp,
         Launch {
-            repo,
+            runtime: Runtime::Development(repo),
             profile: Directory::for_draft_test(&client).unwrap(),
             node,
             callback: "codevisor-dev-70d0a8f4d5".into(),
@@ -30,7 +30,7 @@ fn launch() -> (tempfile::TempDir, Launch) {
 #[test]
 fn local_server_binds_ephemeral_loopback_and_monitors_this_rust_process() {
     let (_temp, launch) = launch();
-    let root = launch.prepare().unwrap();
+    let root = launch.prepare(false).unwrap();
     let command = launch.command(&root, "our-boot").unwrap();
     let command = command.as_std();
     assert_eq!(command.get_program(), launch.node);
@@ -62,7 +62,7 @@ fn local_server_binds_ephemeral_loopback_and_monitors_this_rust_process() {
 #[test]
 fn server_home_state_and_cache_are_siblings_of_the_isolated_desktop() {
     let (_temp, launch) = launch();
-    let root = launch.prepare().unwrap();
+    let root = launch.prepare(false).unwrap();
     let command = launch.command(&root, "test").unwrap();
     let vars: BTreeMap<_, _> = command
         .as_std()
@@ -84,14 +84,14 @@ fn server_home_state_and_cache_are_siblings_of_the_isolated_desktop() {
 #[test]
 fn retry_rechecks_both_profile_and_server_ownership() {
     let (_temp, launch) = launch();
-    let root = launch.prepare().unwrap();
+    let root = launch.prepare(false).unwrap();
     let signature = root.join(".codevisor-rust-local");
     fs::write(&signature, "unrelated").unwrap();
-    assert!(launch.prepare().is_err());
+    assert!(launch.prepare(false).is_err());
     fs::write(signature, b"codevisor-rust-local-v1\n").unwrap();
     fs::rename(root.join("client"), root.join("old")).unwrap();
     fs::create_dir(root.join("client")).unwrap();
-    assert!(launch.prepare().is_err());
+    assert!(launch.prepare(false).is_err());
 }
 
 #[cfg(unix)]
@@ -111,7 +111,7 @@ fn server_data_and_database_cannot_redirect_into_a_different_profile() {
         let dest = root.join(path);
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
         symlink(root.join("client"), dest).unwrap();
-        assert!(launch.prepare().is_err());
+        assert!(launch.prepare(false).is_err());
     }
 }
 
@@ -134,20 +134,23 @@ fn retries_cannot_attach_a_new_process_to_an_exited_attempt() {
     assert!(local.watch(11, "second").is_none());
     assert!(local.watch(12, "first").is_none());
     assert!(matches!(
-        local.read(Some(&Boot {
-            pid: 12,
-            id: "second".into()
-        })),
+        local.read(
+            Some(&Boot {
+                pid: 12,
+                id: "second".into()
+            }),
+            true
+        ),
         Err(EXITED)
     ));
     exit.send_replace(true);
-    assert!(matches!(local.read(Some(&boot)), Err(EXITED)));
+    assert!(matches!(local.read(Some(&boot), true), Err(EXITED)));
 }
 
 #[test]
 fn scratch_folders_cannot_inherit_the_repository_containing_the_server() {
     let (_temp, launch) = launch();
-    let root = launch.prepare().unwrap();
+    let root = launch.prepare(false).unwrap();
     let command = launch.command(&root, "test").unwrap();
     let ceiling = command
         .as_std()
@@ -167,11 +170,11 @@ fn database_and_lease_files_cannot_alias_another_profile() {
         "data-upgrade.json",
     ] {
         let (_temp, launch) = launch();
-        let root = launch.prepare().unwrap();
+        let root = launch.prepare(false).unwrap();
         let original = root.join("client/original");
         fs::write(&original, "keep").unwrap();
         fs::hard_link(&original, root.join("data").join(name)).unwrap();
-        assert!(launch.prepare().is_err(), "{name}");
+        assert!(launch.prepare(false).is_err(), "{name}");
         assert_eq!(fs::read_to_string(&original).unwrap(), "keep");
     }
 }
@@ -193,29 +196,29 @@ fn startup_does_not_follow_nested_cleanup_targets() {
         "data/rust-local.sqlite.server-owner.json",
     ] {
         let (_temp, launch) = launch();
-        let root = launch.prepare().unwrap();
+        let root = launch.prepare(false).unwrap();
         let link = root.join(path);
         fs::create_dir_all(link.parent().unwrap()).unwrap();
         symlink(root.join("client"), &link).unwrap();
-        assert!(launch.prepare().is_err(), "{path}");
+        assert!(launch.prepare(false).is_err(), "{path}");
     }
 }
 
 #[test]
 fn legitimate_attachment_objects_and_managed_nested_repos_remain_usable() {
     let (_temp, launch) = launch();
-    let root = launch.prepare().unwrap();
+    let root = launch.prepare(false).unwrap();
     let shard = root.join("data/attachments/objects/sha256/ab");
     fs::create_dir_all(&shard).unwrap();
     fs::write(shard.join("ab".repeat(32)), "stored").unwrap();
     fs::create_dir_all(root.join("worktrees/workspaces.noindex/sample/.git")).unwrap();
-    assert_eq!(launch.prepare().unwrap(), root);
+    assert_eq!(launch.prepare(false).unwrap(), root);
 }
 
 #[test]
 fn only_the_matching_server_lease_hands_shutdown_back_to_the_server() {
     let (_temp, launch) = launch();
-    let data = launch.prepare().unwrap().join("data");
+    let data = launch.prepare(false).unwrap().join("data");
     let owner = data.join("rust-local.sqlite.server-owner.json");
     let boot = Boot {
         pid: 721,

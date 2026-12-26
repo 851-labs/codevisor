@@ -132,7 +132,7 @@ impl Client {
     }
 
     pub async fn identify(&self, expected_device: Option<&str>) -> Result<Machine> {
-        self.verify_development_server().await?;
+        self.verify_local_server().await?;
         let info = self.get("/v1/info").await?;
         self.confirm_identity(expected_device, info)
     }
@@ -216,7 +216,7 @@ impl Client {
 
     pub async fn verified_machine(&self) -> Result<Machine> {
         let proof = self.0.verified.get().context(IdentityMismatch)?;
-        self.verify_development_server().await?;
+        self.verify_local_server().await?;
         proof.decode(self.get("/v1/info").await?)
     }
 
@@ -225,7 +225,7 @@ impl Client {
             self.verified_machine().await?;
         } else {
             let proof = self.0.verified.get().context(IdentityMismatch)?;
-            self.verify_development_server().await?;
+            self.verify_local_server().await?;
             self.discover_installation().await?.verify(proof)?;
         }
         Ok(())

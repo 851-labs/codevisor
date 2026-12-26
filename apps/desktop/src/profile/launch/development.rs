@@ -160,7 +160,7 @@ fn local_origin(value: &str) -> Option<&str> {
     (number != 0 && number != 80 && number.to_string() == port).then_some(value)
 }
 
-fn digest(value: &str) -> Result<String> {
+pub(super) fn digest(value: &str) -> Result<String> {
     unsafe extern "C" {
         fn CC_SHA256(data: *const u8, len: u32, result: *mut u8) -> *mut u8;
     }

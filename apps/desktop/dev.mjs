@@ -13,7 +13,11 @@ const repo = resolve(cwd, "../..")
 const [command = "run", ...args] = process.argv.slice(2)
 if (command === "run") await launch()
 else if (command === "bundle") await bundle()
-else if (command === "package")
+else if (command === "run-package") {
+  const { packageLaunch } = await import("./dev-package.mjs")
+  const { executable, env } = packageLaunch(args)
+  run(executable, [], env, process.cwd())
+} else if (command === "package")
   run(
     process.execPath,
     [join(cwd, "packaging/package.mjs"), ...args],

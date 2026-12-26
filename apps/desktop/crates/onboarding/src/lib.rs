@@ -53,9 +53,16 @@ pub enum Preparation {
     Failed(String),
 }
 
+pub const LOCAL_SERVER: &str = if cfg!(target_os = "macos") {
+    "Use This Mac"
+} else {
+    "Use This Computer"
+};
+
 pub enum Screen {
     Preparing(Preparation),
     Welcome(Account),
+    LocalWelcome(Account),
     Connecting {
         slow: bool,
     },
@@ -85,6 +92,7 @@ pub enum FailureStage {
 pub enum OnboardingEvent {
     RetryServer,
     Connect,
+    StartLocal,
     Account,
     Harnesses(ConnectionId),
     Projects(ConnectionId),
@@ -284,6 +292,7 @@ impl Screen {
     fn default_action(&self) -> Option<OnboardingEvent> {
         match self {
             Self::Welcome(_) => Some(OnboardingEvent::Connect),
+            Self::LocalWelcome(_) => Some(OnboardingEvent::StartLocal),
             Self::Preparing(
                 Preparation::Failed(_)
                 | Preparation::WaitingForProcess
