@@ -12,6 +12,7 @@ pub(super) enum Read {
 #[derive(Default)]
 pub(crate) struct Recovery {
     attempt: u8,
+    inspections: u8,
     timer: Option<Task<()>>,
 }
 
@@ -45,15 +46,31 @@ fn transient(error: &anyhow::Error) -> bool {
 }
 
 impl Recovery {
+    pub(super) fn inspection_failed(&mut self) -> Option<Duration> {
+        self.timer = None;
+        self.attempt = 0;
+        self.inspections = self.inspections.saturating_add(1);
+        match self.inspections {
+            1 => Some(Duration::from_secs(2)),
+            2 => Some(Duration::from_secs(10)),
+            _ => None,
+        }
+    }
+
+    fn pending(&self) -> bool {
+        self.attempt > 0 || matches!(self.inspections, 1 | 2)
+    }
+
     pub(super) fn start(&mut self) -> bool {
         self.timer = None;
-        self.attempt > 0
+        self.pending()
     }
 
     pub(super) fn complete(&mut self, error: Option<&anyhow::Error>) -> Option<Duration> {
         self.timer = None;
         if !error.is_some_and(transient) {
             self.attempt = 0;
+            self.inspections = 0;
             return None;
         }
         self.attempt = (self.attempt + 1).min(3);
@@ -115,7 +132,7 @@ impl ChatPane {
     pub(crate) fn resume_reads(&mut self, cx: &mut Context<Self>) {
         for read in [Read::Detail, Read::Models] {
             let retry = self.recovery(read);
-            if retry.attempt > 0 && retry.timer.is_none() {
+            if retry.pending() && retry.timer.is_none() {
                 self.retry_read(read, Duration::ZERO, cx);
             }
         }
@@ -155,6 +172,24 @@ mod tests {
             retry.complete(Some(&reset)),
             Some(Duration::from_millis(500))
         );
+    }
+
+    #[test]
+    fn failed_inspection_retries_are_bounded_and_success_resets_the_budget() {
+        let mut retry = Recovery::default();
+        for seconds in [2, 10] {
+            assert_eq!(
+                retry.inspection_failed(),
+                Some(Duration::from_secs(seconds))
+            );
+            assert!(retry.start());
+        }
+        assert!(retry.inspection_failed().is_none());
+        assert!(!retry.start());
+        assert!(retry.complete(None).is_none());
+        assert_eq!(retry.inspection_failed(), Some(Duration::from_secs(2)));
+        assert!(retry.complete(Some(&error(403))).is_none());
+        assert!(!retry.start());
     }
 
     #[test]

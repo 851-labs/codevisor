@@ -101,6 +101,45 @@ pub(crate) struct Capability {
     pub unapplied_config_selections: BTreeMap<String, String>,
 }
 
+impl Capability {
+    pub(crate) fn controls_fit_cache(&self) -> bool {
+        let mut remaining = 256 * 1024;
+        let mut fits = |bytes| {
+            if bytes > remaining {
+                return false;
+            }
+            remaining -= bytes;
+            true
+        };
+        self.modes.as_ref().is_none_or(|m| {
+            fits(m.current_mode_id.len())
+                && m.available_modes.iter().all(|mode| {
+                    fits(
+                        size_of::<Mode>()
+                            + mode.id.len()
+                            + mode.name.len()
+                            + mode.canonical_id.len(),
+                    )
+                })
+        }) && self.config_options.iter().all(|s| {
+            fits(
+                size_of::<Setting>()
+                    + s.id.len()
+                    + s.name.len()
+                    + s.category.len()
+                    + s.current_value.len(),
+            ) && s.options.iter().all(|choice| {
+                fits(
+                    size_of::<Choice>()
+                        + choice.value.len()
+                        + choice.name.len()
+                        + choice.group.len(),
+                )
+            })
+        })
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Catalog {
     pub(crate) harnesses: Vec<Capability>,

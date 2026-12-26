@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 
 use desktop_core::Client;
 
+pub(super) const FRESHNESS: Duration = Duration::from_secs(5 * 60);
+
 use crate::{
     Setting,
     config::{Capability, Catalog},
@@ -28,7 +30,6 @@ impl Catalog {
     }
 
     pub fn stale(&self) -> bool {
-        const FRESHNESS: Duration = Duration::from_secs(5 * 60);
         !self.current()
             || self
                 .validated_at
