@@ -9,7 +9,7 @@ use crate::{
     rows::{Kind, MESSAGE_ACTION_HEIGHT, Row},
 };
 use ::markdown::{ParseOptions, mdast::Node, to_mdast};
-use desktop_ui::{column, icon, row};
+use desktop_ui::{Activate, column, icon, row};
 use gpui::{App, Context, Entity, Overflow, SharedString, StyleRefinement, prelude::*, px, rems};
 use gpui_base::{ElementExt, text as rich};
 use gpui_component::{
@@ -369,8 +369,8 @@ impl TranscriptPane {
             .bottom_0()
             .when(user, |d| d.right_0())
             .when(!user, |d| d.left_0())
-            .invisible()
-            .group_hover("message", |style| style.visible())
+            .opacity(0.)
+            .group_hover("message", |style| style.opacity(1.))
             .rounded(px(6.))
             .bg(cx.theme().background)
             .text_color(cx.theme().muted_foreground)
@@ -383,7 +383,7 @@ impl TranscriptPane {
                     .cursor_pointer()
                     .hover(|s| s.text_color(cx.theme().foreground))
                     .child(icon(IconName::Copy, 12.))
-                    .on_click(move |_, window, cx| copy(false, window, cx)),
+                    .on_activate(move |_, window, cx| copy(false, window, cx)),
             )
             .when(can_quote, |buttons| {
                 buttons.child(
@@ -395,7 +395,7 @@ impl TranscriptPane {
                         .cursor_pointer()
                         .hover(|s| s.text_color(cx.theme().foreground))
                         .child(icon(IconName::MessageSquareQuote, 12.))
-                        .on_click(move |_, window, cx| add(true, window, cx)),
+                        .on_activate(move |_, window, cx| add(true, window, cx)),
                 )
             });
         let bubble = cx

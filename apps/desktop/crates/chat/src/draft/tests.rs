@@ -1,6 +1,89 @@
 use super::*;
 use serde_json::{json, to_value};
 
+#[test]
+fn deferred_quotes_stay_with_the_original_draft_until_queue_editing_ends() {
+    let mut draft = DraftState::default();
+    let mut files = Vec::new();
+    let first = r#"<codevisor-quote role="user" message="one">first 🦞</codevisor-quote> "#;
+    let second = r#"<codevisor-quote role="assistant" message="two">other</codevisor-quote> "#;
+    draft.begin_queue("q1".into(), None, &mut files);
+    draft
+        .pending_quotes
+        .push(first.to_owned(), crate::BotState::Ordinary);
+    draft
+        .pending_quotes
+        .push(second.to_owned(), crate::BotState::Ordinary);
+    for _ in 0..2 {
+        assert!(draft.deferred_quotes(crate::BotState::Ordinary).is_empty());
+    }
+    draft.begin_queue("q2".into(), None, &mut files);
+    assert!(draft.deferred_quotes(crate::BotState::Ordinary).is_empty());
+    draft.leave_queue(&mut files);
+    assert!(!draft.is_idle());
+    assert_eq!(
+        draft.deferred_quotes(crate::BotState::Ordinary),
+        [first, second]
+    );
+    assert!(draft.deferred_quotes(crate::BotState::Ordinary).is_empty());
+    assert!(draft.is_idle());
+}
+
+#[test]
+fn deferred_quotes_do_not_rewrite_a_goal_or_move_between_bot_and_ordinary_history() {
+    let mut draft = DraftState::default();
+    let first = r#"<codevisor-quote role="assistant" message="one">text</codevisor-quote>"#;
+    draft.begin_goal(Some("saved".into()));
+    draft
+        .pending_quotes
+        .push(first.to_owned(), crate::BotState::Ordinary);
+    assert!(draft.deferred_quotes(crate::BotState::Ordinary).is_empty());
+    assert_eq!(draft.saved.prompt, "saved");
+    draft.end_goal(true);
+    assert!(draft.deferred_quotes(crate::BotState::Active).is_empty());
+    assert!(draft.deferred_quotes(crate::BotState::Ordinary).is_empty());
+}
+
+#[test]
+fn deferred_quotes_cannot_survive_an_archive_or_a_switch_back_to_an_earlier_history() {
+    use crate::BotState::{Active, Archived, Loading, Ordinary};
+    let mut pending = PendingQuotes::default();
+    assert!(pending.notice().is_none());
+    let quote = r#"<codevisor-quote role="assistant" message="one">text</codevisor-quote>"#;
+    assert!(pending.push(quote.into(), Ordinary));
+    assert!(pending.notice().unwrap().starts_with("Your quote"));
+    assert!(pending.push(quote.into(), Ordinary));
+    assert!(pending.notice().unwrap().starts_with("2 quotes"));
+    pending.revalidate(Loading);
+    assert!(!pending.is_empty());
+    pending.revalidate(Active);
+    pending.revalidate(Ordinary);
+    assert!(pending.is_empty());
+    assert!(pending.push(quote.into(), Active));
+    pending.revalidate(Archived);
+    pending.revalidate(Active);
+    assert!(pending.is_empty());
+}
+
+#[test]
+fn deferred_quotes_keep_repeat_requests_but_ignore_plain_typing_and_read_only_modes() {
+    let quote = r#"<codevisor-quote role="assistant" message="one">two</codevisor-quote>"#;
+    let mut draft = DraftState::default();
+    for state in [crate::BotState::Loading, crate::BotState::Archived] {
+        draft.pending_quotes.push(quote.to_owned(), state);
+    }
+    for text in ["\n", "test", "<codevisor-quote>", "", quote, quote] {
+        draft
+            .pending_quotes
+            .push(text.to_owned(), crate::BotState::Active);
+    }
+    assert_eq!(
+        draft.deferred_quotes(crate::BotState::Active),
+        [quote, quote]
+    );
+    assert!(draft.is_idle());
+}
+
 fn snapshot(event: ChatEvent) -> ComposerDraft {
     let ChatEvent::DraftChanged(draft) = event else {
         panic!("missing draft event")

@@ -43,6 +43,7 @@ impl ChatPane {
             self.pane_focus.focus(window, cx);
         }
         self.bot = state;
+        self.draft.pending_quotes.revalidate(state);
         self.menu.close();
         self.menu.bot_controls = false;
         self.recall_task = None;

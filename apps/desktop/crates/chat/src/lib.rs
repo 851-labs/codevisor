@@ -409,7 +409,13 @@ impl ChatPane {
     }
 
     pub fn insert(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.writable_session(cx) || self.saving() || self.busy == Some(Busy::Answer) {
+        if !self.writable_session(cx) || !self.retention.active() {
+            return;
+        }
+        if self.editor_locked() || self.showing_approval() {
+            if self.draft.pending_quotes.push(text, self.bot) {
+                cx.notify();
+            }
             return;
         }
         self.close_bot_thread(window, cx);
