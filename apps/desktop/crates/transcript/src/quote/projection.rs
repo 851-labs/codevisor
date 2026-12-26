@@ -7,6 +7,15 @@ struct Label<'a> {
     markup: &'a str,
 }
 
+impl super::Quote {
+    pub(crate) fn displayed_links(source: &str) -> impl Iterator<Item = (Range<usize>, Self)> {
+        display(source)
+            .1
+            .into_iter()
+            .filter_map(|label| Some((label.range, Self::parse(label.markup)?)))
+    }
+}
+
 pub(super) fn markdown<'a>(
     source: &'a str,
     mut link: impl FnMut(Range<usize>, &'a str, &str),

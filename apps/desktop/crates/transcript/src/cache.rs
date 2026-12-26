@@ -7,7 +7,7 @@ mod tests;
 use crate::TranscriptPane;
 use desktop_core::{Client, ConnectionId, ServerError};
 use gpui::{App, Context, Global};
-pub(crate) use reading::Display;
+pub(crate) use reading::{Display, Jump};
 use reqwest::StatusCode;
 pub use saved::PreviewStorage;
 pub(crate) use snapshot::Message;

@@ -1,3 +1,4 @@
+mod alignment;
 mod clipboard;
 mod locator;
 mod projection;
@@ -10,7 +11,7 @@ use crate::{
     feed::Request,
     rows::{Kind, Line, Row},
 };
-use gpui::{Context, ListOffset, Task};
+use gpui::{Context, Task};
 use gpui_component::text::RenderedText;
 use locator::{Document, Highlight};
 use regex::Regex;
@@ -20,7 +21,7 @@ pub(crate) const PREFIX: &str = "codevisor-quote:";
 const PAGE_LIMIT: usize = 20;
 const ROW_LIMIT: usize = 64;
 
-struct Quote {
+pub(crate) struct Quote {
     message: String,
     role: String,
     text: String,
@@ -35,6 +36,7 @@ struct Tag<'a> {
 
 #[derive(Default)]
 pub(crate) struct Reveal {
+    cached: bool,
     pending: Option<Quote>,
     pages: usize,
     waiting: Option<Request>,
@@ -112,8 +114,15 @@ impl Quote {
     }
 
     fn owns(&self, turn: &crate::model::Turn) -> bool {
-        let item = &turn.item;
-        if item.role != self.role || turn.is_marker() || item.origin.as_deref() == Some("event") {
+        !turn.is_marker() && self.targets(&turn.item)
+    }
+
+    pub(crate) fn passage(&self, text: &str) -> Option<Range<usize>> {
+        locator::locate(text, &self.text, text.len())
+    }
+
+    pub(crate) fn targets(&self, item: &crate::api::Item) -> bool {
+        if item.role != self.role || item.origin.as_deref() == Some("event") {
             return false;
         }
         item.id.eq_ignore_ascii_case(&self.message)
@@ -224,44 +233,7 @@ enum Placement {
     Expand(crate::rows::WorkLocation, Highlight),
 }
 
-impl Reveal {
-    pub fn awaiting(&self, id: &str) -> bool {
-        self.parsing.as_deref() == Some(id)
-    }
-
-    pub fn highlight(&mut self, id: &str, text: &RenderedText) -> (Option<Range<usize>>, bool) {
-        let Some((index, hit)) = self
-            .highlights
-            .iter()
-            .enumerate()
-            .find(|(_, hit)| hit.row == id)
-        else {
-            return (None, false);
-        };
-        if !hit.valid(text.as_str()) {
-            return (None, false);
-        }
-        let scroll = index == 0 && std::mem::take(&mut self.scroll);
-        (Some(hit.range.clone()), scroll)
-    }
-}
-
 impl TranscriptPane {
-    fn show_quote(&mut self, item_ix: usize, highlights: Vec<Highlight>) {
-        let viewport = self.list.viewport_bounds();
-        self.list.pause_following_tail();
-        if !self.list.bounds_for_item(item_ix).is_some_and(|bounds| {
-            bounds.top() >= viewport.top() && bounds.bottom() <= viewport.bottom()
-        }) {
-            self.list.scroll_to(ListOffset {
-                item_ix,
-                offset_in_item: -(viewport.size.height * 0.35),
-            });
-        }
-        self.quote.scroll = !highlights.is_empty();
-        self.quote.highlights = highlights;
-    }
-
     pub fn pending_text(
         source: gpui::SharedString,
         transcript: &gpui::Entity<Self>,
@@ -365,6 +337,7 @@ impl TranscriptPane {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let _ = weak.update(cx, |pane, cx| {
                 pane.quote.highlights.clear();
+                pane.quote.cached = false;
                 pane.quote.missing = false;
                 cx.notify();
             });
