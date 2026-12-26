@@ -46,29 +46,18 @@ Object.freeze(
         return [0, 0]
       }
 
-      function collect(anchor) {
+      function collect() {
         const literal = query.replace(/[.*+?^{}$()|[\]\\]/g, "\\$&").replaceAll(" ", "[ \\u00a0]")
         const pattern = new RegExp(literal, "giu")
         const runs = []
         let text = ""
         let parts = []
         let count = 0
-        let anchored = -1
         function flush() {
           if (!text) return
           const starts = []
           for (const hit of text.matchAll(pattern)) starts.push(hit.index)
           if (starts.length) {
-            if (anchor) {
-              for (let i = 0; i < parts.length; i++) {
-                const part = parts[i]
-                if (part.node !== anchor.node || part.offset > anchor.offset) continue
-                const start = part.at + anchor.offset - part.offset
-                if (start >= (parts[i + 1]?.at ?? text.length)) continue
-                const index = starts.indexOf(start)
-                if (index !== -1) anchored = count + index
-              }
-            }
             runs.push({ at: count, parts, starts: Uint32Array.from(starts) })
             count += starts.length
           }
@@ -126,7 +115,7 @@ Object.freeze(
           stack.push({ next: node.firstChild, boundary, visible, preserve, collapsed })
         }
         flush()
-        return { runs, count, anchored }
+        return { runs, count }
       }
 
       function rangeFor(runs, index) {
@@ -141,15 +130,24 @@ Object.freeze(
         return range
       }
 
+      function resume(anchor, runs, count) {
+        let low = 0
+        let high = count
+        while (low < high) {
+          const mid = Math.floor((low + high) / 2)
+          const order = rangeFor(runs, mid).compareBoundaryPoints(Range.START_TO_START, anchor)
+          if (order < 0 || (order === 0 && step > 0)) low = mid + 1
+          else high = mid
+        }
+        return step > 0 ? low % count : (low + count - 1) % count
+      }
+
       const same = previous?.query === query && step
       if (!same || previous.dirty) {
         clear()
-        const { runs, count, anchored } = collect(same && previous.anchor)
+        const { runs, count } = collect()
         const state = { query, runs, count, index: 0, dirty: false }
-        if (same && count && previous.count) {
-          const last = anchored < 0 ? previous.index : anchored
-          state.index = (last + step + count) % count
-        }
+        if (same && count && previous.anchor) state.index = resume(previous.anchor, runs, count)
         window[key] = state
         if (count && highlights && window.Highlight) {
           state.style = document.createElement("style")
@@ -160,12 +158,13 @@ Object.freeze(
         }
         state.observer = new MutationObserver(() => {
           state.dirty = true
+          state.observer.disconnect()
         })
-        state.observer.observe(document.body, {
+        state.observer.observe(document, {
           childList: true,
           subtree: true,
           characterData: true,
-          attributeFilter: ["hidden", "style", "class", "open"]
+          attributes: true
         })
       } else if (previous.count) {
         previous.index = (previous.index + step + previous.count) % previous.count
@@ -173,7 +172,7 @@ Object.freeze(
       const state = window[key]
       if (!state.count) return [0, 0]
       const match = rangeFor(state.runs, state.index)
-      state.anchor = { node: match.startContainer, offset: match.startOffset }
+      state.anchor = match
       if (highlights && window.Highlight) {
         const batch = 1024
         const start = Math.floor(state.index / batch) * batch
