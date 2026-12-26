@@ -5,6 +5,7 @@ use crate::paths::same_folder;
 
 #[derive(Default)]
 pub(super) struct Trail {
+    created: Option<String>,
     pub columns: Vec<Column>,
     pub active: usize,
     pub scroll: ScrollHandle,
@@ -40,11 +41,14 @@ impl Trail {
     pub fn directory(&self) -> Option<&Directory> {
         self.columns
             .last()
-            .filter(|c| c.selected.is_none())
+            .filter(|c| c.selected.is_none() && self.created.is_none())
             .map(|c| &c.listing)
     }
 
     pub fn path(&self) -> Option<&str> {
+        if let Some(path) = &self.created {
+            return Some(path);
+        }
         let last = self.columns.last()?;
         match last.selected {
             Some(i) => Some(&last.listing.entries.get(i)?.path),
@@ -53,6 +57,7 @@ impl Trail {
     }
 
     pub fn replace(&mut self, directories: Vec<Directory>) {
+        self.created = None;
         self.columns.clear();
         let mut iter = directories.into_iter().peekable();
         while let Some(listing) = iter.next() {
@@ -70,21 +75,38 @@ impl Trail {
         self.scroll.scroll_to_item(0);
     }
 
-    pub fn reveal(&mut self, parent: Option<Directory>, child: Directory) {
-        if let Some(parent) = parent
-            && parent
-                .entries
-                .iter()
-                .any(|entry| same_folder(&entry.path, &child.path))
+    pub fn select_created(&mut self, path: String, refreshed_parent: Option<Directory>) {
+        let Some(parent) = self.columns.last_mut() else {
+            return;
+        };
+        if let Some(listing) =
+            refreshed_parent.filter(|p| same_folder(&p.path, &parent.listing.path))
         {
-            self.columns.pop();
-            self.columns.push(Column::new(parent, Some(&child.path)));
-        } else {
-            self.columns.clear();
+            *parent = Column::new(listing, Some(&path));
         }
-        self.columns.push(Column::new(child, None));
+        self.created = Some(path);
         self.active = self.columns.len() - 1;
-        self.scroll.scroll_to_item(self.active);
+        self.scroll.scroll_to_item(self.columns.len());
+    }
+
+    pub fn chosen(&self) -> Option<&str> {
+        self.created
+            .as_deref()
+            .or_else(|| self.directory().map(|d| d.path.as_str()))
+    }
+
+    pub fn reload_paths(&self) -> Vec<String> {
+        let mut paths: Vec<_> = self
+            .columns
+            .iter()
+            .map(|col| col.listing.path.clone())
+            .collect();
+        if self.directory().is_none()
+            && let Some(path) = self.path()
+        {
+            paths.push(path.to_owned());
+        }
+        paths
     }
 
     pub fn select(&mut self, column: usize, index: usize) -> Option<String> {
@@ -99,6 +121,7 @@ impl Trail {
             return None;
         }
         let path = path.clone();
+        self.created = None;
         let col = self.columns.get_mut(column)?;
         col.selected = Some(index);
         col.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
@@ -107,12 +130,19 @@ impl Trail {
         Some(path)
     }
 
-    pub fn append(&mut self, requested: &str, listing: Directory) {
-        if self.path() != Some(requested) || !same_folder(requested, &listing.path) {
-            return;
+    pub fn append(&mut self, requested: &str, listing: Directory) -> bool {
+        if self.directory().is_some()
+            || self.path() != Some(requested)
+            || !same_folder(requested, &listing.path)
+        {
+            return false;
+        }
+        if self.created.take().is_some() {
+            self.active = self.columns.len();
         }
         self.columns.push(Column::new(listing, None));
         self.scroll.scroll_to_item(self.columns.len() - 1);
+        true
     }
 
     pub fn move_selection(&mut self, direction: &str) -> Option<String> {
@@ -196,6 +226,54 @@ mod tests {
         assert_eq!(trail.select(0, 0), Some(path.clone()));
         trail.append(&path, folder(&path, &[]));
         assert_eq!(trail.directory().unwrap().path, path);
+    }
+
+    #[test]
+    fn mismatched_created_child_never_selects_the_parent_or_an_unrelated_folder() {
+        let mut trail = Trail::default();
+        trail.replace(vec![folder("/src", &["old"])]);
+        trail.select_created("/src/new".into(), Some(folder("/src", &["old", "new"])));
+        for path in ["/src/old", "/src"] {
+            assert!(!trail.append("/src/new", folder(path, &[])));
+            assert_eq!(trail.chosen(), Some("/src/new"));
+            assert!(trail.directory().is_none());
+        }
+    }
+
+    #[test]
+    fn confirmed_creation_survives_failed_hidden_or_redirected_parent_and_child_reads() {
+        for parent in [
+            None,
+            Some(folder("/src", &["other"])),
+            Some(folder("/elsewhere", &["other"])),
+        ] {
+            let mut trail = Trail::default();
+            trail.replace(vec![folder("/src", &["other"])]);
+            trail.select_created("/src/.new".into(), parent);
+            assert_eq!(trail.chosen(), Some("/src/.new"));
+            assert_eq!(trail.reload_paths(), ["/src", "/src/.new"]);
+            assert!(trail.directory().is_none());
+            assert!(trail.append("/src/.new", folder("/src/.new", &[])));
+            assert_eq!(trail.directory().unwrap().path, "/src/.new");
+            assert_eq!(trail.chosen(), Some("/src/.new"));
+            assert_eq!(trail.active, 1);
+        }
+    }
+
+    #[test]
+    fn navigating_away_from_a_created_child_clears_the_confirmed_path() {
+        let mut trail = Trail::default();
+        trail.replace(vec![folder("/src", &["old"])]);
+        trail.select_created("/src/new".into(), None);
+        assert_eq!(trail.select(0, 0).as_deref(), Some("/src/old"));
+        assert!(!trail.append("/src/new", folder("/src/new", &[])));
+        assert_eq!(trail.path(), Some("/src/old"));
+        assert_eq!(trail.chosen(), None);
+        trail.append("/src/old", folder("/src/old", &[]));
+        assert_eq!(trail.chosen(), Some("/src/old"));
+        trail.select_created("/src/old/next".into(), None);
+        trail.replace(vec![folder("/src/elsewhere", &[])]);
+        assert_eq!(trail.chosen(), Some("/src/elsewhere"));
     }
 
     #[test]

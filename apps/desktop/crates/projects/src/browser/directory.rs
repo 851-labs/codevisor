@@ -81,9 +81,14 @@ pub(super) async fn reload(
                 .iter()
                 .any(|entry| paths::same_folder(&entry.path, &path))
         {
-            break;
+            directories.clear();
         }
-        directories.push(Directory::list(client, &path, hidden).await?);
+        let listing = Directory::list(client, &path, hidden).await?;
+        ensure!(
+            paths::same_folder(&path, &listing.path),
+            "The server returned a different folder."
+        );
+        directories.push(listing);
     }
     Ok(directories)
 }

@@ -223,6 +223,7 @@ impl Desk {
         }
         if let Some(project) = &chat.project
             && chat.machine == self.machine.id
+            && self.client.is_runner()
         {
             if let Err(message) = self.new_project_chat(&project.id, w, cx) {
                 self.notice = Some(message.into());
@@ -232,7 +233,12 @@ impl Desk {
         }
         self.get_started(w, cx);
         self.home.update(cx, |home, cx| match chat.project {
-            Some(project) => home.choose_project(&chat.machine, project, None, cx),
+            Some(project) => {
+                if home.choose_project(&chat.machine, connection, project.clone(), None, cx) {
+                    cx.global_mut::<ProjectPreferences>()
+                        .remember_project(&chat.machine, project);
+                }
+            }
             None => home.choose_machine(chat.machine, cx),
         });
     }

@@ -178,3 +178,33 @@ fn side_chat_recovery_includes_queued_and_unsubmitted_files_in_order() {
         "opening\n\nsecond\n\nnote"
     );
 }
+
+#[tokio::test]
+async fn heading_project_default_survives_reopening_without_saving_the_drafts_worktree_override()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (store, writer) = Drafts::load(temp.path())?;
+    let mut prefs = preferences();
+    let project = selection("another", true);
+    let draft = Target::resolved(selection("another", false), Some(folder(true)));
+    let active = draft.activated(project.clone(), None);
+    assert!(!active.selection().unwrap().new_worktree);
+    prefs.remember_project("build", project.clone());
+    let prefs: ProjectPreferences = serde_json::from_slice(&serde_json::to_vec(&prefs)?)?;
+    let (home, _) = ActiveDraft::restore(
+        "build".into(),
+        "build".into(),
+        store.clone(),
+        &ServerState::default(),
+        None,
+        Some(&prefs),
+    );
+    assert_eq!(home.target.selection(), Some(&project));
+    assert_eq!(
+        prefs.last_selection("local"),
+        preferences().last_selection("local")
+    );
+    drop((home, store));
+    writer.await?;
+    Ok(())
+}

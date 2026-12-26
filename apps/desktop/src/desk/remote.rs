@@ -363,7 +363,13 @@ impl Desk {
         };
         self.get_started(w, cx);
         self.home.update(cx, |home, cx| {
-            home.choose_project(&self.machine.id, selection, None, cx)
+            home.choose_project(
+                &self.machine.id,
+                self.client.connection_id(),
+                selection,
+                None,
+                cx,
+            );
         });
         Ok(())
     }

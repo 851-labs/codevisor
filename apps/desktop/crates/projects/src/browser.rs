@@ -99,7 +99,11 @@ impl Browser {
                         this.trail.replace(vec![listing]);
                         this.show_browser();
                     }
-                    Destination::Child => this.trail.append(&requested, listing),
+                    Destination::Child => {
+                        if !this.trail.append(&requested, listing) {
+                            this.error = Some("The server returned a different folder.".into());
+                        }
+                    }
                     Destination::Parent => this.trail.prepend(listing),
                 }
             },
@@ -134,12 +138,7 @@ impl Browser {
         if self.busy() || self.mode != Mode::Browse {
             return;
         }
-        let paths = self
-            .trail
-            .columns
-            .iter()
-            .map(|col| col.listing.path.clone())
-            .collect();
+        let paths = self.trail.reload_paths();
         let route = self.route.clone();
         let hidden = !self.hidden;
         self.error = None;
@@ -240,20 +239,17 @@ impl Browser {
                     Directory::list(client, &parent, hidden),
                     Directory::list(client, &created, hidden),
                 );
-                Ok((parent, child))
+                Ok((created, parent, child))
             },
             |this, result, _| {
                 this.writing = None;
                 match result {
-                    Ok((parent, child)) => {
+                    Ok((created, parent, child)) => {
                         this.show_browser();
-                        match child {
-                            Ok(created) => this.trail.reveal(parent.ok(), created),
-                            Err(err) => {
-                                this.error = Some(format!(
-                                    "Folder created, but it couldn't be opened. {err}"
-                                ))
-                            }
+                        this.trail.select_created(created.clone(), parent.ok());
+                        if !child.is_ok_and(|listing| this.trail.append(&created, listing)) {
+                            this.error =
+                                Some("Folder created. Its contents couldn’t be loaded.".into());
                         }
                     }
                     Err(err) => this.error = Some(err.to_string()),
@@ -263,14 +259,25 @@ impl Browser {
         cx.notify();
     }
 
+    fn retry_child(&mut self, cx: &mut Context<Self>) {
+        if !self.busy()
+            && self.mode == Mode::Browse
+            && self.trail.directory().is_none()
+            && let Some(path) = self.trail.path()
+        {
+            self.list(path.to_owned(), Destination::Child, cx);
+        }
+    }
+
     fn choose(&mut self, cx: &mut Context<Self>) {
         if self.busy() || self.mode != Mode::Browse {
             return;
         }
-        let Some(directory) = self.trail.directory() else {
-            return;
-        };
-        cx.emit(FolderEvent::Choose(directory.path.clone()));
+        if self.route.live()
+            && let Some(path) = self.trail.chosen()
+        {
+            cx.emit(FolderEvent::Choose(path.to_owned()));
+        }
     }
 }
 

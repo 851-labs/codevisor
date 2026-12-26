@@ -209,7 +209,18 @@ impl Browser {
                                     icon(IconName::FolderX, 24.)
                                         .text_color(cx.theme().muted_foreground),
                                 )
-                                .child(caption("Can't Open Folder", cx)),
+                                .child(caption("Can't Open Folder", cx))
+                                .when(self.trail.path().is_some(), |view| {
+                                    view.gap(px(8.)).child(
+                                        button("retry-folder", "Retry")
+                                            .disabled(
+                                                self.mode != Mode::Browse || !self.route.live(),
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.retry_child(cx)),
+                                            ),
+                                    )
+                                }),
                         )
                     }),
             )
@@ -217,7 +228,7 @@ impl Browser {
     }
 
     fn footer(&self, cx: &Context<Self>) -> impl IntoElement {
-        let disabled = self.busy() || self.mode != Mode::Browse || self.trail.directory().is_none();
+        let disabled = self.busy() || self.mode != Mode::Browse || !self.route.live();
         let path = self.trail.path().unwrap_or("").to_owned();
         row()
             .px(px(16.))
@@ -225,7 +236,7 @@ impl Browser {
             .gap(px(8.))
             .child(
                 button("new-folder", "New Folder…")
-                    .disabled(disabled)
+                    .disabled(disabled || self.trail.directory().is_none())
                     .on_click(
                         cx.listener(|this, _, window, cx| this.edit(Mode::Create, window, cx)),
                     ),
@@ -233,9 +244,12 @@ impl Browser {
             .child(
                 caption(path.clone(), cx)
                     .id("folder-path")
+                    .aria_label(path.clone())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis_start()
                     .cursor_pointer()
                     .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
                     .on_click(cx.listener(|this, _, window, cx| this.edit(Mode::GoTo, window, cx))),
@@ -248,7 +262,7 @@ impl Browser {
             .child(
                 button("choose", "Choose")
                     .primary()
-                    .disabled(disabled)
+                    .disabled(disabled || self.trail.chosen().is_none())
                     .loading(self.writing.is_some())
                     .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
             )
@@ -273,7 +287,12 @@ impl Browser {
                     .gap_1()
                     .items_center()
                     .child(heading("New Folder"))
-                    .child(caption(self.trail.path().unwrap_or("").to_owned(), cx).truncate()),
+                    .child(
+                        caption(self.trail.path().unwrap_or("").to_owned(), cx)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_start(),
+                    ),
             )
             .child(
                 card(cx)
