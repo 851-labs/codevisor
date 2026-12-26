@@ -195,14 +195,14 @@ impl BrowserPane {
                     && matches!(self.phase, Phase::Failed(_))
                 {
                     self.phase = Phase::Showing;
-                    self.page.loading = true;
+                    self.page.begin_loading();
                     session
                         .view
                         .navigate(&crate::platform::target(&self.page.url));
                 } else if self.session.is_none() || !matches!(self.phase, Phase::Showing) {
                     self.start(crate::Start::Load, window, cx);
                 } else {
-                    self.page.loading = true;
+                    self.page.begin_loading();
                     self.perform(Action::Reload {
                         bypass_cache: command == HardReload,
                     });

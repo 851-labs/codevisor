@@ -3,6 +3,7 @@ mod clipboard;
 mod colors;
 mod config;
 mod control;
+mod drops;
 mod echo;
 mod engine;
 mod ime;
@@ -17,17 +18,18 @@ mod selection;
 mod settings;
 mod transport;
 mod view;
+mod worker;
 
 use std::{sync::Arc, time::Duration};
 
 use alacritty_terminal::term::TermMode;
-use async_channel::Sender;
 use desktop_core::Client;
 use gpui::{App, Context, EventEmitter, FocusHandle, Focusable, Subscription, Task, Window};
-use tokio::{sync::oneshot, task::JoinHandle};
+use tokio::task::JoinHandle;
+use worker::Worker;
 
 pub use config::reload_ghostty_config;
-use engine::{Command, Engine, Update};
+use engine::{Command, Update};
 use ime::Composition;
 use keyboard::Keyboard;
 use mouse::Pointer;
@@ -194,6 +196,7 @@ impl TerminalPane {
         self.visible = visible;
         self.command(Command::Visible(visible));
         if !visible {
+            self.clear_drop_target();
             self.blink = None;
             self.reset_focus();
             self.clipboard_prompt = None;
@@ -221,6 +224,7 @@ impl TerminalPane {
         }
         self.release_keys();
         self.read_only = read_only;
+        self.clear_drop_target();
         self.reset_interaction();
         self.clipboard_prompt = None;
         self.command(Command::ReadOnly(read_only));
@@ -435,68 +439,6 @@ impl TerminalPane {
         }
     }
 
-    fn update(&mut self, update: Update, cx: &mut Context<Self>) {
-        match update {
-            Update::Screen(screen) => {
-                if self
-                    .screen
-                    .as_ref()
-                    .is_none_or(|s| s.cursor != screen.cursor)
-                {
-                    self.cursor_on = true;
-                    self.blink = None;
-                }
-                if self.screen.as_ref().and_then(|s| s.selection) != screen.selection {
-                    let weak = cx.weak_entity();
-                    cx.defer(move |cx| {
-                        let _ = weak.update_in(cx, |pane, window, _| {
-                            window.notify_text_selection_changed(&pane.handle);
-                        });
-                    });
-                }
-                self.screen = Some(screen);
-            }
-            Update::Copy(target, text) => clipboard::write(target, text, cx),
-            Update::Clipboard(target, text) => {
-                self.defer_clipboard(cx, move |pane, window, cx| {
-                    pane.write_from_terminal(target, text, window, cx);
-                });
-            }
-            Update::ClipboardRead(request) => {
-                self.defer_clipboard(cx, move |pane, window, cx| {
-                    pane.request_clipboard(request, window, cx);
-                });
-            }
-            Update::Bell => self.bell = true,
-            Update::PasteInterrupted => self.paste_interrupted = true,
-            Update::Event(event) => {
-                if let TerminalEvent::Exited(code) = event {
-                    self.clipboard_prompt = None;
-                    self.reset_interaction();
-                    self.exited = true;
-                    self.status = Some(format!("Process exited with code {code}"));
-                }
-                cx.emit(event);
-            }
-            Update::Changed(change) => {
-                self.detach();
-                self.exited = true;
-                if self.session.owned() {
-                    self.status = Some(change.to_string());
-                    self.recovery = Some(Recovery::Changed(change));
-                } else {
-                    self.status = Some("This harness terminal is no longer available.".into());
-                }
-            }
-            Update::Status(status) => {
-                self.keyboard.reset_bindings();
-                self.clipboard_prompt = None;
-                self.status = status;
-            }
-        }
-        cx.notify();
-    }
-
     fn blink(&mut self, active: bool, cx: &mut Context<Self>) {
         if !active {
             self.blink = None;
@@ -518,52 +460,6 @@ impl TerminalPane {
                     }
                 }
             }));
-        }
-    }
-}
-
-struct Worker {
-    commands: Sender<Command>,
-    start: Option<oneshot::Sender<Viewport>>,
-    job: Option<JoinHandle<()>>,
-    _updates: Task<()>,
-}
-
-impl Worker {
-    fn new(session: Session, cx: &mut Context<TerminalPane>) -> Self {
-        let (start, viewport) = oneshot::channel();
-        let (commands, rx) = async_channel::unbounded();
-        let (updates, responses) = async_channel::bounded(8);
-        let job = desktop_core::spawn(async move {
-            if let Err(error) = session.validate() {
-                let _ = updates.send(Update::Status(Some(error.to_string()))).await;
-                return;
-            }
-            let Ok(viewport) = viewport.await else {
-                return;
-            };
-            Engine::new(session, viewport, updates).run(rx).await;
-        });
-        let task = cx.spawn(async move |this, cx| {
-            while let Ok(update) = responses.recv().await {
-                if this.update(cx, |pane, cx| pane.update(update, cx)).is_err() {
-                    break;
-                }
-            }
-        });
-        Self {
-            commands,
-            start: Some(start),
-            job: Some(job),
-            _updates: task,
-        }
-    }
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        if let Some(job) = &self.job {
-            job.abort();
         }
     }
 }

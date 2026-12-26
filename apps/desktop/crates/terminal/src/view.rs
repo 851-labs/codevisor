@@ -117,11 +117,19 @@ impl TerminalPane {
             move |bounds, window, cx| {
                 let geometry = Geometry::fit(bounds, metrics, font_size, window.scale_factor());
                 if let Some(viewport) = geometry.viewport(Theme::current(cx)) {
-                    view.update(cx, |pane, _| pane.layout(geometry, viewport));
+                    view.update(cx, |pane, _cx| {
+                        pane.layout(geometry, viewport);
+                        #[cfg(target_os = "macos")]
+                        pane.layout_drop_target(bounds, window, _cx);
+                    });
+                } else {
+                    view.update(cx, |pane, _| pane.clear_drop_target());
                 }
                 geometry
             },
             move |bounds, geometry, window, cx| {
+                #[cfg(target_os = "linux")]
+                crate::drops::Target::watch(entity.clone(), window);
                 window.handle_input(
                     &handle,
                     ElementInputHandler::new(bounds, entity.clone()),
@@ -217,8 +225,14 @@ impl Render for TerminalPane {
             .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_hover(cx.listener(|_, _, _, cx| cx.notify()))
             .on_scroll(cx.listener(Self::wheel))
+            .map(|d| {
+                #[cfg(target_os = "linux")]
+                let d = d.on_drag_move(cx.listener(Self::prepare_external_text));
+                d
+            })
             .on_drop(cx.listener(Self::paste_paths))
             .on_drop(cx.listener(Self::paste_workspace_path))
+            .on_drop(cx.listener(Self::paste_workspace_link))
             .child(self.surface(active, hover, cx));
 
         for button in MouseButton::all() {

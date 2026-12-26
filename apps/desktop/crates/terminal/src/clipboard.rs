@@ -86,14 +86,17 @@ impl Shell {
         self.paths(groups.flatten()).or_else(|| item.text())
     }
 
-    fn paths(self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Option<String> {
-        let escape = match self {
-            Self::Unix => escape_unix_path,
-            Self::PowerShell => quote_powershell_path,
-        };
+    pub(super) fn escape(self, value: &str) -> String {
+        match self {
+            Self::Unix => escape_unix_path(value),
+            Self::PowerShell => quote_powershell_path(value),
+        }
+    }
+
+    pub(super) fn paths(self, paths: impl IntoIterator<Item = impl AsRef<Path>>) -> Option<String> {
         let files: Vec<_> = paths
             .into_iter()
-            .map(|path| escape(&path.as_ref().to_string_lossy()))
+            .map(|path| self.escape(&path.as_ref().to_string_lossy()))
             .collect();
         (!files.is_empty()).then(|| files.join(" "))
     }
@@ -246,7 +249,12 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.writable() {
+        if !self.can_drop(window) {
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if paths.paths().is_empty() {
+            self.paste_external_text(paths, window, cx);
             return;
         }
         self.focus(window, cx);

@@ -2,6 +2,7 @@ use crate::{commands::Command, location};
 use anyhow::{Result, ensure};
 use desktop_core::{Client, segment};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use url::Url;
 
 #[derive(Clone, Deserialize)]
@@ -111,7 +112,7 @@ pub struct Page {
     pub forward: bool,
     pub loading: bool,
     pub last_visit: Option<Visit>,
-    committed: Option<Url>,
+    committed: Option<Arc<Url>>,
     pub zoom: u16,
 }
 
@@ -121,6 +122,21 @@ const ZOOM: &[u16] = &[
 ];
 
 impl Page {
+    pub(super) fn begin_loading(&mut self) {
+        if !self.loading
+            && let Some(address) = self.committed.as_mut()
+        {
+            Arc::make_mut(address);
+        }
+        self.loading = true;
+    }
+
+    pub(super) fn shareable_address(&self) -> Option<&Arc<Url>> {
+        self.committed
+            .as_ref()
+            .filter(|url| !self.loading && url.as_ref() == &self.url && location::shareable(url))
+    }
+
     pub fn new(initial: Option<&str>) -> Self {
         let url = initial
             .and_then(location::navigation)
@@ -131,7 +147,7 @@ impl Page {
     pub fn blank() -> Self {
         let mut page = Self::opening(Url::parse("about:blank").unwrap());
         page.loading = false;
-        page.committed = Some(page.url.clone());
+        page.committed = Some(Arc::new(page.url.clone()));
         page
     }
 
@@ -154,14 +170,17 @@ impl Page {
             location::document(&snapshot.url)?
         };
         let was_loading = self.loading;
-        self.loading = snapshot.loading;
         self.back = snapshot.back;
         self.forward = snapshot.forward;
         self.url = url;
-        if self.loading {
+        if snapshot.loading {
+            self.begin_loading();
             return None;
         }
-        self.committed = Some(self.url.clone());
+        self.loading = false;
+        if was_loading || self.committed.as_deref() != Some(&self.url) {
+            self.committed = Some(Arc::new(self.url.clone()));
+        }
         let visit = Visit::from_page(&self.url, &snapshot.title)?;
         if !was_loading && self.last_visit.as_ref() == Some(&visit) {
             return None;
@@ -171,11 +190,7 @@ impl Page {
     }
 
     pub fn restorable(&self) -> bool {
-        !self.loading
-            && !self.back
-            && !self.forward
-            && self.committed.as_ref() == Some(&self.url)
-            && location::shareable(&self.url)
+        !self.back && !self.forward && self.shareable_address().is_some()
     }
 
     pub fn clear_session(&mut self) {
@@ -186,7 +201,7 @@ impl Page {
 
     pub fn cancel_provisional(&mut self) {
         if self.loading
-            && let Some(url) = &self.committed
+            && let Some(url) = self.committed.as_deref()
         {
             self.url = url.clone();
         }
@@ -210,6 +225,80 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dragging_excludes_sensitive_pages_and_incomplete_navigation() {
+        let mut page = Page::new(Some("https://example.org"));
+        assert!(page.shareable_address().is_none());
+        for (url, permitted) in [
+            (
+                "http://ipv4-127-0-0-1.proxy.localhost:4000/one?x=1&y=2",
+                true,
+            ),
+            ("https://example.org/account?access_token=secret", false),
+            ("https://example.org/#id_token=secret", false),
+        ] {
+            page.apply(Snapshot {
+                url: url.to_owned(),
+                loading: true,
+                ..Default::default()
+            });
+            assert!(page.shareable_address().is_none());
+            page.apply(Snapshot {
+                url: url.to_owned(),
+                ..Default::default()
+            });
+            assert_eq!(page.shareable_address().is_some(), permitted);
+            if permitted {
+                assert_eq!(
+                    page.shareable_address().unwrap().as_str(),
+                    "http://127.0.0.1:4000/one?x=1&y=2"
+                );
+            }
+        }
+        assert!(Page::blank().shareable_address().is_none());
+    }
+
+    #[test]
+    fn a_new_provisional_navigation_invalidates_a_drag_even_if_cancelled() {
+        let mut page = Page::new(None);
+        page.apply(Snapshot {
+            url: "https://example.org/first".into(),
+            ..Default::default()
+        });
+        let dragged = Arc::downgrade(page.shareable_address().unwrap());
+        page.apply(Snapshot {
+            url: "https://example.org/next".into(),
+            loading: true,
+            ..Default::default()
+        });
+        assert!(dragged.upgrade().is_none());
+        page.cancel_provisional();
+        assert_eq!(
+            page.shareable_address().unwrap().as_str(),
+            "https://example.org/first"
+        );
+        assert!(dragged.upgrade().is_none());
+    }
+
+    #[test]
+    fn active_links_survive_title_updates_but_expire_on_navigation_and_teardown() {
+        let mut page = Page::new(None);
+        let state = |path: &str, title: &str| Snapshot {
+            url: format!("https://example.org/{path}"),
+            title: title.to_owned(),
+            ..Default::default()
+        };
+        page.apply(state("a", "First"));
+        let old = Arc::downgrade(page.shareable_address().unwrap());
+        page.apply(state("a", "Renamed"));
+        assert!(old.upgrade().is_some());
+        page.apply(state("b", "Next"));
+        assert!(old.upgrade().is_none());
+        let current = Arc::downgrade(page.shareable_address().unwrap());
+        page.clear_session();
+        assert!(current.upgrade().is_none());
+    }
 
     #[test]
     fn a_blank_child_waits_for_its_own_document_and_only_publishes_public_visits() {

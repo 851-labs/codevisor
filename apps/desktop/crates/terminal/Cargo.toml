@@ -20,3 +20,12 @@ tokio-tungstenite.workspace = true
 unicode-width = "0.2"
 url.workspace = true
 uuid.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13"
+
+[build-dependencies]
+cc = "1"

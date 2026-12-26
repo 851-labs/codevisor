@@ -153,6 +153,14 @@ impl Session {
     pub fn workspace_path<'a>(&self, file: &'a desktop_core::WorkspaceFile) -> Option<&'a str> {
         self.owned().then(|| file.path_on(&self.client)).flatten()
     }
+
+    pub fn workspace_link(&self, link: &desktop_core::WorkspaceLink) -> Option<String> {
+        if !self.owned() {
+            return None;
+        }
+        link.address_on(&self.client)
+    }
+
     pub fn output_only(&self) -> bool {
         self.owner == Owner::Installation
     }
