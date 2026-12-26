@@ -248,6 +248,8 @@ impl Desk {
         let state = owner.server_state(&profile.read(cx).preferences);
         cx.observe_window_bounds(window, Self::resize_window)
             .detach();
+        cx.on_focus_lost(window, Self::recover_keyboard_focus)
+            .detach();
         cx.observe_window_activation(window, |desk, w, cx| {
             if desk.visible && w.is_window_active() {
                 cx.notify();

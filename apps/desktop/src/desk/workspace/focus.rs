@@ -1,5 +1,6 @@
 use crate::desk::{Desk, Destination};
-use gpui::Window;
+use gpui::{Context, Window};
+use gpui_component::WindowExt;
 
 #[derive(Default)]
 pub(in crate::desk) struct OpenFocus(u64);
@@ -29,6 +30,24 @@ impl OpenFocus {
 }
 
 impl Desk {
+    pub(in crate::desk) fn recover_keyboard_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panels_available()
+            && !window
+                .focused(cx)
+                .is_some_and(|handle| handle.is_rendered(window))
+            && window.focus_lost_restore_target(cx).as_ref() == Some(&self.focus)
+            && !window.has_active_prompt()
+            && !window.has_active_dialog(cx)
+        {
+            self.focus.focus(window, cx);
+            window.defer(cx, |window, _| window.refresh());
+        }
+    }
+
     pub(in crate::desk) fn claim_open_focus(&mut self) -> FocusRequest {
         self.open_focus.begin(self.destination())
     }
