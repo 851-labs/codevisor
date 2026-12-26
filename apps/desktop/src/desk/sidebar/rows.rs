@@ -361,12 +361,10 @@ impl Desk {
                         .cursor_pointer()
                         .child(muted("Show More", cx))
                         .on_sidebar_action(cx, |desk, _, _, cx| {
-                            let Some(archive) = desk.listing(cx).groups.into_iter().find(|group| {
-                                group.id == Id::Archive && group.more && !group.closed
-                            }) else {
+                            let Some(limit) = desk.listing(cx).next_archive_limit() else {
                                 return;
                             };
-                            desk.sections.limit = archive.roots.len() + groups::PAGE;
+                            desk.sections.limit = limit;
                             cx.notify();
                         })
                         .into_any_element(),

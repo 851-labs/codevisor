@@ -45,7 +45,12 @@ impl Desk {
         let mark = if busy {
             starting(cx)
         } else {
-            icon(IconName::Network, 15.)
+            let symbol = if request.archived() {
+                IconName::Archive
+            } else {
+                IconName::Network
+            };
+            icon(symbol, 15.)
                 .text_color(if offer.connectable {
                     cx.theme().primary
                 } else {
@@ -63,6 +68,11 @@ impl Desk {
         );
         let label = if busy {
             format!("Connecting to {} on {}", row.title, offer.machine)
+        } else if offer.connectable && request.archived() {
+            format!(
+                "Reconnect to {} to view archived workspace {}",
+                offer.machine, row.title
+            )
         } else if offer.connectable {
             format!("Reconnect to {} on {}", row.title, offer.machine)
         } else {

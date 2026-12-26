@@ -19,7 +19,7 @@ use desktop_core::{
     navigation::{Machine, Navigation, Workspace},
     sections::{Order, Sections, position},
 };
-use desktop_machines::SandboxGroup;
+use desktop_machines::{CloudArchive, SandboxGroup};
 use gpui::App;
 use placement::MainGroups;
 use saved::Memberships;
@@ -188,20 +188,17 @@ impl Desk {
         } else {
             Vec::new()
         };
-        let mut listing = Listing::with_saved(
+        Listing::with_saved(
             &sources,
             state,
             limit,
             pending,
             self.workspace_offers(),
             &self.profile.read(cx).preferences,
-        );
-        if let Some(limit) = limit
-            && !self.cloud_archives.is_empty()
-        {
-            listing.merge_kept(self, &sources, state, limit);
-        }
-        listing
+            self.cloud_archives
+                .iter()
+                .filter(|item| self.archive_visible(item)),
+        )
     }
 }
 
@@ -254,6 +251,7 @@ impl<'a> Listing<'a> {
             pending,
             &[],
             &Preferences::default(),
+            std::iter::empty(),
         )
     }
 
@@ -264,6 +262,7 @@ impl<'a> Listing<'a> {
         pending: Vec<PendingRow>,
         offers: &'a [Offer],
         preferences: &Preferences,
+        kept: impl Iterator<Item = &'a CloudArchive>,
     ) -> Self {
         let active = &sources[0];
         let pending_selection = pending.iter().find(|row| row.selected);
@@ -290,9 +289,12 @@ impl<'a> Listing<'a> {
         } else {
             active.sections
         };
-        let saved: Vec<_> = offers
+        let disconnected = offers
             .iter()
-            .filter(|offer| !machines.contains_key(offer.owner().server.as_str()))
+            .filter(|offer| !machines.contains_key(offer.owner().server.as_str()));
+        let saved: Vec<_> = disconnected
+            .clone()
+            .filter(|offer| !offer.rows().is_empty())
             .collect();
         let memberships = Memberships::new(sections, sources, &saved);
         let mut pinned = Group::new(Id::Pinned, "Pinned", state);
@@ -345,16 +347,7 @@ impl<'a> Listing<'a> {
             &mut groups,
             !sections.items.is_empty() || by_group.contains_key(&Id::List),
         );
-        if let Some(limit) = archive_limit.filter(|_| !tree.archived.is_empty()) {
-            let mut archive = Group::new(Id::Archive, "Archived", state);
-            let archive_selection =
-                selected.and_then(|id| tree.archived.iter().position(|w| tree::key(w) == id));
-            let count = limit.max(archive_selection.map_or(0, |i| i + 1));
-            archive.roots.extend(tree.archived.iter().take(count));
-            archive.more = tree.archived.len() > count;
-            groups.push(archive);
-        }
-        Self {
+        let mut listing = Self {
             archived: Vec::new(),
             tree,
             groups,
@@ -362,7 +355,11 @@ impl<'a> Listing<'a> {
             selected,
             pending: by_group,
             replacements,
+        };
+        if let Some(limit) = archive_limit {
+            listing.append_archives(sources, state, limit, kept, disconnected);
         }
+        listing
     }
 }
 
