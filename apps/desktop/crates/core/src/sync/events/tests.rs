@@ -3,6 +3,55 @@ use crate::navigation::Navigation;
 use serde_json::json;
 
 #[test]
+fn archive_restore_warnings_require_the_matching_workspace_and_server_and_advance_once() {
+    let mut events = Events::new("server", 0);
+    let mut next = 0;
+    let mut frame = |change: serde_json::Value| {
+        next += 1;
+        let mut ws = json!({
+            "id":"ws", "serverId":"server", "projectId":"project",
+            "createdAt":"initial", "isArchived":false, "archiveRestoreIncomplete":true
+        });
+        ws.as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        serde_json::to_vec(&json!({
+            "id":next, "previousEventId":next-1, "kind":"workspace.updated",
+            "serverId":"server", "subjectId":"ws", "payload":ws
+        }))
+        .unwrap()
+    };
+    for change in [
+        json!({"archiveRestoreIncomplete":false}),
+        json!({"archiveRestoreIncomplete":"true"}),
+        json!({"isArchived":true}),
+        json!({"serverId":"other"}),
+        json!({"id":"other"}),
+        json!({"createdAt":""}),
+        json!({"projectId":null}),
+    ] {
+        assert!(events.decode(&frame(change)).unwrap().is_none());
+    }
+    let warning = frame(json!({"name":"private title"}));
+    let decoded = events
+        .decode(&warning)
+        .unwrap()
+        .expect("missing incomplete restore");
+    assert!(
+        matches!(&decoded, Update::ArchiveRestoreIncomplete { workspace, project, created_at }
+        if workspace == "ws" && project == "project" && created_at == "initial")
+    );
+    assert!(!format!("{decoded:?}").contains("private title"));
+    assert!(events.decode(&warning).unwrap().is_none());
+    assert!(
+        events
+            .decode(&frame(json!({"archiveRestoreIncomplete":false})))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn account_changes_expire_model_choices_once_per_feed_event() {
     let mut events = Events::new("server", 0);
     for (index, kind) in [

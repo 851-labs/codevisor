@@ -27,6 +27,10 @@ impl Shell {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let DeskEvent::RestoreIssue { name, message } = event {
+            self.restore_issue(desk, name, message, w, cx);
+            return;
+        }
         if let DeskEvent::RunnerArchived(owner) = event {
             self.check_cloud_archives(cx);
             self.runner_archived(*owner, w, cx);
@@ -118,6 +122,7 @@ impl Shell {
                 }
             }
             DeskEvent::IdentityMismatch
+            | DeskEvent::RestoreIssue { .. }
             | DeskEvent::SandboxProfilesChanged
             | DeskEvent::SandboxRecordsChanged
             | DeskEvent::CheckCloudArchives

@@ -78,6 +78,10 @@ pub enum DeskEvent {
         refresh: bool,
     },
     IdentityMismatch,
+    RestoreIssue {
+        name: String,
+        message: String,
+    },
     RunnerArchived(desktop_core::ConnectionId),
     Peer(fleet::PeerTarget),
     ReconnectWorkspace(crate::profile::sidebar::workspaces::Request),
@@ -452,6 +456,14 @@ impl Desk {
                 cx.emit(notice);
                 return;
             }
+            Update::ArchiveRestoreIncomplete {
+                workspace,
+                project,
+                created_at,
+            } => {
+                self.restore_incomplete(&workspace, &project, &created_at, cx);
+                return;
+            }
             Update::Machine(machine) => {
                 self.update_machine(self.client.connection_id(), machine, window, cx);
                 cx.emit(fleet::PeerUpdate::Machine);
@@ -652,6 +664,9 @@ impl Desk {
                 self.refresh_bots(cx);
                 return;
             }
+        }
+        if refresh_layouts {
+            self.archives.reconcile_restores(&self.nav);
         }
         let replaced = self.reconcile_navigation(refresh_layouts, window, cx);
         self.refresh_palette_activity(cx);

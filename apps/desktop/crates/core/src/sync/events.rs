@@ -55,6 +55,7 @@ impl<'a> Events<'a> {
 
         let update = match event.kind {
             "navigation.changed" => Some(navigation(bytes, event.id)?),
+            "workspace.updated" => incomplete_restore(bytes, self.server_id),
             "bot.updated" => Some(Update::Bots),
             "harness.auth.updated" | "harness.account.updated" | "harness.lifecycle.updated" => {
                 Some(Update::Catalog)
@@ -141,6 +142,43 @@ fn payload<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> serde_json::Result<T> {
     }
 
     serde_json::from_slice::<Frame<T>>(bytes).map(|frame| frame.payload)
+}
+
+fn incomplete_restore(bytes: &[u8], server: &str) -> Option<Update> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Frame {
+        subject_id: String,
+        payload: Restored,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Restored {
+        id: String,
+        server_id: String,
+        project_id: String,
+        created_at: String,
+        is_archived: bool,
+        archive_restore_incomplete: bool,
+    }
+
+    let Frame {
+        subject_id,
+        payload: ws,
+    } = serde_json::from_slice(bytes).ok()?;
+    (ws.archive_restore_incomplete
+        && !ws.is_archived
+        && ws.server_id == server
+        && ws.id == subject_id
+        && valid_id(&ws.id)
+        && valid_id(&ws.project_id)
+        && valid_id(&ws.created_at))
+    .then_some(Update::ArchiveRestoreIncomplete {
+        workspace: ws.id,
+        project: ws.project_id,
+        created_at: ws.created_at,
+    })
 }
 
 fn navigation(bytes: &[u8], event_id: u64) -> Result<Update> {
