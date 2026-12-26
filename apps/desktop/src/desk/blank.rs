@@ -1,3 +1,4 @@
+mod opening;
 use super::{
     Desk, Direction,
     commands::{Command, tab_actions},
@@ -10,10 +11,11 @@ use crate::{
 };
 use desktop_core::Client;
 use desktop_inspector::tool_icons::{self, ToolIcon};
-use desktop_ui::{column, run};
-use gpui::{App, Context, Entity, EventEmitter, Render, Window, prelude::*, px};
+use desktop_ui::{Spinner, column, muted, run};
+use gpui::{App, Context, Entity, EventEmitter, Focusable, Render, Window, prelude::*, px};
 use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
+pub(super) use opening::Openings;
 use serde::Deserialize;
 use std::collections::HashSet;
 
@@ -95,6 +97,8 @@ fn offers(plugins: Vec<Plugin>) -> Vec<PluginTab> {
 
 pub(super) struct Blank {
     client: Client,
+    progress: Option<opening::Progress>,
+    retry: bool,
     picker: Entity<Picker>,
     actions: Vec<Command>,
     plugins: Vec<PluginTab>,
@@ -107,6 +111,7 @@ impl Blank {
     fn new(
         client: Client,
         machine: &desktop_core::navigation::Machine,
+        progress: Option<opening::Progress>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -138,6 +143,9 @@ impl Blank {
         };
         let picker = cx.new(|cx| Picker::new(items, labels, window, cx).with_inline_navigation(cx));
         cx.subscribe(&picker, |this, _, pick, cx| {
+            if this.progress.is_some() {
+                return;
+            }
             let Pick::Selected(index) = *pick else { return };
             if let Some(command) = this.actions.get(index) {
                 cx.emit(Choice::BuiltIn(*command));
@@ -148,6 +156,8 @@ impl Blank {
         .detach();
         let mut view = Self {
             client,
+            progress,
+            retry: false,
             picker,
             actions: actions.into_iter().map(|(command, _, _)| command).collect(),
             plugins: Vec::new(),
@@ -194,11 +204,20 @@ impl Blank {
 
 impl Render for Blank {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        column()
+        let center = column()
             .size_full()
             .items_center()
             .justify_center()
-            .p(px(20.))
+            .p(px(20.));
+        if let Some(progress) = self.progress {
+            return center
+                .track_focus(&self.picker.read(cx).focus_handle(cx))
+                .gap(px(8.))
+                .child(Spinner::new())
+                .child(muted(progress.label(), cx))
+                .into_any_element();
+        }
+        center
             .child(
                 column()
                     .w_full()
@@ -214,6 +233,10 @@ impl Render for Blank {
                     .shadow_md()
                     .child(self.picker.clone()),
             )
+            .when(self.retry, |center| {
+                center.child(muted("Couldn’t open this tab. Try again.", cx).mt(px(12.)))
+            })
+            .into_any_element()
     }
 }
 
@@ -232,12 +255,15 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Content {
-        let view = cx.new(|cx| Blank::new(self.client.clone(), &self.machine, window, cx));
+        let progress = self.opening_tabs.progress(&id);
+        let view =
+            cx.new(|cx| Blank::new(self.client.clone(), &self.machine, progress, window, cx));
         cx.subscribe_in(
             &view,
             window,
             move |this, sender, choice: &Choice, window, cx| {
-                if !matches!(this.views.get(&id), Some(Content::Blank(current)) if current == sender)
+                if this.opening_tabs.progress(&id).is_some()
+                    || !matches!(this.views.get(&id), Some(Content::Blank(current)) if current == sender)
                     || this
                     .current()
                     .is_none_or(|pane| pane.id != id || !LocalTab::is_blank(pane))

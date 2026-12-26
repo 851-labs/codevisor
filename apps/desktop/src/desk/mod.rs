@@ -157,6 +157,7 @@ pub struct Desk {
     pending_tool: Option<(String, String)>,
     pending: Option<Open>,
     open_focus: workspace::OpenFocus,
+    opening_tabs: blank::Openings,
     loading: bool,
     selection: selection::Selection,
     bots: Option<bots::Bots>,
@@ -362,6 +363,7 @@ impl Desk {
             pending_tool: None,
             pending: None,
             open_focus: Default::default(),
+            opening_tabs: Default::default(),
             loading: true,
             selection: Default::default(),
             bots: None,
@@ -484,6 +486,7 @@ impl Desk {
                 );
                 self.sync_runner_settings(&nav.sessions, cx);
                 self.nav = *nav;
+                self.checked_tab_writes(cx);
                 cx.emit(ProjectUpdate);
                 cx.emit(WorkspaceIndexUpdate);
                 self.publish_attention(changes, cx);

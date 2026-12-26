@@ -74,6 +74,9 @@ impl Desk {
         if self.checking_close || crate::confirm::active(cx) {
             return;
         }
+        if panes.iter().any(|pane| self.opening_tabs.writing(&pane.id)) {
+            return;
+        }
         let Some(ws) = panes
             .first()
             .and_then(|p| self.nav.workspace(&p.workspace_id))
@@ -173,6 +176,9 @@ impl Desk {
             .into_iter()
             .map(|target| {
                 let pane = self.nav.pane(&target.pane.id)?;
+                if self.opening_tabs.writing(&pane.id) {
+                    return None;
+                }
                 let ws = self.nav.workspace(&pane.workspace_id)?;
                 let stop = self.working_owner(pane, cx);
                 ((self.local_pane(pane) || !self.client.is_runner() && self.offline.is_none())

@@ -344,7 +344,10 @@ impl Desk {
         self.save(cx);
     }
 
-    fn write_document(&self, write: Write, window: &mut Window, cx: &mut Context<Self>) {
+    fn write_document(&mut self, mut write: Write, window: &mut Window, cx: &mut Context<Self>) {
+        if write.original.is_none() && !self.begin_tab_write(&write.ws, &write.id, cx) {
+            write.id = Uuid::new_v4().to_string();
+        }
         let client = self.client.clone();
         let endpoint = pane_endpoint(&write.ws, &write.id);
         let replace = write.original.is_some();
@@ -364,11 +367,15 @@ impl Desk {
                 }
             },
             move |desk, result, w, cx| {
-                match result {
-                    Ok(pane) => desk.accept_document(&write, pane, w, cx),
-                    Err(e) => {
-                        desk.notice = Some(format!("Could not open file. {e}"));
-                        desk.refresh();
+                if replace
+                    || !desk.checking_tab_write(&write.ws, &write.id, result.as_ref().ok(), cx)
+                {
+                    match result {
+                        Ok(pane) => desk.accept_document(&write, pane, w, cx),
+                        Err(e) => {
+                            desk.notice = Some(format!("Could not open file. {e}"));
+                            desk.refresh();
+                        }
                     }
                 }
                 desk.documents.finish(&write.ws);

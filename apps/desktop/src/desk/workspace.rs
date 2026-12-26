@@ -215,6 +215,9 @@ impl Desk {
             self.open_runner_tab(&workspace, &id, tab, placement, window, cx);
             return;
         }
+        if !self.begin_tab_write(&workspace, &id, cx) {
+            return;
+        }
         let focus = matches!(placement, Placement::Focus(_) | Placement::Reopen(_))
             .then(|| self.claim_open_focus());
         let link = tab.link.take();
@@ -230,6 +233,9 @@ impl Desk {
             cx,
             async move { client.put::<Pane>(&path, &body).await },
             move |this, result, window, cx| {
+                if this.checking_tab_write(&workspace, &id, result.as_ref().ok(), cx) {
+                    return;
+                }
                 let popup = this.browser_tabs.take_popup(&id);
                 this.finish_plugin_open(&id, result.as_ref().ok(), window, cx);
                 match result {
