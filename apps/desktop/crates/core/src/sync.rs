@@ -226,6 +226,36 @@ impl Delta {
         nav.active_imports() != nav.imports_with_sessions(self.sessions().iter().chain(unchanged))
     }
 
+    pub fn affects_workspace_search(&self, nav: &Navigation) -> bool {
+        if self.complete
+            || !self.changes.projects.is_empty()
+            || !self.changes.workspaces.is_empty()
+            || self.deleted.iter().any(|row| row.table != Table::Checkouts)
+            || self.changes.panes.iter().any(|pane| {
+                pane.session_id().is_some()
+                    || nav
+                        .pane(&pane.id)
+                        .and_then(|old| old.session_id())
+                        .is_some()
+            })
+        {
+            return true;
+        }
+        let [next] = self.sessions() else {
+            return !self.sessions().is_empty();
+        };
+        nav.session(&next.id).is_none_or(|old| {
+            old.id != next.id
+                || old.workspace_id != next.workspace_id
+                || old.created_at != next.created_at
+                || old.created_by_agent_id != next.created_by_agent_id
+                || old.created_by_agent_machine_id != next.created_by_agent_machine_id
+                || old.forked_from_agent_id != next.forked_from_agent_id
+                || old.forked_from_agent_machine_id != next.forked_from_agent_machine_id
+                || old.is_detached != next.is_detached
+        })
+    }
+
     pub fn affects_projects(&self) -> bool {
         self.complete
             || !self.changes.projects.is_empty()

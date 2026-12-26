@@ -90,7 +90,8 @@ impl Palette {
                 let hit = &self.results.items[cursor];
                 let choice = hit.choice(&self.sections);
                 let index = hit.index;
-                let active = self.cursor == cursor;
+                let active = self.cursor == Some(cursor);
+                let revision = self.revision;
                 let last = position + 1 == self.results.rows.len();
                 let option = row()
                     .id(("palette-item", index))
@@ -99,8 +100,8 @@ impl Palette {
                     .aria_position_in_set(cursor + 1)
                     .aria_size_of_set(self.results.items.len())
                     .aria_selected(active)
-                    .when(!choice.subtitle.is_empty(), |item| {
-                        item.aria_description(choice.subtitle.clone())
+                    .when_some(choice.description(), |item, description| {
+                        item.aria_description(description)
                     })
                     .cursor_pointer()
                     .w_full()
@@ -116,6 +117,14 @@ impl Palette {
                     })
                     .child(glyph(&choice.glyph, active, cx))
                     .child(label(choice, active, cx))
+                    .when_some(choice.status, |item, status| {
+                        item.child(
+                            div()
+                                .flex_none()
+                                .text_color(secondary(active, cx))
+                                .child(status),
+                        )
+                    })
                     .when_some(choice.shortcut.as_ref(), |item, shortcut| {
                         let text = shortcuts::label(shortcut, cfg!(target_os = "macos"));
                         item.aria_keyshortcuts(text.clone()).child(
@@ -127,10 +136,16 @@ impl Palette {
                     })
                     .on_mouse_move(
                         cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
-                            this.hover(cursor, event.position, cx)
+                            if revision == this.revision {
+                                this.hover(cursor, event.position, cx)
+                            }
                         }),
                     )
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(Pick::Selected(index))));
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if revision == this.revision {
+                            cx.emit(Pick::Selected(index));
+                        }
+                    }));
                 div()
                     .w_full()
                     .when(last, |view| view.pb(px(LIST_INSET)))

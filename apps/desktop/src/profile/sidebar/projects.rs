@@ -111,7 +111,11 @@ impl Scope {
         })
     }
 
-    fn overlaps(&self, other: &Self) -> bool {
+    pub(crate) fn owner(&self) -> &Owner {
+        &self.owner
+    }
+
+    pub(super) fn overlaps(&self, other: &Self) -> bool {
         self.device == other.device
             || self.owner.server.eq_ignore_ascii_case(&other.owner.server)
             || self
@@ -123,7 +127,22 @@ impl Scope {
 }
 
 impl Fleet<'_> {
-    fn allows(&self, host: &Scope) -> bool {
+    pub(super) fn revoked(&self, host: &Scope) -> bool {
+        host.account != self.account
+            || self.access.changed_keys.contains(&host.device)
+            || self.access.sandboxes.contains_key(&host.device)
+            || self
+                .access
+                .verified_keys
+                .get(&host.device)
+                .is_some_and(|key| host.pin.as_ref() != Some(key))
+            || self
+                .online
+                .iter()
+                .any(|(connected, _)| connected != host && connected.overlaps(host))
+    }
+
+    pub(super) fn allows(&self, host: &Scope) -> bool {
         Scope::verified(self.account, &host.owner, &host.device, self.access).as_ref() == Some(host)
             && !self
                 .online
@@ -137,11 +156,11 @@ impl Fleet<'_> {
         (matching.next().is_none() && self.allows(host)).then_some(endpoint)
     }
 
-    fn offline(&self, host: &Scope) -> bool {
+    pub(super) fn offline(&self, host: &Scope) -> bool {
         self.allows(host) && !self.online.iter().any(|(scope, _)| scope == host)
     }
 
-    fn host(&self, connection: ConnectionId) -> Option<&Scope> {
+    pub(super) fn host(&self, connection: ConnectionId) -> Option<&Scope> {
         let (scope, _) = self
             .online
             .iter()
@@ -174,20 +193,7 @@ impl Registry {
     }
 
     pub fn reconcile(&mut self, fleet: &Fleet) {
-        self.prune(|host| {
-            host.account != fleet.account
-                || fleet.access.changed_keys.contains(&host.device)
-                || fleet.access.sandboxes.contains_key(&host.device)
-                || fleet
-                    .access
-                    .verified_keys
-                    .get(&host.device)
-                    .is_some_and(|key| host.pin.as_ref() != Some(key))
-                || fleet
-                    .online
-                    .iter()
-                    .any(|(connected, _)| connected != host && connected.overlaps(host))
-        });
+        self.prune(|host| fleet.revoked(host));
     }
 
     pub fn observe(&mut self, fleet: &Fleet, connection: ConnectionId, inventory: Inventory) {

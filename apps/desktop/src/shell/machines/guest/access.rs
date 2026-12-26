@@ -36,7 +36,7 @@ impl Shell {
                 let desk = server.desk.read(cx);
                 let client = desk.connected_client();
                 let connection = client.connection_id();
-                if !desk.accepts_bot_list(connection) || !desk.includes_peer_bots() {
+                if !desk.accepts_bot_list(connection) || !desk.participates_in_fleet() {
                     return None;
                 }
                 let device = match &server.device {

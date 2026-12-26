@@ -18,7 +18,7 @@ impl Desk {
             && !self.loading
             && self.offline.is_none()
             && !self.modal_open()
-            && self.includes_peer_bots()
+            && self.participates_in_fleet()
     }
 
     pub(crate) fn can_rejoin(&self, cx: &App, request: &ConnectBot) -> bool {

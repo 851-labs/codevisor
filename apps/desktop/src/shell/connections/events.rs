@@ -13,6 +13,7 @@ impl Shell {
         .detach();
         self.watch_bot_lists(desk, w, cx);
         cx.subscribe(desk, Self::projects_changed).detach();
+        cx.subscribe(desk, Self::workspace_index_changed).detach();
         cx.subscribe_in(desk, w, Self::chat_notification).detach();
         cx.subscribe_in(desk, w, Self::harness_notice).detach();
 
@@ -80,6 +81,9 @@ impl Shell {
             return;
         }
         match event {
+            DeskEvent::ReconnectWorkspace(request) => {
+                self.connect_saved_workspace(desk, request, cx)
+            }
             DeskEvent::Peer(target) => {
                 let peer = self.desks.iter().position(|entry| {
                     &entry.desk != desk

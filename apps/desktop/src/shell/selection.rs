@@ -13,16 +13,18 @@ impl Shell {
         if self.continue_bot_connection(&source, window, cx) {
             return;
         }
-        let Some(plan) = source.read(cx).selection_plan(
-            |device| {
-                self.restoring_cloud.is_some()
-                    || self.account.as_ref().is_some_and(|a| {
-                        a.read(cx).restoring_session() || a.read(cx).destination_pending(device)
-                    })
-                    || self.machines.connecting(device)
-            },
-            cx,
-        ) else {
+        let Some(plan) = self.connected_workspace_plan(&source, cx).or_else(|| {
+            source.read(cx).selection_plan(
+                |device| {
+                    self.restoring_cloud.is_some()
+                        || self.account.as_ref().is_some_and(|a| {
+                            a.read(cx).restoring_session() || a.read(cx).destination_pending(device)
+                        })
+                        || self.machines.connecting(device)
+                },
+                cx,
+            )
+        }) else {
             return;
         };
 

@@ -39,7 +39,7 @@ impl Shell {
             .iter()
             .filter_map(|entry| {
                 let desk = entry.desk.read(cx);
-                desk.includes_peer_bots().then(|| desk.owner())
+                desk.participates_in_fleet().then(|| desk.owner())
             })
             .collect()
     }
@@ -87,7 +87,7 @@ impl Shell {
             return;
         };
         if sender.bot_list() != desk.bot_list()
-            && (!sender.includes_peer_bots() || !desk.includes_peer_bots())
+            && (!sender.participates_in_fleet() || !desk.participates_in_fleet())
         {
             return;
         }

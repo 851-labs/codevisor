@@ -4,6 +4,19 @@ use desktop_core::{ConnectionId, sections::Sections};
 use gpui::{App, Context};
 
 impl Desk {
+    pub(crate) fn searchable_workspaces<'a>(
+        desks: impl Iterator<Item = &'a Self>,
+    ) -> std::collections::HashSet<(&'a str, &'a str)> {
+        let sources = desks
+            .map(|desk| (desk.machine.id.as_str(), &desk.nav, &desk.state))
+            .collect::<Vec<_>>();
+        let tree = super::tree::Tree::build(&sources, None);
+        tree.rows(&tree.roots)
+            .into_iter()
+            .map(|(ws, _)| super::tree::key(ws))
+            .collect()
+    }
+
     pub(in crate::desk) fn sidebar_desks<'a>(
         &'a self,
         cx: &'a App,

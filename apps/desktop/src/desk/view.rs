@@ -302,6 +302,38 @@ impl Render for Desk {
                         None => d.child(self.toolbar(cx)),
                     })
                     .when_some(
+                        self.connecting_workspace().map(|s| s.row().title.clone()),
+                        |d, title| {
+                            d.child(
+                                row()
+                                    .px_3()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .truncate()
+                                            .child(format!("Reconnecting to {title}…")),
+                                    )
+                                    .child(
+                                        keyboard_button(
+                                            tool(
+                                                "cancel-workspace-connect",
+                                                "Cancel",
+                                                IconName::X,
+                                                cx,
+                                            ),
+                                            cx,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.cancel_workspace_connection(cx);
+                                            }),
+                                        ),
+                                    ),
+                            )
+                        },
+                    )
+                    .when_some(
                         self.offline.clone().or_else(|| self.notice.clone()),
                         |d, msg| {
                             d.child(

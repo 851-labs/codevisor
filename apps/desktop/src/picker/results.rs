@@ -36,6 +36,7 @@ pub(crate) struct Choice {
     pub(super) glyph: Glyph,
     workspace: Option<(ConnectionId, String)>,
     pub(super) shortcut: Option<KeybindingKeystroke>,
+    pub(super) status: Option<&'static str>,
     terms: Vec<String>,
 }
 
@@ -49,12 +50,27 @@ impl Choice {
             workspace: None,
             subtitle: String::new(),
             shortcut: None,
+            status: None,
         }
     }
 
     pub(crate) fn alias(mut self, term: &str) -> Self {
         self.terms.push(fold(term));
         self
+    }
+
+    pub(crate) fn status(mut self, status: &'static str) -> Self {
+        self.status = Some(status);
+        self.alias(status)
+    }
+
+    pub(super) fn description(&self) -> Option<String> {
+        match (self.subtitle.is_empty(), self.status) {
+            (true, None) => None,
+            (true, Some(status)) => Some(status.into()),
+            (false, None) => Some(self.subtitle.clone()),
+            (false, Some(status)) => Some(format!("{} · {status}", self.subtitle)),
+        }
     }
 
     pub(crate) fn workspace(mut self, owner: ConnectionId, id: &str) -> Self {
@@ -265,6 +281,23 @@ mod tests {
 
     fn item(title: &str) -> Choice {
         Choice::new(title, IconName::Search)
+    }
+
+    #[test]
+    fn workspace_connection_status_is_separate_searchable_and_announced() {
+        let choice = item("A very long title")
+            .details(["Machine", "Project"])
+            .status("Reconnect");
+        assert_eq!(
+            choice.description().as_deref(),
+            Some("Machine · Project · Reconnect")
+        );
+        assert_eq!(choice.subtitle, "Machine · Project");
+        let sections = [section("Disconnected Workspaces", vec![choice])];
+        for term in ["Machine", "Project", "RECONNECT", "long title"] {
+            assert_eq!(Results::filter(&sections, term).selected(0), Some(0));
+        }
+        assert_eq!(Results::filter(&sections, "Offline").selected(0), None);
     }
 
     #[test]

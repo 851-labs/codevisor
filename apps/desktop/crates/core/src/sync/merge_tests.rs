@@ -223,3 +223,38 @@ fn imported_projects_refresh_only_when_their_visibility_changes() {
     nav.projects[0].origin = None;
     assert!(!change.affects_project_list(&nav));
 }
+
+#[test]
+fn workspace_search_ignores_status_updates_and_reindexes_parentage_and_membership() {
+    let nav = initial();
+    let changed = |value| batch(2, value).affects_workspace_search(&nav);
+    let mut update = session("one", "New title");
+    update["unreadCount"] = json!(1);
+    assert!(!changed(json!({"sessions":[update]})));
+    assert!(!changed(json!({"checkouts":[{"id":"one","path":"/new"}]})));
+    assert!(!changed(json!({"panes":[terminal("x", "3", false)]})));
+    for (key, value) in [
+        ("workspaceId", json!("b")),
+        ("createdByAgentId", json!("two")),
+        ("createdByAgentMachineId", json!("server")),
+        ("forkedFromAgentId", json!("sibling")),
+        ("isDetached", json!(true)),
+    ] {
+        let mut child = update.clone();
+        child[key] = value;
+        assert!(changed(json!({"sessions":[child]})), "{key}");
+    }
+    assert!(changed(json!({"workspaces":[workspace("a","2")]})));
+    assert!(changed(
+        json!({"projects":[{"id":"p","name":"Renamed","locations":[]}]})
+    ));
+    assert!(changed(
+        json!({"deleted":[{"table":"workspaces","id":"a"}]})
+    ));
+    assert!(changed(
+        json!({"deleted":[{"table":"sessions","id":"one"}]})
+    ));
+    assert!(changed(
+        json!({"deleted":[{"table":"workspace_panes","id":"x"}]})
+    ));
+}

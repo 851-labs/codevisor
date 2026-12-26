@@ -34,7 +34,31 @@ impl Desk {
             )
         });
         catalog.section("Go to Bot", bots);
+    }
+
+    pub(in crate::desk::commands) fn workspace_destinations(
+        &self,
+        catalog: &mut Catalog,
+        cx: &App,
+    ) {
         catalog.section("Go to Workspace", self.workspace_entries(cx));
+        catalog.section(
+            "Disconnected Workspaces",
+            self.workspace_offers.iter().flat_map(|offer| {
+                offer.requests().map(|request| {
+                    let row = request.row();
+                    let state = if offer.connectable {
+                        "Reconnect"
+                    } else {
+                        "Offline"
+                    };
+                    let choice = Choice::new(&row.title, IconName::Network)
+                        .details([offer.machine.as_str(), row.project_name.as_str()])
+                        .status(state);
+                    (choice, Target::Reconnect(request))
+                })
+            }),
+        );
     }
 
     pub(in crate::desk) fn refresh_palette_activity(&self, cx: &mut Context<Self>) {

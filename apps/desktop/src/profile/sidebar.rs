@@ -1,5 +1,6 @@
 mod bots;
 pub(crate) mod projects;
+pub(crate) mod workspaces;
 pub(crate) use bots::BotAccess;
 use desktop_core::navigation::Machine;
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
@@ -263,6 +264,12 @@ impl Memory {
 pub(crate) struct Selections {
     #[serde(default, deserialize_with = "preference")]
     pub bot_lists_v1: bots::BotLists,
+    #[serde(
+        default,
+        deserialize_with = "preference",
+        skip_serializing_if = "workspaces::Index::is_empty"
+    )]
+    pub workspace_search_v1: workspaces::Index,
     #[serde(deserialize_with = "preference")]
     fleet: Memory,
     #[serde(deserialize_with = "preference")]
@@ -284,6 +291,7 @@ impl Selections {
     }
 
     pub fn signed_out(&mut self) {
+        self.workspace_search_v1 = Default::default();
         self.bot_lists_v1.remove(|owner| owner.device().is_some());
         if let Some(workspace) = self
             .fleet
