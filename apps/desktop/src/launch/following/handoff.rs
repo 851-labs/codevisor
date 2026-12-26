@@ -36,7 +36,7 @@ impl Launcher {
     fn settings_route(&self, pane: &Pane, connection: ConnectionId) -> Option<Client> {
         let draft = &self.draft;
         let settings = draft.next.settings.as_ref()?;
-        let opening = self.selection.model()?;
+        let opening = self.opening_controls().model()?;
         if self.connection() != Some(connection)
             || self.runner_destination()
             || draft.sandbox.is_some()

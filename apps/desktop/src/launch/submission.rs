@@ -3,7 +3,7 @@ mod copying;
 pub(super) use checkout::Checkout;
 
 use super::{
-    Chat, Identity, LaunchEvent, Launcher, Promotion,
+    ActiveDraft, Chat, Identity, LaunchEvent, Launcher, ModelSelection, Promotion,
     start::{Prepared, Start},
     updates::Hold,
 };
@@ -12,6 +12,29 @@ use desktop_core::navigation::Pane;
 use desktop_machines::CloudSession;
 use desktop_ui::run_in;
 use gpui::{Context, Window};
+
+impl ModelSelection {
+    pub(in crate::launch) fn opening_chat(&self, draft: &ActiveDraft, text: String) -> Chat {
+        let (harness, settings) = if let Some(saved) = draft.identity.runner_config() {
+            ("codex".to_owned(), saved.clone())
+        } else if let Some(model) = self.model() {
+            (model.harness.clone(), model.selections(&draft.parameters))
+        } else if let Self::Prepared { harness, .. } = self {
+            (harness.clone(), draft.parameters.clone())
+        } else {
+            (
+                draft.harness().unwrap_or_default().to_owned(),
+                Default::default(),
+            )
+        };
+        Chat {
+            ids: draft.identity.clone(),
+            harness,
+            settings,
+            text,
+        }
+    }
+}
 
 impl Launcher {
     pub(super) fn unsupported_goal(&self) -> bool {
@@ -84,10 +107,19 @@ impl Launcher {
         if self.accept_command(window, cx) || !self.can_submit(cx) {
             return;
         }
-        if !self.draft.identity.configuration_bound() && !self.selection.ready() {
-            self.show_picker(PickerKind::Models, window, cx);
-            return;
-        }
+        let default_model = if self.draft.identity.configuration_bound() || self.selection.ready() {
+            None
+        } else {
+            let Some(default) = self.selection.default_for_send(
+                &self.catalog,
+                &self.draft,
+                self.runner_destination(),
+            ) else {
+                self.show_picker(PickerKind::Models, window, cx);
+                return;
+            };
+            Some(default)
+        };
         if !self.promotion.ready() {
             return;
         }
@@ -96,32 +128,16 @@ impl Launcher {
             self.draft.expected_files = None;
             return;
         }
+        self.begin_following(default_model, window, cx);
         if self.draft.expected_files.is_some() {
             self.wait_for_copies(window, cx);
             return;
         }
-        self.open_chat(false, window, cx);
+        self.open_chat(window, cx);
     }
 
-    fn open_chat(&mut self, following: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = composer::prompt(self.editor.read(cx)).trim().to_owned();
-        let model = self.selection.model();
-        let (harness, settings) = if let Some(saved) = self.draft.identity.runner_config() {
-            ("codex".to_owned(), saved.clone())
-        } else if let Some(model) = model {
-            (
-                model.harness.clone(),
-                model.selections(&self.draft.parameters),
-            )
-        } else {
-            let harness = self
-                .draft
-                .preferred
-                .as_ref()
-                .map(|(id, _)| id.clone())
-                .unwrap_or_default();
-            (harness, Default::default())
-        };
         let request = Start {
             worktree_attempt: self.draft.identity.worktree_attempt(),
             guest: None,
@@ -132,21 +148,13 @@ impl Launcher {
             target: self.draft.target.clone(),
             goal: self.draft.goal,
             mode: self.draft.mode.clone(),
-            model_field: model.and_then(|model| model.field.clone()),
-            chat: Chat {
-                ids: self.draft.identity.clone(),
-                harness,
-                settings,
-                text,
-            },
+            model_field: self.selection.model().and_then(|model| model.field.clone()),
+            chat: self.selection.opening_chat(&self.draft, text),
         };
         self.resolving = None;
         self.worktree = None;
         self.send_error = None;
         self.error = None;
-        if !following {
-            self.begin_following(window, cx);
-        }
         if let Some(missing) = self.draft.target.missing() {
             self.setup_checkout(missing.clone(), request, window, cx);
             return;

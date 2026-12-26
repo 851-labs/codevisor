@@ -12,7 +12,7 @@ impl Launcher {
             && !self.runner_destination()
             && self.routed()
             && self.draft.sandbox.is_none()
-            && self.selection.ready()
+            && self.opening_controls().ready()
             && self.catalog.current()
     }
 
@@ -21,7 +21,7 @@ impl Launcher {
             return None;
         }
         if self.draft.next.settings.is_none() {
-            Some(&self.selection)
+            Some(self.opening_controls())
         } else {
             Some(&self.following.as_ref()?.selection)
         }
@@ -45,7 +45,7 @@ impl Launcher {
         let Some(current) = self.next_selection() else {
             return;
         };
-        let Some(opening) = self.selection.model() else {
+        let Some(opening) = self.opening_controls().model() else {
             return;
         };
         let Some(mut changes) = self
@@ -130,7 +130,7 @@ impl Launcher {
         let Some(settings) = self.draft.next.settings.as_ref() else {
             return;
         };
-        let Some(opening) = self.selection.model() else {
+        let Some(opening) = self.opening_controls().model() else {
             return;
         };
         let Some(model) = settings.selected(&self.catalog, opening) else {
@@ -181,11 +181,9 @@ impl Launcher {
         let Some(settings) = self.draft.next.settings.as_ref() else {
             return;
         };
-        let Some(next) = self.following.as_mut() else {
-            return;
-        };
-        let config = if self.selection.model() == Some(&model) {
-            self.selection.config().cloned()
+        let opening = self.opening_controls();
+        let config = if opening.model() == Some(&model) {
+            opening.config().cloned()
         } else {
             let mut fresh = ComposerConfig::resolve_draft(
                 &self.catalog,
@@ -194,14 +192,14 @@ impl Launcher {
                 &mut Default::default(),
             );
             if let Some(config) = fresh.as_mut()
-                && let Some(mode) = self
-                    .selection
-                    .config()
-                    .and_then(ComposerConfig::current_mode)
+                && let Some(mode) = opening.config().and_then(ComposerConfig::current_mode)
             {
                 config.set_mode(mode);
             }
             fresh
+        };
+        let Some(next) = self.following.as_mut() else {
+            return;
         };
         next.selection = match config.and_then(|config| settings.restore(config)) {
             Some(config) => ModelSelection::Ready {

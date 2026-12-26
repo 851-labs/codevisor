@@ -156,6 +156,7 @@ impl Launcher {
 
     pub(super) fn begin_send(&mut self, cx: &mut Context<Self>) -> bool {
         self.draft.identity.begin();
+        self.selection.remember_prepared(&mut self.draft);
         self.save_draft(cx);
         if self.draft.target.pane().is_some() {
             return true;

@@ -124,7 +124,6 @@ impl Launcher {
         };
         self.send_error = None;
         self.error = None;
-        self.begin_following(window, cx);
         self.sending = Some(desktop_ui::run_in(
             window,
             cx,
@@ -144,7 +143,7 @@ impl Launcher {
                     || !this.promotion.ready()
                     || !this.routed()
                     || this.runner_destination()
-                    || !this.selection.ready()
+                    || !this.opening_controls().ready()
                     || !this.can_submit(cx)
                 {
                     this.failed(
@@ -158,7 +157,7 @@ impl Launcher {
                 }
                 this.draft.expected_files = None;
                 this.save_draft(cx);
-                this.open_chat(true, window, cx);
+                this.open_chat(window, cx);
             },
         ));
         cx.notify();
