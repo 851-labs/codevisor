@@ -2,7 +2,6 @@ mod refresh;
 pub(crate) use refresh::Refresh;
 use std::time::Duration;
 
-use desktop_core::segment;
 use desktop_transcript::{SessionSummaryUpdate, TranscriptPane};
 use desktop_ui::run;
 use gpui::{Context, Entity, Window};
@@ -233,15 +232,12 @@ impl ChatPane {
         let Some(detail) = &self.detail else {
             return;
         };
-        let path = format!(
-            "/v1/composer-skills?projectId={}&sessionId={}",
-            segment(&detail.session.project_id),
-            segment(&self.session_id)
-        );
+        let project = detail.session.project_id.clone();
+        let session = self.session_id.clone();
         let client = self.api.client.clone();
         self.skills_task = Some(run(
             cx,
-            async move { client.get::<ComposerSkills>(&path).await },
+            async move { ComposerSkills::load(&client, Some(&project), Some(&session)).await },
             |this, result, cx| {
                 this.skills_task = None;
                 if let Ok(catalog) = result {

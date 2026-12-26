@@ -3,9 +3,9 @@ use crate::{
     config::{Configuration, Pick},
     model_picker::{Catalog, Model, PickerEvent, PickerKind, PickerMenu, capability_path},
     navigation::{Cursor, Move, Navigation},
-    slash::{self, Availability, Command, Commands, Item, Token},
+    slash::{Availability, Command, Commands, ComposerSkills, Item, Token},
 };
-use desktop_core::{Client, segment};
+use desktop_core::Client;
 use gpui::{Context, Window};
 use gpui_component::input::TextareaState;
 use std::collections::BTreeMap;
@@ -102,29 +102,6 @@ fn event(pick: Pick) -> PickerEvent {
 }
 
 #[derive(Default)]
-pub struct ComposerSkills(Vec<slash::Skill>);
-
-impl ComposerSkills {
-    pub async fn load(
-        client: &Client,
-        project: Option<&str>,
-        session: Option<&str>,
-    ) -> anyhow::Result<Self> {
-        let mut path = String::from("/v1/composer-skills");
-        if let Some(project) = project {
-            path.push_str(&format!("?projectId={}", segment(project)));
-        }
-        if let Some(session) = session {
-            let join = if project.is_some() { '&' } else { '?' };
-            path.push_str(&format!("{join}sessionId={}", segment(session)));
-        }
-        Ok(Self(
-            client.get::<slash::ComposerSkills>(&path).await?.skills,
-        ))
-    }
-}
-
-#[derive(Default)]
 pub struct Suggestions {
     commands: Commands,
     token: Option<Token>,
@@ -140,11 +117,11 @@ pub enum Selection {
 }
 
 impl Suggestions {
-    pub fn merge(&mut self, catalog: &Catalog, harness: Option<&str>, skills: &ComposerSkills) {
+    pub fn merge(&mut self, catalog: &Catalog, harness: Option<&str>, extra: &ComposerSkills) {
         let native = harness
             .and_then(|harness| catalog.capability(harness))
             .and_then(|cap| cap.skills.as_ref());
-        self.commands = Commands::merge(native, &skills.0);
+        self.commands = Commands::merge(native, &extra.skills);
     }
 
     pub fn track(&mut self, editor: &TextareaState) -> bool {
@@ -247,6 +224,8 @@ mod tests {
     use gpui_component::input::Rope;
     use serde_json::json;
 
+    mod compatibility;
+
     fn fixture() -> (Catalog, Model) {
         let catalog: Catalog = serde_json::from_value(json!({"harnesses":[
             {"harness":{"id":"unavailable","enabled":false}},
@@ -284,13 +263,11 @@ mod tests {
     fn first_send_combines_native_skills_and_project_extras_without_live_chat_commands() {
         let (catalog, model) = fixture();
         let config = ComposerConfig::resolve(&catalog, &model, &mut BTreeMap::new()).unwrap();
-        let extra = ComposerSkills(
-            serde_json::from_value(json!([
-                {"name":"Review","description":"Duplicate"},
-                {"name":"ship","description":"Publish changes"}
-            ]))
-            .unwrap(),
-        );
+        let extra = serde_json::from_value(json!({"skills":[
+            {"name":"Review","description":"Duplicate"},
+            {"name":"ship","description":"Publish changes"}
+        ]}))
+        .unwrap();
         let mut menu = Suggestions::default();
         menu.merge(&catalog, Some(&model.harness), &extra);
         assert_eq!(
