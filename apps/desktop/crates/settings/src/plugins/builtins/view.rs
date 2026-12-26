@@ -1,7 +1,7 @@
 use super::*;
 use actions::Request;
 use desktop_ui::Spinner;
-use general::{ACCESSIBILITY, PermissionLink, SCREEN_RECORDING};
+use desktop_ui::permissions::{ACCESSIBILITY, PermissionLink, SCREEN_RECORDING};
 use gpui_component::tooltip::Tooltip;
 use gpui_kit_assets::IconName;
 
@@ -41,6 +41,16 @@ impl Machine {
                 setup,
             } if target.active(ui.pane) => target.controls(ui, availability, *setup),
             State::Offline => ui.line(self.name.clone(), "Unreachable"),
+            State::Direct { .. } => ui
+                .line(
+                    self.name.clone(),
+                    "Manage this plugin on that machine or connect through Codevisor Cloud.",
+                )
+                .child(ui.button(
+                    format!("connect-machine-{index}"),
+                    "Machines…",
+                    Action::go(Page::Tab(SettingsTab::Machines)),
+                )),
             State::Failed => ui
                 .line(
                     self.name.clone(),
@@ -72,28 +82,23 @@ impl Machine {
     }
 
     fn permissions(&self, ui: &Ui, rows: &mut Vec<Div>) {
-        let State::Ready { target, setup, .. } = &self.state else {
-            return;
-        };
-        if !target.active(ui.pane) {
-            return;
-        }
-        match setup {
-            Setup::LocalMac => {
+        match &self.state {
+            State::Ready { target, setup:Setup::LocalMac, .. } if target.active(ui.pane) => {
                 rows.push(target.permission(
-                    ui, ACCESSIBILITY, IconName::CircleUser, "Reads on-screen text and controls",
+                    ui, ACCESSIBILITY, IconName::CircleUser, "Required to read and interact with controls",
                 ));
                 rows.push(target.permission(
-                    ui, SCREEN_RECORDING, IconName::Eye, "Sees app windows",
+                    ui, SCREEN_RECORDING, IconName::Eye, "Needed to see app windows",
                 ));
                 rows.push(ui.note(format!(
                     "In System Settings, allow access for the Codevisor app running Computer Use on {}. Restart that app after changing Screen Recording.",
                     self.name
                 )));
             }
-            Setup::RemoteMac => rows.push(ui.line(
+            State::Ready { target, .. } if !target.active(ui.pane) => (),
+            State::Ready {setup:Setup::RemoteMac,..} | State::Direct {mac_permissions:true} => rows.push(ui.line(
                 self.name.clone(),
-                "On that Mac, open System Settings → Privacy & Security. Allow Accessibility and Screen Recording for Codevisor, then restart Codevisor there.",
+                "On that Mac, open System Settings → Privacy & Security. Enable Accessibility for Codevisor. To see app windows, also grant Screen Recording and restart Codevisor there.",
             )),
             _ => (),
         }
@@ -168,10 +173,13 @@ impl Target {
         let allow = ui
             .button(
                 format!("allow-{}-{}", self.host.id, link.title),
-                "Allow…",
+                "Open Settings…",
                 self.action(ui, Request::Permission(link)),
             )
-            .accessibility_label(format!("Allow {} on {}", link.title, self.host.name))
+            .accessibility_label(format!(
+                "Open {} settings on {}",
+                link.title, self.host.name
+            ))
             .tooltip(format!("Open {} in System Settings", link.title));
         row()
             .gap(px(12.))

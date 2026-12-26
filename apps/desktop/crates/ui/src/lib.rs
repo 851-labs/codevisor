@@ -8,6 +8,7 @@ mod local_network;
 pub use local_network::LocalNetwork;
 #[cfg(target_os = "macos")]
 mod native;
+pub mod permissions;
 mod picker;
 #[cfg(feature = "pointer")]
 pub mod pointer;

@@ -1,5 +1,5 @@
 use super::*;
-use general::PermissionLink;
+use desktop_ui::permissions::PermissionLink;
 
 #[derive(Clone, Copy)]
 pub(super) enum Request {
@@ -216,7 +216,8 @@ mod tests {
         ] {
             let setup = Setup::computer(platform, host, mac);
             assert_eq!(setup, expected);
-            for link in [general::ACCESSIBILITY, general::SCREEN_RECORDING] {
+            use desktop_ui::permissions::{ACCESSIBILITY, SCREEN_RECORDING};
+            for link in [ACCESSIBILITY, SCREEN_RECORDING] {
                 let permission = Request::Permission(link);
                 let operation = permission.resolve(Tool::Computer, Switch::Off, setup);
                 assert_eq!(

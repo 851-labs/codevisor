@@ -1,4 +1,5 @@
 mod archive;
+mod computer;
 mod model;
 #[cfg(test)]
 mod tests;
@@ -6,7 +7,7 @@ mod view;
 
 use self::{
     archive::Archive,
-    model::{Action, Card, Mode, permission_answer},
+    model::{Action, Card, Mode},
 };
 use crate::ChatPane;
 use desktop_core::{
@@ -16,13 +17,7 @@ use desktop_core::{
 use desktop_transcript::question::Setup;
 use desktop_ui::run;
 use gpui::{Context, FocusHandle, Task, Window};
-use serde::Deserialize;
 use std::time::Duration;
-
-#[derive(Deserialize)]
-struct Machine {
-    name: String,
-}
 
 enum Presentation {
     Current(Mode),
@@ -114,32 +109,42 @@ enum Sheet {
 
 impl Flow {
     pub fn new(kind: Setup, client: Client, cx: &mut Context<ChatPane>) -> Self {
-        let mac = cfg!(target_os = "macos");
-        let mode = Mode::new(kind, client.is_remote(), mac);
-        let machine = if kind == Setup::ComputerUse || (mac && !client.is_remote()) {
-            "the Mac running this chat"
-        } else {
-            "the machine running this chat"
-        };
+        let remote = client.is_remote();
+        let mode = Mode::new(kind, remote);
         let watch = mode
             .watches_chrome()
             .then(|| watch_chrome(client.clone(), Duration::ZERO, cx));
         let name = run(
             cx,
-            async move { client.get::<Machine>("/v1/info").await },
-            |pane, info, cx| {
-                if let Some(flow) = &mut pane.setup
-                    && let Ok(info) = info
+            async move { client.verified_machine().await },
+            move |pane, info, cx| {
+                let Some(flow) = &mut pane.setup else { return };
+                if kind == Setup::ComputerUse {
+                    let platform = info.as_ref().ok().map(|host| host.platform.as_str());
+                    let mode = Mode::computer(platform, remote, cfg!(target_os = "macos"));
+                    flow.mode = Presentation::Current(
+                        if mode == Mode::Permissions
+                            && pane.question.as_ref().is_none_or(|draft| {
+                                model::permission_answer(&draft.request, true).is_none()
+                            })
+                        {
+                            Mode::InvalidRequest
+                        } else {
+                            mode
+                        },
+                    );
+                }
+                if let Ok(info) = info
                     && !info.name.trim().is_empty()
                 {
                     flow.machine = info.name;
-                    pane.invalidate_question(false, cx);
                 }
+                pane.invalidate_question(false, cx);
             },
         );
         Self {
             mode: Presentation::Current(mode),
-            machine: machine.into(),
+            machine: "the machine running this chat".into(),
             focus: cx.focus_handle(),
             sheet: None,
             error: None,
@@ -165,6 +170,14 @@ impl Flow {
 
     pub fn focused(&self, window: &Window, cx: &gpui::App) -> bool {
         self.focus.contains_focused(window, cx)
+    }
+
+    pub fn answer_failed(&mut self) {
+        if let Some(Sheet::Permissions { confirmed }) = &mut self.sheet {
+            *confirmed = false;
+            self.error =
+                Some("Couldn’t confirm the retry. Check the request before trying again.".into());
+        }
     }
 }
 
@@ -207,6 +220,12 @@ impl ChatPane {
         };
         flow.error = None;
         flow.sheet = Some(match action {
+            Action::CheckHost => {
+                self.setup = Some(Flow::new(Setup::ComputerUse, self.api.client.clone(), cx));
+                self.invalidate_question(false, cx);
+                cx.notify();
+                return;
+            }
             Action::WebStore => return self.open_chrome(Destination::WebStore, cx),
             Action::Permissions => Sheet::Permissions { confirmed: false },
             Action::Extensions => {
@@ -266,14 +285,12 @@ impl ChatPane {
 
     fn setup_continue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(flow) = &mut self.setup else { return };
-        let Some(question) = &self.question else {
+        if self.busy.is_some() || flow.opening.is_some() || self.question.is_none() {
             return;
-        };
+        }
         match &flow.sheet {
-            Some(Sheet::Permissions { confirmed }) => {
-                if let Some(answers) = permission_answer(&question.request, *confirmed) {
-                    self.respond(Some(answers), window, cx);
-                }
+            Some(Sheet::Permissions { confirmed: true }) => {
+                self.retry_computer_use(window, cx);
             }
             Some(Sheet::Extensions { .. }) if flow.mode.connected() => {
                 flow.sheet = None;

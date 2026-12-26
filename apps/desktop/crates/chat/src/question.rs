@@ -94,6 +94,7 @@ impl Draft {
                 if draft.request.question_id == next.question_id
                     && next.questions.starts_with(&draft.request.questions)
                     && draft.request.setup() == next.setup()
+                    && (next.setup().is_none() || draft.request.same_fields(&next))
                     && draft.request.inline() == next.inline()
                     && draft.request.approval == next.approval =>
             {
