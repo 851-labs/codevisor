@@ -1,6 +1,6 @@
 import { SavedProjectWork } from "@codevisor/api"
 import { openForDevice, parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
-import { restoreSavedWork } from "@codevisor/worktrees"
+import { checkoutPushedBranch, restoreSavedWork } from "@codevisor/worktrees"
 import { Schema } from "effect"
 
 import { discoverEndpoints, readStandaloneConfig } from "./standalone-config.js"
@@ -19,7 +19,7 @@ const payload = Schema.decodeUnknownSync(
       format: Schema.Literal(1),
       sandboxId: Schema.String,
       workspaceId: Schema.optionalKey(Schema.String),
-      work: SavedProjectWork
+      work: Schema.optionalKey(SavedProjectWork)
     })
   )
 )
@@ -65,6 +65,11 @@ export const restoreLegacyWork = async (
   if (saved.sandboxId !== archivedId) throw new Error("Wrong archive for this project")
   if (workspaceId && saved.workspaceId && saved.workspaceId !== workspaceId)
     throw new Error("Wrong workspace")
+  if (saved.work === undefined) return
+  if (!("bundle" in saved.work)) {
+    await checkoutPushedBranch(project.folderPath, saved.work.branch)
+    return
+  }
   const { branch, head, snapshot, bundle } = saved.work
   await restoreSavedWork(
     project.folderPath,

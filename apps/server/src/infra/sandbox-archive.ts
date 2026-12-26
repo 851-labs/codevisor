@@ -1,12 +1,17 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
-import { SandboxProviderKind, type Sandbox } from "@codevisor/api"
+import { PushedProjectBranch, SandboxProviderKind, type Sandbox } from "@codevisor/api"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
 import { Schema } from "effect"
 
-import { CloudSandboxError, type CloudSandboxClient } from "./cloud-sandbox-client.js"
+import { HttpFailure } from "../server-context.js"
+import {
+  CLOUD_TIMED_OUT,
+  CloudSandboxError,
+  type CloudSandboxClient
+} from "./cloud-sandbox-client.js"
 import { makeSavedChatsStore } from "./sandbox-saved-chats-store.js"
 import { keepChats } from "./sandbox-saved-chats.js"
 
@@ -49,6 +54,9 @@ export interface StoredArchive {
   readonly work: boolean
 }
 
+export const ARCHIVE_UPLOAD_MAX_BYTES = 95_000_000
+export const RECOVERY_COPY_MAX_BYTES = 50_000_000
+
 export const storeSandboxArchive = async (
   deps: SandboxArchiveDeps,
   request: SandboxArchiveRequest
@@ -56,10 +64,7 @@ export const storeSandboxArchive = async (
   const identity = await deps.cloud.identity()
   if (identity === undefined) throw new Error("this sandbox isn't connected to Codevisor Cloud")
   if (request.recipients.length === 0) throw new Error("there's no machine to seal it for")
-  let work: unknown
-  if (!request.checkpoint && request.remoteProjectId !== undefined) {
-    work = await deps.local.request("POST", `/v1/projects/${request.remoteProjectId}/saved-work`)
-  }
+  const branch = await branchOf(deps, request)
   const folder = await mkdtemp(join(tmpdir(), "codevisor-sandbox-archive-"))
   try {
     let chatFiles: SandboxArchivePayload["chatFiles"] = []
@@ -76,7 +81,7 @@ export const storeSandboxArchive = async (
       sandboxId: request.sandboxId,
       ...(request.workspaceId === undefined ? {} : { workspaceId: request.workspaceId }),
       ...(workspaceName === undefined ? {} : { workspaceName }),
-      ...(work === undefined ? {} : { work }),
+      ...(branch === undefined ? {} : { work: { branch } }),
       chatFiles
     }
     const sealed = sealForDevices(
@@ -84,18 +89,38 @@ export const storeSandboxArchive = async (
       request.recipients,
       new TextEncoder().encode(JSON.stringify(payload))
     )
-    await uploadArchive(deps, request.sandboxId, JSON.stringify(sealed))
-    return {
-      chats,
-      work: work !== undefined
-    }
+    const upload = JSON.stringify(sealed)
+    refuseTooLarge(upload.length)
+    await uploadArchive(deps, request.sandboxId, upload)
+    return { chats, work: branch !== undefined }
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
 }
 
+const decodeBranch = Schema.decodeUnknownSync(PushedProjectBranch)
+
+const branchOf = async (
+  { local, log }: SandboxArchiveDeps,
+  { checkpoint, remoteProjectId, name, sandboxId }: SandboxArchiveRequest
+): Promise<string | undefined> => {
+  if (checkpoint === true || remoteProjectId === undefined) return undefined
+  try {
+    const path = `/v1/projects/${remoteProjectId}/pushed-branch`
+    return decodeBranch(await local.request("GET", path)).branch
+  } catch (cause) {
+    log(`Sandbox ${name} (${sandboxId}): couldn't read which branch it was on: ${String(cause)}`)
+    return undefined
+  }
+}
+
 const gatewayErrors = new Set([502, 503, 504])
 const retryDelayMs = 1000
+
+const isWorthRetrying = (cause: unknown): boolean =>
+  cause instanceof CloudSandboxError &&
+  gatewayErrors.has(cause.status) &&
+  cause.code !== CLOUD_TIMED_OUT
 
 const uploadArchive = async (
   deps: SandboxArchiveDeps,
@@ -106,11 +131,25 @@ const uploadArchive = async (
   try {
     await deps.cloud.putText(path, sealed)
   } catch (cause) {
-    if (!(cause instanceof CloudSandboxError) || !gatewayErrors.has(cause.status)) throw cause
+    if (!isWorthRetrying(cause)) throw cause
     await deps.clock.sleep(retryDelayMs)
     await deps.cloud.putText(path, sealed)
   }
 }
+
+const base64Growth = 4 / 3
+
+const uploadedSize = (fileBytes: number): number => fileBytes * base64Growth * base64Growth
+
+const refuseTooLarge = (uploadBytes: number): void => {
+  if (uploadBytes <= ARCHIVE_UPLOAD_MAX_BYTES) return
+  throw new HttpFailure(
+    413,
+    `Its chats take ${megabytes(uploadBytes)} to upload, more than the ${megabytes(ARCHIVE_UPLOAD_MAX_BYTES)} Codevisor Cloud accepts`
+  )
+}
+
+const megabytes = (bytes: number): string => `${String(Math.ceil(bytes / 1_000_000))} MB`
 
 const workspaceNameOf = async (
   local: LocalServer,
@@ -152,17 +191,25 @@ const saveChatsInto = async (
       log: deps.log
     },
     machine,
-    workspaceId
+    workspaceId,
+    request.checkpoint === true ? RECOVERY_COPY_MAX_BYTES : undefined
   )
   if (kept.chatsLost !== undefined) throw new Error(kept.chatsLost)
   if (kept.hasSavedChats !== true) return []
   const root = join(folder, "sandbox-saved-chats", workspaceId.toLowerCase())
+  const paths = await filesUnder(root)
+  refuseTooLarge(uploadedSize(await totalSize(paths)))
   return Promise.all(
-    (await filesUnder(root)).map(async (path) => ({
+    paths.map(async (path) => ({
       path: relative(root, path),
       data: (await readFile(path)).toString("base64")
     }))
   )
+}
+
+const totalSize = async (paths: ReadonlyArray<string>): Promise<number> => {
+  const sizes = await Promise.all(paths.map(async (path) => (await stat(path)).size))
+  return sizes.reduce((total, size) => total + size, 0)
 }
 
 const filesUnder = async (folder: string): Promise<ReadonlyArray<string>> => {

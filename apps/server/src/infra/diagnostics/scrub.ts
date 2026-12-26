@@ -9,6 +9,7 @@ export const scrubDiagnosticText = (text: string): string =>
 
 const patterns: ReadonlyArray<readonly [RegExp, string]> = [
   [/(?<![\w:/.~])~?\/(?:[^\s/"'`:,;()[\]<>]+\/)+[^\s/"'`:,;()[\]<>]*/g, "<path>"],
+  [/\b[a-z]:\\(?:[^\\/:*?"'<>|\r\n]+\\)*[^\s\\/:*?"'<>|,;()]*/gi, "<path>"],
   [/[\w.%+-]+@[a-z\d.-]+\.[a-z]{2,}/gi, "<email>"],
   [/\b(?:sk|pk|rk)-[\w-]{16,}/g, "<redacted>"],
   [/\bgh[pousr]_[a-z\d]{16,}/gi, "<redacted>"],

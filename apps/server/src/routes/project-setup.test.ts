@@ -143,7 +143,7 @@ describe("project setup on another machine", () => {
     expect(await revision("HEAD")).not.toBe(await revision("origin/main"))
   })
 
-  it("saves a checkout's branch and unpushed work, and puts them back on another machine's clone", async () => {
+  it("puts another machine's clone on the branch that was pushed, without its unpushed work", async () => {
     const url = `file://${await makeOrigin()}`
     const cloned = async () => {
       const { server } = await startServer()
@@ -152,32 +152,26 @@ describe("project setup on another machine", () => {
         body: JSON.stringify({ url }),
         method: "POST"
       })
-      return {
-        server,
-        folder,
-        path: `/v1/projects/${String(field(created.body, "id"))}/saved-work`
-      }
+      return { server, folder, path: `/v1/projects/${String(field(created.body, "id"))}` }
     }
     const archived = await cloned()
     await git(["checkout", "-b", "codevisor/pear"], archived.folder)
+    await git(["commit", "--allow-empty", "-m", "pushed"], archived.folder)
+    await git(["push", "-u", "origin", "codevisor/pear"], archived.folder)
+    const pushed = await checkoutState(archived.folder)
     await git(["commit", "--allow-empty", "-m", "never pushed"], archived.folder)
-    writeFileSync(join(archived.folder, "README.md"), "edited")
     writeFileSync(join(archived.folder, "notes.txt"), "untracked")
 
-    const saved = await jsonRequest(archived.server, archived.path, { method: "POST" })
+    const saved = await jsonRequest(archived.server, `${archived.path}/pushed-branch`)
     const restored = await cloned()
-    const putBack = await jsonRequest(restored.server, restored.path, {
+    const putBack = await jsonRequest(restored.server, `${restored.path}/saved-work`, {
       body: JSON.stringify(saved.body),
       method: "PUT"
     })
 
-    expect(saved.body).toMatchObject({ branch: "codevisor/pear" })
-    expect(putBack.status).toBe(204)
-    expect(await checkoutState(restored.folder)).toEqual(await checkoutState(archived.folder))
-    expect(await checkoutState(restored.folder)).toMatchObject({
-      branch: "codevisor/pear",
-      changes: " M README.md\n?? notes.txt\n"
-    })
+    expect(saved.body).toEqual({ branch: "codevisor/pear" })
+    expect(putBack).toMatchObject({ status: 200, body: { restored: true } })
+    expect(await checkoutState(restored.folder)).toEqual({ ...pushed, changes: "" })
   })
 
   it("expands, validates, and resets the clone base folder", async () => {

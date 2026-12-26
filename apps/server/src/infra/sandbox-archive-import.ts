@@ -61,7 +61,7 @@ export const importSandboxArchives = async (deps: ArchiveImportDeps): Promise<nu
       if (await importOne(deps, identity, sandbox)) imported += 1
     } catch (cause) {
       deps.log(
-        `Saving sandbox ${sandbox.id}'s chats and work here failed: ${cause instanceof Error ? cause.message : String(cause)}`
+        `Saving sandbox ${sandbox.id}'s chats here failed: ${cause instanceof Error ? cause.message : String(cause)}`
       )
     }
   }
@@ -113,7 +113,7 @@ const importOne = async (
     throw new Error(`the package for ${sandbox.id} is for another sandbox`)
   await keepLocally(deps, sandbox, payload)
   await deps.cloud.request("DELETE", `/api/machine/sandbox-archives/${sandbox.id}`)
-  deps.log(`Saved the chats and work of sandbox ${sandbox.name} (${sandbox.id}) on this machine`)
+  deps.log(`Saved the chats of sandbox ${sandbox.name} (${sandbox.id}) on this machine`)
   return true
 }
 

@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { gitCurrentBranch, runGit } from "./git.js"
+import { runGit } from "./git.js"
 import { heavyGit } from "./working-state.js"
-import { snapshotRefFor, snapshotWorktree } from "./worktree-archive.js"
+import { snapshotRefFor } from "./worktree-archive.js"
 
 export interface SavedWork {
   readonly branch?: string
@@ -14,27 +14,6 @@ export interface SavedWork {
 }
 
 const savedWorkRef = snapshotRefFor("saved-work")
-
-export const saveWork = async (repoDir: string, env?: NodeJS.ProcessEnv): Promise<SavedWork> => {
-  const branch = await gitCurrentBranch(repoDir, env ?? process.env)
-  const saved = await snapshotWorktree(repoDir, repoDir, "saved-work", env)
-  const bundle = await withBundleFile(async (file) => {
-    await runGit(
-      "bundle-create",
-      ["bundle", "create", file, savedWorkRef, "--not", "--remotes"],
-      repoDir,
-      env,
-      heavyGit
-    )
-    return readFile(file)
-  })
-  return {
-    ...(branch === null ? {} : { branch }),
-    head: saved.parentSha,
-    snapshot: saved.snapshotSha,
-    bundle
-  }
-}
 
 export const restoreSavedWork = async (
   repoDir: string,

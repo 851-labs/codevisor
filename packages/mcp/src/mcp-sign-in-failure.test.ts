@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { McpSetupError } from "./mcp-manager-types.js"
 import { McpSignInNeedsMachine, signInFailure } from "./mcp-sign-in-failure.js"
 
 describe("MCP sign-in failures", () => {
@@ -8,7 +9,8 @@ describe("MCP sign-in failures", () => {
 
     const failure = signInFailure(unreachable, "https://mcp.example.test/mcp")
 
-    if (!(failure instanceof Error)) throw new Error("Expected an Error")
+    if (!(failure instanceof McpSetupError)) throw new Error("Expected an McpSetupError")
+    expect(failure.reason).toBe("unreachable")
     expect(failure.message).toBe(
       "Couldn't reach mcp.example.test. Check your network connection and try again."
     )

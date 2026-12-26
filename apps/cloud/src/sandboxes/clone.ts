@@ -20,7 +20,7 @@ export const cloneProject = async (
     const response = await reach.request("POST", "/v1/projects/from-git?background=1", {
       url: sandbox.repoUrl,
       name: sandbox.projectName ?? sandbox.name,
-      startsOnNewBranch: sandbox.restoresWorkspace !== true || sandbox.hasSavedWork !== true
+      startsOnNewBranch: true
     })
     const cloneId = field(response, "cloneId")
     if (typeof cloneId !== "string") return projectId(response)

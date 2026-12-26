@@ -1,6 +1,7 @@
 import {
   type McpOAuthRelay,
   type McpOAuthRelayRequest,
+  McpSetupError,
   McpSignInNeedsMachine
 } from "@codevisor/mcp"
 import { describe, expect, it } from "vitest"
@@ -32,6 +33,7 @@ const recordingRelay = (callback: string | undefined) => {
 
 interface MachineOptions {
   readonly loopbackOnly?: boolean
+  readonly noRegistration?: boolean
   readonly offCloud?: boolean
 }
 
@@ -121,6 +123,19 @@ describe("MCP sign-in through Codevisor Cloud", () => {
 
     expect(redirectOf(authorizationUrl)).toBe(`${loopback}/v1/mcps/oauth/callback`)
     expect(registered).toEqual([])
+  })
+
+  it("asks for the user's own OAuth client when the auth server registers none", async () => {
+    const { fake, manager, create } = await relayedMachine({ noRegistration: true })
+    const created = await create()
+
+    const failure = await manager.beginOAuth(created.id).catch((cause: unknown) => cause)
+
+    if (!(failure instanceof McpSetupError)) throw new Error("Expected an McpSetupError")
+    expect(failure.reason).toBe("authorization")
+    expect(failure.message).toBe(
+      `${new URL(fake.url).host} doesn't let apps register themselves. Create an OAuth client with the provider, then add its client ID in this plugin's settings and sign in again.`
+    )
   })
 
   it("refuses a sign-in started on another device that could only finish on the loopback callback", async () => {

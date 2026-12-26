@@ -30,7 +30,7 @@ export const restoreFromPackage = async (
     provider: archived.provider,
     ...(archived.workspaceId === undefined ? {} : { workspaceId: archived.workspaceId })
   })
-  await say(`Restored its saved chats and work: ${JSON.stringify(restored)}`)
+  await say(`Restored its saved chats: ${JSON.stringify(restored)}`)
 }
 
 const askToRestore = async (
@@ -60,10 +60,10 @@ const untilSharedWith = async (
   const deadline = clock.now() + HANDOVER_WAIT_MS
   while (clock.now() < deadline) {
     const stored = await deps.services.store.archive(deps.userId, archivedId)
-    if (stored === undefined) throw new Error("The saved chats and work are no longer in the cloud")
+    if (stored === undefined) throw new Error("The saved chats are no longer in the cloud")
     const sealed = parseSealedPackage(stored.sealed)
     if (sealed.recipients.some((recipient) => recipient.deviceId === deviceId)) return
     await clock.sleep(HANDOVER_POLL_MS)
   }
-  throw new Error("None of your devices handed the saved chats and work to the sandbox in time")
+  throw new Error("None of your devices handed the saved chats to the sandbox in time")
 }

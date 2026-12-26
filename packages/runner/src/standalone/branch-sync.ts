@@ -1,5 +1,5 @@
 import { HttpFailure } from "@codevisor/machine-routes"
-import { gitCurrentBranch, runGit } from "@codevisor/worktrees"
+import { pushedBranch, runGit } from "@codevisor/worktrees"
 
 import { checkAgentWorktrees } from "./agent-checkout.js"
 import type { UploadClientOptions } from "./chat-upload-client.js"
@@ -80,25 +80,6 @@ export const branchSync = ({ currentBranch, save, log }: BranchSyncOptions) => {
       state = { kind: "closed" }
     }
   }
-}
-
-export const pushedBranch = async (folder: string) => {
-  const branch = await gitCurrentBranch(folder, process.env)
-  if (!branch) return undefined
-  const upstream = await runGit(
-    "workspace-upstream",
-    ["for-each-ref", "--format=%(upstream)", "--count=1", "refs/heads/" + branch],
-    folder
-  )
-  const origin = "refs/remotes/origin/"
-  const ref = upstream.startsWith(origin) ? upstream : origin + branch
-  const present = await runGit(
-    "workspace-branch",
-    ["for-each-ref", "--format=%(refname)", "--count=1", ref],
-    folder
-  )
-  if (present === ref) return ref.slice(origin.length)
-  return undefined
 }
 
 export const archiveBranch = async (folder: string, hasOrigin: boolean) => {

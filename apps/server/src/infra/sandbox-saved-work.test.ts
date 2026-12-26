@@ -4,10 +4,11 @@ import { describe, expect, it } from "vitest"
 import { run } from "../server-context.js"
 import {
   ok,
+  PUSHED_BRANCH,
+  readsBranch,
   restoresWork,
   sandboxHarness,
   SAVED_WORK,
-  savesWork,
   type SandboxHarnessOptions
 } from "./sandbox-test-support.js"
 
@@ -50,8 +51,8 @@ const lastClone = (harness: Harness) =>
 const workPutBack = (harness: Harness): ReadonlyArray<unknown> =>
   harness.curls.filter(restoresWork).map((curl) => JSON.parse(curl.stdin ?? "") as unknown)
 
-describe("a sandbox's work across archive and restore", () => {
-  it("is saved on this Mac at archive and put back on the restored sandbox's clone", async () => {
+describe("a sandbox's project across archive and restore", () => {
+  it("comes back on the branch it pushed, with none of its files kept", async () => {
     const harness = await archived()
     const archive = await harness.machines.list()
     const kept = await harness.deps.savedWork.get("id-2")
@@ -59,32 +60,56 @@ describe("a sandbox's work across archive and restore", () => {
     const { machine, lines } = await restored(harness)
 
     expect(archive).toMatchObject([{ state: "archived", hasSavedWork: true }])
-    expect(kept).toEqual(SAVED_WORK)
+    expect(kept).toEqual(PUSHED_BRANCH)
     expect(machine).toMatchObject({ state: "ready", workspaceId: "id-2" })
-    expect(lastClone(harness)).toMatchObject({ startsOnNewBranch: false })
-    expect(workPutBack(harness)).toEqual([SAVED_WORK])
-    expect(lines).toContain("Brought back codevisor/pear with its unpushed work")
+    expect(workPutBack(harness)).toEqual([PUSHED_BRANCH])
+    expect(lines).toContain("Checked out codevisor/pear")
     expect(await harness.deps.savedWork.get("id-2")).toBeUndefined()
   })
 
-  it("starts the restored sandbox on a new branch and says why when its work couldn't be saved", async () => {
-    const harness = await archived({
-      onCurl: (curl) => (savesWork(curl) ? refused("Route not found") : ok())
-    })
-    const reason =
-      "Its branch and unpushed work couldn't be saved when it was archived: POST /v1/projects/remote-project/saved-work failed on the sandbox: curl: (22) The requested URL returned error: Route not found"
+  it.each([
+    { why: "it pushed no branch", answer: ok() },
+    { why: "its branch couldn't be read", answer: refused("Route not found") }
+  ])("starts on a new branch and says so when $why", async ({ answer }) => {
+    const harness = await archived({ onCurl: (curl) => (readsBranch(curl) ? answer : ok()) })
     const archive = await harness.machines.list()
 
     const { machine, lines } = await restored(harness)
 
-    expect(archive).toMatchObject([{ state: "archived", workLost: reason }])
-    expect(harness.logs).toContain(`Sandbox Spike box (id-1): ${reason}`)
+    expect(archive[0]?.state).toBe("archived")
+    expect(archive[0]?.hasSavedWork).toBeUndefined()
     expect(machine.state).toBe("ready")
     expect(lastClone(harness)).toMatchObject({ startsOnNewBranch: true })
     expect(workPutBack(harness)).toEqual([])
     expect(lines).toContain(
-      `Its earlier branch and unpushed work weren't kept, so it starts on a new branch. ${reason}`
+      "It starts on a new branch. Codevisor keeps a sandbox's chats, not its project files."
     )
+  })
+
+  it("starts on a new branch when the remote no longer has the old one", async () => {
+    const harness = await archived({
+      onCurl: (curl) => {
+        if (readsBranch(curl)) return ok(JSON.stringify(PUSHED_BRANCH))
+        return ok(JSON.stringify(restoresWork(curl) ? { restored: false } : {}))
+      }
+    })
+
+    const { machine, lines } = await restored(harness)
+
+    expect(machine.state).toBe("ready")
+    expect(lines).toContain(
+      "codevisor/pear is no longer on the remote, so it starts on a new branch"
+    )
+  })
+
+  it("still puts back the work an older Codevisor saved", async () => {
+    const harness = await archived()
+    await harness.deps.savedWork.put("id-2", SAVED_WORK)
+
+    const { lines } = await restored(harness)
+
+    expect(workPutBack(harness)).toEqual([SAVED_WORK])
+    expect(lines).toContain("Brought back codevisor/pear with its unpushed work")
   })
 
   it("archives the sandbox again instead of starting empty when the saved work isn't on this Mac", async () => {
@@ -105,7 +130,7 @@ describe("a sandbox's work across archive and restore", () => {
   it("archives the sandbox again with its saved work when the sandbox refuses it, so restoring again puts it back", async () => {
     let refusals = 1
     const onCurl = (curl: ExecRequest): ExecResult => {
-      if (savesWork(curl)) return ok(JSON.stringify(SAVED_WORK))
+      if (readsBranch(curl)) return ok(JSON.stringify(PUSHED_BRANCH))
       if (!restoresWork(curl) || refusals === 0) return ok()
       refusals -= 1
       return refused("Repository lacks these prerequisite commits")
@@ -120,9 +145,9 @@ describe("a sandbox's work across archive and restore", () => {
     expect(harness.logs).toContain(
       `Restoring sandbox Spike box (${again.id}) failed, so it is archived again: PUT /v1/projects/remote-project/saved-work failed on the sandbox: curl: (22) The requested URL returned error: Repository lacks these prerequisite commits`
     )
-    expect(keptAfterFailure).toEqual(SAVED_WORK)
+    expect(keptAfterFailure).toEqual(PUSHED_BRANCH)
     expect(machine).toMatchObject({ state: "ready", workspaceId: "id-2" })
-    expect(workPutBack(harness)).toEqual([SAVED_WORK, SAVED_WORK])
+    expect(workPutBack(harness)).toEqual([PUSHED_BRANCH, PUSHED_BRANCH])
     expect(await harness.deps.savedWork.get("id-2")).toBeUndefined()
   })
 })

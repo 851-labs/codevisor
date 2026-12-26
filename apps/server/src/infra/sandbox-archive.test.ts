@@ -1,10 +1,11 @@
-import { FLEET_SANDBOX_CHATS_PATH } from "@codevisor/api"
+import { FLEET_SANDBOX_CHATS_PATH, type SavedChat } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import { openForDevice, parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
 import { describe, expect, it } from "vitest"
 
 import { CloudSandboxError, type CloudSandboxClient } from "./cloud-sandbox-client.js"
 import {
+  type SandboxArchivePayload,
   storeSandboxArchive,
   type LocalServer,
   type SandboxArchiveRequest
@@ -48,9 +49,7 @@ const localAnswers: Record<string, unknown> = {
 const local = (chatsFail = false): LocalServer => ({
   request: (_method, path) =>
     Promise.resolve(
-      path.endsWith("/saved-work")
-        ? { head: "abc", snapshot: "def", bundle: "Zm9v" }
-        : (localAnswers[path] ?? {})
+      path.endsWith("/pushed-branch") ? { branch: "codevisor/pear" } : (localAnswers[path] ?? {})
     ),
   invoke: (tool, args) => {
     if (tool !== FLEET_SANDBOX_CHATS_PATH) return Promise.resolve({})
@@ -81,7 +80,74 @@ const deps = (stored: Array<{ path: string; text: string }>, chatsFail = false) 
   log: () => undefined
 })
 
+const megabyte = 1024 * 1024
+const chunkBytes = 4 * megabyte
+
+const chatWithSession = (id: string, updatedAt: string, megabytes: number): SavedChat => ({
+  session: { ...chat.session, id, title: `Chat ${id}`, updatedAt },
+  itemIds: [`${id}-item`],
+  files: [],
+  resume: {
+    agentSessionId: `agent-${id}`,
+    files: [{ path: `${id}.jsonl`, sizeBytes: megabytes * megabyte }]
+  }
+})
+
+const localWith = (chats: ReadonlyArray<SavedChat>, chunk: string): LocalServer => ({
+  ...local(),
+  invoke: async (_tool, args) => {
+    const action = Reflect.get(Object(args), "action")
+    if (action === "list") return { format: 1, chats, panes: [] }
+    if (action === "item") return { item: { id: "item", text: "hello" }, children: {} }
+    return { data: chunk }
+  }
+})
+
+const manifestIn = (sealedText: string): unknown => {
+  const payload: SandboxArchivePayload = JSON.parse(
+    new TextDecoder().decode(
+      openForDevice(macKeys.secretKey, "mac", sandboxKeys.publicKey, parseSealedPackage(sealedText))
+    )
+  )
+  const manifest = payload.chatFiles.find((file) => file.path === "manifest.json")
+  return JSON.parse(Buffer.from(manifest?.data ?? "", "base64").toString("utf8"))
+}
+
 describe("a sandbox's archive", () => {
+  it("fits a recovery copy to what Cloud accepts, keeping every transcript and the latest agent sessions", async () => {
+    const stored: Array<{ path: string; text: string }> = []
+    const chats = [
+      chatWithSession("old", "2026-12-20T00:00:00.000Z", 30),
+      chatWithSession("latest", "2026-12-24T00:00:00.000Z", 40)
+    ]
+    const config = { ...deps(stored), local: localWith(chats, "aGVsbG8=") }
+
+    await storeSandboxArchive(config, { ...request, checkpoint: true })
+
+    expect(manifestIn(stored[0]?.text ?? "")).toMatchObject({
+      chats: [
+        { session: { id: "old" } },
+        { session: { id: "latest" }, resume: { agentSessionId: "agent-latest" } }
+      ],
+      leftOut: [
+        "The agent in the chat Chat old starts a new session with a recap instead of resuming: its agent session is 30 MB, more than the recovery copy had room for"
+      ]
+    })
+  })
+
+  it("refuses a final archive Cloud wouldn't accept instead of dropping chats from it", async () => {
+    const stored: Array<{ path: string; text: string }> = []
+    const chunk = Buffer.alloc(chunkBytes).toString("base64")
+    const chats = [chatWithSession("huge", "2026-12-24T00:00:00.000Z", 60)]
+    const config = { ...deps(stored), local: localWith(chats, chunk) }
+
+    await expect(storeSandboxArchive(config, request)).rejects.toMatchObject({
+      status: 413,
+      message: "Its chats take 112 MB to upload, more than the 95 MB Codevisor Cloud accepts"
+    })
+    expect(stored).toEqual([])
+  })
+
   it("doesn't overwrite the previous checkpoint with an empty export", async () => {
     const stored: Array<{ path: string; text: string }> = []
     const empty = {
@@ -108,7 +174,7 @@ describe("a sandbox's archive", () => {
     expect(payload).toHaveProperty("chatFiles")
   })
 
-  it("seals its chats and work for the user's machines and hands them to Codevisor Cloud", async () => {
+  it("seals its chats and pushed branch name for the user's machines and hands them to Codevisor Cloud", async () => {
     const stored: Array<{ path: string; text: string }> = []
 
     const archived = await storeSandboxArchive(deps(stored), request)
@@ -127,7 +193,7 @@ describe("a sandbox's archive", () => {
       format: 1,
       sandboxId: "sandbox-1",
       workspaceName: "Fix README",
-      work: { head: "abc" }
+      work: { branch: "codevisor/pear" }
     })
     const files =
       typeof payload === "object" && payload !== null ? Reflect.get(payload, "chatFiles") : []
@@ -169,6 +235,23 @@ describe("a sandbox's archive", () => {
       expect(uploads).toBe(attempts)
     }
   )
+
+  it("saves its chats even when its project isn't in git", async () => {
+    const stored: Array<{ path: string; text: string }> = []
+    const config = deps(stored)
+    const withoutGit = async (method: string, path: string) => {
+      if (path.endsWith("/pushed-branch")) throw new Error("fatal: not a git repository")
+      return config.local.request(method, path)
+    }
+
+    const archived = await storeSandboxArchive(
+      { ...config, local: { ...config.local, request: withoutGit } },
+      request
+    )
+
+    expect(archived).toEqual({ chats: 1, work: false })
+    expect(stored).toHaveLength(1)
+  })
 
   it("stores nothing when its chats can't be saved, so the sandbox isn't destroyed", async () => {
     const stored: Array<{ path: string; text: string }> = []

@@ -48,9 +48,10 @@ export type {
 export class McpSetupError extends Error {
   constructor(
     message: string,
-    readonly reason: "authorization" | "disabled" | "executable"
+    readonly reason: "authorization" | "disabled" | "executable" | "unreachable",
+    options?: ErrorOptions
   ) {
-    super(message)
+    super(message, options)
   }
 }
 

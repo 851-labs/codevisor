@@ -1,7 +1,19 @@
+import { McpSetupError } from "./mcp-manager-types.js"
+
 export const signInFailure = (cause: unknown, serverUrl: string): unknown => {
-  if (!isFetchFailure(cause)) return cause
-  return new Error(unreachableSignIn(new URL(serverUrl).host), { cause })
+  const { host } = new URL(serverUrl)
+  if (isFetchFailure(cause))
+    return new McpSetupError(unreachableSignIn(host), "unreachable", { cause })
+  if (needsOwnClient(cause))
+    return new McpSetupError(ownClientNeeded(host), "authorization", { cause })
+  return cause
 }
+
+const needsOwnClient = (cause: unknown): boolean =>
+  cause instanceof Error && cause.message.includes("does not support dynamic client registration")
+
+const ownClientNeeded = (host: string): string =>
+  `${host} doesn't let apps register themselves. Create an OAuth client with the provider, then add its client ID in this plugin's settings and sign in again.`
 
 const isFetchFailure = (cause: unknown): boolean =>
   cause instanceof TypeError && cause.message === "fetch failed"

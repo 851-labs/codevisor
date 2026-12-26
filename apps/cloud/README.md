@@ -167,8 +167,9 @@ Tart and Apple containers over its realtime connection.
   and retires the source in a single transaction after setup succeeds.
 - **Destroy** releases a managed runner after checking for active chats.
   Unpushed changes stay on the disk and are lost when it is destroyed.
-  Explicitly archiving a full-server sandbox still saves an encrypted
-  archive of chats and Git work to Cloud before releasing the machine.
+  Archiving a full-server sandbox saves an encrypted archive of its chats
+  and the name of its pushed branch to Cloud before releasing the machine.
+  Uncommitted changes and unpushed commits are never saved.
 - **Tending** runs every two minutes under an advisory lock. It pauses idle
   sandboxes, renews providers with time limits and recovers interrupted setup.
   A worker renews its setup lease every 15 seconds. After a minute without a

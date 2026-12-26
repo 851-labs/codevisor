@@ -27,6 +27,7 @@ export const childStdioEndpoint = (child: ChildProcessWithoutNullStreams): Stdio
 
 export interface NdjsonTransportOptions {
   readonly exitMessage?: string
+  readonly isHarmlessStderr?: (line: string) => boolean
   readonly isolateCodexHistory?: boolean
 }
 
@@ -121,7 +122,13 @@ export const makeNdjsonTransport = (
   endpoint.onExit((error) => {
     processExit =
       error ??
-      new Error(summarizeProcessFailure(stderrTail, options.exitMessage ?? "process exited"))
+      new Error(
+        summarizeProcessFailure(
+          stderrTail,
+          options.exitMessage ?? "process exited",
+          options.isHarmlessStderr
+        )
+      )
     if (pendingCharacters === 0) fail(processExit)
   })
 

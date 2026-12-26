@@ -5,13 +5,13 @@ import { join } from "node:path"
 import { HealthResponse, ServerInfo } from "@codevisor/api"
 import { toBase64Url } from "@codevisor/cloud-crypto"
 import { sealForDevices } from "@codevisor/cloud-crypto/sealed-package"
-import { saveWork, runGit } from "@codevisor/worktrees"
+import { pushedBranch, runGit } from "@codevisor/worktrees"
 import { Schema } from "effect"
 import { expect, it, onTestFinished } from "vitest"
 
 import { idleRuntime } from "../test-support.js"
 import { ensureAgentCheckout } from "./agent-checkout.js"
-import { archiveBranch, pushedBranch } from "./branch-sync.js"
+import { archiveBranch } from "./branch-sync.js"
 import { managedProject } from "./managed-project.js"
 import { gitIdentity, restoreLegacyWork } from "./managed-work.js"
 import { provisionRunner } from "./provision-runner.js"
@@ -53,6 +53,18 @@ const cloud = (data: unknown) => async (input: RequestInfo | URL, init?: Request
   }
 }
 
+const legacyWork = async (folder: string) => {
+  const ref = "refs/codevisor/archived/saved-work"
+  const git = (...args: string[]) => runGit("legacy-work", args, folder, gitIdentity())
+  const head = await git("rev-parse", "HEAD")
+  await git("add", "-A")
+  const snapshot = await git("commit-tree", await git("write-tree"), "-p", head, "-m", "saved")
+  await git("update-ref", ref, snapshot)
+  const file = join(folder, ".git", "saved-work.bundle")
+  await git("bundle", "create", file, ref)
+  return { branch: "main", head, snapshot, bundle: readFileSync(file).toString("base64") }
+}
+
 it("reads legacy work from a trusted device and refuses requests to save files", async () => {
   const home = directory()
   const replacement = directory()
@@ -61,11 +73,11 @@ it("reads legacy work from a trusted device and refuses requests to save files",
   const target = readStandaloneConfig(replacement)
   const source = readStandaloneConfig(home)
   writeFileSync(join(source.project!.folderPath, "note.txt"), "unfinished work")
-  const work = await saveWork(source.project!.folderPath, gitIdentity())
+  const work = await legacyWork(source.project!.folderPath)
   const plain = JSON.stringify({
     format: 1,
     sandboxId: "sandbox",
-    work: { ...work, bundle: work.bundle.toString("base64") }
+    work
   })
   const recipients = [{ deviceId: target.deviceId, publicKey: target.publicKey }]
   const sealed = JSON.stringify(

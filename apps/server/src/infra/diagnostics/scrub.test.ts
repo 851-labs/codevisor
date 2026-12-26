@@ -9,6 +9,7 @@ describe("scrubDiagnosticText", () => {
     ["Couldn't open /Users/someone/code/secret-project/main.ts", "Couldn't open <path>"],
     ["git failed in ~/work/acme-repo: not a repository", "git failed in <path>: not a repository"],
     ["permission denied: /home/dev/.config/app.json", "permission denied: <path>"],
+    [String.raw`1. C:\Users\Some One\acme-repo\.codex is untrusted`, "1. <path> is untrusted"],
     ["contact person@example.com for access", "contact <email> for access"],
     ["401 with Bearer abc.def-123", "401 with Bearer <redacted>"],
     ["push rejected ghp_0123456789abcdefABCDEF", "push rejected <redacted>"],

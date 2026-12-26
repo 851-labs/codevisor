@@ -64,8 +64,8 @@ export const receiveSandboxChats = async (
   }
   if (action.action === "restore_pane") return restorePane(route, action)
   if (action.action === "restore_work") {
-    await applySavedWork(route.services, route.config.id, action.projectId, action.work)
-    return { restored: true }
+    const { projectId, work } = action
+    return { restored: await applySavedWork(route.services, route.config.id, projectId, work) }
   }
   return finishChat(route, action)
 }

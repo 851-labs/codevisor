@@ -27,7 +27,7 @@ export const archivedOrigin = async (
   )
     throw new SandboxFailure(
       409,
-      `${archived.name}'s chats and work are on one of your Macs; restore it from there`
+      `${archived.name}'s chats are on one of your Macs; restore it from there`
     )
   if (archived.runner && request.agent)
     throw new SandboxFailure(409, "Restore the workspace before starting another agent")

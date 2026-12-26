@@ -103,14 +103,11 @@ export const destroySandbox = async (
   const saved = await failingWith(
     deps,
     sandbox,
-    "couldn't save its chats and work, so nothing was destroyed",
+    "couldn't save its chats, so nothing was destroyed",
     () => saveFirst(deps, sandbox, destroyingSince)
   )
-  await failingWith(
-    deps,
-    saved.sandbox,
-    "its chats and work are saved, but destroying it failed",
-    () => destroySaved(deps, saved.sandbox, destroyingForArchive)
+  await failingWith(deps, saved.sandbox, "its chats are saved, but destroying it failed", () =>
+    destroySaved(deps, saved.sandbox, destroyingForArchive)
   )
   await finishDestroy(deps, saved.sandbox, {
     hasSavedChats: field(saved.answer, "chats") !== 0,
@@ -175,8 +172,7 @@ const savePackage = async (
   if (stored === undefined || previous?.createdAt === stored.createdAt) {
     throw new Error("the sandbox's new package never reached Codevisor Cloud")
   }
-  if (!checkpoint)
-    await deps.log(running.id, [`Saved encrypted chats and work (${stored.bytes} bytes)`])
+  if (!checkpoint) await deps.log(running.id, [`Saved encrypted chats (${stored.bytes} bytes)`])
   return { sandbox: running, answer }
 }
 
@@ -315,7 +311,7 @@ const forgetArchived = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void
   if ((await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined) {
     throw new SandboxFailure(
       409,
-      `${sandbox.name}'s chats and work haven't reached one of your machines yet, so it's kept until they do`
+      `${sandbox.name}'s chats haven't reached one of your machines yet, so it's kept until they do`
     )
   }
   await deps.records.remove(sandbox.id)

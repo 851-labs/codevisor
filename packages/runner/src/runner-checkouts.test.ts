@@ -67,14 +67,23 @@ describe("checkouts run by the runner", () => {
     expect(await checkouts.directoryNames(missing)).toEqual([])
   })
 
-  it("carries bytes back from the runner", async () => {
-    const checkouts = runnerCheckouts()
-    const repo = gitRepository()
+  it("carries bytes to the runner", async () => {
+    const received: Array<unknown> = []
+    const checkouts = runnerCheckouts({
+      ...localCheckouts(),
+      restoreSavedWork: async (_repo, work) => {
+        received.push(work.bundle)
+      }
+    })
 
-    const work = await checkouts.saveWork(repo, process.env)
+    await checkouts.restoreSavedWork("/repo", {
+      head: "abc",
+      snapshot: "def",
+      bundle: Buffer.from("bundle")
+    })
 
-    expect(work.bundle).toBeInstanceOf(Buffer)
-    expect(work.branch).toBe("main")
+    expect(received).toEqual([Buffer.from("bundle")])
+    expect(received[0]).toBeInstanceOf(Buffer)
   })
 
   it("fails with the checkout's own error, keeping its fields", async () => {

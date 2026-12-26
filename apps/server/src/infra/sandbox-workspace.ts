@@ -4,7 +4,7 @@ import type { SandboxRemote } from "@codevisor/sandboxes"
 import { cloneFailure, NO_GIT_ACCESS, type SandboxGitAccess } from "./sandbox-git.js"
 import { askSandbox } from "./sandbox-remote-calls.js"
 import { bringBackChats } from "./sandbox-saved-chats.js"
-import { bringBackWork, startsOnNewBranch } from "./sandbox-saved-work.js"
+import { bringBackWork } from "./sandbox-saved-work.js"
 import type { SandboxSetupProgress } from "./sandbox-setup-log.js"
 import type { SandboxDeps } from "./sandboxes.js"
 
@@ -122,7 +122,7 @@ const remoteProjectFor = async (
     )
   }
 
-  const clone = cloneArguments(machine, project, repoUrl)
+  const clone = cloneArguments(project, repoUrl)
   const cloned = await askSandbox(deps, {
     machineId,
     tool: "codevisor.projects.clone",
@@ -134,10 +134,10 @@ const remoteProjectFor = async (
   return idOf(cloned)
 }
 
-const cloneArguments = (machine: Sandbox, project: ProjectSource, repoUrl: string) => ({
+const cloneArguments = (project: ProjectSource, repoUrl: string) => ({
   url: repoUrl,
   name: project.name,
-  startsOnNewBranch: startsOnNewBranch(machine),
+  startsOnNewBranch: true,
   ...(project.worktreeBase === undefined ? {} : { worktreeBase: project.worktreeBase }),
   ...(project.defaultRunLocation === undefined
     ? {}

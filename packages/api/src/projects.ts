@@ -72,12 +72,21 @@ export const ProjectEnvFileContent = Schema.Struct({
 })
 export type ProjectEnvFileContent = typeof ProjectEnvFileContent.Type
 
-export const SavedProjectWork = Schema.Struct({
+export const PushedProjectBranch = Schema.Struct({ branch: Schema.optional(Schema.String) })
+export type PushedProjectBranch = typeof PushedProjectBranch.Type
+
+const LegacySavedWork = Schema.Struct({
   branch: Schema.optional(Schema.String),
   head: Schema.String,
   snapshot: Schema.String,
   bundle: Schema.String
 })
+export type LegacySavedWork = typeof LegacySavedWork.Type
+
+export const SavedProjectWork = Schema.Union([
+  LegacySavedWork,
+  Schema.Struct({ branch: Schema.String })
+])
 export type SavedProjectWork = typeof SavedProjectWork.Type
 
 export const CreateProjectFromGitRequest = Schema.Struct({

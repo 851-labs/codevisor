@@ -108,6 +108,13 @@ const nativeMcpFailureStatus = (cause: NativeMcpError) => {
   return 422
 }
 
+const mcpSetupFailureStatus = {
+  authorization: 409,
+  disabled: 409,
+  executable: 422,
+  unreachable: 503
+} as const satisfies Record<McpSetupError["reason"], number>
+
 export const writeFailure = (response: ServerResponse, cause: unknown): void => {
   /* v8 ignore next */
   if (response.headersSent) {
@@ -120,7 +127,7 @@ export const writeFailure = (response: ServerResponse, cause: unknown): void => 
     return
   }
   if (cause instanceof McpSetupError) {
-    writeJson(response, cause.reason === "executable" ? 422 : 409, { error: cause.message })
+    writeJson(response, mcpSetupFailureStatus[cause.reason], { error: cause.message })
     return
   }
   if (cause instanceof SharedCredentialError) {
@@ -247,7 +254,11 @@ const writeUnexpectedFailure = (
     reportServerError(cause, {
       component: "http",
       groupBy: `database:${cause.operation}`,
-      tags: { route, operation: cause.operation }
+      tags: {
+        route,
+        operation: cause.operation,
+        ...(cause.sqliteCode === undefined ? {} : { sqlite_code: cause.sqliteCode })
+      }
     })
   } else {
     reportServerError(cause, { component: "http", tags: { route } })
