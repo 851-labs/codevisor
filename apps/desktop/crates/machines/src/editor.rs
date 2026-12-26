@@ -1,3 +1,6 @@
+mod profile;
+pub(crate) use profile::OptionLoad;
+
 use crate::{
     api::Data,
     catalog::{Account, Profile, Vendor},
@@ -44,6 +47,8 @@ pub(crate) struct Editor {
     pub draft: Values,
     pub inputs: BTreeMap<String, (Entity<InputState>, Subscription)>,
     pub pickers: BTreeMap<String, FocusHandle>,
+    pub choices_revision: std::rc::Rc<()>,
+    pub option_load: OptionLoad,
     pub advanced: bool,
     pub invalid: Option<Invalid>,
     pub guide: bool,
@@ -71,6 +76,8 @@ impl Editor {
             note: None,
             inputs: BTreeMap::new(),
             pickers: BTreeMap::new(),
+            choices_revision: std::rc::Rc::new(()),
+            option_load: OptionLoad::Ready,
             advanced: false,
             invalid: None,
             secrets: Vec::new(),
@@ -227,12 +234,9 @@ impl Editor {
             id: profile.map(|p| p.id.clone()),
             account: account.id.clone(),
         };
-        let mut editor = Self::new(target, title, submit, fields, values.clone());
+        let mut editor = Self::new(target, title, submit, fields, values);
         editor.profile_password = ProfilePassword::existing(vendor, account, profile);
-        for field in &mut editor.fields {
-            field.fit(&mut editor.draft, &values, options);
-        }
-        editor.saved.clone_from(&editor.draft);
+        editor.fit_profile(vendor, profile, options);
         editor
     }
 
@@ -304,6 +308,7 @@ impl Editor {
             }
         }
         *previous = field;
+        self.choices_revision = std::rc::Rc::new(());
         self.refuse(Invalid::at(&key, "Choose an option to continue."));
     }
 

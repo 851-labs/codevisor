@@ -7,6 +7,20 @@ use crate::{
 use serde_json::{from_value, json};
 
 #[test]
+fn provider_options_never_target_the_local_profile_name() {
+    let options: Options = from_value(json!({"choices":{
+        "name":[{"value":"remote","label":"Remote"}]
+    }}))
+    .unwrap();
+    let mut editor = Editor::profile(&vendor(), &account(), None, &options);
+    editor
+        .draft
+        .insert("name".into(), Value::Text("My custom name".into()));
+    assert!(editor.fields[0].text_input());
+    assert_eq!(saved(&editor)["name"], "My custom name");
+}
+
+#[test]
 fn a_new_team_offer_replaces_an_invalid_previous_selection_with_a_valid_default() {
     let mut vendor = vendor();
     vendor.account_fields.push(
@@ -196,4 +210,91 @@ fn the_menu_shows_the_unit_price_and_the_total_uses_the_gpu_count() {
     choice.price = None;
     assert_eq!(choice.title(), "GPU");
     assert!(choice.hourly_cost(8).is_none());
+}
+
+#[test]
+fn late_provider_choices_keep_typed_fields_and_provider_errors() {
+    let mut vendor = vendor();
+    vendor.id = "runpod".into();
+    vendor.profile_fields = from_value(json!([
+        {"key":"gpu","label":"GPU","type":"string","required":true},
+        {"key":"gpuCount","label":"Count","type":"number","required":true,"default":2,"steps":[1,2,4]}
+    ])).unwrap();
+    let mut account = account();
+    account.provider.clone_from(&vendor.id);
+    let mut editor = Editor::profile(&vendor, &account, None, &Options::default());
+    editor
+        .draft
+        .insert("name".into(), Value::Text("Custom".into()));
+    editor.draft.insert("gpu".into(), Value::Text("a".into()));
+    editor.refuse(crate::fields::Invalid::at("gpu", "Choose another GPU"));
+    editor.advanced = true;
+    let revision = editor.choices_revision.clone();
+    let options = from_value(json!({"choices":{
+        "gpu":[{"value":"b","label":"New","hourlyRateUSD":2.5}]
+    }}))
+    .unwrap();
+    editor.fit_profile(&vendor, None, &options);
+    assert!(!std::rc::Rc::ptr_eq(&revision, &editor.choices_revision));
+    assert!(editor.advanced);
+    assert_eq!(editor.invalid.as_ref().unwrap().key, "gpu");
+    assert_eq!(saved(&editor)["name"], "Custom");
+    assert_eq!(saved(&editor)["values"]["gpu"], "a");
+    assert_eq!(editor.fields[1].choices.as_ref().unwrap().len(), 2);
+    editor.draft.insert("gpu".into(), Value::Text("b".into()));
+    assert_eq!(editor.gpu_cost(), Some(5.));
+    let changed = from_value(json!({"choices":{
+        "gpu":[{"value":"b","label":"New","hourlyRateUSD":3.0}]
+    }}))
+    .unwrap();
+    editor.fit_profile(&vendor, None, &changed);
+    assert_eq!(editor.fields[1].choices.as_ref().unwrap().len(), 1);
+    assert_eq!(editor.gpu_cost(), Some(6.));
+    editor.fit_profile(&vendor, None, &Options::default());
+    assert!(editor.fields[1].text_input());
+    assert_eq!(saved(&editor)["values"]["gpu"], "b");
+}
+
+#[test]
+fn updated_limits_do_not_autosave_an_untouched_profile_or_drop_a_real_edit() {
+    let vendor = vendor();
+    let profile = from_value(json!({
+        "id":"settings","name":"Studio","provider":"daytona","accountId":"abc",
+        "values":{"cpu":8,"platform":"linux"}
+    }))
+    .unwrap();
+    let mut form = Editor::profile(&vendor, &account(), Some(&profile), &Options::default());
+    let lower = from_value(json!({"maximums":{"cpu":5}})).unwrap();
+    form.fit_profile(&vendor, Some(&profile), &lower);
+    assert_eq!(form.text("cpu"), "5");
+    assert!(!form.dirty());
+    form.fit_profile(&vendor, Some(&profile), &Options::default());
+    assert_eq!(form.text("cpu"), "8");
+    assert!(!form.dirty());
+    form.draft.insert("cpu".into(), Value::Number(2.));
+    form.fit_profile(&vendor, Some(&profile), &lower);
+    assert_eq!(form.text("cpu"), "2");
+    assert!(form.dirty());
+    form.draft.insert("cpu".into(), Value::Number(5.));
+    assert!(!form.dirty());
+}
+
+#[test]
+fn profile_choice_reloads_do_not_reveal_or_discard_passwords() {
+    let (vendor, account, profile) = orchard_profile();
+    let mut form = Editor::profile(&vendor, &account, Some(&profile), &Options::default());
+    let choices = from_value(json!({"choices":{
+        "password":[{"value":"remote","label":"Bad choice"}]
+    }}))
+    .unwrap();
+    form.fit_profile(&vendor, Some(&profile), &choices);
+    assert!(form.text("password").is_empty());
+    assert!(!form.dirty());
+    assert_eq!(saved(&form)["values"]["password"], "custom-value");
+    form.draft
+        .insert("password".into(), Value::Text("typed".into()));
+    form.fit_profile(&vendor, Some(&profile), &choices);
+    assert!(form.fields[1].text_input());
+    assert_eq!(saved(&form)["values"]["password"], "typed");
+    assert!(form.dirty());
 }

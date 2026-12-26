@@ -236,6 +236,7 @@ impl MachinesPane {
             self.focus_pending = true;
             self.scroll = ScrollHandle::new();
             self.error = None;
+            self.resume_profile_options(false, cx);
             cx.notify();
             return;
         }
