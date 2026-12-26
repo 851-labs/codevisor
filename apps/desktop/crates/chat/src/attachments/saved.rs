@@ -239,7 +239,10 @@ impl Chip {
             Ok((batch, file)) => {
                 self.original = None;
                 self.source = Some(Source::Staged(file));
-                batch.keep();
+                match &mut self.copies {
+                    super::Copies::Stored => batch.keep(),
+                    super::Copies::QueueEdit(owned) => *owned = Some(batch),
+                }
                 true
             }
             Err(error) => {

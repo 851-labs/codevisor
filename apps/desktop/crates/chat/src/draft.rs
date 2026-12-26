@@ -1,7 +1,9 @@
 mod deferred;
 mod files;
+mod retained;
 
 pub(crate) use deferred::PendingQuotes;
+pub(crate) use retained::SuspendedEdit;
 
 use std::mem;
 
@@ -14,7 +16,6 @@ use crate::{
     ChatEvent, ChatPane,
     attachments::{Chip, Upload},
     quotes::{self, QuoteLinks},
-    retention::Retained,
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,7 +132,7 @@ impl DraftState {
             .then_some("This runner can’t send attachments. Remove them to send this message.")
     }
 
-    fn begin_queue(
+    pub(crate) fn begin_queue(
         &mut self,
         id: String,
         attribution: Option<AppAttribution>,
@@ -259,42 +260,6 @@ impl ChatPane {
         if queued || goal {
             self.show_draft(window, cx);
         }
-    }
-
-    pub(crate) fn retain_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Retained {
-            draft,
-            files,
-            pending_quotes,
-        }) = self.retention.take()
-        {
-            self.draft.saved = draft;
-            self.draft.pending_quotes = pending_quotes;
-            self.draft.pending_quotes.revalidate(self.bot);
-            self.files = files;
-            for file in &self.files {
-                Self::observe_file(file, cx);
-            }
-            self.show_draft(window, cx);
-            let pane = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = pane.update(cx, |this, cx| this.attachments_changed(cx));
-            });
-        }
-        cx.on_release(|this, _| {
-            if this.busy != Some(crate::submission::Busy::Answer)
-                && let Some(question) = this.question.take()
-            {
-                this.retention.save_question(question);
-            }
-            this.draft.leave_queue(&mut this.files);
-            this.retention.save(Retained {
-                draft: mem::take(&mut this.draft.saved),
-                files: mem::take(&mut this.files),
-                pending_quotes: mem::take(&mut this.draft.pending_quotes),
-            });
-        })
-        .detach();
     }
 
     pub(crate) fn editor_changed(&mut self, cx: &mut Context<Self>) {

@@ -124,6 +124,57 @@ fn invalid_staged_references_never_become_local_paths() -> Result<()> {
 }
 
 #[tokio::test]
+async fn queue_edit_copies_are_released_on_discard_and_upload_but_remain_available_for_retry()
+-> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let store = store(&temp, SCOPE);
+    let earlier = staged(&temp, &store).await?;
+    let source = temp.path().join("picked.txt");
+    fs::write(&source, "new attachment")?;
+    let count = || {
+        fs::read_dir(temp.path().join("attachments"))
+            .unwrap()
+            .count()
+    };
+    let baseline = count();
+    for complete in [false, true] {
+        let mut chip = Chip::pending(Source::Path(source.clone()));
+        chip.copies = Copies::QueueEdit(None);
+        chip.store = Some(store.clone());
+        chip.task = Some(Task::ready(()));
+        assert!(chip.finish_staging(store.prepare(staging::Source::File(source.clone())).await));
+        assert_eq!(count(), baseline + 1);
+        chip.task = Some(Task::ready(()));
+        assert!(!chip.finish_upload(Err(anyhow::anyhow!("offline"))));
+        assert_eq!(count(), baseline + 1);
+        if complete {
+            chip.task = Some(Task::ready(()));
+            chip.state = Transfer::Uploading;
+            assert!(chip.finish_upload(Ok(Attachment {
+                file_id: "receipt".into(),
+                name: "picked.txt".into(),
+                mime_type: "text/plain".into(),
+                size_bytes: 14,
+                kind: "file".into(),
+            })));
+            assert_eq!(count(), baseline);
+        }
+        drop(chip);
+        assert_eq!(count(), baseline);
+        assert_eq!(fs::read_to_string(&source)?, "new attachment");
+        assert!(
+            earlier
+                .restore(Some(&store), true)
+                .open_staged()
+                .unwrap()
+                .await
+                .is_ok()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn only_a_successfully_staged_replacement_releases_the_original_reference() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let saved = staged(&temp, &store(&temp, SCOPE)).await?;

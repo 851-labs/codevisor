@@ -99,6 +99,9 @@ impl Chip {
             Ok(file) => {
                 self.source = None;
                 self.original = None;
+                if let super::Copies::QueueEdit(owned) = &mut self.copies {
+                    *owned = None;
+                }
                 self.state = Transfer::Ready(file);
                 true
             }
@@ -123,7 +126,9 @@ impl Chip {
     }
 
     fn forget_source(&mut self) {
-        if matches!(self.source, Some(Source::Staged(_))) {
+        if let super::Copies::QueueEdit(owned) = &mut self.copies {
+            *owned = None;
+        } else if matches!(self.source, Some(Source::Staged(_))) {
             self.original = Some(Upload::capture(self));
         }
         self.source = None;

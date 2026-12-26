@@ -8,8 +8,11 @@ use desktop_core::ConnectionId;
 use gpui::{App, Context, Entity, Global};
 
 use crate::{
-    ChatEvent, ChatPane, ComposerDraft, action::SessionApi, attachments::Chip,
-    draft::PendingQuotes, question::Draft,
+    ChatEvent, ChatPane, ComposerDraft,
+    action::SessionApi,
+    attachments::Chip,
+    draft::{PendingQuotes, SuspendedEdit},
+    question::Draft,
 };
 
 pub fn clear_retained_drafts(
@@ -48,6 +51,7 @@ pub(crate) struct Retained {
     pub draft: ComposerDraft,
     pub files: Vec<Entity<Chip>>,
     pub pending_quotes: PendingQuotes,
+    pub edit: Option<SuspendedEdit>,
 }
 
 const SAVED_QUESTIONS: usize = 32;
@@ -104,7 +108,10 @@ impl Retention {
             return;
         };
         let mut entries = entries.borrow_mut();
-        if content.draft.is_empty() && content.files.is_empty() && content.pending_quotes.is_empty()
+        if !content.draft.needs_handoff()
+            && content.edit.is_none()
+            && content.files.is_empty()
+            && content.pending_quotes.is_empty()
         {
             entries.drafts.remove(&self.key);
         } else {
@@ -183,6 +190,29 @@ mod tests {
             draft: draft(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_queue_edit_on_its_own_is_retained_only_for_the_same_live_conversation() {
+        let client = Client::new("https://example.invalid", None).unwrap();
+        let key = SessionKey::new(&SessionApi::new(client.clone(), "chat"));
+        let mut drafts = Drafts::default();
+        let open = drafts.open(key.clone());
+        let mut state = crate::draft::DraftState::default();
+        let mut files = Vec::new();
+        state.begin_queue("item".into(), None, &mut files);
+        open.save(state.suspend(&mut files, || {
+            gpui_component::input::InputContent::new(String::new())
+        }));
+        let other = drafts.open(SessionKey::new(&SessionApi::new(client, "different")));
+        assert!(other.take().is_none());
+        let reopened = drafts.open(key.clone());
+        let held = reopened.take().unwrap();
+        assert!(held.edit.is_some());
+        assert!(reopened.take().is_none());
+        reopened.save(held);
+        drafts.retire(Some(key.connection()));
+        assert!(drafts.open(key).take().is_none());
     }
 
     #[test]

@@ -337,19 +337,30 @@ impl ChatPane {
         let chip = cx.new(|cx| {
             let mut chip = Chip::pending(source);
             chip.store = self.file_store.clone();
+            if self.draft.queue_id().is_some() {
+                chip.copies = super::Copies::QueueEdit(None);
+            }
             chip.start(self.api.client.clone(), cx);
             chip
         });
-        cx.observe_in(&chip, window, |this, _, window, cx| {
+        Self::observe_composer_upload(&chip, window, cx);
+        self.attachment_scroll.scroll_to_item(self.files.len());
+        self.files.push(chip);
+        self.attachments_changed(cx);
+    }
+
+    pub(crate) fn observe_composer_upload(
+        chip: &Entity<Chip>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.observe_in(chip, window, |this, chip, window, cx| {
             this.attachments_changed(cx);
-            if this.busy == Some(Busy::Uploading) {
+            if this.busy == Some(Busy::Uploading) && this.files.contains(&chip) {
                 this.save_queue_edit(window, cx);
             }
         })
         .detach();
-        self.attachment_scroll.scroll_to_item(self.files.len());
-        self.files.push(chip);
-        self.attachments_changed(cx);
     }
 }
 
