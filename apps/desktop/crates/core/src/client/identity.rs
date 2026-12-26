@@ -199,11 +199,17 @@ impl Client {
         json(self.discovery_request()?).await
     }
 
-    pub async fn verify_connection(&self) -> Result<()> {
+    pub async fn verified_machine(&self) -> Result<Machine> {
         let proof = self.0.verified.get().context(IdentityMismatch)?;
+        self.verify_development_server().await?;
+        proof.decode(self.get("/v1/info").await?)
+    }
+
+    pub async fn verify_connection(&self) -> Result<()> {
         if self.is_relayed() {
-            proof.decode(self.get("/v1/info").await?)?;
+            self.verified_machine().await?;
         } else {
+            let proof = self.0.verified.get().context(IdentityMismatch)?;
             self.verify_development_server().await?;
             self.discover_installation().await?.verify(proof)?;
         }

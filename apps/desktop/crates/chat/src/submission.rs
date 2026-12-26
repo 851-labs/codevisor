@@ -360,6 +360,15 @@ impl ChatPane {
                     }
                     Err(err) => {
                         this.error = Some(err.to_string());
+                        if let Some(request) = &answering
+                            && this
+                                .question
+                                .as_ref()
+                                .is_some_and(|draft| draft.request.same_fields(request))
+                            && let Some(flow) = &mut this.setup
+                        {
+                            flow.answer_failed();
+                        }
                         if answering.is_some() {
                             this.invalidate_question(false, cx);
                         }

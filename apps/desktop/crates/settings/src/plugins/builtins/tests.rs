@@ -157,3 +157,25 @@ fn managed_browser_availability_does_not_change_the_chrome_offer() {
         Some("Managed browser unavailable")
     );
 }
+
+#[test]
+fn direct_remote_plugin_details_never_offer_management_or_local_privacy_actions() {
+    for (tool, platform, guide) in [
+        (Tool::Computer, "darwin", true),
+        (Tool::Browser, "darwin", false),
+        (Tool::Computer, "linux", false),
+        (Tool::Computer, "win32", false),
+    ] {
+        let machine = Machine::direct(tool, "  Studio  ", platform);
+        assert_eq!(machine.name, "Studio");
+        assert!(
+            matches!(machine.state,State::Direct { mac_permissions } if mac_permissions == guide)
+        );
+    }
+    for name in ["", "  ", "bad\nlabel"] {
+        assert_eq!(
+            Machine::direct(Tool::Computer, name, "darwin").name,
+            "Connected machine"
+        );
+    }
+}

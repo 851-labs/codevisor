@@ -145,57 +145,46 @@ impl Screen for General {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PermissionLink {
-    pub title: &'static str,
-    url: &'static str,
-}
-
-pub(super) const ACCESSIBILITY: PermissionLink = PermissionLink {
-    title: "Accessibility",
-    url: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-};
-
-pub(super) const SCREEN_RECORDING: PermissionLink = PermissionLink {
-    title: "Screen Recording",
-    url: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
-};
-
-impl PermissionLink {
-    pub fn open(self, cx: &mut Context<SettingsPane>) {
-        cx.open_url(self.url);
-    }
-}
-
 fn permissions(ui: &Ui) -> Div {
-    let links: &[PermissionLink] = if cfg!(target_os = "macos") {
+    use desktop_ui::permissions::{ACCESSIBILITY, FULL_DISK, MICROPHONE, SCREEN_RECORDING};
+
+    let ui = ui.local();
+    let links: &[_] = if cfg!(target_os = "macos") {
         &[
-            PermissionLink {
-                title: "Full Disk Access",
-                url: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
-            },
-            SCREEN_RECORDING,
-            ACCESSIBILITY,
+            (
+                FULL_DISK,
+                "Lets Codevisor access protected folders on this Mac.",
+            ),
+            (
+                SCREEN_RECORDING,
+                "Lets Computer Use see app windows. Restart the host app after granting access.",
+            ),
+            (
+                ACCESSIBILITY,
+                "Lets Computer Use read and interact with controls.",
+            ),
         ]
     } else if cfg!(target_os = "windows") {
-        &[PermissionLink {
-            title: "Microphone",
-            url: "ms-settings:privacy-microphone",
-        }]
+        &[(MICROPHONE, "Lets you use your microphone for calls.")]
     } else {
         &[]
     };
-    let ui = ui.local();
     let mut rows = links
         .iter()
-        .map(|&link| {
-            ui.line(link.title, "").child(ui.button(
-                link.title,
-                "Open Settings…",
-                Action::new(move |_, cx| link.open(cx)),
-            ))
+        .map(|&(link, detail)| {
+            ui.line(link.title, detail).child(
+                ui.button(
+                    link.title,
+                    "Open Settings…",
+                    Action::new(move |_, cx| link.open(cx)),
+                )
+                .accessibility_label(format!("Open {} settings", link.title)),
+            )
         })
         .collect::<Vec<_>>();
+    if cfg!(target_os = "macos") {
+        rows.push(ui.note("These links open settings on this Mac. For Computer Use, grant access to the Codevisor app on the Mac running your chat."));
+    }
     rows.push(notifications::permission_row(&ui));
     ui.section("Permissions", rows)
 }

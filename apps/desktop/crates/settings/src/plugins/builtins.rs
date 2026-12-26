@@ -32,6 +32,9 @@ struct Machine {
 
 enum State {
     Offline,
+    Direct {
+        mac_permissions: bool,
+    },
     Unapproved,
     Failed,
     Ready {
@@ -105,7 +108,7 @@ pub(super) async fn load(
     let plugin = Plugin::new(&server, tool)?;
     let grants = grants.filter(|grants| grants.source.belongs_to(client.connection_id()));
     let (machines, subscriptions) = tokio::join!(
-        machines(grants, plugin),
+        machines(client, grants, plugin),
         lists::subscriptions(client, &server.id)
     );
     Ok(Box::new(Builtin {
@@ -169,8 +172,16 @@ async fn probe<T>(request: impl Future<Output = Result<T>>) -> Result<T> {
     timeout(PROBE_TIMEOUT, request).await?
 }
 
-async fn machines(grants: Option<Grants>, plugin: Plugin) -> Result<Vec<Machine>> {
+async fn machines(client: &Client, grants: Option<Grants>, plugin: Plugin) -> Result<Vec<Machine>> {
     let Some(grants) = grants else {
+        if client.is_remote() && !client.is_relayed() {
+            let machine = probe(client.verified_machine()).await?;
+            return Ok(vec![Machine::direct(
+                plugin.tool,
+                &machine.name,
+                &machine.platform,
+            )]);
+        }
         return Ok(vec![Machine::current(State::Unapproved)]);
     };
     let (roster, source) = probe(grants.source.recheck()).await?;
@@ -228,6 +239,17 @@ fn installer_name(destination: Destination) -> &'static str {
 }
 
 impl Machine {
+    fn direct(tool: Tool, name: &str, platform: &str) -> Self {
+        let mut machine = Self::current(State::Direct {
+            mac_permissions: tool == Tool::Computer && platform == "darwin",
+        });
+        let name = name.trim();
+        if !name.is_empty() && !name.contains(char::is_control) {
+            machine.name = name.into();
+        }
+        machine
+    }
+
     fn current(state: State) -> Self {
         Self {
             name: "Connected machine".into(),
@@ -354,10 +376,11 @@ impl Setup {
     }
 
     fn computer(platform: Option<&str>, client: &Client, mac: bool) -> Self {
-        match platform {
-            Some("darwin") if mac && !client.is_remote() => Self::LocalMac,
-            Some("darwin") => Self::RemoteMac,
-            _ => Self::None,
+        use desktop_ui::permissions::ComputerUseHost;
+        match ComputerUseHost::resolve(platform, client.is_remote(), mac) {
+            ComputerUseHost::LocalMac => Self::LocalMac,
+            ComputerUseHost::RemoteMac => Self::RemoteMac,
+            ComputerUseHost::Other => Self::None,
         }
     }
 }

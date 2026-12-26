@@ -230,6 +230,9 @@ impl ChatPane {
         let Some(draft) = &self.question else {
             return;
         };
+        if answers.is_some() && draft.request.setup().is_some() {
+            return;
+        }
         self.advance = None;
         let action = if self.api.client.is_runner() {
             let pending = self.transcript.read(cx).pending_question();

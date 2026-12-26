@@ -18,14 +18,17 @@ fn remote_setup_only_hands_off_to_the_chat_machine() {
         (Setup::Chrome, "connect Chrome"),
         (Setup::ComputerUse, "set up Computer Use"),
     ] {
-        let setup = Mode::new(kind, true, true);
+        let setup = match kind {
+            Setup::ComputerUse => Mode::computer(Some("darwin"), true, true),
+            Setup::Chrome => Mode::new(kind, true),
+        };
         let card = setup.card("Studio");
         assert_eq!(card.detail, format!("Open Codevisor on Studio to {task}."));
         assert_eq!(card.action, None);
         assert!(!setup.watches_chrome());
     }
     assert!(
-        Mode::new(Setup::ComputerUse, false, false)
+        Mode::computer(Some("darwin"), false, false)
             .card("Mac")
             .action
             .is_none()
@@ -40,7 +43,7 @@ fn all_chrome_presentations_use_server_install_mode_without_answering_the_prompt
         "browserExtensionUpdate",
     ] {
         let request = request(presentation, json!([{"label":"Open Extensions"}]));
-        let mut setup = Mode::new(request.setup().unwrap(), false, false);
+        let mut setup = Mode::new(request.setup().unwrap(), false);
         assert!(setup.watches_chrome());
         assert_eq!(setup.card("Dev").action, None);
         setup.configure(
@@ -69,7 +72,7 @@ fn all_chrome_presentations_use_server_install_mode_without_answering_the_prompt
 
 #[test]
 fn only_confirmed_computer_use_returns_the_requested_permission_answer() {
-    let setup = Mode::new(Setup::ComputerUse, false, true);
+    let setup = Mode::computer(Some("darwin"), false, true);
     assert_eq!(setup.card("Studio").action, Some(Action::Permissions));
     assert!(!setup.watches_chrome());
     for (options, expected) in [
@@ -92,8 +95,49 @@ fn unavailable_or_already_connected_chrome_does_not_offer_installation() {
         json!({"extensionSetupMode":"development","chromeAvailable":false}),
         json!({"extensionSetupMode":"development","extensionFlowSupported":false}),
     ] {
-        let mut setup = Mode::new(Setup::Chrome, false, true);
+        let mut setup = Mode::new(Setup::Chrome, false);
         setup.configure(serde_json::from_value(config).unwrap());
         assert_eq!(setup.card("Studio").action, None);
     }
+}
+
+#[test]
+fn computer_use_waits_for_the_host_before_offering_local_privacy_links() {
+    let loading = Mode::new(Setup::ComputerUse, false);
+    assert_eq!(loading.card("Connecting").action, None);
+    assert_eq!(
+        Mode::computer(None, false, true).card("Offline").action,
+        Some(Action::CheckHost)
+    );
+    for platform in ["linux", "win32"] {
+        assert_eq!(
+            Mode::computer(Some(platform), false, true)
+                .card("Other")
+                .action,
+            None
+        );
+    }
+}
+
+#[test]
+fn computer_use_cannot_consent_to_an_unrelated_question() {
+    let valid = request("computerUsePermissions", json!([{"label":"Continue"}]));
+    let other = request("other", json!([])).questions.remove(0);
+    for position in 0..2 {
+        let mut mixed = valid.clone();
+        mixed.questions.insert(position, other.clone());
+        assert!(permission_answer(&mixed, true).is_none());
+    }
+}
+
+#[test]
+fn computer_use_rejects_ambiguous_or_sensitive_choices() {
+    let mut valid = request("computerUsePermissions", json!([{"label":"Continue"}]));
+    let mut extra = valid.clone();
+    extra.questions[0]
+        .options
+        .push(valid.questions[0].options[0].clone());
+    assert!(permission_answer(&extra, true).is_none());
+    valid.questions[0].is_secret = true;
+    assert!(permission_answer(&valid, true).is_none());
 }
