@@ -5,6 +5,8 @@ pub(crate) use directory::{Directory, ResetTarget};
 #[cfg(target_os = "macos")]
 pub(crate) mod launch;
 pub(crate) mod local;
+mod preference_edits;
+pub(crate) use preference_edits::PreferenceEdits;
 pub(crate) mod previews;
 mod reset;
 mod restoration;
@@ -78,6 +80,11 @@ impl Preferences {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerState {
+    #[serde(
+        deserialize_with = "sidebar::preference",
+        skip_serializing_if = "PreferenceEdits::is_empty"
+    )]
+    pub(crate) preference_edits: PreferenceEdits,
     pub sidebar: bool,
     pub inspector: bool,
     pub inspector_tab: desktop_inspector::InspectorTab,
@@ -127,6 +134,7 @@ pub struct Preview {
 impl Default for ServerState {
     fn default() -> Self {
         Self {
+            preference_edits: Default::default(),
             sidebar: true,
             inspector: false,
             inspector_tab: Default::default(),

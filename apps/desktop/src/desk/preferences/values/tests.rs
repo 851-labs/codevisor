@@ -16,7 +16,7 @@ fn capture(state: &ServerState) -> Values {
 fn merge(state: &mut ServerState, values: Value) {
     Incoming {
         document: &document(values),
-        edits: &Changes::default(),
+        edits: &PreferenceEdits::default(),
     }
     .apply(state);
 }
@@ -141,7 +141,7 @@ fn absent_and_unknown_keys_stay_local_and_only_tombstones_reset_state() {
 fn initial_load_and_pane_navigation_never_publish_changes() {
     let mut baseline = Values::default();
     let mut state = ServerState::default();
-    let mut edits = Changes::default();
+    let mut edits = PreferenceEdits::default();
     baseline
         .record(capture(&state), &Preferences::default(), &mut edits)
         .unwrap();
@@ -168,7 +168,7 @@ fn a_refresh_preserves_independent_edits_and_pending_favorites() {
     before.favorites(&[], Some(json!([])));
     state.grouping = Grouping::Machine;
     state.pinned.insert("local".into());
-    let mut edits = Changes::default();
+    let mut edits = PreferenceEdits::default();
     let mut after = capture(&state);
     after.favorites(
         &["current".into()],
@@ -202,7 +202,7 @@ fn loading_model_history_is_not_a_favorite_edit_and_peer_reset_clears_only_favor
     before.favorites(&[], None);
     let mut after = Values::default();
     after.favorites(&[], Some(json!([{"harnessID":"h","modelValue":"m"}])));
-    let mut edits = Changes::default();
+    let mut edits = PreferenceEdits::default();
     before
         .record(after, &Preferences::default(), &mut edits)
         .unwrap();
@@ -221,7 +221,7 @@ fn loading_model_history_is_not_a_favorite_edit_and_peer_reset_clears_only_favor
 fn explicitly_choosing_flat_is_synced_even_if_the_previous_default_was_flat() {
     let mut state = ServerState::default();
     let mut before = capture(&state);
-    let mut edits = Changes::default();
+    let mut edits = PreferenceEdits::default();
     state.grouping_explicit = true;
     before
         .record(capture(&state), &Preferences::default(), &mut edits)
@@ -232,4 +232,43 @@ fn explicitly_choosing_flat_is_synced_even_if_the_previous_default_was_flat() {
     assert!(!state.grouping_explicit);
     merge(&mut state, json!({"sidebar.grouping":"flat"}));
     assert!(state.grouping_explicit);
+}
+
+#[test]
+fn restarting_with_an_unsent_grouping_keeps_the_choice_while_accepting_other_changes() {
+    let device = Uuid::from_u128(1);
+    let mut state = ServerState {
+        grouping: Grouping::Machine,
+        grouping_explicit: true,
+        ..Default::default()
+    };
+    state.preference_edits.bind(device);
+    let mut previous = capture(&state);
+    state.grouping = Grouping::Project;
+    state.pinned.insert("first".into());
+    let incoming = capture(&state);
+    previous
+        .record(
+            incoming,
+            &Preferences::default(),
+            &mut state.preference_edits,
+        )
+        .unwrap();
+    let persisted = serde_json::to_vec(&state).unwrap();
+    let mut state: ServerState = serde_json::from_slice(&persisted).unwrap();
+    state.preference_edits.bind(device);
+    let snapshot = document(
+        json!({"sidebar.grouping":"machine","sidebar.rowDetail.status":false,"sidebar.pinnedWorkspaces":["peer"]}),
+    );
+    Incoming {
+        document: &snapshot,
+        edits: &state.preference_edits.clone(),
+    }
+    .apply(&mut state);
+    assert_eq!(state.grouping, Grouping::Project);
+    assert_eq!(state.pinned, ["first".into()].into());
+    assert!(!state.row_details.contains(&RowDetail::Status));
+    let pending = state.preference_edits.begin().unwrap();
+    assert!(pending.pending(GROUPING) && pending.pending(PINS));
+    assert!(!pending.pending("sidebar.rowDetail.status"));
 }

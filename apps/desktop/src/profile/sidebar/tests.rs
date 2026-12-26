@@ -446,3 +446,35 @@ fn staged_follow_ups_require_the_exact_launch_installation() {
     assert!(check(&runner.pending_scope()).is_none());
     assert!(check(&runner.state_key()).is_none());
 }
+
+#[test]
+fn pending_preference_writes_require_the_original_route_and_installation() {
+    let mut prefs = crate::profile::Preferences::default();
+    let home = owner();
+    let slot = prefs.servers.entry(home.state_key()).or_default();
+    slot.preference_edits.bind(Uuid::from_u128(1));
+    slot.preference_edits
+        .record(
+            "sidebar.grouping",
+            Some(json!("machine")),
+            Some(json!("project")),
+        )
+        .unwrap();
+    let serialized = serde_json::to_vec(&prefs).unwrap();
+    let mut prefs: crate::profile::Preferences = serde_json::from_slice(&serialized).unwrap();
+    assert!(
+        home.server_state(&prefs)
+            .preference_edits
+            .pending("sidebar.grouping")
+    );
+    let mut other = home.clone();
+    other.instance = Some("replacement".into());
+    assert!(other.server_state(&prefs).preference_edits.is_empty());
+    other = home.clone();
+    other.route = Route::Direct("http://127.0.0.1:8001".into());
+    assert!(other.server_state(&prefs).preference_edits.is_empty());
+    let unqualified = prefs.servers.remove(&home.state_key()).unwrap();
+    prefs.servers.insert(home.server.clone(), unqualified);
+    assert!(home.adopt_legacy(&mut prefs));
+    assert!(home.server_state(&prefs).preference_edits.is_empty());
+}
