@@ -99,7 +99,11 @@ impl TerminalPane {
             return None;
         }
         let (screen, index) = self.screen_index(position)?;
-        screen.link_at(index)
+        if self.session.file_client().is_some() {
+            screen.local_link_at(index)
+        } else {
+            screen.link_at(index)
+        }
     }
 
     fn screen_index(&self, position: Point<Pixels>) -> Option<(&Snapshot, usize)> {
@@ -225,7 +229,12 @@ impl TerminalPane {
         }
     }
 
-    pub(super) fn mouse_up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn mouse_up(
+        &mut self,
+        e: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((cell, side)) = self.cell_at(e.position) else {
             return;
         };
@@ -244,7 +253,7 @@ impl TerminalPane {
                 .and_then(|_| self.click_target(e.position, e.modifiers, cx));
             if let Some(pressed) = self.pointer.release((cell, side), target) {
                 match pressed {
-                    Click::Link(link) => cx.open_url(&link.target),
+                    Click::Link(link) => self.open_link(link, window, cx),
                     Click::Move(keys) => self.input(keys),
                 }
             } else if self.pointer.last != Some((cell, side)) {

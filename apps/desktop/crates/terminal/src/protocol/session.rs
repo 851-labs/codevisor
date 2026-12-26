@@ -30,6 +30,7 @@ pub(crate) struct Session {
     key: String,
     cwd: String,
     owner: Owner,
+    local_files: bool,
     binding: Arc<Mutex<Option<Created>>>,
 }
 
@@ -93,6 +94,7 @@ impl Session {
             key,
             cwd,
             owner: Owner::Pane,
+            local_files: false,
             binding: Arc::default(),
         }
     }
@@ -116,6 +118,7 @@ impl Session {
             key,
             cwd: String::new(),
             owner,
+            local_files: false,
             binding: Arc::new(Mutex::new(Some(Created::for_id(id)))),
         }
     }
@@ -137,6 +140,14 @@ impl Session {
 
     pub fn owned(&self) -> bool {
         self.owner == Owner::Pane
+    }
+
+    pub fn configure_file_links(&mut self, machine: &desktop_core::navigation::Machine) {
+        self.local_files = self.owned() && self.client.is_local_installation(machine);
+    }
+
+    pub fn file_client(&self) -> Option<&Client> {
+        self.local_files.then_some(&self.client)
     }
 
     pub fn workspace_path<'a>(&self, file: &'a desktop_core::WorkspaceFile) -> Option<&'a str> {

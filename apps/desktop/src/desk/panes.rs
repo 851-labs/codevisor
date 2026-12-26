@@ -190,7 +190,7 @@ impl Desk {
                 let cwd = cwd?;
                 let term = cx.new(|cx| {
                     TerminalPane::new(client, key.clone(), cwd, window, cx)
-                        .with_server_platform(&self.machine.platform)
+                        .with_workspace_machine(&self.machine)
                 });
                 let id = pane.id.clone();
                 let focused = id.clone();
