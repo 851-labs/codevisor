@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import {
   chmodSync,
   linkSync,
@@ -136,3 +137,71 @@ test("the explicit Alpha bundle always restages rather than reusing development 
   assert.equal(prepare(alpha), first)
   assert.notDeepEqual(record(first), original)
 })
+
+test(
+  "the macOS worktree app uses its profile identity and reuses only a verified build",
+  {
+    skip: process.platform !== "darwin"
+  },
+  (t) => {
+    const { root, binary, contents, app, bundle, launch } = build(t)
+    const target = dirname(contents)
+    const compile = (value) =>
+      execFileSync("/usr/bin/cc", ["-x", "c", "-", "-o", binary], {
+        input: "int main(void) { return " + value + "; }"
+      })
+    const prepare = (identity = bundle) =>
+      stageMacApp(join(root, ".artifacts"), binary, identity, { sign: true })
+    const verify = () =>
+      execFileSync(
+        "/usr/bin/codesign",
+        ["--verify", "--strict", "-R", '=identifier "' + bundle.identifier + '"', target],
+        { stdio: "pipe" }
+      )
+    compile(0)
+    const original = readFileSync(binary)
+    assert.equal(prepare(), app)
+    verify()
+    assert.deepEqual(readFileSync(binary), original)
+    const first = record(app)
+    const changed = developmentBundle(root, bundle.launch.profile, "http://localhost:4312")
+    prepare(changed)
+    assert.deepEqual(record(app), first)
+    assert.deepEqual(JSON.parse(readFileSync(launch)), changed.launch)
+    compile(1)
+    prepare()
+    verify()
+    assert.notDeepEqual(record(app), first)
+    const second = record(app)
+    writeFileSync(app, original)
+    prepare()
+    verify()
+    assert.notDeepEqual(record(app), second)
+    assert.throws(() => prepare(alpha))
+    const current = record(app)
+    const artifacts = dirname(launch)
+    compile(2)
+    unlinkSync(launch)
+    mkdirSync(launch)
+    assert.throws(() => prepare())
+    assert.deepEqual(record(app), current)
+    verify()
+    assert.ok(!readdirSync(artifacts).some((item) => item.startsWith(".sign-")))
+  }
+)
+
+test(
+  "signing never follows a redirected signature directory",
+  { skip: process.platform !== "darwin" },
+  (t) => {
+    const { root, binary, contents, bundle } = build(t)
+    const external = join(root, "other")
+    mkdirSync(external)
+    symlinkSync(external, join(contents, "_CodeSignature"))
+    assert.throws(
+      () => stageMacApp(join(root, ".artifacts"), binary, bundle, { sign: true }),
+      /directory/
+    )
+    assert.deepEqual(readdirSync(external), [])
+  }
+)

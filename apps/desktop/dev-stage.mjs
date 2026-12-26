@@ -1,3 +1,4 @@
+import { execFileSync, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
   closeSync,
@@ -6,9 +7,12 @@ import {
   fstatSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
+  readFileSync,
   readSync,
   renameSync,
+  rmSync,
   unlinkSync,
   writeFileSync
 } from "node:fs"
@@ -32,8 +36,9 @@ export function stageResources(root, os, identity) {
   }
 }
 
-export function stageMacApp(artifacts, binary, identity) {
+export function stageMacApp(artifacts, binary, identity, { sign = false } = {}) {
   const { name, identifier, launch } = identity
+  if (sign && !launch) throw new Error("Local signing requires a worktree development app")
   const root = directory(directory(artifacts), name + ".app")
   const contents = directory(root, "Contents")
   const executable = join(directory(contents, "MacOS"), name)
@@ -41,7 +46,9 @@ export function stageMacApp(artifacts, binary, identity) {
   const writeLaunch = () => {
     if (launch) replaceMetadata(join(artifacts, identifier + ".json"), JSON.stringify(launch), true)
   }
-  if (launch && sameExecutable(binary, executable)) {
+  if (sign) {
+    signDevelopment({ artifacts, binary, identity, root, contents, executable, writeLaunch })
+  } else if (launch && sameExecutable(binary, executable)) {
     writeLaunch()
   } else {
     replace(
@@ -55,13 +62,17 @@ export function stageMacApp(artifacts, binary, identity) {
   return executable
 }
 
-function replaceMetadata(path, data, reuse) {
-  const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data)
+function hasBytes(path, bytes) {
   const matches = (file) => {
     const current = Buffer.allocUnsafe(bytes.length)
     return readSync(file, current) === current.length && current.equals(bytes)
   }
-  if (reuse && sameFile(path, bytes.length, matches)) return
+  return sameFile(path, bytes.length, matches)
+}
+
+function replaceMetadata(path, data, reuse) {
+  const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data)
+  if (reuse && hasBytes(path, bytes)) return
   replace(path, (file) => writeFileSync(file, bytes, { flag: "wx" }))
 }
 
@@ -107,5 +118,60 @@ function sameExecutable(binary, executable) {
     })
   } finally {
     closeSync(source)
+  }
+}
+
+function buildRecord(binary) {
+  const file = lstatSync(binary, { bigint: true })
+  if (!file.isFile()) throw new Error("Expected a regular development executable")
+  return Buffer.from(
+    [file.dev, file.ino, file.mode, file.size, file.ctimeNs, file.mtimeNs].join(":")
+  )
+}
+
+function signatureMatches(root, identifier) {
+  const requirement = '=identifier "' + identifier + '"'
+  const args = ["--verify", "--strict", "-R", requirement, root]
+  return spawnSync("/usr/bin/codesign", args, { stdio: "ignore" }).status === 0
+}
+
+function regularOutput(path) {
+  const file = lstatSync(path, { throwIfNoEntry: false })
+  return file?.isFile() && file.nlink === 1
+}
+
+function signDevelopment({ artifacts, binary, identity, root, contents, executable, writeLaunch }) {
+  const seal = join(directory(contents, "_CodeSignature"), "CodeResources")
+  const record = join(directory(contents, "Resources"), "DevelopmentBuild")
+  const build = buildRecord(binary)
+  if (
+    regularOutput(executable) &&
+    regularOutput(seal) &&
+    hasBytes(record, build) &&
+    lstatSync(executable).mode === lstatSync(binary).mode &&
+    signatureMatches(root, identity.identifier)
+  ) {
+    writeLaunch()
+    return
+  }
+
+  const scratch = mkdtempSync(join(artifacts, ".sign-"))
+  try {
+    const staged = stageMacApp(scratch, binary, { ...identity, launch: undefined })
+    if (!build.equals(buildRecord(binary)))
+      throw new Error("Development executable changed during staging")
+    const app = join(scratch, identity.name + ".app")
+    writeFileSync(join(app, "Contents", "Resources", "DevelopmentBuild"), build, { flag: "wx" })
+    const args = ["--force", "--sign", "-", "--identifier", identity.identifier, app]
+    execFileSync("/usr/bin/codesign", args, { stdio: "pipe" })
+    const resources = readFileSync(join(app, "Contents", "_CodeSignature", "CodeResources"))
+    writeLaunch()
+    replaceMetadata(record, build, true)
+    replaceMetadata(seal, resources, true)
+    renameSync(staged, executable)
+    if (!signatureMatches(root, identity.identifier))
+      throw new Error("Invalid development app signature")
+  } finally {
+    rmSync(scratch, { recursive: true })
   }
 }
