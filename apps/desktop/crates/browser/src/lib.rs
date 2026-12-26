@@ -26,7 +26,7 @@ mod plugin;
 mod popup;
 pub use popup::BrowserPopup;
 mod preview;
-mod privacy;
+use desktop_core::web_address::privacy;
 mod retention;
 mod routes;
 mod suggestions;

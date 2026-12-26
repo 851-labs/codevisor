@@ -1,5 +1,7 @@
 use crate::privacy;
-use url::{Host, Url, form_urlencoded};
+use desktop_core::web_address::canonicalize;
+pub use desktop_core::web_address::{is_web, shareable};
+use url::{Host, Url};
 
 pub const HOME: &str = "https://www.google.com/";
 
@@ -43,14 +45,6 @@ pub fn document(input: &str) -> Option<Url> {
     navigation(input)
 }
 
-pub fn is_web(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
-        && url.has_host()
-        && url.port() != Some(0)
-        && url.username().is_empty()
-        && url.password().is_none()
-}
-
 pub fn address_bar(input: &str) -> Option<Url> {
     let text = input.trim();
     if text.is_empty() {
@@ -81,26 +75,6 @@ pub fn display(url: &Url) -> String {
     }
 }
 
-fn canonicalize(url: &mut Url) -> Option<()> {
-    let host = url.host_str()?.trim_end_matches('.');
-    let base = host
-        .strip_suffix(".proxy.localhost")
-        .or_else(|| host.strip_suffix(".codevisor.localhost"));
-    match base {
-        _ if matches!(host, "proxy.localhost" | "codevisor.localhost") => {
-            url.set_host(Some("localhost")).ok()?
-        }
-        Some("ipv6") => url.set_host(Some("[::1]")).ok()?,
-        Some(alias) if alias.starts_with("ipv4-127-") => {
-            let ip: std::net::Ipv4Addr = alias[5..].replace('-', ".").parse().ok()?;
-            url.set_ip_host(ip.into()).ok()?;
-        }
-        Some(_) => return None,
-        _ => {}
-    }
-    Some(())
-}
-
 pub fn proxied(url: &Url) -> Url {
     let alias = match url.host() {
         Some(Host::Domain("localhost" | "localhost.")) => "proxy.localhost".to_owned(),
@@ -114,26 +88,6 @@ pub fn proxied(url: &Url) -> Url {
     let mut target = url.clone();
     target.set_host(Some(&alias)).expect("valid proxy alias");
     target
-}
-
-fn private_query(query: &str) -> bool {
-    form_urlencoded::parse(query.as_bytes())
-        .any(|(key, _)| privacy::private_key(&key.to_ascii_lowercase()))
-}
-
-pub fn shareable(url: &Url) -> bool {
-    if !is_web(url) || url.query().is_some_and(private_query) {
-        return false;
-    }
-    if let Some(fragment) = url.fragment()
-        && (private_query(fragment)
-            || fragment
-                .split_once('?')
-                .is_some_and(|(_, query)| private_query(query)))
-    {
-        return false;
-    }
-    !privacy::sensitive(url.as_str())
 }
 
 pub fn editable(url: &Url) -> String {

@@ -128,7 +128,7 @@ impl BrowserPane {
             return;
         };
         session.loaded_cookies = refresh.generation;
-        self.page.loading = true;
+        self.page.begin_loading();
         if refresh.target == refresh.current {
             session.view.perform(Action::Reload {
                 bypass_cache: false,

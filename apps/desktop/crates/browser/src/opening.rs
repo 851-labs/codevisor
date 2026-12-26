@@ -87,7 +87,7 @@ impl BrowserPane {
     pub(super) fn start(&mut self, start: Start, window: &mut Window, cx: &mut Context<Self>) {
         self.detach();
         self.phase = Phase::Opening;
-        self.page.loading = true;
+        self.page.begin_loading();
         let (client, id, dark) = (self.client.clone(), self.pane_id.clone(), self.dark);
         let store = self.controls.as_ref().map(|controls| {
             let profile = &controls.profile;

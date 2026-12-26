@@ -4,6 +4,8 @@ use gpui::{Context, Div, IntoElement, MouseButton, Role, Stateful, div, prelude:
 use gpui_component::{ActiveTheme, Sizable, input::Input, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
+mod link;
+
 impl BrowserPane {
     pub(super) fn toolbar(
         &self,
@@ -40,7 +42,8 @@ impl BrowserPane {
             .flex_1()
             .min_w_0()
             .max_w(px(if titlebar.is_some() { 600. } else { 720. }))
-            .pl(px(if controls.editing { 14. } else { 33. }))
+            .when(controls.editing, |d| d.pl(px(14.)))
+            .when(!controls.editing, |d| d.child(self.link_handle(cx)))
             .when(controls.editing, |d| d.border_color(cx.theme().ring))
             .child(div().flex_1().min_w_0().overflow_hidden().child(
                 Self::input(&controls.address).when(!controls.editing, |field| {

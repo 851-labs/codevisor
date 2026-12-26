@@ -1979,6 +1979,7 @@ dependencies = [
  "chrono",
  "dirs",
  "futures-util",
+ "percent-encoding",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -2264,10 +2265,12 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "async-channel",
+ "cc",
  "desktop-core",
  "futures-util",
  "gpui",
  "gpui-component",
+ "raw-window-handle",
  "serde",
  "serde_json",
  "tokio",
@@ -2275,6 +2278,7 @@ dependencies = [
  "unicode-width",
  "url",
  "uuid",
+ "x11rb",
 ]
 
 [[package]]

@@ -185,7 +185,7 @@ impl BrowserPane {
             return;
         };
         self.page.url = target;
-        self.page.loading = true;
+        self.page.begin_loading();
         if let Some(c) = &mut self.controls {
             c.zoom_popover = None;
             c.document.reset();
