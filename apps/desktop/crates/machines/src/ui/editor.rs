@@ -302,7 +302,7 @@ impl View<'_, '_> {
         let label = choices
             .iter()
             .find(|c| c.value == selected)
-            .map(|c| c.title())
+            .map(|c| c.label.clone())
             .unwrap_or_else(|| empty.into());
         if !field.required
             && field.default.is_none()

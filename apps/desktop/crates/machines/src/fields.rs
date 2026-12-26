@@ -64,8 +64,13 @@ impl Choice {
         }
     }
 
+    pub fn hourly_cost(&self, count: u32) -> Option<f64> {
+        let cost = self.price? * f64::from(count);
+        (count > 0 && cost.is_finite() && cost >= 0.).then_some(cost)
+    }
+
     pub fn title(&self) -> String {
-        match self.price {
+        match self.hourly_cost(1) {
             Some(rate) => format!("{} · ${rate:.2}/hr", self.label),
             None => self.label.clone(),
         }

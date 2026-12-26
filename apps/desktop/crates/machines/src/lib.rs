@@ -16,6 +16,7 @@ mod machine;
 mod network;
 mod operation;
 mod poll;
+mod profile_password;
 mod remote;
 mod removal;
 mod reservation;

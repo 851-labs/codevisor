@@ -7,6 +7,7 @@ use crate::{
     },
     machine::Enrollment,
     operation::{Direct, Operation, Save},
+    profile_password::ProfilePassword,
     sandbox::{Launch, Project},
 };
 use gpui::{Entity, FocusHandle, Subscription};
@@ -47,6 +48,7 @@ pub(crate) struct Editor {
     pub invalid: Option<Invalid>,
     pub guide: bool,
     secrets: Vec<String>,
+    profile_password: Option<ProfilePassword>,
     saved: Values,
 }
 
@@ -72,6 +74,7 @@ impl Editor {
             advanced: false,
             invalid: None,
             secrets: Vec::new(),
+            profile_password: None,
             guide: false,
         };
         editor.advanced = !editor.custom_fields().is_empty();
@@ -225,6 +228,7 @@ impl Editor {
             account: account.id.clone(),
         };
         let mut editor = Self::new(target, title, submit, fields, values.clone());
+        editor.profile_password = ProfilePassword::existing(vendor, account, profile);
         for field in &mut editor.fields {
             field.fit(&mut editor.draft, &values, options);
         }
@@ -334,6 +338,7 @@ impl Editor {
 
     pub fn saved_secret(&self, key: &str) -> bool {
         self.secrets.iter().any(|k| k == key)
+            || self.profile_password.as_ref().is_some_and(|p| p.saved(key))
     }
 
     pub fn editing_profile(&self) -> bool {
@@ -344,7 +349,10 @@ impl Editor {
         self.saved != self.draft
     }
 
-    pub fn did_save(&mut self, saved: Values) {
+    pub fn did_save(&mut self, saved: Values, profile: &Profile) {
+        if let Some(previous) = &mut self.profile_password {
+            previous.accepted(profile);
+        }
         self.saved = saved;
         self.invalid = None;
     }
@@ -365,8 +373,7 @@ impl Editor {
             .find(|f| f.key == "gpu")?
             .choices
             .as_ref()?;
-        let rate = choices.iter().find(|c| c.value == gpu)?.price?;
-        Some(rate * count as f64)
+        choices.iter().find(|c| c.value == gpu)?.hourly_cost(count)
     }
 
     pub fn filled(&self) -> bool {
@@ -431,6 +438,7 @@ impl Editor {
             Target::Provider { vendor, id } => {
                 let label = values.remove("label").map(|v| v.text());
                 Operation::Save(Save {
+                    password: None,
                     id: id.clone(),
                     provider: vendor.clone(),
                     label,
@@ -445,7 +453,11 @@ impl Editor {
                 account,
             } => {
                 values.remove("name");
+                if let Some(existing) = &self.profile_password {
+                    existing.retain(&mut values);
+                }
                 Operation::Save(Save {
+                    password: self.profile_password.clone(),
                     id: id.clone(),
                     provider: vendor.clone(),
                     label: None,
