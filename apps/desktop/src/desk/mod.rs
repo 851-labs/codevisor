@@ -558,7 +558,7 @@ impl Desk {
                 return;
             }
             Update::FirstRun => {
-                if self.visible && !self.client.is_remote() {
+                if self.client.is_local_installation(&self.machine) {
                     cx.emit(DeskEvent::SetupChanged);
                 }
                 return;
@@ -907,7 +907,7 @@ impl Desk {
     }
 
     pub fn can_present_setup(&self) -> bool {
-        self.overlay.is_none() && self.visible && !self.client.is_remote()
+        self.visible && self.overlay.is_none() && self.client.is_local_installation(&self.machine)
     }
 
     fn dismiss_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {

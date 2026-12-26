@@ -227,6 +227,8 @@ impl Shell {
         })
         .detach();
         Self::listen_for_project_defaults(cx);
+        cx.observe_global_in::<crate::confirm::Confirming>(window, Self::resume_questions)
+            .detach();
         cx.observe_global::<desktop_projects::ProjectPreferences>(|shell, cx| {
             let projects = cx.global::<desktop_projects::ProjectPreferences>().clone();
             shell.profile.update(cx, |profile, _| {

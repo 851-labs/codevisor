@@ -134,6 +134,7 @@ impl Shell {
     pub(super) fn close_account(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.account_visibility(false, cx);
         self.restore_focus(w, cx);
+        self.resume_questions(w, cx);
     }
 
     pub(super) fn restore_focus(&self, w: &mut Window, cx: &mut Context<Self>) {

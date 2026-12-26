@@ -1,4 +1,5 @@
 mod attempt;
+mod events;
 mod preparation;
 mod runner;
 mod worktree;
@@ -8,6 +9,7 @@ pub(super) use attempt::ConnectionAttempt;
 pub(super) use worktree::Worktree;
 
 pub(super) struct Server {
+    pub(super) checks: onboarding::Checks,
     pub origin: Option<String>,
     pub title: String,
     pub desk: Entity<Desk>,
@@ -206,108 +208,9 @@ impl Shell {
                 view.expect_return(message);
             }
         });
-        cx.observe_in(&desk, w, |this, desk, w, cx| {
-            if this.current.is_some_and(|i| this.desks[i].desk == desk) {
-                this.restore_selection(w, cx);
-            } else if this.current.is_none() {
-                this.sync_local_projects(w, cx);
-            }
-        })
-        .detach();
-        self.watch_bot_lists(&desk, w, cx);
-        cx.subscribe(&desk, Self::projects_changed).detach();
-        cx.subscribe_in(&desk, w, Self::chat_notification).detach();
-        cx.subscribe_in(&desk, w, Self::harness_notice).detach();
-        cx.subscribe_in(&desk, w, |this, desk, event: &DeskEvent, w, cx| {
-            if let DeskEvent::RunnerArchived(owner) = event {
-                this.check_cloud_archives(cx);
-                this.runner_archived(*owner, w, cx);
-                return;
-            }
-            if matches!(event, DeskEvent::CheckCloudArchives) {
-                if this.desks.iter().any(|server| &server.desk == desk)
-                    && desk.read(cx).can_connect_draft()
-                {
-                    this.check_cloud_archives(cx);
-                }
-                return;
-            }
-            if matches!(event, DeskEvent::IdentityMismatch) {
-                this.identity_mismatch(desk, w, cx);
-                return;
-            }
-            if matches!(event, DeskEvent::SandboxProfilesChanged) {
-                if this.desks.iter().any(|server| &server.desk == desk) {
-                    if desk.read(cx).can_connect_draft() {
-                        this.machines_changed(w, cx);
-                    } else {
-                        desk.update(cx, |desk, cx| desk.refresh_machine_settings(cx));
-                    }
-                }
-                return;
-            }
-            if matches!(event, DeskEvent::Reconnected) {
-                this.resume_notification(desk, w, cx);
-                if desk.read(cx).connected_client().is_remote() {
-                    return;
-                }
-                this.network_changed(cx);
-            }
-            if !this
-                .current
-                .is_some_and(|index| &this.desks[index].desk == desk)
-            {
-                return;
-            }
-            match event {
-                DeskEvent::Peer(target) => {
-                    let peer = this.desks.iter().position(|entry| {
-                        &entry.desk != desk
-                            && desk
-                                .read(cx)
-                                .recognizes_peer(target.connection, &entry.desk, cx)
-                            && target.action.available(entry.desk.read(cx), cx)
-                    });
-                    if let Some(index) = peer {
-                        if target.action.activates() {
-                            this.history.switching(true);
-                            this.select(Some(index), w, cx);
-                            this.history.switching(false);
-                        }
-                        this.desks[index]
-                            .desk
-                            .update(cx, |peer, cx| peer.open_from_peer(&target.action, w, cx));
-                    }
-                }
-                DeskEvent::Settings(request) => this.open_settings(request.clone(), w, cx),
-                DeskEvent::LaunchConnection { device, sandbox } => {
-                    let source = desk.read(cx).connected_client().connection_id();
-                    this.connect_draft(source, device, sandbox.as_deref(), w, cx);
-                }
-                DeskEvent::BotGuest {
-                    device,
-                    sandbox,
-                    refresh,
-                } => {
-                    if desk.read(cx).can_connect_draft() {
-                        this.connect_sandbox_guest(device, sandbox, *refresh, cx);
-                    }
-                }
-                DeskEvent::IdentityMismatch
-                | DeskEvent::SandboxProfilesChanged
-                | DeskEvent::CheckCloudArchives
-                | DeskEvent::RunnerArchived(_) => return,
-                DeskEvent::Reconnected | DeskEvent::SetupChanged => this.setup_changed(w, cx),
-                DeskEvent::Account => this.show_account(w, cx),
-                DeskEvent::FeaturesChanged => this.sync_agent_access(cx),
-                DeskEvent::ToggleDebug => this.toggle_metrics(w, cx),
-                DeskEvent::CloseWindow => this.close_main(w, cx),
-                DeskEvent::OtherServer => this.show_connections(w, cx),
-            }
-            cx.notify();
-        })
-        .detach();
+        self.observe_desk(&desk, w, cx);
         self.desks.push(Server {
+            checks: Default::default(),
             origin,
             title,
             desk,
@@ -374,6 +277,7 @@ impl Shell {
                 });
             }
         }
+        self.resume_questions(w, cx);
         cx.notify();
     }
 

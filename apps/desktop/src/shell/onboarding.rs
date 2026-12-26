@@ -1,7 +1,9 @@
+mod checks;
 mod discovery;
 
 use super::readiness::git;
 use super::*;
+pub(super) use checks::Checks;
 use desktop_core::ConnectionId;
 use desktop_onboarding::{
     Account, Answer, FailureStage, Onboarding, OnboardingEvent as Event, Screen,
@@ -18,7 +20,6 @@ pub(super) struct Guide {
     models: Option<Subscription>,
     walkthrough: bool,
     suspended: Option<(ConnectionId, Entity<Onboarding>)>,
-    questions: Option<(ConnectionId, desktop_onboarding::SeenQuestions)>,
 }
 
 impl Guide {
@@ -33,21 +34,6 @@ impl Guide {
         self.task = None;
         self.models = None;
         self.suspended = None;
-    }
-
-    fn observe(
-        &mut self,
-        connection: ConnectionId,
-        status: &desktop_onboarding::FirstRunStatus,
-    ) -> bool {
-        if self
-            .questions
-            .as_ref()
-            .is_none_or(|(id, _)| connection != *id)
-        {
-            self.questions = Some((connection, Default::default()));
-        }
-        self.questions.as_mut().unwrap().1.observe(status)
     }
 }
 
@@ -184,45 +170,9 @@ impl Shell {
         )
     }
 
-    fn matching_server(&self, id: ConnectionId, cx: &App) -> Option<&Server> {
-        let server = self.desks.get(self.current?)?;
+    fn matching_server(&mut self, id: ConnectionId, cx: &App) -> Option<&mut Server> {
+        let server = self.desks.get_mut(self.current?)?;
         (server.desk.read(cx).connected_client().connection_id() == id).then_some(server)
-    }
-
-    pub(super) fn check_first_run(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.guide.walkthrough) {
-            self.show_setup(w, cx);
-        } else if let Some(client) = self.current_client(cx)
-            && !client.is_remote()
-        {
-            let check = if self.profile.read(cx).preferences.welcomed {
-                Check::Questions
-            } else {
-                Check::Automatic
-            };
-            self.inspect_server(client, check, w, cx);
-        }
-    }
-
-    pub(super) fn setup_changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.resetting
-            || self.showing_account
-            || self.connecting.is_some()
-            || self.guide.suspended.is_some()
-            || self.guide.task.is_some()
-            || crate::confirm::active(cx)
-        {
-            return;
-        }
-        let Some(client) = self.current_client(cx).filter(|client| !client.is_remote()) else {
-            return;
-        };
-        let check = if self.guide.pane.is_some() {
-            Check::Poll
-        } else {
-            Check::Questions
-        };
-        self.inspect_server(client, check, w, cx);
     }
 
     pub(super) fn resume_setup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -261,92 +211,6 @@ impl Shell {
         } else {
             self.present(Screen::Welcome(self.account_state()), w, cx);
         }
-    }
-
-    fn inspect_server(
-        &mut self,
-        client: Client,
-        check: Check,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let id = client.connection_id();
-        let local = self
-            .matching_server(id, cx)
-            .is_some_and(|server| client.is_local_installation(server.desk.read(cx).machine()));
-        self.guide.task = Some(run_in(
-            w,
-            cx,
-            async move {
-                if matches!(check, Check::Poll) {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                }
-                Discovery::load(&client, check, local).await
-            },
-            move |shell, result, w, cx| {
-                shell.guide.task = None;
-                let Some(server) = shell.matching_server(id, cx) else {
-                    return;
-                };
-                if matches!(check, Check::Automatic | Check::Questions)
-                    && (shell.showing_account
-                        || !server.desk.read(cx).can_present_setup()
-                        || crate::confirm::active(cx))
-                {
-                    return;
-                }
-                let launcher = server.desk.read(cx).setup_launcher();
-                let client = server.desk.read(cx).connected_client();
-                let title = server.title.clone();
-                let found = match result {
-                    Ok(Some(found)) => found,
-                    Ok(None) => return,
-                    Err(_) if matches!(check, Check::Automatic | Check::Questions) => return,
-                    Err(_) => {
-                        shell.present(Screen::SetupUnavailable(id), w, cx);
-                        return;
-                    }
-                };
-                if let Discovery::First(status) = &found {
-                    let fresh = shell.guide.observe(id, status);
-                    if (check == Check::Questions
-                        || check == Check::Automatic && !status.is_new_install())
-                        && !fresh
-                    {
-                        return;
-                    }
-                }
-                let next_check = found.next_check();
-                if let (Check::Poll, Discovery::First(status)) = (check, &found) {
-                    if let Some(pane) = &shell.guide.pane {
-                        pane.update(cx, |pane, cx| pane.update_status(id, status.clone(), cx));
-                    }
-                } else {
-                    let state = launcher.read(cx).model_status(id);
-                    let setup = found.setup(&client, title, state);
-                    shell.present(
-                        if check == Check::Questions {
-                            setup.questions_only()
-                        } else {
-                            setup
-                        },
-                        w,
-                        cx,
-                    );
-                    shell.guide.models = Some(cx.observe(&launcher, move |shell, launcher, cx| {
-                        if let Some(pane) = &shell.guide.pane {
-                            let state = launcher.read(cx).model_status(id);
-                            pane.update(cx, |pane, cx| pane.update_models(id, state, cx));
-                        }
-                    }));
-                }
-                match next_check {
-                    Some(Check::AfterGit) => shell.wait_for_git(client, w, cx),
-                    Some(next) => shell.inspect_server(client, next, w, cx),
-                    None => {}
-                }
-            },
-        ));
     }
 
     fn wait_for_git(&mut self, client: Client, w: &mut Window, cx: &mut Context<Self>) {
@@ -390,7 +254,7 @@ impl Shell {
                 let client = server.desk.read(cx).connected_client();
                 let poll = result.as_ref().is_ok_and(Discovery::follow);
                 if let Ok(status) = &result {
-                    shell.guide.observe(id, status);
+                    server.checks.seen.observe(status);
                 }
                 let result = result.map_err(|_| "Couldn’t save your choice. Try again.".into());
                 if let Some(pane) = &shell.guide.pane {
@@ -398,6 +262,8 @@ impl Shell {
                 }
                 if poll {
                     shell.inspect_server(client, Check::Poll, w, cx);
+                } else {
+                    shell.resume_questions(w, cx);
                 }
             },
         ));

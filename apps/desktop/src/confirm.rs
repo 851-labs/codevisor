@@ -43,7 +43,7 @@ impl Question {
 }
 
 #[derive(Default)]
-struct Confirming(bool);
+pub(crate) struct Confirming(bool);
 impl Global for Confirming {}
 
 pub fn active(cx: &App) -> bool {
