@@ -146,6 +146,9 @@ impl Launcher {
     pub(super) fn stop_sending(&mut self) {
         self.sending = None;
         self.waiting = None;
+        if let Some(id) = self.attachments.opening {
+            self.attachments.cancel_opening(id);
+        }
     }
 }
 

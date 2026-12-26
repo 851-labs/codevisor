@@ -23,7 +23,9 @@ impl Launcher {
     pub(in crate::launch) fn opening(&self, cx: &Context<Self>) -> Div {
         let first = self.editor.read(cx);
         let text = summary(&composer::prompt(first));
-        let status = if self.draft.goal {
+        let status = if self.preparing_opening() {
+            "Preparing attachments…"
+        } else if self.draft.goal {
             "Setting goal…"
         } else if self.draft.identity.created() {
             "Sending…"
@@ -46,7 +48,9 @@ impl Launcher {
                         self.draft
                             .files
                             .iter()
-                            .map(|file| div().text_xs().truncate().child(file.label().to_owned())),
+                            .map(|file| file.label())
+                            .chain(self.attachments.opening_names())
+                            .map(|name| div().text_xs().truncate().child(name.to_owned())),
                     ),
             )
             .child(
@@ -55,9 +59,19 @@ impl Launcher {
                     .text_xs()
                     .id("opening-status")
                     .role(Role::Status)
+                    .aria_label(status)
                     .text_color(cx.theme().muted_foreground)
                     .child(Spinner::new().small())
-                    .child(status),
+                    .child(status)
+                    .when_some(self.attachments.opening, |row, id| {
+                        row.child(
+                            tool("cancel-opening", "Cancel send", IconName::X, cx).on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    this.cancel_opening(id, window, cx)
+                                }),
+                            ),
+                        )
+                    }),
             )
     }
 
@@ -229,9 +243,6 @@ impl Launcher {
                     .min_w_0()
                     .gap(px(8.))
                     .when(self.supports_files(), |d| d.child(self.attach_button(cx)))
-                    .when(self.attachments.staging(), |d| {
-                        d.child(Spinner::new().small())
-                    })
                     .child(
                         div()
                             .flex_1()

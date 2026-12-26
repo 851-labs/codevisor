@@ -26,6 +26,7 @@ impl Origin {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Slot {
     pub(super) scope: String,
     pub(super) id: Uuid,
@@ -115,7 +116,7 @@ impl ActiveDraft {
         }
     }
 
-    fn detach(&mut self, scope: &str) -> Option<Uuid> {
+    pub(super) fn detach(&mut self, scope: &str) -> Option<Uuid> {
         self.identity.pending_session()?;
         let id = Uuid::new_v4();
         let saved = self.saved()?;
@@ -185,6 +186,8 @@ impl Launcher {
             || self.fleet.waiting_for_connection();
         info.status = if self.send_error.is_some() {
             "Send failed"
+        } else if self.preparing_opening() {
+            "Preparing attachments…"
         } else if self.waiting.is_some() {
             "Waiting for update…"
         } else if self.git_prompt().is_some() {

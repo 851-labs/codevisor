@@ -33,6 +33,24 @@ impl Field {
 }
 
 impl Attachments {
+    pub(in crate::launch) fn opening_names(&self) -> impl Iterator<Item = &str> {
+        let opening = self
+            .staging
+            .as_ref()
+            .is_some_and(|job| job.field == Field::Opening);
+        self.tickets()
+            .take_while(move |_| opening)
+            .map(|ticket| ticket.name.as_str())
+    }
+
+    pub(in crate::launch) fn opening_copies(&self) -> Option<usize> {
+        if self.picking || self.preview.is_some() || self.error.is_some() {
+            return None;
+        }
+        let count = self.opening_names().count();
+        (count > 0).then_some(count)
+    }
+
     pub(in crate::launch) fn pending(&self) -> bool {
         self.staging() || self.picking || self.preview.is_some()
     }
@@ -44,6 +62,25 @@ impl Attachments {
         let (tx, rx) = oneshot::channel();
         self.ready = Some(tx);
         Some(rx)
+    }
+
+    pub(in crate::launch) fn wait_for_opening(
+        &mut self,
+    ) -> Option<(uuid::Uuid, oneshot::Receiver<()>)> {
+        self.opening_copies()?;
+        let ready = self.ready_for_chat()?;
+        let id = uuid::Uuid::new_v4();
+        self.opening = Some(id);
+        Some((id, ready))
+    }
+
+    pub(in crate::launch) fn cancel_opening(&mut self, id: uuid::Uuid) -> bool {
+        if self.opening != Some(id) {
+            return false;
+        }
+        self.ready = None;
+        self.opening = None;
+        true
     }
 
     pub(super) fn resume_chat(&mut self) {
@@ -83,7 +120,8 @@ impl Launcher {
     }
 
     pub(super) fn can_edit_files(&self) -> bool {
-        (!self.readonly() || self.writing_follow_up())
+        !self.preparing_opening()
+            && (!self.readonly() || self.writing_follow_up())
             && self
                 .attachments
                 .staging
