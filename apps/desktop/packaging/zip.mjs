@@ -1,6 +1,6 @@
-import { closeSync, createReadStream, openSync, writeSync } from "node:fs"
+import { closeSync, createReadStream, openSync, readFileSync, writeSync } from "node:fs"
 import { pipeline } from "node:stream/promises"
-import { createDeflateRaw, crc32 } from "node:zlib"
+import { createDeflateRaw, crc32, deflateRawSync } from "node:zlib"
 
 const localHeaderSize = 30
 const zipVersion = 20
@@ -10,14 +10,16 @@ const deflate = 8
 const januaryFirst1980 = 0x21
 
 export async function writeZip(path, entries) {
+  if (entries.length >= 0xffff) throw new Error("Too many entries for ZIP32")
   const fd = openSync(path, "wx")
   try {
     const records = []
     let offset = 0
     for (const entry of entries) {
       const name = Buffer.from(entry.name)
+      if (name.length > 0xffff) throw new Error("Package path exceeds the ZIP32 name limit")
       const start = offset + localHeaderSize + name.length
-      const data = await compress(fd, entry.path, start)
+      const data = await compress(fd, entry, start)
       const header = localHeader(name, data)
       write(fd, header, offset)
       records.push(directoryRecord(header, entry.mode, offset))
@@ -31,7 +33,13 @@ export async function writeZip(path, entries) {
   }
 }
 
-async function compress(fd, path, start) {
+async function compress(fd, { path, link, size }, start) {
+  if (link || size <= 64 * 1024) {
+    const input = link ? Buffer.from(link) : readFileSync(path)
+    const bytes = deflateRawSync(input)
+    write(fd, bytes, start)
+    return { crc: crc32(input), size: input.length, compressed: bytes.length }
+  }
   const data = { crc: 0, size: 0, compressed: 0 }
   await pipeline(
     createReadStream(path),

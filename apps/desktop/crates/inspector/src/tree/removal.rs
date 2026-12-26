@@ -50,16 +50,15 @@ impl Removed {
 
 impl Removal {
     async fn verify(client: Client, expected: Option<Self>) -> Result<Self> {
-        Self::resolve(expected, client.verify_development_server().await)
+        Self::resolve(expected, client.verify_local_server().await)
     }
 
     fn resolve(expected: Option<Self>, verified: Result<bool>) -> Result<Self> {
-        let mode = match verified
-            .context("Couldn’t verify the development server. No files were removed.")?
-        {
-            true => Self::Trash,
-            false => Self::Server,
-        };
+        let mode =
+            match verified.context("Couldn’t verify the local server. No files were removed.")? {
+                true => Self::Trash,
+                false => Self::Server,
+            };
         ensure!(
             expected.is_none_or(|previous| previous == mode),
             "The server changed. No files were removed."

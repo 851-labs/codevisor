@@ -29,11 +29,19 @@ pub(crate) struct Owner {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Route {
     Development,
+    Packaged,
     Direct(String),
     Relay { account: String, device: String },
 }
 
 impl Owner {
+    pub(crate) fn is_packaged(&self) -> bool {
+        self.route == Route::Packaged
+            && self.instance().is_some()
+            && self.runner.is_none()
+            && !self.server.is_empty()
+    }
+
     pub fn new(machine: &Machine, route: Route) -> Self {
         Self {
             server: machine.id.clone(),
@@ -154,7 +162,7 @@ impl Owner {
                     && self.instance.is_some()
                     && saved.instance_id == self.instance
             }),
-            Route::Relay { .. } => false,
+            Route::Relay { .. } | Route::Packaged => false,
         };
         if !eligible
             || prefs.servers.contains_key(&self.state_key())

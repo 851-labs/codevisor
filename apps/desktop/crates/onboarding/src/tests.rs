@@ -27,6 +27,24 @@ fn asking(ids: &[&str]) -> FirstRunStatus {
 }
 
 #[test]
+fn only_welcome_with_an_installed_server_can_start_one_on_return() {
+    let mut local = Screen::LocalWelcome(Account::Unavailable);
+    assert!(matches!(
+        local.default_action(),
+        Some(OnboardingEvent::StartLocal)
+    ));
+    assert!(matches!(
+        local.escape_action(1),
+        Some(OnboardingEvent::Dismiss)
+    ));
+    let remote = Screen::Welcome(Account::SignedIn);
+    assert!(matches!(
+        remote.default_action(),
+        Some(OnboardingEvent::Connect)
+    ));
+}
+
+#[test]
 fn first_run_distinguishes_profile_history_from_new_server_work() {
     assert!(Screen::first_run(true, Account::SignedIn).is_none());
     let welcome = Screen::first_run(false, Account::Unavailable).unwrap();

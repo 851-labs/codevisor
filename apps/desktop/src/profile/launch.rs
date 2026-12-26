@@ -9,6 +9,17 @@ use std::{env, path::Path};
 const ALPHA: &str = "com.851labs.Codevisor.Rust.Alpha";
 const INVALID: &str = "Invalid Rust desktop bundle. Recreate it with the desktop launcher.";
 
+pub(crate) fn packaged_callback(profile: &Path) -> Result<String> {
+    if cfg!(debug_assertions) || env::var_os("CODEVISOR_DESKTOP_DATA").is_some() {
+        let key = development::digest(&format!(
+            "rust:packaged\0{}",
+            profile.to_str().context(INVALID)?
+        ))?;
+        return Ok(format!("codevisor-dev-{}", &key[..10]));
+    }
+    Ok(desktop_callbacks::BUNDLE.to_owned())
+}
+
 pub(crate) fn prepare() -> Result<()> {
     let executable = env::current_exe()?;
     let Some(bundle) = app_bundle(&executable) else {

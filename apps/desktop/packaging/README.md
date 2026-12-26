@@ -21,7 +21,7 @@ The packager prints the application folder and its ZIP on separate lines. They l
 
 ## What goes into the package
 
-Only the named executable, platform resources below and explicitly listed notices are staged. Packaging never scans the binary's siblings or runs icon generation tools. The checkout supplies the original PNGs read-only. Their dimensions, format and chunk checksums are checked before use.
+By default, the package contains the named client, platform resources below and explicitly listed notices. Packaging never scans the binary's siblings or runs icon generation tools. The checkout supplies the original PNGs read-only. Their dimensions, format and chunk checksums are checked before use.
 
 The client embeds terminal fonts, harness marks, file icons and bot artwork. Each package carries the repository `LICENSE`, the JetBrains Mono and Nerd Fonts Symbols licenses from the iOS resources, the harness notices and Lobe Icons license from the macOS resources, the PDFium font and Adobe character map notices for PDF previews, and CodevisorUI's `FileIcons/NOTICE.md` and `FileIcons/vscode-icons-MIT.txt`. These live in `Contents/Resources` on macOS and beside the executable elsewhere. They cover the listed assets only. Packaging does not inventory transitive Rust dependency licenses.
 
@@ -49,16 +49,36 @@ The launcher registers no login item or URI handler. Provide the native dependen
 
 The client is `Codevisor Rust Alpha/codevisor-desktop.exe`. WebView2 must be available for the browser. A separate `codevisor-desktop.ico` contains the same four original PNGs as Linux. The UTF-16LE `desktop.ini` references the ICO by relative path for Explorer folder customization. Explorer may ignore it after extraction because packaging leaves folder attributes alone. The ICO can also be used for a shortcut. The executable's embedded icon, version information and signature stay unchanged.
 
+## Include a local server
+
+For local testing, add `--server-runtime` with a trusted, prepared Codevisor Server directory built for the same target. For example, when the macOS arm64 runtime is already staged, run the following from the repository root.
+
+```sh
+node apps/desktop/dev.mjs package --target aarch64-apple-darwin --binary apps/desktop/target/debug/codevisor-desktop --server-runtime dist/release/work/server-darwin-arm64/runtime --out tmp/alpha-package
+node apps/desktop/dev.mjs run-package --app "tmp/alpha-package/aarch64-apple-darwin/Codevisor Rust Alpha.app" --profile tmp/alpha-test
+```
+
+- macOS and GNU/Linux support arm64 and x64. Supply the unpacked runtime containing `main.js`, `BUILD.json`, `VERSION`, `TARGET`, `bin/node`, the compiled workspaces and the complete installed dependencies. Extract with a tool that preserves relative symbolic links and executable permissions.
+- Windows x64 uses the prepared Windows server root containing `apps/server/dist`, `runtime` with the bundled modules, Node, Bun and Git, and `scripts/windows-links.json`. Packaging materializes the workspace mappings as ordinary files. Windows arm64 remains client-only.
+- Use an immutable, credential-free staging directory. The packager filters the input and checks build metadata and native architectures. It cannot authenticate the files, detect arbitrary secrets in dependencies or verify license completeness. Check redistribution rights and notices, including Node and native libraries, before sharing a package.
+- The runtime and build record live under `CodevisorServer` beside the executable on Windows and Linux, or under `Contents/Resources` on macOS. The entire package must fit in ZIP32 with fewer than 65,535 entries.
+
+Use a fresh profile and an unused sibling path with the suffix ` Server`. The example creates `tmp/alpha-test` for the client. Choosing **Use This Mac** or **Use This Computer** starts a loopback server and stores its database, home, repositories and worktrees in `tmp/alpha-test Server`. The app manages the process and remembers the verified installation across launches. It installs no background service. Harness setup can run tools or download files. Opening existing folders gives the local server access to them.
+
+Use the same profile to reopen the app. Add `--connect` to show the connection picker instead. **Forget** stops automatic launch. **Remember** restores it for an open local server. Forgetting or deleting client data leaves server data intact. Back up any work you need before cleaning a test directory.
+
+`run-package` runs a trusted app directory with inherited Codevisor settings removed and Cloud disabled. It also supports a client-only package. On Linux and Windows pass the extracted `Codevisor Rust Alpha` folder to `--app`.
+
 ## Development launcher
 
 The `bundle` command and worktree-specific macOS app use the same icon and notice resources as packaged copies. The development launcher preserves each worktree’s app name, bundle identifier, private launch record and callback scheme.
 
 ## Developer checks on the target machine
 
-The package contains no runtime, server, credentials, updater or installer. The packager performs no registration. For the focused offline archive checks, use `node --test apps/desktop/packaging/package.test.mjs`.
+Packaging performs no registration, signing, installation or release. For offline archive and launcher checks, run `node --test apps/desktop/packaging/*.test.mjs apps/desktop/tests/*.mjs`.
 
 The default local data directory is named `Codevisor Rust Alpha`. Multiple packaged copies share it and the `codevisor-dev-d45f39c0ae` callback. Use a disposable absolute `CODEVISOR_DESKTOP_DATA` path for separate tests. On Windows and Linux, enable Browser Sign-In in General or Account settings to handle links for that profile. Packaging leaves this choice to the user.
 
-For direct testing, clear inherited server and token settings, set `CODEVISOR_DESKTOP_PICK_SERVER=1`, and set `CODEVISOR_DESKTOP_CLOUD` to an empty string or a development Cloud origin in the launch environment. Leaving Cloud unset in a release build selects the client's production default. Packaging does not change startup behavior.
+When launching outside `run-package`, clear inherited server and token settings, set `CODEVISOR_DESKTOP_PICK_SERVER=1` to force the picker, and set `CODEVISOR_DESKTOP_CLOUD` to an empty string or a development Cloud origin. Leaving Cloud unset in a release build selects the client's production default.
 
 Open at login is deliberately unavailable in staging, worktree and debug builds or with a custom data path. For an eligible release copy the settings code expects an Applications directory on macOS 13+, the exact Alpha folder on a local Windows drive, or an eligible Linux path such as `/opt/Codevisor Rust Alpha/codevisor-desktop`. The packager performs no installation.

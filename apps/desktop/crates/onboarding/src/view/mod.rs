@@ -38,7 +38,8 @@ impl View<'_, '_> {
         let anchored = matches!(&self.pane.screen, Screen::Setup(setup) if !setup.git_required() && setup.question().is_none());
         let content = match &self.pane.screen {
             Screen::Preparing(phase) => self.preparation(phase),
-            Screen::Welcome(account) => self.welcome(*account),
+            Screen::Welcome(account) => self.welcome(*account, false),
+            Screen::LocalWelcome(account) => self.welcome(*account, true),
             Screen::Connecting { slow } => self.connecting(*slow),
             Screen::Failure { stage, message } => self.failure(*stage, message),
             Screen::SetupUnavailable(connection) => self.failure_page(
@@ -60,17 +61,25 @@ impl View<'_, '_> {
             .on_key_down(self.cx.listener(Onboarding::key))
     }
 
-    fn welcome(&self, account: Account) -> Div {
+    fn welcome(&self, account: Account, local: bool) -> Div {
         let account_label = match account {
             Account::Unavailable => None,
             Account::SignedIn => Some("Codevisor Account…"),
             Account::SignedOut => Some("Sign in to Codevisor Cloud…"),
         };
-        let connection = self.hint(
-            IconName::Server,
-            "Connect to a running server",
-            "Enter the server address and a connection token if required. You can also choose a saved connection.",
-        );
+        let connection = if local {
+            self.hint(
+                IconName::Server,
+                "Work on this computer",
+                "Start the included server and reopen it when you launch Codevisor. It stores your local projects and chats on this computer.",
+            )
+        } else {
+            self.hint(
+                IconName::Server,
+                "Connect to a running server",
+                "Enter the server address and a connection token if required. You can also choose a saved connection.",
+            )
+        };
         let work = self.hint(
             IconName::Folder,
             "Pick up your work",
@@ -84,10 +93,25 @@ impl View<'_, '_> {
                 column()
                     .items_center()
                     .gap(px(10.))
+                    .when(local, |d| {
+                        d.child(
+                            self.button("start-local", crate::LOCAL_SERVER, Event::StartLocal)
+                                .large()
+                                .primary(),
+                        )
+                    })
                     .child(
-                        self.button("connect", "Connect to Server…", Event::Connect)
-                            .large()
-                            .primary(),
+                        self.button(
+                            "connect",
+                            if local {
+                                "Connect to Another Server…"
+                            } else {
+                                "Connect to Server…"
+                            },
+                            Event::Connect,
+                        )
+                        .large()
+                        .when(!local, |button| button.primary()),
                     )
                     .when_some(account_label, |d, label| {
                         d.child(self.button("account", label, Event::Account).large())

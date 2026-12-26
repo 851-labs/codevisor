@@ -284,11 +284,12 @@ impl Shell {
             return shell;
         }
         shell.restore_account(window, cx);
-        if let Some(worktree) = shell
-            .worktree
-            .clone()
-            .filter(connections::Worktree::is_local)
-        {
+        if let Some(worktree) = shell.worktree.as_ref().and_then(|server| {
+            server.startup(
+                shell.profile.read(cx).preferences.packaged_server.as_ref(),
+                automatic.is_none() && env::var_os("CODEVISOR_DESKTOP_PICK_SERVER").is_none(),
+            )
+        }) {
             shell.connect_worktree(worktree, window, cx);
         } else if let Some(server) = automatic {
             shell.connect(server, env::var("CODEVISOR_DESKTOP_TOKEN").ok(), window, cx);

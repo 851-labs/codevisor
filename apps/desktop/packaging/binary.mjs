@@ -15,7 +15,7 @@ export const targets = new Map(
   )
 )
 
-export function checkBinary(path, target) {
+export function checkBinary(path, target, kind = "client") {
   const { inspect, machine } = targets.get(target)
   const fd = openSync(path, "r")
   try {
@@ -26,9 +26,9 @@ export function checkBinary(path, target) {
       check(readSync(fd, bytes, 0, length, offset) === length, "incomplete read")
       return bytes
     }
-    inspect(read, size, machine)
+    inspect(read, size, machine, kind)
   } catch (error) {
-    throw new Error("Expected " + target + " client: " + error.message, { cause: error })
+    throw new Error("Expected " + target + " " + kind + ": " + error.message, { cause: error })
   } finally {
     closeSync(fd)
   }
@@ -38,7 +38,7 @@ function check(valid, reason) {
   if (!valid) throw new Error(reason)
 }
 
-function pe(read, size, machine) {
+function pe(read, size, machine, kind) {
   const dos = read(0, 64)
   check(dos.toString("latin1", 0, 2) === "MZ", "missing DOS header")
   const offset = dos.readUInt32LE(60)
@@ -49,9 +49,10 @@ function pe(read, size, machine) {
   const flags = coff.readUInt16LE(22)
   const executableImage = 0x0002
   const dll = 0x2000
+  const isModule = kind === "native module"
   check(
-    (flags & (dll | executableImage)) === executableImage,
-    "expected a PE executable without the DLL flag"
+    flags & executableImage && !!(flags & dll) === isModule,
+    "unexpected PE executable or DLL flag"
   )
 
   const count = coff.readUInt16LE(6)
@@ -59,7 +60,8 @@ function pe(read, size, machine) {
   check(count > 0 && count <= 96 && optionalSize >= 112, "invalid PE header")
   const optional = read(offset + coff.length, optionalSize)
   check(optional.readUInt16LE() === 0x20b, "expected PE32+")
-  check(optional.readUInt16LE(68) === 2, "expected Windows GUI subsystem")
+  if (kind === "client") check(optional.readUInt16LE(68) === 2, "expected Windows GUI subsystem")
+  if (kind === "Node") check(optional.readUInt16LE(68) === 3, "expected Windows console subsystem")
   const sectionStart = offset + coff.length + optionalSize
   const sections = read(sectionStart, count * 40)
   checkPeEntry(sections, sectionStart + sections.length, size, optional.readUInt32LE(16))
@@ -79,7 +81,7 @@ function checkPeEntry(sections, headers, size, entry) {
   check(entry !== 0 && executable, "missing PE entry point")
 }
 
-function elf(read, size, machine) {
+function elf(read, size, machine, kind) {
   const header = read(0, 64)
   check(header.readUInt32BE() === 0x7f454c46, "missing ELF signature")
   check(header[4] === 2 && header[5] === 1 && header[6] === 1, "expected little-endian ELF64")
@@ -103,7 +105,8 @@ function elf(read, size, machine) {
     const start = programs.readBigUInt64LE(i + 16)
     if (entry >= start && entry < start + length) executable = true
   }
-  check(entry !== 0n && executable, "missing ELF entry point")
+  if (kind === "native module") check(header.readUInt16LE(16) === 3, "expected ELF shared library")
+  else check(entry !== 0n && executable, "missing ELF entry point")
 }
 
 function checkLoader(read, file, length, machine) {
@@ -113,11 +116,14 @@ function checkLoader(read, file, length, machine) {
   check(path.endsWith("/" + loader + "\0"), "expected a GNU/Linux interpreter")
 }
 
-function machO(read, size, machine) {
+function machO(read, size, machine, kind) {
   const header = read(0, 32)
   check(header.readUInt32LE() === 0xfeedfacf, "expected a thin 64-bit Mach-O")
   check(header.readUInt32LE(4) === machine, "wrong Mach-O architecture")
-  check(header.readUInt32LE(12) === 2, "expected a Mach-O executable")
+  const fileType = header.readUInt32LE(12)
+  if (kind === "native module")
+    check([6, 8].includes(fileType), "expected a Mach-O bundle or library")
+  else check(fileType === 2, "expected a Mach-O executable")
   const count = header.readUInt32LE(16)
   const length = header.readUInt32LE(20)
   check(length <= 1024 * 1024, "oversized Mach-O load commands")
@@ -140,6 +146,10 @@ function machO(read, size, machine) {
       check(end <= BigInt(size), "truncated Mach-O segment")
       if (command.readUInt32LE(60) & 4) code.push({ start, end })
     }
+  }
+  if (kind === "native module") {
+    check(macos && code.length, "expected a macOS native module")
+    return
   }
   check(macos && entry >= BigInt(header.length + length), "expected macOS executable with LC_MAIN")
   check(

@@ -116,13 +116,13 @@ fn recovery(error: &str) -> &'static str {
         return "Check that the server can write to its data folder and retry.";
     }
     if error.contains("already exists with different contents") {
-        return "Two files conflict. Check the development server log for the files and back them up before retrying.";
+        return "Two files conflict. Check the server log for the files and back them up before retrying.";
     }
     if mentions(&[
         "canonical chat verification failed",
         "transcript migration verification failed",
     ]) {
-        return "The server couldn’t verify the updated chat history. Check the development server log before retrying.";
+        return "The server couldn’t verify the updated chat history. Check the server log before retrying.";
     }
     if mentions(&[
         "attachment failed verification",
@@ -130,7 +130,7 @@ fn recovery(error: &str) -> &'static str {
         "attachment repair failed",
         "attachment checksum mismatch",
     ]) {
-        return "An attachment couldn’t be verified. Check the development server log before retrying.";
+        return "An attachment couldn’t be verified. Check the server log before retrying.";
     }
-    "Check the development server log for the data update error and retry."
+    "Check the server log for the data update error and retry."
 }

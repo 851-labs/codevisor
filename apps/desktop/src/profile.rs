@@ -49,6 +49,11 @@ pub struct Preferences {
     )]
     pub(crate) shared_projects: sidebar::projects::Registry,
     pub last_server: Option<String>,
+    #[serde(
+        deserialize_with = "sidebar::preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) packaged_server: Option<sidebar::Owner>,
     pub pending_credentials: restoration::PendingCredentials,
     pub remembered: BTreeMap<String, SavedServer>,
     pub cloud_origin: Option<String>,

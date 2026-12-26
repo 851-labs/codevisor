@@ -5,10 +5,20 @@ use std::env;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Development {
+pub(super) struct Boot {
     origin: String,
     boot_id: String,
     pid: u32,
+    #[serde(skip)]
+    package: Option<ServerBuild>,
+}
+
+#[derive(Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerBuild {
+    pub version: String,
+    pub build_number: u64,
+    pub source_revision: String,
 }
 
 #[derive(Deserialize)]
@@ -16,9 +26,12 @@ pub(super) struct Development {
 struct Health {
     boot_id: String,
     process_id: u32,
+    version: Option<String>,
+    build_number: Option<u64>,
+    source_revision: Option<String>,
 }
 
-impl Development {
+impl Boot {
     pub(super) fn launched(endpoint: &Endpoint) -> Result<Option<Self>> {
         if !endpoint.loopback
             || env::var("CODEVISOR_DESKTOP_DEVELOPMENT_ORIGIN").as_deref() != Ok(endpoint.origin())
@@ -41,7 +54,7 @@ impl Development {
                 && !self.boot_id.trim().is_empty()
                 && self.boot_id.len() <= 256
                 && !self.boot_id.contains(char::is_control),
-            "Invalid development server identity."
+            "Invalid local server identity."
         );
         Ok(())
     }
@@ -50,36 +63,81 @@ impl Development {
         self.validate(origin).is_ok()
             && self.pid == health.process_id
             && self.boot_id == health.boot_id
+            && self.package.as_ref().is_none_or(|expected| {
+                health.version.as_ref() == Some(&expected.version)
+                    && health.build_number == Some(expected.build_number)
+                    && health.source_revision.as_ref() == Some(&expected.source_revision)
+            })
     }
 }
 
 impl Client {
     pub fn worktree(port: u16, pid: u32, boot_id: String) -> Result<Self> {
-        ensure!(port != 0, "Invalid development server port.");
+        Self::local_server(port, pid, boot_id, None)
+    }
+
+    pub fn packaged_server(
+        port: u16,
+        pid: u32,
+        boot_id: String,
+        build: ServerBuild,
+    ) -> Result<Self> {
+        ensure!(
+            !build.version.trim().is_empty()
+                && build.build_number > 0
+                && !build.source_revision.trim().is_empty(),
+            "Invalid server build."
+        );
+        Self::local_server(port, pid, boot_id, Some(build))
+    }
+
+    fn local_server(
+        port: u16,
+        pid: u32,
+        boot_id: String,
+        package: Option<ServerBuild>,
+    ) -> Result<Self> {
+        ensure!(port != 0, "Invalid local server port.");
         let origin = format!("http://127.0.0.1:{port}");
         let endpoint = Endpoint::new(&origin)?;
-        let dev = Development {
+        let boot = Boot {
             origin,
             pid,
             boot_id,
+            package,
         };
-        dev.validate(endpoint.origin())?;
-        Self::connect(endpoint, None, false, Some(dev))
+        boot.validate(endpoint.origin())?;
+        Self::connect(endpoint, None, false, Some(boot))
+    }
+
+    pub fn is_packaged_server(&self) -> bool {
+        self.0
+            .local
+            .as_ref()
+            .is_some_and(|boot| boot.package.is_some())
+    }
+
+    pub fn local_boot(&self) -> Option<(u32, &str)> {
+        let boot = self.0.local.as_ref()?;
+        Some((boot.pid, &boot.boot_id))
     }
 
     pub fn development_boot(&self) -> Option<(u32, &str)> {
-        let dev = self.0.development.as_ref()?;
-        Some((dev.pid, &dev.boot_id))
+        self.local_boot().filter(|_| !self.is_packaged_server())
     }
 
     pub async fn verify_development_server(&self) -> Result<bool> {
-        let Some(dev) = self.0.development.as_ref() else {
+        Ok(self.verify_local_server().await? && !self.is_packaged_server())
+    }
+
+    pub async fn verify_local_server(&self) -> Result<bool> {
+        let Some(boot) = self.0.local.as_ref() else {
             return Ok(false);
         };
         let url = self.0.endpoint.url("/v1/health")?;
         let health = json(self.0.http.get(url)).await?;
         ensure!(
-            dev.matches(self.base_url(), &health),
+            boot.matches(self.base_url(), &health),
             crate::sync::IdentityMismatch
         );
         Ok(true)
@@ -110,9 +168,41 @@ mod tests {
     }
 
     #[test]
+    fn packaged_proof_does_not_authorize_development_controls_or_cloud_registration() {
+        let package = ServerBuild {
+            version: "dev".into(),
+            build_number: 29,
+            source_revision: "fixture".into(),
+        };
+        let client = Client::packaged_server(4310, 91, "one".into(), package).unwrap();
+        assert!(client.is_packaged_server());
+        assert_eq!(client.local_boot(), Some((91, "one")));
+        assert_eq!(client.development_boot(), None);
+        let worktree = Client::worktree(4310, 91, "one".into()).unwrap();
+        assert!(!worktree.is_packaged_server());
+        assert_eq!(worktree.development_boot(), client.local_boot());
+        let origin = client.base_url();
+        let boot = client.0.local.as_ref().unwrap();
+        let report = json!({"bootId":"one","processId":91,"version":"dev","buildNumber":29,"sourceRevision":"fixture"});
+        assert!(boot.matches(origin, &serde_json::from_value(report.clone()).unwrap()));
+        for (key, wrong) in [
+            ("bootId", json!("two")),
+            ("processId", json!(92)),
+            ("version", json!("other")),
+            ("buildNumber", json!(30)),
+            ("sourceRevision", json!("unknown")),
+            ("sourceRevision", json!(null)),
+        ] {
+            let mut changed = report.clone();
+            changed[key] = wrong;
+            assert!(!boot.matches(origin, &serde_json::from_value(changed).unwrap()));
+        }
+    }
+
+    #[test]
     fn a_live_port_or_recycled_process_is_not_proof_of_the_worktree_server() {
         let origin = "http://127.0.0.1:8000";
-        let dev: Development =
+        let dev: Boot =
             serde_json::from_value(json!({"origin":origin,"pid":23,"bootId":"this-boot"})).unwrap();
         let mut health: Health =
             serde_json::from_value(json!({"bootId":"this-boot","processId":23,"ok":true})).unwrap();

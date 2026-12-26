@@ -1,5 +1,6 @@
 mod folders;
 mod launch;
+mod packaged;
 
 use super::files::{self, Boot, Record};
 use crate::profile::Directory;
@@ -22,8 +23,13 @@ pub(super) struct Local {
     running: Arc<Mutex<Option<Running>>>,
 }
 
+enum Runtime {
+    Development(PathBuf),
+    Packaged(packaged::Package),
+}
+
 struct Launch {
-    repo: PathBuf,
+    runtime: Runtime,
     profile: Directory,
     node: PathBuf,
     callback: String,
@@ -35,10 +41,42 @@ struct Running {
 }
 
 impl Local {
+    pub(super) fn packaged(profile: Directory) -> Option<Self> {
+        let package = packaged::Package::detect(&env::current_exe().ok()?)?;
+        let callback = packaged::callback(&profile).ok()?;
+        Some(Self {
+            launch: Arc::new(Launch {
+                node: package.node(),
+                runtime: Runtime::Packaged(package),
+                profile,
+                callback,
+            }),
+            running: Default::default(),
+        })
+    }
+
+    pub(super) fn is_packaged(&self) -> bool {
+        matches!(self.launch.runtime, Runtime::Packaged(_))
+    }
+
+    pub(super) fn client(&self, port: u16, boot: &Boot) -> Result<desktop_core::Client> {
+        match &self.launch.runtime {
+            Runtime::Packaged(package) => desktop_core::Client::packaged_server(
+                port,
+                boot.pid,
+                boot.id.clone(),
+                package.build()?.clone(),
+            ),
+            Runtime::Development(_) => {
+                desktop_core::Client::worktree(port, boot.pid, boot.id.clone())
+            }
+        }
+    }
+
     pub(super) fn new(repo: PathBuf, profile: Directory) -> Self {
         Self {
             launch: Arc::new(Launch {
-                repo,
+                runtime: Runtime::Development(repo),
                 profile,
                 node: env::var_os(crate::profile::local::NODE)
                     .unwrap_or_default()
@@ -55,23 +93,36 @@ impl Local {
         (process.boot.pid == pid && process.boot.id == id).then(|| process.exited.clone())
     }
 
-    pub(super) fn read(&self, expected: Option<&Boot>) -> Result<(Boot, Record), &'static str> {
-        let mut running = self.running.lock().map_err(|_| FAILED)?;
+    pub(super) fn read(
+        &self,
+        expected: Option<&Boot>,
+        resume: bool,
+    ) -> Result<(Boot, Record), &'static str> {
+        let (invalid, failed, exited) = if self.is_packaged() {
+            (
+                "Couldn’t verify the bundled Codevisor Server or its data folder. Check the installation and folder permissions, then try again.",
+                "Couldn’t start the bundled Codevisor Server. Check the installation and try again.",
+                "The bundled Codevisor Server stopped. Check that the server data is available and try again.",
+            )
+        } else {
+            (INVALID, FAILED, EXITED)
+        };
+        let mut running = self.running.lock().map_err(|_| failed)?;
         if running.as_ref().is_none_or(Running::stopped) {
             if expected.is_some() {
-                return Err(EXITED);
+                return Err(exited);
             }
-            let root = self.launch.prepare().map_err(|_| INVALID)?;
-            *running = Some(self.launch.start(root).map_err(|_| FAILED)?);
+            let root = self.launch.prepare(resume).map_err(|_| invalid)?;
+            *running = Some(self.launch.start(root).map_err(|_| failed)?);
         }
-        let process = running.as_ref().ok_or(EXITED)?;
+        let process = running.as_ref().ok_or(exited)?;
         if expected.is_some_and(|boot| boot != &process.boot) {
-            return Err(EXITED);
+            return Err(exited);
         }
-        let root = self.launch.root().map_err(|_| INVALID)?;
-        let record = files::read_owned(&root.join("data"), &process.boot).map_err(|_| INVALID)?;
+        let root = self.launch.root().map_err(|_| invalid)?;
+        let record = files::read_owned(&root.join("data"), &process.boot).map_err(|_| invalid)?;
         if process.stopped() {
-            return Err(EXITED);
+            return Err(exited);
         }
         Ok((process.boot.clone(), record))
     }

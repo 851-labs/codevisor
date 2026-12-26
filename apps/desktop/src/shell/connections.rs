@@ -41,7 +41,7 @@ fn identity_notice(
     previous: &Client,
 ) -> IdentityNotice {
     match pending_worktree {
-        Some(true) if previous.development_boot().is_some() => IdentityNotice::Verifying,
+        Some(true) if previous.local_boot().is_some() => IdentityNotice::Verifying,
         None if !selected => IdentityNotice::Picker,
         _ => IdentityNotice::Warning,
     }
@@ -95,8 +95,8 @@ impl Shell {
                 account,
                 device: request.device.clone(),
             }
-        } else if client.development_boot().is_some() {
-            Route::Development
+        } else if client.local_boot().is_some() {
+            Worktree::route(&client)
         } else {
             Route::Direct(client.base_url().to_owned())
         };
@@ -144,15 +144,18 @@ impl Shell {
                 if route == Route::Development {
                     owner.adopt_legacy(&mut profile.preferences);
                 }
-                if !(client.development_boot().is_some()
-                    && self.worktree.as_ref().is_some_and(Worktree::is_local))
+                if !client.is_packaged_server()
+                    && !(client.local_boot().is_some()
+                        && self.worktree.as_ref().is_some_and(Worktree::is_local))
                 {
                     profile.preferences.last_server = Some(client.base_url().to_owned());
+                    profile.preferences.packaged_server = None;
                 }
                 profile.save();
             });
         }
-        let origin = (!client.is_relayed()).then(|| client.base_url().to_owned());
+        let origin = (!client.is_relayed() && !client.is_packaged_server())
+            .then(|| client.base_url().to_owned());
         let title = machine.name.clone();
         let device = opening.as_ref().map(|opening| opening.device.clone());
         let replaced = self
@@ -160,12 +163,12 @@ impl Shell {
             .iter()
             .filter(|entry| {
                 entry.desk.read(cx).machine_id() == machine.id
-                    || (client.development_boot().is_some()
+                    || (client.local_boot().is_some()
                         && entry
                             .desk
                             .read(cx)
                             .connected_client()
-                            .development_boot()
+                            .local_boot()
                             .is_some())
                     || device.is_some() && device == entry.device
             })
@@ -265,6 +268,7 @@ impl Shell {
                     .update(cx, |desk, cx| desk.set_visible(false, w, cx));
             }
             self.current = index;
+            self.remember_local_selection(cx);
             self.sync_local_projects(w, cx);
             self.sync_agent_access(cx);
             if let Some(i) = index {
@@ -311,6 +315,7 @@ impl Shell {
             return;
         };
         let owner = desk.read(cx).owner().clone();
+        self.forget_packaged(&owner, cx);
         self.profile
             .update(cx, |p, cx| p.previews.forget_owner(&owner, cx));
         self.forget_bot_lists(|saved| saved == &owner, cx);

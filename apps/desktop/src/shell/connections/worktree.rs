@@ -2,6 +2,7 @@ mod files;
 mod local;
 mod progress;
 mod recovery;
+mod selection;
 
 use super::preparation::Step;
 use crate::profile::{
@@ -14,41 +15,97 @@ use desktop_onboarding::Preparation;
 use files::{Boot, Record};
 use std::{env, path::PathBuf};
 
-const INVALID: &str = "Couldn’t verify the server records in this worktree. Check the development server and try again.";
+const INVALID: &str =
+    "Couldn’t verify the local server records. Check Codevisor Server and try again.";
 const CHANGED: &str =
-    "The server in this worktree changed while connecting. Try again to verify the current server.";
+    "The local server changed while connecting. Try again to verify the current server.";
+
+#[derive(Clone)]
+enum Source {
+    Worktree(PathBuf),
+    Managed(local::Local),
+}
 
 #[derive(Clone)]
 pub(in crate::shell) struct Worktree {
-    repo: PathBuf,
-    local: Option<local::Local>,
-    recovering: Option<Box<Owner>>,
+    source: Source,
+    expected: Option<Box<Owner>>,
+    recovering: bool,
 }
 
 impl Worktree {
     pub(in crate::shell) fn current(profile: &Profile) -> Option<Self> {
-        let repo = PathBuf::from(env::var_os("CODEVISOR_DESKTOP_REPO")?);
-        let name = env::var_os("CODEVISOR_DESKTOP_WORKTREE")?;
-        let mut tree = Self::new(repo, &name)?;
         let requested = crate::profile::local::requested();
-        if requested != (profile.dir == crate::profile::local::root(&tree.repo).join("client")) {
+        let Some(repo) = env::var_os("CODEVISOR_DESKTOP_REPO").map(PathBuf::from) else {
+            if requested || env::var_os("CODEVISOR_DESKTOP_WORKTREE").is_some() {
+                return None;
+            }
+            return Some(Self::from_source(Source::Managed(local::Local::packaged(
+                profile.directory.clone(),
+            )?)));
+        };
+        let name = env::var_os("CODEVISOR_DESKTOP_WORKTREE")?;
+        let mut tree = Self::new(repo.clone(), &name)?;
+        if requested != (profile.dir == crate::profile::local::root(&repo).join("client")) {
             return None;
         }
         if requested {
-            tree.local = Some(local::Local::new(
-                tree.repo.clone(),
-                profile.directory.clone(),
-            ));
+            tree.source = Source::Managed(local::Local::new(repo, profile.directory.clone()));
         }
         Some(tree)
     }
 
+    fn from_source(source: Source) -> Self {
+        Self {
+            source,
+            expected: None,
+            recovering: false,
+        }
+    }
+
+    fn local(&self) -> Option<&local::Local> {
+        match &self.source {
+            Source::Worktree(_) => None,
+            Source::Managed(local) => Some(local),
+        }
+    }
+
     pub(in crate::shell) fn is_local(&self) -> bool {
-        self.local.is_some()
+        self.local().is_some()
+    }
+
+    pub(in crate::shell) fn is_packaged(&self) -> bool {
+        self.local().is_some_and(local::Local::is_packaged)
+    }
+
+    pub(in crate::shell) fn startup(
+        &self,
+        saved: Option<&Owner>,
+        allow_resume: bool,
+    ) -> Option<Self> {
+        if !self.is_local() {
+            return None;
+        }
+        let mut request = self.clone();
+        if self.is_packaged() {
+            let owner = saved.filter(|owner| allow_resume && owner.is_packaged())?;
+            request.expected = Some(Box::new(owner.clone()));
+        }
+        Some(request)
+    }
+
+    pub(in crate::shell) fn route(client: &Client) -> Route {
+        if client.is_packaged_server() {
+            Route::Packaged
+        } else {
+            Route::Development
+        }
     }
 
     pub(in crate::shell) fn label(&self) -> &'static str {
-        if self.is_local() {
+        if self.is_packaged() {
+            desktop_onboarding::LOCAL_SERVER
+        } else if self.is_local() {
             "Connect to Local Server"
         } else {
             "Connect to Worktree Server"
@@ -61,11 +118,7 @@ impl Worktree {
             && !repo
                 .components()
                 .any(|c| c == std::path::Component::ParentDir))
-        .then_some(Self {
-            repo,
-            local: None,
-            recovering: None,
-        })
+        .then(|| Self::from_source(Source::Worktree(repo)))
     }
 }
 
@@ -93,15 +146,19 @@ impl Attempt {
     }
 
     async fn read(&mut self) -> Result<Record, &'static str> {
-        if let Some(local) = self.worktree.local.clone() {
-            let owned = self.child.clone();
-            let (boot, record) = tokio::task::spawn_blocking(move || local.read(owned.as_ref()))
-                .await
-                .map_err(|_| INVALID)??;
-            self.child = Some(boot);
-            return Ok(record);
-        }
-        let repo = self.worktree.repo.clone();
+        let repo = match self.worktree.source.clone() {
+            Source::Worktree(repo) => repo,
+            Source::Managed(local) => {
+                let owned = self.child.clone();
+                let resume = self.worktree.expected.is_some();
+                let (boot, record) =
+                    tokio::task::spawn_blocking(move || local.read(owned.as_ref(), resume))
+                        .await
+                        .map_err(|_| INVALID)??;
+                self.child = Some(boot);
+                return Ok(record);
+            }
+        };
         tokio::task::spawn_blocking(move || files::read(&repo))
             .await
             .map_err(|_| INVALID)?
@@ -119,12 +176,12 @@ impl Attempt {
         };
         let step = Step::for_client(client.clone(), readiness::probe(&client).await);
         match step {
-            Step::Complete(_, ref machine) => {
+            Step::Complete(ref verified, ref machine) => {
                 if self
                     .worktree
-                    .recovering
+                    .expected
                     .as_deref()
-                    .is_some_and(|owner| owner != &Owner::new(machine, Route::Development))
+                    .is_some_and(|owner| owner != &Owner::new(machine, Worktree::route(verified)))
                 {
                     return failed(
                         "The local server identity changed. Choose another server to reconnect explicitly.",
@@ -183,8 +240,11 @@ impl Attempt {
             }
             return Ok(client.clone());
         }
-        let client = Client::worktree(port, boot.pid, boot.id.clone())
-            .map_err(|_| Preparation::Failed(INVALID.into()))?;
+        let client = match self.worktree.local() {
+            Some(local) => local.client(port, boot),
+            None => Client::worktree(port, boot.pid, boot.id.clone()),
+        }
+        .map_err(|_| Preparation::Failed(INVALID.into()))?;
         self.client = Some(client.clone());
         Ok(client)
     }

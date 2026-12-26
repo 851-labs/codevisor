@@ -115,6 +115,9 @@ impl Shell {
                 this.connecting = None;
                 match result {
                     Ok((client, machine)) => {
+                        if worktree && !recovering && client.is_packaged_server() {
+                            this.remember_packaged(&machine, cx);
+                        }
                         if worktree && let Some(index) = this.open_worktree(&client, &machine, cx) {
                             this.select(Some(index), window, cx);
                             this.check_first_run(window, cx);
@@ -166,8 +169,8 @@ impl Shell {
     }
 
     fn open_worktree(&self, client: &Client, machine: &Machine, cx: &gpui::App) -> Option<usize> {
-        use crate::profile::sidebar::{Owner, Route};
-        let owner = Owner::new(machine, Route::Development);
+        use crate::profile::sidebar::Owner;
+        let owner = Owner::new(machine, Worktree::route(client));
         self.desks.iter().position(|server| {
             let desk = server.desk.read(cx);
             desk.owner() == &owner && same_process(client, &desk.connected_client())
@@ -176,8 +179,9 @@ impl Shell {
 }
 
 fn same_process(left: &Client, right: &Client) -> bool {
-    left.development_boot().is_some()
-        && left.development_boot() == right.development_boot()
+    left.is_packaged_server() == right.is_packaged_server()
+        && left.local_boot().is_some()
+        && left.local_boot() == right.local_boot()
         && left.base_url() == right.base_url()
 }
 

@@ -98,7 +98,7 @@ pub(super) async fn prepare(
     mut wake: watch::Receiver<()>,
 ) -> anyhow::Result<(Client, Machine)> {
     if let Source::Fixed(client) = &source
-        && (device.is_some() || client.development_boot().is_none())
+        && (device.is_some() || client.local_boot().is_none())
     {
         let (client, machine) = identify(client.clone(), device.as_deref()).await?;
         if client.is_local_installation(&machine) && git::missing(git::health(&client).await) {

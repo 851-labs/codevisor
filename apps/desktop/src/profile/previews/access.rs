@@ -12,6 +12,7 @@ pub(super) struct Access {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 enum Proof {
     Development,
+    Packaged,
     Remembered(Uuid),
     Relay(String),
 }
@@ -36,6 +37,7 @@ impl Access {
         owner.instance()?;
         let proof = match &owner.route {
             Route::Development => Proof::Development,
+            Route::Packaged => Proof::Packaged,
             Route::Direct(origin) if !origin.is_empty() => {
                 Proof::Remembered(remembered.filter(|id| !id.is_nil())?)
             }

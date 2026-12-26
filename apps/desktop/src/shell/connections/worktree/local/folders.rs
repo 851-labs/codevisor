@@ -1,4 +1,4 @@
-use super::Launch;
+use super::{Launch, Runtime};
 use anyhow::{Result, ensure};
 use desktop_core::profile_path::{Kind, profile_directory};
 use std::{
@@ -31,7 +31,11 @@ pub(super) const LOCATIONS: &[(&str, &str)] = &[
 
 impl Launch {
     pub(super) fn root(&self) -> Result<PathBuf> {
-        let root = crate::profile::local::root(&self.repo);
+        let repo = match &self.runtime {
+            Runtime::Development(repo) => repo,
+            Runtime::Packaged(package) => return package.storage(self.profile.checked()?, false),
+        };
+        let root = crate::profile::local::root(repo);
         ensure!(self.profile.checked()? == root.join("client"));
         let marker = root.join(".codevisor-rust-local");
         let signature = b"codevisor-rust-local-v1\n";
@@ -43,7 +47,17 @@ impl Launch {
         Ok(root)
     }
 
-    pub(super) fn prepare(&self) -> Result<PathBuf> {
+    pub(super) fn prepare(&self, resume: bool) -> Result<PathBuf> {
+        if let Runtime::Packaged(package) = &self.runtime {
+            package.verify()?;
+            let storage = package.storage(self.profile.checked()?, !resume)?;
+            if resume {
+                let data = storage.join("data");
+                ensure!(Kind::at(&data)? == Kind::Directory);
+                let database = data.join(DATABASE);
+                ensure!(Kind::at(&database)? == Kind::File && database.metadata()?.len() > 0);
+            }
+        }
         let root = self.root()?;
         for (_, name) in LOCATIONS {
             directory(&root.join(name))?;
@@ -60,25 +74,31 @@ impl Launch {
         ] {
             existing_directory(&root.join("worktrees").join(folder))?;
         }
-        ensure!(
-            profile_directory(&self.repo.join("apps/server/dist"))?
-                == self.repo.join("apps/server/dist")
-        );
+        if let Runtime::Development(repo) = &self.runtime {
+            ensure!(
+                profile_directory(&repo.join("apps/server/dist"))? == repo.join("apps/server/dist")
+            );
+        }
         ensure!(Kind::at(&self.entry())? == Kind::File);
         ensure!(self.node.is_absolute() && Kind::at(&self.node)? == Kind::File);
         Ok(root)
     }
 }
 
+pub(super) fn create(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path)?;
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(path)?;
+    Ok(())
+}
+
 fn directory(path: &Path) -> Result<()> {
     if Kind::at(path)? == Kind::Missing {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new().mode(0o700).create(path)?;
-        }
-        #[cfg(not(unix))]
-        fs::create_dir(path)?;
+        create(path)?;
     }
     ensure!(Kind::at(path)? == Kind::Directory);
     Ok(())
@@ -128,7 +148,7 @@ fn existing_directory(path: &Path) -> Result<bool> {
     }
 }
 
-fn private_file(path: &Path) -> Result<()> {
+pub(super) fn private_file(path: &Path) -> Result<()> {
     match Kind::at(path)? {
         Kind::Missing => return Ok(()),
         Kind::File => (),

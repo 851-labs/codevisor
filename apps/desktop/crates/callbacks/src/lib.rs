@@ -4,7 +4,7 @@ mod state;
 pub use link::{Kind, PluginResponse, classify, plugin_response, valid_scheme};
 pub use state::plugin_return_state;
 
-const BUNDLE: &str = "codevisor-dev-d45f39c0ae";
+pub const BUNDLE: &str = "codevisor-dev-d45f39c0ae";
 
 fn needs_profile_scheme(custom_profile: bool) -> bool {
     cfg!(debug_assertions) || custom_profile
