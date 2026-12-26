@@ -90,6 +90,7 @@ impl TranscriptPane {
     }
 
     fn sync_scroll_controls(&mut self, jump: bool, cx: &mut Context<Self>) {
+        self.prefetch_earlier(cx);
         if let EarlierSteps::Restoring { recent, offset } = &self.earlier_steps
             && let Some(current) = self.row_offset(recent)
         {

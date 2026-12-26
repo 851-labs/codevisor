@@ -19,6 +19,7 @@ mod model;
 mod output;
 mod pictures;
 mod plugin;
+mod prefetch;
 mod previews;
 mod projection;
 mod prompts;
@@ -90,6 +91,7 @@ pub struct TranscriptPane {
     rows: Vec<Line>,
     disclosure: Disclosure,
     earlier_steps: render::EarlierSteps,
+    prefetch: prefetch::Prefetch,
     list: ListState,
     focus: gpui::FocusHandle,
     host: Option<question_view::Host>,
@@ -206,16 +208,13 @@ impl TranscriptPane {
         let list = ListState::new(0, ListAlignment::Top, px(320.));
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
-        list.set_scroll_handler(move |event, _, cx| {
-            let near_top = event.visible_range.start == 0 && !event.is_following_tail;
+        list.set_scroll_handler(move |_, _, cx| {
             let weak = weak.clone();
             cx.defer(move |cx| {
                 let _ = weak.update(cx, |pane, cx| {
                     pane.selection.did_scroll();
                     pane.cancel_position_restore();
-                    if near_top && let Some(request) = pane.earlier_request() {
-                        pane.load(request, cx);
-                    }
+                    pane.prefetch.scrolled();
                     cx.notify();
                 });
             });
@@ -235,6 +234,7 @@ impl TranscriptPane {
             rows: Vec::new(),
             disclosure: Disclosure::default(),
             earlier_steps: Default::default(),
+            prefetch: Default::default(),
             list,
             focus,
             host: None,
@@ -322,6 +322,7 @@ impl TranscriptPane {
             Update::ResetHistory(history) => {
                 self.pending.clear();
                 self.errors.clear();
+                self.prefetch = Default::default();
                 self.history = History::default();
                 self.install_history(history, cx);
             }

@@ -55,12 +55,13 @@ impl TranscriptPane {
         })
     }
 
-    fn measure_changes(&self, update: &RowUpdate) {
+    fn measure_changes(&mut self, update: &RowUpdate) {
         let start = update.keep;
         let old = &self.rows[start..];
         let rows = &update.lines;
         let (prefix, suffix) = common_ends(old, rows);
         if prefix + suffix != rows.len() || old.len() != rows.len() {
+            self.prefetch.spliced(start + prefix);
             self.list.splice_focusable(
                 start + prefix..self.rows.len() - suffix,
                 rows[prefix..rows.len() - suffix]

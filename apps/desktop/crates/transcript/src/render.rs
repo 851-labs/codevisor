@@ -179,6 +179,7 @@ impl TranscriptPane {
         let Some(r) = self.rows.get(index).cloned() else {
             return div().into_any_element();
         };
+        self.prefetch.rendered(index);
         self.load_visible(&r, cx);
         let (body, depth, gap) = match &r {
             Line::BotTyping => {
