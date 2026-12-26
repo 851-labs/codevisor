@@ -22,9 +22,8 @@ export interface SandboxPausing {
     options: SandboxFieldValues,
     reason?: "user" | "cleanup"
   ) => Promise<WokenMachine>
-  readonly busy?: (providerMachineId: string) => Promise<boolean>
   readonly keepAlive?: (providerMachineId: string, untilMs: number) => Promise<string | undefined>
-  readonly clearAutoStop?: (providerMachineId: string) => Promise<void>
+  readonly clearAutoStop?: (providerMachineId: string, previous: string) => Promise<void>
   readonly discard?: (snapshot: string) => Promise<void>
 }
 
@@ -41,9 +40,9 @@ const millisecondsPerMinute = 60 * 1000
 export const pauseChoices = (never: boolean) =>
   never ? [...pauseAfterChoices, neverChoice] : pauseAfterChoices
 
-export const pauseAfterField = (offers: { readonly never: boolean | "default" }): SandboxField =>
-  choiceField(PAUSE_AFTER_KEY, "Pause when idle", pauseChoices(offers.never !== false), {
-    default: offers.never === "default" ? NEVER_PAUSE : defaultPauseAfter,
+export const pauseAfterField = (offers: { readonly never: boolean }): SandboxField =>
+  choiceField(PAUSE_AFTER_KEY, "Pause when idle", pauseChoices(offers.never), {
+    default: defaultPauseAfter,
     section: "lifecycle"
   })
 

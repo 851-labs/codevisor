@@ -243,13 +243,13 @@ export const readySandbox = async (
   creator: Pick<SandboxAgentStart, "createdByAgentId" | "createdByAgentMachineId"> = {}
 ) => {
   const account = await world.deps.catalog.createAccount({
-    provider: "daytona",
+    provider: world.provider.definition.id,
     label: "Work",
     values: { apiKey: "dtn_secret" }
   })
   const profile = await world.deps.catalog.createProfile({
     name: "Small",
-    provider: "daytona",
+    provider: world.provider.definition.id,
     accountId: account.id,
     values: { size: "small", pauseAfter: "30" }
   })

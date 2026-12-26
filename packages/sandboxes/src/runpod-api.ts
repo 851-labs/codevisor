@@ -143,11 +143,11 @@ export const runpodApi = (key: string) => {
       const response = await request("pods", "POST", body)
       return decode(Schema.Struct({ id: Schema.NonEmptyString }), await readJson(response)).id
     },
-    action: async (id: string, action: "start" | "stop", stopAt?: string) => {
-      await request(podPath(id) + "/action", "POST", { action, stopAt })
+    action: async (id: string, action: "start" | "stop") => {
+      await request(podPath(id) + "/action", "POST", { action })
     },
-    setStopAt: async (id: string, stopAt: string | null) => {
-      await request(podPath(id), "PATCH", { stopAt })
+    clearAutoStop: async (id: string) => {
+      await request(podPath(id), "PATCH", { stopAt: null })
     },
     destroy: async (id: string) => {
       try {

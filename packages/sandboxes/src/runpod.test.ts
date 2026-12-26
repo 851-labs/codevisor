@@ -84,8 +84,9 @@ describe("Runpod", () => {
     await expect(provider.create(spec, { dataCenter: "EU-1" })).rejects.toThrow("EU-1")
     expect(requests.map((r) => r.method)).toEqual(["GET", "GET"])
   })
-  it("leaves the provider stop time unset by default on create and wake", async () => {
-    const options = readProfileOptions(provider.definition, {})
+  it("never schedules a stop when creating or waking a Pod", async () => {
+    const options = { pauseAfter: "30" }
+    expect(readProfileOptions(provider.definition, options)).not.toHaveProperty("pauseAfter")
     const requests = exchange(catalog, running, stopped, running, running, exec, complete, exec)
     const created = await provider.create(spec, options)
     expect(await requests[1]?.json()).not.toHaveProperty("stopAt")
@@ -104,19 +105,17 @@ describe("Runpod", () => {
     )
     expect(requests).toHaveLength(2)
   })
-  it("records a leased Pod before waiting for the terminal and reserves the requested persistent volume", async () => {
+  it("records a Pod before waiting for the terminal and reserves the requested persistent volume", async () => {
     vi.useFakeTimers()
-    vi.setSystemTime(new Date("2026-12-18T12:00:00Z"))
     const options = readProfileOptions(provider.definition, {
       templateId: "gpu-dev",
-      pauseAfter: "30",
       gpuCount: 2,
       volumeGB: 100,
       dataCenter: "US-KS-2"
     })
     const requests = exchange(catalog, running, running, denied(409), running, exec, complete, exec)
     const created = await provider.create(spec, options)
-    expect(created).toMatchObject({ ...machine, expiresAt: "2026-12-18T13:00:00.000Z" })
+    expect(created).toMatchObject(machine)
     expect(requests[0]?.url).toContain("count=2")
     const body = await requests[1]?.json()
     expect(body).toMatchObject({
@@ -126,7 +125,6 @@ describe("Runpod", () => {
       gpu: { id: gpu.id, count: 2 },
       dataCenterIds: ["US-KS-2"],
       ports: [],
-      stopAt: created.expiresAt,
       mounts: { persistent: { path: "/workspace", size: 100 } },
       env: { CODEVISOR_OWNER: spec.tags.owner, CODEVISOR_MACHINE: spec.tags.machine }
     })
@@ -146,43 +144,36 @@ describe("Runpod", () => {
     expect(Object.values(sent.env)).toContain(encoded)
     expect(result).toEqual({ exitCode: 7, stdout: "a", stderr: "error\n" })
   })
-  it("stops, restarts with a fresh deadline and renews the same Pod", async () => {
-    const requests = exchange(
-      running,
-      stopped,
-      stopped,
-      running,
-      running,
-      exec,
-      complete,
-      exec,
-      running
-    )
+  it("pauses manually and preserves a Runpod schedule when reconnecting to a running Pod", async () => {
+    const scheduled = { ...running, stopAt: "2027-01-03T06:00:00Z" }
+    const requests = exchange(running, stopped, scheduled, scheduled, exec, complete, exec)
     expect(await provider.pausing?.pause("pod")).toEqual(machine)
     expect(await requests[1]?.json()).toEqual({ action: "stop" })
-    const awake = await provider.pausing?.wake(machine, spec, { pauseAfter: "30" })
-    expect(awake?.expiresAt).toBeDefined()
-    expect(await requests[3]?.json()).toEqual({ action: "start", stopAt: awake?.expiresAt })
-    const until = Date.parse("2027-01-03T06:00:00Z")
-    await provider.pausing?.keepAlive?.("pod", until)
-    expect(requests.at(-1)?.method).toBe("PATCH")
-    expect(await requests.at(-1)?.json()).toEqual({ stopAt: "2027-01-03T06:00:00.000Z" })
+    expect(await provider.pausing?.wake(machine, spec, {})).toEqual(machine)
+    expect(requests.map((request) => request.method)).not.toContain("PATCH")
   })
-  it("removes a scheduled stop without restarting the Pod", async () => {
-    const requests = exchange(running)
-    await provider.pausing?.clearAutoStop?.("pod")
-    expect(requests[0]?.method).toBe("PATCH")
-    expect(await requests[0]?.json()).toEqual({ stopAt: null })
+  it("clears only the previous Codevisor stop and never adopts a Runpod schedule as a lease", async () => {
+    const previous = "2027-01-03T06:00:00.000Z"
+    const changed = { ...running, stopAt: "2027-01-03T08:00:00Z" }
+    const requests = exchange(
+      { ...running, stopAt: "2027-01-03T06:00:00Z" },
+      running,
+      changed,
+      changed
+    )
+    await provider.pausing?.clearAutoStop?.("pod", previous)
+    await provider.pausing?.clearAutoStop?.("pod", previous)
+    expect(await provider.status("pod")).toEqual({ state: "running" })
+    expect(requests.map((request) => request.method)).toEqual(["GET", "PATCH", "GET", "GET"])
+    expect(await requests[1]?.json()).toEqual({ stopAt: null })
   })
   it("releases compute on a failed wake without deleting the workspace", async () => {
     const requests = exchange(stopped, running, running, denied(403), stopped)
     await expect(provider.pausing?.wake(machine, spec, {})).rejects.toThrow("Terminal")
     expect(await requests.at(-1)?.json()).toEqual({ action: "stop" })
   })
-  it("detects GPU work and keeps missing Pod cleanup idempotent", async () => {
-    exchange({ ...exec, stdout: "234\n" }, exec, denied(404), denied(404), denied(403))
-    expect(await provider.pausing?.busy?.("pod")).toBe(true)
-    expect(await provider.pausing?.busy?.("pod")).toBe(false)
+  it("keeps missing Pod cleanup idempotent", async () => {
+    exchange(denied(404), denied(404), denied(403))
     expect(await provider.status("pod")).toEqual({ state: "gone" })
     await provider.destroy("pod")
     await expect(provider.destroy("pod")).rejects.toThrow("Pods read and write")

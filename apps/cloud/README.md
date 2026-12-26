@@ -199,12 +199,10 @@ The sign-in and workspace live under `/workspace/codevisor`. On wake, Codevisor
 reinstalls the server from the sandbox's release channel on local disk to avoid
 unpacking dependencies on network storage. Pausing clears the container disk and
 releases the GPU. The volume remains billable until deletion.
-Waking requires a free GPU on the original host. New Runpod profiles default to
-**Never** under **Pause when idle**. GPU charges continue until the Pod stops.
-Existing profiles retain their saved setting. With a finite timeout, agents,
-tracked shell commands and GPU compute processes count as activity. Codevisor
-renews a provider-side stop time while the Pod is in use, so losing contact can
-also interrupt a job.
+Waking requires a free GPU on the original host. Codevisor does not pause idle
+Runpod Pods, even if an older profile has a saved timeout. Pause or delete the Pod
+to stop GPU charges. During maintenance, Cloud clears a previously scheduled stop
+only if it still matches the deadline Codevisor recorded.
 
 ### Windows guests
 

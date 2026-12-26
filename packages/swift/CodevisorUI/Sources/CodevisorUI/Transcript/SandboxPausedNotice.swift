@@ -13,7 +13,7 @@ public struct SandboxPausedNotice: View {
     TranscriptInlineCard(
       title: "Sandbox paused",
       state: .pending(
-        message: wakeFailure ?? "It paused after a while with no chat running. Its files are kept.",
+        message: wakeFailure ?? "Wake the sandbox to continue working.",
         actions: [TranscriptInlineCard.Action("Wake", emphasis: .primary, perform: wake)]
       ),
       inBotConversation: false,
