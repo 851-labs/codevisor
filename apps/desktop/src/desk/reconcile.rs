@@ -1,12 +1,21 @@
 use super::{Content, Desk, chats, documents, workspace};
-use crate::layout::Layout;
-use desktop_core::navigation::Navigation;
+use crate::layout::{
+    Layout,
+    bindings::{Bindings, Resource},
+};
+use desktop_core::{
+    ConnectionId,
+    navigation::{Navigation, Pane, Workspace},
+};
 use gpui::{Context, Window};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use uuid::Uuid;
 
 impl Desk {
     pub(super) fn reconcile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reconcile_navigation(true, window, cx);
+        if self.reconcile_navigation(true, window, cx) {
+            self.save(cx);
+        }
     }
 
     pub(super) fn reconcile_navigation(
@@ -14,7 +23,7 @@ impl Desk {
         refresh_layouts: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.transcripts.retain(&self.machine.id, &self.nav);
         self.sync_agent_pages(cx);
         if refresh_layouts {
@@ -116,36 +125,73 @@ impl Desk {
         self.metadata.retain(&self.views);
         #[cfg(feature = "screen")]
         self.apply_screen_metadata(cx);
-        if refresh_layouts {
-            reconcile_layouts(&self.nav, &mut self.state.layouts);
-        }
+        let replaced = refresh_layouts && self.sync_layouts();
         self.prune_previews();
+        replaced
+    }
+
+    pub(super) fn sync_layouts(&mut self) -> bool {
+        reconcile_layouts(
+            &self.nav,
+            &mut self.state.layouts,
+            self.owner
+                .instance()
+                .is_some()
+                .then_some(self.machine.id.as_str()),
+            |server| {
+                let client =
+                    self.routes
+                        .resource_client(&self.machine.id, &self.client, Some(server))?;
+                let connection = client.connection_id();
+                self.peers
+                    .iter()
+                    .any(|peer| {
+                        peer.connection == connection
+                            && peer.machine.id == server
+                            && peer.desk.upgrade().is_some()
+                    })
+                    .then_some(connection)
+            },
+            |workspace, old, new| {
+                self.history
+                    .replace_pane(self.client.connection_id(), workspace, old, new)
+            },
+        )
     }
 }
 
 #[derive(Default)]
 struct Tabs<'a> {
-    ids: Vec<&'a str>,
+    panes: Vec<&'a Pane>,
     main: Option<&'a str>,
 }
 
-fn reconcile_layouts(nav: &Navigation, layouts: &mut BTreeMap<String, Layout>) {
+fn reconcile_layouts(
+    nav: &Navigation,
+    layouts: &mut BTreeMap<String, Layout>,
+    server: Option<&str>,
+    peer: impl Fn(&str) -> Option<ConnectionId>,
+    mut remap: impl FnMut(&str, &str, &str),
+) -> bool {
     let workspaces: HashMap<_, _> = nav
         .workspaces
         .iter()
         .map(|ws| (ws.id.as_str(), ws))
         .collect();
     let mut panes = HashMap::<&str, Tabs>::new();
+    let mut live = HashSet::with_capacity(nav.panes.len());
+    let mut unique = workspaces.len() == nav.workspaces.len();
     for pane in &nav.panes {
+        unique &= live.insert(pane.id.as_str());
         let tabs = panes.entry(&pane.workspace_id).or_default();
         if workspaces
             .get(pane.workspace_id.as_str())
             .is_some_and(|ws| workspace::is_primary(ws, pane))
         {
             tabs.main = Some(&pane.id);
-            tabs.ids.insert(0, &pane.id);
+            tabs.panes.insert(0, pane);
         } else {
-            tabs.ids.push(&pane.id);
+            tabs.panes.push(pane);
         }
     }
 
@@ -156,17 +202,67 @@ fn reconcile_layouts(nav: &Navigation, layouts: &mut BTreeMap<String, Layout>) {
             .or_insert(project.is_bot);
     }
     layouts.retain(|id, _| panes.contains_key(id.as_str()));
+    let mut replaced = false;
     for (id, tabs) in panes {
         let layout = layouts.entry(id.into()).or_default();
+        let bindings = workspaces
+            .get(id)
+            .filter(|ws| unique && !ws.is_archived && Some(ws.server_id.as_str()) == server)
+            .and_then(|ws| identities(ws, &tabs.panes, &peer));
+        for (old, new) in layout.bind_resources(bindings, &live) {
+            remap(id, &old, &new);
+            replaced = true;
+        }
+        let ids = tabs.panes.iter().map(|pane| pane.id.as_str());
         let bot = workspaces
             .get(id)
             .and_then(|ws| projects.get(&ws.project_id.to_ascii_lowercase()));
         if bot == Some(&true) {
-            layout.reconcile_bot(tabs.ids, tabs.main);
+            layout.reconcile_bot(ids, tabs.main);
         } else {
-            layout.reconcile(tabs.ids);
+            layout.reconcile(ids);
         }
     }
+    replaced
+}
+
+fn identities(
+    ws: &Workspace,
+    panes: &[&Pane],
+    peer: &impl Fn(&str) -> Option<ConnectionId>,
+) -> Option<Bindings> {
+    let mut bindings = None;
+    for &pane in panes {
+        if pane.id.is_empty() {
+            continue;
+        }
+        let (resource, connection) = if let Some(session) = pane.session_id() {
+            let Ok(id) = Uuid::parse_str(session) else {
+                continue;
+            };
+            let connection = match pane.resource_server_id.as_deref() {
+                None => None,
+                Some(origin) if origin == ws.server_id => None,
+                Some(origin) => {
+                    let Some(connection) = peer(origin) else {
+                        continue;
+                    };
+                    Some(connection)
+                }
+            };
+            (Resource::Session(id), connection)
+        } else if let Some(key) = workspace::terminal_key(pane, &ws.server_id)
+            && desktop_terminal::ShellTarget::accepts_key(key)
+        {
+            (Resource::Terminal(key.to_owned()), None)
+        } else {
+            continue;
+        };
+        bindings
+            .get_or_insert_with(|| Bindings::new(&ws.project_id, &ws.created_at))
+            .add(&pane.id, resource, pane.checkout_id.as_deref(), connection);
+    }
+    bindings
 }
 
 #[cfg(test)]

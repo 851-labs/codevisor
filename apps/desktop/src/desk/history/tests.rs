@@ -280,3 +280,36 @@ fn history_reopens_an_archived_helper_only_while_it_remains_archived() {
     nav.workspaces[1].is_archived = false;
     assert!(!resolves("home", &nav));
 }
+
+#[test]
+fn a_pane_replacement_preserves_visit_order_and_invalidates_earlier_history_commands() {
+    let shared = WindowHistory::default();
+    let first = row("code", "old");
+    let other = row("other", "old");
+    let mut guest = first.clone();
+    guest.connection = connection();
+    let mut archived = first.clone();
+    if let Row::Workspace { archived, .. } = &mut archived.row {
+        *archived = true;
+    }
+    let mut history = shared.0.borrow_mut();
+    history.visits = vec![
+        first.clone(),
+        guest.clone(),
+        other.clone(),
+        archived.clone(),
+        first.clone(),
+    ];
+    history.position = Some(2);
+    let before = history.selection(0);
+    drop(history);
+    shared.replace_pane(first.connection, "code", "old", "new");
+    let history = shared.0.borrow();
+    let current = row("code", "new");
+    assert_eq!(
+        history.visits,
+        [current.clone(), guest, other, archived, current]
+    );
+    assert_eq!(history.position, Some(2));
+    assert!(!before.current(&history));
+}

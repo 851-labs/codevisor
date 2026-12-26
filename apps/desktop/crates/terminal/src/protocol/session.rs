@@ -170,18 +170,7 @@ impl Session {
     }
 
     pub fn validate(&self) -> Result<()> {
-        let key = self.key.as_str();
-        ensure!(
-            !matches!(key, "" | "." | "..")
-                && key.trim() == key
-                && !key.chars().any(char::is_control),
-            "Invalid terminal key"
-        );
-        ensure!(
-            self.output_only() || !key.to_ascii_lowercase().starts_with("harness-lifecycle:"),
-            "Installer terminals can only be viewed from Settings."
-        );
-        Ok(())
+        validate_key(&self.key, self.output_only())
     }
 
     fn missing(&self, error: &anyhow::Error) -> bool {
@@ -259,5 +248,23 @@ impl Session {
         let created = self.open(size).await?;
         let socket = created.socket(&self.client, last).await?;
         Ok((created, socket))
+    }
+}
+
+fn validate_key(key: &str, installation: bool) -> Result<()> {
+    ensure!(
+        !matches!(key, "" | "." | "..") && key.trim() == key && !key.chars().any(char::is_control),
+        "Invalid terminal key"
+    );
+    ensure!(
+        installation || !key.to_ascii_lowercase().starts_with("harness-lifecycle:"),
+        "Installer terminals can only be viewed from Settings."
+    );
+    Ok(())
+}
+
+impl ShellTarget {
+    pub fn accepts_key(key: &str) -> bool {
+        validate_key(key, false).is_ok()
     }
 }

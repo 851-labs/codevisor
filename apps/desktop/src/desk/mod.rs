@@ -623,14 +623,14 @@ impl Desk {
                 return;
             }
         }
-        self.reconcile_navigation(refresh_layouts, window, cx);
+        let replaced = self.reconcile_navigation(refresh_layouts, window, cx);
         self.sync_bot_outboxes(cx);
         let moved = self.reconcile_archive(selection, cx);
         cx.emit(fleet::PeerUpdate::Navigation);
         let opened = self.finish_open();
         let changed = moved || previous != self.destination();
         self.show(first || opened || changed, window, cx);
-        if opened || changed {
+        if opened || changed || replaced {
             self.save(cx);
         }
         if !self.loading

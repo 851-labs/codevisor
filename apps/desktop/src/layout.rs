@@ -1,3 +1,4 @@
+pub(crate) mod bindings;
 mod bot;
 mod closing;
 mod control;
@@ -119,6 +120,8 @@ pub struct Layout {
     order: Vec<String>,
     #[serde(skip)]
     popup_openers: HashMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bindings: Option<Box<bindings::Bindings>>,
 }
 
 enum TabMode<'a> {

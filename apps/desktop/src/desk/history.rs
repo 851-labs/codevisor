@@ -123,6 +123,33 @@ impl Selection {
 pub(crate) struct WindowHistory(Rc<RefCell<History>>);
 
 impl WindowHistory {
+    pub(super) fn replace_pane(
+        &self,
+        connection: ConnectionId,
+        workspace: &str,
+        old: &str,
+        new: &str,
+    ) {
+        let mut history = self.0.borrow_mut();
+        let mut changed = false;
+        for visit in &mut history.visits {
+            if visit.connection == connection
+                && let Row::Workspace {
+                    target,
+                    archived: false,
+                } = &mut visit.row
+                && target.workspace == workspace
+                && target.pane == old
+            {
+                target.pane = new.to_owned();
+                changed = true;
+            }
+        }
+        if changed {
+            history.revision += 1;
+        }
+    }
+
     pub(super) fn is_switching(&self) -> bool {
         self.0.borrow().switching
     }
