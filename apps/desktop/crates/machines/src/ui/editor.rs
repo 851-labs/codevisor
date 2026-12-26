@@ -51,31 +51,7 @@ impl View<'_, '_> {
         self.sheet(&editor.title, self.fields(editor), footer)
     }
 
-    pub(super) fn profile_page(&self, editor: &Editor) -> Div {
-        let mut body = self.fields(editor);
-        if let Target::Profile { id: Some(id), .. } = &editor.target {
-            let id = id.clone();
-            let mut actions = self.actions();
-            if editor.dirty() && (editor.invalid.is_some() || self.pane.error.is_some()) {
-                actions = actions.child(self.button(
-                    "discard-profile",
-                    "Discard Changes",
-                    MachinesPane::home,
-                ));
-            }
-            body = body.child(
-                actions.child(
-                    self.button("delete-profile", "Delete…", move |pane, cx| {
-                        pane.request(Operation::DeleteProfile(id.clone()), cx);
-                    })
-                    .tooltip("Delete this profile"),
-                ),
-            );
-        }
-        body
-    }
-
-    fn fields(&self, editor: &Editor) -> Div {
+    pub(super) fn fields(&self, editor: &Editor) -> Div {
         let visible = |section: Section| {
             editor
                 .fields
@@ -93,12 +69,7 @@ impl View<'_, '_> {
                 .data
                 .catalog
                 .title(provider, &self.pane.data.machines);
-            body = body.child(
-                row()
-                    .gap(px(6.))
-                    .child(desktop_icons::sandbox_vendor(vendor).icon(16.))
-                    .child(self.heading(title)),
-            );
+            body = body.child(self.profile_heading(title, vendor, &editor.option_load));
         }
         if let Target::Machine { machine, .. } = &editor.target {
             let symbol = super::machines::machine_icon(Some(&editor.text("icon")));
@@ -318,6 +289,7 @@ impl View<'_, '_> {
             .collect();
         let key = field.key.clone();
         let id: SharedString = format!("choice-{key}").into();
+        let revision = editor.choices_revision.clone();
         let entity = self.cx.weak_entity();
         Button::new(id)
             .small()
@@ -336,12 +308,15 @@ impl View<'_, '_> {
                     let entity = entity.clone();
                     let key = key.clone();
                     let value = selection.clone();
+                    let revision = revision.clone();
                     menu = menu.item(
                         PopupMenuItem::new(title.clone())
                             .checked(value.text() == selected)
                             .on_click(move |_, _, cx| {
                                 let _ = entity.update(cx, |pane, cx| {
-                                    pane.edit_value(&key, value.clone(), true, cx)
+                                    if matches!(&pane.page, Page::Editor(active) if std::rc::Rc::ptr_eq(&active.choices_revision, &revision)) {
+                                        pane.edit_value(&key, value.clone(), true, cx)
+                                    }
                                 });
                             }),
                     );

@@ -260,16 +260,6 @@ impl View<'_, '_> {
                             .min_h_0()
                             .gap(px(12.))
                             .child(body.flex_none())
-                            .when_some(
-                                self.pane.error.as_ref().or(self.pane.read_error.as_ref()),
-                                |col, error| {
-                                    col.child(
-                                        self.warning(error.clone())
-                                            .id("sheet-error")
-                                            .role(gpui::Role::Alert),
-                                    )
-                                },
-                            )
                             .when_some(self.pane.message.as_ref(), |col, message| {
                                 col.child(
                                     self.note(message.clone())
@@ -277,6 +267,17 @@ impl View<'_, '_> {
                                         .role(gpui::Role::Status),
                                 )
                             }),
+                    )
+                    .when_some(
+                        self.pane.error.as_ref().or(self.pane.read_error.as_ref()),
+                        |sheet, error| {
+                            sheet.child(
+                                self.warning(error.clone())
+                                    .flex_none()
+                                    .id("sheet-error")
+                                    .role(gpui::Role::Alert),
+                            )
+                        },
                     )
                     .child(footer),
             )

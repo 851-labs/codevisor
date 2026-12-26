@@ -1,3 +1,5 @@
+mod profile;
+
 use crate::{
     MachinesPane, Page,
     controller::FollowUp,
@@ -115,58 +117,6 @@ impl MachinesPane {
             None => None,
         };
         self.edit(Editor::provider(&self.data, vendor, account), cx);
-    }
-
-    pub(super) fn open_profile(
-        &mut self,
-        account_id: String,
-        profile_id: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let api = self.api.clone();
-        let Some(source) = self.data.catalog.account(&account_id).map(|a| a.source) else {
-            return;
-        };
-        let id = account_id.clone();
-        self.read = Some(desktop_ui::run(
-            cx,
-            async move { source.options(&api, &id).await },
-            move |pane, options, cx| {
-                pane.read = None;
-                let catalog = &pane.data.catalog;
-                let Some(account) = catalog.account(&account_id) else {
-                    return;
-                };
-                let Some(vendor) = catalog.vendor(&account.provider) else {
-                    return;
-                };
-                let profile = profile_id.as_ref().and_then(|id| catalog.profile(id));
-                if profile_id.is_some()
-                    && !profile.is_some_and(|p| {
-                        p.account_id.as_ref() == Some(&account_id)
-                            && p.provider == account.provider
-                            && p.source == account.source
-                    })
-                {
-                    pane.error = Some("This profile isn’t available anymore.".into());
-                    return;
-                }
-                let mut limits = pane.data.host_options(account);
-                let missing = options.is_err();
-                if let Ok(options) = options {
-                    limits.maximums.extend(options.maximums);
-                    limits.choices = options.choices;
-                }
-                pane.edit(Editor::profile(vendor, account, profile, &limits), cx);
-                if missing {
-                    pane.message = Some(
-                        "Couldn’t load all provider options. Showing the available settings."
-                            .into(),
-                    );
-                }
-            },
-        ));
-        cx.notify();
     }
 
     pub(super) fn launch(&mut self, profile: Option<String>, cx: &mut Context<Self>) {

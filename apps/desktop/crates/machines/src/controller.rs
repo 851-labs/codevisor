@@ -289,6 +289,7 @@ impl MachinesPane {
             _ => Work::Other,
         };
         let fallback = match operation {
+            Operation::Save(ref save) if save.name.is_some() => "Couldn’t save this profile.",
             Operation::Connect(_) => "Couldn’t connect to this Codevisor server.",
             Operation::Join { .. } => {
                 "Couldn’t join this account. Check the connection and use a fresh one-time invite."
@@ -317,6 +318,7 @@ impl MachinesPane {
                     return;
                 };
                 pane.ticker = None;
+                let rejected = matches!(&result, Err(_) | Ok(Done::Refused(_)));
                 match result {
                     Err(_) if matches!(work.kind, Work::LocalNetwork) => {
                         pane.network_status = crate::network::ServerStatus::Unconfirmed;
@@ -325,11 +327,18 @@ impl MachinesPane {
                         pane.focus_pending = true;
                         pane.error = Some(match work.kind {
                             Work::Install(_) => enrollment_failure(&error),
+                            _ if matches!(&pane.page, Page::Editor(editor) if editor.new_profile())
+                                && error.downcast_ref::<desktop_core::ServerError>()
+                                    .is_some_and(|server| server.status.as_u16() == 400) =>
+                            {
+                                "Couldn’t add this profile. Check the provider and profile settings.".into()
+                            }
                             _ => failure(&error, fallback),
                         });
                     }
                     Ok(done) => pane.completed(done, work, cx),
                 }
+                pane.resume_profile_options(rejected, cx);
             },
         );
         self.write = Some(Write {

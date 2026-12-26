@@ -3,6 +3,7 @@ mod desktop;
 mod editor;
 mod enrollment;
 mod machines;
+mod profile;
 mod roles;
 mod sandbox_details;
 mod sandboxes;
