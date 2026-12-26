@@ -1,4 +1,5 @@
 use super::{Action, Choice, Event, Results, Target, results::Move};
+use desktop_icons::{Symbol, sandbox_vendor};
 use desktop_machines::{ChatAvailability, ChatMachine, ChatMachines, SandboxProfile};
 use gpui_kit_assets::IconName;
 
@@ -55,8 +56,14 @@ fn trigger_uses_the_selected_kind_even_when_the_ids_match() {
     let list = catalog(vec![host], vec![sandbox]);
     let host = Choice::Machine("shared".into());
     let sandbox = Choice::Sandbox("shared".into());
-    assert_eq!(host.chip(&list), ("Studio", IconName::HardDrive));
-    assert_eq!(sandbox.chip(&list), ("Clean build", IconName::Laptop));
+    assert_eq!(
+        host.chip(&list),
+        ("Studio", Symbol::Named(IconName::HardDrive))
+    );
+    assert_eq!(sandbox.chip(&list), ("Clean build", sandbox_vendor("tart")));
+    let rows = super::choices::Item::catalog(list.clone());
+    assert_eq!(rows[0].symbol, host.chip(&list).1);
+    assert_eq!(rows[1].symbol, sandbox.chip(&list).1);
     assert_eq!(sandbox.chip(&ChatMachines::default()).0, "Sandbox");
 }
 

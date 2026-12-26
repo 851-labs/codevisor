@@ -1,11 +1,12 @@
 use super::Choice;
+use desktop_icons::{Symbol, sandbox_vendor};
 use desktop_machines::{ChatAvailability, ChatMachine, ChatMachines, SandboxProfile};
 use gpui_kit_assets::IconName;
 
 pub(super) struct Item {
     pub choice: Choice,
     pub name: String,
-    pub icon: IconName,
+    pub symbol: Symbol,
     pub status: Status,
     pub rank: Option<usize>,
     pub search: String,
@@ -28,16 +29,17 @@ impl Choice {
         }
     }
 
-    pub(super) fn chip<'a>(&self, catalog: &'a ChatMachines) -> (&'a str, IconName) {
+    pub(super) fn chip<'a>(&self, catalog: &'a ChatMachines) -> (&'a str, Symbol) {
         match self {
             Self::Machine(id) => catalog
                 .machine(id)
-                .map_or(("Machine", IconName::Monitor), |m| {
-                    (m.name.as_str(), machine_icon(m))
+                .map_or(("Machine", Symbol::Named(IconName::Monitor)), |m| {
+                    (m.name.as_str(), Symbol::Named(machine_icon(m)))
                 }),
-            Self::Sandbox(id) => catalog.profile(id).map_or(("Sandbox", IconName::Box), |p| {
-                (p.name.as_str(), sandbox_icon(&p.provider))
-            }),
+            Self::Sandbox(id) => catalog.profile(id).map_or_else(
+                || ("Sandbox", sandbox_vendor("")),
+                |p| (p.name.as_str(), sandbox_vendor(&p.provider)),
+            ),
         }
     }
 }
@@ -69,7 +71,7 @@ impl Item {
             choice: Choice::Machine(machine.id),
             search: format!("machines {}", fold(&machine.name)),
             name: machine.name,
-            icon,
+            symbol: Symbol::Named(icon),
             status,
             rank: None,
         }
@@ -77,7 +79,7 @@ impl Item {
 
     fn sandbox(profile: SandboxProfile) -> Self {
         Self {
-            icon: sandbox_icon(&profile.provider),
+            symbol: sandbox_vendor(&profile.provider),
             choice: Choice::Sandbox(profile.id),
             search: format!(
                 "sandboxes {} {}",
@@ -141,20 +143,6 @@ fn machine_icon(machine: &ChatMachine) -> IconName {
         Some("building.2") => IconName::Building2,
         Some("flask") => IconName::FlaskConical,
         _ => IconName::Monitor,
-    }
-}
-
-pub(crate) fn sandbox_icon(provider: &str) -> IconName {
-    match provider {
-        "tart" => IconName::Laptop,
-        "apple-container" => IconName::Container,
-        "tart-orchard" => IconName::Server,
-        "runpod" => IconName::Cpu,
-        "daytona" => IconName::Box,
-        "modal" => IconName::Boxes,
-        "instabox" => IconName::Package,
-        "vercel" => IconName::Triangle,
-        _ => IconName::Cloud,
     }
 }
 

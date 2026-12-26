@@ -116,7 +116,7 @@ impl View<'_, '_> {
                 let id = vendor.id.clone();
                 let label = row()
                     .gap(px(8.))
-                    .child(icon(vendor_icon(&id), 17.))
+                    .child(desktop_icons::sandbox_vendor(&id).icon(17.))
                     .child(div().truncate().child(vendor.display_name.clone()))
                     .when(!vendor.tested, |line| line.child(self.note("Untested")));
                 self.link(
@@ -154,7 +154,7 @@ impl View<'_, '_> {
         }
         let header = row()
             .gap(px(6.))
-            .child(icon(vendor_icon(&account.provider), 15.))
+            .child(desktop_icons::sandbox_vendor(&account.provider).icon(15.))
             .child(self.heading(title).truncate());
         let mut body = self.group().child(header).child(self.card(rows));
         if !available {
@@ -250,7 +250,7 @@ impl View<'_, '_> {
         let status = if offline { "Offline" } else { sandbox.status() };
         let label = row()
             .gap(px(10.))
-            .child(icon(vendor_icon(&sandbox.provider), 16.))
+            .child(desktop_icons::sandbox_vendor(&sandbox.provider).icon(16.))
             .child(self.pair(sandbox.name.clone(), detail.clone()))
             .child(self.badge(
                 status,
@@ -263,19 +263,5 @@ impl View<'_, '_> {
             label,
             move |pane, cx| pane.open_sandbox(id.clone(), cx),
         )
-    }
-}
-
-pub(super) fn vendor_icon(id: &str) -> IconName {
-    match id {
-        "tart" => IconName::Laptop,
-        "apple-container" => IconName::Container,
-        "tart-orchard" => IconName::Server,
-        "runpod" => IconName::Cpu,
-        "daytona" => IconName::Box,
-        "modal" => IconName::Boxes,
-        "instabox" => IconName::Package,
-        "vercel" => IconName::Triangle,
-        _ => IconName::Cloud,
     }
 }

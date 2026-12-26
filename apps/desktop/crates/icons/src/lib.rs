@@ -87,14 +87,38 @@ pub fn file(path: &str, size: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-pub fn harness(id: &str, size: f32) -> Icon {
-    ASSETS
-        .get(&format!("harness-{id}"))
-        .map_or_else(
-            || Icon::new(IconName::Sparkles),
-            |art| Icon::default().data(art.svg),
-        )
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Symbol {
+    Named(IconName),
+    Template(&'static [u8]),
+}
+
+impl Symbol {
+    fn lookup(family: &str, id: &str, fallback: IconName) -> Self {
+        ASSETS
+            .get(&format!("{family}-{id}"))
+            .map_or(Self::Named(fallback), |art| Self::Template(art.svg))
+    }
+
+    pub fn icon(self, size: f32) -> Icon {
+        match self {
+            Self::Named(name) => Icon::new(name),
+            Self::Template(svg) => Icon::default().data(svg),
+        }
         .size(px(size))
+    }
+}
+
+pub fn harness(id: &str, size: f32) -> Icon {
+    Symbol::lookup("harness", id, IconName::Sparkles).icon(size)
+}
+
+pub fn sandbox_vendor(id: &str) -> Symbol {
+    let name = match id {
+        "tart-orchard" => "tart",
+        other => other,
+    };
+    Symbol::lookup("sandbox-vendor", name, IconName::Package)
 }
 
 #[cfg(test)]
@@ -128,6 +152,32 @@ mod tests {
             asset("index.md", false).unwrap().svg
         );
         assert!(ASSETS.contains_key("harness-muse-code"));
+    }
+
+    #[test]
+    fn sandbox_vendors_share_the_swift_template_artwork() {
+        for provider in [
+            "daytona", "e2b", "instabox", "modal", "runpod", "tart", "vercel",
+        ] {
+            let key = format!("sandbox-vendor-{provider}");
+            let Some(art) = ASSETS.get(&key) else {
+                panic!("Missing symbol for {provider}");
+            };
+            assert!(art.template);
+            assert!(
+                art.svg.windows(4).any(|token| token == b"<svg"),
+                "{provider}"
+            );
+        }
+    }
+
+    #[test]
+    fn orchard_shares_the_tart_mark_and_unknown_vendors_use_the_package_symbol() {
+        assert_eq!(sandbox_vendor("tart-orchard"), sandbox_vendor("tart"));
+        assert_ne!(sandbox_vendor("runpod"), sandbox_vendor("tart"));
+        for provider in ["", "other", "apple-container", "../harness-muse-code"] {
+            assert_eq!(sandbox_vendor(provider), Symbol::Named(IconName::Package));
+        }
     }
 
     #[test]

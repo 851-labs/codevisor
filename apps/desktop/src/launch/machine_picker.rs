@@ -1,5 +1,4 @@
 mod choices;
-pub(crate) use choices::sandbox_icon;
 mod keys;
 mod results;
 mod rows;
@@ -10,7 +9,7 @@ mod view;
 use desktop_bots::MachineFavorites;
 use desktop_chat::model_picker::PickerTrigger;
 use desktop_machines::ChatMachines;
-use desktop_ui::{Spinner, icon, row};
+use desktop_ui::{Spinner, row};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListOffset,
     ListState, Pixels, Point, Window, div, prelude::*, px,
@@ -80,7 +79,7 @@ pub(super) fn trigger(
                 .min_w_0()
                 .gap(px(5.))
                 .text_size(px(12.))
-                .child(icon(image, 12.).text_color(cx.theme().muted_foreground))
+                .child(image.icon(12.).text_color(cx.theme().muted_foreground))
                 .child(div().min_w_0().truncate().child(title.to_owned()))
                 .when(busy, |label| label.child(Spinner::new().xsmall())),
         );
