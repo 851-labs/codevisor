@@ -87,6 +87,14 @@ impl SettingsPane {
 }
 
 impl ProjectRoutes {
+    pub(crate) fn connections(&self) -> Vec<(String, desktop_core::ConnectionId)> {
+        self.snapshot
+            .peers
+            .iter()
+            .map(|peer| (peer.id.clone(), peer.client.connection_id()))
+            .collect()
+    }
+
     pub(super) fn watches(&self, client: &Client, connection: desktop_core::ConnectionId) -> bool {
         let includes = |id| {
             self.snapshot

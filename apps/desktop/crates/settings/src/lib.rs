@@ -26,7 +26,7 @@ mod updates;
 
 pub use account::{CloudSession, CloudSessionExpired};
 pub use features::FeatureFlags;
-pub use navigation::{LocalNavigation, SettingsTab};
+pub use navigation::{LocalNavigation, SettingsTab, WindowNavigation};
 pub use notifications::{NotificationAuthorization, NotificationService};
 pub use preferences::SettingsPreferences;
 pub use updates::UpdateSummary;

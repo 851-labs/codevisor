@@ -22,7 +22,7 @@ impl History {
         })
     }
 
-    fn map_pages(&self, map: impl Fn(&Page) -> Option<Page>) -> Self {
+    pub(super) fn map_pages(&self, map: impl Fn(&Page) -> Option<Page>) -> Self {
         let current = map(&self.current).unwrap_or_default();
         let stack = |pages: &[Page]| {
             let mut pages: Vec<_> = pages.iter().filter_map(&map).collect();
