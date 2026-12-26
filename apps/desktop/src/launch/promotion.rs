@@ -175,9 +175,7 @@ impl Launcher {
         };
         let Some(harness) = self
             .draft
-            .preferred
-            .as_ref()
-            .map(|key| key.0.as_str())
+            .harness()
             .filter(|id| !id.is_empty())
             .or_else(|| ComposerConfig::first_harness(&self.catalog))
         else {

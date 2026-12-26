@@ -5,6 +5,33 @@ use crate::{
 };
 
 impl ComposerConfig {
+    pub fn before_model(
+        catalog: &Catalog,
+        harness: &str,
+        parameters: &BTreeMap<String, String>,
+    ) -> Option<Self> {
+        let cap = catalog.capability(harness)?;
+        if !catalog.current() || !cap.offers_models() || cap.inspection_failed {
+            return None;
+        }
+        let options = cap
+            .config_options
+            .iter()
+            .filter(|option| option.mode() && !option.model())
+            .cloned()
+            .map(|mut option| {
+                if let Some(value) = parameters.get(&option.id)
+                    && option.offers(value)
+                    && !cap.unapplied_config_selections.contains_key(&option.id)
+                {
+                    option.current_value.clone_from(value);
+                }
+                option
+            })
+            .collect();
+        Some(Self::from_capability(cap, options))
+    }
+
     pub fn resolve(
         catalog: &Catalog,
         model: &Model,

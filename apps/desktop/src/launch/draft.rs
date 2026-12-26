@@ -19,6 +19,8 @@ pub struct LaunchDraft {
     pub(super) destination: Option<Destination>,
     sandbox: Option<super::sandbox::Plan>,
     model: Option<(String, String)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prepared_harness: Option<String>,
     follows_model_defaults: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     moved_model: bool,
@@ -102,6 +104,7 @@ pub(super) struct ActiveDraft {
     pub store: Drafts,
     pub target: Target,
     pub preferred: Option<(String, String)>,
+    pub prepared_harness: Option<String>,
     follows_model_defaults: bool,
     pub(super) moved_model: bool,
     pub parameters: BTreeMap<String, String>,
@@ -169,7 +172,13 @@ impl ActiveDraft {
             follows_model_defaults: saved.follows_model_defaults
                 || (saved.model.is_none() && saved.parameters.is_empty()),
             moved_model: saved.moved_model,
-            preferred: saved.model.or_else(|| state.preferred_model.clone()),
+            preferred: saved.model.or_else(|| {
+                state
+                    .preferred_model
+                    .clone()
+                    .filter(|_| saved.prepared_harness.is_none())
+            }),
+            prepared_harness: saved.prepared_harness,
             parameters: saved.parameters,
             files: saved.files,
             identity: saved.identity,
@@ -178,6 +187,13 @@ impl ActiveDraft {
             efforts: saved.efforts,
         };
         (draft, saved.text)
+    }
+
+    pub fn harness(&self) -> Option<&str> {
+        self.preferred
+            .as_ref()
+            .map(|key| key.0.as_str())
+            .or(self.prepared_harness.as_deref())
     }
 
     pub fn keep_model(&mut self) {
@@ -196,6 +212,7 @@ impl ActiveDraft {
     ) -> bool {
         if !std::mem::take(&mut self.moved_model)
             || self.goal
+            || self.prepared_harness.is_some()
             || self.mode.is_some()
             || self.target.pane().is_some()
             || self.slot.is_some()
@@ -224,6 +241,7 @@ impl ActiveDraft {
             || self.destination.is_some()
             || self.initial.is_some()
             || self.sandbox.is_some()
+            || self.prepared_harness.is_some()
             || self.identity.pending_session().is_some()
             || self.goal
             || self.mode.is_some()
@@ -322,6 +340,7 @@ impl ActiveDraft {
             missing: self.target.missing().cloned(),
             sandbox: self.sandbox.clone(),
             model: self.preferred.clone(),
+            prepared_harness: self.prepared_harness.clone(),
             follows_model_defaults: self.follows_model_defaults,
             moved_model: self.moved_model,
             parameters: self.parameters.clone(),

@@ -61,7 +61,7 @@ impl Launcher {
         };
         self.commands
             .suggestions
-            .merge(catalog, self.selection.model(), &self.commands.skills);
+            .merge(catalog, self.selection.harness(), &self.commands.skills);
         self.refresh_commands(cx);
     }
 
@@ -164,6 +164,7 @@ impl Launcher {
             }
         }
         self.draft.goal = !self.draft.goal;
+        self.selection.remember_prepared(&mut self.draft);
         self.save_draft(cx);
         cx.notify();
     }

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use super::{ActiveDraft, LaunchEvent, Launcher};
 
 mod discovery;
+mod preparation;
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +18,10 @@ mod tests;
 pub(super) enum ModelSelection {
     #[default]
     Empty,
+    Prepared {
+        harness: String,
+        config: ComposerConfig,
+    },
     Resolving {
         model: Model,
         retry: Option<BTreeMap<String, String>>,
@@ -51,7 +56,7 @@ impl ModelSelection {
 
     pub fn model(&self) -> Option<&Model> {
         match self {
-            Self::Empty | Self::Retry { .. } => None,
+            Self::Empty | Self::Prepared { .. } | Self::Retry { .. } => None,
             Self::Resolving { model, .. } | Self::Ready { model, .. } => Some(model),
         }
     }
@@ -62,7 +67,7 @@ impl ModelSelection {
 
     pub fn config(&self) -> Option<&ComposerConfig> {
         match self {
-            Self::Ready { config, .. } => Some(config),
+            Self::Prepared { config, .. } | Self::Ready { config, .. } => Some(config),
             _ => None,
         }
     }
@@ -91,10 +96,7 @@ impl ModelSelection {
             remembered.extend(parameters.clone());
         } else if draft.preferred.as_ref() == Some(&target_key) {
             remembered.extend(draft.parameters.clone());
-        } else if self
-            .model()
-            .is_some_and(|current| current.harness == target.harness)
-        {
+        } else if self.harness() == Some(&target.harness) {
             for mode in self.options().iter().filter(|option| option.mode()) {
                 if let Some(value) = draft.parameters.get(&mode.id) {
                     remembered.insert(mode.id.clone(), value.clone());
@@ -184,7 +186,8 @@ impl Launcher {
                 preferred.map(|(_, value)| unavailable(value))
             };
             if !retry {
-                self.selection = ModelSelection::Empty;
+                self.selection =
+                    ModelSelection::prepare(&self.catalog, &self.draft, self.runner_destination());
             }
         }
         self.refresh_picker(cx);
@@ -276,7 +279,7 @@ impl Launcher {
             ));
         }
         let key = model.key();
-        let same_harness = self.draft.preferred.as_ref().is_some_and(|k| k.0 == key.0);
+        let same_harness = self.draft.harness() == Some(&key.0);
         if self.draft.identity.configuration_bound() {
             if let Some(mode) = &self.draft.mode {
                 config.set_mode(mode);
@@ -300,6 +303,7 @@ impl Launcher {
         {
             self.draft.mode = None;
         }
+        self.draft.prepared_harness = None;
         self.draft.preferred = Some(key);
         self.promote_if_ready(cx);
         self.draft.parameters = values;
@@ -330,8 +334,10 @@ impl Launcher {
             return;
         }
         let runner = self.runner_destination();
-        let ModelSelection::Ready { model, config, .. } = &mut self.selection else {
-            return;
+        let (model, config) = match &mut self.selection {
+            ModelSelection::Ready { model, config, .. } => (Some(&*model), config),
+            ModelSelection::Prepared { config, .. } if !runner => (None, config),
+            _ => return,
         };
         match pick {
             PickerEvent::Setting { id, value } => {
@@ -350,7 +356,9 @@ impl Launcher {
                 setting.current_value.clone_from(value);
                 self.draft.parameters.insert(id.clone(), value.clone());
                 self.draft.keep_model();
-                if ModelPreferences::remember_setting(model, setting, cx) {
+                if let Some(model) = model
+                    && ModelPreferences::remember_setting(model, setting, cx)
+                {
                     cx.emit(LaunchEvent::Preferred(
                         self.client.connection_id(),
                         model.key(),
@@ -362,6 +370,7 @@ impl Launcher {
             }
             _ => return,
         }
+        self.selection.remember_prepared(&mut self.draft);
         if !runner && matches!(self.plan(), Some((true, _))) {
             self.draft.goal = false;
         }
