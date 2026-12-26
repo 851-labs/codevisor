@@ -6,6 +6,7 @@ struct AgentChatTitle: ViewModifier {
   var subtitle = ""
   let session: ChatSession?
   let workspaceId: UUID?
+  var fallbackToolbarRole: ToolbarRole = .automatic
 
   @Environment(AppEnvironment.self) private var environment
   @Environment(\.chatInspector) private var inspector
@@ -25,6 +26,7 @@ struct AgentChatTitle: ViewModifier {
       .navigationTitle(target == nil ? title : "")
       .navigationSubtitle(target == nil ? subtitle : "")
       .navigationBarTitleDisplayMode(.inline)
+      .toolbarRole(target == nil ? fallbackToolbarRole : .automatic)
       .toolbarBackground(target == nil ? .automatic : .hidden, for: .navigationBar)
       .environment(\.hasGlassChatTitle, target != nil)
       .overlay {
