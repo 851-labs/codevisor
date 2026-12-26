@@ -251,13 +251,9 @@ struct WorkspaceScreen: View {
     .modifier(
       AgentChatTitle(
         title: hidesTitleBesideSidebar ? "" : baseTitle, subtitle: hidesTitleBesideSidebar ? "" : subtitle,
-        session: inspectableChat, workspaceId: resolvedWorkspace?.id)
+        session: inspectableChat, workspaceId: resolvedWorkspace?.id, fallbackToolbarRole: fallbackToolbarRole)
     )
     .navigationBarBackButtonHidden(isNewChatPresentation)
-    .toolbarRole(
-      promotionNavigationTitle != nil || (!isDraft && [.chat, .terminal].contains(activePane?.kind))
-        ? .editor : .automatic
-    )
     .toolbar {
       if !blocksServerContent, let model = activeFileModel {
         FilePaneToolbar(model: model, transfers: IOSFileTransfers.transfers, onNewTab: { addTab() })
@@ -363,6 +359,12 @@ struct WorkspaceScreen: View {
       return false
     }
     return !canShowServerContent
+  }
+
+  private var fallbackToolbarRole: ToolbarRole {
+    if promotionNavigationTitle != nil { return .editor }
+    if !isDraft, [.chat, .terminal].contains(activePane?.kind) { return .editor }
+    return .automatic
   }
 
   private var inspectableChat: ChatSession? {
