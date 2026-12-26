@@ -287,3 +287,59 @@ fn missing_or_ambiguous_verified_routes_do_not_leave_the_original_client_authori
         assert!(routes.choices().is_empty());
     }
 }
+
+#[test]
+fn an_explicit_folder_can_be_chosen_while_a_verified_machines_projects_are_unavailable() {
+    let client = Client::new("http://127.0.0.1:7890", None).unwrap();
+    let mut routes = Routes::new(client.clone(), Some("home".to_owned()));
+    assert!(!routes.current.allows_folder_picker(false));
+    client
+        .bind_local(&machine("home", Some("install")))
+        .unwrap();
+    assert!(routes.current.allows_folder_picker(false));
+    assert!(routes.current.allows_folder_picker(true));
+    routes.revoke();
+    assert!(!routes.current.allows_folder_picker(false));
+    assert!(!routes.current.allows_folder_picker(true));
+}
+
+#[test]
+fn a_project_list_cannot_authorize_a_different_machine_for_the_folder_picker() {
+    let client = Client::new("http://127.0.0.1:7891", None).unwrap();
+    client
+        .bind_local(&machine("first", Some("install")))
+        .unwrap();
+    let routes = Routes::new(client, Some("second".to_owned()));
+    assert!(!routes.current.allows_folder_picker(true));
+    assert!(!routes.current.allows_folder_picker(false));
+}
+
+#[test]
+fn native_folder_selection_requires_a_live_matching_installation_on_the_viewers_platform() {
+    let client = Client::new("http://127.0.0.1:7892", None).unwrap();
+    let mut host = machine("home", Some("this-installation"));
+    host.platform = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        os => os,
+    }
+    .into();
+    client.bind_local(&host).unwrap();
+    let mut routes = Routes::new(client, Some(host.id.clone()));
+    assert!(routes.current.native_folders(&host));
+    let mut peer = host.clone();
+    peer.platform = if host.platform == "darwin" {
+        "linux"
+    } else {
+        "darwin"
+    }
+    .into();
+    assert!(!routes.current.native_folders(&peer));
+    assert!(
+        !routes
+            .current
+            .native_folders(&machine("home", Some("replaced")))
+    );
+    routes.revoke();
+    assert!(!routes.current.native_folders(&host));
+}

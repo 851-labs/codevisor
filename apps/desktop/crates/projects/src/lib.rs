@@ -79,12 +79,24 @@ pub struct ProjectDirectory {
 }
 
 impl ProjectDirectory {
+    fn lookup_error(error: anyhow::Error) -> anyhow::Error {
+        let denied = error
+            .downcast_ref::<desktop_core::ServerError>()
+            .is_some_and(|e| matches!(e.status.as_u16(), 401 | 403));
+        error.context(if denied {
+            "Couldn’t access the project folder. Check your access to this machine."
+        } else {
+            "Couldn’t verify the project folder. Try again or choose another project."
+        })
+    }
     pub async fn load(
         client: &desktop_core::Client,
         machine: &str,
         selection: &Selection,
     ) -> anyhow::Result<Option<Self>> {
-        let project = catalog::resolve(client, machine, &selection.id).await?;
+        let project = catalog::resolve(client, machine, &selection.id)
+            .await
+            .map_err(Self::lookup_error)?;
         Ok(project.as_ref().map(Self::from))
     }
 }

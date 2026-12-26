@@ -245,6 +245,22 @@ impl Route {
         Ok(&self.client)
     }
 
+    pub fn native_folders(&self, machine: &navigation::Machine) -> bool {
+        self.live()
+            && self.server_id().is_none_or(|id| id == machine.id)
+            && self.client.is_local_installation(machine)
+    }
+
+    pub fn allows_folder_picker(&self, catalog_loaded: bool) -> bool {
+        if !self.live() || self.client.is_runner() {
+            return false;
+        }
+        match self.client.verified_server_id() {
+            Some(server) => self.server_id().is_none_or(|id| id == server),
+            None => catalog_loaded,
+        }
+    }
+
     pub fn server_id(&self) -> Option<&str> {
         self.id
             .as_deref()
@@ -261,6 +277,12 @@ impl Route {
             })?;
         } else if let Some(expected) = &self.expected {
             sync::verify_machine(self.checked()?.clone(), expected).await?;
+        } else if self.client.verified_server_id().is_some() {
+            let machine = self.checked()?.verified_machine().await?;
+            self.identify(Identity {
+                id: machine.id,
+                machine_id: machine.machine_id,
+            })?;
         } else if self.name.is_some() {
             let identity = self.checked()?.get::<Identity>("/v1/info").await?;
             self.identify(identity)?;

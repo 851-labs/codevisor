@@ -3,8 +3,9 @@ use crate::launch::{
     LaunchEvent,
     sandbox::{Choice, Plan},
 };
+use desktop_core::ConnectionId;
 use desktop_machines::SandboxGroup;
-use desktop_projects::Selection;
+use desktop_projects::{ProjectDirectory, Selection};
 use desktop_ui::run;
 use gpui::Context;
 
@@ -174,19 +175,42 @@ impl Launcher {
     pub(crate) fn choose_project(
         &mut self,
         machine: &str,
-        project: Selection,
+        mut project: Selection,
+        confirmed: Option<(ConnectionId, ProjectDirectory)>,
         cx: &mut Context<Self>,
     ) {
         if self.configuration_locked() || self.draft.target.pane().is_some() {
             return;
         }
-        if self.draft.machine == machine && self.routed() {
+        let current = self.draft.machine == machine && self.routed();
+        let directory = match confirmed {
+            Some((connection, directory)) => {
+                let client = if current {
+                    &self.client
+                } else if let Some(route) = self.fleet.route(machine) {
+                    &route.client
+                } else {
+                    return;
+                };
+                if client.connection_id() != connection || client.is_runner() {
+                    return;
+                }
+                Some(directory)
+            }
+            None => None,
+        };
+        if current {
             self.clear_sandbox(cx);
-            self.select_project(Some(project), cx);
+            if self.client.is_runner() {
+                project.new_worktree = false;
+            }
+            self.menu = None;
+            self.apply_target(self.draft.target.activated(project, directory), cx);
             self.remember_destination(cx);
             self.save_draft(cx);
+            cx.notify();
         } else {
-            self.move_draft(machine, Target::Pending(project), None, cx);
+            self.move_draft(machine, Target::resolved(project, directory), None, cx);
         }
     }
 

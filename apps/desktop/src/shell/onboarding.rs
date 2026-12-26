@@ -271,9 +271,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let id = client.connection_id();
-        let local = self.matching_server(id, cx).is_some_and(|server| {
-            readiness::local_installation(&client, server.desk.read(cx).machine())
-        });
+        let local = self
+            .matching_server(id, cx)
+            .is_some_and(|server| client.is_local_installation(server.desk.read(cx).machine()));
         self.guide.task = Some(run_in(
             w,
             cx,

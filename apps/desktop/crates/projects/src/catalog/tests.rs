@@ -315,3 +315,44 @@ fn only_projects_with_a_real_machine_directory_can_be_selected() {
         [r"D:\資料\App 2"]
     );
 }
+
+#[test]
+fn an_explicit_add_cannot_supply_an_unowned_checkout_to_the_composer() {
+    for location in [
+        json!({"folderPath":"/new"}),
+        json!({"serverId":"home","projectId":"different","folderPath":"/new"}),
+    ] {
+        let project: Project = serde_json::from_value(json!({
+            "id":"new", "name":"New", "createdAt":"2026-01-01",
+            "locations":[location]
+        }))
+        .unwrap();
+        assert!(project.added(Some("home"), Some("/new")).is_err());
+    }
+    assert!(
+        multi_machine()
+            .added(Some("linux"), Some("/srv/app"))
+            .is_err()
+    );
+}
+
+#[test]
+fn folder_lookup_errors_preserve_the_status_but_hide_raw_transport_details() {
+    for (status, hint) in [(403, "access"), (503, "Try again")] {
+        let err = desktop_core::ServerError {
+            status: reqwest::StatusCode::from_u16(status).unwrap(),
+            message: "internal response details".into(),
+        };
+        let error = crate::ProjectDirectory::lookup_error(err.into());
+        assert!(error.to_string().contains(hint));
+        assert!(!error.to_string().contains("internal"));
+        assert_eq!(
+            error
+                .downcast_ref::<desktop_core::ServerError>()
+                .unwrap()
+                .status
+                .as_u16(),
+            status
+        );
+    }
+}

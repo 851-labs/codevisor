@@ -49,7 +49,7 @@ pub(crate) enum FolderEvent {
 impl EventEmitter<FolderEvent> for Browser {}
 
 impl Browser {
-    pub fn new(route: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(route: Route, start: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = field("Go to folder", window, cx);
         let name = field("Name", window, cx);
         cx.subscribe_in(&path, window, Self::on_input).detach();
@@ -70,11 +70,6 @@ impl Browser {
             error: None,
         };
 
-        let start = if browser.route.client.is_remote() {
-            "/"
-        } else {
-            "~"
-        };
         browser.list(start.into(), Destination::Open, cx);
         browser
     }
@@ -89,7 +84,7 @@ impl Browser {
         self.error = None;
         self.loading = Some(run(
             cx,
-            async move { Directory::list(route.checked()?, &path, hidden).await },
+            async move { Directory::list(route.verified().await?, &path, hidden).await },
             move |this, result, _| {
                 this.loading = None;
                 let listing = match result {
@@ -150,7 +145,7 @@ impl Browser {
         self.error = None;
         self.loading = Some(run(
             cx,
-            async move { directory::reload(route.checked()?, paths, hidden).await },
+            async move { directory::reload(route.verified().await?, paths, hidden).await },
             move |this, result, _| {
                 this.loading = None;
                 match result {

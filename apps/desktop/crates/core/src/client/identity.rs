@@ -190,6 +190,21 @@ impl Client {
         self.bind(Identity::server(machine, None).context(IdentityMismatch)?)
     }
 
+    pub fn is_local_installation(&self, machine: &Machine) -> bool {
+        let platform = match std::env::consts::OS {
+            "macos" => "darwin",
+            "windows" => "win32",
+            os => os,
+        };
+        machine.platform == platform
+            && !self.is_remote()
+            && self
+                .0
+                .verified
+                .get()
+                .is_some_and(|expected| Identity::server(machine, None).as_ref() == Some(expected))
+    }
+
     fn discovery_request(&self) -> Result<reqwest::RequestBuilder> {
         ensure!(!self.is_relayed(), IdentityMismatch);
         Ok(self.0.http.get(self.0.endpoint.url("/v1/discovery")?))

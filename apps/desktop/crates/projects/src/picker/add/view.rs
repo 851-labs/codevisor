@@ -182,7 +182,7 @@ impl AddProject {
                     .flex_wrap()
                     .child(
                         button("choose-folder", "Choose Folder…")
-                            .disabled(busy || self.catalog.is_none())
+                            .disabled(!self.can_choose_folder())
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.choose_folder(window, cx)),
                             ),

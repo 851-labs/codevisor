@@ -191,11 +191,11 @@ fn project_and_run_location_open_separate_menus_with_the_current_choice() {
 fn activating_the_current_project_preserves_its_run_location() {
     let saved = selection("repo", true);
     let pending = Target::selected(Some(saved.clone()));
-    let resumed = pending.activated(Some(selection("REPO", false)));
+    let resumed = pending.activated(selection("REPO", false), None);
     assert!(resumed.selection().unwrap().new_worktree);
 
     let current = Target::resolved(saved.clone(), Some(folder(true)));
-    let resumed = current.activated(Some(selection("repo", false)));
+    let resumed = current.activated(selection("repo", false), None);
     assert_eq!(
         resumed.picker(Control::Location),
         Some(PickerTarget::RunLocation(saved))
@@ -207,9 +207,23 @@ fn activating_the_current_project_preserves_its_run_location() {
         Some(&selection("repo", false))
     );
 
-    let other = current.activated(Some(selection("other", false)));
+    let other = current.activated(selection("other", false), None);
     assert_eq!(other.selection(), Some(&selection("other", false)));
     assert_eq!(other.cwd(), None);
+}
+
+#[test]
+fn adding_a_folder_passes_its_confirmed_directory_directly_to_model_discovery() {
+    let current = Target::resolved(selection("repo", true), Some(folder(true)));
+    for id in ["repo", "other"] {
+        let registered = ProjectDirectory {
+            path: "/confirmed".into(),
+            is_git: false,
+        };
+        let next = current.activated(selection(id, true), Some(registered));
+        assert_eq!(next.cwd(), Some("/confirmed"));
+        assert!(!next.selection().unwrap().new_worktree);
+    }
 }
 
 #[test]

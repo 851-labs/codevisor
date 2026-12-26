@@ -101,9 +101,7 @@ pub(super) async fn prepare(
         && (device.is_some() || client.development_boot().is_none())
     {
         let (client, machine) = identify(client.clone(), device.as_deref()).await?;
-        if readiness::local_installation(&client, &machine)
-            && git::missing(git::health(&client).await)
-        {
+        if client.is_local_installation(&machine) && git::missing(git::health(&client).await) {
             messages
                 .send(Some(Preparation::MissingGit))
                 .map_err(|_| anyhow::anyhow!("Connection cancelled."))?;
@@ -169,23 +167,20 @@ mod tests {
         };
         let server = machine(platform);
         let client = Client::new("http://127.0.0.1:4001", None).unwrap();
-        assert!(!readiness::local_installation(&client, &server));
+        assert!(!client.is_local_installation(&server));
         client.bind_local(&server).unwrap();
-        assert!(readiness::local_installation(&client, &server));
-        assert!(!readiness::local_installation(
-            &client,
-            &machine("unrelated")
-        ));
+        assert!(client.is_local_installation(&server));
+        assert!(!client.is_local_installation(&machine("unrelated")));
         let mut other = server.clone();
         other.id = "different".into();
-        assert!(!readiness::local_installation(&client, &other));
+        assert!(!client.is_local_installation(&other));
         other.id.clone_from(&server.id);
         other.machine_id = Some("replacement".into());
-        assert!(!readiness::local_installation(&client, &other));
+        assert!(!client.is_local_installation(&other));
         let relay = Client::remote("http://127.0.0.1:4001", "test".into()).unwrap();
-        assert!(!readiness::local_installation(&relay, &server));
+        assert!(!relay.is_local_installation(&server));
         let remote = Client::new("https://example.invalid", None).unwrap();
-        assert!(!readiness::local_installation(&remote, &server));
+        assert!(!remote.is_local_installation(&server));
     }
 
     #[test]
