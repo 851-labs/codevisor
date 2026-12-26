@@ -9,7 +9,7 @@ use desktop_core::{
     segment,
     sync::verified_navigation,
 };
-use gpui::{Context, Window};
+use gpui::Context;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -23,12 +23,7 @@ fn settings_changed(previous: &Session, next: &Session, device: &str) -> bool {
 }
 
 impl Desk {
-    pub(super) fn sync_runner_settings(
-        &self,
-        summaries: &[Session],
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn sync_runner_settings(&self, summaries: &[Session], cx: &mut Context<Self>) {
         let Some(device) = self.client.runner_device() else {
             return;
         };
@@ -45,7 +40,7 @@ impl Desk {
                 && let Some(previous) = self.nav.session(id)
                 && settings_changed(previous, next, device)
             {
-                view.update(cx, |chat, cx| chat.sync_runner_settings(next, window, cx));
+                view.update(cx, |chat, cx| chat.sync_runner_settings(next, cx));
             }
         }
     }

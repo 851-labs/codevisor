@@ -119,6 +119,8 @@ pub struct ChatPane {
     detail: Option<Detail>,
     bot: BotState,
     refresh_task: Option<Task<()>>,
+    detail_recovery: state::Recovery,
+    model_recovery: state::Recovery,
     reload: Option<state::Refresh>,
     scope: Option<Scope>,
     catalog: Catalog,
@@ -132,6 +134,7 @@ pub struct ChatPane {
     skills_task: Option<Task<()>>,
     menu: Menu,
     question: Option<question::Draft>,
+    interrupted_answer: Option<questions::Editing>,
     setup: Option<setup::Flow>,
     plugin: Option<Entity<plugin::Connect>>,
     answer: Entity<TextareaState>,
@@ -315,6 +318,8 @@ impl ChatPane {
             detail: None,
             bot: BotState::Loading,
             refresh_task: None,
+            detail_recovery: Default::default(),
+            model_recovery: Default::default(),
             reload: None,
             scope: None,
             catalog: Catalog::default(),
@@ -327,6 +332,7 @@ impl ChatPane {
             skills: Vec::new(),
             skills_task: None,
             question: None,
+            interrupted_answer: None,
             setup: None,
             plugin: None,
             advance: None,
@@ -342,7 +348,7 @@ impl ChatPane {
         pane.retain_draft(window, cx);
         pane.sync_bot_state(window, cx);
         pane.sync_bot_outbox(cx);
-        pane.refresh(window, cx);
+        pane.refresh(cx);
         pane
     }
 
@@ -434,11 +440,11 @@ impl ChatPane {
         }
     }
 
-    fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn changed(&mut self, cx: &mut Context<Self>) {
         self.refresh_task = None;
         self.reload = None;
         self.transcript.update(cx, |view, cx| view.refresh(cx));
-        self.refresh(window, cx);
+        self.refresh(cx);
         cx.emit(ChatEvent::Changed);
     }
 }

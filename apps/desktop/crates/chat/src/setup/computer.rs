@@ -78,7 +78,7 @@ impl ChatPane {
                 if let Err(error) = result {
                     flow.error = Some(error.to_string());
                     flow.sheet = Some(Sheet::Permissions { confirmed: false });
-                    pane.refresh(window, cx);
+                    pane.refresh(cx);
                     return;
                 }
                 pane.execute(response(&request, Some(answers), None), window, cx);

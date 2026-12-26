@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use desktop_core::navigation::Session;
-use gpui::{Context, Window};
+use gpui::Context;
 
 const CHANGED: &str = "The chat changed while reconnecting. Check the message before retrying.";
 
@@ -124,7 +124,6 @@ impl ChatPane {
         &mut self,
         messages: Vec<WakeMessage>,
         session: &Session,
-        w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if messages.is_empty()
@@ -148,7 +147,7 @@ impl ChatPane {
             true
         });
         if active && self.refresh_task.is_none() {
-            self.refresh(w, cx);
+            self.refresh(cx);
         }
         active
     }

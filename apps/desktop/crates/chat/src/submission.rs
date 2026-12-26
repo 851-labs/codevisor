@@ -8,6 +8,7 @@ use crate::{
     ChatEvent, ChatPane,
     action::{Action, Delivery, Effect, Prompt},
     attachments::Transfer,
+    bot::BotActions,
     config::Pick,
     model_change::AppliedModel,
     model_picker::{Model, ModelPreferences},
@@ -357,9 +358,9 @@ impl ChatPane {
                             Effect::ModelChanged(applied) => this.model_changed(applied, cx),
                             Effect::Refresh => {}
                         }
-                        this.changed(window, cx);
+                        this.changed(cx);
                         if busy == Busy::Stop {
-                            this.defer_refresh(window, cx);
+                            this.defer_refresh(cx);
                         }
                     }
                     Err(err) => {
@@ -376,7 +377,7 @@ impl ChatPane {
                         if answering.is_some() {
                             this.invalidate_question(false, cx);
                         }
-                        this.refresh(window, cx);
+                        this.refresh(cx);
                     }
                 }
             },
@@ -392,6 +393,7 @@ impl ChatPane {
         if applied.model.harness != self.harness() {
             self.scope = None;
             self.capabilities = None;
+            self.model_recovery = Default::default();
             self.catalog = Default::default();
             self.configuration = crate::config::Configuration {
                 is_side_chat: self.is_side_chat,

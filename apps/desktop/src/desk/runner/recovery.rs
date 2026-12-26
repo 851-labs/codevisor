@@ -94,7 +94,6 @@ impl Desk {
         chat: &RunnerChat,
         address: &SuspendedChat,
         message: desktop_chat::WakeMessage,
-        w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some(device) = self.client.runner_device() else {
@@ -121,7 +120,7 @@ impl Desk {
         view.update(cx, |pane, cx| {
             pane.connection_id() == self.client.connection_id()
                 && pane.session_id() == chat.session
-                && pane.send_after_wake(vec![message], session, w, cx)
+                && pane.send_after_wake(vec![message], session, cx)
         })
     }
 

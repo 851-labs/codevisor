@@ -88,7 +88,7 @@ impl ChatPane {
     ) {
         let task = cx.spawn_in(window, async move |weak, cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;
-            let _ = weak.update_in(cx, |this, window, cx| {
+            let _ = weak.update_in(cx, |this, _, cx| {
                 if this.awaiting_answer(&request)
                     && allow_retry(
                         &request,
@@ -98,7 +98,7 @@ impl ChatPane {
                     )
                 {
                     this.invalidate_question(false, cx);
-                    this.refresh(window, cx);
+                    this.refresh(cx);
                     cx.notify();
                 }
             });

@@ -1,4 +1,6 @@
+mod interrupted;
 mod runner;
+pub(crate) use interrupted::Editing;
 
 pub(crate) use runner::runner_answer_receipt;
 
@@ -78,6 +80,10 @@ impl ChatPane {
             cx.notify();
             return;
         }
+        self.reset_question(window, cx);
+    }
+
+    fn reset_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = self.question_focus.contains_focused(window, cx)
             || self
                 .setup
@@ -91,9 +97,17 @@ impl ChatPane {
                 .is_some_and(|picker| picker.focus_handle(cx).is_focused(window));
         self.advance = None;
         self.option_scroll = gpui::ScrollHandle::new();
-        if let Some(draft) = &mut self.question {
-            self.retention.resume_question(draft);
-        }
+        let resumed = self
+            .question
+            .as_mut()
+            .is_some_and(|draft| self.retention.resume_question(draft));
+        let editing = self.interrupted_answer.take().and_then(|target| {
+            target.restore(
+                self.question.as_ref()?,
+                resumed,
+                self.pane_focus.is_focused(window) && self.can_compose(cx),
+            )
+        });
         self.setup = self
             .question
             .as_ref()
@@ -103,7 +117,17 @@ impl ChatPane {
             self.menu.close();
         }
         self.sync_answer_inputs(window, cx);
-        if focused {
+        if let Some(editing) = editing {
+            self.invalidate_question(true, cx);
+            match editing {
+                Editing::Message => self.focus_editor(window, cx),
+                Editing::Answer(range) => {
+                    self.answer
+                        .update(cx, |input, cx| input.set_selected_range(range, cx));
+                    self.focus_answer(window, cx);
+                }
+            }
+        } else if focused {
             if self.question.as_ref().is_some_and(Draft::accepts_text) {
                 self.focus_answer(window, cx);
             } else {

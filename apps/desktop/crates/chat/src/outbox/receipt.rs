@@ -4,7 +4,7 @@ use crate::{
     session::Detail,
 };
 use desktop_ui::run;
-use gpui::{Context, Entity, EventEmitter, Window};
+use gpui::{Context, Entity, EventEmitter};
 use std::time::Duration;
 
 const ECHO_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -52,33 +52,25 @@ impl ChatPane {
 }
 
 impl Outbox {
-    pub(super) fn watch_receipts(
-        outbox: &Entity<Self>,
-        window: &mut Window,
-        cx: &mut Context<ChatPane>,
-    ) {
-        cx.subscribe_in(
-            outbox,
-            window,
-            |pane, outbox, event: &DeliveryUpdate, window, cx| {
-                if !outbox.read(cx).active() {
-                    return;
-                }
-                match event {
-                    DeliveryUpdate::Queued { id } => {
-                        if let Some(detail) = &pane.detail {
-                            outbox.update(cx, |this, cx| this.check_queue(id, detail, cx));
-                        }
-                    }
-                    DeliveryUpdate::Check { id } => {
-                        if outbox.read(cx).entries.awaiting_echo(id) {
-                            pane.transcript.update(cx, |view, cx| view.refresh(cx));
-                            pane.refresh(window, cx);
-                        }
+    pub(super) fn watch_receipts(outbox: &Entity<Self>, cx: &mut Context<ChatPane>) {
+        cx.subscribe(outbox, |pane, outbox, event: &DeliveryUpdate, cx| {
+            if !outbox.read(cx).active() {
+                return;
+            }
+            match event {
+                DeliveryUpdate::Queued { id } => {
+                    if let Some(detail) = &pane.detail {
+                        outbox.update(cx, |this, cx| this.check_queue(id, detail, cx));
                     }
                 }
-            },
-        )
+                DeliveryUpdate::Check { id } => {
+                    if outbox.read(cx).entries.awaiting_echo(id) {
+                        pane.transcript.update(cx, |view, cx| view.refresh(cx));
+                        pane.refresh(cx);
+                    }
+                }
+            }
+        })
         .detach();
     }
 

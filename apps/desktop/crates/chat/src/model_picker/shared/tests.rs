@@ -334,3 +334,33 @@ fn expanding_reuses_scoped_settings_only_under_the_same_account_and_capabilities
     next.harnesses[0].config_options[0].current_value.clear();
     assert!(!prior.retains_settings(&next, &model));
 }
+
+#[tokio::test]
+async fn shared_read_errors_retain_their_http_status_for_automatic_recovery() {
+    for status in [
+        reqwest::StatusCode::SERVICE_UNAVAILABLE,
+        reqwest::StatusCode::UNAUTHORIZED,
+    ] {
+        let mut cache = Directories::default();
+        let lookup = cache.lookup(query());
+        for _ in 0..2 {
+            let error = lookup
+                .read(async {
+                    Err(desktop_core::ServerError {
+                        status,
+                        message: "Unavailable".into(),
+                    }
+                    .into())
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(
+                error
+                    .chain()
+                    .find_map(|e| e.downcast_ref::<desktop_core::ServerError>())
+                    .map(|e| e.status),
+                Some(status)
+            );
+        }
+    }
+}

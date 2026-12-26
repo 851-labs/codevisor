@@ -123,9 +123,8 @@ impl Render for ChatPane {
                             .text_color(cx.theme().muted_foreground)
                             .child(error)
                             .child(
-                                tool("retry-access", IconName::RefreshCw, "Retry", cx).on_click(
-                                    cx.listener(|this, _, window, cx| this.refresh(window, cx)),
-                                ),
+                                tool("retry-access", IconName::RefreshCw, "Retry", cx)
+                                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
                             ),
                     )
                 });

@@ -103,7 +103,7 @@ impl ChatPane {
                 }
                 pane.close_plugin(window, cx);
                 if matches!(event, ConnectEvent::Saved) {
-                    pane.changed(window, cx);
+                    pane.changed(cx);
                 } else {
                     pane.transcript
                         .update(cx, |transcript, cx| transcript.refresh(cx));

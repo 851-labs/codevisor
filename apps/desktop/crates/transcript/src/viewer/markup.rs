@@ -59,7 +59,7 @@ impl Viewer {
 
 impl TranscriptPane {
     fn allows_markup(&self) -> bool {
-        self.media.add_markup.is_some() && !self.bot_archived() && !self.has_open_bot_thread()
+        self.media.add_markup.is_some() && !self.bot_read_only() && !self.has_open_bot_thread()
     }
 
     pub(super) fn markup_control(&self, viewer: &Viewer, cx: &Context<Self>) -> Option<AnyElement> {

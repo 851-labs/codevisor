@@ -8,11 +8,12 @@ use desktop_core::ConnectionId;
 use gpui::{App, Context, Entity, Global};
 
 use crate::{
-    ChatEvent, ChatPane, ComposerDraft,
+    BotState, ChatEvent, ChatPane, ComposerDraft,
     action::SessionApi,
     attachments::Chip,
     draft::{PendingQuotes, SuspendedEdit},
     question::Draft,
+    submission::Busy,
 };
 
 pub fn clear_retained_drafts(
@@ -135,21 +136,41 @@ impl Retention {
         }
     }
 
+    pub fn suspend_question(
+        &self,
+        question: &mut Option<Draft>,
+        state: BotState,
+        busy: Option<Busy>,
+    ) -> bool {
+        let draft = question.take();
+        let reset = draft.is_some();
+        if state == BotState::Archived || busy == Some(Busy::Answer) {
+            self.remember_question(None);
+        } else if let Some(draft) = draft {
+            self.save_question(draft);
+        }
+        reset
+    }
+
     pub fn save_question(&self, draft: Draft) {
+        self.remember_question(Some(draft));
+    }
+
+    fn remember_question(&self, draft: Option<Draft>) {
         let Some(entries) = self.entries.upgrade() else {
             return;
         };
         let questions = &mut entries.borrow_mut().questions;
         questions.retain(|(key, _)| key != &self.key);
-        if draft.resumable() {
+        if let Some(draft) = draft.filter(Draft::resumable) {
             questions.push_front((self.key.clone(), draft));
             questions.truncate(SAVED_QUESTIONS);
         }
     }
 
-    pub fn resume_question(&self, draft: &mut Draft) {
+    pub fn resume_question(&self, draft: &mut Draft) -> bool {
         let Some(entries) = self.entries.upgrade() else {
-            return;
+            return false;
         };
         let questions = &mut entries.borrow_mut().questions;
         if let Some(index) = questions.iter().position(|(key, _)| key == &self.key)
@@ -158,7 +179,9 @@ impl Retention {
         {
             *draft = saved;
             draft.info = None;
+            return true;
         }
+        false
     }
 
     pub fn active(&self) -> bool {

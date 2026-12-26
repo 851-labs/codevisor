@@ -96,7 +96,7 @@ impl TranscriptPane {
                 true
             }
             Request::Message(text) => {
-                if current.bot_archived() {
+                if current.bot_read_only() {
                     return false;
                 }
                 (host.send)(app, text.to_owned(), window, cx);

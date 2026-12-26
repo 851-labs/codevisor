@@ -95,13 +95,7 @@ impl Shell {
         self.select(Some(index), w, cx);
         if let Some(message) = pending.composer.queued.into_iter().next()
             && !self.desks[index].desk.update(cx, |desk, cx| {
-                desk.deliver_runner_message(
-                    &pending.chat,
-                    &pending.composer.address,
-                    message,
-                    w,
-                    cx,
-                )
+                desk.deliver_runner_message(&pending.chat, &pending.composer.address, message, cx)
             })
         {
             self.warning =

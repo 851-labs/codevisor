@@ -2,7 +2,7 @@ use super::{Content, Desk, Pane};
 use crate::drafts::{SuspendedChat, local_session};
 use desktop_chat::WakeMessage;
 use desktop_core::navigation::{Navigation, Session};
-use gpui::{App, Context, Window};
+use gpui::{App, Context};
 
 const CHECK: &str =
     "Couldn’t verify the original chat. Review your pending message before retrying.";
@@ -131,7 +131,7 @@ impl Desk {
         self.nav.session(&original.binding.session)
     }
 
-    pub(super) fn reconnect_message(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn reconnect_message(&mut self, cx: &mut Context<Self>) {
         if self.returning_message.is_none() || self.loading || self.restoring_selection() {
             return;
         }
@@ -144,7 +144,7 @@ impl Desk {
         }
         let drafts = self.profile.read(cx).drafts.clone();
         let receipt = drafts.checkpoint();
-        desktop_ui::run_in(w, cx, receipt, move |desk, saved, w, cx| {
+        desktop_ui::run(cx, receipt, move |desk, saved, cx| {
             let Some(session) = desk.returned_session(&pending.chat) else {
                 return;
             };
@@ -159,7 +159,7 @@ impl Desk {
                 || !view.update(cx, |pane, cx| {
                     pane.connection_id() == desk.client.connection_id()
                         && pane.session_id() == session.id
-                        && pane.send_after_wake(pending.messages, session, w, cx)
+                        && pane.send_after_wake(pending.messages, session, cx)
                 })
             {
                 desk.notice = Some(CHECK.into());
