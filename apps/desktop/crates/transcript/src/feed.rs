@@ -46,7 +46,7 @@ pub(crate) enum Update {
     Latest(History, cache::Snapshot),
     ForgetSnapshot(cache::Revocation),
     ResetHistory(History),
-    Conversation(History, Box<bot_history::Log>),
+    Conversation(History, Box<bot_history::Log>, Option<cache::Snapshot>),
     Thread(Option<Arc<crate::bot_thread::Details>>),
     Subagent(subagent::Update),
     RefreshSession,

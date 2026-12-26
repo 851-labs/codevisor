@@ -7,7 +7,7 @@ use gpui::{Context, Task};
 
 pub(crate) enum Source {
     Chat { capture: bool },
-    BotConversation,
+    BotConversation { capture: bool },
     Subagent(OpenSubagent),
     BotThread(String, Option<Box<bot_thread::Saved>>),
 }
@@ -65,7 +65,10 @@ impl Source {
                     state.capture = capture;
                 }
             }
-            Self::BotConversation => state.bot = Some(bot_history::Log::default()),
+            Self::BotConversation { capture } => {
+                state.bot = Some(bot_history::Log::default());
+                state.capture = capture && !client.is_runner();
+            }
             Self::Subagent(agent) => state.mirror = Some(Mirror::new(agent)),
             Self::BotThread(id, saved) => {
                 return bot_thread::run(client, session, id, saved, rx, tx).await;

@@ -190,7 +190,7 @@ impl TranscriptPane {
         let bot_thread = source
             .as_ref()
             .map_or(bot_thread::Page::Conversation, bot_thread::Page::new);
-        let conversation = matches!(source, Some(Source::BotConversation))
+        let conversation = matches!(source, Some(Source::BotConversation { .. }))
             .then(|| bot_history::Conversation::new(&client, &session_id, cx));
         let cache = if source.is_none() {
             cache::SessionCache::pending(&client, &session_id, cx)
@@ -313,8 +313,11 @@ impl TranscriptPane {
                 }
                 self.ready = update.availability != subagent::Availability::Loading;
             }
-            Update::Conversation(history, log) => {
+            Update::Conversation(history, log, preview) => {
                 if let Some(conversation) = &mut self.conversation {
+                    if let (Some(cache), Some(snapshot)) = (&mut self.cache, preview) {
+                        cache.record(snapshot);
+                    }
                     conversation.log = *log;
                     self.install_history(history, cx);
                 }

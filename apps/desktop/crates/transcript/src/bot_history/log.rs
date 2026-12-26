@@ -190,10 +190,11 @@ impl Page {
 impl Message {
     fn validate(&mut self, session: &str) -> Result<()> {
         ensure!(
-            !session.is_empty()
-                && self.session_id.eq_ignore_ascii_case(session)
-                && !self.id.trim().is_empty()
-                && self.sequence > 0,
+            !session.is_empty() && self.session_id.eq_ignore_ascii_case(session),
+            crate::api::SessionMismatch
+        );
+        ensure!(
+            !self.id.trim().is_empty() && self.sequence > 0,
             "Invalid bot message"
         );
         self.id.make_ascii_lowercase();

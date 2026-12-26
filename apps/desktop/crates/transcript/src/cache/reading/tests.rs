@@ -178,7 +178,7 @@ fn a_local_send_during_reopen_cancels_both_the_preview_and_delayed_history_resto
 
 fn archive(store: &mut Connections, client: &Client, session: &str) -> SessionCache {
     let mut cache = store.session(client, session).unwrap();
-    cache.bind(store, true).unwrap();
+    cache.restore(store, crate::cache::Kind::Archive);
     cache
 }
 
@@ -200,8 +200,9 @@ fn archive_reopens_find_once_after_the_saved_page_and_offset_have_returned() {
     first.remember(&list, &rows);
     first.remember_find(|| mark("Note"));
     let mut back = archive(&mut store, &client, "a");
-    assert!(back.display().is_none());
-    assert!(back.current().unwrap().latest.borrow().is_none());
+    let preview = back.display().unwrap();
+    assert_eq!(preview.snapshot.messages.len(), 3);
+    assert_eq!(&*preview.snapshot.messages[1].text, "A real paragraph");
     let (mut history, rows, list) = loaded(&mut back, messages(4..7));
     let request = back.restore_position(&list, &rows, &history).unwrap();
     assert!(back.take_find().is_none());

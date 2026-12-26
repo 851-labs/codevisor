@@ -258,7 +258,7 @@ impl SessionCache {
     fn remember_find(&self, bookmark: impl FnOnce() -> Option<Bookmark>) {
         if !self.reader.restore_find
             && let Some(entry) = self.current()
-            && entry.archived
+            && entry.kind == super::Kind::Archive
         {
             entry.place.borrow_mut().find = bookmark();
         }
@@ -339,8 +339,12 @@ impl TranscriptPane {
     }
 
     pub(crate) fn restore_position(&mut self, cx: &mut Context<Self>) {
+        let history = self
+            .conversation
+            .as_ref()
+            .map_or(&self.history, |c| &c.log.messages);
         if let Some(cache) = &mut self.cache
-            && let Some(request) = cache.restore_position(&self.list, &self.rows, &self.history)
+            && let Some(request) = cache.restore_position(&self.list, &self.rows, history)
         {
             if self.errors.contains_key(&request) {
                 self.cancel_position_restore();
@@ -351,10 +355,11 @@ impl TranscriptPane {
     }
 
     pub(crate) fn position_page_loaded(&mut self, request: &Request, cx: &mut Context<Self>) {
+        let before = self.visible_history().before.clone();
         if let Some(cache) = &mut self.cache {
             cache.loaded(
                 request,
-                self.history.before.as_deref(),
+                before.as_deref(),
                 self.errors.contains_key(request),
             );
             self.restore_position(cx);

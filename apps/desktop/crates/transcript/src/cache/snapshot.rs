@@ -2,6 +2,7 @@ use super::reading::MessageKey;
 use crate::{
     QuotedPrompt,
     api::{Item, Page},
+    bot_history::Log,
     find_index,
 };
 
@@ -22,31 +23,63 @@ pub(crate) struct Message {
 
 impl Snapshot {
     pub(crate) fn capture(page: &Page) -> Self {
+        let count = if page.has_newer { 0 } else { MAX_MESSAGES };
+        let messages = page
+            .items
+            .iter()
+            .rev()
+            .take(count)
+            .filter_map(|item| Message::from_text(item, &item.text));
+        Self::newest(page.event_cursor, messages)
+    }
+
+    pub(crate) fn conversation(log: &Log, cursor: u64) -> Self {
+        let messages = log
+            .messages
+            .turns
+            .iter()
+            .rev()
+            .take(MAX_MESSAGES)
+            .filter_map(|turn| {
+                let bubble = turn.bubble.as_deref()?;
+                if bubble.local
+                    || bubble.author.is_some()
+                    || bubble.delivery.is_some()
+                    || turn.event.is_some()
+                {
+                    return None;
+                }
+                let text = match turn.item.role.as_str() {
+                    "user" => turn.item.text.as_str(),
+                    "assistant" => turn.response()?.1.text.as_str(),
+                    _ => return None,
+                };
+                Message::from_text(&turn.item, text)
+            });
+        Self::newest(cursor, messages)
+    }
+
+    fn newest(cursor: u64, newest_first: impl Iterator<Item = Message>) -> Self {
         let mut messages = Vec::new();
         let mut remaining = MAX_BYTES;
-        if !page.has_newer {
-            for item in page.items.iter().rev().take(MAX_MESSAGES) {
-                let Some(message) = Message::from_item(item) else {
-                    continue;
-                };
-                let size = message.text.len() + message.key.as_ref().map_or(0, MessageKey::len);
-                if size > remaining {
-                    break;
-                }
-                remaining -= size;
-                messages.push(message);
+        for message in newest_first {
+            let size = message.text.len() + message.key.as_ref().map_or(0, MessageKey::len);
+            if size > remaining {
+                break;
             }
+            remaining -= size;
+            messages.push(message);
         }
         messages.reverse();
         Self {
-            cursor: page.event_cursor,
+            cursor,
             messages: messages.into_boxed_slice(),
         }
     }
 }
 
 impl Message {
-    fn from_item(item: &Item) -> Option<Self> {
+    fn from_text(item: &Item, text: &str) -> Option<Self> {
         if item.origin.is_some()
             || item.sent_by_agent_id.is_some()
             || item.sent_by_agent_machine_id.is_some()
@@ -54,8 +87,8 @@ impl Message {
             || item.compaction.is_some()
             || item.is_generating
             || !matches!(item.phase.as_deref(), None | Some("final"))
-            || item.text.len() > MAX_BYTES
-            || item.text.contains("<codevisor-event")
+            || text.len() > MAX_BYTES
+            || text.contains("<codevisor-event")
             || item.text_resource.as_ref().is_some_and(|resource| {
                 let key = &resource.entry_key;
                 let message = key.starts_with("message::")
@@ -69,8 +102,8 @@ impl Message {
             return None;
         }
         let mut text = match item.role.as_str() {
-            "user" => QuotedPrompt::displayed(&item.text),
-            "assistant" => find_index::rendered_text(&item.text)?,
+            "user" => QuotedPrompt::displayed(text),
+            "assistant" => find_index::rendered_text(text)?,
             _ => return None,
         };
         if text.trim().is_empty() {

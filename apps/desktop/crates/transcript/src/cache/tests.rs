@@ -31,7 +31,7 @@ fn save(cache: &mut SessionCache, cursor: u64, text: &str) {
 
 pub(super) fn reopen(store: &mut Connections, client: &Client, id: &str) -> SessionCache {
     let mut cache = store.session(client, id).unwrap();
-    cache.restore(store);
+    cache.restore(store, Kind::Chat);
     cache
 }
 
@@ -54,7 +54,7 @@ fn only_the_registered_connection_and_same_chat_can_restore_a_display() {
 
     let mut pending = store.session(&local.clone(), "chat").unwrap();
     assert!(pending.display().is_none());
-    pending.restore(&mut store);
+    pending.restore(&mut store, Kind::Chat);
     assert_eq!(first(&pending), Some("local prompt"));
     assert!(reopen(&mut store, &local, "different").display().is_none());
     assert!(reopen(&mut store, &other, "chat").display().is_none());
@@ -128,7 +128,7 @@ fn authentication_loss_invalidates_other_chats_and_panes_still_waiting_for_class
 
     store.register(local.connection_id());
     save(&mut reopen(&mut store, &local, "chat"), 2, "after");
-    pending.restore(&mut store);
+    pending.restore(&mut store, Kind::Chat);
     assert!(pending.display().is_none());
 }
 
@@ -309,4 +309,43 @@ fn reopening_a_cached_conversation_keeps_the_readers_place_after_an_interrupted_
     let restored = &back.display().unwrap().list;
     assert_eq!(restored.logical_scroll_top(), top);
     assert!(!restored.is_following_tail());
+}
+
+#[test]
+fn bot_previews_are_scoped_to_the_current_conversation_and_its_connection() {
+    let mut store = Connections::default();
+    let client = client();
+    let other = Client::new("http://localhost", None).unwrap();
+    store.register(client.connection_id());
+    store.register(other.connection_id());
+    let bot = |store: &mut Connections, client: &Client| {
+        let mut cache = store.session(client, "chat").unwrap();
+        cache.restore(store, Kind::Bot);
+        cache
+    };
+    let mut ordinary = reopen(&mut store, &client, "chat");
+    save(&mut ordinary, 2, "ordinary");
+    let mut active = bot(&mut store, &client);
+    assert!(first(&active).is_none());
+    assert!(ordinary.retired());
+    save(&mut active, 3, "delivered");
+    save(&mut ordinary, 5, "old route");
+    assert!(first(&bot(&mut store, &other)).is_none());
+    let preview = bot(&mut store, &client);
+    assert_eq!(first(&preview), Some("delivered"));
+    let mut archive = store.session(&client, "chat").unwrap();
+    archive.restore(&mut store, Kind::Archive);
+    assert!(first(&archive).is_none());
+    assert!(first(&preview).is_none());
+    assert!(active.retired());
+    assert!(first(&bot(&mut store, &client)).is_none());
+    archive.forget(Revocation::Chat, &mut store);
+    let mut live = bot(&mut store, &client);
+    save(&mut live, 6, "new");
+    let preview = bot(&mut store, &client);
+    assert_eq!(first(&preview), Some("new"));
+    store.clear_previews();
+    assert!(first(&preview).is_none());
+    save(&mut live, 7, "late");
+    assert!(first(&bot(&mut store, &client)).is_none());
 }

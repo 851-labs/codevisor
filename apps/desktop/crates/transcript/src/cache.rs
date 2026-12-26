@@ -118,9 +118,16 @@ struct Recent {
     entries: VecDeque<Rc<Entry>>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Chat,
+    Archive,
+    Bot,
+}
+
 struct Entry {
     session: Rc<str>,
-    archived: bool,
+    kind: Kind,
     latest: RefCell<Option<Rc<Snapshot>>>,
     place: RefCell<reading::Saved>,
 }
@@ -134,14 +141,14 @@ impl Recent {
         self.entries.remove(index)
     }
 
-    fn open(&mut self, session: Rc<str>, archived: bool) -> Rc<Entry> {
+    fn open(&mut self, session: Rc<str>, kind: Kind) -> Rc<Entry> {
         let entry = self
             .take(&session)
-            .filter(|entry| entry.archived == archived)
+            .filter(|entry| entry.kind == kind)
             .unwrap_or_else(|| {
                 Rc::new(Entry {
                     session,
-                    archived,
+                    kind,
                     latest: RefCell::default(),
                     place: RefCell::default(),
                 })
@@ -182,10 +189,16 @@ impl SessionCache {
                 .is_some_and(|entry| entry.strong_count() == 0)
     }
 
-    fn restore(&mut self, store: &mut Connections) {
-        let Some(entry) = self.bind(store, false) else {
+    fn restore(&mut self, store: &mut Connections, kind: Kind) {
+        let Some(owner) = self.owner.upgrade() else {
             return;
         };
+        let Some(recent) = store.0.get_mut(owner.as_ref()) else {
+            return;
+        };
+        let entry = recent.open(self.session.clone(), kind);
+        self.entry = Some(Rc::downgrade(&entry));
+        self.reader.open(&entry);
         let Some(snapshot) = entry.latest.borrow().clone() else {
             return;
         };
@@ -195,15 +208,6 @@ impl SessionCache {
         self.display = Some(self.reader.preview(snapshot));
     }
 
-    fn bind(&mut self, store: &mut Connections, archived: bool) -> Option<Rc<Entry>> {
-        let owner = self.owner.upgrade()?;
-        let recent = store.0.get_mut(owner.as_ref())?;
-        let entry = recent.open(self.session.clone(), archived);
-        self.entry = Some(Rc::downgrade(&entry));
-        self.reader.open(&entry);
-        Some(entry)
-    }
-
     pub fn display(&self) -> Option<&Display> {
         self.entry.as_ref()?.upgrade()?;
         self.display.as_ref()
@@ -211,9 +215,7 @@ impl SessionCache {
 
     pub fn record(&mut self, snapshot: Snapshot) {
         self.finish_preview();
-        if let Some(entry) = self.entry.as_ref().and_then(Weak::upgrade)
-            && !entry.archived
-        {
+        if let Some(entry) = self.entry.as_ref().and_then(Weak::upgrade) {
             let mut latest = entry.latest.borrow_mut();
             if latest
                 .as_ref()
@@ -245,11 +247,10 @@ impl TranscriptPane {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut pane = Self::new(client, session_id, window, cx);
-        if let Some(mut cache) = SessionCache::pending(&pane.client, &pane.session_id, cx) {
-            cache.bind(cx.global_mut::<Connections>(), true);
-            pane.cache = Some(cache);
-        }
+        let mut pane = Self::new_pending(client, session_id, window, cx);
+        let capture = pane.open_snapshot_cache(Kind::Archive, cx);
+        let source = crate::feed::Source::Chat { capture };
+        pane.feed = Some(source.subscribe(&pane.client, &pane.session_id, cx));
         pane
     }
 
@@ -260,11 +261,11 @@ impl TranscriptPane {
         self.cache.as_ref()?.display()
     }
 
-    pub(crate) fn open_snapshot_cache(&mut self, cx: &mut App) -> bool {
+    pub(crate) fn open_snapshot_cache(&mut self, kind: Kind, cx: &mut App) -> bool {
         let Some(cache) = &mut self.cache else {
             return false;
         };
-        cache.restore(cx.global_mut::<Connections>());
+        cache.restore(cx.global_mut::<Connections>(), kind);
         cache.entry.is_some()
     }
 

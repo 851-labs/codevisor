@@ -41,6 +41,46 @@ fn session() -> Session {
     session
 }
 
+#[test]
+fn bot_previews_capture_only_confirmed_conversation_messages() {
+    let mut session = session();
+    session.capture = true;
+    let mut private = assistant("context", 81);
+    private["sessionId"] = "chat".into();
+    private["text"] = "private agent work".into();
+    private["isGenerating"] = false.into();
+    session.install(page(vec![private], 121, None));
+    let preview = session.preview.as_ref().unwrap();
+    assert_eq!(preview.messages.len(), 1);
+    assert_eq!(&*preview.messages[0].text, "first");
+    assert!(!preview.messages[0].user);
+    session.history_update();
+    assert!(session.preview.is_none());
+    session
+        .apply(posted(122, message(6, "[second](file:///private)")))
+        .unwrap();
+    let preview = session.preview.as_ref().unwrap();
+    assert_eq!(preview.messages.len(), 2);
+    assert_eq!(&*preview.messages[1].text, "second");
+}
+
+#[test]
+fn mismatched_bot_pages_invalidate_local_previews() {
+    let mut session = session();
+    let mut wrong = message(6, "elsewhere");
+    wrong["sessionId"] = "other".into();
+    let error = session
+        .bot
+        .as_mut()
+        .unwrap()
+        .newest("chat", conversation(vec![wrong], false, false))
+        .unwrap_err();
+    assert!(matches!(
+        session.load_failure(error),
+        Update::ForgetSnapshot(cache::Revocation::Chat)
+    ));
+}
+
 #[tokio::test]
 async fn replay_uses_session_revisions_but_older_pages_use_message_sequences() {
     let (tx, rx) = async_channel::bounded(8);
@@ -56,7 +96,7 @@ async fn replay_uses_session_revisions_but_older_pages_use_message_sequences() {
         .finish(&request, Ok(Loaded::Conversation("chat".into(), older)))
         .unwrap();
     session.publish(&tx).await.unwrap();
-    let Update::Conversation(context, log) = rx.try_recv().unwrap() else {
+    let Update::Conversation(context, log, _) = rx.try_recv().unwrap() else {
         panic!()
     };
     assert_eq!(session.cursor, 122);
@@ -174,4 +214,38 @@ fn private_streaming_text_only_changes_bot_activity_and_stays_visible_in_full_tr
                 .any(|row| row.text() == Some("draft"))
         );
     }
+}
+
+#[test]
+fn bot_previews_exclude_notices_typing_and_event_payloads() {
+    let mut user = message(1, "hello");
+    user["sender"] = "user".into();
+    let mut notice = message(2, "server notice");
+    notice["sender"] = "notice".into();
+    let mut bot = bot_history::Log::default();
+    bot.newest(
+        "chat",
+        conversation(
+            vec![
+                user,
+                notice,
+                message(3, "<codevisor-event>private</codevisor-event>"),
+                message(4, "**delivered**"),
+            ],
+            false,
+            true,
+        ),
+    )
+    .unwrap();
+    bot.writing = true;
+    let preview = cache::Snapshot::conversation(&bot, 2);
+    let shown: Vec<_> = preview
+        .messages
+        .iter()
+        .map(|m| (m.user, &*m.text))
+        .collect();
+    assert_eq!(shown, [(true, "hello"), (false, "delivered")]);
+    bot.newest("chat", conversation(Vec::new(), false, false))
+        .unwrap();
+    assert!(cache::Snapshot::conversation(&bot, 3).messages.is_empty());
 }
