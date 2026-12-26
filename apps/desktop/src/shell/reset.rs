@@ -67,7 +67,8 @@ impl Shell {
         desktop_chat::reset_outboxes(cx);
         self.history = Default::default();
         self.metrics = None;
-        self.palette = None;
+        self.connection_overlay = None;
+        self.local_projects = None;
         self.warning = None;
         self.show_connections(window, cx);
         self.restoring_cloud = None;

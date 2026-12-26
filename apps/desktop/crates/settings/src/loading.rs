@@ -14,6 +14,8 @@ impl SettingsPane {
 
         let client = if matches!(&page, Page::Tab(Updates)) {
             self.machine.as_ref().map(|machine| machine.client.clone())
+        } else if matches!(&page, Page::Tab(Projects) | Page::Project(_)) {
+            self.projects_client().cloned()
         } else {
             self.client().cloned()
         };

@@ -6,20 +6,26 @@ pub struct LocalNavigation {
 }
 
 impl History {
+    pub(crate) fn forget_projects(&mut self) {
+        *self = self.map_pages(|page| {
+            Some(match page {
+                Page::Project(_) => Page::Tab(Projects),
+                other => other.clone(),
+            })
+        });
+    }
+
     fn local_pages(&self) -> Self {
-        fn local(page: &Page) -> Page {
-            match page.tab() {
-                Voice => Page::default(),
-                tab => Page::Tab(tab),
-            }
-        }
-        let current = local(&self.current);
+        self.map_pages(|page| match page.tab() {
+            Voice => None,
+            tab => Some(Page::Tab(tab)),
+        })
+    }
+
+    fn map_pages(&self, map: impl Fn(&Page) -> Option<Page>) -> Self {
+        let current = map(&self.current).unwrap_or_default();
         let stack = |pages: &[Page]| {
-            let mut pages: Vec<_> = pages
-                .iter()
-                .filter(|p| p.tab() != Voice)
-                .map(local)
-                .collect();
+            let mut pages: Vec<_> = pages.iter().filter_map(&map).collect();
             pages.dedup();
             if pages.last() == Some(&current) {
                 pages.pop();
@@ -73,6 +79,30 @@ impl SettingsPane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_project_owner_change_discards_details_on_both_sides_of_history() {
+        let mut history = History::default();
+        history.visit(Page::Tab(Projects));
+        history.visit(Page::Project("earlier".into()));
+        history.visit(Page::Tab(Shortcuts));
+        history.visit(Page::Project("open".into()));
+        history.visit(Page::Project("next".into()));
+        history.visit(Page::Tab(Account));
+        assert!(history.travel(true));
+        assert!(history.travel(true));
+        history.forget_projects();
+        assert_eq!(history.current, Page::Tab(Projects));
+        assert_eq!(
+            history.back,
+            [
+                Page::Tab(General),
+                Page::Tab(Projects),
+                Page::Tab(Shortcuts)
+            ]
+        );
+        assert_eq!(history.forward, [Page::Tab(Account)]);
+    }
 
     #[test]
     fn a_lost_connection_keeps_tab_navigation_but_forgets_machine_specific_destinations() {

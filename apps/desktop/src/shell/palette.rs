@@ -28,32 +28,43 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(picker) = self.palette.as_ref().and_then(Overlay::palette_picker) {
+        if let Some(picker) = self
+            .connection_overlay
+            .as_ref()
+            .and_then(Overlay::palette_picker)
+        {
             picker.update(cx, |_, cx| cx.emit(Pick::Cancel));
             return;
         }
-        if !self.connection_commands_available(window, cx) {
+        if self.choosing_project() || !self.connection_commands_available(window, cx) {
             return;
         }
         let focus = window.focused(cx);
         let debug = self.metrics.is_some();
-        let state = State::shell_window(true, debug);
+        let projects = self.local_project_index(cx).is_some();
+        let state = State::shell_window(true, debug, projects);
         let developer = self
             .profile
             .read(cx)
             .preferences
             .settings
             .offline_developer_mode;
-        let (sections, resolve) = application_palette(developer.then(|| state.debug_title()), cx);
+        let (sections, resolve) =
+            application_palette(projects, developer.then(|| state.debug_title()), cx);
         let picker = cx.new(|cx| Palette::new(sections, PaletteScope::Application, window, cx));
         cx.subscribe_in(
             &picker,
             window,
             move |this, picker, event: &Pick, window, cx| {
-                if this.palette.as_ref().and_then(Overlay::palette_picker) != Some(picker) {
+                if this
+                    .connection_overlay
+                    .as_ref()
+                    .and_then(Overlay::palette_picker)
+                    != Some(picker)
+                {
                     return;
                 }
-                this.palette = None;
+                this.connection_overlay = None;
                 cx.notify();
                 if !this.connection_commands_available(window, cx) {
                     return;
@@ -80,7 +91,7 @@ impl Shell {
             },
         )
         .detach();
-        self.palette = Some(Overlay::palette(picker, cx));
+        self.connection_overlay = Some(Overlay::palette(picker, cx));
         cx.notify();
     }
 }

@@ -34,7 +34,7 @@ impl SettingsPane {
     ) {
         if self.current_tab() != SettingsTab::Projects
             || !self
-                .client()
+                .projects_client()
                 .is_some_and(|client| self.project_routes.watches(client, connection))
         {
             return;

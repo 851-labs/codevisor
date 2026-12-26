@@ -139,6 +139,7 @@ impl SettingsPane {
         if self.machine.is_some() {
             return;
         }
+        self.set_local_projects(None, cx);
         let client = features.read(cx).client().clone();
         cx.observe(&features, Self::flags_changed).detach();
         self.machine = Some(MachineContext {

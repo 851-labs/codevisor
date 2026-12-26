@@ -196,6 +196,8 @@ impl Shell {
         cx.observe_in(&desk, w, |this, desk, w, cx| {
             if this.current.is_some_and(|i| this.desks[i].desk == desk) {
                 this.restore_selection(w, cx);
+            } else if this.current.is_none() {
+                this.sync_local_projects(w, cx);
             }
         })
         .detach();
@@ -347,6 +349,7 @@ impl Shell {
                     .update(cx, |desk, cx| desk.set_visible(false, w, cx));
             }
             self.current = index;
+            self.sync_local_projects(w, cx);
             self.sync_agent_access(cx);
             if let Some(i) = index {
                 if let Some(scene) = self.settings() {

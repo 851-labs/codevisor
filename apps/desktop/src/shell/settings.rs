@@ -19,11 +19,18 @@ impl Shell {
         if self.resetting {
             return;
         }
+        if self.choosing_project() {
+            if *command == Command::Close {
+                self.close_local_project(w, cx);
+            }
+            return;
+        }
         if *command != Command::Palette {
-            self.palette = None;
+            self.connection_overlay = None;
         }
         match command {
             Command::Palette => self.toggle_connection_palette(w, cx),
+            Command::NewProject => self.open_local_project(w, cx),
             Command::ToggleDebug if self.connection_commands_available(w, cx) => {
                 self.toggle_metrics(w, cx)
             }
@@ -85,6 +92,7 @@ impl Shell {
             Scene::new(
                 self.profile.clone(),
                 self.cloud.as_ref().map(|c| c.settings.clone()),
+                self.local_projects.clone(),
             )
         });
         self.settings = Some(scene.downgrade());

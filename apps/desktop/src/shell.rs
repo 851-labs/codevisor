@@ -7,6 +7,7 @@ mod machines;
 pub(crate) use machines::Routes;
 mod onboarding;
 mod palette;
+mod projects;
 mod readiness;
 mod remember;
 mod reset;
@@ -43,7 +44,8 @@ pub struct Shell {
     settings: Option<gpui::WeakEntity<crate::desk::settings::Scene>>,
     guide: onboarding::Guide,
     metrics: Option<Entity<crate::metrics::DebugMetrics>>,
-    palette: Option<Overlay>,
+    connection_overlay: Option<Overlay>,
+    local_projects: Option<gpui::WeakEntity<Desk>>,
     tray: Option<Task<()>>,
     save_bounds: Option<Task<()>>,
     #[cfg(feature = "voice")]
@@ -230,7 +232,8 @@ impl Shell {
             tray: None,
             save_bounds: None,
             metrics: None,
-            palette: None,
+            connection_overlay: None,
+            local_projects: None,
             #[cfg(feature = "voice")]
             calls,
             notifications,
@@ -293,14 +296,20 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let standalone = self.guide.pane.is_some() || self.current.is_none();
         let available = self.connection_commands_available(window, cx);
-        if !available {
-            self.palette = None;
+        if !available && !self.choosing_project() {
+            self.connection_overlay = None;
         }
         let menu = if self.resetting {
             crate::desk::menu::State::default().render(window, cx)
+        } else if self.choosing_project() {
+            crate::desk::menu::State::project_picker().render(window, cx)
         } else if standalone {
-            crate::desk::menu::State::shell_window(available, self.metrics.is_some())
-                .render(window, cx)
+            crate::desk::menu::State::shell_window(
+                available,
+                self.metrics.is_some(),
+                self.local_project_index(cx).is_some(),
+            )
+            .render(window, cx)
         } else {
             None
         };
@@ -411,8 +420,16 @@ impl Render for Shell {
                 },
             )
             .children(self.metrics.clone())
-            .when_some(self.palette.as_ref(), |d, overlay| {
-                d.child(overlay.render(window, |_, _, _| {}, cx))
+            .when_some(self.connection_overlay.as_ref(), |d, overlay| {
+                d.child(overlay.render(
+                    window,
+                    cx.listener(|shell, _, w, cx| {
+                        if shell.choosing_project() {
+                            shell.close_local_project(w, cx);
+                        }
+                    }),
+                    cx,
+                ))
             })
     }
 }
