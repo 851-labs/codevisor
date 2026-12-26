@@ -78,62 +78,7 @@ fn fresh_chat_resolves_grouped_choices_and_escapes_inspection_queries() {
     assert_eq!(model.options[0].group, "Organization");
 }
 
-#[test]
-fn a_saved_model_missing_from_the_machine_requires_reselection_unless_the_session_reports_it() {
-    let cap: Capability = serde_json::from_value(json!({"configOptions":[
-        {"id":"model","name":"Model","currentValue":"new",
-         "options":[{"name":"Available","value":"new"}]}
-    ]}))
-    .unwrap();
-    let mut session = json!({"eventCursor":1,"promptQueue":[],"session":{
-        "harnessId":"agent", "agentSessionId":"active", "configSelections":{"model":"old"}
-    }});
-    let chat = detail(session.clone());
-    let config = Configuration::resolve(&chat, Some(&cap));
-    assert!(config.requires_selection(&chat));
-    session["stateUpdates"] = json!([{"sessionUpdate":"config_option_update","configOptions":[
-        {"id":"model","name":"Model","currentValue":"old",
-         "options":[{"name":"Original","value":"old"}]}
-    ]}]);
-    let chat = detail(session);
-    let config = Configuration::resolve(&chat, Some(&cap));
-    assert!(!config.requires_selection(&chat));
-    assert_eq!(config.selected_model_name(&chat), Some("Original"));
-    assert!(config.model().unwrap().offers("new"));
-    assert!(!config.model().unwrap().offers("old"));
-}
-
-#[test]
-fn a_fresh_chat_does_not_treat_reported_defaults_or_retired_parameters_as_picks() {
-    let chat = detail(
-        json!({"eventCursor":1,"session":{"harnessId":"agent","configSelections":{"effort":"retired"}},
-        "promptQueue":[],"stateUpdates":[{"sessionUpdate":"config_option_update","configOptions":[
-            {"id":"model","name":"Model","currentValue":"auto","options":[{"name":"Automatic","value":"auto"}]},
-            {"id":"effort","name":"Reasoning","currentValue":"medium","options":[{"name":"Medium","value":"medium"}]}
-        ]}]}),
-    );
-    let config = Configuration::resolve(&chat, None);
-    assert!(config.requires_selection(&chat));
-    assert_eq!(config.summary(), "Medium");
-}
-
-#[test]
-fn a_catalog_default_is_not_an_explicit_model_pick() {
-    let cap: Capability = serde_json::from_value(json!({"configOptions":[
-        {"id":"provider.model","name":"Model","category":"model","currentValue":"auto",
-            "options":[{"name":"Automatic","value":"auto"}]}
-    ]}))
-    .unwrap();
-    let mut chat = detail(json!({"eventCursor":1,"session":{"harnessId":"a"},"promptQueue":[]}));
-    let draft = Configuration::resolve(&chat, Some(&cap));
-    assert!(draft.requires_selection(&chat));
-    assert!(draft.model().unwrap().current_value.is_empty());
-
-    chat.session.agent_session_id = "started".into();
-    let existing = Configuration::resolve(&chat, Some(&cap));
-    assert!(!existing.requires_selection(&chat));
-    assert!(existing.model().unwrap().current_value.is_empty());
-}
+mod models;
 
 #[test]
 fn queue_order_does_not_submit_system_or_already_steered_items() {

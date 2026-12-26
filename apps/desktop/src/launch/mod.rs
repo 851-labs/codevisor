@@ -70,7 +70,7 @@ pub enum LaunchEvent {
     },
     Checkout(desktop_projects::MissingCheckout),
     AddProject(String),
-    Preferred((String, String)),
+    Preferred(desktop_core::ConnectionId, (String, String)),
     Destination(Option<Box<RememberedDestination>>),
     Settings,
     ManageProjects(Option<String>),

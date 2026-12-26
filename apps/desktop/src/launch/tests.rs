@@ -3,6 +3,7 @@ use desktop_projects::{PickerTarget, ProjectDirectory, ProjectEvent, Selection};
 use serde_json::json;
 use tokio::fs;
 
+mod defaults;
 mod restoration;
 
 #[tokio::test]

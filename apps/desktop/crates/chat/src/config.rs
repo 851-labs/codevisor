@@ -146,7 +146,13 @@ impl Configuration {
             .session
             .unavailable_config_selections
             .get(field)
-            .or_else(|| capability?.unapplied_config_selections.get(field))
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                capability
+                    .filter(|_| detail.fresh())?
+                    .unapplied_config_selections
+                    .get(field)
+            })
             .filter(|value| !value.is_empty())
             .cloned();
         if let Some(model) = model
