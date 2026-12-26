@@ -79,6 +79,11 @@ impl<'a> TabIndex<'a> {
             .is_some_and(|s| s.created_by_agent_id.is_some() && !s.is_detached)
     }
 
+    pub fn main_chat(&self, ws: &Workspace) -> Option<&'a Pane> {
+        let id = ws.main_session_id.as_deref()?;
+        self.chats.get(&(ws.id.as_str(), id)).copied()
+    }
+
     pub fn tabs(&self, ws: &Workspace, layout: Option<&Layout>) -> WorkspaceTabs<'a> {
         let mut result = WorkspaceTabs {
             main: None,
@@ -96,10 +101,7 @@ impl<'a> TabIndex<'a> {
         let Some(layout) = layout else {
             return result;
         };
-        let main = ws
-            .main_session_id
-            .as_deref()
-            .and_then(|id| self.chats.get(&(ws.id.as_str(), id)).copied());
+        let main = self.main_chat(ws);
         let mut leaves = Vec::new();
         for (index, tab) in layout
             .main_first(main.map(|pane| pane.id.as_str()))

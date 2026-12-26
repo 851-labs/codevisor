@@ -30,14 +30,18 @@ pub(super) struct Location {
 pub(super) struct Row {
     pub at: Location,
     agent: Option<Rc<AgentWorkspace>>,
-    project: Option<String>,
+    workspace: Option<Arc<WorkspaceTarget>>,
     pane: Option<Arc<PaneTarget>>,
-    archive: Option<Arc<ArchiveTarget>>,
+}
+
+struct WorkspaceTarget {
+    project: String,
+    created_at: String,
+    archive: Option<ArchiveTarget>,
 }
 
 struct ArchiveTarget {
     main: Option<String>,
-    created_at: String,
     archived_at: Option<String>,
 }
 
@@ -93,9 +97,8 @@ impl Location {
         Row {
             at: self.clone(),
             agent: None,
-            project: None,
+            workspace: None,
             pane: None,
-            archive: None,
         }
     }
 }
@@ -105,19 +108,19 @@ impl Row {
         Self {
             at: Location::new(connection, &ws.id),
             agent: None,
-            project: Some(ws.project_id.clone()),
+            workspace: Some(Arc::new(WorkspaceTarget {
+                project: ws.project_id.clone(),
+                created_at: ws.created_at.clone(),
+                archive: ws.is_archived.then(|| ArchiveTarget {
+                    main: ws.main_session_id.clone(),
+                    archived_at: ws.archived_at.clone(),
+                }),
+            })),
             pane: pane.map(|p| {
                 Arc::new(PaneTarget {
                     id: p.id.clone(),
                     created_at: p.created_at.clone(),
                     revision: p.revision,
-                })
-            }),
-            archive: ws.is_archived.then(|| {
-                Arc::new(ArchiveTarget {
-                    main: ws.main_session_id.clone(),
-                    created_at: ws.created_at.clone(),
-                    archived_at: ws.archived_at.clone(),
                 })
             }),
         }
@@ -131,7 +134,9 @@ impl Row {
     }
 
     pub fn archived(&self) -> bool {
-        self.archive.is_some()
+        self.workspace
+            .as_ref()
+            .is_some_and(|ws| ws.archive.is_some())
     }
 
     pub fn is_agent(&self) -> bool {
@@ -179,15 +184,13 @@ impl Row {
                         .is_some_and(|target| target.id == ws.id)
             })
             && ws.is_archived == self.archived()
-            && self.archive.as_ref().is_none_or(|target| {
-                target.main == ws.main_session_id
+            && self.workspace.as_ref().is_none_or(|target| {
+                target.project == ws.project_id
                     && target.created_at == ws.created_at
-                    && target.archived_at == ws.archived_at
+                    && target.archive.as_ref().is_none_or(|archive| {
+                        archive.main == ws.main_session_id && archive.archived_at == ws.archived_at
+                    })
             })
-            && self
-                .project
-                .as_ref()
-                .is_none_or(|project| project == &ws.project_id)
             && !nav
                 .project(&ws.project_id)
                 .is_some_and(|p| crate::desk::bots::in_bot_sidebar(ws, p))

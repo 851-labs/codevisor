@@ -54,3 +54,25 @@ fn moving_focus_out_of_view_scrolls_once_and_leaves_manual_scrolling_alone() {
     assert!(!reveal(Some(12), Some(12)));
     assert!(!reveal(Some(12), None));
 }
+
+#[test]
+fn right_and_left_reach_each_row_action_and_stop_at_the_edges() {
+    let path = |key: &str, count: usize| {
+        (0..=count)
+            .map(|index| horizontal(key, index, count, false))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        path("right", 4),
+        [Some(1), Some(2), Some(3), Some(4), Some(4)]
+    );
+    assert_eq!(
+        path("left", 4),
+        [Some(0), Some(0), Some(1), Some(2), Some(3)]
+    );
+    assert_eq!(path("right", 1), [Some(1), Some(1)]);
+    assert_eq!(horizontal("right", 0, 0, false), None);
+    assert_eq!(horizontal("left", 1, 0, false), None);
+    assert_eq!(horizontal("right", 1, 3, true), None);
+    assert_eq!(horizontal("down", 1, 3, false), None);
+}
