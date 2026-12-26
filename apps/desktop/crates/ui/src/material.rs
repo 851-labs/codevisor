@@ -1,6 +1,28 @@
 use gpui::{App, BoxShadow, Div, Hsla, Styled, black, px, white};
 use gpui_component::ActiveTheme;
 
+pub struct ListSelection {
+    pub focused: Hsla,
+    pub inactive: Hsla,
+}
+
+impl gpui::Global for ListSelection {}
+
+pub fn list_selection(focused: bool, cx: &App) -> Hsla {
+    if let Some(colors) = cx.try_global::<ListSelection>() {
+        return if focused {
+            colors.focused
+        } else {
+            colors.inactive
+        };
+    }
+    if focused {
+        cx.theme().primary
+    } else {
+        label(cx).opacity(if cx.theme().is_dark() { 0.11 } else { 0.07 })
+    }
+}
+
 pub fn control(cx: &App) -> Div {
     crate::row()
         .min_w_0()
@@ -23,6 +45,13 @@ pub fn secondary(cx: &App) -> Hsla {
     } else {
         black().opacity(0.41)
     }
+}
+
+pub fn message_bubble<T: Styled>(body: T, cx: &App) -> T {
+    body.px(px(12.))
+        .py(px(8.))
+        .rounded(px(16.))
+        .bg(cx.theme().foreground.opacity(0.08))
 }
 
 pub fn elevated(panel: Div, cx: &App) -> Div {

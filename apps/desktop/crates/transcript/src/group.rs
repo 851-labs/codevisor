@@ -112,8 +112,6 @@ pub(crate) fn steps<'a>(turn: &Turn, work: &[&'a Key]) -> Vec<Step<'a>> {
     for step in &mut steps {
         if let Step::Tools(keys) = step
             && let [key] = keys.as_slice()
-            && let Content::Tool(tool) = &turn.blocks[*key].content
-            && tool.standalone_workflow()
         {
             *step = Step::Standalone(key);
         }

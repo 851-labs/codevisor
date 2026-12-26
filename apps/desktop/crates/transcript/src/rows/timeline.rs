@@ -80,6 +80,7 @@ fn build(history: &History, disclosure: &Disclosure, mode: Mode, start: usize) -
     {
         lines.push(Line::Message(Row {
             id: turn.row_id("waiting-on-agents"),
+            timeline: None,
             earlier_history: None,
             turn: turn.clone(),
             kind: Kind::Waiting(Arc::new(waiting)),

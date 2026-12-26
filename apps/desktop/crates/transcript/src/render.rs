@@ -5,6 +5,7 @@ mod marker;
 mod message;
 mod scroll;
 mod tool;
+pub(crate) mod worked;
 
 pub(crate) use scroll::EarlierSteps;
 
@@ -16,7 +17,7 @@ use crate::{
     rows::{Kind, Line, Row},
 };
 use desktop_media::keyboard;
-use desktop_ui::{Spinner, column, icon, muted, row};
+use desktop_ui::{Activate, Spinner, column, icon, muted, row};
 use gpui::{AnyElement, Context, Role, Window, div, list, prelude::*, px};
 use gpui_base::ElementExt;
 use gpui_component::{ActiveTheme, Sizable, scroll::Scrollbar};
@@ -181,7 +182,7 @@ impl TranscriptPane {
         };
         self.prefetch.rendered(index);
         self.load_visible(&r, cx);
-        let (body, depth, gap) = match &r {
+        let (body, gap) = match &r {
             Line::BotTyping => {
                 let Some(conversation) = &self.conversation else {
                     return div().into_any_element();
@@ -196,13 +197,19 @@ impl TranscriptPane {
                         .aria_label("Working")
                         .child(indicator)
                         .into_any_element(),
-                    0,
                     12.,
                 )
             }
-            Line::Message(row) => (self.body(index, row, window, cx), row.depth, row.gap),
-            Line::Setup(s) => (self.setup(s, cx), 0, 14.),
-            Line::Interaction(card) => (self.interaction(card, window, cx), 0, 14.),
+            Line::Message(row) => {
+                let body = self.body(index, row, window, cx);
+                let body = match row.timeline {
+                    Some(marks) => marks.frame(row, body),
+                    None => body,
+                };
+                (body, row.gap)
+            }
+            Line::Setup(s) => (self.setup(s, cx), 14.),
+            Line::Interaction(card) => (self.interaction(card, window, cx), 14.),
         };
         let (body, gap) = if let Some(layout) = crate::bot_history::Layout::at(&self.rows, index) {
             let gap = layout.gap;
@@ -213,11 +220,7 @@ impl TranscriptPane {
         } else {
             (body, gap)
         };
-        let content = column()
-            .w_full()
-            .max_w(px(832.))
-            .min_w_0()
-            .pl(px(depth as f32 * 18.));
+        let content = column().w_full().max_w(px(832.)).min_w_0();
         row()
             .id(r.id().to_owned())
             .w_full()
@@ -260,40 +263,25 @@ impl TranscriptPane {
                 expandable,
                 expanded,
             } => self.worked_header(r, *implementation, expandable.then_some(*expanded), cx),
-            Kind::Group { label, expanded } => {
-                let id = r.id.clone();
-                row()
-                    .id("tool-group")
-                    .role(Role::Button)
-                    .aria_label(label.clone())
-                    .aria_expanded(*expanded)
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .text_color(cx.theme().muted_foreground)
-                    .hover(|style| style.text_color(cx.theme().foreground))
-                    .child(div().truncate().child(label.clone()))
-                    .child(chevron(*expanded))
-                    .on_click(cx.listener(move |pane, _, _, cx| pane.toggle(&id, cx)))
-                    .into_any_element()
-            }
+            Kind::Group {
+                label,
+                latest,
+                expanded,
+            } => self.tool_group(r, label, latest, *expanded, cx),
             Kind::EarlierSteps(count) => {
                 let id = r.id.clone();
                 let suffix = if *count == 1 { "" } else { "s" };
                 let label = format!("Show {count} earlier step{suffix}");
-                row()
+                worked::line(worked::glyph("ellipsis", IconName::Ellipsis), None, cx)
                     .id("earlier-steps")
                     .role(Role::Button)
                     .aria_label(label.clone())
                     .aria_expanded(false)
                     .cursor_pointer()
-                    .gap(px(5.))
-                    .h(px(scroll::TOGGLE_HEIGHT))
-                    .text_size(px(12.))
-                    .text_color(cx.theme().muted_foreground)
+                    .h(px(worked::LINE_HEIGHT))
                     .hover(|style| style.text_color(cx.theme().foreground))
-                    .child(icon(IconName::Ellipsis, 13.))
                     .child(div().truncate().child(label))
-                    .on_click(cx.listener(move |pane, _, _, cx| pane.toggle(&id, cx)))
+                    .on_activate(cx.listener(move |pane, _, _, cx| pane.toggle(&id, cx)))
                     .into_any_element()
             }
             Kind::User => self.user_message(index, r, cx),
@@ -330,6 +318,11 @@ impl TranscriptPane {
                 )
                 .into_any_element(),
             Kind::Waiting(waiting) => self.waiting_line(waiting, cx),
+            Kind::Activity if r.timeline.is_some() => div()
+                .line_height(px(worked::LINE_HEIGHT))
+                .text_color(cx.theme().muted_foreground)
+                .child(worked::label("Thinking", true, cx))
+                .into_any_element(),
             Kind::Activity => row()
                 .gap(px(6.))
                 .child(Spinner::new().xsmall())
@@ -353,12 +346,15 @@ impl TranscriptPane {
         label: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let earlier_work = matches!(request, Request::Details(..));
         if self.pending.contains(&request) {
-            return row()
-                .gap(px(6.))
-                .child(Spinner::new().xsmall())
-                .child(muted("Loading…", cx))
-                .into_any_element();
+            let spinner = Spinner::new().xsmall();
+            let line = if earlier_work {
+                worked::line(spinner, None, cx)
+            } else {
+                row().gap(px(6.)).child(spinner)
+            };
+            return line.child(muted("Loading…", cx)).into_any_element();
         }
         let title = if let Some(error) = self.errors.get(&request) {
             if self.subagent.is_some() {
@@ -368,14 +364,18 @@ impl TranscriptPane {
         } else {
             label.to_owned()
         };
-        row()
-            .id("more")
+        let line = if earlier_work {
+            worked::line(worked::glyph("ellipsis", IconName::Ellipsis), None, cx)
+        } else {
+            row()
+                .gap(px(5.))
+                .text_size(px(12.))
+                .text_color(cx.theme().muted_foreground)
+                .child(icon(IconName::ChevronsUp, 13.))
+        };
+        line.id("more")
             .cursor_pointer()
-            .gap(px(5.))
-            .text_size(px(12.))
-            .text_color(cx.theme().muted_foreground)
             .hover(|s| s.text_color(cx.theme().foreground))
-            .child(icon(IconName::ChevronsUp, 13.))
             .child(div().truncate().child(title))
             .on_click(cx.listener(move |pane, _, _, cx| pane.load(request.clone(), cx)))
             .into_any_element()

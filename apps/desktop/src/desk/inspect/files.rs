@@ -1,6 +1,9 @@
-use super::{Desk, Inspector, InspectorEvent, InspectorTab};
+use super::{Checkout, Desk, Inspector, InspectorEvent, InspectorTab, inspected_chat};
 use crate::desk::{Content, documents::PreviewTarget};
-use desktop_core::ConnectionId;
+use desktop_core::{
+    ConnectionId,
+    navigation::{Navigation, Pane, Workspace},
+};
 use desktop_inspector::{FilePane, FileRoute, InspectorFiles};
 use gpui::{App, Context, WeakEntity, Window};
 
@@ -15,6 +18,55 @@ pub(crate) struct FileSource {
 struct FilesScope {
     workspace: String,
     source: FileSource,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::desk) enum FileContext {
+    Document,
+    Inspector,
+}
+
+impl FileContext {
+    pub(super) fn checkout(
+        self,
+        nav: &Navigation,
+        ws: &Workspace,
+        current: Option<&Pane>,
+    ) -> Option<Checkout> {
+        if matches!(self, Self::Document)
+            && let Some(pane) = current
+                .filter(|pane| matches!(pane.pane_type.as_str(), "file" | "markdown" | "review"))
+        {
+            return Checkout::at(nav, ws, Some(pane));
+        }
+        let local = inspected_chat(nav, ws, current).filter(|pane| {
+            pane.resource_server_id
+                .as_ref()
+                .is_none_or(|id| *id == ws.server_id)
+        });
+        Checkout::at(nav, ws, local)
+    }
+
+    pub(super) fn resolve(self, desk: &Desk) -> Option<Checkout> {
+        let ws = desk
+            .workspace()
+            .filter(|ws| ws.server_id == desk.machine.id)?;
+        self.checkout(&desk.nav, ws, desk.current())
+    }
+
+    pub(in crate::desk) fn active(self, desk: &Desk) -> Option<Checkout> {
+        let checkout = self.resolve(desk)?;
+        if matches!(self, Self::Inspector) {
+            let details = desk.inspector.as_ref()?;
+            let files = details.files.as_ref()?;
+            if desk.state.selected.as_ref() != Some(&details.workspace)
+                || !files.matches_checkout(desk.client.connection_id(), &checkout)
+            {
+                return None;
+            }
+        }
+        Some(checkout)
+    }
 }
 
 impl FilesScope {
@@ -46,6 +98,13 @@ impl HiddenFiles {
 }
 
 impl FileSource {
+    fn matches_checkout(&self, connection: ConnectionId, checkout: &Checkout) -> bool {
+        self.agent.is_none()
+            && self.connection == connection
+            && self.root == checkout.root
+            && self.checkout == checkout.id
+    }
+
     pub(in crate::desk) fn document(connection: ConnectionId, root: String) -> Self {
         Self {
             connection,
@@ -126,7 +185,7 @@ impl Desk {
         if self.presented_agent().is_some() {
             return self.agent_files(cx);
         }
-        self.file_checkout().map(|c| FileSource {
+        FileContext::Inspector.resolve(self).map(|c| FileSource {
             connection: self.client.connection_id(),
             root: c.root,
             checkout: c.id,
@@ -215,6 +274,31 @@ mod tests {
         desktop_core::Client::new("http://127.0.0.1:9102", None)
             .unwrap()
             .connection_id()
+    }
+
+    #[test]
+    fn file_actions_only_use_the_tree_that_displayed_the_path() {
+        let (nav, ws) = super::super::tests::checkout_fixture();
+        let checkout = FileContext::Inspector
+            .checkout(&nav, &ws, nav.pane("doc"))
+            .unwrap();
+        let local = connection();
+        let mut files = FileSource {
+            connection: local,
+            root: checkout.root.clone(),
+            checkout: checkout.id.clone(),
+            agent: None,
+        };
+        assert!(files.matches_checkout(local, &checkout));
+        assert!(!files.matches_checkout(connection(), &checkout));
+        files.checkout = Some("reassigned".into());
+        assert!(!files.matches_checkout(local, &checkout));
+        files.checkout = checkout.id.clone();
+        files.root = "/moved".into();
+        assert!(!files.matches_checkout(local, &checkout));
+        files.root = checkout.root.clone();
+        files.agent = Some("helper".into());
+        assert!(!files.matches_checkout(local, &checkout));
     }
 
     #[test]

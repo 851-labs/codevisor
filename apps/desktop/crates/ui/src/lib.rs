@@ -1,4 +1,6 @@
 mod activate;
+mod dimensions;
+pub use dimensions::{Dimensions, dimensions};
 pub mod browser_sign_in;
 pub mod choices;
 #[cfg(feature = "clipboard")]

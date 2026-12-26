@@ -333,8 +333,8 @@ impl Launcher {
             .when(self.supports_files(), |d| d.child(self.attach_button(cx)));
         let card = desktop_chat::composer_surface(cx)
             .relative()
-            .p(px(11.))
-            .gap(px(8.))
+            .p(px(desktop_ui::dimensions(cx).composer_padding))
+            .gap(px(desktop_ui::dimensions(cx).composer_gap))
             .when(self.has_thumbnails(), |d| d.child(self.thumbnails(cx)))
             .child(
                 clipboard

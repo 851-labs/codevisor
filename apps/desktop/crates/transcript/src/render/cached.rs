@@ -93,17 +93,13 @@ fn message(
             })
             .into_any_element()
     };
-    let tint = if cx.theme().is_dark() { 0.12 } else { 0.078 };
     let text = div()
         .max_w_full()
         .min_w_0()
         .line_height(px(20.))
         .whitespace_normal()
         .when(message.user, |d| {
-            d.px(px(12.))
-                .py(px(8.))
-                .rounded(px(16.))
-                .bg(cx.theme().foreground.opacity(tint))
+            desktop_ui::material::message_bubble(d, cx)
         })
         .when(jump.is_some() && highlighted.is_none(), |d| {
             d.rounded_md().bg(cx.theme().primary.opacity(0.22))

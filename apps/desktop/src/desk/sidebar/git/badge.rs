@@ -1,13 +1,13 @@
 use super::super::{
     Desk, Row,
     keyboard::{Controls, SidebarButton},
+    rows::{TRAILING, Trailing},
 };
 use desktop_browser::BrowserLink;
 use desktop_core::navigation::{
     PullRequest, PullRequestChecks as Checks, PullRequestState as State,
 };
-use desktop_ui::row;
-use gpui::{App, Context, Div, MouseButton, Role, Stateful, prelude::*, px, rgb, svg};
+use gpui::{App, Context, MouseButton, Role, prelude::*, px, rgb, svg};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,9 +51,10 @@ impl RequestLink {
 pub(in crate::desk::sidebar) fn badge(
     target: &Row,
     pr: &PullRequest,
+    trailing: &mut Trailing,
     keys: &mut Controls,
     cx: &Context<Desk>,
-) -> Stateful<Div> {
+) {
     let status = Status::of(pr);
     let summary = status.summary(pr.checks);
     let title = pr.title.trim();
@@ -62,28 +63,26 @@ pub(in crate::desk::sidebar) fn badge(
     } else {
         format!("#{} · {title} ({summary})", pr.number)
     };
-    let status_icon = row()
+    let glyph = svg()
+        .data(status.symbol())
+        .text_color(rgb(status.color(cx.theme().is_dark())))
+        .size(px(TRAILING.glyph.into()));
+    let status_icon = TRAILING
+        .frame(glyph, cx)
         .id(format!(
             "pr-{:?}-{}",
             target.at.connection, target.at.workspace
         ))
         .aria_label(format!("Pull request {}, {summary}", pr.number))
-        .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx))
-        .flex_none()
-        .size(px(16.))
-        .justify_center()
-        .child(
-            svg()
-                .data(status.symbol())
-                .text_color(rgb(status.color(cx.theme().is_dark())))
-                .size(px(12.)),
-        );
+        .tooltip(move |window, cx| Tooltip::new(help.clone()).build(window, cx));
     let Some(link) = RequestLink::new(pr) else {
-        return status_icon.role(Role::Label);
+        trailing.property(status_icon.role(Role::Label));
+        return;
     };
     let target = target.clone();
     let hover = cx.theme().foreground.opacity(0.1);
-    keys.action(status_icon, cx)
+    let button = keys
+        .action(status_icon, cx)
         .role(Role::Button)
         .rounded(px(4.))
         .cursor_pointer()
@@ -94,7 +93,8 @@ pub(in crate::desk::sidebar) fn badge(
             if let Some(address) = link.resolve(&target, desk, cx) {
                 cx.open_url(&address);
             }
-        })
+        });
+    trailing.link(button);
 }
 
 impl Status {

@@ -1,26 +1,28 @@
+mod layout;
 mod saved;
-use super::keyboard::{Controls, Frame, Key, SidebarButton};
+use super::keyboard::{Controls, Frame, Key, RowControls, SidebarButton};
 use super::{
     Action, Desk, Id, Menu, Row, Target, groups,
     tabs::SidebarTab,
     workspace::{Subtitle, WorkspaceRow},
 };
 use crate::{
-    appearance,
-    controls::tool,
     desk::pending::PendingRow,
     profile::{RowDetail, ServerState},
 };
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{icon, muted, row};
 use gpui::{
-    Animation, AnimationExt, App, Context, Div, FontWeight, MouseButton, Role, Stateful, div,
-    prelude::*, px,
+    Animation, AnimationExt, App, Context, Div, MouseButton, Role, Stateful, prelude::*, px,
 };
 use gpui_component::{ActiveTheme, menu::ContextMenuExt, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
+use layout::accessory;
+pub(super) use layout::{LEADING, Label, TRAILING, Trailing, action_button};
 use std::time::Duration;
 
-pub(super) fn sidebar_row(
+const INDENT: f32 = 8.;
+
+fn sidebar_row(
     id: String,
     title: &str,
     subtitle: impl Into<Subtitle>,
@@ -28,37 +30,12 @@ pub(super) fn sidebar_row(
     mark: impl IntoElement,
     cx: &App,
 ) -> Stateful<Div> {
-    let hover = cx.theme().foreground.opacity(0.06);
-    let subtitle = subtitle.into();
-    row()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(title.to_owned())
-        .aria_selected(selected)
-        .px(px(10.))
-        .gap(px(7.))
-        .flex_none()
-        .h(px(if subtitle.text.is_empty() { 28. } else { 41. }))
-        .rounded(px(9.))
-        .cursor_pointer()
-        .when(selected, |d| d.bg(appearance::selected(cx)))
-        .when(!selected, |d| d.hover(move |d| d.bg(hover)))
-        .child(row().flex_none().w(px(18.)).justify_center().child(mark))
-        .child(
-            column()
-                .flex_1()
-                .min_w_0()
-                .gap(px(1.))
-                .child(
-                    div()
-                        .w_full()
-                        .truncate()
-                        .line_height(px(16.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(title.to_owned()),
-                )
-                .when(!subtitle.text.is_empty(), |d| d.child(subtitle.render(cx))),
-        )
+    Label {
+        title,
+        subtitle: Some(subtitle.into()),
+        ..Default::default()
+    }
+    .render(id, selected, mark, cx)
 }
 
 fn pending_row(
@@ -192,7 +169,7 @@ impl Desk {
             for (row_index, item) in listing.visible_rows(group).enumerate() {
                 let focused = item.selected;
                 let depth = item.depth;
-                let indent = depth.min(6) as f32 * 12. + if group.id.nested() { 8. } else { 0. };
+                let indent = (depth.min(6) + usize::from(group.id.nested())) as f32 * INDENT;
                 let position = |line: Stateful<Div>| {
                     line.when(row_index > 0, |row| row.mt(px(1.)))
                         .ml(px(indent))
@@ -266,9 +243,10 @@ impl Desk {
                     matches!(group.id, Id::Project(_)),
                     git.branch.as_deref(),
                 );
-                let keys = frame.row(
+                let controls = frame.entry(
                     Key::Workspace(connection, workspace.id.clone()),
                     selected,
+                    self,
                     cx,
                 );
                 let line = WorkspaceRow {
@@ -277,7 +255,6 @@ impl Desk {
                     status,
                     workspace,
                     target: &target,
-                    selected,
                     main: if desk.client.is_runner() {
                         index.main_chat(workspace)
                     } else {
@@ -290,10 +267,10 @@ impl Desk {
                 .render(
                     &tabs,
                     Subtitle::new(text, label.as_deref(), status, cx),
-                    keys,
+                    controls,
                     cx,
                 );
-                let line = position(keys.primary(line, cx));
+                let line = position(line);
                 let line = if workspace.is_archived || depth != 0 || desk.client.is_runner() {
                     line
                 } else {
@@ -314,15 +291,16 @@ impl Desk {
                         target_index = Some(offset + elements.len());
                     }
                     let row = Row::new(connection, workspace, Some(tab.pane));
-                    let glyph = desk.pane_icon_with(tab.pane, 14., cx, lookup);
-                    let keys = frame.row(
+                    let glyph = desk.pane_icon_with(tab.pane, LEADING.glyph.into(), cx, lookup);
+                    let controls = frame.entry(
                         Key::Tab(connection, workspace.id.clone(), tab.pane.id.clone()),
                         focused && tab.selected,
+                        self,
                         cx,
                     );
                     let line = desk
-                        .tab_row(&tab, focused, &row, glyph, keys, cx)
-                        .ml(px(indent + 8.));
+                        .tab_row(&tab, &row, glyph, controls, cx)
+                        .ml(px(indent + INDENT));
                     let line = if !workspace.is_archived
                         && let Some(layout) = desk.state.layouts.get(&workspace.id)
                         && let Some(tree) = layout.tabs.iter().find(|t| t.contains(&tab.pane.id))
@@ -380,94 +358,67 @@ impl Desk {
 
     pub(super) fn machine_detail(&self, id: impl std::fmt::Display, cx: &App) -> Stateful<Div> {
         let name = self.machine.name.clone();
-        div()
+        accessory("desktopcomputer", IconName::Monitor, cx)
             .id(format!("machine-{}-{id}", self.machine.id))
             .role(Role::Label)
             .aria_label(format!("On {name}"))
             .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
-            .child(icon(IconName::HardDrive, 14.).text_color(cx.theme().muted_foreground))
     }
 
     fn tab_row(
         &self,
         tab: &SidebarTab<'_>,
-        focused: bool,
         target: &Row,
         glyph: gpui::AnyElement,
-        keys: &mut Controls,
+        controls: RowControls<'_>,
         cx: &Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    ) -> Stateful<Div> {
         let pane = tab.pane;
-        let title = self.pane_title(pane).to_owned();
+        let title = self.pane_title(pane);
         let id = format!("{}-{}", self.machine.id, pane.id);
         let open = target.clone();
-        let close = target.clone();
         let preview = self
             .state
             .preview(&pane.workspace_id)
             .is_some_and(|p| p.pane == pane.id);
-        let selected = focused && tab.selected;
-        let hover = cx.theme().foreground.opacity(0.06);
-        row()
-            .id(format!("tab-{id}"))
-            .role(Role::Button)
-            .aria_label(title.clone())
-            .group("sidebar-tab")
-            .map(|line| keys.primary(line, cx))
-            .mt(px(1.))
-            .pl(px(10.))
-            .pr(px(4.))
-            .h(px(28.))
-            .gap(px(7.))
-            .flex_none()
-            .cursor_pointer()
-            .rounded(px(8.))
-            .when(selected, |d| d.bg(appearance::selected(cx)))
-            .when(!selected, |d| d.hover(move |d| d.bg(hover)))
-            .on_sidebar_action(cx, move |this, e: &gpui::ClickEvent, window, cx| {
-                let keep = e.click_count() == 2 && preview;
-                open.perform(Action::Select { keep }, this, window, cx);
+        let line = Label {
+            title,
+            preview,
+            ..Default::default()
+        }
+        .render(format!("tab-{id}"), controls.selected, glyph, cx)
+        .mt(px(1.))
+        .on_sidebar_action(cx, move |this, e, window, cx| {
+            let keep = e.click_count() == 2 && preview;
+            open.perform(Action::Select { keep }, this, window, cx);
+        });
+        let mut trailing = Trailing::default();
+        if tab.split {
+            trailing.property(accessory("rectangle.split.2x1", IconName::Columns2, cx));
+        }
+        let fixed = target.archived() || (self.client.is_runner() && pane.session_id().is_some());
+        if !fixed {
+            let close = target.clone();
+            let button = action_button(
+                format!("close-tab-{id}"),
+                "Close tab",
+                format!("Close {title}"),
+                "xmark",
+                IconName::X,
+                cx,
+            )
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
             })
-            .child(
-                row()
-                    .flex_none()
-                    .w(px(18.))
-                    .justify_center()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(glyph),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::MEDIUM)
-                    .when(preview, |d| d.italic())
-                    .child(title),
-            )
-            .when(tab.split, |d| {
-                d.child(icon(IconName::PanelRight, 12.).text_color(cx.theme().muted_foreground))
-            })
-            .when(
-                !target.archived() && !(self.client.is_runner() && pane.session_id().is_some()),
-                |d| {
-                    d.child(
-                        div()
-                            .opacity(if keys.show_action() { 1. } else { 0. })
-                            .group_hover("sidebar-tab", |style| style.opacity(1.))
-                            .child(
-                                tool(format!("close-tab-{id}"), "Close tab", IconName::X, cx)
-                                    .map(|button| keys.action(button, cx))
-                                    .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                        window.prevent_default()
-                                    })
-                                    .on_sidebar_action(cx, move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        close.perform(Action::Close, this, window, cx);
-                                    }),
-                            ),
-                    )
-                },
-            )
+            .on_sidebar_action(cx, move |this, _, window, cx| {
+                cx.stop_propagation();
+                close.perform(Action::Close, this, window, cx);
+            });
+            trailing.action(controls.keys.action(button, cx));
+        }
+        controls
+            .primary(line, cx)
+            .children(trailing.layout(controls.reveal, false))
     }
 }

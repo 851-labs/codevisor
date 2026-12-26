@@ -4,27 +4,30 @@ use gpui_component::{ActiveTheme, Icon, Sizable, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
 pub fn surface(cx: &App) -> Div {
+    let background = cx.theme().background;
+    let ink = cx.theme().foreground;
+    let radius = desktop_ui::dimensions(cx).composer_radius;
+    let sheen = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(radius.max(24.)))
+        .rounded_t(px(radius))
+        .bg(gpui::linear_gradient(
+            180.,
+            gpui::linear_color_stop(ink.opacity(0.022), 0.27),
+            gpui::linear_color_stop(ink.opacity(0.), 0.95),
+        ));
     material::elevated(column(), cx)
         .w_full()
         .min_w_0()
-        .rounded(px(25.))
+        .rounded(px(radius))
         .border_1()
-        .border_color(cx.theme().background)
-        .bg(gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(
-                cx.theme()
-                    .background
-                    .blend(cx.theme().foreground.opacity(0.03)),
-                0.,
-            ),
-            gpui::linear_color_stop(
-                cx.theme()
-                    .background
-                    .blend(cx.theme().foreground.opacity(0.004)),
-                0.36,
-            ),
-        ))
+        .border_color(background)
+        .bg(background.blend(ink.opacity(0.004)))
+        .relative()
+        .child(sheen)
 }
 
 pub fn attach_icon(cx: &App) -> desktop_ui::SystemIcon {

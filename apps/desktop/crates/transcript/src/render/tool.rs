@@ -1,96 +1,121 @@
-use super::chevron;
+use super::worked;
 use crate::{
     TranscriptEvent, TranscriptPane, media,
+    model::{Content, Key},
     rows::Row,
     tool::{Part, Tool},
     workflow::{Artwork, Integration},
 };
 use desktop_media::tool_icons;
-use desktop_ui::{Spinner, column, icon, muted, row};
+use desktop_ui::{Activate, column, icon, muted, row};
 use gpui::{AnyElement, Context, Div, Role, div, prelude::*, px};
-use gpui_component::{ActiveTheme, Sizable};
+use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 
 const CODEVISOR_MARK: &[u8] =
     include_bytes!("../../../../../../packages/swift/CodevisorUI/Symbols/codevisor-mark.svg");
 
 impl TranscriptPane {
+    pub(super) fn tool_group(
+        &self,
+        r: &Row,
+        label: &str,
+        latest: &Key,
+        expanded: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let Content::Tool(tool) = &r.turn.blocks[latest].content else {
+            unreachable!("a tool group ends in a tool call")
+        };
+        let active = r.turn.item.is_generating && !tool.settled() && !expanded;
+        let title = worked::line(self.tool_node(tool), Some(expanded), cx)
+            .child(worked::label(label, active, cx));
+        tool_button(r, title, label, expanded, cx)
+    }
+
     pub(super) fn tool(&self, r: &Row, tool: &Tool, cx: &mut Context<Self>) -> AnyElement {
-        let id = r.id.clone();
-        let expanded = self.disclosure.tools.contains(&id);
-        let has_children = r.turn.has_children(tool);
-        let expandable = tool.deferred.is_some() || !tool.parts.is_empty() || has_children;
+        let disclosure = self.disclosure.tool_state(r, tool);
         let title = if let Some(image) = r.image_activity(tool) {
-            super::cards::generation(image, id, expandable.then_some(expanded), cx)
-        } else if (self.host.is_some() || self.subagent.is_some())
+            super::cards::generation(image, r.id.clone(), disclosure, cx)
+        } else {
+            self.tool_header(r, tool, disclosure, cx)
+        };
+        if disclosure != Some(true) || !tool.has_details() {
+            return title;
+        }
+        let mut detail = column()
+            .min_w_0()
+            .w_full()
+            .gap(px(8.))
+            .pl(px(if r.timeline.is_some() {
+                worked::GUTTER
+            } else {
+                20.
+            }))
+            .when(r.timeline.is_some() && r.depth == 0, |d| {
+                d.pt(px(2.)).pb(px(6.))
+            })
+            .when(r.timeline.is_none() || r.depth > 0, |d| d.pt(px(6.)));
+        if let Some(request) = r.tool_request() {
+            detail = detail.child(self.load_control(request, "Load details", cx));
+        }
+        for (i, part) in tool.parts.iter().enumerate() {
+            detail = detail.child(self.part(part, i, &r.id, !tool.settled(), cx));
+        }
+        if tool.silent_command() {
+            detail = detail.child(muted("No output", cx).text_size(px(12.)).italic());
+        }
+        column()
+            .min_w_0()
+            .w_full()
+            .child(title)
+            .child(detail)
+            .into_any_element()
+    }
+
+    fn tool_header(
+        &self,
+        r: &Row,
+        tool: &Tool,
+        disclosure: Option<bool>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let leading = disclosure.filter(|_| r.depth == 0);
+        let title = if (self.host.is_some() || self.subagent.is_some())
             && let Some(agent) = self.history.open_agent(&r.turn, tool)
         {
-            self.subagent_header(r, tool, agent, expandable.then_some(expanded), cx)
+            if r.depth > 0 {
+                return self.subagent_header(r, tool, agent, disclosure, cx);
+            }
+            worked::line(tool_icon("agent"), leading, cx)
+                .child(self.subagent_header(r, tool, agent, None, cx))
         } else {
-            let title = self.tool_title(r, tool, expanded, cx);
-            if !expandable {
-                return title.into_any_element();
-            }
-            title
-                .id("tool")
-                .role(Role::Button)
-                .aria_label(tool.title.clone())
-                .when_some(tool.exit_code, |title, exit| {
-                    title.aria_value(format!("Exit {exit}"))
-                })
-                .aria_expanded(expanded)
-                .cursor_pointer()
-                .hover(|s| s.text_color(cx.theme().foreground))
-                .child(chevron(expanded))
-                .on_click(cx.listener(move |pane, _, _, cx| pane.toggle(&id, cx)))
-                .into_any_element()
+            let label = self
+                .tool_title(r, tool, disclosure == Some(true), cx)
+                .when_some(disclosure.filter(|_| r.depth > 0), |label, open| {
+                    label.child(worked::indicator(open))
+                });
+            worked::line(self.tool_node(tool), leading, cx).child(label)
         };
-        let mut stack = column().min_w_0().w_full().gap(px(6.)).child(title);
-        if expanded {
-            let mut detail = column().min_w_0().w_full().pl(px(20.)).gap(px(8.));
-            if let Some(request) = r.tool_request() {
-                detail = detail.child(self.load_control(request, "Load details", cx));
-            }
-            for (i, part) in tool.parts.iter().enumerate() {
-                detail = detail.child(self.part(part, i, &r.id, !tool.settled(), cx));
-            }
-            if tool.silent_command() {
-                detail = detail.child(muted("No output", cx).text_size(px(12.)).italic());
-            }
-            stack = stack.child(detail);
+        match disclosure {
+            Some(expanded) => tool_button(r, title, &tool.title, expanded, cx),
+            None => title.into_any_element(),
         }
-        stack.into_any_element()
+    }
+
+    fn tool_node(&self, tool: &Tool) -> AnyElement {
+        if let Some(integration) = &tool.integration {
+            return self.integration_icon(integration);
+        }
+        tool_icon(&tool.kind)
     }
 
     fn tool_title(&self, r: &Row, tool: &Tool, expanded: bool, cx: &Context<Self>) -> Div {
+        let active = !tool.settled() && r.turn.item.is_generating;
         let mut title = row()
             .gap(px(6.))
-            .w_full()
             .min_w_0()
-            .line_height(px(17.))
-            .text_color(cx.theme().muted_foreground);
-        let active = !tool.settled() && r.turn.item.is_generating;
-        if let Some(integration) = &tool.integration {
-            title = title.child(self.integration_icon(integration));
-        } else if active {
-            title = title.child(Spinner::new().xsmall());
-        } else {
-            title = title.child(icon(tool_icon(&tool.kind), 14.));
-        }
-        let label = div().min_w_0().truncate().child(tool.title.clone());
-        if active && tool.integration.is_some() && !cx.reduce_motion() {
-            use gpui::{Animation, AnimationExt};
-            let pulse = Animation::new(std::time::Duration::from_millis(1400))
-                .repeat_synced()
-                .with_max_fps(12.);
-            title = title.child(
-                label.with_animation("integration-activity", pulse, |label, t| {
-                    label.opacity(0.85 + 0.15 * (t * std::f32::consts::TAU).cos())
-                }),
-            );
-        } else {
-            title = title.child(label);
-        }
+            .child(worked::label(&tool.title, active, cx));
         if tool.added + tool.removed > 0 {
             title = title
                 .child(
@@ -128,24 +153,25 @@ impl TranscriptPane {
     }
 
     fn integration_icon(&self, integration: &Integration) -> AnyElement {
-        let display = |name| icon(name, 14.).into_any_element();
-        let remote = |source, symbol| {
-            tool_icons::view(&self.client, Some(source), symbol, 14.).into_any_element()
+        let remote = |source, symbol, side| {
+            tool_icons::view(&self.client, Some(source), symbol, side).into_any_element()
         };
         match integration {
-            Integration::Skills => display(IconName::BookOpen),
-            Integration::Discovery => display(IconName::Search),
+            Integration::Skills => worked::glyph("book", IconName::BookOpen),
+            Integration::Discovery => tool_icon("search"),
             Integration::Workflow { icon, .. } => match icon.as_deref() {
-                Some(Artwork::Site(icon)) => remote(icon, IconName::Globe),
-                Some(Artwork::App(icon)) => remote(icon, IconName::Monitor),
-                Some(Artwork::Mcp(icon)) => remote(icon, IconName::Network),
+                Some(Artwork::Site(icon)) => remote(icon, IconName::Globe, 12.),
+                Some(Artwork::App(icon)) => remote(icon, IconName::Monitor, 15.),
+                Some(Artwork::Mcp(icon)) => remote(icon, IconName::Network, 12.),
                 Some(Artwork::Codevisor) => gpui_component::Icon::default()
                     .data(CODEVISOR_MARK)
-                    .size(px(14.))
+                    .size(px(13.))
                     .into_any_element(),
-                Some(Artwork::Browser) => display(IconName::Globe),
-                Some(Artwork::Computer) => display(IconName::Monitor),
-                Some(Artwork::Plugin) | None => display(IconName::Puzzle),
+                Some(Artwork::Browser) => worked::glyph("globe", IconName::Globe),
+                Some(Artwork::Computer) => worked::glyph("display", IconName::Monitor),
+                Some(Artwork::Plugin) | None => {
+                    worked::glyph("puzzlepiece.extension", IconName::Puzzle)
+                }
             },
         }
     }
@@ -212,6 +238,29 @@ impl TranscriptPane {
     }
 }
 
+fn tool_button(
+    r: &Row,
+    title: Div,
+    label: &str,
+    expanded: bool,
+    cx: &Context<TranscriptPane>,
+) -> AnyElement {
+    let id = r.id.clone();
+    let tool = r.tool();
+    title
+        .id(if tool.is_some() { "tool" } else { "tool-group" })
+        .role(Role::Button)
+        .aria_label(label.to_owned())
+        .when_some(tool.and_then(|tool| tool.exit_code), |title, exit| {
+            title.aria_value(format!("Exit {exit}"))
+        })
+        .aria_expanded(expanded)
+        .cursor_pointer()
+        .hover(|s| s.text_color(cx.theme().foreground))
+        .on_activate(cx.listener(move |pane, _, _, cx| pane.toggle(&id, cx)))
+        .into_any_element()
+}
+
 fn link_row(image: IconName, label: String, cx: &gpui::App) -> Div {
     row()
         .gap(px(6.))
@@ -222,17 +271,20 @@ fn link_row(image: IconName, label: String, cx: &gpui::App) -> Div {
         .child(div().truncate().child(label))
 }
 
-fn tool_icon(kind: &str) -> IconName {
-    match kind {
-        "execute" => IconName::Terminal,
-        "read" => IconName::BookOpen,
-        "edit" | "move" | "delete" => IconName::FilePen,
-        "web_search" | "fetch" => IconName::Globe,
-        "image_generation" => IconName::Image,
-        "search" => IconName::Search,
-        "think" => IconName::Brain,
-        "agent" | "subagent" => IconName::Bot,
-        "question" => IconName::MessageSquareQuote,
-        _ => IconName::Wrench,
-    }
+fn tool_icon(kind: &str) -> AnyElement {
+    let (symbol, fallback) = match kind {
+        "execute" => ("terminal", IconName::Terminal),
+        "read" => ("doc.text", IconName::FileText),
+        "edit" => ("pencil", IconName::FilePen),
+        "move" => ("arrow.right.doc.on.clipboard", IconName::FilePen),
+        "delete" => ("trash", IconName::Trash),
+        "fetch" => ("globe", IconName::Globe),
+        "image_generation" => ("photo", IconName::Image),
+        "search" | "web_search" => ("magnifyingglass", IconName::Search),
+        "think" => ("brain", IconName::Brain),
+        "agent" | "subagent" => ("wand.and.sparkles", IconName::WandSparkles),
+        "question" => ("questionmark.bubble", IconName::MessageSquareQuote),
+        _ => ("wrench.and.screwdriver", IconName::Wrench),
+    };
+    worked::glyph(symbol, fallback)
 }

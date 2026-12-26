@@ -1,0 +1,12 @@
+{
+  "launchWidth": 720,
+  "launchHeading": 26,
+  "launchHeadingGap": 14,
+  "composerRadius": 25,
+  "composerPadding": 11,
+  "composerGap": 10,
+  "dockTop": 24,
+  "panelButton": 38,
+  "panelSymbol": 20,
+  "modeWidth": 114
+}

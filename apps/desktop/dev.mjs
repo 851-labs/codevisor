@@ -12,7 +12,29 @@ const cwd = fileURLToPath(new URL(".", import.meta.url))
 const repo = resolve(cwd, "../..")
 const [command = "run", ...args] = process.argv.slice(2)
 if (command === "run") await launch()
-else if (command === "bundle") await bundle()
+else if (command === "test-ui") {
+  const packages = [
+    "codevisor-desktop",
+    "desktop-ui",
+    "desktop-chat",
+    "desktop-browser",
+    "desktop-transcript",
+    "desktop-inspector"
+  ]
+  run(
+    "cargo",
+    [
+      "test",
+      "--locked",
+      "--all-features",
+      "--bins",
+      "--lib",
+      ...packages.flatMap((name) => ["-p", name]),
+      ...args
+    ],
+    buildEnvironment(process.env)
+  )
+} else if (command === "bundle") await bundle()
 else if (command === "run-package") {
   const { packageLaunch } = await import("./dev-package.mjs")
   const { executable, env } = packageLaunch(args)
@@ -41,6 +63,7 @@ async function launch() {
       welcome: { type: "boolean" },
       "local-server": { type: "boolean" },
       "software-rendering": { type: "boolean" },
+      "live-layout": { type: "boolean" },
       "no-build": { type: "boolean" },
       profile: { type: "string" },
       release: { type: "boolean" },
@@ -48,6 +71,8 @@ async function launch() {
     }
   })
   validateLocalOptions(values)
+  if (values["live-layout"] && values.release)
+    throw new Error("--live-layout requires a debug build.")
   if (values.welcome && (values.server || values.connect)) {
     throw new Error("Choose one of --welcome, --connect or --server.")
   }
@@ -109,6 +134,9 @@ function developmentBinary(values) {
 }
 
 function configureRendering(values, environment) {
+  delete environment.CODEVISOR_DESKTOP_LIVE_LAYOUT
+  if (values["live-layout"])
+    environment.CODEVISOR_DESKTOP_LIVE_LAYOUT = join(cwd, "dimensions.json")
   if (!values["software-rendering"]) return
   if (process.platform !== "linux") throw new Error("--software-rendering requires Linux")
   Object.assign(environment, softwareRendering(environment))

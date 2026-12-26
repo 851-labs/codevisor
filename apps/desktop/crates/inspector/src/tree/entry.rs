@@ -1,12 +1,16 @@
 use super::{Edit, Entry, Tree};
 use crate::{paths, widgets::label};
-use desktop_ui::{icon, row};
+use desktop_ui::{icon, material, row, system_icon};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, Sizable, input::Input};
 use gpui_kit_assets::IconName as I;
 
 const ROW_GAP: Pixels = px(1.);
 pub(super) const ROW_STEP: Pixels = px(23.);
+
+fn disclosure_padding(scale: f32) -> Pixels {
+    px((3.5 * scale).round() / scale)
+}
 
 impl Entry {
     pub(super) fn row_id(&self) -> ElementId {
@@ -23,7 +27,13 @@ struct Selection {
 }
 
 impl Tree {
-    pub(super) fn entry_row(&self, index: usize, focused: bool, cx: &App) -> Stateful<Div> {
+    pub(super) fn entry_row(
+        &self,
+        index: usize,
+        focused: bool,
+        scale: f32,
+        cx: &App,
+    ) -> Stateful<Div> {
         let item = &self.model.rows[index];
         let entry = &item.entry;
         let open = !self.model.searching && self.model.open.contains(&entry.path);
@@ -32,7 +42,7 @@ impl Tree {
         let secondary = if highlighted {
             cx.theme().primary_foreground.opacity(0.75)
         } else {
-            cx.theme().muted_foreground
+            material::secondary(cx)
         };
         let title = if self.model.searching {
             paths::relative(&self.model.root, &entry.path)
@@ -50,14 +60,19 @@ impl Tree {
             .relative()
             .w_full()
             .h(ROW_STEP)
+            .pb(ROW_GAP)
             .min_w_0()
             .pl(px(4. + 14. * item.depth as f32))
             .pr(px(6.))
             .text_size(px(13.))
             .cursor_pointer()
-            .when(highlighted, |s| s.text_color(cx.theme().primary_foreground))
+            .text_color(if highlighted {
+                cx.theme().primary_foreground
+            } else {
+                material::label(cx)
+            })
             .child(background(selection, cx))
-            .child(self.disclosure(entry, open).text_color(secondary))
+            .child(self.disclosure(entry, open, scale).text_color(secondary))
             .child(
                 div()
                     .flex_none()
@@ -75,19 +90,28 @@ impl Tree {
             })
     }
 
-    fn disclosure(&self, entry: &Entry, open: bool) -> Div {
-        let slot = row().size(px(10.)).flex_none().justify_center().mr(px(3.5));
+    fn disclosure(&self, entry: &Entry, open: bool, scale: f32) -> Div {
+        let slot = row()
+            .size(px(10.))
+            .flex_none()
+            .justify_center()
+            .mr(disclosure_padding(scale));
         if !entry.is_directory {
             return slot;
         }
-        let glyph = if self.loading.contains_key(&entry.path) {
-            I::LoaderCircle
-        } else if open {
-            I::ChevronDown
+        if self.loading.contains_key(&entry.path) {
+            return slot.child(icon(I::LoaderCircle, 13.));
+        }
+        let (name, fallback) = if open {
+            ("chevron.down", I::ChevronDown)
         } else {
-            I::ChevronRight
+            ("chevron.right", I::ChevronRight)
         };
-        slot.child(icon(glyph, 13.))
+        slot.child(
+            system_icon(name, fallback, 10)
+                .points(10)
+                .weight(FontWeight::SEMIBOLD),
+        )
     }
 
     fn rename_field(&self, cx: &App) -> Stateful<Div> {
@@ -123,13 +147,11 @@ fn background(selection: Option<Selection>, cx: &App) -> Div {
             .rounded(px(6.))
             .group_hover("file-entry", |s| s.bg(cx.theme().foreground.opacity(0.05)));
     };
-    let (fill, divider) = if look.emphasized {
-        (cx.theme().primary, white().opacity(0.18))
+    let fill = material::list_selection(look.emphasized, cx);
+    let divider = if look.emphasized {
+        white().opacity(0.18)
     } else {
-        (
-            cx.theme().foreground.opacity(0.11),
-            cx.theme().foreground.opacity(0.06),
-        )
+        material::label(cx).opacity(0.06)
     };
     background
         .bg(fill)
@@ -197,6 +219,16 @@ pub(super) fn file_icon(entry: &Entry, size: f32, cx: &App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::Entry;
+
+    #[test]
+    fn file_labels_align_to_physical_pixels_including_fractional_scales() {
+        use super::disclosure_padding;
+        use gpui::px;
+        assert_eq!(disclosure_padding(1.), px(4.));
+        assert_eq!(disclosure_padding(1.25) * 1.25, px(4.));
+        assert_eq!(disclosure_padding(1.5) * 1.5, px(5.));
+        assert_eq!(disclosure_padding(2.), px(3.5));
+    }
 
     #[test]
     fn actions_identify_the_path_and_kind_even_after_a_listing_moves() {

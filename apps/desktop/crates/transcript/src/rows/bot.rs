@@ -171,6 +171,7 @@ fn parse(value: &Option<String>) -> Option<Moment> {
 fn line(turn: &Arc<Turn>, key: &str, kind: Kind) -> Line {
     Line::Message(Row {
         id: turn.row_id(key),
+        timeline: None,
         earlier_history: None,
         turn: turn.clone(),
         kind,

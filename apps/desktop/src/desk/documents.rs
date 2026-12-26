@@ -5,6 +5,7 @@ mod rename;
 
 use super::{
     Desk,
+    inspect::FileContext,
     panes::Content,
     workspace::{Checkout, FocusRequest, Tab},
 };
@@ -12,7 +13,7 @@ use crate::profile::Preview;
 use desktop_core::{navigation::Pane, segment};
 use desktop_inspector::{FilePane, FileRoute};
 use desktop_ui::run_in;
-use gpui::{App, Context, Window};
+use gpui::{App, Context, EntityId, WeakEntity, Window};
 pub(super) use model::Queue;
 use model::{Mode, Plan, Request, document};
 use uuid::Uuid;
@@ -28,18 +29,56 @@ pub(super) fn retarget<'a>(previous: &Pane, current: &'a Pane) -> Option<&'a str
         .then_some(path)
 }
 
+pub(super) enum FileOrigin {
+    Pane(String),
+    Inspector(EntityId),
+}
+
+impl FileOrigin {
+    fn opening<'a>(&self, route: &'a FileRoute) -> Option<(&'a str, Mode)> {
+        match route {
+            FileRoute::Preview(path) => Some((path, Mode::Preview)),
+            FileRoute::Navigate(path) => match self {
+                Self::Pane(id) => Some((path, Mode::Navigate(id.clone()))),
+                Self::Inspector(_) => None,
+            },
+            FileRoute::Reveal {
+                path,
+                line,
+                rendered,
+            } => Some((
+                path,
+                Mode::Reveal {
+                    line: *line,
+                    rendered: *rendered,
+                },
+            )),
+            FileRoute::Pin(_) | FileRoute::Renamed { .. } => None,
+        }
+    }
+
+    fn context(&self, desk: &Desk) -> Option<FileContext> {
+        match self {
+            Self::Pane(id) if desk.current()?.id == *id => Some(FileContext::Document),
+            Self::Inspector(id) if desk.inspector.as_ref()?.view.entity_id() == *id => {
+                Some(FileContext::Inspector)
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Desk {
     pub(super) fn document_handler(
         workspace: &str,
-        origin: Option<String>,
-        cx: &Context<Desk>,
+        origin: FileOrigin,
+        owner: WeakEntity<Self>,
     ) -> impl Fn(&FileRoute, &mut Window, &mut App) + use<> {
-        let owner = cx.weak_entity();
         let ws = workspace.to_owned();
         move |route, window, cx| {
             let _ = owner.update(cx, |desk, cx| match route {
                 FileRoute::Pin(path) => {
-                    if let Some(id) = &origin
+                    if let FileOrigin::Pane(id) = &origin
                         && desk
                             .state
                             .previews
@@ -61,26 +100,16 @@ impl Desk {
                     );
                 }
                 _ if desk.state.selected.as_ref() != Some(&ws) => {}
-                FileRoute::Preview(path) => desk.open_path(path, Mode::Preview, window, cx),
-                FileRoute::Navigate(path) => {
-                    if let Some(id) = &origin {
-                        desk.open_path(path, Mode::Navigate(id.clone()), window, cx);
-                    }
-                }
-                FileRoute::Reveal {
-                    path,
-                    line,
-                    rendered,
-                } => {
-                    desk.open_path(
-                        path,
-                        Mode::Reveal {
-                            line: *line,
-                            rendered: *rendered,
-                        },
-                        window,
-                        cx,
-                    );
+                route => {
+                    let Some(checkout) =
+                        origin.context(desk).and_then(|source| source.active(desk))
+                    else {
+                        return;
+                    };
+                    let Some((path, mode)) = origin.opening(route) else {
+                        return;
+                    };
+                    desk.open_in_checkout(checkout, path, mode, window, cx);
                 }
             });
         }
@@ -153,10 +182,12 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_path(&path, Mode::Keep, window, cx);
+        if let Some(checkout) = self.file_checkout() {
+            self.open_checkout_document(checkout, &path, window, cx);
+        }
     }
 
-    pub(super) fn edit_change(
+    pub(super) fn open_checkout_document(
         &mut self,
         checkout: Checkout,
         path: &str,
@@ -164,12 +195,6 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         self.open_in_checkout(checkout, path, Mode::Keep, window, cx);
-    }
-
-    fn open_path(&mut self, path: &str, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(checkout) = self.file_checkout() {
-            self.open_in_checkout(checkout, path, mode, window, cx);
-        }
     }
 
     fn open_in_checkout(

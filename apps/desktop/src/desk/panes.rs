@@ -279,7 +279,11 @@ impl Desk {
                     pane.resource_id.clone()
                 };
                 let cwd = cwd?;
-                let route = Self::document_handler(&pane.workspace_id, Some(pane.id.clone()), cx);
+                let route = Self::document_handler(
+                    &pane.workspace_id,
+                    super::documents::FileOrigin::Pane(pane.id.clone()),
+                    cx.weak_entity(),
+                );
                 let view = cx.new(|cx| {
                     FilePane::new_with_profile(
                         client,

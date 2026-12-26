@@ -1,12 +1,12 @@
-use super::chevron;
+use super::worked;
 use crate::{
     TranscriptPane,
     rows::{self, Row},
 };
 use chrono::Utc;
-use desktop_ui::{column, muted, row};
+use desktop_ui::{Activate, Spinner, column, muted, row};
 use gpui::{AnyElement, Context, Role, prelude::*, px, rgb};
-use gpui_component::ActiveTheme;
+use gpui_component::{ActiveTheme, Sizable};
 
 impl TranscriptPane {
     pub(super) fn user_message(
@@ -66,24 +66,40 @@ impl TranscriptPane {
         };
         let title = rows::worked(&message.turn, implementation, Utc::now());
         let label = row()
+            .w_full()
             .gap(px(6.))
-            .line_height(px(18.))
+            .min_h(px(worked::LINE_HEIGHT))
+            .line_height(px(worked::LINE_HEIGHT))
             .text_size(px(12.))
             .text_color(color)
             .child(title.clone());
-        let Some(expanded) = expanded else {
-            return label.into_any_element();
+        let request = message.worked_request();
+        let loading = request
+            .as_ref()
+            .is_some_and(|request| self.pending.contains(request));
+        let header = if let Some(expanded) = expanded {
+            let id = message.id.clone();
+            label
+                .id("disclosure")
+                .role(Role::Button)
+                .aria_label(title)
+                .aria_expanded(expanded)
+                .cursor_pointer()
+                .hover(|s| s.text_color(cx.theme().foreground))
+                .when(loading, |d| d.child(Spinner::new().xsmall()))
+                .when(!loading, |d| d.child(worked::indicator(expanded)))
+                .on_activate(cx.listener(move |pane, _, _, cx| pane.toggle(&id, cx)))
+                .into_any_element()
+        } else {
+            label.into_any_element()
         };
-        let id = message.id.clone();
-        label
-            .id("disclosure")
-            .role(Role::Button)
-            .aria_label(title)
-            .aria_expanded(expanded)
-            .cursor_pointer()
-            .hover(|s| s.text_color(cx.theme().foreground))
-            .child(row().opacity(0.5).child(chevron(expanded)))
-            .on_click(cx.listener(move |pane, _, _, cx| pane.toggle(&id, cx)))
+        let Some(request) = request.filter(|r| self.errors.contains_key(r)) else {
+            return header;
+        };
+        column()
+            .gap(px(6.))
+            .child(header)
+            .child(self.load_control(request, "Show earlier work", cx))
             .into_any_element()
     }
 }

@@ -28,12 +28,7 @@ fn history() -> History {
 
 fn stream_next(turn: &mut Turn, index: u64, final_answer: bool) {
     let mut entry = patch(&index.to_string(), index, "Step", 0, 4);
-    entry["phase"] = if final_answer {
-        "final_answer"
-    } else {
-        "commentary"
-    }
-    .into();
+    entry["phase"] = if final_answer { "final" } else { "commentary" }.into();
     turn.live(index, &entry).unwrap();
 }
 
@@ -76,14 +71,19 @@ fn new_work_and_final_answers_match_the_complete_chat_and_archive() {
                 if expanded {
                     disclosure.tools.insert("turn:planning:history".into());
                 }
-                update(&log, &next, chat, &disclosure).unwrap();
+                let rows = update(&log, &next, chat, &disclosure).unwrap();
+                if index == 9 {
+                    assert!(rows.iter().any(|line| line.id() == "turn:entry:message::8"));
+                    assert!(rows.last().unwrap().message().unwrap().timeline.is_none());
+                }
             }
         }
         log = next;
     }
     let mut finished = log.clone();
     finished.turn_mut("turn").unwrap().item.is_generating = false;
-    update(&log, &finished, true, &Disclosure::default()).unwrap();
+    let rows = update(&log, &finished, true, &Disclosure::default()).unwrap();
+    assert!(!rows.iter().any(|line| line.id() == "turn:entry:message::8"));
 }
 
 #[test]

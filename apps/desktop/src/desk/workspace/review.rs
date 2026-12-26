@@ -92,7 +92,7 @@ impl Desk {
             }
             WorkspaceChange::Edit(_) => {
                 if let Some(path) = change.path(&checkout.root) {
-                    self.edit_change(checkout, &path, window, cx);
+                    self.open_checkout_document(checkout, &path, window, cx);
                 }
             }
         }

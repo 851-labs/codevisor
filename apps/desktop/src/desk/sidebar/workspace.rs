@@ -1,13 +1,13 @@
-use super::keyboard::{Controls, SidebarButton, Slot};
 use super::{
     Action, Desk, Row,
     activity::{Status, WorkspaceActivity},
+    keyboard::{Controls, RowControls, SidebarButton, Slot},
+    rows::{LEADING, Label, Trailing, action_button},
 };
-use crate::controls::tool;
 use desktop_core::navigation::{Pane, PullRequest, Workspace};
-use desktop_ui::{icon, row};
+use desktop_ui::SystemIcon;
 use gpui::{
-    App, Context, Div, HighlightStyle, Hsla, MouseButton, Stateful, StyledText, Window, div,
+    App, Context, Div, HighlightStyle, Hsla, MouseButton, Role, Stateful, StyledText, Window, div,
     prelude::*, px,
 };
 use gpui_component::ActiveTheme;
@@ -25,14 +25,36 @@ enum Button {
 }
 
 impl Button {
-    fn appearance(self) -> (Slot, &'static str, IconName) {
+    fn appearance(self) -> (Slot, &'static str, &'static str, IconName) {
         match self {
-            Self::Pin(false) => (Slot::Pin, "Pin", IconName::Pin),
-            Self::Pin(true) => (Slot::Pin, "Unpin", IconName::PinOff),
-            Self::Rename => (Slot::Rename, "Rename", IconName::Pencil),
-            Self::Archive => (Slot::Archive, "Archive", IconName::Archive),
-            Self::Restore => (Slot::Restore, "Restore", IconName::ArchiveRestore),
+            Self::Pin(false) => (Slot::Pin, "Pin", "pin", IconName::Pin),
+            Self::Pin(true) => (Slot::Pin, "Unpin", "pin.slash", IconName::PinOff),
+            Self::Rename => (Slot::Rename, "Rename", "pencil", IconName::Pencil),
+            Self::Archive => (Slot::Archive, "Archive", "archivebox", IconName::Archive),
+            Self::Restore => (
+                Slot::Restore,
+                "Restore",
+                "arrow.uturn.backward",
+                IconName::ArchiveRestore,
+            ),
         }
+    }
+
+    fn control(
+        self,
+        title: &str,
+        target: Row,
+        keys: &mut Controls,
+        cx: &Context<Desk>,
+    ) -> Stateful<Div> {
+        let (slot, label, symbol, icon) = self.appearance();
+        let button = action_button(label, label, format!("{label} {title}"), symbol, icon, cx)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_sidebar_action(cx, move |desk, _, w, cx| {
+                cx.stop_propagation();
+                self.activate(&target, desk, w, cx);
+            });
+        keys.named_action(slot, button, cx)
     }
 
     fn activate(self, target: &Row, desk: &mut Desk, window: &mut Window, cx: &mut Context<Desk>) {
@@ -84,7 +106,6 @@ pub(super) struct WorkspaceRow<'a> {
     pub status: Option<Status>,
     pub workspace: &'a Workspace,
     pub target: &'a Row,
-    pub selected: bool,
     pub main: Option<&'a Pane>,
     pub pull_request: Option<&'a PullRequest>,
     pub show_machine: bool,
@@ -103,12 +124,21 @@ fn row_value(selected: bool, archived: bool, pinned: bool) -> Option<&'static st
 }
 
 impl WorkspaceRow<'_> {
+    fn title(&self) -> &str {
+        if self.workspace.name.is_empty() {
+            "Workspace"
+        } else {
+            &self.workspace.name
+        }
+    }
+
     fn label(
         &self,
         tabs: &super::tabs::WorkspaceTabs<'_>,
         subtitle: Subtitle,
+        selected: bool,
         cx: &Context<Desk>,
-    ) -> gpui::Stateful<Div> {
+    ) -> Stateful<Div> {
         let workspace = self.workspace;
         let target = if tabs.main.is_some() {
             Row::new(self.target.at.connection, workspace, tabs.main)
@@ -116,37 +146,13 @@ impl WorkspaceRow<'_> {
             self.target.clone()
         };
         let id = format!("{}-{}", self.owner.machine.id, workspace.id);
-        let unread = matches!(self.activity, WorkspaceActivity::Chat(chat)
-            if (chat.unread_count > 0 || chat.display_state() == "unread") &&
-                (chat.is_detached || chat.created_by_agent_id.is_none() || chat.created_by_agent_machine_id.is_none()));
-        let mark = match self.status {
-            Some(Status::SettingUp | Status::Working(_)) => super::rows::starting(cx),
-            Some(status) if status != Status::Waiting || !unread => icon(status.icon(), 16.)
-                .text_color(status.color(cx))
-                .into_any_element(),
-            _ if unread => icon(IconName::CircleDot, 16.)
-                .text_color(cx.theme().primary)
-                .into_any_element(),
-            _ => {
-                let mark = match self.activity {
-                    _ if workspace.is_archived => icon(IconName::Archive, 16.),
-                    WorkspaceActivity::Chat(session) => {
-                        desktop_icons::harness(&session.harness_id, 16.)
-                    }
-                    _ => icon(IconName::Grid2x2, 16.),
-                };
-                mark.text_color(cx.theme().muted_foreground)
-                    .into_any_element()
-            }
-        };
-        super::rows::sidebar_row(
-            format!("workspace-{id}"),
-            &workspace.name,
-            subtitle,
-            self.selected,
-            mark,
-            cx,
-        )
+        Label {
+            title: self.title(),
+            subtitle: Some(subtitle),
+            archived: workspace.is_archived,
+            ..Default::default()
+        }
+        .render(format!("workspace-{id}"), selected, self.mark(cx), cx)
         .when_some(self.status, |line, status| {
             line.aria_description(status.title())
         })
@@ -155,23 +161,47 @@ impl WorkspaceRow<'_> {
         })
     }
 
+    fn mark(&self, cx: &App) -> gpui::AnyElement {
+        let unread = matches!(self.activity, WorkspaceActivity::Chat(chat)
+            if (chat.unread_count > 0 || chat.display_state() == "unread") &&
+                (chat.is_detached || chat.created_by_agent_id.is_none() || chat.created_by_agent_machine_id.is_none()));
+        match self.status {
+            Some(Status::SettingUp | Status::Working(_)) => super::rows::starting(cx),
+            Some(status) if status != Status::Waiting || !unread => {
+                status.icon().color(status.color(cx)).into_any_element()
+            }
+            _ if unread => div()
+                .id("unread")
+                .role(Role::Status)
+                .aria_label("Unread")
+                .rounded_full()
+                .size(px(10.))
+                .bg(cx.theme().primary)
+                .into_any_element(),
+            _ if self.workspace.is_archived => LEADING
+                .symbol("archivebox", IconName::Archive)
+                .into_any_element(),
+            _ => match self.activity {
+                WorkspaceActivity::Chat(session) => {
+                    desktop_icons::harness(&session.harness_id, LEADING.glyph.into())
+                        .into_any_element()
+                }
+                _ => LEADING
+                    .symbol("square.grid.2x2.fill", IconName::Grid2x2)
+                    .into_any_element(),
+            },
+        }
+    }
+
     pub fn render(
         &self,
         tabs: &super::tabs::WorkspaceTabs<'_>,
         subtitle: Subtitle,
-        keys: &mut Controls,
+        controls: RowControls<'_>,
         cx: &Context<Desk>,
     ) -> Stateful<Div> {
         let desk = self.owner;
         let ws = self.workspace;
-        let line = self
-            .label(tabs, subtitle, cx)
-            .when_some(self.pull_request, |line, pr| {
-                line.child(super::git::badge(self.target, pr, keys, cx))
-            })
-            .when(self.show_machine, |line| {
-                line.child(desk.machine_detail(&ws.id, cx))
-            });
         let runner = desk.client.is_runner();
         let pinned = desk.state.pinned.contains(&ws.id);
         let available = !desk.loading && desk.offline.is_none();
@@ -193,41 +223,29 @@ impl WorkspaceRow<'_> {
                 archive: manage && idle,
             }
         };
-        let mut line = line.when_some(
-            row_value(self.selected, ws.is_archived, pinned),
-            |d, value| d.aria_value(value),
-        );
-        let mut tools = row()
-            .id("workspace-actions")
-            .flex_none()
-            .justify_end()
-            .overflow_hidden()
-            .w_0();
-        let mut width = 0.;
+
+        let value = row_value(controls.selected, ws.is_archived, pinned);
+        let line = self
+            .label(tabs, subtitle, controls.selected, cx)
+            .when_some(value, |d, value| d.aria_value(value));
+        let mut trailing = Trailing::default();
+        if let Some(pr) = self.pull_request {
+            super::git::badge(self.target, pr, &mut trailing, controls.keys, cx);
+        }
+        if self.show_machine {
+            trailing.property(desk.machine_detail(&ws.id, cx));
+        }
+
         for button in lifecycle.buttons() {
             let target = match (button, primary) {
                 (Button::Rename, Some(pane)) => Row::new(self.target.at.connection, ws, Some(pane)),
                 _ => self.target.clone(),
             };
-            let (slot, label, icon) = button.appearance();
-            let control = tool(label, label, icon, cx)
-                .aria_label(format!("{label} {}", ws.name))
-                .size(px(22.))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_sidebar_action(cx, move |desk, _, w, cx| {
-                    cx.stop_propagation();
-                    button.activate(&target, desk, w, cx);
-                });
-            tools = tools.child(keys.named_action(slot, control, cx));
-            width += 22.;
+            trailing.action(button.control(self.title(), target, controls.keys, cx));
         }
-        if width > 0. {
-            let tools = tools
-                .when(keys.show_action(), |t| t.w(px(width)))
-                .group_hover("workspace-row", |t| t.w(px(width)));
-            line = line.group("workspace-row").child(tools);
-        }
-        line
+        controls
+            .primary(line, cx)
+            .children(trailing.layout(controls.reveal, ws.is_archived))
     }
 }
 
@@ -260,15 +278,20 @@ impl Status {
         }
     }
 
-    fn icon(self) -> IconName {
+    fn icon(self) -> SystemIcon {
         match self {
-            Self::Input => IconName::MessageCircleQuestionMark,
-            Self::Approval => IconName::Hand,
-            Self::Limited => IconName::Gauge,
-            Self::Failed => IconName::TriangleAlert,
-            Self::Waiting => IconName::Hourglass,
-            Self::SettingUp => IconName::Hammer,
-            Self::Working(_) => IconName::Zap,
+            Self::Input => LEADING.symbol(
+                "questionmark.bubble.fill",
+                IconName::MessageCircleQuestionMark,
+            ),
+            Self::Approval => LEADING.symbol("hand.raised.fill", IconName::Hand),
+            Self::Limited => LEADING.symbol("gauge.with.dots.needle.100percent", IconName::Gauge),
+            Self::Failed => {
+                LEADING.symbol("exclamationmark.triangle.fill", IconName::TriangleAlert)
+            }
+            Self::Waiting => LEADING.symbol("hourglass", IconName::Hourglass),
+            Self::SettingUp => LEADING.symbol("hammer.fill", IconName::Hammer),
+            Self::Working(_) => LEADING.symbol("bolt.fill", IconName::Zap),
         }
     }
 }

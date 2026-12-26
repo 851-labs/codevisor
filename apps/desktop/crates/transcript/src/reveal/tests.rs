@@ -75,10 +75,7 @@ fn expands_the_hidden_group_in_the_correct_plan_section_only() {
         ])
     );
     let (_, recent) = show(&mut ToolReveal::new("recent"), &history);
-    assert_eq!(
-        recent.tools,
-        HashSet::from(["turn:group:tool:recent".into()])
-    );
+    assert!(recent.tools.is_empty());
 }
 
 #[test]

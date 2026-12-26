@@ -358,24 +358,6 @@ impl TranscriptPane {
     fn install_history(&mut self, mut history: History, cx: &mut Context<Self>) {
         history.questions.reconcile(&self.history.questions);
         history.settle_pending();
-        for old in self
-            .history
-            .turns
-            .iter()
-            .rev()
-            .filter(|t| t.item.is_generating)
-        {
-            if let Some(new) = history
-                .turns
-                .iter()
-                .rev()
-                .find(|t| t.item.id == old.item.id)
-                && old.live_work()
-                && !new.live_work()
-            {
-                self.disclosure.finish_live_work(old);
-            }
-        }
         self.ready = true;
         let previous = std::mem::replace(&mut self.history, history);
         self.schedule_usage_update(cx);
@@ -416,11 +398,7 @@ impl TranscriptPane {
     fn load_visible(&mut self, line: &Line, cx: &mut Context<Self>) {
         let request = match line {
             Line::Setup(setup) => setup.request(self),
-            Line::Message(row)
-                if row.kind == Kind::Earlier && row.turn.earlier.as_deref() == Some("latest") =>
-            {
-                Some(Request::Details(row.turn.item.id.clone(), "latest".into()))
-            }
+            Line::Message(row) if matches!(row.kind, Kind::Header { .. }) => row.worked_request(),
             Line::Message(row) if self.disclosure.tools.contains(&row.id) => row.tool_request(),
             _ => None,
         };
@@ -450,6 +428,19 @@ impl TranscriptPane {
 }
 
 impl Row {
+    fn worked_request(&self) -> Option<Request> {
+        let Kind::Header {
+            implementation,
+            expanded: true,
+            ..
+        } = self.kind
+        else {
+            return None;
+        };
+        let cursor = self.turn.worked_cursor(implementation)?;
+        (cursor == "latest").then(|| Request::Details(self.turn.item.id.clone(), cursor.into()))
+    }
+
     fn tool_request(&self) -> Option<Request> {
         let Kind::Block(key) = &self.kind else {
             return None;

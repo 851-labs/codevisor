@@ -23,7 +23,7 @@ impl BrowserPane {
         let capsule = |element: Div| {
             element
                 .when(titlebar.is_some(), desktop_ui::titlebar_control)
-                .h(px(if titlebar.is_some() { 34. } else { 32. }))
+                .h(px(32.))
                 .rounded_full()
                 .border_1()
                 .border_color(border)
@@ -41,7 +41,7 @@ impl BrowserPane {
         let location = capsule(row())
             .flex_1()
             .min_w_0()
-            .max_w(px(if titlebar.is_some() { 600. } else { 720. }))
+            .max_w(px(720.))
             .when(controls.editing, |d| d.pl(px(14.)))
             .when(!controls.editing, |d| d.child(self.link_handle(cx)))
             .when(controls.editing, |d| d.border_color(cx.theme().ring))

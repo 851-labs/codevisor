@@ -102,17 +102,17 @@ impl Render for Launcher {
         let form = column()
             .w_full()
             .min_w_0()
-            .max_w(px(720.))
+            .max_w(px(desktop_ui::dimensions(cx).launch_width))
             .gap(px(8.))
             .when(writing, |form| form.child(self.opening(cx)))
             .when(!writing, |form| {
                 form.child(
                     div()
                         .text_center()
-                        .text_size(px(26.))
+                        .text_size(px(desktop_ui::dimensions(cx).launch_heading))
                         .line_height(px(30.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .mb(px(14.))
+                        .mb(px(desktop_ui::dimensions(cx).launch_heading_gap))
                         .child("What should we build?"),
                 )
             })
@@ -279,8 +279,8 @@ impl Launcher {
             );
         let card = desktop_chat::composer_surface(cx)
             .relative()
-            .p(px(11.))
-            .gap(px(10.))
+            .p(px(desktop_ui::dimensions(cx).composer_padding))
+            .gap(px(desktop_ui::dimensions(cx).composer_gap))
             .flex_none()
             .child(input)
             .child(self.toolbar(cx))
