@@ -22,8 +22,24 @@ fn resizing_through_the_two_thresholds_leaves_an_independent_margin_for_each_col
 }
 
 #[test]
-fn only_one_drawer_opens_and_narrow_windows_keep_docked_preferences() {
+fn first_launch_keeps_both_panels_out_of_the_new_chat() {
     let mut state = ServerState::default();
+    let mut panels = Panels::new(1280.);
+    assert!(!panels.visible(Sidebar, &state));
+    assert!(!panels.visible(Inspector, &state));
+    panels.update(600.);
+    panels.set(Sidebar, true, &mut state);
+    assert!(panels.visible(Sidebar, &state));
+    panels.update(1280.);
+    assert!(!panels.visible(Sidebar, &state));
+}
+
+#[test]
+fn only_one_drawer_opens_and_narrow_windows_keep_docked_preferences() {
+    let mut state = ServerState {
+        sidebar: true,
+        ..Default::default()
+    };
     let mut panels = Panels::new(540.);
     assert!(!panels.visible(Sidebar, &state));
     panels.set(Sidebar, true, &mut state);

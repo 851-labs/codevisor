@@ -183,11 +183,20 @@ impl Owner {
     }
 
     pub fn server_state(&self, prefs: &super::Preferences) -> super::ServerState {
-        prefs
+        let mut state = prefs
             .servers
             .get(&self.state_key())
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        self.restore_panels(&mut state, prefs);
+        state
+    }
+
+    pub fn restore_panels(&self, state: &mut super::ServerState, prefs: &super::Preferences) {
+        if let Some(memory) = prefs.sidebar.get(self.direct_origin()) {
+            state.sidebar = memory.docked_sidebar.unwrap_or(state.sidebar);
+            state.inspector = memory.docked_inspector.unwrap_or(state.inspector);
+        }
     }
 }
 
@@ -224,6 +233,16 @@ pub(crate) struct Bot {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Memory {
+    #[serde(
+        deserialize_with = "preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub docked_sidebar: Option<bool>,
+    #[serde(
+        deserialize_with = "preference",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub docked_inspector: Option<bool>,
     #[serde(
         deserialize_with = "preference",
         skip_serializing_if = "Option::is_none"

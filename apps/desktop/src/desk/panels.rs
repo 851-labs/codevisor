@@ -152,6 +152,13 @@ impl Desk {
     ) {
         self.panels.set(side, visible, &mut self.state);
         if self.panels.docks(side) {
+            self.profile.update(cx, |profile, _| {
+                let memory = profile.preferences.sidebar.edit(self.owner.direct_origin());
+                match side {
+                    Sidebar => memory.docked_sidebar = Some(visible),
+                    Inspector => memory.docked_inspector = Some(visible),
+                }
+            });
             self.save(cx);
         }
         self.update_inspector(window, cx);

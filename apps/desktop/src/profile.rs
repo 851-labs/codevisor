@@ -135,7 +135,7 @@ impl Default for ServerState {
     fn default() -> Self {
         Self {
             preference_edits: Default::default(),
-            sidebar: true,
+            sidebar: false,
             inspector: false,
             inspector_tab: Default::default(),
             inspector_collapsed: Default::default(),
