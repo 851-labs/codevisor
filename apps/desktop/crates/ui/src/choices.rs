@@ -1,4 +1,4 @@
-use crate::{Activate, column, icon, muted, row};
+use crate::{Activate, column, muted, row, system_icon};
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, Focusable, FontWeight, IntoElement, KeyDownEvent,
     Render, Role, ScrollStrategy, Subscription, UniformListScrollHandle, Window, div, prelude::*,
@@ -13,6 +13,26 @@ mod movement;
 pub use movement::Movement;
 mod trigger;
 pub use trigger::PickerTrigger;
+
+pub fn search_field(input: &Entity<InputState>, label: &'static str, cx: &gpui::App) -> Input {
+    Input::new(input)
+        .prefix(
+            system_icon("magnifyingglass", IconName::Search, 15)
+                .points(13)
+                .color(cx.theme().muted_foreground),
+        )
+        .aria_label(label)
+        .small()
+        .bordered(false)
+        .focus_bordered(false)
+        .h(px(28.))
+        .rounded_full()
+        .bg(cx
+            .theme()
+            .foreground
+            .opacity(if cx.theme().is_dark() { 0.13 } else { 0.11 }))
+        .cleanable(true)
+}
 
 pub struct Item {
     label: String,
@@ -274,17 +294,7 @@ impl Render for Picker {
             .p(px(5.))
             .gap(px(4.))
             .capture_key_down(cx.listener(Self::key))
-            .child(
-                Input::new(&self.input)
-                    .prefix(icon(IconName::Search, 15.))
-                    .aria_label(self.labels.search)
-                    .small()
-                    .focus_bordered(false)
-                    .h(px(28.))
-                    .rounded_full()
-                    .bg(cx.theme().foreground.opacity(0.08))
-                    .cleanable(true),
-            )
+            .child(search_field(&self.input, self.labels.search, cx))
             .child(
                 column()
                     .relative()

@@ -1,0 +1,87 @@
+namespace codevisor
+
+fn form_width(available: f32) -> f32 {
+    if available <= 32.0 { return 0.0 }
+    if available >= 752.0 { return 720.0 }
+    available - 32.0
+}
+
+fn launcher(s: State, available: f32, height: f32, mut v: ui.View<Msg>) {
+    let preferred = (height - 52.0 - 174.0) * 0.4 + 2.5
+    let lift = if s.menu != .Closed { std.num.min(preferred, std.num.max(0.0, height - 414.0)) } else { preferred }
+    v.spacer("above", .Fill, .Fixed(lift))
+    v.col("form", ui.Box { w: .Fixed(form_width(available)) }) { mut v =>
+        let compact_menu = s.menu != .Closed && height < 360.0
+        if !compact_menu {
+            let heading = ui.Font.aligned(26.0, ui.FACE_SEMIBOLD, .Center)
+            let style = v.style(ui.Style { font: heading, color: .Some(ink(0x272727)) })
+            v.text_box("heading", "What should we build?", .Fill, .Fixed(30.0), style)
+            v.spacer("before", .Fill, .Fixed(21.0))
+        }
+        composer(s, mut v)
+        v.spacer("after", .Fill, .Fixed(7.0))
+        project_bar(s, form_width(available), mut v)
+        if s.menu != .Closed {
+            let reserved: f32 = if compact_menu { 193.0 } else { 244.0 }
+            let room = height - lift - reserved
+            let limit: f32 = std.num.min(430.0, room)
+            v.spacer("separator", .Fill, .Fixed(5.0))
+            match s.menu {
+                .Closed => {}
+                .Projects => project_menu(s, limit, mut v)
+                .Models => model_menu(s, limit, std.num.min(402.0, form_width(available)), mut v)
+                .Effort => effort_menu(s, limit, mut v)
+            }
+        }
+    }
+}
+
+fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
+    let options = v.style(glass(14.0))
+    v.row("options", ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0), gap: 4.5, style: options }) { mut v =>
+        if !s.navigation.machine.is_empty() {
+            symbol(mut v, "machine", s.navigation.symbol, 16.0, 18.0, 0x858585)
+            compact(mut v, "host", s.navigation.machine, 12.0, ui.FACE_MEDIUM, width * 0.4, 0x000000)
+            let rule = v.style(ui.Style { bg: .Some(ink(0xdadada)) })
+            v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: rule })
+        }
+        v.row("project", ui.Box { w: .Hug, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            if !s.navigation.projects.is_empty() { v.on_click(.Open { menu: .Projects }) }
+            symbol(mut v, "folder", "folder", 14.0, 16.0, 0x858585)
+            if s.project is .Some(i) {
+                compact(mut v, "name", s.navigation.projects[i].name, 12.0, ui.FACE_MEDIUM, width * 0.4, 0x000000)
+            } else {
+                label(mut v, "name", "No project", 12.0, ui.FACE_MEDIUM, 0x000000)
+            }
+        }
+    }
+}
+
+fn composer(s: State, mut v: ui.View<Msg>) {
+    let gradient = ui.Gradient { from: ink(0xfafafa), to: ink(0xfefefe), vertical: true }
+    let card = v.style(ui.Style { bg: .Some(ink(0xfefefe)), clip_children: true, ..glass(25.0) })
+    let sheen = v.style(ui.Style { gradient: .Some(gradient) })
+    v.stack("card", ui.Box { h: .Fixed(90.0), style: card }) { mut v =>
+        v.rect("sheen", ui.Box { h: .Fixed(25.0), style: sheen })
+        v.col("content", ui.Box { h: .Fill, gap: 9.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            let color = if s.draft.value.is_empty() { ink(0xb2b2b2) } else { ink(0x242424) }
+            let input = v.style(ui.Style {
+                bg: .Some(ui.Color.clear())
+                pad: ui.Insets.zero()
+                color: .Some(color)
+                caret_ink: .Some(ink(0x087fff))
+                font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+            })
+            v.text_field("input", "Do something", s.draft, ui.FieldSpec { h: .Fixed(30.0), style: input }, |move change| .Edit { change: move change })
+            v.row("tools", ui.Box { h: .Fixed(26.0), gap: 10.0, align: .Center }) { mut v =>
+                symbol(mut v, "attach", "plus", 14.0, 26.0, 0x969696)
+                model_controls(s, mut v)
+                v.space()
+                let muted = v.style(ui.Style { radius: 13.0, bg: .Some(ink(0xf2f2f2)) })
+                v.row("send", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: muted }) { mut v =>
+                    v.icon("arrow", "arrow.up", ui.Size { w: 16.0, h: 16.0 }, ui.IconSpec { pt_size: 13.0, weight: 3, tint: .Color { color: ink(0xc8c8c8) } })
+                }
+            }
+        }
+    }
+}

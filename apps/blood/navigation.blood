@@ -1,0 +1,124 @@
+namespace codevisor
+
+@derive(std.Json) struct Project { id: str, name: str }
+@derive(std.Json) struct Chat { id: str, title: str, harness: str }
+@derive(std.Json) struct Workspace {
+    id: str
+    name: str
+    project: str
+    handle: str = ""
+    chats: Vec<Chat> = []
+}
+@derive(std.Json) struct Navigation {
+    artwork: Vec<Vec<u8>> = []
+    catalog: Vec<Provider> = []
+    checkout: str = ""
+    machine: str = ""
+    symbol: str = "desktopcomputer"
+    projects: Vec<Project> = []
+    workspaces: Vec<Workspace> = []
+}
+
+fn destination_title(s: State) -> str {
+    if s.bots { return "Bots" }
+    if s.workspace is .Some(index) {
+        if s.chat > 0 { return s.navigation.workspaces[index].chats[s.chat].title.clone() }
+        return s.navigation.workspaces[index].name.clone()
+    }
+    "New chat"
+}
+
+fn workspace_view(workspace: Workspace, mut v: ui.View<Msg>) {
+    v.col("workspace", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+        symbol(mut v, "folder", "folder", 26.0, 34.0, 0x999999)
+        label(mut v, "project", workspace.project, 15.0, ui.FACE_SEMIBOLD, 0x242424)
+        label(mut v, "summary", "Workspace preview", 13.0, ui.FACE_REGULAR, 0x777777)
+    }
+}
+
+fn selection(mut v: ui.View<Msg>, active: bool) -> ui.StyleId {
+    let bg = if active { ink(0xd0d1d2) } else { ui.Color.clear() }
+    v.style(ui.Style { radius: 8.5, bg: .Some(bg), hover_bg: .Some(ink(0xdedfe0)), clip_children: true })
+}
+
+fn workspace_list(s: State, mut v: ui.View<Msg>) {
+    v.scroll("workspaces", ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 8.0), gap: 1.0 }) { mut v =>
+        if !s.navigation.checkout.is_empty() {
+            let badge = v.style(ui.Style { radius: 9.0, bg: .Some(ink(0xd7b529)) })
+            v.row("checkout", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: badge }) { mut v =>
+                symbol(mut v, "bug", "ladybug.fill", 14.0, 18.0, 0x121212)
+                label(mut v, "name", s.navigation.checkout, 13.0, ui.FACE_MEDIUM, 0x121212)
+            }
+        }
+        let active = selection(mut v, s.workspace is .None)
+        v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
+            v.on_click(.Compose)
+            symbol(mut v, "compose", "square.and.pencil", 13.0, 18.0, 0x747474)
+            label(mut v, "label", "New chat", 13.0, ui.FACE_MEDIUM, 0x242424)
+        }
+        if !s.navigation.workspaces.is_empty() {
+            v.row("group", ui.Box { pad: ui.Insets.xy(12.0, 9.0) }) { mut v =>
+                label(mut v, "name", "Workspaces", 11.0, ui.FACE_MEDIUM, 0x888888)
+            }
+        }
+        for i in 0..s.navigation.workspaces.len() {
+            let style = selection(mut v, s.workspace == .Some(i) && s.chat == 0)
+            v.row(s.navigation.workspaces[i].id, ui.Box { h: .Fixed(40.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
+                v.on_click(.Workspace { index: i })
+                v.describe_click_label(s.navigation.workspaces[i].name)
+                workspace_icon(s, i, mut v)
+                v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
+                    single_line(mut v, "name", s.navigation.workspaces[i].name, 13.0, 200.0, 0x242424)
+                    single_line(mut v, "project", subtitle(s.navigation.workspaces[i]), 11.0, 200.0, 0x858585)
+                }
+            }
+            for j in 1u64..s.navigation.workspaces[i].chats.len() {
+                let active = selection(mut v, s.workspace == .Some(i) && s.chat == j)
+                v.row(s.navigation.workspaces[i].chats[j].id, ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: active }) { mut v =>
+                    v.on_click(.SideChat { workspace: i, index: j })
+                    v.describe_click_label(s.navigation.workspaces[i].chats[j].title)
+                    symbol(mut v, "chat", "bubble.left", 13.0, 18.0, 0x858585)
+                    single_line(mut v, "title", s.navigation.workspaces[i].chats[j].title, 13.0, 192.0, 0x242424)
+                }
+            }
+        }
+    }
+}
+
+fn subtitle(w: Workspace) -> str {
+    if w.handle.is_empty() || w.handle == w.project { return w.project.clone() }
+    "${w.project} · ${w.handle}"
+}
+
+fn workspace_icon(s: State, i: u64, mut v: ui.View<Msg>) {
+    if !s.navigation.workspaces[i].chats.is_empty() {
+        for j in 0..s.icons.len() {
+            if j < s.navigation.catalog.len() && s.navigation.catalog[j].id == s.navigation.workspaces[i].chats[0].harness && !s.icons[j].is_none() {
+                v.row("workspace", ui.Box { w: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
+                    v.image("harness", ui.Size { w: 14.0, h: 14.0 }, s.icons[j])
+                }
+                return
+            }
+        }
+    }
+    symbol(mut v, "workspace", "square.grid.2x2", 13.0, 18.0, 0x858585)
+}
+
+fn project_item(mut v: ui.View<Msg>, key: str, title: str, index: Option<u64>, selected: bool) {
+    let style = selection(mut v, selected)
+    v.row(key, ui.Box { h: .Fixed(26.0), style, pad: ui.Insets.xy(8.0, 0.0), align: .Center }) { mut v =>
+        v.on_click(.Project { index })
+        v.describe_click_label(title)
+        single_line(mut v, "item", title, 13.0, 228.0, 0x242424)
+    }
+}
+
+fn project_menu(s: State, height: f32, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(ink(0xffffff)), ..glass(12.0) })
+    v.scroll("projects", ui.Box { w: .Fixed(260.0), h: .Fixed(height), pad: ui.Insets.all(6.0), style }) { mut v =>
+        project_item(mut v, "no-project", "No project", .None, s.project is .None)
+        for i in 0..s.navigation.projects.len() {
+            project_item(mut v, s.navigation.projects[i].id, s.navigation.projects[i].name, .Some(i), s.project == .Some(i))
+        }
+    }
+}

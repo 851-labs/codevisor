@@ -245,6 +245,10 @@ impl Tool {
         matches!(self.status.as_str(), "completed" | "failed" | "cancelled")
     }
 
+    pub fn has_details(&self) -> bool {
+        self.deferred.is_some() || !self.parts.is_empty()
+    }
+
     pub fn is_agent(&self, has_children: bool) -> bool {
         has_children || matches!(self.kind.as_str(), "agent" | "subagent")
     }

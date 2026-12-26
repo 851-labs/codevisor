@@ -11,8 +11,7 @@ fn pane(id: &str, kind: &str, checkout: &str) -> Pane {
     .unwrap()
 }
 
-#[test]
-fn opening_a_file_preserves_the_chat_checkout_when_workspace_and_chat_directories_differ() {
+pub(super) fn checkout_fixture() -> (Navigation, Workspace) {
     let ws: Workspace = serde_json::from_value(json!({
         "id":"ws","projectId":"project","name":"Example","serverId":"machine",
         "handle":"ws","createdAt":"","isArchived":false,"mainSessionId":"primary",
@@ -24,6 +23,8 @@ fn opening_a_file_preserves_the_chat_checkout_when_workspace_and_chat_directorie
             pane("side", "chat", "branch"),
             pane("primary", "chat", "chat"),
             pane("doc", "file", "default"),
+            pane("note", "markdown", "default"),
+            pane("diff", "review", "default"),
         ],
         checkouts: ["chat", "branch", "default"]
             .into_iter()
@@ -35,11 +36,48 @@ fn opening_a_file_preserves_the_chat_checkout_when_workspace_and_chat_directorie
             .collect(),
         ..Default::default()
     };
-    let root = |id| nav.directory(&ws, inspected_chat(&nav, &ws, nav.pane(id)));
-    assert_eq!(root("primary"), Some("/chat"));
-    assert_eq!(root("doc"), Some("/chat"));
-    assert_eq!(root("side"), Some("/branch"));
-    assert_eq!(root("missing"), Some("/chat"));
+    (nav, ws)
+}
+
+#[test]
+fn opening_a_file_preserves_the_chat_checkout_when_workspace_and_chat_directories_differ() {
+    let (nav, ws) = checkout_fixture();
+    let root = |context: FileContext, id| context.checkout(&nav, &ws, nav.pane(id)).unwrap().root;
+    assert_eq!(root(FileContext::Inspector, "primary"), "/chat");
+    for id in ["doc", "note", "diff"] {
+        assert_eq!(root(FileContext::Document, id), "/default");
+        assert_eq!(root(FileContext::Inspector, id), "/chat");
+    }
+    assert_eq!(root(FileContext::Inspector, "side"), "/branch");
+    assert_eq!(root(FileContext::Inspector, "missing"), "/chat");
+}
+
+#[test]
+fn the_inspector_rejects_a_reassigned_or_retired_checkout_even_with_a_valid_editor() {
+    let (mut nav, ws) = checkout_fixture();
+    let inspected = |nav: &Navigation| FileContext::Inspector.checkout(nav, &ws, nav.pane("doc"));
+    let previous = inspected(&nav).unwrap();
+    nav.checkouts[0].project_id = Some("other".into());
+    assert!(inspected(&nav).is_none());
+    nav.checkouts[0].project_id = Some(ws.project_id.clone());
+    nav.checkouts[0].retired_at = Some("2026-01-01".into());
+    assert!(inspected(&nav).is_none());
+    assert!(!previous.current(&nav, &ws));
+    assert!(
+        FileContext::Document
+            .checkout(&nav, &ws, nav.pane("doc"))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_foreign_chat_cannot_choose_a_local_checkout_by_id() {
+    let (mut nav, ws) = checkout_fixture();
+    let inspected = |nav: &Navigation| FileContext::Inspector.checkout(nav, &ws, nav.pane("doc"));
+    nav.panes[1].resource_server_id = Some("guest".into());
+    assert_eq!(inspected(&nav).unwrap().root, "/default");
+    nav.panes.retain(|p| p.session_id().is_none());
+    assert_eq!(inspected(&nav).unwrap().root, "/default");
 }
 
 #[test]

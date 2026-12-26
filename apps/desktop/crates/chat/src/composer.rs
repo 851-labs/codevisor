@@ -144,7 +144,7 @@ impl Render for ChatPane {
             .w_full()
             .max_w(px(880.))
             .px(px(24.))
-            .pt(px(24.))
+            .pt(px(desktop_ui::dimensions(cx).dock_top))
             .pb(px(16.))
             .gap(px(8.))
             .children(self.panels(cx))
@@ -293,8 +293,8 @@ impl ChatPane {
             self.bot_composer(input, cx)
         } else {
             controls::surface(cx)
-                .p(px(11.))
-                .gap(px(10.))
+                .p(px(desktop_ui::dimensions(cx).composer_padding))
+                .gap(px(desktop_ui::dimensions(cx).composer_gap))
                 .child(input)
                 .child(self.toolbar(cx))
         };

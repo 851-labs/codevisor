@@ -35,7 +35,7 @@ impl Focusable for ModelPicker {
 impl ModelPicker {
     pub fn new(menu: PickerMenu, window: &mut Window, cx: &mut Context<Self>) -> Self {
         keys::install(cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(menu.kind.placeholder()));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         search.update(cx, |input, cx| input.focus(window, cx));
         cx.subscribe_in(&search, window, |this, input, event: &InputEvent, w, cx| {
             if matches!(event, InputEvent::Change) {

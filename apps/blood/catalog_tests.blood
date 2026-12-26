@@ -1,0 +1,69 @@
+namespace codevisor
+
+test "search folds ASCII without splitting unicode names" {
+    assert matches("Dream 北 /V2", "北 /v2")
+    assert !matches("Dream 北", "North")
+    assert !matches("x", "xy")
+    assert matches("any", "")
+}
+
+test "switching providers resets reasoning and preserves the typed prompt" {
+    let a = Provider {
+        name: "First", id: "a"
+        models: [OptionItem { name: "Match", id: "m" }, OptionItem { name: "Other", id: "o" }]
+        efforts: [OptionItem { name: "High", id: "high" }, OptionItem { name: "Low", id: "low" }]
+        effort: "low"
+    }
+    let b = Provider {
+        name: "Second", id: "b"
+        models: [OptionItem { name: "Match", id: "m" }]
+        efforts: [], effort: ""
+    }
+    let s = State {
+        navigation: Navigation { catalog: [move a, move b] }
+        draft: ui.TextField { value: "Keep this" }
+    }
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    assert s.effort == .Some(1)
+    s.effort = .Some(0)
+    select_model(mut s, Choice { provider: 0, model: 1 })
+    assert s.effort == .Some(0)
+    select_model(mut s, Choice { provider: 1, model: 0 })
+    assert s.effort is .None
+    assert s.model == .Some(Choice { provider: 1, model: 0 })
+    assert s.draft.value == "Keep this"
+}
+
+test "filtered model ids and provider names return stable positions" {
+    let provider = Provider {
+        name: "Local", id: "test"
+        models: [OptionItem { name: "One", id: "alpha" }, OptionItem { name: "Two", id: "beta" }]
+        efforts: [], effort: ""
+    }
+    let catalog: Vec<Provider> = [move provider]
+    let by_name = filtered_models(catalog, "two")
+    assert by_name.len() == 1
+    assert by_name[0] == Choice { provider: 0, model: 1 }
+    assert filtered_models(catalog, "BETA")[0] == by_name[0]
+    assert filtered_models(catalog, "local").len() == 2
+    assert filtered_models(catalog, "none").is_empty()
+}
+
+test "minimum window keeps the model search and first match usable" {
+    let provider = Provider {
+        name: "Local", id: "test"
+        models: [OptionItem { name: "One", id: "alpha" }]
+        efforts: [], effort: ""
+    }
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    let state = State { menu: .Models, navigation: Navigation { catalog: [move provider] } }
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let models = ui.key("root").child("main").child("form").child("models")
+    let .Some(panel) = scene.rect_of(models) else { assert false; return }
+    let .Some(list) = scene.rect_of(models.child("results:")) else { assert false; return }
+    let .Some(item) = scene.rect_of(models.child("results:").child("test:alpha")) else { assert false; return }
+    assert panel.x >= 0.0 && panel.x + panel.w <= 420.0
+    assert panel.y >= 0.0 && panel.y + panel.h <= 320.0
+    assert item.y >= list.y && item.y + item.h <= list.y + list.h
+}

@@ -3,7 +3,7 @@ mod history;
 mod location;
 mod timeline;
 pub(crate) use bot::bot_timeline;
-pub(crate) use history::EarlierHistory;
+pub(crate) use history::{EarlierHistory, TimelineMarks, TimelinePart};
 pub(crate) use location::WorkLocation;
 pub(crate) use timeline::{RowUpdate, archive, timeline};
 
@@ -21,7 +21,6 @@ use std::{
 };
 
 const MAX_CHILD_DEPTH: usize = 8;
-pub(crate) const MESSAGE_ACTION_HEIGHT: f32 = 22.;
 
 fn section_name(implementation: bool) -> &'static str {
     if implementation {
@@ -52,6 +51,10 @@ impl Turn {
                 .as_ref()
                 .is_some_and(|plan| !plan.is_empty())
     }
+
+    fn section_ticks(&self, implementation: bool) -> bool {
+        self.item.is_generating && (implementation || !self.split_by_plan())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -70,6 +73,7 @@ pub(crate) enum Kind {
     EarlierSteps(usize),
     Group {
         label: String,
+        latest: Key,
         expanded: bool,
     },
     Plan,
@@ -87,6 +91,7 @@ pub(crate) enum Kind {
 #[derive(Clone)]
 pub(crate) struct Row {
     pub id: String,
+    pub timeline: Option<TimelineMarks>,
     pub earlier_history: Option<Arc<EarlierHistory>>,
     pub turn: Arc<Turn>,
     pub kind: Kind,
@@ -133,6 +138,7 @@ impl Line {
             (Self::Message(a), Self::Message(b)) => {
                 Arc::ptr_eq(&a.turn, &b.turn)
                     && a.kind == b.kind
+                    && a.timeline == b.timeline
                     && a.depth == b.depth
                     && a.gap == b.gap
             }
@@ -221,13 +227,12 @@ impl Builder<'_> {
     fn push(&mut self, kind: Kind, key: &str, depth: usize) {
         self.rows.push(Row {
             id: self.turn.row_id(key),
+            timeline: None,
             earlier_history: None,
             turn: self.turn.clone(),
             kind,
             depth,
-            gap: if !self.first && self.rows.last().is_some_and(Row::is_commentary) {
-                MESSAGE_ACTION_HEIGHT + 2.
-            } else if !self.first {
+            gap: if !self.first {
                 12.
             } else if self.turn.item.role == "user"
                 && !self.turn.is_marker()
@@ -254,16 +259,7 @@ impl Builder<'_> {
         if turn.item.compaction.is_some() {
             self.push(Kind::Compaction, "compact", 0);
         }
-        self.section(false, &work.sections[0], work.response.is_some());
-        if turn
-            .item
-            .plan_document
-            .as_ref()
-            .is_some_and(|s| !s.is_empty())
-        {
-            self.push(Kind::Plan, "plan", 0);
-        }
-        self.section(true, &work.sections[1], false);
+        let live_header = self.worked_sections(&work, waiting);
         for app in turn.plugin_apps() {
             if seen_apps.insert(app.view_id.clone()) {
                 self.push(
@@ -279,17 +275,10 @@ impl Builder<'_> {
         self.response(work.response);
         if turn.item.is_generating
             && !waiting
+            && !live_header
             && (turn.thinking || (work.response.is_none() && !work.running))
         {
-            let thinking_history = self
-                .rows
-                .last()
-                .filter(|row| turn.thinking && Arc::ptr_eq(&row.turn, turn))
-                .and_then(|row| row.earlier_history.clone());
             self.push(Kind::Activity, "activity", 0);
-            if let Some(row) = self.rows.last_mut() {
-                row.earlier_history = thinking_history;
-            }
         }
     }
 
@@ -329,66 +318,6 @@ impl Builder<'_> {
         }
     }
 
-    fn section(&mut self, implementation: bool, work: &[&Key], answer: bool) {
-        let t = self.turn;
-        let deferred = t.earlier.is_some() && (!implementation || t.item.plan_resumed_at.is_some());
-        let has_content = deferred || !work.is_empty();
-        let split = t.split_by_plan();
-        let shows_duration = if implementation {
-            t.item.plan_resumed_at.is_some()
-        } else {
-            !split && (answer || t.thinking)
-        };
-        if !has_content && !shows_duration {
-            return;
-        }
-        let name = section_name(implementation);
-        let key = t.row_id(name);
-        let live = t.live_work() && (implementation || !split);
-        let expanded = has_content && (live || self.disclosure.sections.get(&key) == Some(&true));
-        self.push(
-            Kind::Header {
-                implementation,
-                expandable: has_content && !live,
-                expanded,
-            },
-            name,
-            0,
-        );
-        if !expanded {
-            return;
-        }
-        if deferred
-            && (!implementation
-                || !self
-                    .rows
-                    .iter()
-                    .rev()
-                    .take_while(|r| r.turn.item.id == t.item.id)
-                    .any(|r| r.kind == Kind::Earlier))
-        {
-            self.push(Kind::Earlier, "earlier", 0);
-        }
-        self.worked_steps(name, &group::steps(t, work));
-    }
-
-    fn group(&mut self, keys: &[&Key]) {
-        let name = group_key(keys[0]);
-        let id = self.turn.row_id(&name);
-        let expanded = self.disclosure.tools.contains(&id);
-        let label = group::summary(self.turn, keys, expanded);
-        self.push(Kind::Group { label, expanded }, &name, 0);
-        if expanded {
-            for key in keys {
-                self.block(key, 0);
-                if let Some(row) = self.rows.last_mut() {
-                    row.gap = 8.;
-                }
-                self.children(key, 1);
-            }
-        }
-    }
-
     fn children(&mut self, key: &Key, depth: usize) {
         let turn = self.turn;
         let Content::Tool(tool) = &turn.blocks[key].content else {
@@ -411,7 +340,7 @@ impl Builder<'_> {
 }
 
 impl Row {
-    fn is_commentary(&self) -> bool {
+    pub(crate) fn is_commentary(&self) -> bool {
         matches!(&self.kind, Kind::Block(key) if matches!(self.turn.blocks[key].content, Content::Text(_)))
     }
 
@@ -427,6 +356,7 @@ impl Row {
     fn older(turn: &Arc<Turn>) -> Self {
         Self {
             id: "older".into(),
+            timeline: None,
             earlier_history: None,
             turn: turn.clone(),
             kind: Kind::Older,
@@ -476,23 +406,26 @@ pub(crate) fn worked(turn: &Turn, implementation: bool, now: DateTime<Utc>) -> S
     } else {
         item.ended_at.as_ref()
     };
-    let live = item.is_generating && (implementation || !split);
+    let live = turn.section_ticks(implementation);
+    let prefix = if live && turn.live_work() {
+        "Working"
+    } else {
+        "Worked"
+    };
     let parse = |s: &String| s.parse::<DateTime<Utc>>().ok();
     let start = start.and_then(parse);
     let end = if live { Some(now) } else { end.and_then(parse) };
     let Some((start, end)) = start.zip(end) else {
         return match (live, split) {
-            (true, _) => "Working for 0s",
-            (false, true) => "Worked",
-            _ => "Worked for a moment",
-        }
-        .to_owned();
+            (true, _) => format!("{prefix} for 0s"),
+            (false, true) => "Worked".into(),
+            _ => "Worked for a moment".into(),
+        };
     };
     let seconds = (end - start).num_seconds().max(0);
     if !live && seconds == 0 {
         return "Worked for a moment".to_owned();
     }
-    let prefix = if live { "Working" } else { "Worked" };
     if seconds < 60 {
         format!("{prefix} for {seconds}s")
     } else {

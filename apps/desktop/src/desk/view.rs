@@ -31,14 +31,26 @@ fn restore_pointer_on_file_drag(
 
 impl Desk {
     pub(super) fn sidebar_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
-        panel_toggle("sidebar-toggle", "Toggle sidebar", IconName::PanelLeft, cx)
-            .map(|d| keyboard_button(d, cx))
-            .on_click(cx.listener(|this, _, w, cx| this.perform(Command::ToggleSidebar, w, cx)))
+        panel_toggle(
+            "sidebar-toggle",
+            "Toggle sidebar",
+            "sidebar.leading",
+            IconName::PanelLeft,
+            cx,
+        )
+        .map(|d| keyboard_button(d, cx))
+        .on_click(cx.listener(|this, _, w, cx| this.perform(Command::ToggleSidebar, w, cx)))
     }
     fn inspector_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
-        panel_toggle("inspector", "Toggle inspector", IconName::PanelRight, cx)
-            .map(|d| keyboard_button(d, cx))
-            .on_click(cx.listener(|this, _, w, cx| this.perform(Command::ToggleInspector, w, cx)))
+        panel_toggle(
+            "inspector",
+            "Toggle inspector",
+            "sidebar.trailing",
+            IconName::PanelRight,
+            cx,
+        )
+        .map(|d| keyboard_button(d, cx))
+        .on_click(cx.listener(|this, _, w, cx| this.perform(Command::ToggleInspector, w, cx)))
     }
 
     pub(super) fn inspector_header(
@@ -168,7 +180,7 @@ impl Desk {
             .flex_none()
             .pl(px(if self.docked_sidebar() { 12. } else { 20. }))
             .pr(px(7.))
-            .gap(px(9.))
+            .gap(px(11.))
             .map(desktop_ui::titlebar)
             .when(!self.docked_sidebar(), |d| {
                 d.when(cfg!(target_os = "macos"), |d| d.pl(px(95.)))
@@ -178,10 +190,20 @@ impl Desk {
             .child(
                 div()
                     .flex_1()
-                    .truncate()
-                    .text_size(px(14.5))
+                    .min_w_0()
+                    .text_size(px(if controls.is_some() { 13.5 } else { 15. }))
+                    .when(controls.is_none(), |title| title.pb(px(1.)))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .when(!self.hides_bot_title(), |d| d.child(title)),
+                    .when(!self.hides_bot_title(), |d| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .when(controls.is_some(), |d| {
+                                    d.ml(px(8.)).max_w(px(260.)).text_ellipsis_middle()
+                                })
+                                .child(title),
+                        )
+                    }),
             )
             .when_some(header, |bar, header| {
                 bar.child(row().absolute().inset_0().justify_center().child(header))

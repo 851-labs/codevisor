@@ -51,6 +51,7 @@ pub(super) enum Key {
 pub(super) struct Keyboard {
     rows: Vec<(Key, Controls)>,
     previous: HashMap<Key, Controls>,
+    hovered: Option<FocusHandle>,
     last: Option<usize>,
 }
 
@@ -66,6 +67,46 @@ pub(super) struct Controls {
     actions: Vec<(Slot, FocusHandle)>,
     visible: usize,
     show_action: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Reveal {
+    Idle,
+    Pointer,
+    Keyboard,
+}
+
+impl Reveal {
+    pub fn for_row(active: bool, hovered: bool, keyboard: bool) -> Self {
+        match (active, hovered, keyboard) {
+            (true, _, true) => Self::Keyboard,
+            (true, true, _) => Self::Pointer,
+            _ => Self::Idle,
+        }
+    }
+}
+
+pub(super) struct RowControls<'a> {
+    pub keys: &'a mut Controls,
+    pub selected: bool,
+    pub reveal: Reveal,
+}
+
+impl RowControls<'_> {
+    pub fn primary(&self, line: Stateful<Div>, cx: &Context<Desk>) -> Stateful<Div> {
+        let handle = self.keys.primary.clone();
+        self.keys
+            .primary(line, cx)
+            .on_hover(cx.listener(move |desk, inside: &bool, _, cx| {
+                let mut keyboard = desk.sections.keyboard.borrow_mut();
+                let hovered = keyboard.hovered.as_ref() == Some(&handle);
+                if hovered == *inside {
+                    return;
+                }
+                keyboard.hovered = inside.then(|| handle.clone());
+                cx.notify();
+            }))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -148,6 +189,24 @@ impl Keyboard {
 }
 
 impl Frame<'_> {
+    pub fn entry(&mut self, key: Key, selected: bool, desk: &Desk, cx: &App) -> RowControls<'_> {
+        let active = self.window.is_window_active()
+            && !self.window.has_active_prompt()
+            && desk.can_use_sidebar(cx);
+        let hovered = self.keys.hovered.clone();
+        let keys = self.row(key, selected, cx);
+        let reveal = Reveal::for_row(
+            active,
+            hovered.as_ref() == Some(&keys.primary),
+            keys.show_action(),
+        );
+        RowControls {
+            keys,
+            selected,
+            reveal,
+        }
+    }
+
     pub fn row(&mut self, key: Key, selected: bool, cx: &App) -> &mut Controls {
         let mut row = self.keys.previous.remove(&key).unwrap_or_else(|| Controls {
             primary: cx.focus_handle(),
@@ -174,6 +233,15 @@ impl Frame<'_> {
 
     pub fn finish(self, scroll: &ScrollHandle) {
         self.recover_removed_tab();
+        if let Some(hovered) = &self.keys.hovered
+            && self
+                .keys
+                .previous
+                .values()
+                .any(|row| &row.primary == hovered)
+        {
+            self.keys.hovered = None;
+        }
         self.keys.previous.clear();
         for (_, row) in &mut self.keys.rows {
             row.actions.truncate(row.visible);

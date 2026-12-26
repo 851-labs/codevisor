@@ -14,7 +14,6 @@ use std::{ops::Range, sync::Arc};
 #[cfg(test)]
 mod tests;
 
-pub(super) const TOGGLE_HEIGHT: f32 = 18.;
 const RECENT_OFFSET: f32 = 120.;
 
 #[derive(Default, PartialEq)]
@@ -135,7 +134,12 @@ impl TranscriptPane {
             && let Some(row) = toggle.message()
             && matches!(row.kind, Kind::EarlierSteps(_))
         {
-            anchor_recent(&self.list, index, px(row.gap + TOGGLE_HEIGHT), offset);
+            anchor_recent(
+                &self.list,
+                index,
+                px(row.gap + super::worked::TOGGLE_HEIGHT),
+                offset,
+            );
         }
     }
 

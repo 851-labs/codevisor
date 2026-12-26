@@ -1,0 +1,46 @@
+namespace codevisor
+
+test "navigation past two responses for the same id still requires a fresh read" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let first = Chat { id: "main", title: "A", harness: "model" }
+    let second = Chat { id: "side", title: "B", harness: "model" }
+    let ws = Workspace { name: "Work", project: "Project", id: "w", chats: [move first, move second] }
+    let s = State { workspace: .Some(0), navigation: Navigation { workspaces: [move ws] } }
+    request(mut s)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "main"
+    s.chat = 1
+    request(mut s)
+    s.chat = 0
+    request(mut s)
+    assert replies.try_send(Reply { session: "main", ok: true }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .None
+    assert requests.try_recv() is .Ok(again) && again == "main"
+    assert replies.try_send(Reply { session: "main", ok: true }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(latest) && latest.ok
+    assert !s.reader.pending
+    s.workspace = .None
+    request(mut s)
+    assert s.reader.wanted.is_empty()
+    assert s.reader.reply is .None
+}
+
+test "a mismatched reply is rejected without retrying in a loop" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let r = Reader { wanted: "main", pending: true }
+    assert replies.try_send(Reply { session: "other", ok: true }) is .Ok
+    pump(mut r, requests, replies, true, mut cmds)
+    assert r.reply is .Some(result) && !result.ok
+    assert requests.try_recv() is .Err
+    assert !r.pending
+}

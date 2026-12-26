@@ -66,6 +66,7 @@ impl Quote {
             };
             let row = Row {
                 id: location.row_id.clone(),
+                timeline: None,
                 earlier_history: None,
                 turn: turn.clone(),
                 kind: Kind::Block(key.clone()),

@@ -257,7 +257,6 @@ fn bubble(
     transcript: &gpui::Entity<TranscriptPane>,
     cx: &App,
 ) -> impl IntoElement + use<> {
-    let opacity = if cx.theme().is_dark() { 0.12 } else { 0.078 };
     let source = gpui::SharedString::from(text.to_owned());
     let content = if text.contains("<codevisor-quote ") {
         TranscriptPane::pending_text(source.clone(), transcript).into_any_element()
@@ -270,10 +269,7 @@ fn bubble(
         .id("pending-text")
         .min_w_0()
         .max_w_full()
-        .px(px(12.))
-        .py(px(8.))
-        .rounded(px(16.))
-        .bg(cx.theme().foreground.opacity(opacity))
+        .map(|body| desktop_ui::material::message_bubble(body, cx))
         .line_height(px(16.))
         .child(content);
     crate::quotes::copyable(body, source)

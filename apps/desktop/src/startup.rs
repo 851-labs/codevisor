@@ -77,6 +77,7 @@ pub(super) fn run() -> Option<Writer> {
     });
     app.run(move |cx| {
         gpui_component::init(cx);
+        dimensions::install(cx);
         previews::install(cx);
         #[cfg(target_os = "linux")]
         crate::confirm::prompt::install(cx);
@@ -129,6 +130,8 @@ fn listen(profile: &std::path::Path, sender: tokio::sync::mpsc::Sender<String>, 
     })
     .detach();
 }
+
+mod dimensions;
 
 impl Startup {
     fn open(self, loaded: Result<(Profile, Writer)>, tray: bool, cx: &mut App) {

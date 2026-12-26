@@ -44,6 +44,19 @@ The notification tests run independently of GPUI and Settings. The inspector rec
 
 ## Compare with Swift
 
+Run `node apps/desktop/dev.mjs run --live-layout` to adjust layout without rebuilding. Edit `apps/desktop/dimensions.json` while the debug client is running. The watcher applies all fields together and keeps the last valid values through missing, incomplete or out-of-range saves. Ordinary builds embed these defaults. Release builds disable the watcher.
+
+Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, chat, transcript, browser and inspector suites with a consistent Cargo feature set. Add a test filter to narrow execution while keeping the same dependencies built.
+
+Capture each window at the same size and display scale with matching focus, selections and appearance. Compare original PNG files from the repository root.
+
+```sh
+node apps/desktop/compare.mjs --exact swift.png rust.png blood.png
+node apps/desktop/compare.mjs --region 269,270,742,215 --displacement swift.png rust.png blood.png
+```
+
+The first file is the reference. The tool decodes sRGB and alpha and reports the number of differing pixels, mean absolute channel difference and maximum channel difference on a 0–255 scale. The optional region is left, top, width and height in physical pixels. For a control, `--displacement` separately reports the closest offset within four pixels of the reference. Positive values indicate movement right or down. The original differences always determine the `--exact` exit status. Window decorations, caret blinks and platform rendering can affect the results.
+
 Use separate profiles pointed at the same development machine. Compare the same chat, window size, theme and display scale. Avoid simultaneous writes to the same session.
 
 1. Open a Swift-created chat from the sidebar. Compare its history, code formatting, scroll position, and composer controls.

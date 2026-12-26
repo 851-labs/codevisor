@@ -96,7 +96,7 @@ impl Desk {
                                 .on_sidebar_action(cx, |this, _, window, cx| {
                                     this.perform(Command::Connect, window, cx)
                                 })
-                                .child(icon(IconName::Bug, 15.))
+                                .child(desktop_ui::system_icon("ladybug.fill", IconName::Bug, 15))
                                 .child(div().truncate().child(name)),
                         )
                     })
@@ -127,9 +127,9 @@ impl Desk {
             .child(div().flex_1())
             .child(
                 row()
-                    .w(px(114.))
+                    .w(px(desktop_ui::dimensions(cx).mode_width))
                     .map(desktop_ui::titlebar_control)
-                    .h(px(38.))
+                    .h(px(desktop_ui::dimensions(cx).panel_button))
                     .rounded_full()
                     .border_1()
                     .border_color(cx.theme().border)

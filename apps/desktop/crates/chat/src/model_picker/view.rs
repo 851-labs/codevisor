@@ -5,7 +5,6 @@ use gpui::{
 };
 use gpui_component::{
     ActiveTheme, Sizable,
-    input::Input,
     menu::{ContextMenuExt, PopupMenuItem},
     scroll::Scrollbar,
     tooltip::Tooltip,
@@ -77,15 +76,7 @@ impl Render for ModelPicker {
             .text_size(px(13.))
             .p(px(5.))
             .gap(px(4.))
-            .child(
-                Input::new(&self.search)
-                    .small()
-                    .h(px(28.))
-                    .flex_none()
-                    .aria_label(search)
-                    .cleanable(true)
-                    .prefix(icon(IconName::Search, 14.).text_color(cx.theme().muted_foreground)),
-            )
+            .child(desktop_ui::choices::search_field(&self.search, search, cx))
             .when_some(status, |view, label| {
                 view.child(
                     row()

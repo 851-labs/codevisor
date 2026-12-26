@@ -6,7 +6,8 @@ pub(crate) use menu::web_menu;
 use crate::quote::readable;
 use crate::{
     TranscriptPane, pictures,
-    rows::{Kind, MESSAGE_ACTION_HEIGHT, Row},
+    render::worked,
+    rows::{Kind, Row},
 };
 use ::markdown::{ParseOptions, mdast::Node, to_mdast};
 use desktop_ui::{Activate, column, icon, row};
@@ -27,6 +28,7 @@ use std::{
 
 const TEXT_HEIGHT: f32 = 16.;
 const MARKDOWN_LINE_HEIGHT: f32 = 20.;
+const MESSAGE_ACTION_HEIGHT: f32 = 22.;
 
 pub(crate) fn parse(source: &str) -> Option<Node> {
     std::panic::catch_unwind(|| to_mdast(source, &ParseOptions::gfm()))
@@ -134,7 +136,7 @@ impl Documents {
 impl Document {
     fn highlight(
         &mut self,
-        id: &str,
+        row: &Row,
         selection: Option<Range<usize>>,
         search: &mut crate::search::Search,
         quote: &mut crate::quote::Reveal,
@@ -145,6 +147,7 @@ impl Document {
             return;
         }
         let rendered = state.rendered_text();
+        let id = row.id.as_str();
         let (range, scroll) = quote.highlight(id, &rendered);
         let generation = Highlights {
             search: search.generation,
@@ -160,7 +163,10 @@ impl Document {
         }
         self.generation = Some(generation);
 
-        let mut highlights = self.links.highlights(cx).collect::<Vec<_>>();
+        let mut highlights = self
+            .links
+            .highlights(row.kind == Kind::User, cx)
+            .collect::<Vec<_>>();
         let mut reveal = None;
         if search.results.count > 0 {
             for (range, active) in search.results.highlights(id, rendered.as_str()) {
@@ -325,7 +331,8 @@ impl TranscriptPane {
             .extent
             .as_ref()
             .and_then(|span| span.range(index));
-        doc.highlight(&r.id, selection, &mut self.search, &mut self.quote, cx);
+        doc.highlight(r, selection, &mut self.search, &mut self.quote, cx);
+        let badges = doc.links.badges(user, &state);
         let underline = doc.links.underline(&state);
         let thumbnails = self.media.thumbnails.clone();
         let turn = Arc::downgrade(&r.turn);
@@ -360,62 +367,70 @@ impl TranscriptPane {
         let copy = action.clone();
         let add = action;
         let can_quote = self.interactive();
+        let timeline = r.timeline;
+        let action_button = |id: &'static str| {
+            row()
+                .id(id)
+                .when(timeline.is_some(), |button| {
+                    button
+                        .w(px(20.))
+                        .h(px(worked::ACTION_HEIGHT))
+                        .justify_center()
+                })
+                .when(timeline.is_none(), |button| button.p(px(4.)))
+                .cursor_pointer()
+                .hover(|s| s.text_color(cx.theme().foreground))
+        };
         let hover = row()
             .when(self.selection.has_button(), |d| {
                 d.keep_text_selection("message-actions")
             })
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .absolute()
-            .bottom_0()
-            .when(user, |d| d.right_0())
-            .when(!user, |d| d.left_0())
-            .opacity(0.)
-            .group_hover("message", |style| style.opacity(1.))
+            .when_some(timeline, |d, marks| {
+                let (x, y) = marks.action_offset(r.depth);
+                d.flex_col()
+                    .left(px(x))
+                    .top(px(y))
+                    .invisible()
+                    .group_hover("message", |style| style.visible())
+            })
+            .when(timeline.is_none(), |d| {
+                d.bottom_0()
+                    .when(user, |d| d.right_0())
+                    .when(!user, |d| d.left_0())
+                    .opacity(0.)
+                    .group_hover("message", |style| style.opacity(1.))
+            })
             .rounded(px(6.))
             .bg(cx.theme().background)
             .text_color(cx.theme().muted_foreground)
             .child(
-                row()
-                    .id("copy-message")
+                action_button("copy-message")
                     .role(gpui::Role::Button)
                     .aria_label("Copy message")
-                    .p(px(4.))
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(cx.theme().foreground))
                     .child(icon(IconName::Copy, 12.))
                     .on_activate(move |_, window, cx| copy(false, window, cx)),
             )
             .when(can_quote, |buttons| {
                 buttons.child(
-                    row()
-                        .id("quote-message")
+                    action_button("quote-message")
                         .role(gpui::Role::Button)
                         .aria_label("Quote message")
-                        .p(px(4.))
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(cx.theme().foreground))
                         .child(icon(IconName::MessageSquareQuote, 12.))
                         .on_activate(move |_, window, cx| add(true, window, cx)),
                 )
             });
-        let bubble = cx
-            .theme()
-            .foreground
-            .opacity(if cx.theme().is_dark() { 0.12 } else { 0.078 });
         let mouse_menu = menu.clone();
         let body = column()
             .min_w_0()
             .max_w_full()
             .when(user || bubble_text, |d| {
-                d.px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(16.))
-                    .bg(bubble)
-                    .line_height(px(if user {
-                        TEXT_HEIGHT
-                    } else {
-                        MARKDOWN_LINE_HEIGHT
-                    }))
+                desktop_ui::material::message_bubble(d, cx).line_height(px(if user {
+                    TEXT_HEIGHT
+                } else {
+                    MARKDOWN_LINE_HEIGHT
+                }))
             })
             .when(full_width, |d| {
                 d.w_full()
@@ -423,6 +438,7 @@ impl TranscriptPane {
                     .my(px((TEXT_HEIGHT - MARKDOWN_LINE_HEIGHT) / 2.))
             })
             .child(view)
+            .children(badges)
             .children(underline);
         column()
             .id("text")
@@ -430,9 +446,11 @@ impl TranscriptPane {
             .min_w_0()
             .max_w_full()
             .when(full_width, |d| d.w_full())
-            .group("message")
-            .pb(px(MESSAGE_ACTION_HEIGHT))
-            .mb(px(-MESSAGE_ACTION_HEIGHT))
+            .when(timeline.is_none(), |d| {
+                d.group("message")
+                    .pb(px(MESSAGE_ACTION_HEIGHT))
+                    .mb(px(-MESSAGE_ACTION_HEIGHT))
+            })
             .child(body)
             .child(hover)
             .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())

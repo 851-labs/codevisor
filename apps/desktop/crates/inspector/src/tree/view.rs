@@ -13,7 +13,7 @@ use gpui_component::{
 use gpui_kit_assets::IconName as I;
 
 impl Tree {
-    fn row(&self, index: usize, focused: bool, cx: &Context<Self>) -> AnyElement {
+    fn row(&self, index: usize, focused: bool, scale: f32, cx: &Context<Self>) -> AnyElement {
         let Some(item) = self.model.rows.get(index) else {
             return div().into_any_element();
         };
@@ -25,7 +25,7 @@ impl Tree {
         let tooltip = entry.path.clone();
         let delete_title = self.delete_title();
         let transferring = self.transfers.running();
-        self.entry_row(index, focused, cx)
+        self.entry_row(index, focused, scale, cx)
             .when_some(self.workspace_file(&entry), |row, file| {
                 let row = row.on_drag(file, drag::preview);
                 #[cfg(target_os = "macos")]
@@ -191,7 +191,7 @@ impl Tree {
                     && (this.focus.is_focused(window)
                         || matches!(this.form, Some(Edit::Rename(_))));
                 range
-                    .map(|index| this.row(index, focused, cx))
+                    .map(|index| this.row(index, focused, window.scale_factor(), cx))
                     .collect::<Vec<_>>()
             }),
         )

@@ -6,7 +6,7 @@ use crate::{
 
 pub(crate) struct WorkLocation {
     pub row_id: String,
-    section: String,
+    section: Option<String>,
     disclosures: Vec<String>,
 }
 
@@ -32,7 +32,8 @@ impl WorkLocation {
         let work = Work::new(turn);
         let section = work.sections.iter().position(|keys| keys.contains(&root))?;
         let steps = group::steps(turn, &work.sections[section]);
-        let section = turn.row_id(section_name(section == 1));
+        let implementation = section == 1;
+        let section = turn.row_id(section_name(implementation));
         let index = steps.iter().position(|step| match step {
             Step::Standalone(key) | Step::Text(key) => *key == root,
             Step::Tools(keys) => keys.contains(&root),
@@ -45,13 +46,15 @@ impl WorkLocation {
         }
         Some(Self {
             row_id: turn.row_id(&entry_key(target)),
-            section,
+            section: (!turn.section_ticks(implementation)).then_some(section),
             disclosures,
         })
     }
 
     pub fn expand(self, disclosure: &mut Disclosure) -> String {
-        disclosure.sections.insert(self.section, true);
+        if let Some(section) = self.section {
+            disclosure.sections.insert(section, true);
+        }
         disclosure.tools.extend(self.disclosures);
         self.row_id
     }

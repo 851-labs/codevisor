@@ -21,6 +21,8 @@ pub fn set(mode: &str, cx: &mut App) {
         cx,
     );
     Theme::update(cx, |theme| apply(theme, window_color()));
+    #[cfg(target_os = "macos")]
+    set_list_selection(cx);
     cx.set_global(SidebarInk::new(cx.theme()));
 }
 
@@ -119,10 +121,25 @@ fn surfaces(theme: &mut Theme, window: Option<Hsla>) {
 
 #[cfg(target_os = "macos")]
 fn window_color() -> Option<Hsla> {
-    use objc2_app_kit::{NSColor, NSColorSpace};
+    system_color(&objc2_app_kit::NSColor::windowBackgroundColor())
+}
 
-    let color =
-        NSColor::windowBackgroundColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+#[cfg(target_os = "macos")]
+fn set_list_selection(cx: &mut App) {
+    use desktop_ui::material::ListSelection;
+    use objc2_app_kit::NSColor;
+
+    let focused =
+        system_color(&NSColor::selectedContentBackgroundColor()).unwrap_or(cx.theme().primary);
+    let inactive = system_color(&NSColor::unemphasizedSelectedContentBackgroundColor())
+        .filter(|&color| contrast(cx.theme().foreground, color) >= MIN_TEXT_CONTRAST)
+        .unwrap_or_else(|| cx.theme().foreground.opacity(0.1));
+    cx.set_global(ListSelection { focused, inactive });
+}
+
+#[cfg(target_os = "macos")]
+fn system_color(color: &objc2_app_kit::NSColor) -> Option<Hsla> {
+    let color = color.colorUsingColorSpace(&objc2_app_kit::NSColorSpace::sRGBColorSpace())?;
     Some(
         Rgba {
             r: color.redComponent() as f32,

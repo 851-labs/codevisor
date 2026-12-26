@@ -1,0 +1,104 @@
+namespace codevisor
+
+fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+fn symbol(mut v: ui.View<Msg>, key: str, name: str, pt: f32, side: f32, color: u32) {
+    let spec = ui.IconSpec { pt_size: pt, tint: .Color { color: ink(color) } }
+    v.icon(key, name, ui.Size { w: side, h: side }, spec)
+}
+
+fn glass(radius: f32) -> ui.Style {
+    ui.Style {
+        radius
+        bg: .Some(ink(0xfdfdfd))
+        border_w: 1.0
+        border: .Some(ink(0xe0e0e0))
+        shadow_blur: 12.0
+        shadow_alpha: 0.06
+        shadow_dy: 6.0
+    }
+}
+
+fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: u32) {
+    let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(ink(color)) })
+    v.text(key, text, style)
+}
+
+fn compact(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, limit: f32, color: u32) {
+    let font = ui.Font.sized(size, face)
+    if v.measure_text(text, font) <= limit {
+        label(mut v, key, text, size, face, color)
+    } else {
+        truncated(mut v, key, text, size, face, limit, color)
+    }
+}
+
+fn single_line(mut v: ui.View<Msg>, key: str, text: str, size: f32, width: f32, color: u32) {
+    truncated(mut v, key, text, size, ui.FACE_REGULAR, width, color)
+}
+
+fn truncated(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, width: f32, color: u32) {
+    let font = ui.Font.sized(size, face)
+    let style = v.style(ui.Style { font, color: .Some(ink(color)) })
+    let height = size + 3.0
+    if v.measure_text(text, font) <= width {
+        v.text_box(key, text, .Fixed(width), .Fixed(height), style)
+        return
+    }
+    let limit = width - v.measure_text("…", font)
+    let low = 0u64
+    let high = text.len()
+    while low < high {
+        let mid = (low + high + 1) / 2
+        let end = text.floor_char_boundary(mid)
+        if v.measure_text(text[0..end], font) <= limit { low = mid } else { high = mid - 1 }
+    }
+    let prefix = text[0..text.floor_char_boundary(low)]
+    v.text_box(key, "${prefix}…", .Fixed(width), .Fixed(height), style)
+}
+
+fn panel_toggle(mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(ink(0xf7f7f7)), border: .Some(ink(0xcfcfcf)), ..glass(19.0) })
+    v.row("toggle", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style }) { mut v =>
+        v.on_click(.ToggleSidebar)
+        v.describe_click_label("Toggle sidebar")
+        v.icon("sidebar", "sidebar.leading", ui.Size { w: 26.0, h: 26.0 }, ui.IconSpec { pt_size: 22.0, weight: 2, tint: .Color { color: ink(0x000000) } })
+    }
+}
+
+priv fn mode_option(mut v: ui.View<Msg>, title: str, bots: bool, selected: bool) {
+    let bg = if selected { ink(0xddddde) } else { ui.Color.clear() }
+    let style = v.style(ui.Style { bg: .Some(bg), radius: 15.0 })
+    v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
+        v.on_click(.Mode { bots })
+        let weight = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+        label(mut v, "name", title, 13.0, weight, 0x242424)
+    }
+}
+
+fn sidebar(s: State, mut v: ui.View<Msg>) {
+    let side = v.style(ui.Style { bg: .Some(ink(0xebeced)) })
+    v.col("sidebar", ui.Box { w: .Fixed(270.0), h: .Fill, style: side }) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
+            let mode = v.style(ui.Style { bg: .Some(ink(0xf7f7f7)), radius: 19.0, border_w: 1.0, border: .Some(ink(0xc9caca)) })
+            v.row("mode", ui.Box { w: .Fixed(114.0), h: .Fixed(38.0), pad: ui.Insets.all(5.0), style: mode }) { mut v =>
+                mode_option(mut v, "Bots", true, s.bots)
+                mode_option(mut v, "Code", false, !s.bots)
+            }
+            panel_toggle(mut v)
+        }
+        if !s.bots { workspace_list(s, mut v) }
+    }
+}
+
+fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
+    v.row("header", ui.Box { h: .Fixed(52.0), pad: ui.Insets { left: 12.0, right: 12.0, bottom: 1.0 }, gap: 11.0, align: .Center }) { mut v =>
+        if !visible {
+            v.spacer("traffic", .Fixed(72.0), .Fill)
+            panel_toggle(mut v)
+        }
+        let title = destination_title(s)
+        let inset: f32 = if visible { 24.0 } else { 156.0 }
+        compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, available - inset, 0x272727)
+    }
+}

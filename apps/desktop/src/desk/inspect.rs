@@ -1,6 +1,6 @@
 mod files;
 pub(crate) use files::FileSource;
-pub(super) use files::HiddenFiles;
+pub(super) use files::{FileContext, HiddenFiles};
 mod updates;
 use super::{
     Desk,
@@ -47,18 +47,7 @@ pub(super) struct Details {
 }
 impl Desk {
     pub(super) fn file_checkout(&self) -> Option<Checkout> {
-        let ws = self.workspace()?;
-        let selected = self
-            .current()
-            .filter(|pane| matches!(pane.pane_type.as_str(), "file" | "markdown" | "review"));
-        let local = selected
-            .or_else(|| inspected_chat(&self.nav, ws, self.current()))
-            .filter(|pane| {
-                pane.resource_server_id
-                    .as_ref()
-                    .is_none_or(|id| *id == self.machine.id)
-            });
-        Checkout::at(&self.nav, ws, local)
+        FileContext::Document.resolve(self)
     }
 
     pub(super) fn update_inspector(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -90,7 +79,11 @@ impl Desk {
         let active = self
             .current()
             .filter(|p| {
-                p.provider_id == "codevisor" && matches!(p.pane_type.as_str(), "file" | "markdown")
+                p.provider_id == "codevisor"
+                    && matches!(p.pane_type.as_str(), "file" | "markdown")
+                    && p.resource_server_id
+                        .as_ref()
+                        .is_none_or(|id| *id == self.machine.id)
             })
             .and_then(|p| p.resource_id.clone());
         let chat_active = self.current().and_then(Pane::session_id).is_some();
@@ -146,7 +139,6 @@ impl Desk {
             .and_then(|details| details.view.update(cx, |view, _| view.take_files()))
             .or_else(|| hidden?.restore(&workspace, files.as_ref()));
         let desk = cx.weak_entity();
-        let route = Self::document_handler(&workspace, None, cx);
         let mut clients = InspectorClients::new(self.client.clone(), client.clone());
         if agent {
             clients = clients
@@ -196,7 +188,11 @@ impl Desk {
             let inspector = if agent {
                 inspector.on_file_route(Self::agent_file_handler(desk, cx.weak_entity()))
             } else {
-                inspector.on_file_route(route)
+                inspector.on_file_route(Self::document_handler(
+                    &workspace,
+                    super::documents::FileOrigin::Inspector(id),
+                    desk,
+                ))
             };
             #[cfg(feature = "screen")]
             let inspector = {
@@ -225,7 +221,7 @@ impl Desk {
                 if this.inspector.as_ref().is_some_and(|current| {
                     &current.view == view && current.connection == connection
                 }) {
-                    this.inspect_event(event, w, cx);
+                    this.inspect_event_from(FileContext::Inspector, event, w, cx);
                 }
             },
         )
@@ -402,6 +398,16 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.inspect_event_from(FileContext::Document, event, w, cx);
+    }
+
+    fn inspect_event_from(
+        &mut self,
+        source: FileContext,
+        event: &InspectorEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             InspectorEvent::ComparisonFilesChanged => {
                 if self.state.inspector_tab == InspectorTab::Files {
@@ -424,9 +430,13 @@ impl Desk {
                     self.open_workspace_change(checkout, change, w, cx);
                 }
             }
-            InspectorEvent::OpenFile(path) => self.open_document(path.clone(), w, cx),
+            InspectorEvent::OpenFile(path) => {
+                if let Some(checkout) = source.active(self) {
+                    self.open_checkout_document(checkout, path, w, cx);
+                }
+            }
             InspectorEvent::OpenDiff(path) => {
-                if let Some(checkout) = self.file_checkout() {
+                if let Some(checkout) = source.active(self) {
                     self.open_review(checkout, Some(path.clone()), w, cx);
                 }
             }

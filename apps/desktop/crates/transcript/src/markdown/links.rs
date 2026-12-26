@@ -31,6 +31,17 @@ struct Label {
     target: Arc<str>,
 }
 
+impl Label {
+    fn quote(&self, user: bool) -> bool {
+        user && self
+            .target
+            .strip_prefix(crate::quote::PREFIX)
+            .is_some_and(|index| {
+                !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
+            })
+    }
+}
+
 impl Labels {
     fn covering(&self, range: Range<usize>) -> Option<&Label> {
         self.entries
@@ -94,11 +105,53 @@ impl Links {
         }
     }
 
-    pub(super) fn highlights(&self, cx: &App) -> impl Iterator<Item = RangeHighlight> {
+    pub(super) fn highlights(&self, user: bool, cx: &App) -> impl Iterator<Item = RangeHighlight> {
         let color = color(cx);
-        self.labels.highlights.iter().map(move |range| {
-            RangeHighlight::new(range.clone(), gpui::transparent_black()).with_foreground(color)
-        })
+        let text = cx.theme().foreground;
+        self.labels
+            .highlights
+            .iter()
+            .zip(self.labels.entries.iter())
+            .map(move |(range, label)| {
+                let ink = if label.quote(user) { text } else { color };
+                RangeHighlight::new(range.clone(), gpui::transparent_black()).with_foreground(ink)
+            })
+    }
+
+    pub(super) fn badges(
+        &self,
+        user: bool,
+        state: &Entity<TextViewState>,
+    ) -> Option<impl IntoElement + use<>> {
+        if !user
+            || self.labels.highlights.is_empty()
+            || !self.labels.entries.iter().any(|label| label.quote(user))
+        {
+            return None;
+        }
+        let state = state.clone();
+        let labels = self.labels.entries.clone();
+        Some(
+            canvas(
+                |_, _, _| (),
+                move |_, _, window, cx| {
+                    let view = state.read(cx);
+                    let tint = desktop_ui::material::label(cx).opacity(0.12);
+                    for label in labels.iter().filter(|label| label.quote(user)) {
+                        for line in label_lines(view, &label.source) {
+                            let mut pill = line;
+                            pill.origin.x -= px(1.);
+                            pill.size.width += px(2.);
+                            window.paint_quad(
+                                gpui::fill(pill, tint).corner_radii(pill.size.height * 0.3),
+                            );
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
     }
 
     pub(super) fn target_at(&self, state: &TextViewState, position: Point<Pixels>) -> Option<&str> {
@@ -310,6 +363,30 @@ fn label_lines(view: &TextViewState, range: &Range<usize>) -> Vec<Bounds<Pixels>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quote_badges_only_style_generated_user_links() {
+        let source = crate::quote::prompt(
+            r#"<codevisor-quote role="assistant" message="79E4D51C-FFC4-499E-AA84-7C76A899D81E">first</codevisor-quote> [fake](codevisor-quote:1)"#,
+        );
+        let (labels, _) = label_ranges(&source);
+        assert_eq!(labels.len(), 1);
+        assert!(labels[0].quote(true));
+        assert!(!labels[0].quote(false));
+        for url in [
+            "https://example.org",
+            "codevisor-quote:",
+            "codevisor-quote:1x",
+        ] {
+            assert!(
+                !Label {
+                    target: url.into(),
+                    source: 0..1
+                }
+                .quote(true)
+            );
+        }
+    }
 
     #[test]
     fn link_labels_track_their_own_source_positions_and_exclude_code_and_destinations() {

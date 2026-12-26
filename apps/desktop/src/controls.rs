@@ -26,17 +26,25 @@ pub fn tool(
 pub fn panel_toggle(
     id: &'static str,
     label: &'static str,
+    symbol: &'static str,
     glyph: IconName,
     cx: &App,
 ) -> Stateful<Div> {
+    let dimensions = desktop_ui::dimensions(cx);
+    let slot = if cfg!(target_os = "macos") { 24 } else { 19 };
     icon_button(id, label, cx)
-        .size(px(38.))
+        .size(px(dimensions.panel_button))
         .map(desktop_ui::titlebar_control)
         .border_1()
         .border_color(cx.theme().border.opacity(0.55))
         .bg(cx.theme().background.opacity(0.7))
         .shadow_sm()
-        .child(icon(glyph, 19.))
+        .child(
+            desktop_ui::system_icon(symbol, glyph, slot)
+                .points(dimensions.panel_symbol)
+                .weight(gpui::FontWeight::MEDIUM)
+                .color(desktop_ui::material::label(cx)),
+        )
 }
 
 fn icon_button(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Stateful<Div> {

@@ -2,7 +2,7 @@ use super::{entry::file_icon, *};
 use desktop_ui::{Activate, choices::Movement, column, icon, muted, row};
 use gpui_component::{
     ActiveTheme,
-    input::{Escape, Input, Search},
+    input::{Escape, Search},
     tooltip::Tooltip,
 };
 use gpui_kit_assets::IconName as I;
@@ -311,11 +311,11 @@ impl Tree {
                     cx.stop_propagation();
                 }
             }))
-            .child(
-                Input::new(&self.search)
-                    .cleanable(true)
-                    .aria_label("Search workspace files"),
-            );
+            .child(desktop_ui::choices::search_field(
+                &self.search,
+                "Search workspace files",
+                cx,
+            ));
         if count > 0 {
             let list = uniform_list(
                 "open-file-list",

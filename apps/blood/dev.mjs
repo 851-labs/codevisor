@@ -1,0 +1,88 @@
+import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { mkdirSync, writeFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { basename, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { runReader } from "./reader.mjs"
+import { worktree } from "./worktree.mjs"
+
+const cwd = fileURLToPath(new URL(".", import.meta.url))
+const output = resolve(cwd, "../../tmp/blood/build")
+const tool = process.env.BLOOD_BIN || "blood"
+const bundleId = createHash("sha256").update(cwd).digest("hex").slice(0, 12)
+const [command = "run", source] = process.argv.slice(2)
+const repo = resolve(cwd, "../..")
+
+async function harnessArt(catalog) {
+  if (catalog.length === 0) return []
+  const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
+  const symbols = join(repo, "packages/swift/CodevisorUI/Symbols")
+  return Promise.all(
+    catalog.slice(0, 16).map(async ({ id }) => {
+      if (!/^[a-z0-9_-]+$/.test(id)) return []
+      try {
+        const alpha = await sharp(join(symbols, "harness-" + id + ".svg"), { density: 192 })
+          .resize(32, 32, { fit: "contain", background: "#0000" })
+          .ensureAlpha()
+          .extractChannel("alpha")
+          .raw()
+          .toBuffer()
+        return Array.from(alpha)
+      } catch {
+        return []
+      }
+    })
+  )
+}
+
+function run(program, args, input) {
+  const stdio = input ? ["pipe", "inherit", "inherit"] : "inherit"
+  const child = spawnSync(program, args, { cwd, stdio, input })
+  if (child.error) throw child.error
+  if (child.status !== 0) process.exit(child.status ?? 1)
+}
+
+function executable() {
+  if (process.platform === "win32") return join(output, "codevisor-blood.exe")
+  if (process.platform !== "darwin") return join(output, "codevisor-blood")
+  const contents = join(output, "Codevisor Blood.app", "Contents")
+  mkdirSync(join(contents, "MacOS"), { recursive: true })
+  writeFileSync(
+    join(contents, "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>Codevisor Blood</string>
+  <key>CFBundleIdentifier</key><string>com.851labs.Codevisor.Blood.Development.${bundleId}</string>
+  <key>CFBundleName</key><string>Codevisor Blood</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+`
+  )
+  return join(contents, "MacOS", "Codevisor Blood")
+}
+
+if (["check", "test", "lint"].includes(command)) {
+  run(tool, ["--frozen", command])
+} else if (command === "build" || command === "run") {
+  mkdirSync(output, { recursive: true })
+  const binary = executable()
+  run(tool, ["--frozen", "build", "-o", binary])
+  if (command === "run") {
+    if (source && source !== "--worktree") throw new Error("Unknown development source")
+    let client
+    if (source) client = await worktree(repo)
+    const snapshot = client?.snapshot ?? { machine: "", workspaces: [], projects: [], catalog: [] }
+    const artwork = await harnessArt(snapshot.catalog)
+    const input = JSON.stringify({ checkout: basename(repo), ...snapshot, artwork })
+    if (Buffer.byteLength(input) >= 2 ** 20) throw new Error("Worktree snapshot too large")
+    if (client) await runReader(binary, cwd, input, client.open)
+    else run(binary, ["--snapshot"], input)
+  }
+} else {
+  throw new Error("Use run, build, check, lint or test.")
+}
