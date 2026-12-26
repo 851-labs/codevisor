@@ -1,6 +1,6 @@
 use super::{Control, Launcher, Menu};
 use desktop_chat::model_picker::PickerTrigger;
-use desktop_ui::{icon, row};
+use desktop_ui::{material, row, system_icon};
 use gpui::{
     Anchor, App, Context, Div, Focusable, Role, SharedString, StyleRefinement, div, prelude::*, px,
 };
@@ -14,20 +14,17 @@ use gpui_kit_assets::IconName;
 
 impl Launcher {
     pub(super) fn run_controls(&self, cx: &Context<Self>) -> Div {
-        let group = row()
+        let group = material::elevated(row(), cx)
             .group("project-choices")
             .min_w_0()
             .gap(px(4.))
             .px(px(6.))
             .py(px(4.))
             .rounded_full()
-            .border_1()
-            .border_color(cx.theme().border)
-            .shadow(vec![
-                gpui::BoxShadow::new(px(0.), px(4.), gpui::black().opacity(0.065))
-                    .blur_radius(px(11.)),
-            ])
-            .bg(cx.theme().background)
+            .bg(cx
+                .theme()
+                .background
+                .blend(cx.theme().foreground.opacity(0.022)))
             .when_some(self.machine_control(cx), |group, picker| {
                 group
                     .child(picker)
@@ -135,7 +132,8 @@ impl Launcher {
             .custom(ButtonCustomVariant::new(cx).hover(hover).active(hover))
             .small()
             .h(px(26.))
-            .px(px(8.))
+            .pl(px(7.))
+            .pr(px(6.))
             .min_w_0()
             .max_w_full()
             .rounded(px(13.))
@@ -160,10 +158,18 @@ impl Launcher {
 }
 
 fn run_label(image: IconName, value: SharedString, cx: &App) -> Div {
-    row()
-        .min_w_0()
-        .gap(px(5.))
-        .text_size(px(12.))
-        .child(icon(image, 12.).text_color(cx.theme().muted_foreground))
+    let name = match image {
+        IconName::GitBranchPlus => "arrow.triangle.branch",
+        _ => "folder",
+    };
+    material::control(cx)
+        .gap(px(6.))
+        .child(
+            row().w(px(14.)).flex_none().justify_center().child(
+                system_icon(name, image, 16)
+                    .points(12)
+                    .color(material::secondary(cx)),
+            ),
+        )
         .child(div().min_w_0().truncate().child(value))
 }

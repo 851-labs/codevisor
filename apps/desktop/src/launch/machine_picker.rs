@@ -9,7 +9,7 @@ mod view;
 use desktop_bots::MachineFavorites;
 use desktop_chat::model_picker::PickerTrigger;
 use desktop_machines::ChatMachines;
-use desktop_ui::{Spinner, row};
+use desktop_ui::{Spinner, material, row};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListOffset,
     ListState, Pixels, Point, Window, div, prelude::*, px,
@@ -66,7 +66,8 @@ pub(super) fn trigger(
         .custom(ButtonCustomVariant::new(cx).hover(hover).active(hover))
         .small()
         .h(px(26.))
-        .px(px(8.))
+        .pl(px(8.))
+        .pr(px(6.))
         .min_w_0()
         .max_w_full()
         .rounded(px(13.))
@@ -75,11 +76,15 @@ pub(super) fn trigger(
         .accessibility_label("Machine")
         .tooltip("Choose which machine this chat runs on")
         .child(
-            row()
-                .min_w_0()
-                .gap(px(5.))
-                .text_size(px(12.))
-                .child(image.icon(12.).text_color(cx.theme().muted_foreground))
+            material::control(cx)
+                .gap(px(6.))
+                .child(
+                    row()
+                        .w(px(14.))
+                        .flex_none()
+                        .justify_center()
+                        .child(image.view(18, material::secondary(cx))),
+                )
                 .child(div().min_w_0().truncate().child(title.to_owned()))
                 .when(busy, |label| label.child(Spinner::new().xsmall())),
         );

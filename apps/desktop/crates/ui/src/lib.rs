@@ -5,6 +5,7 @@ pub mod choices;
 pub mod clipboard;
 pub use activate::{ActionButton, Activate, Toggle};
 mod local_network;
+pub mod material;
 pub use local_network::{LocalNetwork, ServerStatus as LocalNetworkStatus};
 #[cfg(target_os = "macos")]
 mod native;
@@ -15,8 +16,10 @@ pub mod pointer;
 pub mod project_defaults;
 pub mod raster;
 mod spinner;
+mod system_icon;
 mod titlebar;
 pub use spinner::Spinner;
+pub use system_icon::{SystemIcon, system_icon};
 pub use titlebar::{titlebar, titlebar_control};
 #[cfg(all(target_os = "linux", feature = "x11"))]
 pub mod x11;

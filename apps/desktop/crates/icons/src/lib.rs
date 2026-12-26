@@ -90,6 +90,7 @@ pub fn file(path: &str, size: f32, cx: &App) -> AnyElement {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Symbol {
     Named(IconName),
+    System(&'static str, IconName),
     Template(&'static [u8]),
 }
 
@@ -102,11 +103,48 @@ impl Symbol {
 
     pub fn icon(self, size: f32) -> Icon {
         match self {
-            Self::Named(name) => Icon::new(name),
+            Self::Named(name) | Self::System(_, name) => Icon::new(name),
             Self::Template(svg) => Icon::default().data(svg),
         }
         .size(px(size))
     }
+
+    pub fn view(self, side: u8, color: gpui::Hsla) -> AnyElement {
+        match self {
+            Self::System(name, fallback) => desktop_ui::system_icon(name, fallback, side)
+                .points(side.saturating_sub(2))
+                .color(color)
+                .into_any_element(),
+            other => other.icon(side.into()).text_color(color).into_any_element(),
+        }
+    }
+}
+
+pub fn machine(name: Option<&str>) -> Symbol {
+    use IconName as I;
+    const MACHINES: &[(&str, I)] = &[
+        ("laptopcomputer", I::Laptop),
+        ("pc", I::Computer),
+        ("macpro.gen3", I::Computer),
+        ("macmini", I::HardDrive),
+        ("macstudio", I::HardDrive),
+        ("server.rack", I::Server),
+        ("externaldrive.connected.to.line.below", I::Network),
+        ("cpu", I::Cpu),
+        ("cloud", I::Cloud),
+        ("cloud.fill", I::Cloud),
+        ("globe", I::Globe),
+        ("terminal", I::SquareTerminal),
+        ("house", I::House),
+        ("building.2", I::Building2),
+        ("flask", I::FlaskConical),
+    ];
+    let (system, fallback) = MACHINES
+        .iter()
+        .copied()
+        .find(|(candidate, _)| Some(*candidate) == name)
+        .unwrap_or(("desktopcomputer", I::Monitor));
+    Symbol::System(system, fallback)
 }
 
 pub fn harness(id: &str, size: f32) -> Icon {
@@ -124,6 +162,21 @@ pub fn sandbox_vendor(id: &str) -> Symbol {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn machines_retain_their_distinct_system_symbols_with_portable_fallbacks() {
+        for name in ["macmini", "macstudio"] {
+            assert_eq!(
+                machine(Some(name)),
+                Symbol::System(name, IconName::HardDrive)
+            );
+        }
+        assert_eq!(machine(Some("unexpected")), machine(None));
+        assert_eq!(
+            machine(None),
+            Symbol::System("desktopcomputer", IconName::Monitor)
+        );
+    }
 
     #[test]
     fn filenames_win_then_longest_extension_regardless_of_case_or_platform() {

@@ -39,6 +39,19 @@ fn bounds_round_trip_with_screen_relative_offsets_and_display_changes() {
 }
 
 #[test]
+fn centered_windows_keep_whole_point_bounds_on_odd_visible_frames() {
+    let visible = rect(-1601., 23., 1601., 957.);
+    assert_eq!(
+        restore(None, None, visible).get_bounds(),
+        rect(-1441., 91., 1280., 820.)
+    );
+    assert_eq!(
+        restore(Some(saved()), None, visible).get_bounds(),
+        rect(-1261., 136., 920., 730.)
+    );
+}
+
+#[test]
 fn small_displays_keep_the_title_bar_reachable_after_a_resolution_change() {
     let small = rect(4., 32., 1024., 700.);
     assert_eq!(

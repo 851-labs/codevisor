@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use desktop_ui::{choices::PickerTrigger, icon, row};
+use desktop_ui::{choices::PickerTrigger, icon, material, row};
 use gpui::{
     Anchor, App, Entity, Focusable, StyleRefinement, Window, div, prelude::*, px, relative,
 };
@@ -47,14 +47,14 @@ impl PickerChip<'_> {
         };
         let picker = picker.filter(|picker| picker.read(cx).kind() == kind);
         let hover = cx.theme().foreground.opacity(0.06);
-        let muted = cx.theme().muted_foreground;
-        let label = row().min_w_0().gap(px(5.)).text_size(px(12.));
+        let muted = material::secondary(cx);
+        let label = material::control(cx).gap(px(6.));
         let label = match self {
             Self::Model(Some((harness, _))) => label.child(
                 row()
                     .flex_none()
                     .size(px(16.))
-                    .justify_center()
+                    .justify_end()
                     .text_color(muted)
                     .child(crate::controls::harness(harness)),
             ),
@@ -71,6 +71,7 @@ impl PickerChip<'_> {
             .min_w_0()
             .max_w_full()
             .px(px(5.))
+            .when(kind == PickerKind::Parameters, |button| button.pl(px(7.)))
             .rounded(px(7.))
             .accessibility_id(id)
             .accessibility_label(help)
