@@ -70,22 +70,27 @@ fn changing_activity_keeps_the_menu_but_retargeting_or_recreating_a_tab_invalida
 }
 
 #[test]
-fn background_edits_preserve_the_active_machine() {
-    let (row, _) = fixture();
-    let activates = |action| {
+fn selecting_opening_and_closing_tabs_activate_the_owner_but_background_edits_do_not() {
+    let (row, mut nav) = fixture();
+    let activates = |row: &Row, action| {
         Request {
             row: row.clone(),
             action,
         }
         .activates()
     };
-    assert!(activates(Action::Select { keep: false }));
-    assert!(activates(Action::NewTab));
-    assert!(!activates(Action::Keep));
-    assert!(!activates(Action::Pin { was_pinned: false }));
-    assert!(!activates(Action::Close));
-    assert!(!activates(Action::Restore));
-    assert!(!activates(Action::CreateSection("Notes".into())));
+    assert!(activates(&row, Action::Select { keep: false }));
+    assert!(activates(&row, Action::NewTab));
+    assert!(activates(&row, Action::Close));
+    assert!(!activates(&row, Action::Keep));
+    assert!(!activates(&row, Action::Pin { was_pinned: false }));
+    assert!(!activates(&row, Action::Restore));
+    assert!(!activates(&row, Action::CreateSection("Notes".into())));
+    let workspace = Row::new(row.at.connection, &nav.workspaces[0], None);
+    assert!(!activates(&workspace, Action::Close));
+    nav.workspaces[0].is_archived = true;
+    let archived = Row::new(row.at.connection, &nav.workspaces[0], nav.panes.first());
+    assert!(!activates(&archived, Action::Close));
 }
 
 #[test]
