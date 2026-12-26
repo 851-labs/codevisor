@@ -9,7 +9,9 @@ use crate::{
     profile::Profile,
 };
 use desktop_machines::{MachineEvent, MachineRequest};
-use desktop_settings::{CloudSession, LocalNavigation, SettingsEvent, SettingsPane, SettingsTab};
+use desktop_settings::{
+    CloudSession, LocalNavigation, SettingsEvent, SettingsPane, SettingsTab, WindowNavigation,
+};
 use desktop_terminal::TerminalPane;
 use gpui::{
     AnyWindowHandle, Context, Entity, EventEmitter, Focusable, Render, WeakEntity, Window, div,
@@ -38,6 +40,7 @@ pub(crate) struct Scene {
     window: Option<AnyWindowHandle>,
     pending: Option<(Owner, Request)>,
     navigation: Option<LocalNavigation>,
+    saved: Option<WindowNavigation>,
     page: Option<Page>,
     local_projects: Owner,
     overlay: Option<Overlay>,
@@ -50,6 +53,7 @@ impl Scene {
         profile: Entity<Profile>,
         cloud: Option<CloudSession>,
         local_projects: Owner,
+        saved: Option<WindowNavigation>,
     ) -> Self {
         Self {
             profile,
@@ -57,6 +61,7 @@ impl Scene {
             window: None,
             pending: None,
             navigation: None,
+            saved,
             page: None,
             local_projects,
             overlay: None,
@@ -67,6 +72,10 @@ impl Scene {
 
     pub(crate) fn view(&self) -> Option<&Entity<SettingsPane>> {
         Some(&self.page.as_ref()?.view)
+    }
+
+    pub(crate) fn window_navigation(&self, cx: &gpui::App) -> Option<WindowNavigation> {
+        Some(self.view()?.read(cx).window_navigation())
     }
 
     pub(crate) fn owner(&self) -> Option<&WeakEntity<Desk>> {
@@ -184,6 +193,7 @@ impl Scene {
         }
         let recovering = self.navigation.is_some() && matches!(request, Request::Open);
         if self.page.as_ref().is_none_or(|page| page.owner != owner) {
+            let history = self.saved.take().or_else(|| self.window_navigation(cx));
             let page = if let Some(desk) = owner.as_ref().and_then(WeakEntity::upgrade) {
                 let features = desk.read(cx).features.clone();
                 let view = cx.new(|cx| SettingsPane::new(features, w, cx));
@@ -233,6 +243,8 @@ impl Scene {
                 v.set_cloud_session(self.cloud.clone(), cx);
                 if let Some(saved) = self.navigation.take() {
                     v.restore_navigation(saved, w, cx);
+                } else if let Some(history) = history {
+                    v.restore_window_navigation(history, matches!(request, Request::Open), cx);
                 }
             });
             self.page = Some(page);

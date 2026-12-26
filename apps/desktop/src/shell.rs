@@ -42,6 +42,7 @@ use std::env;
 pub struct Shell {
     history: crate::desk::history::WindowHistory,
     settings: Option<gpui::WeakEntity<crate::desk::settings::Scene>>,
+    settings_history: Option<desktop_settings::WindowNavigation>,
     guide: onboarding::Guide,
     metrics: Option<Entity<crate::metrics::DebugMetrics>>,
     connection_overlay: Option<Overlay>,
@@ -249,6 +250,7 @@ impl Shell {
         let mut shell = Self {
             history: Default::default(),
             settings: None,
+            settings_history: None,
             guide: onboarding::Guide::default(),
             tray: None,
             save_bounds: None,

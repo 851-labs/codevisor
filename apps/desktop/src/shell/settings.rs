@@ -50,6 +50,7 @@ impl Shell {
     }
 
     pub(super) fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_history = None;
         if let Some(scene) = self.settings.take().and_then(|weak| weak.upgrade()) {
             scene.update(cx, |scene, cx| scene.close(cx));
         }
@@ -84,27 +85,32 @@ impl Shell {
         } else {
             active.map(Entity::downgrade)
         };
-        if let Some(scene) = self.settings().filter(|scene| !scene.read(cx).closing()) {
-            scene.update(cx, |scene, cx| scene.request(owner, request, cx));
-            return;
+        if let Some(scene) = self.settings() {
+            if !scene.read(cx).closing() {
+                scene.update(cx, |scene, cx| scene.request(owner, request, cx));
+                return;
+            }
+            self.settings_history = scene.read(cx).window_navigation(cx);
         }
         let scene = cx.new(|_| {
             Scene::new(
                 self.profile.clone(),
                 self.cloud.as_ref().map(|c| c.settings.clone()),
                 self.local_projects.clone(),
+                self.settings_history.take(),
             )
         });
         self.settings = Some(scene.downgrade());
         scene.update(cx, |scene, cx| scene.request(owner, request, cx));
         cx.subscribe_in(&scene, w, Self::settings_event).detach();
         let id = scene.entity_id();
-        cx.observe_release_in(&scene, w, move |shell, _, w, cx| {
+        cx.observe_release_in(&scene, w, move |shell, closed, w, cx| {
             if shell
                 .settings
                 .as_ref()
                 .is_some_and(|scene| scene.entity_id() == id)
             {
+                shell.settings_history = closed.window_navigation(cx);
                 shell.settings = None;
                 shell.resume_setup(w, cx);
                 cx.notify();

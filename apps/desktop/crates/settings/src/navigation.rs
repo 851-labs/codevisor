@@ -1,5 +1,7 @@
 mod local;
+mod window;
 pub use local::LocalNavigation;
+pub use window::WindowNavigation;
 
 use super::*;
 use desktop_ui::Activate;
