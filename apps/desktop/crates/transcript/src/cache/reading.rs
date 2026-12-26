@@ -15,7 +15,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-const MAX_PAGES: usize = 8;
+const EXTRA_PAGES: usize = 8;
 
 #[derive(Clone, PartialEq)]
 pub(super) struct MessageKey {
@@ -45,10 +45,11 @@ struct Position {
     message: MessageKey,
     row: Option<Box<str>>,
     offset: Pixels,
+    pages_read: usize,
 }
 
 impl Position {
-    fn capture(list: &ListState, rows: &[Line]) -> Option<Self> {
+    fn capture(list: &ListState, rows: &[Line], pages_read: usize) -> Option<Self> {
         if list.is_following_tail() {
             return None;
         }
@@ -66,6 +67,7 @@ impl Position {
         }
         Some(Self {
             message: MessageKey::new(&row.turn.item)?,
+            pages_read,
             row: Some(row.id.as_str().into()),
             offset: if distance == 0 {
                 top.offset_in_item
@@ -106,28 +108,33 @@ pub(super) struct Saved {
 
 struct Resume {
     position: Position,
-    pages: usize,
+    remaining: usize,
+    oldest: Option<u64>,
     waiting: Option<String>,
 }
 
 impl Resume {
     fn new(position: Position) -> Self {
         Self {
+            remaining: position.pages_read.saturating_add(EXTRA_PAGES),
             position,
-            pages: 0,
+            oldest: None,
             waiting: None,
         }
     }
 
     fn next(&mut self, history: &History) -> Option<Request> {
         let cursor = history.before.as_ref()?;
-        if self.pages >= MAX_PAGES
-            || cursor.is_empty()
-            || self.position.message.sequence >= history.turns.first()?.item.sequence
+        let oldest = history.turns.first()?.item.sequence;
+        if self.remaining == 0
+            || cursor.trim().is_empty()
+            || self.oldest.is_some_and(|previous| oldest >= previous)
+            || self.position.message.sequence >= oldest
         {
             return None;
         }
-        self.pages += 1;
+        self.remaining -= 1;
+        self.oldest = Some(oldest);
         self.waiting = Some(cursor.clone());
         Some(Request::Older(cursor.clone()))
     }
@@ -136,6 +143,7 @@ impl Resume {
 #[derive(Default)]
 pub(super) struct Reader {
     token: Rc<()>,
+    pages_read: usize,
     resume: Option<Resume>,
     cancelled: bool,
     restore_find: bool,
@@ -196,6 +204,7 @@ impl Display {
         Some(Position {
             message,
             row: None,
+            pages_read: 0,
             offset: top.offset_in_item,
         })
     }
@@ -241,7 +250,8 @@ impl SessionCache {
         if self.reader.resume.is_none()
             && let Some(entry) = self.current()
         {
-            entry.place.borrow_mut().position = Position::capture(list, rows);
+            entry.place.borrow_mut().position =
+                Position::capture(list, rows, self.reader.pages_read);
         }
     }
 
@@ -287,14 +297,20 @@ impl SessionCache {
     }
 
     fn loaded(&mut self, request: &Request, before: Option<&str>, failed: bool) {
-        if let Request::Older(cursor) = request
-            && let Some(resume) = &mut self.reader.resume
+        let Request::Older(cursor) = request else {
+            return;
+        };
+        let advanced = !failed && before != Some(cursor);
+        if advanced {
+            self.reader.pages_read = self.reader.pages_read.saturating_add(1);
+        }
+        if let Some(resume) = &mut self.reader.resume
             && resume.waiting.as_ref() == Some(cursor)
         {
-            if failed || before == Some(cursor) {
-                self.reader.resume = None;
-            } else {
+            if advanced {
                 resume.waiting = None;
+            } else {
+                self.reader.resume = None;
             }
         }
     }

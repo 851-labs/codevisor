@@ -266,3 +266,63 @@ fn archive_search_and_live_previews_never_cross_classification_or_access_changes
     cleared.forget(crate::cache::Revocation::Chat, &mut store);
     assert!(archive(&mut store, &client, "a").take_find().is_none());
 }
+
+fn load_earlier(cache: &mut SessionCache, history: &mut History, fetch: &Request, start: u64) {
+    history.prepend(messages(start..start + 32));
+    cache.loaded(fetch, history.before.as_deref(), false);
+}
+
+#[test]
+fn the_top_line_and_pixel_offset_restore_after_reading_a_thousand_message_archive() {
+    let mut store = Connections::default();
+    let client = client();
+    store.register(client.connection_id());
+    let mut first = archive(&mut store, &client, "wren");
+    let (mut history, _, list) = loaded(&mut first, messages(993..1025));
+    for page in (0..31).rev() {
+        let fetch = Request::Older(history.before.clone().unwrap());
+        load_earlier(&mut first, &mut history, &fetch, 1 + page * 32);
+    }
+    let rows = timeline(&history, &Disclosure::default());
+    list.splice(0..list.item_count(), rows.len());
+    let target = rows
+        .iter()
+        .position(|line| line.message().is_some_and(|m| m.turn.item.id == "note-20"))
+        .unwrap();
+    list.scroll_to(ListOffset {
+        item_ix: target,
+        offset_in_item: px(17.),
+    });
+    first.remember(&list, &rows);
+    first.remember_find(|| mark("paragraph"));
+    drop(first);
+
+    let mut back = archive(&mut store, &client, "wren");
+    let (mut history, _, list) = loaded(&mut back, messages(993..1025));
+    for page in (0..31).rev() {
+        let rows = timeline(&history, &Disclosure::default());
+        let fetch = back
+            .restore_position(&list, &rows, &history)
+            .expect("revisit the previously loaded history");
+        assert!(back.take_find().is_none());
+        assert_eq!(fetch, Request::Older((33 + page * 32_u64).to_string()));
+        load_earlier(&mut back, &mut history, &fetch, 1 + page * 32);
+    }
+    let rows = timeline(&history, &Disclosure::default());
+    list.splice(0..list.item_count(), rows.len());
+    assert!(back.restore_position(&list, &rows, &history).is_none());
+    let top = list.logical_scroll_top();
+    assert_eq!(rows[top.item_ix].message().unwrap().turn.item.id, "note-20");
+    assert_eq!(top.offset_in_item, px(17.));
+    assert!(back.take_find().is_some());
+}
+
+#[test]
+fn a_changed_cursor_without_older_messages_does_not_trigger_another_fetch() {
+    let (_store, _, mut back) = read_up();
+    let (mut history, rows, list) = loaded(&mut back, messages(100..103));
+    let fetch = back.restore_position(&list, &rows, &history).unwrap();
+    history.before = Some("different cursor".into());
+    back.loaded(&fetch, history.before.as_deref(), false);
+    assert!(back.restore_position(&list, &rows, &history).is_none());
+}

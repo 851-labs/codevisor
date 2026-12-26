@@ -88,12 +88,7 @@ impl TranscriptPane {
             _ => return,
         }
         self.cancel_position_restore();
-        if self.list.logical_scroll_top().item_ix == 0
-            && let Some(request) = self.earlier_request()
-            && !self.list.is_following_tail()
-        {
-            self.load(request, cx);
-        }
+        self.prefetch.scrolled();
         cx.stop_propagation();
         cx.notify();
     }
