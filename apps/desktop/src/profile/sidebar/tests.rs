@@ -1,3 +1,5 @@
+mod panels;
+
 use super::*;
 use serde_json::{Value, json};
 

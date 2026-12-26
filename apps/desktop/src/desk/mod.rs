@@ -397,7 +397,6 @@ impl Desk {
         if let Some(session) = pane.session_id() {
             self.sent_sessions.insert(session.to_owned());
         }
-        self.state.sidebar = true;
         self.reveal_pane(pane, None, window, cx);
     }
 
@@ -888,6 +887,12 @@ impl Desk {
 
     pub fn set_visible(&mut self, visible: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.visible = visible;
+        if visible {
+            self.owner
+                .restore_panels(&mut self.state, &self.profile.read(cx).preferences);
+        } else {
+            self.panels.drawer = None;
+        }
         self.sync_sidebar_git(cx);
         self.configure_bots(cx);
         if !visible {

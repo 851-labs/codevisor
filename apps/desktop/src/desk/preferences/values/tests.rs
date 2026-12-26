@@ -146,7 +146,8 @@ fn initial_load_and_pane_navigation_never_publish_changes() {
         .record(capture(&state), &Preferences::default(), &mut edits)
         .unwrap();
     state.selected = Some("host".into());
-    state.sidebar = false;
+    state.sidebar = !state.sidebar;
+    state.inspector = !state.inspector;
     state.sidebar_width = 448.;
     baseline
         .record(capture(&state), &Preferences::default(), &mut edits)
