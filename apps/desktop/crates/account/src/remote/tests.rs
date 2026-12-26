@@ -458,3 +458,28 @@ async fn access_requires_a_live_enabled_endpoint_and_readable_trust_store() {
     assert!(f.remotes.access(&f.roster, None).is_none());
     f.reject("A", None);
 }
+
+#[tokio::test]
+async fn checkout_labels_follow_the_verified_roster_even_while_offline() {
+    let mut peer = machine("remote", 2);
+    peer["online"] = json!(false);
+    peer["icon"] = json!("laptopcomputer");
+    let mut f = Fixture::new(json!([
+        machine("local", 1),
+        peer,
+        sandbox("box", 3, "local")
+    ]))
+    .await;
+    let labels = |f: &Fixture| f.remotes.access(&f.roster, Some("local")).unwrap().labels;
+    let visible = labels(&f);
+    assert_eq!(visible.len(), 2);
+    assert_eq!(visible["remote"].name, "Machine remote");
+    assert_eq!(visible["remote"].icon.as_deref(), Some("laptopcomputer"));
+    assert_eq!(visible["remote"].server.as_deref(), Some("server-remote"));
+    assert!(visible.contains_key("local"));
+    peer["name"] = json!("New name");
+    f.change(peer);
+    assert_eq!(labels(&f)["remote"].name, "New name");
+    f.change(machine("remote", 9));
+    assert!(!labels(&f).contains_key("remote"));
+}

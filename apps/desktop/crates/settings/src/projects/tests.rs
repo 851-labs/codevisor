@@ -48,8 +48,8 @@ fn groups_use_repo_keys_and_pick_the_earliest_member_across_machines() {
     assert!(group.matches_route("project|peer|B"));
     assert!(group.matches_route("A"));
     assert!(!group.matches_route("b"));
-    assert!(group.matches_search("/src/c"));
-    assert!(group.matches_search("project a"));
+    assert!(group.matches_search("/src/c", None));
+    assert!(group.matches_search("project a", None));
 }
 
 #[test]
@@ -236,4 +236,41 @@ fn machine_labels_show_only_conflicting_defaults_in_a_shared_repository() {
     );
     group.members[1].project.worktree_base = None;
     assert_eq!(labels(&group), [None, None]);
+}
+
+#[test]
+fn disconnected_locations_are_searchable_but_never_become_live_members() {
+    use desktop_ui::project_defaults::{OfflineCheckout, Status};
+
+    let routes = ProjectRoutes::default();
+    let online = Machine::fixture(&routes, "local");
+    let repo = Some("example.test/owner/app");
+    let mut rows = active(&online, vec![project("local", "a", repo)]);
+    let mut group = Group::by_repository(rows.clone()).pop().unwrap();
+    let copy = |server: &str, path: &str| OfflineCheckout {
+        server: server.into(),
+        project: "a".into(),
+        path: path.into(),
+        name: "Lab workstation".into(),
+        icon: None,
+    };
+    let state = Status {
+        offline: vec![copy("remote", "/Library/Other"), copy("LOCAL", "/stale")].into(),
+        ..Status::default()
+    };
+    let status = Some(&state);
+    assert_eq!(group.offline_locations(status).count(), 1);
+    assert_eq!(group.git().count(), 1);
+    assert!(group.matches_search("workstation", status));
+    assert!(group.matches_search("/library/other", status));
+    assert!(!group.matches_search("/stale", status));
+    assert!(!group.matches_search("workstation", None));
+    rows.extend(active(
+        &Machine::fixture(&routes, "remote"),
+        vec![project("remote", "a", repo)],
+    ));
+    group = Group::by_repository(rows).pop().unwrap();
+    assert_eq!(group.offline_locations(status).count(), 0);
+    assert!(!group.matches_search("workstation", status));
+    assert_eq!(group.git().count(), 2);
 }

@@ -73,6 +73,11 @@ impl Scope {
             || owner.instance().is_none()
             || device.is_empty()
             || owner.runner.is_some()
+            || access
+                .labels
+                .get(device)
+                .and_then(|label| label.server.as_deref())
+                .is_some_and(|server| server != owner.server)
             || access.changed_keys.contains(device)
             || access.sandboxes.contains_key(device)
         {
@@ -129,6 +134,10 @@ impl Fleet<'_> {
         let mut matching = self.online.iter().filter(|(scope, _)| scope == host);
         let (_, endpoint) = matching.next()?;
         (matching.next().is_none() && self.allows(host)).then_some(endpoint)
+    }
+
+    fn offline(&self, host: &Scope) -> bool {
+        self.allows(host) && !self.online.iter().any(|(scope, _)| scope == host)
     }
 
     fn host(&self, connection: ConnectionId) -> Option<&Scope> {
@@ -243,11 +252,11 @@ impl Registry {
                             && std::mem::discriminant(&change)
                                 == std::mem::discriminant(&job.change)
                     });
-                    for machine in self.machines.iter().filter(|m| {
-                        fleet.allows(&m.scope)
-                            && fleet.endpoint(&m.scope).is_none()
-                            && !from.host.overlaps(&m.scope)
-                    }) {
+                    for machine in self
+                        .machines
+                        .iter()
+                        .filter(|m| fleet.offline(&m.scope) && !from.host.overlaps(&m.scope))
+                    {
                         for project in machine.projects.iter().filter(|project| {
                             &project.repository == repo
                                 && project.review(project, &change) == Decision::Apply

@@ -55,10 +55,18 @@ pub fn persistent_origin(address: &str) -> bool {
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct MachineAccess {
     pub local_device_id: Option<String>,
+    pub labels: std::collections::BTreeMap<String, MachineLabel>,
     pub changed_keys: std::collections::BTreeSet<String>,
     pub connectable: std::collections::BTreeSet<String>,
     pub verified_keys: std::collections::BTreeMap<String, String>,
     pub sandboxes: std::collections::BTreeMap<String, SandboxDevice>,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub struct MachineLabel {
+    pub server: Option<String>,
+    pub name: String,
+    pub icon: Option<String>,
 }
 
 #[cfg(not(feature = "relay"))]
