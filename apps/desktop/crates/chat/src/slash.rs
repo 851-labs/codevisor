@@ -3,6 +3,9 @@ use gpui_component::input::{InlineTokenSpan, Rope};
 use serde::Deserialize;
 use std::{collections::HashSet, ops::Range};
 
+mod catalog;
+pub use catalog::ComposerSkills;
+
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Skill {
     pub name: String,
@@ -21,11 +24,6 @@ pub(crate) struct NativeSkills {
     invocation_prefix: String,
     #[serde(default, deserialize_with = "crate::nullable")]
     commands: Vec<String>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct ComposerSkills {
-    pub skills: Vec<Skill>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

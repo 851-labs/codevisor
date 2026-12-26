@@ -6,8 +6,9 @@ mod file_paste;
 mod focus;
 mod toolbar;
 pub use crate::quotes::{QuoteLinks, clipboard as quote_clipboard, paste as paste_quote};
+pub use crate::slash::ComposerSkills;
 pub use crate::upload::MAX_FILES;
-pub use commands::{ComposerConfig, ComposerSkills, Selection, Suggestions};
+pub use commands::{ComposerConfig, Selection, Suggestions};
 pub use drop_target::{drop_overlay, dropped_paths};
 #[cfg(target_os = "linux")]
 pub use file_paste::file_paste;
