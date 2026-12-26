@@ -127,7 +127,7 @@ impl Screen for Sounds {
                 "notify",
                 "Chat notifications",
                 on,
-                Action::preference(|p| p.notifications_enabled = !p.notifications_enabled),
+                authorization::Delivery::Chat.action(!on),
             ));
         let delivery = ui
             .line("Show notifications when Codevisor isn’t active", "")
@@ -136,9 +136,7 @@ impl Screen for Sounds {
                     "system",
                     "System notifications",
                     p.system_notifications_enabled,
-                    Action::preference(|p| {
-                        p.system_notifications_enabled = !p.system_notifications_enabled
-                    }),
+                    authorization::Delivery::System.action(!p.system_notifications_enabled),
                 )
                 .disabled(!on || ui.busy()),
             );

@@ -73,6 +73,8 @@ Use the same profile to reopen the app. Add `--connect` to show the connection p
 
 The `bundle` command and worktree-specific macOS app use the same icon and notice resources as packaged copies. The development launcher preserves each worktree’s app name, bundle identifier, private launch record and callback scheme.
 
+On macOS, `dev.mjs run` applies a local ad hoc signature to the worktree app so macOS can identify it when requesting notification permission. It signs a copy using the worktree and profile bundle identifier. Repeated launches verify the app before reusing it. This uses no signing certificate and leaves the Cargo executable, `bundle` and `package` outputs unchanged.
+
 ## Developer checks on the target machine
 
 Packaging performs no registration, signing, installation or release. For offline archive and launcher checks, run `node --test apps/desktop/packaging/*.test.mjs apps/desktop/tests/*.mjs`.

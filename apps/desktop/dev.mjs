@@ -129,7 +129,7 @@ async function startDesktop(product, environment, local = false) {
     environment.CODEVISOR_DESKTOP_CALLBACK = appBundle.scheme
     if (local) appBundle.launch.localNode = environment.CODEVISOR_DESKTOP_LOCAL_NODE
     const { stageMacApp } = await import("./dev-stage.mjs")
-    executable = stageMacApp(join(cwd, ".artifacts"), product, appBundle)
+    executable = stageMacApp(join(cwd, ".artifacts"), product, appBundle, { sign: true })
     parameters.push("--codevisor-desktop-development")
   }
   if (local) parameters.push("--codevisor-desktop-local-server")
