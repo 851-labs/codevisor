@@ -4,6 +4,16 @@ use desktop_machines::{MachinesPane, RemoteDestination};
 use gpui::{Context, Entity, Window};
 
 impl Desk {
+    pub(crate) fn approved_device(&self) -> Option<&str> {
+        if !self.routes.approved(&self.machine.id, &self.client) {
+            return None;
+        }
+        self.routes
+            .devices
+            .get(&self.client.connection_id())
+            .map(String::as_str)
+    }
+
     pub(super) fn sandbox_group(&self) -> Option<&desktop_machines::SandboxGroup> {
         if self.loading
             || self.offline.is_some()
@@ -14,15 +24,30 @@ impl Desk {
         self.sandbox_group.as_ref()
     }
 
-    pub(crate) fn set_sandbox_group(
+    pub(crate) fn set_sandbox_display(
         &mut self,
         group: Option<&desktop_machines::SandboxGroup>,
+        suspended: bool,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.sandbox_group.as_ref() != group {
-            self.sandbox_group = group.cloned();
-            cx.notify();
+        let changed = self.sandbox_suspended != suspended;
+        if !changed && self.sandbox_group.as_ref() == group {
+            return;
         }
+        self.sandbox_group = group.cloned();
+        if changed {
+            self.sandbox_suspended = suspended;
+            self.nav.set_sandbox_suspended(suspended);
+            if !self.loading && self.offline.is_none() {
+                self.publish_bot_navigation(cx);
+                self.refresh_agent_sources(w, cx);
+            }
+            cx.emit(super::fleet::PeerUpdate::Activity);
+        } else {
+            cx.emit(super::fleet::PeerUpdate::Sidebar);
+        }
+        cx.notify();
     }
 
     pub(crate) fn set_local_network(

@@ -272,14 +272,14 @@ impl<'a> From<&'a navigation::Session> for SessionRow<'a> {
             is_archived: row.is_archived,
             is_detached: row.is_detached,
             created_by_agent_id: row.created_by_agent_id.as_deref().map(Cow::Borrowed),
-            sidebar_state: Cow::Borrowed(&row.sidebar_state),
+            sidebar_state: Cow::Borrowed(row.display_state()),
             action_required: row.action_required,
             pending_plan_approval: row.pending_plan_approval,
             has_unread_error: row.has_unread_error,
             unread_count: row.unread_count,
             latest_attention_sequence: row.latest_attention_sequence.unwrap_or_default(),
             latest_bot_message: row.latest_bot_message.as_ref().map(Cow::Borrowed),
-            talking_to_agent: row.talking_to_agent,
+            talking_to_agent: row.talking_to_agent && !row.sandbox_suspended,
             config_selections: row.config_selections.as_ref().map(Cow::Borrowed),
         }
     }

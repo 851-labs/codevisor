@@ -1,10 +1,10 @@
-use super::{Match, Route, SandboxGroup, only, routes::CLOUD};
+use super::{Display, Match, Route, SandboxGroup, SandboxSuspension, only, routes::CLOUD};
 use crate::{
     catalog::{Profile, cloud_hosted},
     cloud::Presence,
     fields::Value,
     machine::ServerInfo,
-    sandbox::{Sandbox, valid_id},
+    sandbox::{Power, Sandbox, State, valid_id},
     sandbox_api::Source,
 };
 use desktop_core::ConnectionId;
@@ -15,6 +15,44 @@ pub(super) struct Records {
 }
 
 impl Records {
+    pub(super) fn suspended(
+        &self,
+        guest: &Route,
+        presence: &Presence,
+        server: Option<&Route>,
+    ) -> Option<Match> {
+        let device = guest.identity(presence)?;
+        let owner = guest.guest_owner(device)?;
+        let row = guest_record(&self.sandboxes, &guest.device, &guest.machine.id)?;
+        if owner != server.map_or(CLOUD, |route| route.device.as_str())
+            || device.ephemeral.as_ref()?.provider != row.provider
+            || !owned_by(row, server)
+            || row.state != State::Ready
+            || row.placeholder_pending
+            || !matches!(row.power, Some(Power::Paused | Power::Waking))
+            || row
+                .platform
+                .as_ref()
+                .is_some_and(|platform| platform != &guest.machine.platform)
+        {
+            return None;
+        }
+        match (guest.client.runner_sandbox_id(), &row.runner) {
+            (None, None) if guest.machine.machine_id.as_deref().is_some_and(valid_id) => {}
+            (Some(id), Some(_)) if id == row.id && row.is_cloud_runner() => {}
+            _ => return None,
+        }
+        Some(Match {
+            guest: guest.client.connection_id(),
+            sandbox_id: row.id.clone(),
+            display: Display::Suspended(SandboxSuspension {
+                provider: row.provider.clone(),
+                owner_device_id: owner.into(),
+                owner: server.map(|route| route.client.connection_id()),
+            }),
+        })
+    }
+
     pub(super) fn resolve(
         &self,
         guest: ConnectionId,
@@ -48,7 +86,7 @@ impl Records {
         Some(Match {
             guest,
             sandbox_id: record.id.clone(),
-            group: SandboxGroup {
+            display: Display::Group(SandboxGroup {
                 profile_id: profile.id.clone(),
                 name: profile.name.clone(),
                 provider: profile.provider.clone(),
@@ -56,7 +94,7 @@ impl Records {
                 owner: server.map(|route| route.client.connection_id()),
                 host_machine_id,
                 account_id: profile.account_id.clone(),
-            },
+            }),
         })
     }
 

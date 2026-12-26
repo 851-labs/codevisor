@@ -224,13 +224,13 @@ impl Shell {
                 )
             })
             .collect::<Vec<_>>();
-        let endpoints = self.sandbox_endpoints(&routes, cx);
-        self.configure_sandbox_groups(endpoints.clone(), cx);
         for server in &self.desks {
             server.desk.update(cx, |desk, cx| {
                 desk.set_routes(routes.clone(), &candidates, w, cx)
             });
         }
+        let endpoints = self.sandbox_endpoints(cx);
+        self.configure_sandbox_groups(endpoints.clone(), w, cx);
         self.configure_project_defaults(&routes, cx);
         self.configure_archives(cx);
         self.configure_guest_bots(endpoints, cx);

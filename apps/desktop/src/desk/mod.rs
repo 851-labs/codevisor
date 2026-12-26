@@ -62,6 +62,7 @@ pub enum DeskEvent {
     Account,
     FeaturesChanged,
     SandboxProfilesChanged,
+    SandboxRecordsChanged,
     CheckCloudArchives,
     ToggleDebug,
     OtherServer,
@@ -140,6 +141,7 @@ pub struct Desk {
     _feed: Task<()>,
     routes: crate::shell::Routes,
     sandbox_group: Option<desktop_machines::SandboxGroup>,
+    sandbox_suspended: bool,
     cloud_archives: std::rc::Rc<[desktop_machines::CloudArchive]>,
     pending_destination: Option<desktop_machines::RemoteDestination>,
     peers: Vec<fleet::Peer>,
@@ -340,6 +342,7 @@ impl Desk {
             _feed: feed,
             routes: Default::default(),
             sandbox_group: None,
+            sandbox_suspended: false,
             cloud_archives: Default::default(),
             pending_destination: None,
             peers: Vec::new(),
@@ -446,7 +449,10 @@ impl Desk {
                 self.desktop_changed(self.client.connection_id(), cx);
                 return;
             }
-            Update::Snapshot(machine, nav) => {
+            Update::Snapshot(machine, mut nav) => {
+                if self.sandbox_suspended {
+                    nav.set_sandbox_suspended(true);
+                }
                 self.update_machine(self.client.connection_id(), machine, window, cx);
                 if first || self.offline.is_some() {
                     self.refresh_updates(cx);
@@ -477,9 +483,12 @@ impl Desk {
                 self.refresh_sections(cx);
                 self.refresh_preferences(cx);
             }
-            Update::Delta(delta) => {
+            Update::Delta(mut delta) => {
                 if delta.cursor() <= self.nav.event_cursor {
                     return;
+                }
+                if self.sandbox_suspended {
+                    delta.suspend_activity();
                 }
                 let changes = attention::changes(
                     attention::Origin::Live,
@@ -553,6 +562,13 @@ impl Desk {
             }
             Update::SandboxProfiles => {
                 cx.emit(DeskEvent::SandboxProfilesChanged);
+                return;
+            }
+            Update::SandboxRecords => {
+                cx.emit(DeskEvent::SandboxRecordsChanged);
+                if let Some(view) = self.settings_pane() {
+                    view.update(cx, |pane, cx| pane.refresh(cx));
+                }
                 return;
             }
             Update::FeatureFlags => {

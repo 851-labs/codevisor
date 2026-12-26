@@ -1,5 +1,5 @@
 pub(super) mod proof;
-use super::{Routes, Shell};
+use super::Shell;
 use desktop_account::{MachineAccess, SandboxDevice};
 use desktop_core::{Client, ConnectionId, navigation::Machine};
 use desktop_machines::{CloudSession, SandboxGroup, SandboxGroups};
@@ -12,6 +12,8 @@ pub(super) type Endpoint = (Machine, Client, String);
 pub(super) struct Catalog {
     scope: Option<Rc<Scope>>,
     loading: Option<Task<()>>,
+    stale: bool,
+    refresh: Option<Task<()>>,
 }
 
 struct Scope {
@@ -58,6 +60,16 @@ impl Scope {
     }
 
     fn approves(&self, guest: ConnectionId, group: &SandboxGroup) -> bool {
+        self.approves_owner(guest, &group.provider, &group.owner_device_id, group.owner)
+    }
+
+    fn approves_owner(
+        &self,
+        guest: ConnectionId,
+        provider: &str,
+        owner_device: &str,
+        owner: Option<ConnectionId>,
+    ) -> bool {
         let Some(origin) = self
             .registrations
             .get(&guest)
@@ -65,9 +77,10 @@ impl Scope {
         else {
             return false;
         };
-        origin.provider == group.provider
-            && origin.owner_device_id == group.owner_device_id
-            && group.owner.is_none_or(|owner| {
+        origin.provider == provider
+            && origin.owner_device_id == owner_device
+            && owner.is_none() == (owner_device == "codevisor-cloud")
+            && owner.is_none_or(|owner| {
                 self.registrations.get(&owner).is_some_and(|registration| {
                     registration.sandbox.is_none() && registration.device == origin.owner_device_id
                 })
@@ -76,6 +89,31 @@ impl Scope {
 }
 
 impl Shell {
+    pub(in crate::shell) fn sandbox_records_changed(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.machines.groups.refresh.is_some() || self.machines.refresh.is_some() {
+            return;
+        }
+        self.machines.groups.refresh = Some(cx.spawn_in(w, async move |weak, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(160))
+                .await;
+            let _ = cx.update(|w, cx| {
+                let _ = weak.update(cx, |shell, cx| {
+                    shell.machines.groups.refresh = None;
+                    shell.machines.groups.stale = true;
+                    shell.machines.bot_guests.invalidate();
+                    let endpoints = shell.sandbox_endpoints(cx);
+                    shell.configure_sandbox_groups(endpoints.clone(), w, cx);
+                    shell.configure_guest_bots(endpoints, cx);
+                });
+            });
+        }));
+    }
+
     pub(in crate::shell) fn machines_changed(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.machines.refresh = Some(cx.spawn_in(w, async move |weak, cx| {
             cx.background_executor()
@@ -89,7 +127,7 @@ impl Shell {
 
     fn reload_sandbox_profiles(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.machines.refresh = None;
-        self.machines.groups = Catalog::default();
+        self.machines.groups.stale = true;
         self.machines.archives.invalidate();
         self.machines.bot_guests.invalidate();
         self.configure_machines(w, cx);
@@ -100,16 +138,14 @@ impl Shell {
         }
     }
 
-    pub(super) fn sandbox_endpoints(&self, routes: &Routes, cx: &gpui::App) -> Vec<Endpoint> {
+    pub(super) fn sandbox_endpoints(&self, cx: &gpui::App) -> Vec<Endpoint> {
         self.desks
             .iter()
             .filter_map(|server| {
                 let desk = server.desk.read(cx);
                 let client = desk.connected_client();
-                let device = routes.devices.get(&client.connection_id())?;
-                routes
-                    .approved(desk.machine_id(), &client)
-                    .then(|| (desk.machine().clone(), client, device.clone()))
+                let device = desk.approved_device()?;
+                Some((desk.machine().clone(), client, device.to_owned()))
             })
             .collect()
     }
@@ -117,6 +153,7 @@ impl Shell {
     pub(super) fn configure_sandbox_groups(
         &mut self,
         endpoints: Vec<Endpoint>,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let scope = self
@@ -124,25 +161,33 @@ impl Shell {
             .as_ref()
             .zip(self.machines.access.as_ref())
             .and_then(|(cloud, access)| Scope::new(&cloud.machines, access, &endpoints));
-        if let (Some(old), Some(new)) = (&self.machines.groups.scope, &scope)
-            && old.matches(new)
-        {
+        let same = self
+            .machines
+            .groups
+            .scope
+            .as_ref()
+            .zip(scope.as_ref())
+            .is_some_and(|(old, new)| old.matches(new));
+        if same && !self.machines.groups.stale {
             return;
         }
         self.machines.groups = Catalog::default();
-        for server in &self.desks {
-            server
-                .desk
-                .update(cx, |desk, cx| desk.set_sandbox_group(None, cx));
+        if !same {
+            for server in &self.desks {
+                server
+                    .desk
+                    .update(cx, |desk, cx| desk.set_sandbox_display(None, false, w, cx));
+            }
         }
         let Some(scope) = scope.map(Rc::new) else {
             return;
         };
         self.machines.groups.scope = Some(scope.clone());
-        self.machines.groups.loading = Some(desktop_ui::run(
+        self.machines.groups.loading = Some(desktop_ui::run_in(
+            w,
             cx,
             SandboxGroups::load(scope.cloud.clone(), endpoints),
-            move |shell, result, cx| {
+            move |shell, result, w, cx| {
                 if !shell
                     .machines
                     .groups
@@ -154,7 +199,7 @@ impl Shell {
                 }
                 shell.machines.groups.loading = None;
                 let Ok(groups) = result else {
-                    shell.machines.groups.scope = None;
+                    shell.machines.groups.stale = true;
                     return;
                 };
                 for server in &shell.desks {
@@ -163,7 +208,15 @@ impl Shell {
                         let group = groups
                             .get(guest)
                             .filter(|group| scope.approves(guest, group));
-                        desk.set_sandbox_group(group, cx);
+                        let suspended = groups.suspended(guest).is_some_and(|entry| {
+                            scope.approves_owner(
+                                guest,
+                                &entry.provider,
+                                &entry.owner_device_id,
+                                entry.owner,
+                            )
+                        });
+                        desk.set_sandbox_display(group, suspended, w, cx);
                     });
                 }
             },

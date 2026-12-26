@@ -110,7 +110,7 @@ impl WorkspaceRow<'_> {
         let id = format!("{}-{}", self.owner.machine.id, workspace.id);
         let archived = workspace.is_archived;
         let state = tabs.session;
-        let glyph = match state.map(|s| s.sidebar_state.as_str()) {
+        let glyph = match state.map(|s| s.display_state()) {
             Some("waitingForUser") => IconName::CircleQuestionMark,
             Some("errored") => IconName::TriangleAlert,
             Some("unread") => IconName::CircleDot,
@@ -118,7 +118,7 @@ impl WorkspaceRow<'_> {
             _ if archived => IconName::Archive,
             _ => IconName::MessageSquare,
         };
-        let active = state.is_some_and(|s| s.sidebar_state != "idle");
+        let active = state.is_some_and(|s| s.display_state() != "idle");
         let mark = if let Some(session) = state.filter(|_| !active && !archived) {
             desktop_icons::harness(&session.harness_id, 16.)
         } else {

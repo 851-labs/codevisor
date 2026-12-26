@@ -155,7 +155,7 @@ fn workspace_glyph(session: Option<&Session>) -> Glyph {
         return IconName::Grid2x2.into();
     };
     let alerts = !quiet(session);
-    match chat.sidebar_state.as_str() {
+    match chat.display_state() {
         state if alerts && (chat.has_unread_error || state == "errored") => Glyph::Error,
         "waitingForUser" if alerts => Glyph::Waiting,
         "inProgress" => Glyph::Working,
@@ -224,6 +224,19 @@ mod tests {
             "projectId":"app", "sidebarState":state, "createdAt":"2026-01-01"
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn paused_chat_search_keeps_attention_without_claiming_work() {
+        let mut chat = session("sandbox", "inProgress");
+        chat.sandbox_suspended = true;
+        assert!(matches!(workspace_glyph(Some(&chat)), Glyph::Harness(_)));
+        chat.unread_count = 1;
+        assert!(matches!(workspace_glyph(Some(&chat)), Glyph::Unread));
+        chat.action_required = true;
+        assert!(matches!(workspace_glyph(Some(&chat)), Glyph::Waiting));
+        chat.sandbox_suspended = false;
+        assert!(matches!(workspace_glyph(Some(&chat)), Glyph::Working));
     }
 
     #[test]

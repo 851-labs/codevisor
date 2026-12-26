@@ -101,6 +101,8 @@ pub struct Session {
     pub config_selections: Option<ConfigSelections>,
     #[serde(default)]
     pub sidebar_state: String,
+    #[serde(skip)]
+    pub sandbox_suspended: bool,
     pub sidebar_state_changed_at: Option<String>,
     #[serde(default)]
     pub is_archived: bool,

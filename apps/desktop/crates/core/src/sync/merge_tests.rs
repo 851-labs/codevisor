@@ -47,6 +47,33 @@ fn positions(nav: &Navigation) -> Vec<(&str, &str)> {
 }
 
 #[test]
+fn sleeping_guests_keep_their_actual_turn_through_updates_and_resume_without_a_delta() {
+    let working = |id: &str| {
+        let mut value = session(id, "Running");
+        value["sidebarState"] = json!("inProgress");
+        value
+    };
+    let mut nav = batch(1, json!({"sessions":[working("one"), working("two")]})).changes;
+    nav.set_sandbox_suspended(true);
+    let mut change = batch(2, json!({"sessions":[working("two"), working("three")]}));
+    change.suspend_activity();
+    nav.apply(change);
+    assert_eq!(nav.sessions.len(), 3);
+    for row in &nav.sessions {
+        assert_eq!(row.display_state(), "idle");
+        assert!(row.pane_status().is_none());
+        assert_eq!(row.sidebar_state, "inProgress");
+    }
+    nav.set_sandbox_suspended(false);
+    assert!(
+        nav.sessions
+            .iter()
+            .all(|row| row.display_state() == "inProgress")
+    );
+    assert_eq!(nav.event_cursor, 2);
+}
+
+#[test]
 fn session_only_updates_keep_project_pane_and_workspace_order() {
     let mut nav = initial();
     let prev = nav.clone();

@@ -459,6 +459,9 @@ mod tests {
         session.is_detached = false;
         session.created_by_agent_id = None;
         assert!(working_chat(&session));
+        session.sandbox_suspended = true;
+        assert_eq!(session.display_state(), "idle");
+        assert!(working_chat(&session));
         session.sidebar_state = "idle".into();
         assert!(!working_chat(&session));
     }

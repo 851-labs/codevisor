@@ -23,6 +23,7 @@ pub enum Update {
     FirstRun,
     FeatureFlags,
     SandboxProfiles,
+    SandboxRecords,
     Availability { channel: String, available: bool },
     Mcp { id: Option<String> },
     PluginSubscriptions { session_id: Option<String> },
@@ -188,6 +189,10 @@ fn discard_replaced<T>(
 }
 
 impl Delta {
+    pub fn suspend_activity(&mut self) {
+        self.changes.set_sandbox_suspended(true);
+    }
+
     pub fn affects_project_list(&self, nav: &Navigation) -> bool {
         if self.affects_projects() {
             return true;

@@ -93,9 +93,32 @@ fn stale_owners_or_providers_cannot_offer_a_new_chat() {
     group.owner = Some(endpoints[2].1.connection_id());
     assert!(!scope.approves(guest, &group));
     group.owner = None;
+    assert!(!scope.approves(guest, &group));
     group.owner_device_id = "third-device".into();
     assert!(!scope.approves(guest, &group));
     group.owner_device_id = "owner-device".into();
     group.provider = "runpod".into();
     assert!(!scope.approves(guest, &group));
+}
+
+#[test]
+fn only_cloud_owned_guests_can_report_power_without_a_host_connection() {
+    let endpoints = [
+        endpoint("guest", "guest-device"),
+        endpoint("host", "owner-device"),
+    ];
+    let guest = endpoints[0].1.connection_id();
+    let mut access = roster();
+    let origin = access.sandboxes.get_mut("guest-device").unwrap();
+    origin.provider = "daytona".into();
+    origin.owner_device_id = "codevisor-cloud".into();
+    let scope = Scope::new(&cloud("first"), &access, &endpoints).unwrap();
+    assert!(scope.approves_owner(guest, "daytona", "codevisor-cloud", None));
+    assert!(!scope.approves_owner(
+        guest,
+        "daytona",
+        "codevisor-cloud",
+        Some(endpoints[1].1.connection_id())
+    ));
+    assert!(!scope.approves_owner(guest, "daytona", "owner-device", None));
 }
