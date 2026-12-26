@@ -30,6 +30,7 @@ fn group(id: Id, roots: Vec<&Workspace>) -> Group<'_> {
         title: "Example".into(),
         sandbox: None,
         roots,
+        saved: Vec::new(),
         closed: true,
         more: false,
     }

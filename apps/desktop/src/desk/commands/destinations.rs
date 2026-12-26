@@ -47,11 +47,7 @@ impl Desk {
             self.workspace_offers.iter().flat_map(|offer| {
                 offer.requests().map(|request| {
                     let row = request.row();
-                    let state = if offer.connectable {
-                        "Reconnect"
-                    } else {
-                        "Offline"
-                    };
+                    let state = offer.status();
                     let choice = Choice::new(&row.title, IconName::Network)
                         .details([offer.machine.as_str(), row.project_name.as_str()])
                         .status(state);

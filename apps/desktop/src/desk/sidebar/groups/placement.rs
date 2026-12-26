@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 pub(super) struct MainGroups<'a> {
     state: &'a ServerState,
-    grouping: Grouping,
+    pub(super) grouping: Grouping,
     single_machine: bool,
     profiles: HashMap<&'a str, Option<&'a SandboxGroup>>,
     projects: HashMap<(&'a str, &'a str), &'a Project>,
@@ -16,8 +16,14 @@ pub(super) struct MainGroups<'a> {
 }
 
 impl<'a> MainGroups<'a> {
-    pub fn new(sources: &[Source<'a>], state: &'a ServerState, expand_all: bool) -> Self {
-        let grouping = state.effective_grouping(sources.len());
+    pub fn new(
+        sources: &[Source<'a>],
+        state: &'a ServerState,
+        expand_all: bool,
+        saved: usize,
+    ) -> Self {
+        let machines = sources.len() + saved;
+        let grouping = state.effective_grouping(machines);
         let title = match grouping {
             Grouping::Flat => "Workspaces",
             Grouping::Project => "Projects",
@@ -31,7 +37,7 @@ impl<'a> MainGroups<'a> {
             } else {
                 grouping
             },
-            single_machine: sources.len() == 1,
+            single_machine: machines == 1,
             profiles: HashMap::new(),
             projects: HashMap::new(),
             primary: HashMap::new(),
@@ -122,21 +128,64 @@ impl<'a> MainGroups<'a> {
             },
             (Grouping::Project, Some(id)) => {
                 let project = self.projects.get(&(machine.id.as_str(), id)).copied();
-                if let Some(key) = project.and_then(repo) {
-                    (
-                        Id::Project(format!("repo|{key}")),
-                        self.primary[key].1.name.as_str(),
-                    )
-                } else {
-                    let title = project
-                        .map(|p| p.name.as_str())
-                        .or(project_name.filter(|name| !name.is_empty()))
-                        .unwrap_or("Unknown Project");
-                    (Id::Project(format!("project|{}|{id}", machine.id)), title)
-                }
+                return self.project_group(
+                    &machine.id,
+                    id,
+                    project.map(|p| p.name.as_str()).or(project_name),
+                    project.and_then(repo),
+                );
             }
             _ => return &mut self.list,
         };
+        self.nested_group(id, title, sandbox)
+    }
+
+    pub(super) fn saved_group(
+        &mut self,
+        offer: &super::Offer,
+        row: &crate::profile::sidebar::workspaces::Row,
+        repo: Option<&str>,
+    ) -> &mut Group<'a> {
+        let server = &offer.owner().server;
+        match self.grouping {
+            Grouping::Flat => &mut self.list,
+            Grouping::Machine => {
+                self.nested_group(Id::Machine(server.clone()), &offer.machine, None)
+            }
+            Grouping::Project => {
+                self.project_group(server, &row.project, Some(&row.project_name), repo)
+            }
+        }
+    }
+
+    fn project_group(
+        &mut self,
+        server: &str,
+        project: &str,
+        title: Option<&str>,
+        repo: Option<&str>,
+    ) -> &mut Group<'a> {
+        let fallback = title
+            .filter(|title| !title.is_empty())
+            .unwrap_or("Unknown Project");
+        let (key, title) = if let Some(repo) = repo {
+            let title = self
+                .primary
+                .get(repo)
+                .map_or(fallback, |(_, p)| p.name.as_str());
+            (format!("repo|{repo}"), title)
+        } else {
+            (format!("project|{server}|{project}"), fallback)
+        };
+        self.nested_group(Id::Project(key), title, None)
+    }
+
+    fn nested_group(
+        &mut self,
+        id: Id,
+        title: &str,
+        sandbox: Option<&'a SandboxGroup>,
+    ) -> &mut Group<'a> {
         let i = *self.index.entry(id.clone()).or_insert_with(|| {
             let mut group = Group::new(id, title, self.state);
             group.sandbox = sandbox;
@@ -150,7 +199,12 @@ impl<'a> MainGroups<'a> {
     }
 
     pub fn append(mut self, groups: &mut Vec<Group<'a>>, show_list: bool) {
-        if show_list || !self.list.roots.is_empty() || !self.nested.is_empty() || self.list.closed {
+        if show_list
+            || !self.list.roots.is_empty()
+            || !self.list.saved.is_empty()
+            || !self.nested.is_empty()
+            || self.list.closed
+        {
             groups.push(self.list);
         }
         if !self.state.group_order.is_empty() {

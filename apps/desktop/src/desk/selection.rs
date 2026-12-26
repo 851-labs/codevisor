@@ -16,6 +16,7 @@ pub(super) struct Selection {
     keep_code: bool,
     rejoin: Option<connect::Pending>,
     workspace: Option<workspace::Pending>,
+    workspace_notice: Option<workspace::WorkspaceNotice>,
     notification: Option<notification::Pending>,
 }
 
