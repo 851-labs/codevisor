@@ -234,7 +234,11 @@ impl Row {
 
 impl Request {
     pub(crate) fn activates(&self) -> bool {
-        matches!(self.action, Action::Select { .. } | Action::NewTab)
+        match self.action {
+            Action::Select { .. } | Action::NewTab => true,
+            Action::Close => self.row.pane.is_some() && !self.row.archived(),
+            _ => false,
+        }
     }
 
     pub(crate) fn available(&self, owner: &Desk) -> bool {
@@ -279,7 +283,18 @@ impl Request {
                 desk.new_tab(None, window, cx);
             }
             Action::Close => {
-                if let Some(pane) = pane {
+                let Some(pane) = pane else { return };
+                if !desk.visible
+                    || desk.modal_open()
+                    || desk.checking_close
+                    || crate::confirm::active(cx)
+                {
+                    return;
+                }
+                if desk.state.selected.as_ref() != Some(id) {
+                    desk.pick_workspace(id, window, cx);
+                }
+                if desk.state.selected.as_ref() == Some(id) && self.row.available(desk) {
                     desk.close_tab(pane, window, cx);
                 }
             }
