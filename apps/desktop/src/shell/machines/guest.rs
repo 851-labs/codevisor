@@ -130,23 +130,31 @@ impl Shell {
                 let target = result
                     .ok()
                     .and_then(|mut rows| (rows.len() == 1).then(|| rows.remove(0)));
-                let Some(target) = target.filter(|target| shell.verified_guest(target, None, cx))
-                else {
-                    return shell.guest_retry();
-                };
-                let Some(active) = &mut shell.machines.guest else {
-                    return;
-                };
-                if !active.matches(&target) {
-                    return shell.guest_retry();
-                }
-                active.state = State::Offer(target);
-                active
-                    .composer
-                    .mount(id, &shell.profile.read(cx).drafts.clone(), w, cx);
+                shell.offer_guest(target, w, cx);
             },
         ));
         cx.notify();
+    }
+
+    fn offer_guest(
+        &mut self,
+        target: Option<WorkspaceSandbox>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target) = target.filter(|target| self.verified_guest(target, None, cx)) else {
+            return self.guest_retry();
+        };
+        let Some(active) = &mut self.machines.guest else {
+            return;
+        };
+        if !active.matches(&target) {
+            return self.guest_retry();
+        }
+        active.state = State::Offer(target);
+        active
+            .composer
+            .mount(active.id, &self.profile.read(cx).drafts.clone(), w, cx);
     }
 
     fn returning_to_guest(&self, id: Uuid) -> bool {

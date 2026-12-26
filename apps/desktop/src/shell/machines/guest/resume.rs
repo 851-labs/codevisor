@@ -1,4 +1,5 @@
 use super::*;
+use desktop_machines::WorkspaceWake;
 
 impl Shell {
     pub(in crate::shell::machines) fn resume_guest(
@@ -49,16 +50,30 @@ impl Shell {
             } else {
                 None
             };
-            let ready = match plan {
+            let result = match plan {
                 Some(plan)
                     if weak
                         .read_with(cx, |shell, cx| shell.can_resume_guest(next, cx))
                         .unwrap_or(false) =>
                 {
-                    desktop_core::background(plan.ready()).await.is_ok()
+                    desktop_core::background(plan.ready()).await.ok()
                 }
-                _ => false,
+                _ => None,
             };
+            if let Some(WorkspaceWake::Paused(target)) = result {
+                let _ = cx.update(|w, cx| {
+                    let _ = weak.update(cx, |shell, cx| {
+                        if shell.can_resume_guest(next, cx) {
+                            shell.offer_guest(Some(*target), w, cx);
+                        } else if shell.returning_to_guest(next) {
+                            shell.guest_retry();
+                        }
+                        cx.notify();
+                    });
+                });
+                return;
+            }
+            let ready = matches!(result, Some(WorkspaceWake::Ready));
             for step in 0..=30 {
                 let more = cx
                     .update(|_, cx| {

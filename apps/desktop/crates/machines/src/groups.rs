@@ -1,6 +1,8 @@
 mod records;
 mod workspace;
-pub use workspace::{SandboxPower, WorkspaceGuest, WorkspaceResume, WorkspaceSandbox};
+pub use workspace::{
+    SandboxPower, WorkspaceGuest, WorkspaceResume, WorkspaceSandbox, WorkspaceWake,
+};
 mod routes;
 
 use crate::{CloudSession, api::Api, cloud::Presence, machine::ServerInfo, sandbox_api::Source};

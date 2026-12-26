@@ -39,8 +39,14 @@ impl RunnerTarget {
     }
 }
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone)]
 pub struct PausedRunner {
+    placement: PausedPlacement,
+    wake_failure: Option<String>,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct PausedPlacement {
     target: RunnerTarget,
     provider_machine: Option<String>,
     replacing: bool,
@@ -48,11 +54,19 @@ pub struct PausedRunner {
 
 impl PausedRunner {
     pub fn target(&self) -> &RunnerTarget {
-        &self.target
+        &self.placement.target
     }
 
     pub fn replacing(&self) -> bool {
-        self.replacing
+        self.placement.replacing
+    }
+
+    pub fn same_placement(&self, other: &Self) -> bool {
+        self.placement == other.placement
+    }
+
+    pub fn wake_failure(&self) -> Option<&str> {
+        self.wake_failure.as_deref()
     }
 }
 
@@ -107,7 +121,7 @@ impl RunnerRecovery {
         expected: &PausedRunner,
     ) -> Result<Option<RunnerWake>> {
         match self.locate(&cloud).await? {
-            RunnerLocation::Paused(next) if *next == *expected => {
+            RunnerLocation::Paused(next) if next.same_placement(expected) => {
                 Ok(Some(RunnerWake { route: self, cloud }))
             }
             RunnerLocation::Waiting | RunnerLocation::Ready(_) => Ok(None),
@@ -230,9 +244,12 @@ impl RunnerRecovery {
         };
         if paused {
             return Ok(RunnerLocation::Paused(Box::new(PausedRunner {
-                target,
-                provider_machine: record.provider_machine_id.clone(),
-                replacing: record.replacing_device.is_some(),
+                placement: PausedPlacement {
+                    target,
+                    provider_machine: record.provider_machine_id.clone(),
+                    replacing: record.replacing_device.is_some(),
+                },
+                wake_failure: record.wake_failure(),
             })));
         }
         Ok(RunnerLocation::Ready(target))

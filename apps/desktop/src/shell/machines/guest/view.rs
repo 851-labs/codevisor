@@ -56,7 +56,12 @@ impl Shell {
                     .on_click(
                         cx.listener(move |shell, _, w, cx| shell.resume_guest(id, submit, w, cx)),
                     );
-                self.recovery_content(explanation.into(), Some(content), Some(button), cx)
+                self.recovery_content(
+                    target.wake_failure().unwrap_or(explanation).into(),
+                    Some(content),
+                    Some(button),
+                    cx,
+                )
             }
         };
         Some(panel)

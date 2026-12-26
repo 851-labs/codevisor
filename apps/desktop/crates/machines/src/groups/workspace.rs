@@ -11,7 +11,7 @@ use crate::{
     cloud::{Device, Presence},
     sandbox::valid_id,
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use desktop_core::{Client, ConnectionId, navigation::Machine};
 use owner::Owner;
 use record::Binding;
@@ -45,6 +45,7 @@ pub struct WorkspaceSandbox {
     owner: Arc<Owner>,
     binding: Binding,
     power: SandboxPower,
+    wake_failure: Option<String>,
 }
 
 impl WorkspaceGuest {
@@ -101,6 +102,9 @@ impl WorkspaceSandbox {
     }
     pub fn power(&self) -> SandboxPower {
         self.power
+    }
+    pub fn wake_failure(&self) -> Option<&str> {
+        self.wake_failure.as_deref()
     }
     pub fn owner_connection(&self) -> Option<ConnectionId> {
         self.owner
@@ -160,7 +164,7 @@ impl WorkspaceSandbox {
         Ok(distinct(offers, |a, b| a.id().eq_ignore_ascii_case(b.id())).collect())
     }
 
-    async fn verify(&self) -> Result<SandboxPower> {
+    async fn verify(&self) -> Result<Self> {
         let presence = self.owner.cloud.machines().await?;
         ensure!(
             self.guest.registration(&presence).is_some() && self.owner.registered(&presence),
@@ -168,11 +172,14 @@ impl WorkspaceSandbox {
         );
         self.owner.verify().await?;
         let rows = self.owner.list().await?;
-        self.check(&rows)
+        let verified =
+            Self::resolve(self.guest.clone(), self.owner.clone(), &rows).context(CHANGED)?;
+        ensure!(self.binding == verified.binding, CHANGED);
+        Ok(verified)
     }
 
     pub async fn prepare(self) -> Result<WorkspaceResume> {
-        let verified = self.verify().await?;
+        let verified = self.verify().await?.power;
         let current = self.read().await?;
         if current == SandboxPower::Paused {
             ensure!(self.can_wake(verified, current), CHANGED);
@@ -202,31 +209,72 @@ impl WorkspaceSandbox {
     }
 }
 
+pub enum WorkspaceWake {
+    Ready,
+    Paused(Box<WorkspaceSandbox>),
+}
+
+struct WakeProgress {
+    grace_polls: u8,
+}
+
+impl WakeProgress {
+    fn new(initial: SandboxPower) -> Self {
+        Self {
+            grace_polls: if initial == SandboxPower::Paused {
+                3
+            } else {
+                0
+            },
+        }
+    }
+
+    fn settled(&mut self, power: SandboxPower) -> bool {
+        match power {
+            SandboxPower::Ready => true,
+            SandboxPower::Waking => {
+                self.grace_polls = 0;
+                false
+            }
+            SandboxPower::Paused if self.grace_polls > 0 => {
+                self.grace_polls -= 1;
+                false
+            }
+            SandboxPower::Paused => true,
+        }
+    }
+}
+
 pub struct WorkspaceResume {
     target: WorkspaceSandbox,
     current: SandboxPower,
 }
 
 impl WorkspaceResume {
-    pub async fn ready(self) -> Result<()> {
+    pub async fn ready(self) -> Result<WorkspaceWake> {
         tokio::time::timeout(std::time::Duration::from_secs(180), self.wait_for_guest()).await?
     }
 
-    async fn wait_for_guest(self) -> Result<()> {
+    async fn wait_for_guest(self) -> Result<WorkspaceWake> {
         let target = self.target;
         if self.current == SandboxPower::Paused {
             let record = target.owner.wake(target.id()).await?;
             target.check(&[record])?;
         }
         if self.current != SandboxPower::Ready {
+            let mut progress = WakeProgress::new(self.current);
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                if target.read().await? == SandboxPower::Ready {
+                if progress.settled(target.read().await?) {
                     break;
                 }
             }
         }
-        ensure!(target.verify().await? == SandboxPower::Ready, CHANGED);
-        Ok(())
+        let checked = target.verify().await?;
+        match checked.power {
+            SandboxPower::Ready => Ok(WorkspaceWake::Ready),
+            SandboxPower::Paused => Ok(WorkspaceWake::Paused(Box::new(checked))),
+            SandboxPower::Waking => anyhow::bail!(CHANGED),
+        }
     }
 }

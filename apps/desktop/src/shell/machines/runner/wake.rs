@@ -58,7 +58,7 @@ impl Shell {
         let Some(pending) = &self.machines.runner else {
             return;
         };
-        if !matches!(&pending.status, Status::Paused(active) if **active == request) {
+        if !matches!(&pending.status, Status::Paused(active) if active.same_placement(&request)) {
             return;
         }
         if !self.can_wake_runner(pending.id, &request, cx) {
