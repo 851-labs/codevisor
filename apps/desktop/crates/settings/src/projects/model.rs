@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::{Context as _, ensure};
+use desktop_ui::project_defaults::{self, OfflineCheckout, Status};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 
@@ -142,7 +143,32 @@ impl Group {
             .any(|c| c.machine.current() && c.project.id.eq_ignore_ascii_case(route))
     }
 
-    pub fn matches_search(&self, query: &str) -> bool {
+    pub fn sync_status<'a>(&self, cx: &'a App) -> Option<&'a Status> {
+        self.git().find_map(|checkout| {
+            project_defaults::status(
+                checkout.machine.connection(),
+                checkout.project.repo_key.as_deref()?,
+                cx,
+            )
+        })
+    }
+
+    pub fn offline_locations<'a>(
+        &'a self,
+        status: Option<&'a Status>,
+    ) -> impl Iterator<Item = &'a OfflineCheckout> {
+        status
+            .into_iter()
+            .flat_map(|s| s.offline.iter())
+            .filter(|copy| {
+                !self
+                    .members
+                    .iter()
+                    .any(|member| member.machine.id().eq_ignore_ascii_case(&copy.server))
+            })
+    }
+
+    pub fn matches_search(&self, query: &str, status: Option<&Status>) -> bool {
         let matches = |text: &str| text.to_lowercase().contains(query);
         query.is_empty()
             || self.members.iter().any(|c| {
@@ -154,6 +180,9 @@ impl Group {
                         .as_deref()
                         .is_some_and(|key| matches(&public_repo(key)))
             })
+            || self
+                .offline_locations(status)
+                .any(|row| matches(&row.name) || matches(&row.path))
     }
 
     pub fn git(&self) -> impl Iterator<Item = &Checkout> {

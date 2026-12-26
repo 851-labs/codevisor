@@ -138,7 +138,7 @@ impl Screen for Projects {
         let mut rows: Vec<_> = self
             .groups
             .iter()
-            .filter(|group| group.matches_search(&ui.query))
+            .filter(|group| group.matches_search(&ui.query, group.sync_status(ui.cx)))
             .map(|group| group.row(ui))
             .collect();
         if rows.is_empty() {
@@ -197,23 +197,27 @@ impl Group {
 
 impl Machine {
     fn icon(&self, ui: &Ui) -> impl IntoElement + use<> {
-        let symbol = match self.symbol() {
-            Some("laptopcomputer") => IconName::Laptop,
-            Some("pc" | "macpro.gen3") => IconName::Computer,
-            Some("macmini" | "macstudio") => IconName::HardDrive,
-            Some("server.rack") => IconName::Server,
-            Some("externaldrive.connected.to.line.below") => IconName::Network,
-            Some("cpu") => IconName::Cpu,
-            Some("cloud" | "cloud.fill") => IconName::Cloud,
-            Some("globe") => IconName::Globe,
-            Some("terminal") => IconName::SquareTerminal,
-            Some("house") => IconName::House,
-            Some("building.2") => IconName::Building2,
-            Some("flask") => IconName::FlaskConical,
-            _ => IconName::Monitor,
-        };
-        icon(symbol, 16.).text_color(ui.cx.theme().muted_foreground)
+        machine_icon(self.symbol(), ui)
     }
+}
+
+fn machine_icon(symbol: Option<&str>, ui: &Ui) -> impl IntoElement + use<> {
+    let symbol = match symbol {
+        Some("laptopcomputer") => IconName::Laptop,
+        Some("pc" | "macpro.gen3") => IconName::Computer,
+        Some("macmini" | "macstudio") => IconName::HardDrive,
+        Some("server.rack") => IconName::Server,
+        Some("externaldrive.connected.to.line.below") => IconName::Network,
+        Some("cpu") => IconName::Cpu,
+        Some("cloud" | "cloud.fill") => IconName::Cloud,
+        Some("globe") => IconName::Globe,
+        Some("terminal") => IconName::SquareTerminal,
+        Some("house") => IconName::House,
+        Some("building.2") => IconName::Building2,
+        Some("flask") => IconName::FlaskConical,
+        _ => IconName::Monitor,
+    };
+    icon(symbol, 16.).text_color(ui.cx.theme().muted_foreground)
 }
 
 fn warning_rows(ui: &Ui, warnings: &[String]) -> Vec<Div> {

@@ -140,7 +140,12 @@ fn conflicting_edits_stop_retrying_without_hiding_other_pending_settings() {
     let access = access();
     let (mut registry, mut fleet) = offline(&access);
     let id = fleet.online[0].1.1.connection_id();
-    assert!(registry.overview(&fleet, None)[&id]["git.example/app"].offline);
+    assert_eq!(
+        registry.overview(&fleet, None)[&id]["git.example/app"]
+            .offline
+            .len(),
+        1
+    );
     registry.edit(
         &fleet,
         saved(
@@ -211,4 +216,53 @@ fn direct_origins_unseen_checkouts_and_superseded_picker_routes_cannot_enqueue()
     registry.forget("peer");
     registry.edit(&fleet, saved(&fleet, vec![base("not-seen")]));
     assert!(registry.pending.is_empty());
+}
+
+#[test]
+fn offline_locations_follow_the_current_machine_and_disappear_on_reconnect_or_removal() {
+    let mut access = access();
+    let mut label = desktop_account::MachineLabel {
+        name: "Work laptop".into(),
+        icon: Some("laptopcomputer".into()),
+        server: Some("peer".into()),
+    };
+    access.labels.insert("peer".into(), label.clone());
+    let (registry, mut fleet) = offline(&access);
+    let restored: Registry =
+        serde_json::from_slice(&serde_json::to_vec(&registry).unwrap()).unwrap();
+    let id = fleet.online[0].1.1.connection_id();
+    let overview = restored.overview(&fleet, None);
+    let [row] = overview[&id]["git.example/app"].offline.as_ref() else {
+        panic!("expected one offline checkout")
+    };
+    assert_eq!(row.name, "Work laptop");
+    assert_eq!(row.icon.as_deref(), Some("laptopcomputer"));
+    assert_eq!(row.server, "peer");
+    assert_eq!(row.path, "/app");
+    assert_eq!(row.project, "app");
+    assert!(
+        !serde_json::to_string(&restored)
+            .unwrap()
+            .contains("Work laptop")
+    );
+
+    let mut forgotten = restored.clone();
+    forgotten.forget("peer");
+    assert!(forgotten.overview(&fleet, None).is_empty());
+    fleet.online.push(online("peer", &access));
+    assert!(restored.overview(&fleet, None).is_empty());
+    fleet.online.push(online("peer", &access));
+    assert!(restored.overview(&fleet, None).is_empty());
+    fleet.online.truncate(1);
+    let connected = fleet.online;
+    label.server = Some("new-server".into());
+    access.labels.insert("peer".into(), label);
+    let mut fleet = Fleet {
+        access: &access,
+        account: "account",
+        online: connected,
+    };
+    assert!(restored.overview(&fleet, None).is_empty());
+    fleet.account = "another";
+    assert!(restored.overview(&fleet, None).is_empty());
 }

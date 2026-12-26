@@ -1,3 +1,4 @@
+mod access;
 mod approval;
 mod endpoint;
 mod link;
@@ -5,7 +6,7 @@ mod link;
 mod tests;
 
 use crate::{
-    AccountEvent, MachineAccess,
+    AccountEvent,
     error::Result,
     identity::Identity,
     pins::{Pins, Review, Trust},
@@ -99,49 +100,6 @@ impl Remotes {
         if let Some(endpoint) = &self.endpoint {
             endpoint.network_changed();
         }
-    }
-
-    pub fn access(&self, roster: &Roster, local: Option<&str>) -> Option<MachineAccess> {
-        let endpoint = self.endpoint.as_ref()?;
-        let pins = self.pins.as_ref().ok()?;
-        if !endpoint.config.enabled(endpoint.direct) {
-            return None;
-        }
-        let changed_keys = roster
-            .registrations()
-            .filter(|machine| Some(machine.id()) != local)
-            .filter(|machine| matches!(pins.trust(machine), Trust::Changed(_)))
-            .map(|machine| machine.id().to_owned())
-            .collect();
-        Some(MachineAccess {
-            local_device_id: local.map(str::to_owned),
-            changed_keys,
-            connectable: roster
-                .registrations()
-                .filter(|machine| {
-                    Some(machine.id()) != local
-                        && machine.ephemeral.is_none()
-                        && matches!(self.status(machine), Status::Connect | Status::Retry)
-                })
-                .map(|machine| machine.id().to_owned())
-                .collect(),
-            verified_keys: roster
-                .registrations()
-                .filter(|machine| Some(machine.id()) != local)
-                .filter_map(|machine| {
-                    let Trust::Verified(pin) = pins.trust(machine) else {
-                        return None;
-                    };
-                    use aws_lc_rs::digest;
-                    let key = hex::encode(digest::digest(&digest::SHA256, pin.as_bytes()));
-                    Some((machine.id().to_owned(), key))
-                })
-                .collect(),
-            sandboxes: roster
-                .registrations()
-                .filter_map(|machine| Some((machine.id().to_owned(), machine.ephemeral.clone()?)))
-                .collect(),
-        })
     }
 
     pub fn status(&self, machine: &Machine) -> Status {

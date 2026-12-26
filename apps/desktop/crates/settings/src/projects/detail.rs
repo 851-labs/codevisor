@@ -1,5 +1,5 @@
 use super::*;
-use desktop_ui::project_defaults::{self, Edit};
+use desktop_ui::project_defaults::{Edit, OfflineCheckout, Status};
 use gpui_component::{button::Button, label::Label, menu::DropdownMenu, tooltip::Tooltip};
 use writes::Change;
 
@@ -32,22 +32,64 @@ impl Screen for Detail {
         let project = &group.primary().project;
         let repository = project.repo_url.as_deref().or(project.repo_key.as_deref());
         let git = group.git().next().is_some();
-        let multiple = group.members.len() > 1;
+        let status = group.sync_status(ui.cx);
+        let offline = group.offline_locations(status).collect::<Vec<_>>();
+        let multiple = group.members.len() + offline.len() > 1;
         let differences = group.differences();
         let locations = group
             .members
             .iter()
             .enumerate()
             .map(|(index, checkout)| checkout.row(group, index, differences, ui))
+            .chain(
+                offline
+                    .iter()
+                    .map(|copy| offline_row(group, &offline, copy, ui)),
+            )
             .collect();
         body.when(git || repository.is_some(), |body| {
-            body.child(project_section(ui, group, repository, git, differences))
+            body.child(project_section(
+                ui,
+                group,
+                repository,
+                git,
+                differences,
+                status,
+            ))
         })
         .child(
             ui.section(if multiple { "Machines" } else { "Location" }, locations)
+                .when(!offline.is_empty(), |section| {
+                    section
+                        .child(ui.note("Delete only affects the connected locations listed above."))
+                })
                 .child(ui.actions().child(actions(ui, group, None))),
         )
     }
+}
+
+fn offline_row(group: &Group, copies: &[&OfflineCheckout], copy: &OfflineCheckout, ui: &Ui) -> Div {
+    let duplicate = group
+        .members
+        .iter()
+        .any(|c| c.machine.name().eq_ignore_ascii_case(&copy.name))
+        || copies
+            .iter()
+            .any(|c| c.server != copy.server && c.name.eq_ignore_ascii_case(&copy.name));
+    let name = if duplicate {
+        format!("{} ({})", copy.name, copy.server)
+    } else {
+        copy.name.clone()
+    };
+    row()
+        .gap(px(10.))
+        .child(machine_icon(copy.icon.as_deref(), ui))
+        .child(div().min_w_0().truncate().child(name))
+        .child(ui.note("Offline").flex_shrink_0())
+        .child(value(
+            format!("offline|{}|{}", copy.server, copy.project),
+            copy.path.clone(),
+        ))
 }
 
 fn project_section(
@@ -56,6 +98,7 @@ fn project_section(
     repository: Option<&str>,
     git: bool,
     differences: Differences,
+    status: Option<&Status>,
 ) -> Div {
     let mut rows = Vec::new();
     if let Some(repo) = repository {
@@ -93,13 +136,6 @@ fn project_section(
         );
     }
     rows.push(run_location(ui, group, differences.location));
-    let status = group.git().find_map(|checkout| {
-        project_defaults::status(
-            checkout.machine.connection(),
-            checkout.project.repo_key.as_deref()?,
-            ui.cx,
-        )
-    });
     if let Some(status) = status {
         if !status.conflicts.is_empty() {
             let ids = status.conflicts.clone();
@@ -128,7 +164,7 @@ fn project_section(
         }
     }
 
-    let note = if status.is_some_and(|s| s.offline) {
+    let note = if group.offline_locations(status).next().is_some() {
         "New worktrees start from the latest commit on the base branch. Saved defaults also apply to previously connected Git checkouts when they reconnect."
     } else if group.git().count() > 1 {
         "New worktrees start from the latest commit on the base branch. These settings apply to all listed Git checkouts."

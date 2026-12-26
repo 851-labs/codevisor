@@ -21,10 +21,19 @@ pub enum Edit {
 
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Status {
-    pub offline: bool,
+    pub offline: Rc<[OfflineCheckout]>,
     pub waiting: Vec<u128>,
     pub conflicts: Vec<u128>,
     pub saving: bool,
+}
+
+#[derive(PartialEq, Eq)]
+pub struct OfflineCheckout {
+    pub server: String,
+    pub project: String,
+    pub path: String,
+    pub name: String,
+    pub icon: Option<String>,
 }
 
 pub type Overview = HashMap<ConnectionId, HashMap<String, Status>>;
