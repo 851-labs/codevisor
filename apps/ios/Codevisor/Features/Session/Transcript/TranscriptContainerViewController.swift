@@ -3,20 +3,22 @@ import UIKit
 
 @MainActor
 final class TranscriptContainerViewController: UIViewController {
-  private(set) var surface: TranscriptPresentationSurface?
+  private var requestedSurface: TranscriptPresentationSurface?
 
   override func loadView() {
     view = UIView()
     view.backgroundColor = .clear
   }
 
-  func attach(_ surface: TranscriptPresentationSurface) -> TranscriptViewController {
+  func attach(_ surface: TranscriptPresentationSurface) -> TranscriptViewController? {
     let controller = surface.ensureController()
-    if self.surface === surface, controller.parent === self { return controller }
-    releaseSurface()
-    (controller.parent as? TranscriptContainerViewController)?.releaseSurface()
+    if controller.parent === self { return controller }
+    if requestedSurface === surface, controller.parent != nil { return nil }
+
+    detachController()
+    (controller.parent as? TranscriptContainerViewController)?.detachController()
     loadViewIfNeeded()
-    self.surface = surface
+    requestedSurface = surface
     surface.textAnimationRegistry.prepareForPresentation()
     controller.prepareForPresentationAttachment()
     addChild(controller)
@@ -33,10 +35,12 @@ final class TranscriptContainerViewController: UIViewController {
   }
 
   func releaseSurface() {
-    guard let surface else { return }
-    self.surface = nil
-    let controller = surface.ensureController()
-    guard controller.parent === self else { return }
+    detachController()
+    requestedSurface = nil
+  }
+
+  private func detachController() {
+    guard let controller = children.first as? TranscriptViewController else { return }
     controller.suspendPresentation()
     controller.willMove(toParent: nil)
     controller.view.removeFromSuperview()
