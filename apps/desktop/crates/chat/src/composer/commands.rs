@@ -140,9 +140,9 @@ pub enum Selection {
 }
 
 impl Suggestions {
-    pub fn merge(&mut self, catalog: &Catalog, model: Option<&Model>, skills: &ComposerSkills) {
-        let native = model
-            .and_then(|model| catalog.capability(&model.harness))
+    pub fn merge(&mut self, catalog: &Catalog, harness: Option<&str>, skills: &ComposerSkills) {
+        let native = harness
+            .and_then(|harness| catalog.capability(harness))
             .and_then(|cap| cap.skills.as_ref());
         self.commands = Commands::merge(native, &skills.0);
     }
@@ -292,7 +292,7 @@ mod tests {
             .unwrap(),
         );
         let mut menu = Suggestions::default();
-        menu.merge(&catalog, Some(&model), &extra);
+        menu.merge(&catalog, Some(&model.harness), &extra);
         assert_eq!(
             query(&mut menu, "fix /", &config),
             ["/plan", "/goal", "/persistent", "$review", "$ship"]
@@ -305,6 +305,20 @@ mod tests {
         menu.refresh(None, None, true);
         assert!(menu.is_empty());
         assert_eq!(menu.selected(), None);
+    }
+
+    #[test]
+    fn initial_slash_menu_includes_mode_and_goal_but_not_model_specific_effort() {
+        let (catalog, _) = fixture();
+        let harness = ComposerConfig::first_harness(&catalog).unwrap();
+        let prepared = ComposerConfig::before_model(&catalog, harness, &BTreeMap::new()).unwrap();
+        let mut menu = Suggestions::default();
+        menu.merge(&catalog, Some(harness), &ComposerSkills::default());
+        assert_eq!(
+            query(&mut menu, "/", &prepared),
+            ["/plan", "/goal", "$review"]
+        );
+        assert_eq!(query(&mut menu, "$", &prepared), ["$review"]);
     }
 
     #[test]

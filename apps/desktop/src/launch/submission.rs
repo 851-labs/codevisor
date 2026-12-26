@@ -78,7 +78,7 @@ impl Launcher {
         if self.accept_command(window, cx) || !self.can_submit(cx) {
             return;
         }
-        if !self.draft.identity.configuration_bound() && self.selection.config().is_none() {
+        if !self.draft.identity.configuration_bound() && !self.selection.ready() {
             self.show_picker(PickerKind::Models, window, cx);
             return;
         }

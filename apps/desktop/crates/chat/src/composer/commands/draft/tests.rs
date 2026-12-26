@@ -156,3 +156,53 @@ fn other_harnesses_still_require_confirmed_scoped_settings() {
         ComposerConfig::resolve_draft(&base, Some(&base), &model, &mut BTreeMap::new()).is_none()
     );
 }
+
+#[test]
+fn before_model_uses_only_verified_harness_modes_and_goal_capability() {
+    use crate::model_picker::PickerEvent;
+    let mut catalog: Catalog = serde_json::from_value(json!({"harnesses":[{
+        "harness":{"id":"studio","enabled":true},
+        "supportsGoals": true,
+        "modes":{"currentModeId":"build","availableModes":[
+            {"id":"build","name":"Build"},{"id":"plan","name":"Plan","canonicalId":"plan"}
+        ]},
+        "configOptions":[
+            {"id":"model","name":"Model","currentValue":"automatic",
+             "options":[{"name":"Auto","value":"automatic"}]},
+            {"id":"effort","name":"Reasoning","category":"thought_level","currentValue":"low",
+             "options":[{"name":"Low","value":"low"},{"name":"Persistent","value":"persistent"}]}
+        ]
+    }]}))
+    .unwrap();
+    let mut prepared = ComposerConfig::before_model(&catalog, "studio", &BTreeMap::new()).unwrap();
+    assert!(prepared.options().is_empty());
+    assert!(prepared.supports_goals());
+    assert!(matches!(prepared.plan(), Some((false, PickerEvent::Mode(id))) if id == "plan"));
+    assert!(prepared.set_mode("plan"));
+    assert_eq!(prepared.mode_title(), Some("Plan"));
+    assert!(matches!(prepared.plan(), Some((true, PickerEvent::Mode(id))) if id == "build"));
+    assert!(ComposerConfig::before_model(&catalog, "missing", &BTreeMap::new()).is_none());
+    catalog.harnesses[0].inspection_failed = true;
+    assert!(ComposerConfig::before_model(&catalog, "studio", &BTreeMap::new()).is_none());
+}
+
+#[test]
+fn before_model_supports_config_backed_plan_without_applying_unrelated_settings() {
+    use crate::model_picker::PickerEvent;
+    let catalog: Catalog = serde_json::from_value(json!({"harnesses":[{
+        "harness":{"id":"agent","enabled":true},
+        "configOptions":[{"id":"access","category":"mode","name":"Mode","currentValue":"default",
+            "options":[{"name":"Plan","value":"plan"},{"name":"Full Access","value":"full"}]}]
+    }]}))
+    .unwrap();
+    let saved = BTreeMap::from([
+        ("access".into(), "plan".into()),
+        ("effort".into(), "high".into()),
+    ]);
+    let prepared = ComposerConfig::before_model(&catalog, "agent", &saved).unwrap();
+    assert!(!prepared.supports_goals());
+    assert_eq!(prepared.options().len(), 1);
+    assert!(
+        matches!(prepared.plan(), Some((true, PickerEvent::Setting {id,value})) if id == "access" && value == "full")
+    );
+}
