@@ -38,11 +38,9 @@ impl BrowserPane {
             Event::Popup(..) | Event::Route(crate::BrowserRoute::DeveloperTools) => {
                 self.retention.protect()
             }
-            Event::State(_)
-            | Event::Navigate(_)
-            | Event::Failed(_)
-            | Event::FailedAt(..)
-            | Event::Download(..) => self.retention.invalidate(),
+            Event::State(_) | Event::Navigate(_) | Event::Failed(_) | Event::FailedAt(..) => {
+                self.retention.invalidate()
+            }
             _ => {}
         }
         match event {
@@ -68,10 +66,12 @@ impl BrowserPane {
             }
             Event::Download(name, transfer) => {
                 if let Some(c) = &self.controls {
+                    let guard = self.retention.download();
                     self.page.cancel_provisional();
                     self.update_address(window, cx);
-                    c.downloads
-                        .update(cx, |downloads, cx| downloads.request(name, transfer, cx));
+                    c.downloads.update(cx, |downloads, cx| {
+                        downloads.request(name, transfer, guard, cx)
+                    });
                 }
             }
             Event::DownloadFailed => {

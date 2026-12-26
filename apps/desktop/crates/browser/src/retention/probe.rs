@@ -3,8 +3,11 @@ use futures::{
     channel::oneshot,
     future::{Either, select},
 };
-use gpui::{App, AsyncApp, WeakEntity};
-use std::time::{Duration, Instant};
+use gpui::{AsyncApp, WeakEntity};
+use std::{
+    rc::{Rc, Weak},
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Stamp {
@@ -17,9 +20,14 @@ pub(super) struct Stamp {
 pub(crate) struct Tracker {
     activity: u64,
     revision: u64,
-    protected: bool,
+    pinned: bool,
+    downloads: Rc<()>,
     reply: Option<oneshot::Sender<bool>>,
     pub(crate) result: Option<(String, gpui::Task<()>)>,
+}
+
+pub(crate) struct DownloadGuard {
+    _page: Weak<()>,
 }
 
 impl Tracker {
@@ -29,12 +37,24 @@ impl Tracker {
     }
 
     pub(crate) fn protect(&mut self) {
-        self.protected = true;
+        self.pinned = true;
         self.invalidate();
     }
 
+    pub(crate) fn download(&mut self) -> DownloadGuard {
+        self.invalidate();
+        DownloadGuard {
+            _page: Rc::downgrade(&self.downloads),
+        }
+    }
+
+    fn protected(&self) -> bool {
+        self.pinned || Rc::weak_count(&self.downloads) != 0
+    }
+
     pub(crate) fn reset(&mut self) {
-        self.protected = false;
+        self.pinned = false;
+        self.downloads = Rc::default();
         self.invalidate();
     }
 
@@ -55,12 +75,12 @@ impl Tracker {
 }
 
 impl BrowserPane {
-    pub(super) fn discard_candidate(&self, cx: &App) -> Option<Stamp> {
+    pub(super) fn discard_candidate(&self) -> Option<Stamp> {
         let hidden = self.visibility.hidden_since()?;
         let session = self.session.as_ref()?;
         let controls = self.controls.as_ref()?;
         let (_, profile) = session.browser.as_ref()?;
-        if self.retention.protected
+        if self.retention.protected()
             || self.plugin.is_some()
             || session.opener_id.is_some()
             || !profile.is_active()
@@ -69,7 +89,6 @@ impl BrowserPane {
             || controls.editing
             || controls.document.media.playing
             || controls.document.media.pip
-            || controls.downloads.read(cx).in_progress()
         {
             return None;
         }
@@ -80,12 +99,8 @@ impl BrowserPane {
         })
     }
 
-    fn inspect_before_discard(
-        &mut self,
-        stamp: Stamp,
-        cx: &App,
-    ) -> Option<oneshot::Receiver<bool>> {
-        if self.discard_candidate(cx) != Some(stamp) {
+    fn inspect_before_discard(&mut self, stamp: Stamp) -> Option<oneshot::Receiver<bool>> {
+        if self.discard_candidate() != Some(stamp) {
             return None;
         }
         let view = &self.session.as_ref()?.view;
@@ -104,7 +119,7 @@ pub(super) async fn discard(
     stamp: Stamp,
     cx: &mut AsyncApp,
 ) -> bool {
-    let Ok(Some(reply)) = page.update(cx, |pane, cx| pane.inspect_before_discard(stamp, cx)) else {
+    let Ok(Some(reply)) = page.update(cx, |pane, _| pane.inspect_before_discard(stamp)) else {
         return false;
     };
     let timeout = cx.background_executor().timer(Duration::from_secs(1));
@@ -112,7 +127,7 @@ pub(super) async fn discard(
         return false;
     }
     page.update(cx, |pane, cx| {
-        if pane.discard_candidate(cx) != Some(stamp) {
+        if pane.discard_candidate() != Some(stamp) {
             return false;
         }
         pane.detach();
