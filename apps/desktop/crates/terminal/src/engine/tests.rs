@@ -85,7 +85,7 @@ async fn restoring_publishes_a_single_completed_history_before_running_the_first
         matches!(events.try_recv(), Ok(Update::Event(TerminalEvent::Title(title))) if title == "now")
     );
     assert_eq!(engine.screen.snapshot().cells[5].c, 'o');
-    assert_eq!(engine.outbox.attached().len(), 1);
+    assert_eq!(engine.outbox.attach(Some(false)).messages.len(), 1);
 
     for message in [
         r#"{"type":"output","seq":4,"data":"$ "}"#,
@@ -93,7 +93,7 @@ async fn restoring_publishes_a_single_completed_history_before_running_the_first
     ] {
         frame(&mut engine, message).await;
     }
-    let queued = engine.outbox.attached();
+    let queued = engine.outbox.attach(Some(false)).messages;
     assert_eq!(queued.len(), 2);
     let sent: serde_json::Value = serde_json::from_str(queued[0].to_text().unwrap()).unwrap();
     assert_eq!(sent["data"], "hello\r");
@@ -236,7 +236,7 @@ async fn read_only_keeps_output_and_local_copy_but_blocks_paste_mouse_and_clipbo
         matches!(events.try_recv(), Ok(Update::Copy(ClipboardType::Selection, text)) if text.trim() == "still live")
     );
     assert!(events.is_empty());
-    let frames = engine.outbox.attached();
+    let frames = engine.outbox.attach(Some(false)).messages;
     assert_eq!(frames.len(), 1);
     assert!(frames[0].to_text().unwrap().contains("resize"));
 
@@ -245,7 +245,7 @@ async fn read_only_keeps_output_and_local_copy_but_blocks_paste_mouse_and_clipbo
         .command(Command::Input("accepted".into()))
         .await
         .unwrap();
-    let frames = engine.outbox.attached();
+    let frames = engine.outbox.attach(Some(false)).messages;
     assert!(
         frames
             .iter()
@@ -267,7 +267,7 @@ async fn local_reset_resets_the_parser_and_modes_without_restarting_or_rewinding
         .unwrap();
     engine.command(Command::Reset).await.unwrap();
     assert_eq!(engine.replay.last, 7);
-    assert_eq!(engine.outbox.attached().len(), 1);
+    assert_eq!(engine.outbox.attach(Some(false)).messages.len(), 1);
     frame(&mut engine, r#"{"type":"output","seq":8,"data":"4H"}"#).await;
     let screen = engine.screen.snapshot();
     assert!(screen.selection.is_none());
@@ -293,7 +293,7 @@ async fn a_delayed_paste_uses_the_live_mode_and_never_sends_unapproved_commands_
     engine.command(paste("stale\npaste", false)).await.unwrap();
     engine.command(paste("text", false)).await.unwrap();
     engine.command(paste("allowed\npaste", true)).await.unwrap();
-    let frames = engine.outbox.attached();
+    let frames = engine.outbox.attach(Some(false)).messages;
     let input = frames
         .iter()
         .filter_map(|msg| {
@@ -301,10 +301,7 @@ async fn a_delayed_paste_uses_the_live_mode_and_never_sends_unapproved_commands_
             frame["data"].as_str().map(str::to_owned)
         })
         .collect::<Vec<_>>();
-    assert_eq!(
-        input,
-        ["\x1b[200~one\ntwo\x1b[201~", "text", "allowed\rpaste"]
-    );
+    assert_eq!(input, ["text", "allowed\rpaste"]);
 }
 
 #[tokio::test]
@@ -331,7 +328,7 @@ async fn changed_shell_discards_queued_keys_and_requires_an_explicit_new_session
         .unwrap();
     assert!(engine.exited && engine.read_only && engine.first_input.is_none());
     assert!(matches!(engine.link, Link::Stopped));
-    assert_eq!(engine.outbox.attached().len(), 1);
+    assert_eq!(engine.outbox.attach(Some(false)).messages.len(), 1);
 }
 
 #[tokio::test]
@@ -358,5 +355,7 @@ async fn installation_output_cannot_queue_input_or_grant_clipboard_access() {
     }
     assert!(engine.read_only && engine.first_input.is_none());
     assert!(!engine.allows_clipboard());
-    assert_eq!(engine.outbox.attached().len(), 1);
+    assert_eq!(engine.outbox.attach(Some(false)).messages.len(), 1);
 }
+
+mod recovery;

@@ -157,6 +157,10 @@ impl Session {
         self.owner == Owner::Installation
     }
 
+    pub fn has_replay_cursor(&self) -> bool {
+        self.owner != Owner::DirectSignIn
+    }
+
     pub fn validate(&self) -> Result<()> {
         let key = self.key.as_str();
         ensure!(
