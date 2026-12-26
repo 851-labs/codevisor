@@ -4,6 +4,7 @@ mod catalog;
 mod chat;
 mod cloud;
 mod controller;
+mod diagnostics;
 mod editor;
 mod enrollment;
 mod fields;
@@ -29,6 +30,7 @@ pub use chat::{ChatAvailability, ChatMachine, ChatMachines, SandboxProfile};
 pub use cloud::CloudSession;
 pub use groups::{
     SandboxGroup, SandboxGroups, SandboxPower, WorkspaceGuest, WorkspaceResume, WorkspaceSandbox,
+    WorkspaceWake,
 };
 pub use hosts::SandboxHost;
 pub use remote::{MachineRequest, RemoteAccess, RemoteDestination};

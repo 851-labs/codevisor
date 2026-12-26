@@ -21,7 +21,7 @@ impl Binding {
         guest: &WorkspaceGuest,
         owner: &Owner,
         rows: &[Sandbox],
-    ) -> Option<(Self, SandboxPower)> {
+    ) -> Option<(Self, SandboxPower, Option<String>)> {
         let row = guest_record(rows, &guest.device, &guest.server)?;
         let profile = row.profile_id.as_deref().filter(|id| valid_id(id))?;
         let workspace = row.workspace_id.as_deref().filter(|id| valid_id(id))?;
@@ -74,6 +74,7 @@ impl Binding {
                 account: row.account_id.clone(),
             },
             power,
+            row.wake_failure(),
         ))
     }
 }
@@ -91,17 +92,19 @@ impl WorkspaceSandbox {
         owner: Arc<Owner>,
         rows: &[Sandbox],
     ) -> Option<Self> {
-        let (binding, power) = Binding::resolve(&guest, &owner, rows)?;
+        let (binding, power, wake_failure) = Binding::resolve(&guest, &owner, rows)?;
         Some(Self {
             guest,
             owner,
             binding,
             power,
+            wake_failure,
         })
     }
 
     pub(super) fn check(&self, rows: &[Sandbox]) -> Result<SandboxPower> {
-        let (current, power) = Binding::resolve(&self.guest, &self.owner, rows).context(CHANGED)?;
+        let (current, power, _) =
+            Binding::resolve(&self.guest, &self.owner, rows).context(CHANGED)?;
         ensure!(current == self.binding, CHANGED);
         Ok(power)
     }

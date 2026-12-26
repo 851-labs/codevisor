@@ -274,3 +274,45 @@ fn old_devices_and_recovering_guests_must_not_offer_an_ordinary_resume() {
         assert!(WorkspaceSandbox::resolve(guest(), owner(), &[sandbox(change)]).is_none());
     }
 }
+
+#[test]
+fn wake_failure_belongs_to_a_verified_paused_workspace_only() {
+    let reason = "No GPUs are available in this data center.";
+    for (power, expected) in [
+        (json!("paused"), Some(reason)),
+        (json!("waking"), None),
+        (Value::Null, None),
+    ] {
+        let row = sandbox(json!({"power":power, "error":format!("  {reason}\n")}));
+        let offer = WorkspaceSandbox::resolve(guest(), owner(), &[row]).unwrap();
+        assert_eq!(offer.wake_failure(), expected);
+    }
+    for reason in [
+        "",
+        "  \n ",
+        "To\u{202e}ken=mock",
+        "https://example.org/?id=secret",
+        "Bearer mock",
+    ] {
+        let row = sandbox(json!({"error":reason}));
+        let offer = WorkspaceSandbox::resolve(guest(), owner(), &[row]).unwrap();
+        assert_eq!(offer.wake_failure(), None);
+    }
+}
+
+#[test]
+fn wake_checks_allow_a_delayed_start_but_stop_on_a_return_to_paused() {
+    use SandboxPower::*;
+    let mut progress = WakeProgress::new(Paused);
+    assert!(!progress.settled(Paused));
+    assert!(!progress.settled(Waking));
+    assert!(progress.settled(Paused));
+    assert!(WakeProgress::new(Waking).settled(Paused));
+    let mut progress = WakeProgress::new(Paused);
+    for _ in 0..3 {
+        assert!(!progress.settled(Paused));
+    }
+    assert!(progress.settled(Paused));
+    assert!(WakeProgress::new(Paused).settled(Ready));
+    assert!(WakeProgress::new(Waking).settled(Ready));
+}

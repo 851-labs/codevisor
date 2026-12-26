@@ -20,16 +20,25 @@ impl Shell {
                 };
                 return Some(self.recovery_panel(text.into(), None, cx));
             }
-            Status::Paused(_) if sending => {
-                ("Your message is waiting for the sandbox.", "Wake and Send")
-            }
             Status::Paused(paused) if paused.replacing() => (
                 "The sandbox is unavailable. Cloud can recover this chat on a new machine, but unsaved files may be lost.",
-                "Recover Sandbox",
+                if sending {
+                    "Recover and Send"
+                } else {
+                    "Recover Sandbox"
+                },
             ),
-            Status::Paused(_) => (
-                "This sandbox is paused. Wake it to continue the chat.",
-                "Wake Sandbox",
+            Status::Paused(paused) => (
+                paused.wake_failure().unwrap_or(if sending {
+                    "Your message is waiting for the sandbox."
+                } else {
+                    "This sandbox is paused. Wake it to continue the chat."
+                }),
+                if sending {
+                    "Wake and Send"
+                } else {
+                    "Wake Sandbox"
+                },
             ),
             Status::Review(_) if sending => (
                 "Cloud replaced this sandbox. Review the new machine in Sandboxes or reconnect to send your waiting message.",

@@ -282,7 +282,7 @@ fn wake_requires_a_fresh_offer_on_configuration_or_machine_changes() {
     ] {
         let mut row = stopped();
         change(&mut row);
-        assert!(offer(&row) != original);
+        assert!(!offer(&row).same_placement(&original));
     }
 }
 
@@ -308,4 +308,23 @@ fn a_replacement_can_change_registration_but_wake_keeps_the_approved_checkout_an
         change(&mut changed);
         assert!(!changed.continues_wake(original));
     }
+}
+
+#[test]
+fn runner_wake_diagnostics_do_not_change_placement_or_replace_recovery_warnings() {
+    let mut row = stopped();
+    let original = offer(&row);
+    row.error = Some("  No GPUs available.  ".into());
+    let failed = offer(&row);
+    assert_eq!(failed.wake_failure(), Some("No GPUs available."));
+    assert!(failed.same_placement(&original));
+    row.error = Some("Authorization: mock".into());
+    assert_eq!(offer(&row).wake_failure(), None);
+    row.error = Some("No GPUs available.".into());
+    row.replacing_device = Some("before".into());
+    row.cloud_recovery = true;
+    let replacing = offer(&row);
+    assert!(replacing.replacing());
+    assert!(!replacing.same_placement(&original));
+    assert_eq!(replacing.wake_failure(), None);
 }

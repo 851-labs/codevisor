@@ -1,7 +1,7 @@
 use super::Shell;
 use crate::desk::Desk;
 use desktop_bots::ConnectBot;
-use desktop_machines::{SandboxPower, WorkspaceSandbox};
+use desktop_machines::{SandboxPower, WorkspaceSandbox, WorkspaceWake};
 use gpui::{App, Context, Entity};
 use std::time::Duration;
 
@@ -62,9 +62,9 @@ impl Shell {
                         .is_some_and(|desk| shell.can_resume(&desk, cx))
                 })
                 .unwrap_or(false);
-            let ready = match plan {
-                Ok(plan) if allowed => desktop_core::background(plan.ready()).await.is_ok(),
-                _ => false,
+            let result = match plan {
+                Ok(plan) if allowed => desktop_core::background(plan.ready()).await.ok(),
+                _ => None,
             };
             for attempt in 0..=15 {
                 let again = cx
@@ -73,7 +73,7 @@ impl Shell {
                             let Some(desk) = view.upgrade() else {
                                 return false;
                             };
-                            shell.connect_awake(&desk, ready, attempt, w, cx)
+                            shell.connect_awake(&desk, result.as_ref(), attempt, w, cx)
                         })
                         .unwrap_or(false)
                     })
@@ -113,7 +113,7 @@ impl Shell {
     fn connect_awake(
         &mut self,
         desk: &Entity<Desk>,
-        ready: bool,
+        result: Option<&WorkspaceWake>,
         attempt: usize,
         w: &mut gpui::Window,
         cx: &mut Context<Self>,
@@ -122,8 +122,8 @@ impl Shell {
         let Some(target) = source.rejoining_guest() else {
             return false;
         };
-        let authorized = ready && self.can_resume(desk, cx);
-        if authorized {
+        let authorized = self.can_resume(desk, cx);
+        if authorized && matches!(result, Some(WorkspaceWake::Ready)) {
             let device = target.guest().device.clone();
             let id = target.id().to_owned();
             self.connect_sandbox_guest(&device, &id, attempt.is_multiple_of(3), cx);
@@ -135,7 +135,13 @@ impl Shell {
                 return true;
             }
         }
-        desk.update(cx, |desk, cx| desk.rejoin_failed(UNAVAILABLE, cx));
+        let reason = match result {
+            Some(WorkspaceWake::Paused(paused)) if authorized => paused.wake_failure(),
+            _ => None,
+        };
+        desk.update(cx, |desk, cx| {
+            desk.rejoin_failed(reason.unwrap_or(UNAVAILABLE), cx)
+        });
         if !self.resetting {
             self.machines_changed(w, cx);
         }
