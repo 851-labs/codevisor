@@ -73,12 +73,7 @@ impl Staged {
 impl Viewer {
     pub fn capture(&self, page: Option<u32>) -> Option<Capture> {
         match (&self.phase, page) {
-            (Phase::Pdf(doc), Some(page)) => {
-                let capture = doc.capture()?;
-                capture
-                    .matches(page)
-                    .then_some(Capture(Work::Page(capture)))
-            }
+            (Phase::Pdf(doc), Some(page)) => Some(Capture(Work::Page(doc.capture(page)?))),
             #[cfg(any(target_os = "linux", windows))]
             (Phase::Native(view), None) if view.can_capture() => {
                 Some(view.player.as_ref()?.source.capture(None))

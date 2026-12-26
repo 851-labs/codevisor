@@ -17,7 +17,7 @@ pub(super) const MAX_PDF_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const MAX_PAGES: usize = 10_000;
 const MAX_PAGE_POINTS: f64 = 14_400.0;
 pub(super) const MAX_EDGE: u32 = 4_000;
-const MAX_SCALE: f64 = 3.0;
+const MAX_EXPORT_SCALE: f64 = 3.0;
 const OPEN_ERROR: &str = "Couldn’t open this PDF.";
 const PAGE_ERROR: &str = "Couldn’t render this PDF page.";
 
@@ -25,6 +25,26 @@ const PAGE_ERROR: &str = "Couldn’t render this PDF page.";
 pub(super) struct Page {
     pub image: Arc<RenderImage>,
     pub count: usize,
+    pub sizes: Vec<[f32; 2]>,
+}
+
+pub(super) fn needs_sizes(index: usize, edge: u32) -> bool {
+    index == 0 && edge == super::PREVIEW_EDGE
+}
+
+pub(super) fn valid_size(size: [f32; 2]) -> bool {
+    size.into_iter()
+        .all(|n| (1.0..=MAX_PAGE_POINTS).contains(&f64::from(n)))
+}
+
+fn size(page: &PdfPage<'_>) -> Option<[f32; 2]> {
+    let crop = page.intersected_crop_box();
+    let valid = 1.0..=MAX_PAGE_POINTS;
+    if !valid.contains(&crop.width()) || !valid.contains(&crop.height()) {
+        return None;
+    }
+    let (width, height) = page.render_dimensions();
+    valid_size([width, height]).then_some([width, height])
 }
 
 pub(super) fn render(bytes: Arc<Vec<u8>>, index: usize, max_edge: u32) -> Result<Page> {
@@ -50,8 +70,17 @@ pub(super) fn render(bytes: Arc<Vec<u8>>, index: usize, max_edge: u32) -> Result
             "This PDF has too many pages to preview here."
         );
         let page = pages.get(index).context("This PDF page doesn’t exist.")?;
-        let settings = settings(page, max_edge)?;
+        let dimensions = size(page).context("This PDF page has an unsupported size.")?;
+        let settings = settings(dimensions, max_edge);
         limits::check(page)?;
+        let sizes = if needs_sizes(index, max_edge) {
+            pages
+                .iter()
+                .map(|p| size(p).unwrap_or(dimensions))
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         let interpreter = InterpreterSettings {
             render_annotations: false,
@@ -61,30 +90,28 @@ pub(super) fn render(bytes: Arc<Vec<u8>>, index: usize, max_edge: u32) -> Result
         Ok(Page {
             image: image(pixmap)?,
             count: pages.len(),
+            sizes,
         })
     })
     .map_err(|_| anyhow!(PAGE_ERROR))?
 }
 
-fn settings(page: &PdfPage<'_>, max_edge: u32) -> Result<RenderSettings> {
-    let crop = page.intersected_crop_box();
-    let valid = 1.0..=MAX_PAGE_POINTS;
-    ensure!(
-        valid.contains(&crop.width()) && valid.contains(&crop.height()),
-        "This PDF page has an unsupported size."
-    );
-
-    let (width, height) = page.render_dimensions();
+fn settings([width, height]: [f32; 2], max_edge: u32) -> RenderSettings {
     let edge = f64::from(max_edge);
-    let scale = (edge / f64::from(width.max(height))).min(MAX_SCALE);
+    let fit = edge / f64::from(width.max(height));
+    let scale = if max_edge == super::PREVIEW_EDGE {
+        fit
+    } else {
+        fit.min(MAX_EXPORT_SCALE)
+    };
     let pixels = |points: f32| (f64::from(points) * scale).ceil().min(edge) as u16;
-    Ok(RenderSettings {
+    RenderSettings {
         width: Some(pixels(width)),
         height: Some(pixels(height)),
         x_scale: scale as f32,
         y_scale: scale as f32,
         bg_color: WHITE,
-    })
+    }
 }
 
 fn image(pixmap: Pixmap) -> Result<Arc<RenderImage>> {

@@ -1,3 +1,4 @@
+mod layout;
 mod raster;
 #[cfg(not(target_os = "macos"))]
 mod view;
@@ -64,11 +65,6 @@ pub struct Capture {
 }
 
 impl Capture {
-    #[cfg(not(target_os = "macos"))]
-    pub(super) fn matches(&self, page: u32) -> bool {
-        self.position.index == page as usize
-    }
-
     pub async fn render(self) -> Result<Snapshot> {
         let frame = page(self.bytes, self.position.index, MARKUP_EDGE).await?;
         ensure!(

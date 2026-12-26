@@ -8,6 +8,7 @@ mod local;
 mod model;
 #[cfg(any(not(target_os = "macos"), test))]
 mod pdf;
+mod pdf_key;
 mod picture;
 #[cfg(target_os = "macos")]
 mod snapshot;
@@ -76,7 +77,7 @@ enum Phase {
     Mesh(model::Software),
     Native(platform::View),
     #[cfg(not(target_os = "macos"))]
-    Pdf(pdf::Document),
+    Pdf(Box<pdf::Document>),
     Failed(String),
 }
 
@@ -127,8 +128,12 @@ impl Viewer {
             if let Phase::Mesh(scene) = &viewer.phase {
                 cx.drop_image(scene.image.clone(), None);
             }
-            if let Some(image) = viewer.display_image() {
+            if let Phase::Picture(image) = &viewer.phase {
                 cx.drop_image(image.clone(), None);
+            }
+            #[cfg(not(target_os = "macos"))]
+            if let Phase::Pdf(doc) = &mut viewer.phase {
+                doc.evict(&[], cx);
             }
         })
         .detach();
@@ -187,7 +192,11 @@ impl Viewer {
     }
 
     pub fn loaded(&self) -> bool {
-        self.display_image().is_some()
+        #[cfg(not(target_os = "macos"))]
+        if let Phase::Pdf(doc) = &self.phase {
+            return doc.loaded();
+        }
+        matches!(self.phase, Phase::Picture(_))
             || matches!(self.phase, Phase::Native(_))
             || matches!(self.phase, Phase::Mesh(_))
             || matches!(&self.phase, Phase::Model(view, _) if view.ready())
@@ -204,15 +213,6 @@ impl Viewer {
         matches!(self.phase, Phase::Loading { .. })
     }
 
-    fn display_image(&self) -> Option<&Arc<RenderImage>> {
-        match &self.phase {
-            Phase::Picture(image) => Some(image),
-            #[cfg(not(target_os = "macos"))]
-            Phase::Pdf(doc) => doc.image(),
-            _ => None,
-        }
-    }
-
     pub fn image(&self) -> Option<Arc<RenderImage>> {
         match &self.phase {
             Phase::Picture(image) => Some(image.clone()),
@@ -227,7 +227,7 @@ impl Viewer {
             Phase::Mesh(_) => Some(Kind::Model),
             Phase::Native(view) if view.can_capture() => Some(self.request.kind),
             #[cfg(not(target_os = "macos"))]
-            Phase::Pdf(doc) if doc.capture().is_some() => Some(Kind::Pdf),
+            Phase::Pdf(doc) if !doc.visible_pages().is_empty() => Some(Kind::Pdf),
             _ => None,
         }
     }
@@ -262,6 +262,10 @@ impl Viewer {
 impl Render for Viewer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.check_model(cx);
+        #[cfg(not(target_os = "macos"))]
+        if let Phase::Pdf(doc) = &mut self.phase {
+            doc.prepare(cx);
+        }
         let body = match &self.phase {
             Phase::Loading { .. } => match &self.poster {
                 Some(poster) => img(poster.clone())

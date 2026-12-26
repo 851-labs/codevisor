@@ -65,6 +65,9 @@ fn serve(mut input: impl Read, mut output: impl Write) -> Result<()> {
     for value in [page.count as u32, size.width.0 as u32, size.height.0 as u32] {
         output.write_all(&value.to_le_bytes())?;
     }
+    for size in page.sizes {
+        output.write_all(size.map(f32::to_le_bytes).as_flattened())?;
+    }
     output.write_all(page.image.as_bytes(0).context(FAILED)?)?;
     output.flush()?;
     Ok(())
@@ -127,6 +130,19 @@ async fn response(mut input: impl AsyncRead + Unpin, index: usize, edge: u32) ->
         allowed.contains(&width) && allowed.contains(&height),
         FAILED
     );
+    let mut sizes = Vec::new();
+    if raster::needs_sizes(index, edge) {
+        let mut layout = vec![0; count * 8];
+        input.read_exact(&mut layout).await?;
+        for pair in layout.as_chunks::<8>().0 {
+            let size = [
+                f32::from_le_bytes(pair[..4].try_into()?),
+                f32::from_le_bytes(pair[4..].try_into()?),
+            ];
+            ensure!(raster::valid_size(size), FAILED);
+            sizes.push(size);
+        }
+    }
     let mut pixels = vec![0; (width * height * 4) as usize];
     input.read_exact(&mut pixels).await?;
     ensure!(input.read(&mut [0]).await? == 0, FAILED);
@@ -134,5 +150,6 @@ async fn response(mut input: impl AsyncRead + Unpin, index: usize, edge: u32) ->
     Ok(Page {
         image: Arc::new(RenderImage::new([Frame::new(image)])),
         count,
+        sizes,
     })
 }

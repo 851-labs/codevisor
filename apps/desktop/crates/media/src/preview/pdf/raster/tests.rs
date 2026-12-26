@@ -2,6 +2,15 @@ use super::{Page, render};
 use std::{fmt::Write as _, sync::Arc};
 
 #[test]
+fn small_vector_pages_have_readable_previews_without_inflating_markup_exports() {
+    let pdf = document(&["/MediaBox [0 0 27 36]"], &[]);
+    let preview = render(pdf.clone(), 0, super::super::PREVIEW_EDGE).unwrap();
+    assert_eq!(size(&preview), (1536, 2048));
+    let markup = render(pdf, 0, super::super::MARKUP_EDGE).unwrap();
+    assert_eq!(size(&markup), (81, 108));
+}
+
+#[test]
 fn posters_fit_the_first_page_and_markup_uses_the_selected_rotated_crop() {
     let pdf = document(
         &[

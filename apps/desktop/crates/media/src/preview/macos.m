@@ -66,6 +66,7 @@ bool cv_inspector_has_preview(const char *extension) {
 
 @interface CVInspectorPDFView : PDFView
 @property(nonatomic, strong) CVInspectorPDFDelegate *navigationDelegate;
+- (void)fitCurrentPage;
 @end
 
 @implementation CVInspectorPDFView {
@@ -77,6 +78,12 @@ bool cv_inspector_has_preview(const char *extension) {
     if (![action isKindOfClass:PDFActionGoTo.class]) return;
     PDFDestination *destination = ((PDFActionGoTo *)action).destination;
     if (destination.page.document == self.document) [self goToDestination:destination];
+}
+
+- (void)fitCurrentPage {
+    _fittedSize = NSZeroSize;
+    _fittedScale = 0;
+    self.needsLayout = YES;
 }
 
 - (void)layout {
@@ -208,6 +215,24 @@ void *cv_inspector_pdf_view(void *document) {
 bool cv_inspector_pdf_unlocked(void *handle) {
     PDFView *view = (__bridge PDFView *)handle;
     return view.document && !view.document.isLocked;
+}
+
+bool cv_inspector_pdf_key(void *handle, uint8_t key) {
+    CVInspectorPDFView *view = (__bridge CVInspectorPDFView *)handle;
+    if (!view.window || view.hiddenOrHasHiddenAncestor || !cv_inspector_pdf_unlocked(handle)) return false;
+    switch (key) {
+        case 'F': [view goToFirstPage:nil]; break;
+        case 'L': [view goToLastPage:nil]; break;
+        case 'P': [view goToPreviousPage:nil]; break;
+        case 'N': [view goToNextPage:nil]; break;
+        case 'U': [view.documentView.enclosingScrollView scrollLineUp:nil]; break;
+        case 'D': [view.documentView.enclosingScrollView scrollLineDown:nil]; break;
+        case '+': [view zoomIn:nil]; break;
+        case '-': [view zoomOut:nil]; break;
+        case '0': [view fitCurrentPage]; break;
+        default: return false;
+    }
+    return true;
 }
 
 size_t cv_inspector_visible_pages(void *handle, uint32_t *indices, size_t capacity) {

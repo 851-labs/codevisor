@@ -1,9 +1,11 @@
-use super::{Capture, DeviceFile, PREVIEW_EDGE, Position, page};
+mod surface;
+
+use super::{Capture, DeviceFile, PREVIEW_EDGE, Position, layout::Layout, page, raster};
 use crate::{
-    preview::{Phase, Viewer, Zoom, platform},
+    preview::{Phase, Viewer, platform},
     widgets::{button, hint},
 };
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use desktop_ui::{column, row, run};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -11,79 +13,135 @@ use gpui_component::{
     button::{Button, ButtonVariants},
 };
 use gpui_kit_assets::IconName as I;
-use std::sync::Arc;
+use std::{collections::BTreeMap, rc::Rc, sync::Arc};
+
+type Tile = Result<Arc<RenderImage>, String>;
 
 pub(in crate::preview) struct Document {
     file: Arc<platform::File>,
-    current: Option<Rendered>,
-    loading: Option<Task<()>>,
-    error: Option<(usize, String)>,
+    bytes: Option<Arc<Vec<u8>>>,
+    sizes: Vec<[f32; 2]>,
+    viewport: ScrollHandle,
+    layout: Option<Rc<Layout>>,
+    drag: Option<Point<Pixels>>,
+    tiles: BTreeMap<usize, Tile>,
+    loading: Option<(usize, Task<()>)>,
     #[cfg(target_os = "windows")]
     native: Option<platform::PdfSurface>,
 }
 
-struct Rendered {
-    image: Arc<RenderImage>,
-    capture: Capture,
-}
-
 impl Document {
-    pub(in crate::preview) fn open(file: platform::File, cx: &mut Context<Viewer>) -> Self {
-        let mut doc = Self {
+    pub(in crate::preview) fn open(file: platform::File, cx: &mut Context<Viewer>) -> Box<Self> {
+        let mut doc = Box::new(Self {
             file: Arc::new(file),
-            current: None,
+            bytes: None,
+            sizes: Vec::new(),
+            viewport: ScrollHandle::new(),
+            layout: None,
+            drag: None,
+            tiles: BTreeMap::new(),
             loading: None,
-            error: None,
             #[cfg(target_os = "windows")]
             native: None,
-        };
+        });
         doc.load(0, cx);
         doc
     }
 
     fn load(&mut self, index: usize, cx: &mut Context<Viewer>) {
-        if self.loading.is_some() || self.using_native() {
-            return;
-        }
-        self.error = None;
         let file = self.file.clone();
-        let bytes = self.current.as_ref().map(|page| page.capture.bytes.clone());
+        let bytes = self.bytes.clone();
+        let expected = self.sizes.len();
+        let source_file = file.clone();
         let work = async move {
             let bytes = match bytes {
                 Some(bytes) => bytes,
                 None => {
-                    let source = DeviceFile::selected(file.path.to_path_buf())
+                    let source = DeviceFile::selected(source_file.path.to_path_buf())
                         .context("Reopen this PDF.")?;
-                    Arc::new(source.bytes(super::raster::MAX_PDF_BYTES as u64).await?)
+                    Arc::new(source.bytes(raster::MAX_PDF_BYTES as u64).await?)
                 }
             };
-            Self::render(bytes, index).await
+            let frame = page(bytes.clone(), index, PREVIEW_EDGE).await?;
+            ensure!(
+                if expected == 0 {
+                    index == 0 && frame.sizes.len() == frame.count
+                } else {
+                    frame.count == expected
+                },
+                "Reopen this PDF."
+            );
+            Ok((bytes, frame))
         };
-        self.loading = Some(run(cx, work, move |viewer, result, cx| {
+        let job = run(cx, work, move |viewer, result, cx| {
             let Phase::Pdf(doc) = &mut viewer.phase else {
                 return;
             };
-            doc.loading = None;
-            match result {
-                Ok(page) => {
-                    if let Some(old) = doc.current.replace(page) {
-                        cx.drop_image(old.image, None);
-                    }
-                    viewer.zoom = Zoom::default();
-                }
-                Err(error) => doc.error = Some((index, error.to_string())),
+            if !Arc::ptr_eq(&doc.file, &file) || doc.in_flight() != Some(index) {
+                return;
             }
-        }));
-        cx.notify();
+            doc.loading = None;
+            let tile = result
+                .map(|(bytes, frame)| {
+                    if doc.bytes.is_none() {
+                        doc.bytes = Some(bytes);
+                        doc.sizes = frame.sizes;
+                    }
+                    frame.image
+                })
+                .map_err(|err| err.to_string());
+            if let Some(Ok(old)) = doc.tiles.insert(index, tile) {
+                cx.drop_image(old, None);
+            }
+        });
+        self.loading = Some((index, job));
     }
 
-    async fn render(bytes: Arc<Vec<u8>>, index: usize) -> Result<Rendered> {
-        let rendered = page(bytes.clone(), index, PREVIEW_EDGE).await?;
-        let position = Position::for_page(index, rendered.count).context("Missing PDF page.")?;
-        Ok(Rendered {
-            image: rendered.image,
-            capture: Capture { bytes, position },
-        })
+    fn in_flight(&self) -> Option<usize> {
+        self.loading.as_ref().map(|(i, _)| *i)
+    }
+
+    pub(in crate::preview) fn prepare(&mut self, cx: &mut Context<Viewer>) {
+        if self.using_native() || self.sizes.is_empty() {
+            return;
+        }
+        let frame = self.viewport.bounds().size;
+        if frame.width <= px(0.) || frame.height <= px(0.) {
+            return;
+        }
+        if self
+            .layout
+            .as_ref()
+            .is_none_or(|layout| layout.frame != frame)
+        {
+            self.arrange(
+                frame,
+                self.layout.as_ref().map_or(1., |layout| layout.factor),
+                None,
+            );
+        }
+        let wanted = self.layout.as_ref().unwrap().targets();
+        self.evict(&wanted, cx);
+        if self.in_flight().is_some_and(|i| !wanted.contains(&i)) {
+            self.loading = None;
+        }
+        if self.loading.is_none()
+            && let Some(i) = wanted.into_iter().find(|i| !self.tiles.contains_key(i))
+        {
+            self.load(i, cx);
+        }
+    }
+
+    pub(in crate::preview) fn evict(&mut self, keep: &[usize], cx: &mut App) {
+        self.tiles.retain(|idx, tile| {
+            if keep.contains(idx) {
+                return true;
+            }
+            if let Ok(image) = tile {
+                cx.drop_image(image.clone(), None);
+            }
+            false
+        });
     }
 
     fn using_native(&self) -> bool {
@@ -97,47 +155,39 @@ impl Document {
         }
     }
 
-    pub(in crate::preview) fn image(&self) -> Option<&Arc<RenderImage>> {
-        self.current.as_ref().map(|page| &page.image)
-    }
-
     pub(in crate::preview) fn loading(&self) -> bool {
-        self.loading.is_some()
+        !self.using_native()
+            && self.layout.as_ref().map_or_else(
+                || !self.tiles.contains_key(&0),
+                |layout| layout.visible().any(|(i, _)| !self.tiles.contains_key(&i)),
+            )
     }
 
     fn position(&self) -> Option<Position> {
-        self.current.as_ref().map(|page| page.capture.position)
+        self.layout.as_ref().map(|layout| layout.current())
     }
 
-    pub(in crate::preview) fn capture(&self) -> Option<Capture> {
-        if self.using_native() || self.loading() || self.error.is_some() {
-            return None;
+    pub(in crate::preview) fn loaded(&self) -> bool {
+        self.using_native() || self.tiles.values().any(Result::is_ok)
+    }
+
+    pub(in crate::preview) fn visible_pages(&self) -> Vec<u32> {
+        if self.using_native() || self.loading() {
+            return Vec::new();
         }
-        let current = self.current.as_ref()?;
+        self.layout
+            .iter()
+            .flat_map(|layout| layout.visible())
+            .filter_map(|(i, _)| matches!(self.tiles.get(&i), Some(Ok(_))).then_some(i as u32))
+            .collect()
+    }
+
+    pub(in crate::preview) fn capture(&self, page: u32) -> Option<Capture> {
+        self.visible_pages().contains(&page).then_some(())?;
         Some(Capture {
-            bytes: current.capture.bytes.clone(),
-            position: current.capture.position,
+            bytes: self.bytes.clone()?,
+            position: Position::for_page(page as usize, self.sizes.len())?,
         })
-    }
-
-    pub(in crate::preview) fn key(&mut self, key: &Keystroke, cx: &mut Context<Viewer>) -> bool {
-        if key.modifiers.modified() || self.using_native() {
-            return false;
-        }
-        let Some(pos) = self.position() else {
-            return false;
-        };
-        let target = match key.key.as_str() {
-            "pageup" => pos.next(-1),
-            "pagedown" => pos.next(1),
-            "home" => Some(0),
-            "end" => Some(pos.count - 1),
-            _ => return false,
-        };
-        if let Some(index) = target.filter(|&index| index != pos.index) {
-            self.load(index, cx);
-        }
-        true
     }
 
     fn controls(&self, cx: &Context<Viewer>) -> Div {
@@ -185,7 +235,7 @@ impl Document {
         } else {
             ("pdf-next", "Next Page", I::ChevronRight)
         };
-        let next = position.next(delta).filter(|_| !self.loading());
+        let next = position.next(delta);
         Button::new(name)
             .ghost()
             .small()
@@ -198,7 +248,7 @@ impl Document {
                     if let Phase::Pdf(doc) = &mut viewer.phase
                         && doc.position() == Some(position)
                     {
-                        doc.load(index, cx);
+                        doc.go(index, cx);
                     }
                 }))
             })
@@ -219,27 +269,26 @@ impl Document {
                 .child(self.controls(cx))
                 .into_any_element();
         }
-        let body = if let Some((index, message)) = &self.error {
-            let target = *index;
+        let body = if self.sizes.is_empty()
+            && let Some(Err(message)) = self.tiles.get(&0)
+        {
             hint("Page unavailable", message.clone(), I::FileText, cx)
                 .child(
                     button("retry-page", "Try Again", true, cx).on_click(cx.listener(
                         move |viewer, _, _, cx| {
-                            if let Phase::Pdf(doc) = &mut viewer.phase {
-                                doc.load(target, cx);
+                            if let Phase::Pdf(doc) = &mut viewer.phase
+                                && doc.sizes.is_empty()
+                            {
+                                doc.tiles.remove(&0);
+                                doc.load(0, cx);
+                                cx.notify();
                             }
                         },
                     )),
                 )
                 .into_any_element()
-        } else if self.loading() {
-            viewer.status(None, cx).into_any_element()
-        } else if let Some(page) = self.image() {
-            viewer.picture(page.clone(), cx)
         } else {
-            viewer
-                .status(Some("Reopen this document."), cx)
-                .into_any_element()
+            self.surface(viewer, cx).into_any_element()
         };
         panel
             .child(row().flex_1().min_h_0().w_full().child(body))
@@ -251,11 +300,7 @@ impl Document {
 impl Viewer {
     pub fn visible_pdf_pages(&self) -> Vec<u32> {
         match &self.phase {
-            Phase::Pdf(doc) => doc
-                .capture()
-                .map(|p| p.position.index as u32)
-                .into_iter()
-                .collect(),
+            Phase::Pdf(doc) => doc.visible_pages(),
             _ => Vec::new(),
         }
     }

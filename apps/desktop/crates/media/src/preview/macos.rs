@@ -209,6 +209,11 @@ impl View {
         pages
     }
 
+    pub(super) fn pdf_key(&self, key: super::pdf_key::PdfKey) -> bool {
+        matches!(self.source.media, Media::Pdf(_))
+            && unsafe { cv_inspector_pdf_key(self.owner.0.as_ptr(), key as u8) }
+    }
+
     pub fn show_frame(&self, source: &Arc<Staged>, time: Time) {
         if Arc::ptr_eq(&self.source, source)
             && let Media::Video(asset) = &source.media
@@ -265,6 +270,7 @@ unsafe extern "C" {
     fn cv_inspector_release(object: *mut c_void);
     fn cv_inspector_pdf_view(document: *mut c_void) -> *mut c_void;
     fn cv_inspector_pdf_unlocked(view: *mut c_void) -> bool;
+    fn cv_inspector_pdf_key(view: *mut c_void, key: u8) -> bool;
     fn cv_inspector_visible_pages(view: *mut c_void, indices: *mut u32, capacity: usize) -> usize;
     fn cv_inspector_video_read(path: *const c_char, fd: i32) -> *mut c_void;
     fn cv_inspector_video_player(asset: *mut c_void) -> *mut c_void;
