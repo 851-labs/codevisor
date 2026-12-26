@@ -60,6 +60,19 @@ pub fn ask<T: 'static>(
         return;
     }
     cx.set_global(Confirming(true));
+    #[cfg(target_os = "macos")]
+    if question == Question::Quit {
+        return await_choice(
+            window,
+            cx,
+            async {
+                desktop_status::confirm_quit()
+                    .await
+                    .map(|answer| answer.suppress)
+            },
+            accept,
+        );
+    }
     let response = window.prompt(
         PromptLevel::Warning,
         question.message(),
@@ -67,12 +80,32 @@ pub fn ask<T: 'static>(
         &question.answers(),
         cx,
     );
+    await_choice(
+        window,
+        cx,
+        async move {
+            match response.await.ok()? {
+                0 => Some(false),
+                2 => Some(true),
+                _ => None,
+            }
+        },
+        accept,
+    );
+}
+
+fn await_choice<T: 'static>(
+    window: &Window,
+    cx: &mut Context<T>,
+    response: impl Future<Output = Option<bool>> + 'static,
+    accept: impl FnOnce(&mut T, bool, &mut Window, &mut Context<T>) + 'static,
+) {
     cx.spawn_in(window, async move |weak, cx| {
-        let choice = response.await.ok();
+        let choice = response.await;
         let _ = cx.update(|window, cx| {
             cx.set_global(Confirming(false));
-            if matches!(choice, Some(0 | 2)) {
-                let _ = weak.update(cx, |this, cx| accept(this, choice == Some(2), window, cx));
+            if let Some(suppress) = choice {
+                let _ = weak.update(cx, |this, cx| accept(this, suppress, window, cx));
             }
         });
     })
