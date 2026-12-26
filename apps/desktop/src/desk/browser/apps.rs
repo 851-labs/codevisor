@@ -104,6 +104,7 @@ impl Desk {
             id(&previous) != id(&self.routes)
         };
         let mut reload = false;
+        let mut guests_changed = false;
         for pane in &self.nav.panes {
             let session_route = |routes: &Routes| {
                 routes
@@ -114,10 +115,10 @@ impl Desk {
                     )
                     .map(|client| client.connection_id())
             };
-            if resource_for(pane, &self.machine.id).is_some_and(|app| changed(&app))
-                || ((pane.session_id().is_some() || crate::layout::LocalTab::is_subagent(pane))
-                    && session_route(&previous) != session_route(&self.routes))
-            {
+            let moved = (pane.session_id().is_some() || crate::layout::LocalTab::is_subagent(pane))
+                && session_route(&previous) != session_route(&self.routes);
+            if moved || resource_for(pane, &self.machine.id).is_some_and(|app| changed(&app)) {
+                guests_changed |= moved;
                 self.views.remove(&pane.id);
                 reload = true;
             }
@@ -128,6 +129,9 @@ impl Desk {
             }
         }
         if reload {
+            if guests_changed && !self.loading && self.sync_layouts() {
+                self.save(cx);
+            }
             self.browser_tabs.retain(&self.views);
             self.show(false, w, cx);
         }
