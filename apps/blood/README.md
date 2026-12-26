@@ -23,7 +23,7 @@ The launcher reads the checkout's server port record and verifies the local proc
 
 Selecting an open file tab requests its exact path after checking the machine, workspace, pane and registered project checkout. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts. The preview numbers lines and colors simple Markdown headings and links. It never follows links or fetches embedded resources.
 
-Use Command-B for the sidebar and Command-N to return to your draft. Choose a project and a model, type to filter models, then press Return to accept the first filtered match. Drafts and selections last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list or catalog.
+Use Command-B for the sidebar and Command-N to return to your draft. Choose a project and a model, type to filter models, then press Return to accept the first filtered match. Each loaded chat has an independent local draft, selection and undo history. The composer displays that session's current model and reasoning level. Use Command-A and Command-C to copy a draft. Drafts and selections last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list or catalog.
 
 The reader currently supports ordinary worktree chats and read-only file previews. Editing, sending, attachments, full Markdown and tool rendering, interactive bot pages, live synchronization, settings and other pane types are still missing. The app currently uses a light theme.
 

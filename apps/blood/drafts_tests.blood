@@ -1,0 +1,70 @@
+namespace codevisor
+
+priv fn drafting() -> State {
+    let chat = Tab { id: "main", title: "Main" }
+    let side = Tab { id: "side", title: "Side" }
+    let workspace = Workspace { name: "Example", project: "Project", id: "w", home: .Some(move chat), tabs: [move side] }
+    State { navigation: Navigation { workspaces: [move workspace] }, draft: ui.TextField { value: "Unsent" } }
+}
+
+priv fn arrive(mut s: State) {
+    request(mut s)
+    s.reader.reply = .Some(Reply { route: s.reader.wanted.clone(), ok: true, model: "Example", effort: "High" })
+}
+
+priv fn type_change(text: str) -> ui.FieldChange {
+    ui.FieldChange { operation: .Type, selection: ui.FieldSelection {}, text: text.clone() }
+}
+
+test "new chat and each visited conversation keep separate text, selection and undo" {
+    let s = drafting()
+    s.workspace = .Some(0)
+    arrive(mut s)
+    assert s.active_draft == .Some(0)
+    edit_draft(mut s, .Some(0), type_change("One"))
+    assert s.drafts[0].field.selection.caret == 3
+    s.tab = .Some(0)
+    arrive(mut s)
+    assert s.active_draft == .Some(1)
+    edit_draft(mut s, .Some(0), type_change("Late"))
+    edit_draft(mut s, .None, type_change("Home"))
+    edit_draft(mut s, .Some(1), type_change("Two"))
+    s.tab = .None
+    arrive(mut s)
+    assert s.active_draft == .Some(0)
+    assert s.drafts.len() == 2
+    assert s.drafts[0].field.value == "One"
+    assert s.drafts[0].field.selection.caret == 3
+    edit_draft(mut s, .Some(0), ui.FieldChange { operation: .Undo, selection: ui.FieldSelection {} })
+    assert s.drafts[0].field.value == ""
+    assert s.drafts[1].field.value == "Two"
+    assert s.draft.value == "Unsent"
+}
+
+test "the composer is not editable during loading, after rejection or through a different chat" {
+    let s = drafting()
+    s.workspace = .Some(0)
+    request(mut s)
+    edit_draft(mut s, .Some(0), type_change("Loading"))
+    s.reader.reply = .Some(Reply { route: "main", ok: false })
+    edit_draft(mut s, .Some(0), type_change("Unavailable"))
+    s.reader.reply = .Some(Reply { route: "side", ok: true })
+    edit_draft(mut s, .Some(0), type_change("Wrong"))
+    s.bots = true
+    request(mut s)
+    edit_draft(mut s, .Some(0), type_change("Hidden"))
+    assert s.drafts[0].field.value.is_empty()
+}
+
+test "the composer border frames the transcript column at the measured Swift inset" {
+    let s = drafting()
+    s.workspace = .Some(0)
+    arrive(mut s)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let card = ui.key("root").child("main").child("draft-0").child("card")
+    let .Some(box) = scene.rect_of(card) else { assert false; return }
+    assert box.w == 834.0 && box.x == 358.0
+    assert box.h == 90.0 && box.y == 715.0
+}

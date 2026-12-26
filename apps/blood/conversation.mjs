@@ -51,6 +51,33 @@ function elapsed(item) {
   return Number.isFinite(duration) && duration >= 0 ? Math.floor(duration / 1000) : -1
 }
 
+function label(value) {
+  if (typeof value !== "string" || value.length > 256 || /\p{Cc}/u.test(value)) return ""
+  return value.trim().toWellFormed()
+}
+
+function sessionOptions(session, updates) {
+  const latest = Array.isArray(updates)
+    ? updates.findLast((update) => update?.sessionUpdate === "config_option_update")
+    : null
+  function current(category) {
+    const field = Array.isArray(latest?.configOptions)
+      ? latest.configOptions.find((option) => option?.category === category)
+      : null
+    const id = label(field?.currentValue) || label(session.configSelections?.[category])
+    if (!id) return ""
+    const selected = Array.isArray(field?.options)
+      ? field.options.find((option) => option?.value === id)
+      : null
+    return label(selected?.name) || id
+  }
+  return {
+    harness: label(session.harnessId),
+    model: current("model"),
+    effort: current("thought_level")
+  }
+}
+
 export function conversation(expected, page) {
   const session = page.session
   if (
@@ -75,5 +102,5 @@ export function conversation(expected, page) {
     if (text.includes("<codevisor-quote")) continue
     lines.unshift({ user, text: text.toWellFormed(), seconds: elapsed(item) })
   }
-  return { route: session.id, ok: true, lines }
+  return { route: session.id, ok: true, lines, ...sessionOptions(session, page.stateUpdates) }
 }

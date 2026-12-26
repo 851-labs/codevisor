@@ -81,3 +81,48 @@ test("keep the newest page in order within the text budget", () => {
   assert.equal(reply.lines[0].text, items[56].text)
   assert.equal(reply.lines.at(-1).text, items[63].text)
 })
+
+test("session labels reflect the latest option snapshot and omit unrelated settings", () => {
+  const sessionData = {
+    ...session,
+    harnessId: "code",
+    harnessAccountId: "never-share",
+    configSelections: { model: "old", thought_level: "high" }
+  }
+  const stateUpdates = [
+    {
+      sessionUpdate: "config_option_update",
+      configOptions: [{ category: "model", currentValue: "last" }]
+    },
+    {
+      sessionUpdate: "config_option_update",
+      configOptions: [
+        { category: "model", currentValue: "new", options: [{ name: "New model", value: "new" }] },
+        {
+          category: "thought_level",
+          currentValue: "low",
+          options: [{ name: "Low", value: "low" }]
+        },
+        { category: "custom", currentValue: "never-share" }
+      ]
+    },
+    { sessionUpdate: "usage_update" }
+  ]
+  const reply = conversation(session, { session: sessionData, stateUpdates, items: [] })
+  assert.deepEqual([reply.harness, reply.model, reply.effort], ["code", "New model", "Low"])
+  assert.equal(JSON.stringify(reply).includes("never-share"), false)
+  assert.equal(conversation(session, { session: sessionData, items: [] }).model, "old")
+  assert.equal(
+    conversation(session, {
+      session,
+      items: [],
+      stateUpdates: [
+        {
+          sessionUpdate: "config_option_update",
+          configOptions: [{ category: "model", currentValue: "value\nother" }]
+        }
+      ]
+    }).model,
+    ""
+  )
+})

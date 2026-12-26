@@ -1,0 +1,60 @@
+namespace codevisor
+
+struct ChatDraft {
+    route: str
+    field: ui.TextField = ui.TextField {}
+}
+
+fn switch_draft(mut s: State) {
+    if s.active_draft is .Some(i) {
+        s.drafts[i].field.blur()
+    } else {
+        s.draft.blur()
+    }
+    s.active_draft = .None
+    if s.bots || s.reader.wanted.is_empty() || viewing_file(s) { return }
+    for i in 0..s.drafts.len() {
+        if s.drafts[i].route == s.reader.wanted {
+            s.active_draft = .Some(i)
+            return
+        }
+    }
+    s.active_draft = .Some(s.drafts.len())
+    s.drafts.push(ChatDraft { route: s.reader.wanted.clone() })
+}
+
+fn edit_draft(mut s: State, target: Option<u64>, change: ui.FieldChange) {
+    if s.bots || s.active_draft != target { return }
+    if target is .Some(i) {
+        let .Some(reply) = s.reader.reply else { return }
+        if !reply.ok || reply.route != s.reader.wanted || reply.route != s.drafts[i].route { return }
+        let _ = s.drafts[i].field.apply_change(change)
+    } else if s.workspace is .None {
+        let _ = s.draft.apply_change(change)
+    }
+}
+
+fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
+    let .Some(i) = s.active_draft else { return }
+    if s.drafts[i].route != reply.route { return }
+    let pad = ui.Insets { top: 24.0, bottom: 15.0 }
+    v.col("draft-${i}", ui.Box { w: .Fixed(width + 2.0), h: .Fixed(129.0), pad }) { mut v =>
+        composer(s, s.drafts[i].field, mut v)
+    }
+}
+
+fn session_options(s: State, reply: Reply, mut v: ui.View<Msg>) {
+    if reply.model.is_empty() { return }
+    v.row("model", ui.Box { h: .Fill, w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        for i in 0..s.icons.len() {
+            if i < s.navigation.catalog.len() && s.navigation.catalog[i].id == reply.harness && !s.icons[i].is_none() {
+                v.image("harness", ui.Size { w: 16.0, h: 16.0 }, s.icons[i])
+                break
+            }
+        }
+        compact(mut v, "label", reply.model, 12.0, ui.FACE_MEDIUM, 148.0, 0x000000)
+    }
+    if !reply.effort.is_empty() {
+        compact(mut v, "effort", reply.effort, 12.0, ui.FACE_REGULAR, 70.0, 0x888888)
+    }
+}
