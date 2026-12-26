@@ -147,6 +147,7 @@ impl Source {
                 viewport.apply(editor, cx);
             }
         });
+        self.refresh_find(cx);
     }
 
     fn status(&self, cx: &App) -> (Option<menu::Toggle>, bool, [bool; 4]) {

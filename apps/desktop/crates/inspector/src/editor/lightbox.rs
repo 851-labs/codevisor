@@ -186,6 +186,7 @@ impl Source {
             }
             PageAction::StopEditing if state.editing => {
                 page.editing = false;
+                self.close_find(cx);
                 self.flush(cx);
                 self.show_line = false;
                 self.reviewing = None;

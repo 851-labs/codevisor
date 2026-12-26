@@ -191,6 +191,7 @@ impl Source {
     }
 
     pub(super) fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_find(cx);
         self.preview = !self.preview;
         self.show_line = false;
         self.update_media(window, cx);
