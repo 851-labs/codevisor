@@ -12,6 +12,40 @@ namespace codevisor
 
 @derive(std.Json) struct OptionItem { id: str, name: str }
 
+@derive(Copy, Eq) enum Discovery { Offline, Idle, Loading, Ready, Failed }
+
+fn check_models(mut s: State) {
+    if s.menu != .Models || s.bots || s.workspace is .Some { return }
+    if s.discovery == .Offline || s.discovery == .Ready || !s.reader.wanted.is_empty() { return }
+    s.discovery = .Loading
+    s.reader.wanted = "@models"
+    s.reader.reply = .None
+}
+
+fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.reader.wanted != "@models" { return }
+    let .Some(reply) = s.reader.reply else { return }
+    if !reply.ok || reply.route != "@models" {
+        s.discovery = .Failed
+    } else if reply.waiting {
+        cmds.after(std.time.millis(160), .CheckModels)
+    } else {
+        s.navigation.catalog = reply.catalog.clone()
+        s.discovery = .Ready
+    }
+    s.reader.wanted = ""
+    s.reader.reply = .None
+}
+
+fn harness_index(s: State, id: str) -> Option<u64> {
+    for i in 0..s.navigation.harnesses.len() {
+        if s.navigation.harnesses[i] == id && i < s.icons.len() && !s.icons[i].is_none() {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
 fn upload_icons(mut window: ui.Window, artwork: Vec<Vec<u8>>) -> Vec<ui.ImageId> needs { ui.WindowHost } {
     let icons = Vec.new<ui.ImageId>()
     for i in 0..artwork.len() {
@@ -54,10 +88,10 @@ fn select_model(mut s: State, choice: Choice) {
 fn model_controls(s: State, mut v: ui.View<Msg>) {
     let row = ui.Box { h: .Fill, w: .Hug, gap: 5.0, align: .Center }
     v.row("model", row) { mut v =>
-        if !s.navigation.catalog.is_empty() { v.on_click(.Open { menu: .Models }) }
+        if s.discovery != .Offline || !s.navigation.catalog.is_empty() { v.on_click(.Open { menu: .Models }) }
         if s.model is .Some(current) {
-            if current.provider < s.icons.len() && !s.icons[current.provider].is_none() {
-                v.image("harness", ui.Size { w: 16.0, h: 16.0 }, s.icons[current.provider])
+            if harness_index(s, s.navigation.catalog[current.provider].id) is .Some(i) {
+                v.image("harness", ui.Size { w: 16.0, h: 16.0 }, s.icons[i])
             }
             let m = s.navigation.catalog[current.provider].models[current.model].name.clone()
             compact(mut v, "label", m, 12.0, ui.FACE_MEDIUM, 148.0, 0x000000)
@@ -118,7 +152,12 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
         let results = filtered_models(s.navigation.catalog, s.query)
         if results.is_empty() {
             v.row("empty", ui.Box { h: .Fixed(52.0), justify: .Center, align: .Center }) { mut v =>
-                label(mut v, "label", "No matching models", 13.0, ui.FACE_REGULAR, 0x767676)
+                let hint = match s.discovery {
+                    .Loading => "Loading models…"
+                    .Failed => "Reopen to retry loading models"
+                    _ => if s.navigation.catalog.is_empty() { "No models available" } else { "No matching models" }
+                }
+                label(mut v, "label", hint, 13.0, ui.FACE_REGULAR, 0x767676)
             }
         } else {
             let filtered = !s.query.is_empty()

@@ -5,7 +5,8 @@ namespace codevisor
     id: str
     title: str
     harness: str = ""
-    file: bool = false
+    kind: str = "chat"
+    detail: str = ""
     art: u64 = 0
     format: str = ""
 }
@@ -20,7 +21,9 @@ namespace codevisor
 }
 @derive(std.Json) struct Navigation {
     artwork: Vec<Vec<u8>> = []
+    harnesses: Vec<str> = []
     files: Vec<Vec<u8>> = []
+    pages: Vec<Vec<u8>> = []
     catalog: Vec<Provider> = []
     checkout: str = ""
     machine: str = ""
@@ -68,44 +71,32 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
         }
         for i in 0..s.navigation.workspaces.len() {
             if !s.navigation.workspaces[i].heading.is_empty() {
-                v.row_ix(i, ui.Box { h: .Fixed(29.0), align: .End, pad: ui.Insets { left: 12.0, bottom: 4.0 } }) { mut v =>
-                    compact(mut v, "name", s.navigation.workspaces[i].heading, 11.0, ui.FACE_MEDIUM, 224.0, 0x888888)
+                v.row_ix(i, ui.Box { h: .Fixed(31.0), align: .End, pad: ui.Insets { left: 12.0, bottom: 6.0 } }) { mut v =>
+                    compact(mut v, "name", s.navigation.workspaces[i].heading, 11.0, ui.FACE_MEDIUM, 224.0, 0x9a9a9a)
                 }
             }
             let style = selection(mut v, s.workspace == .Some(i) && s.tab is .None)
-            v.row(s.navigation.workspaces[i].id, ui.Box { h: .Fixed(40.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
+            v.row(s.navigation.workspaces[i].id, ui.Box { h: .Fixed(41.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
                 v.on_click(.Workspace { index: i })
                 v.describe_click_label(s.navigation.workspaces[i].name)
                 workspace_icon(s, i, mut v)
                 v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
-                    single_line(mut v, "name", s.navigation.workspaces[i].name, 13.0, 200.0, 0x242424)
+                    compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_MEDIUM, 200.0, 0x000000)
                     single_line(mut v, "project", subtitle(s.navigation.workspaces[i]), 11.0, 200.0, 0x858585)
                 }
             }
             for j in 0..s.navigation.workspaces[i].tabs.len() {
                 let active = selection(mut v, s.workspace == .Some(i) && s.tab == .Some(j))
-                v.row(s.navigation.workspaces[i].tabs[j].id, ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(18.0, 0.0), style: active }) { mut v =>
+                v.row(s.navigation.workspaces[i].tabs[j].id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
                     v.on_click(.PickTab { workspace: i, index: j })
                     v.describe_click_label(s.navigation.workspaces[i].tabs[j].title)
-                    if s.navigation.workspaces[i].tabs[j].file {
-                        file_icon(s.navigation.workspaces[i].tabs[j].art, s.files, mut v)
-                    } else {
-                        symbol(mut v, "chat", "bubble.left", 13.0, 18.0, 0x858585)
+                    v.row("tab", ui.Box { h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
+                        tab_icon(s.navigation.workspaces[i].tabs[j], s, mut v)
+                        compact(mut v, "title", s.navigation.workspaces[i].tabs[j].title, 13.0, ui.FACE_MEDIUM, 197.0, 0x000000)
                     }
-                    single_line(mut v, "title", s.navigation.workspaces[i].tabs[j].title, 13.0, 192.0, 0x242424)
                 }
             }
         }
-    }
-}
-
-fn file_icon(art: u64, icons: Vec<ui.ImageId>, mut v: ui.View<Msg>) {
-    if art > 0 && art <= icons.len() && !icons[art - 1].is_none() {
-        v.row("file", ui.Box { w: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
-            v.image("icon", ui.Size { w: 14.0, h: 14.0 }, icons[art - 1])
-        }
-    } else {
-        symbol(mut v, "file", "doc.text", 13.0, 18.0, 0x858585)
     }
 }
 
@@ -116,14 +107,8 @@ fn subtitle(w: Workspace) -> str {
 
 fn workspace_icon(s: State, i: u64, mut v: ui.View<Msg>) {
     if s.navigation.workspaces[i].home is .Some(home) {
-        for j in 0..s.icons.len() {
-            if j < s.navigation.catalog.len() && s.navigation.catalog[j].id == home.harness && !s.icons[j].is_none() {
-                v.row("workspace", ui.Box { w: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
-                    v.image("harness", ui.Size { w: 14.0, h: 14.0 }, s.icons[j])
-                }
-                return
-            }
-        }
+        tab_icon(home, s, mut v)
+        return
     }
     symbol(mut v, "workspace", "square.grid.2x2", 13.0, 18.0, 0x858585)
 }

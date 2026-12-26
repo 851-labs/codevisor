@@ -1,5 +1,7 @@
 mod image;
 mod network;
+mod tabs;
+pub use tabs::TabIcons;
 
 use crate::{BrowserPane, BrowserProfile, BrowserRoute, history::MAX_HISTORY, location};
 use desktop_core::{Client, navigation::Pane};

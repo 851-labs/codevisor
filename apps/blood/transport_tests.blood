@@ -44,3 +44,30 @@ test "a mismatched reply is rejected without retrying in a loop" {
     assert requests.try_recv() is .Err
     assert !r.pending
 }
+
+test "model discovery preserves typed filters and ignores late catalog updates after navigation" {
+    let s = State { menu: .Models, query: "near", discovery: .Loading, draft: ui.TextField { value: "Keep" } }
+    let cmds = ui.Cmds.new<Msg>()
+    s.reader.wanted = "@models"
+    s.reader.reply = .Some(Reply { route: "@models", ok: true, waiting: true })
+    finish_catalog(mut s, mut cmds)
+    assert s.reader.wanted.is_empty()
+    assert s.discovery == .Loading
+    let _ = on(mut s, .CheckModels, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "@models"
+    let p = Provider { id: "id", name: "Local", models: [OptionItem { id: "near", name: "Nearby" }], efforts: [], effort: "" }
+    s.reader.reply = .Some(Reply { route: "@models", ok: true, catalog: [move p] })
+    finish_catalog(mut s, mut cmds)
+    assert s.discovery == .Ready
+    assert s.navigation.catalog.len() == 1
+    assert s.query == "near"
+    assert s.draft.value == "Keep"
+    assert s.model is .None
+    s.reader.wanted = "session"
+    s.reader.reply = .Some(Reply { route: "session", ok: true })
+    s.menu = .Closed
+    let _ = on(mut s, .CheckModels, ui.Cmds.new<Msg>())
+    finish_catalog(mut s, mut cmds)
+    assert s.reader.wanted == "session"
+    assert s.reader.reply is .Some(chat) && chat.route == "session"
+}

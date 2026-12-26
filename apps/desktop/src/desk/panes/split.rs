@@ -4,7 +4,7 @@ use super::{Desk, Pane};
 use crate::layout::{Direction, LocalTab};
 use desktop_core::{ConnectionId, navigation::Session};
 use desktop_inspector::tool_icons::{self, ToolIcon};
-use desktop_ui::{icon, row};
+use desktop_ui::{icon, row, system_icon};
 use gpui::{
     Context, Div, FontWeight, Render, Role, Stateful, Subscription, WeakEntity, Window, div,
     prelude::*, px, relative,
@@ -73,11 +73,15 @@ impl Desk {
         }
         let page_icon = match self.views.get(&pane.id) {
             Some(super::Content::Browser(_, view)) => view.read(cx).favicon(cx),
-            _ => self.browser_tabs.labels.icon(pane),
+            _ => self
+                .browser_tabs
+                .labels
+                .icon(pane)
+                .or_else(|| self.browser_tabs.icons.read(cx).icon(pane)),
         };
         if let Some(logo) = page_icon {
             return gpui::img(logo)
-                .size(px(size))
+                .size(px(size.max(14.)))
                 .flex_none()
                 .into_any_element();
         }
@@ -87,19 +91,35 @@ impl Desk {
                 .as_deref()
                 .filter(|path| !path.is_empty() && !path.ends_with(['/', '\\']))
         {
-            return desktop_icons::file(&desktop_inspector::FilePane::file_name(path), size, cx);
+            use desktop_inspector::preview::Kind;
+            let name = desktop_inspector::FilePane::file_name(path);
+            if Kind::media(&name) == Some(Kind::Model) {
+                return pane_glyph("cube", IconName::Box, size);
+            }
+            return desktop_icons::file(&name, size, cx);
         }
-        let glyph = match pane.pane_type.as_str() {
-            "terminal" => IconName::SquareTerminal,
-            "browser" => IconName::Globe,
-            "review" => IconName::FileDiff,
-            "file" | "markdown" => IconName::File,
-            "chat" => IconName::MessageSquare,
-            "screen-sharing" => IconName::Monitor,
-            "simulator" => IconName::Smartphone,
-            _ => IconName::PanelTop,
-        };
-        icon(glyph, size).into_any_element()
+        let (name, fallback) = pane_symbol(&pane.pane_type);
+        pane_glyph(name, fallback, size)
+    }
+}
+
+fn pane_glyph(name: &'static str, fallback: IconName, size: f32) -> gpui::AnyElement {
+    let side = size.round() as u8;
+    system_icon(name, fallback, side)
+        .points(side.min(13))
+        .into_any_element()
+}
+
+fn pane_symbol(kind: &str) -> (&'static str, IconName) {
+    match kind {
+        "terminal" => ("terminal", IconName::SquareTerminal),
+        "browser" => ("globe", IconName::Globe),
+        "review" => ("plusminus", IconName::FileDiff),
+        "file" | "markdown" => ("text.document", IconName::File),
+        "chat" => ("text.bubble", IconName::MessageSquare),
+        "screen-sharing" => ("display", IconName::Monitor),
+        "simulator" => ("iphone", IconName::Smartphone),
+        _ => ("square.dashed", IconName::PanelTop),
     }
 }
 
@@ -307,5 +327,23 @@ impl Desk {
                     desk.save(cx);
                 }
             }))
+    }
+}
+
+#[cfg(test)]
+mod symbol_tests {
+    use super::*;
+
+    #[test]
+    fn pane_symbols_preserve_platform_fallbacks() {
+        for (kind, name, fallback) in [
+            ("browser", "globe", IconName::Globe),
+            ("terminal", "terminal", IconName::SquareTerminal),
+            ("review", "plusminus", IconName::FileDiff),
+            ("chat", "text.bubble", IconName::MessageSquare),
+            ("markdown", "text.document", IconName::File),
+        ] {
+            assert_eq!(pane_symbol(kind), (name, fallback));
+        }
     }
 }

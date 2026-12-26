@@ -3,7 +3,7 @@ namespace codevisor
 fn viewing_file(s: State) -> bool {
     let .Some(i) = s.workspace else { return false }
     let .Some(j) = s.tab else { return false }
-    !s.bots && s.navigation.workspaces[i].tabs[j].file
+    !s.bots && s.navigation.workspaces[i].tabs[j].kind == "file"
 }
 
 fn document_view(reader: Reader, format: str, available: f32, mut v: ui.View<Msg>) {

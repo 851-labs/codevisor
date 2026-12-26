@@ -83,6 +83,7 @@ pub(super) fn trigger(
                         .w(px(14.))
                         .flex_none()
                         .justify_center()
+                        .pb(px(2.))
                         .child(image.view(18, material::secondary(cx))),
                 )
                 .child(div().min_w_0().truncate().child(title.to_owned()))

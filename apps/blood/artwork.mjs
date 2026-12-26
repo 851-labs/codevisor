@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { join } from "node:path"
@@ -14,7 +15,7 @@ function iconKey(aliases, title) {
 }
 
 export async function fileArt(repo, workspaces) {
-  const tabs = workspaces.flatMap((workspace) => workspace.tabs.filter((t) => t.file))
+  const tabs = workspaces.flatMap((workspace) => workspace.tabs.filter((t) => t.kind === "file"))
   if (!tabs.length) return []
   const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
   const resources = join(repo, "packages/swift/CodevisorUI/Sources/CodevisorUI/Resources")
@@ -44,4 +45,52 @@ export async function fileArt(repo, workspaces) {
       }
     })
   )
+}
+
+async function pageIcon(reference, fetchIcon) {
+  try {
+    const { favicon } = await fetchIcon(reference)
+    if (typeof favicon !== "string" || favicon.length > 175000) return undefined
+    const data = Buffer.from(favicon, "base64")
+    if (
+      data.length > 128 * 1024 ||
+      data.toString("base64") !== favicon ||
+      createHash("sha256").update(data).digest("hex") !== reference ||
+      data.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" ||
+      data.readUInt32BE(16) > 256 ||
+      data.readUInt32BE(20) > 256
+    )
+      return undefined
+    const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
+    const icon = sharp(data, { limitInputPixels: 256 * 256 })
+      .resize(32, 32, { fit: "contain", background: "#0000" })
+      .toColourspace("srgb")
+      .ensureAlpha()
+    return Array.from(await icon.raw().toBuffer())
+  } catch {
+    return undefined
+  }
+}
+
+export async function pageArt(workspaces, fetchIcon) {
+  const groups = new Map()
+  for (const workspace of workspaces) {
+    for (const tab of workspace.tabs) {
+      if (tab.kind !== "browser" || !tab.favicon) continue
+      const reference = tab.favicon
+      delete tab.favicon
+      if (!groups.has(reference) && groups.size < 8) groups.set(reference, [])
+      groups.get(reference)?.push(tab)
+    }
+  }
+  const images = await Promise.all(Array.from(groups.keys(), (ref) => pageIcon(ref, fetchIcon)))
+  const artwork = []
+  let index = 0
+  for (const tabs of groups.values()) {
+    const image = images[index++]
+    if (!image) continue
+    artwork.push(image)
+    for (const tab of tabs) tab.art = artwork.length
+  }
+  return artwork
 }

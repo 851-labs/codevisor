@@ -1,7 +1,7 @@
 namespace codevisor
 
 test "a file-only workspace never automatically requests a document" {
-    let file = Tab { id: "file:p", title: "Readme.md", file: true, format: "md" }
+    let file = Tab { id: "file:p", title: "Readme.md", kind: "file", format: "md" }
     let ws = Workspace { name: "Build", project: "Project", id: "w", tabs: [move file] }
     let state = State { navigation: Navigation { workspaces: [move ws] }, draft: ui.TextField { value: "Keep this" } }
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
@@ -42,7 +42,7 @@ test "a late file reply cannot replace a selected side conversation" {
     defer std.sync.Channel.release(move requests)
     defer std.sync.Channel.release(move replies)
     let cmds = ui.Cmds.new<Msg>()
-    let file = Tab { id: "file:side", title: "side.txt", file: true }
+    let file = Tab { id: "file:side", title: "side.txt", kind: "file" }
     let chat = Tab { id: "side", title: "Side" }
     let ws = Workspace { name: "Build", project: "Project", id: "w", tabs: [move file, move chat] }
     let s = State { workspace: .Some(0), tab: .Some(0), navigation: Navigation { workspaces: [move ws] } }

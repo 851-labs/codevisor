@@ -8,6 +8,7 @@ mod downloads;
 mod driver;
 mod error;
 mod favicon;
+pub use favicon::TabIcons;
 mod find;
 mod history;
 mod html;

@@ -7,6 +7,7 @@ enum Msg {
     Workspace { index: u64 }
     PickTab { workspace: u64, index: u64 }
     Poll
+    CheckModels
     Open { menu: Menu }
     SelectModel { choice: Choice }
     Reasoning { index: u64 }
@@ -25,11 +26,13 @@ struct State {
     navigation: Navigation = Navigation {}
     icons: Vec<ui.ImageId> = []
     files: Vec<ui.ImageId> = []
+    pages: Vec<ui.ImageId> = []
     workspace: Option<u64> = .None
     tab: Option<u64> = .None
     reader: Reader = Reader {}
     project: Option<u64> = .None
     menu: Menu = .Closed
+    discovery: Discovery = .Offline
     query: str = ""
     model: Option<Choice> = .None
     effort: Option<u64> = .None
@@ -47,6 +50,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.menu = if s.menu == menu { .Closed } else { menu }
             if s.menu is .Models {
                 s.query = ""
+                check_models(mut s)
                 cmds.focus(ui.key("root").child("main").child("form").child("models").child("filter").child("search"))
             }
         }
@@ -75,6 +79,9 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
         }
         .Poll => {}
+        .CheckModels => {
+            if s.discovery == .Loading { check_models(mut s) }
+        }
         .PickTab { workspace, index } => {
             if workspace < s.navigation.workspaces.len() && index < s.navigation.workspaces[workspace].tabs.len() {
                 s.workspace = .Some(workspace)
@@ -110,6 +117,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 if s.workspace is .Some(index) {
                     if s.tab is .Some(j) && viewing_file(s) {
                         document_view(s.reader, s.navigation.workspaces[index].tabs[j].format, width - inset, mut v)
+                    } else if s.tab is .Some(j) && s.reader.wanted.is_empty() {
+                        pane_details(s.navigation.workspaces[index].tabs[j], s, width - inset, mut v)
                     } else if s.reader.wanted.is_empty() {
                         workspace_view(s.navigation.workspaces[index], mut v)
                     } else {
@@ -141,7 +150,9 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         defer window.close()
         let icons = upload_icons(mut window, nav.artwork)
         let files = upload_icons(mut window, nav.files)
-        let state = State { navigation: move nav, icons: move icons, files: move files }
+        let pages = upload_icons(mut window, nav.pages)
+        let discovery = if live { Discovery.Idle } else { Discovery.Offline }
+        let state = State { navigation: move nav, icons: move icons, files: move files, pages: move pages, discovery }
         let scene = ui.Scene.new<Msg>(1280.0, 820.0)
         if live {
             provide { std.tasks.PoolTasks, std.sys.Host } {

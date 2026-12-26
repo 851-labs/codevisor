@@ -55,7 +55,7 @@ export function documentRoute(pane, workspace, checkouts) {
 
 export function documentTab(route) {
   const title = basename(route.path)
-  return { id: route.id, title, file: true, format: extname(title).slice(1).toLowerCase() }
+  return { id: route.id, title, kind: "file", format: extname(title).slice(1).toLowerCase() }
 }
 
 const textFormats = new Set([

@@ -12,13 +12,16 @@ export async function runReader(program, cwd, input, open) {
   child.stdin.write(input + "\n")
   async function read() {
     for await (const route of ids) {
-      if (!/^(?:file:)?[a-z0-9_-]{1,128}$/i.test(route)) {
+      if (route !== "@models" && !/^(?:file:)?[a-z0-9_-]{1,128}$/i.test(route)) {
         child.stdin.end()
         break
       }
       const reply = await open(route).catch(() => ({ route, ok: false, lines: [] }))
       if (child.stdin.destroyed) break
-      child.stdin.write(JSON.stringify(reply) + "\n")
+      const body = JSON.stringify(reply) + "\n"
+      child.stdin.write(
+        Buffer.byteLength(body) < 2 ** 20 ? body : JSON.stringify({ route, ok: false }) + "\n"
+      )
     }
   }
   const [[code]] = await Promise.all([done, read()])

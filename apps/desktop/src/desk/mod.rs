@@ -316,12 +316,12 @@ impl Desk {
             owner,
             installation,
             replica: preferences::Replica::start(&client, &mut state, &profile, cx),
+            browser_tabs: browser::Tabs::new(&browser, &client, cx),
             client,
             profile,
             machine,
             files,
             documents: Default::default(),
-            browser_tabs: browser::Tabs::new(&browser, cx),
             metadata: metadata::Writes::default(),
             browser,
             state,
@@ -408,6 +408,7 @@ impl Desk {
         let previous = self.destination();
         let first = self.loading;
         let selection;
+        let snapshot = matches!(&update, Update::Snapshot(..));
         let refresh_layouts = self.client.is_runner()
             || !matches!(&update,Update::Delta(delta) if delta.sessions_only());
         if matches!(update, Update::Catalog | Update::HarnessSettings) {
@@ -666,6 +667,9 @@ impl Desk {
             }
         }
         if refresh_layouts {
+            self.browser_tabs
+                .icons
+                .update(cx, |icons, cx| icons.refresh(&self.nav, snapshot, cx));
             self.archives.reconcile_restores(&self.nav);
         }
         let replaced = self.reconcile_navigation(refresh_layouts, window, cx);
