@@ -165,8 +165,8 @@ impl AddProject {
         cx.notify();
     }
 
-    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let browser = cx.new(|cx| Browser::new(self.target.clone(), window, cx));
+    fn browse(&mut self, start: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let browser = cx.new(|cx| Browser::new(self.target.clone(), start, window, cx));
         cx.subscribe_in(
             &browser,
             window,
@@ -187,14 +187,43 @@ impl AddProject {
         cx.notify();
     }
 
+    fn can_choose_folder(&self) -> bool {
+        self.ready_for_action() && self.target.allows_folder_picker(self.catalog.is_some())
+    }
+
     fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.ready_for_action() || self.catalog.is_none() {
+        if !self.can_choose_folder() {
             return;
         }
-        if self.target.client.is_remote() {
-            self.browse(window, cx);
+        if self.target.client.is_remote() || self.target.client.verified_server_id().is_none() {
+            self.browse("/", window, cx);
             return;
         }
+        let target = self.target.clone();
+        self.add_error = None;
+        self.adding = Some(desktop_ui::run_in(
+            window,
+            cx,
+            async move { target.checked()?.verified_machine().await },
+            |this, result, window, cx| {
+                this.adding = None;
+                if !this.can_choose_folder() {
+                    return;
+                }
+                match result {
+                    Ok(host) if this.target.native_folders(&host) => this.native_dialog(window, cx),
+                    Ok(_) => this.browse("/", window, cx),
+                    Err(_) => {
+                        this.add_error =
+                            Some("Couldn’t verify this machine. Reconnect or try again.".into())
+                    }
+                }
+            },
+        ));
+        cx.notify();
+    }
+
+    fn native_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = desktop_ui::prompt_for_paths(
             cx,
             PathPromptOptions {
@@ -223,7 +252,7 @@ impl AddProject {
                             }
                         }
                         Ok(Ok(None)) => {}
-                        _ => this.browse(window, cx),
+                        _ => this.browse("~", window, cx),
                     }
                     cx.notify();
                 });
@@ -269,7 +298,7 @@ impl AddProject {
     }
 
     fn add_folder(&mut self, path: String, cx: &mut Context<Self>) {
-        if !self.ready_for_action() || self.catalog.is_none() {
+        if !self.can_choose_folder() {
             return;
         }
         if let Some(project) = self
@@ -285,7 +314,10 @@ impl AddProject {
         self.adding = Some(run(
             cx,
             async move {
-                catalog::add_folder(target.verified().await?, target.id.as_deref(), &path).await
+                let client = target.verified().await?;
+                let project = catalog::add_folder(client, target.server_id(), &path).await?;
+                target.checked()?;
+                Ok(project)
             },
             |this, result, cx| {
                 this.adding = None;

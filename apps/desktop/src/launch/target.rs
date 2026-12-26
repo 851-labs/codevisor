@@ -26,19 +26,18 @@ impl Target {
         selection.map_or(Self::Scratch, Self::Pending)
     }
 
-    pub fn activated(&self, project: Option<Selection>) -> Self {
-        let Some(mut project) = project else {
-            return Self::Scratch;
-        };
+    pub fn activated(&self, mut project: Selection, directory: Option<ProjectDirectory>) -> Self {
         if let Some(current) = self.selection()
             && current.id.eq_ignore_ascii_case(&project.id)
         {
             project.new_worktree = current.new_worktree;
-            if let Self::Project(_, directory) = self {
-                return Self::Project(project, directory.clone());
+            if directory.is_none()
+                && let Self::Project(_, previous) = self
+            {
+                return Self::Project(project, previous.clone());
             }
         }
-        Self::Pending(project)
+        Self::resolved(project, directory)
     }
 
     pub fn picker_update(

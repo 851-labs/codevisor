@@ -75,7 +75,7 @@ impl Launcher {
                     }
                     Ok(next) => this.apply_target(next, cx),
                     Err(error) if this.draft.target.pending() => {
-                        this.error = Some(format!("{error:#}"))
+                        this.error = Some(error.to_string())
                     }
                     Err(_) => {}
                 }
@@ -111,25 +111,7 @@ impl Launcher {
         self.submit(w, cx);
     }
 
-    pub(crate) fn select_project(&mut self, project: Option<Selection>, cx: &mut Context<Self>) {
-        if self.configuration_locked() || !self.routed() || self.draft.target.pane().is_some() {
-            return;
-        }
-        if self.client.is_runner() && project.is_none() {
-            return;
-        }
-        let mut project = project;
-        if self.client.is_runner()
-            && let Some(project) = &mut project
-        {
-            project.new_worktree = false;
-        }
-        self.menu = None;
-        self.apply_target(self.draft.target.activated(project), cx);
-        cx.notify();
-    }
-
-    fn apply_target(&mut self, next: Target, cx: &mut Context<Self>) {
+    pub(super) fn apply_target(&mut self, next: Target, cx: &mut Context<Self>) {
         if self.draft.target == next && (!next.pending() || self.resolving.is_some()) {
             return;
         }

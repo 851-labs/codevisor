@@ -10,18 +10,6 @@ use tokio::time::{error::Elapsed, timeout};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
 
-pub(super) fn local_installation(client: &Client, machine: &Machine) -> bool {
-    let platform = match std::env::consts::OS {
-        "macos" => "darwin",
-        "windows" => "win32",
-        os => os,
-    };
-    machine.platform == platform
-        && !client.is_remote()
-        && client.verified_server_id().is_some()
-        && client.bind_local(machine).is_ok()
-}
-
 #[derive(Clone, Debug)]
 pub(super) enum Status {
     Direct,

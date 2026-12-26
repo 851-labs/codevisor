@@ -99,9 +99,10 @@ impl Desk {
                     if let Some(project) = project
                         && desk.bots.is_none()
                     {
+                        let confirmed = picker.read(cx).directory(project).map(|d| (connection, d));
                         desk.navigate(None, w, cx);
                         desk.home.update(cx, |launcher, cx| {
-                            launcher.choose_project(&target, project.clone(), cx)
+                            launcher.choose_project(&target, project.clone(), confirmed, cx)
                         });
                     }
                     if let Some(id) = picker.read(cx).added_project_id().map(str::to_owned) {

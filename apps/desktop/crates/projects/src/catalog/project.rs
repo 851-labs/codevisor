@@ -194,6 +194,15 @@ impl Project {
     pub fn added(mut self, machine: Option<&str>, path: Option<&str>) -> Result<Self> {
         if let Some(machine) = machine {
             self.on_machine(machine);
+            if path.is_some() {
+                ensure!(
+                    valid_id(&self.id)
+                        && matches!(self.locations.as_slice(), [folder]
+                        if folder.server_id.as_deref() == Some(machine)
+                        && folder.project_id.as_ref().is_none_or(|id| id.eq_ignore_ascii_case(&self.id))),
+                    "Couldn’t verify this folder on the selected machine."
+                );
+            }
         }
         let project = self.selectable()?;
         ensure!(

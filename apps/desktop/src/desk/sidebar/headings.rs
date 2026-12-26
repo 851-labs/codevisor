@@ -221,7 +221,7 @@ impl Desk {
         }
         self.get_started(w, cx);
         self.home.update(cx, |home, cx| match chat.project {
-            Some(project) => home.choose_project(&chat.machine, project, cx),
+            Some(project) => home.choose_project(&chat.machine, project, None, cx),
             None => home.choose_machine(chat.machine, cx),
         });
     }
