@@ -24,7 +24,7 @@ struct NativeTranscriptView: UIViewControllerRepresentable {
   }
 
   private func configure(_ container: TranscriptContainerViewController) {
-    container.attach(presentationSurface).configure(
+    container.attach(presentationSurface)?.configure(
       input, callbacks: callbacks, hidesTopEdgeEffect: hasGlassChatTitle)
   }
 

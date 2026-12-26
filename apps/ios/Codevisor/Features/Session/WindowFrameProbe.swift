@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct WindowFrameProbe: UIViewRepresentable {
+  var clipsToSafeBottom = false
   let onChange: (CGRect) -> Void
 
   func makeUIView(context _: Context) -> WindowFrameProbeView {
@@ -9,11 +10,13 @@ struct WindowFrameProbe: UIViewRepresentable {
   }
 
   func updateUIView(_ view: WindowFrameProbeView, context _: Context) {
+    view.clipsToSafeBottom = clipsToSafeBottom
     view.onChange = onChange
   }
 }
 
 final class WindowFrameProbeView: UIView {
+  var clipsToSafeBottom = false
   var onChange: ((CGRect) -> Void)?
   private var lastReported: CGRect?
 
@@ -34,6 +37,14 @@ final class WindowFrameProbeView: UIView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    lastReported = nil
+    report()
+  }
+
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    guard clipsToSafeBottom else { return }
+    lastReported = nil
     report()
   }
 
@@ -42,8 +53,14 @@ final class WindowFrameProbeView: UIView {
     let frame = convert(bounds, to: window)
     guard frame != lastReported else { return }
     lastReported = frame
-    Task { @MainActor [onChange] in
-      onChange?(frame)
+    Task { @MainActor [weak self, weak window] in
+      guard let self, let window, self.window === window, lastReported == frame else { return }
+      var measured = frame
+      if clipsToSafeBottom {
+        let safeBottom = window.bounds.maxY - window.safeAreaInsets.bottom
+        measured.size.height = max(0, min(frame.maxY, safeBottom) - frame.minY)
+      }
+      onChange?(measured)
     }
   }
 }

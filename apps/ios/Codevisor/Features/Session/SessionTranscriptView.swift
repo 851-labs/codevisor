@@ -270,7 +270,7 @@ struct SessionTranscriptView: View {
           availableHeight = height
         }
         .background {
-          WindowFrameProbe { offeredChatWindowFrame = $0 }
+          WindowFrameProbe(clipsToSafeBottom: true) { offeredChatWindowFrame = $0 }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -414,11 +414,8 @@ extension SessionTranscriptView {
   }
 
   var visibleChatHeight: CGFloat {
-    let offered = offeredChatWindowFrame
-    guard offered.height > 0, let window = UIWindow.codevisorKeyWindow else { return availableHeight }
-    let safeBottom = window.bounds.maxY - window.safeAreaInsets.bottom
-    let visibleBottom = min(offered.maxY, safeBottom)
-    return min(availableHeight, max(0, visibleBottom - offered.minY))
+    guard offeredChatWindowFrame.height > 0 else { return availableHeight }
+    return min(availableHeight, offeredChatWindowFrame.height)
   }
 
   var transcriptExtentProbe: some View {
