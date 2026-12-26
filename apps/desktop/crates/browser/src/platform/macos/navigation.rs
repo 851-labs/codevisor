@@ -1,7 +1,6 @@
 use super::{Events, Owner, Reply, WebView, string};
-use crate::platform::{self, Frame};
+use crate::platform::Frame;
 use std::ffi::{CString, c_char, c_void};
-use url::Url;
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn cvb_preview_link(events: &Events, url: *const c_char) {
@@ -35,16 +34,9 @@ unsafe extern "C" fn cvb_redirect_form(
     redirect: Reply,
 ) -> bool {
     let address = unsafe { string(url) };
-    if events.plugin.is_some() || !events.allow(&address, Frame::Response) {
-        return false;
-    }
-    let Ok(url) = Url::parse(&address) else {
+    let Some(target) = events.post_target(&address) else {
         return false;
     };
-    let target = platform::target(&url);
-    if target == url {
-        return false;
-    }
     let Ok(target) = CString::new(target.as_str()) else {
         return false;
     };

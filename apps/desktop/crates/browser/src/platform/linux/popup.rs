@@ -3,7 +3,9 @@ use gpui::Task;
 use gtk::{gdk::ModifierType, glib, prelude::*};
 use std::{cell::Cell, rc::Rc};
 use url::Url;
-use webkit2gtk::{NavigationAction, NavigationType, URIRequestExt, WebView, WebViewExt};
+use webkit2gtk::{
+    NavigationAction, NavigationType, URIRequest, URIRequestExt, WebView, WebViewExt,
+};
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Navigation {
@@ -11,10 +13,16 @@ pub(super) struct Navigation {
     modified: Option<Frame>,
 }
 
+pub(super) enum Decision {
+    Allow,
+    Ignore,
+    Post(Url),
+}
+
 pub(super) fn install(web: &WebView, events: &Events, pump: Rc<Task<()>>) {
     let events = events.clone();
     web.connect_create(move |parent, action| {
-        let navigation = Navigation::from(action);
+        let (navigation, _) = Navigation::read(action);
         if !navigation.allow_popup(&events, parent.parent().is_some()) {
             return None;
         }
@@ -47,22 +55,22 @@ fn wait_for_webkit(web: &WebView) {
     });
 }
 
-impl From<&NavigationAction> for Navigation {
-    fn from(action: &NavigationAction) -> Self {
-        let uri = action
-            .request()
-            .and_then(|request| request.uri())
+impl Navigation {
+    pub(super) fn read(action: &NavigationAction) -> (Self, Option<URIRequest>) {
+        let request = action.request();
+        let uri = request
+            .as_ref()
+            .and_then(URIRequestExt::uri)
             .unwrap_or_default();
-        Self::new(
+        let navigation = Self::new(
             uri,
             action.navigation_type(),
             ModifierType::from_bits_truncate(action.modifiers()),
             action.mouse_button(),
-        )
+        );
+        (navigation, request)
     }
-}
 
-impl Navigation {
     fn new(uri: glib::GString, kind: NavigationType, modifiers: ModifierType, button: u32) -> Self {
         let modifiers = if kind == NavigationType::LinkClicked {
             modifiers
@@ -94,7 +102,26 @@ impl Navigation {
         true
     }
 
-    pub(super) fn allow(&self, events: &Events, initial: &Cell<Option<Self>>) -> bool {
+    pub(super) fn decide(
+        &self,
+        events: &Events,
+        initial: &Cell<Option<Self>>,
+        method: Option<&str>,
+    ) -> Decision {
+        if method == Some("POST")
+            && let Some(target) = events.post_target(&self.uri)
+        {
+            initial.take();
+            return Decision::Post(target);
+        }
+        if self.allow(events, initial) {
+            Decision::Allow
+        } else {
+            Decision::Ignore
+        }
+    }
+
+    fn allow(&self, events: &Events, initial: &Cell<Option<Self>>) -> bool {
         let opening = initial.take();
         if self.uri.is_empty()
             && opening
@@ -195,6 +222,56 @@ mod tests {
         assert!(form.allow(&events, &Cell::new(None)));
         profiles.retire("fixture");
         assert!(!link.allow_popup(&events, true));
+        assert!(inbox.is_empty());
+    }
+
+    #[test]
+    fn loopback_post_uses_the_existing_request_instead_of_opening_a_get() {
+        let (events, inbox) = browser();
+        let form = |uri: &str| {
+            Navigation::new(
+                uri.into(),
+                NavigationType::FormSubmitted,
+                ModifierType::empty(),
+                1,
+            )
+        };
+        let uri = "http://127.0.0.1:4000/post?foo=1#result";
+        let initial = Cell::new(Some(form(uri)));
+        let decision = form(uri).decide(&events, &initial, Some("POST"));
+        assert!(
+            inbox.is_empty(),
+            "The form must not queue a URL-only navigation"
+        );
+        assert!(initial.take().is_none());
+        let Decision::Post(target) = decision else {
+            panic!("Expected a native POST through the workspace proxy")
+        };
+        assert_eq!(
+            target.as_str(),
+            "http://ipv4-127-0-0-1.proxy.localhost:4000/post?foo=1#result"
+        );
+        for action in [target.as_str(), "https://example.test/submit"] {
+            assert!(matches!(
+                form(action).decide(&events, &initial, Some("POST")),
+                Decision::Allow
+            ));
+        }
+        for action in [
+            "http://localhost/v1/plugins/apps/submit",
+            "http://user@localhost/",
+        ] {
+            assert!(matches!(
+                form(action).decide(&events, &initial, Some("POST")),
+                Decision::Ignore
+            ));
+        }
+        assert!(inbox.is_empty());
+        assert!(matches!(
+            form(uri).decide(&events, &initial, Some("GET")),
+            Decision::Ignore
+        ));
+        assert!(matches!(inbox.try_recv(), Ok(Event::Navigate(url)) if url == target));
         assert!(inbox.is_empty());
     }
 

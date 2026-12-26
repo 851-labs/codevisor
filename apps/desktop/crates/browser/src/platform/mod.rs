@@ -333,6 +333,16 @@ impl Events {
                 .is_none_or(|scope| !self.sender.is_closed() && scope.active())
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn post_target(&self, address: &str) -> Option<Url> {
+        if self.plugin.is_some() || !self.allow(address, Frame::Response) {
+            return None;
+        }
+        let url = Url::parse(address).ok()?;
+        let target = target(&url);
+        (target != url).then_some(target)
+    }
+
     pub fn allow(&self, text: &str, frame: Frame) -> bool {
         if self.is_preview() {
             return !self.sender.is_closed()

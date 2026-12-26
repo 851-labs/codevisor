@@ -4,7 +4,7 @@ use std::cell::Cell;
 use webkit2gtk::{
     DownloadExt, LoadEvent, NavigationPolicyDecision, NavigationPolicyDecisionExt, NetworkError,
     PermissionRequestExt, PolicyDecisionExt, PolicyDecisionType, PolicyError,
-    ResponsePolicyDecision, ResponsePolicyDecisionExt, URIResponseExt,
+    ResponsePolicyDecision, ResponsePolicyDecisionExt, URIRequestExt, URIResponseExt,
 };
 
 pub(super) fn proxy_auth(
@@ -82,13 +82,28 @@ fn browsing(web: &webkit2gtk::WebView, sender: &Events, initial: Option<popup::N
     let initial = Cell::new(initial);
     web.connect_decide_policy(move |web, decision, kind| {
         if let Some(nav) = decision.downcast_ref::<NavigationPolicyDecision>() {
-            let allowed = nav.navigation_action().is_some_and(|action| {
-                let navigation = popup::Navigation::from(&action);
-                if kind == PolicyDecisionType::NewWindowAction {
-                    return navigation.allow_popup(&events, web.parent().is_some());
+            let Some(action) = nav.navigation_action() else {
+                decision.ignore();
+                return true;
+            };
+            let (navigation, request) = popup::Navigation::read(&action);
+            let allowed = if kind == PolicyDecisionType::NewWindowAction {
+                navigation.allow_popup(&events, web.parent().is_some())
+            } else {
+                let method = request.as_ref().and_then(URIRequestExt::http_method);
+                match navigation.decide(&events, &initial, method.as_deref()) {
+                    popup::Decision::Allow => true,
+                    popup::Decision::Ignore => false,
+                    popup::Decision::Post(target) => {
+                        decision.ignore();
+                        if let Some(request) = request {
+                            request.set_uri(target.as_str());
+                            web.load_request(&request);
+                        }
+                        return true;
+                    }
                 }
-                navigation.allow(&events, &initial)
-            });
+            };
             if !allowed {
                 decision.ignore();
                 return true;
