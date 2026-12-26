@@ -24,41 +24,48 @@ pub fn toolbar_with_avatar(
     cx: &App,
 ) -> Option<AnyElement> {
     let launcher = CallLauncher::new(client, target, enabled, None);
-    if !launcher.can_start(calls.read(cx)) {
-        return None;
-    }
-    Some(launcher.origin.clone().button(
+    launcher.clone().button(
         calls,
         move |_| Some(launcher.clone()),
         move |_, cx| avatar(cx),
         cx,
-    ))
+    )
 }
 
 impl CallLauncher {
-    pub fn controls(
+    pub fn button(
         self,
         calls: &Entity<VoiceCallCenter>,
-        resolve: impl Fn(&App) -> Option<Self> + Clone + 'static,
+        resolve: impl Fn(&App) -> Option<Self> + 'static,
         avatar: impl Fn(&CallTarget, &mut App) -> Option<AnyView> + 'static,
         cx: &App,
-    ) -> Vec<AnyElement> {
-        let center = calls.read(cx);
-        if !self.can_start(center) {
-            return Vec::new();
+    ) -> Option<AnyElement> {
+        self.can_start(calls.read(cx))
+            .then(|| self.origin.button(calls, resolve, avatar, cx))
+    }
+
+    pub fn failure_notice(
+        self,
+        calls: &Entity<VoiceCallCenter>,
+        session: &str,
+        resolve: impl Fn(&App) -> Option<Self> + 'static,
+        cx: &App,
+    ) -> Option<AnyElement> {
+        let origin = self.origin;
+        if !origin.target.session_id.eq_ignore_ascii_case(session) {
+            return None;
         }
-        let banner = self.origin.failure(center).map(|message| {
-            let origin = self.origin.clone();
-            let resolve = resolve.clone();
-            notice(
-                calls,
-                message,
-                move |center, cx| origin.revalidate(center, resolve(cx)).is_some(),
-                cx,
-            )
-        });
-        let button = self.origin.button(calls, resolve, avatar, cx);
-        std::iter::once(button).chain(banner).collect()
+        let message = origin.failure(calls.read(cx))?;
+        Some(notice(
+            calls,
+            message,
+            move |center, cx| {
+                resolve(cx).is_some_and(|current| {
+                    origin.matches(&current.origin) && current.origin.failure(center).is_some()
+                })
+            },
+            cx,
+        ))
     }
 }
 
@@ -121,23 +128,28 @@ fn notice(
     let color = cx.theme().danger;
     row()
         .id("voice.call.failure")
-        .map(desktop_ui::titlebar_control)
         .role(Role::Alert)
         .aria_label(message.clone())
         .min_w_0()
-        .max_w(px(360.))
+        .w_full()
         .px(px(8.))
         .py(px(4.))
         .gap(px(8.))
         .rounded(px(12.))
-        .text_size(px(11.))
+        .text_size(px(12.))
         .text_color(color)
         .bg(color.opacity(0.08))
         .child(handset())
-        .child(div().min_w_0().truncate().child(message.clone()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .line_clamp(3)
+                .child(message.clone()),
+        )
         .tooltip(move |window, cx| Tooltip::new(message.clone()).build(window, cx))
         .child(
-            button("voice.call.dismiss", "Dismiss", 20., 20.)
+            button("voice.call.dismiss", "Dismiss call error", 20., 20.)
                 .child(symbol("x", 12.))
                 .on_activate(move |_, _, cx| {
                     let center = calls.read(cx);
@@ -187,6 +199,7 @@ fn button(
 
 impl VoiceCallCenter {
     fn summary(&self, call: &Call, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = OpenChat(call.origin.clone());
         let target = &call.origin.target;
         static DIGITS: std::sync::LazyLock<FontFeatures> = std::sync::LazyLock::new(|| {
             FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)]))
@@ -279,16 +292,12 @@ impl VoiceCallCenter {
                     }
                 }
             }))
-            .on_activate(cx.listener(|this, event: &ClickEvent, _, cx| {
+            .on_activate(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if matches!(event, ClickEvent::Mouse(_)) && this.drag.take().is_none() {
                     return;
                 }
-                if let Some(target) = this.active() {
-                    cx.activate(true);
-                    cx.emit(OpenChat {
-                        server_id: target.server_id.clone(),
-                        session_id: target.session_id.clone(),
-                    });
+                if open.current(this) {
+                    cx.emit(open.clone());
                 }
             }))
     }
@@ -309,16 +318,29 @@ impl Render for VoiceCallCenter {
             .bg(cx.theme().muted)
             .when(muted, |b| b.text_color(cx.theme().red))
             .child(symbol(mic, 14.));
+        let attempt = OpenChat(call.origin.clone());
         let mute = if call.session.since().is_some() {
-            mute.on_activate(cx.listener(|this, _, _, cx| this.toggle_mute(cx)))
+            mute.on_activate(cx.listener(move |this, _, _, cx| {
+                if attempt.current(this) {
+                    this.toggle_mute(cx);
+                }
+            }))
         } else {
-            mute.tab_stop(false).opacity(0.45).cursor_default()
+            mute.tab_stop(false)
+                .a11y_synthetic_children(|tree| disable_mute(tree.parent_node()))
+                .opacity(0.45)
+                .cursor_default()
         };
+        let attempt = OpenChat(call.origin.clone());
         let end = button("voice.call.end", "End call", 48., 32.)
             .bg(cx.theme().red)
             .text_color(white())
             .child(handset())
-            .on_activate(cx.listener(|this, _, _, cx| this.end(cx)));
+            .on_activate(cx.listener(move |this, _, _, cx| {
+                if attempt.current(this) {
+                    this.end(cx);
+                }
+            }));
         let pill = row()
             .id("voice.call.pill")
             .role(Role::Group)
@@ -347,6 +369,11 @@ impl Render for VoiceCallCenter {
 
         row().justify_center().size_full().child(pill)
     }
+}
+
+pub(super) fn disable_mute(node: &mut accesskit::Node) {
+    node.set_disabled();
+    node.clear_actions();
 }
 
 fn bars(call: &Call, window: &Window, cx: &App) -> impl IntoElement {

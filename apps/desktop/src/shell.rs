@@ -162,7 +162,13 @@ impl Shell {
             while let Some(target) = activations.recv().await {
                 let result = cx.update(|window, cx| {
                     weak.update(cx, |shell, cx| {
-                        if shell.open_session(&target.server_id, &target.session_id, window, cx) {
+                        if shell.open_session(
+                            &target.server_id,
+                            &target.session_id,
+                            None,
+                            window,
+                            cx,
+                        ) {
                             tray::show(window, cx);
                             cx.notify();
                         }
@@ -199,17 +205,18 @@ impl Shell {
         cx.subscribe_in(
             &calls,
             window,
-            |this, _, event: &desktop_voice::OpenChat, w, cx| {
-                if let Some(index) = this
-                    .desks
-                    .iter()
-                    .position(|server| server.desk.read(cx).machine_id() == event.server_id)
+            |this, calls, event: &desktop_voice::OpenChat, w, cx| {
+                if let Some((connection, target)) = event.resolve(calls.read(cx))
+                    && this.open_session(
+                        &target.server_id,
+                        &target.session_id,
+                        Some(connection),
+                        w,
+                        cx,
+                    )
                 {
-                    this.select(Some(index), w, cx);
                     tray::show(w, cx);
-                    this.desks[index]
-                        .desk
-                        .update(cx, |desk, cx| desk.pick_session(&event.session_id, w, cx));
+                    cx.notify();
                 }
             },
         )

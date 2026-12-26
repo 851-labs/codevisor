@@ -1,5 +1,6 @@
 use super::{Desk, Shell, tray};
 use crate::desk::Announcement;
+use desktop_core::ConnectionId;
 use gpui::{App, Context, Entity, Window};
 use uuid::Uuid;
 
@@ -19,16 +20,20 @@ fn app_active(window: &Window, cx: &mut App) -> bool {
 fn target<'a>(
     machine: &str,
     session: &str,
-    servers: impl Iterator<Item = &'a str>,
+    expected: Option<ConnectionId>,
+    servers: impl Iterator<Item = (&'a str, ConnectionId)>,
 ) -> Option<usize> {
     if machine.trim().is_empty() || Uuid::try_parse(session).is_err() {
         return None;
     }
     let mut matches = servers
         .enumerate()
-        .filter(|(_, id)| id.eq_ignore_ascii_case(machine));
-    let (index, id) = matches.next()?;
-    (id == machine && matches.next().is_none()).then_some(index)
+        .filter(|(_, (id, _))| id.eq_ignore_ascii_case(machine));
+    let (index, (id, connection)) = matches.next()?;
+    (id == machine
+        && matches.next().is_none()
+        && expected.is_none_or(|wanted| wanted == connection))
+    .then_some(index)
 }
 
 impl Shell {
@@ -118,7 +123,7 @@ impl Shell {
             && let Some(chat) = pending.and_then(|p| p.resolve(origin.read(cx)))
         {
             let machine = origin.read(cx).machine_id().to_owned();
-            self.open_session(&machine, &chat, w, cx);
+            self.open_session(&machine, &chat, Some(connection), w, cx);
         }
     }
 
@@ -126,6 +131,7 @@ impl Shell {
         &mut self,
         machine: &str,
         session: &str,
+        expected: Option<ConnectionId>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -135,9 +141,11 @@ impl Shell {
         let Some(index) = target(
             machine,
             session,
-            self.desks
-                .iter()
-                .map(|entry| entry.desk.read(cx).machine_id()),
+            expected,
+            self.desks.iter().map(|entry| {
+                let desk = entry.desk.read(cx);
+                (desk.machine_id(), desk.connected_client().connection_id())
+            }),
         ) else {
             return false;
         };
@@ -183,13 +191,36 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::target;
+    use desktop_core::{Client, ConnectionId};
 
     const CHAT: &str = "44e030bc-7437-4bb5-a656-d7d31411a2dc";
 
+    fn connection() -> ConnectionId {
+        Client::worktree(4321, 41, "boot".into())
+            .unwrap()
+            .connection_id()
+    }
+
+    #[test]
+    fn returning_from_a_call_requires_the_original_unambiguous_connection() {
+        let original = connection();
+        let replacement = connection();
+        let find = |live: &[(&str, ConnectionId)]| {
+            target("host", CHAT, Some(original), live.iter().copied())
+        };
+        assert_eq!(find(&[("peer", replacement), ("host", original)]), Some(1));
+        assert_eq!(find(&[("host", replacement)]), None);
+        assert_eq!(find(&[("host", original), ("Host", replacement)]), None);
+        assert_eq!(find(&[("peer", original)]), None);
+        assert_eq!(find(&[]), None);
+    }
+
     #[test]
     fn a_notification_requires_an_unambiguous_live_machine_and_valid_chat_id() {
-        let find =
-            |server: &str, chat: &str, live: &[&str]| target(server, chat, live.iter().copied());
+        let client = connection();
+        let find = |server: &str, chat: &str, live: &[&str]| {
+            target(server, chat, None, live.iter().map(|s| (*s, client)))
+        };
         assert_eq!(find("host", CHAT, &["peer", "host"]), Some(1));
         for live in [
             &["other", "peer"],

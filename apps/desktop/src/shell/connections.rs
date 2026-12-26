@@ -371,12 +371,7 @@ impl Shell {
                 desktop_chat::model_picker::Catalog::retire(Some(connection), cx);
                 desktop_chat::disconnect_outboxes(connection, cx);
                 #[cfg(feature = "voice")]
-                if self
-                    .calls
-                    .read(cx)
-                    .active()
-                    .is_some_and(|call| call.server_id == entry.desk.read(cx).machine_id())
-                {
+                if self.calls.read(cx).active_connection() == Some(connection) {
                     self.calls.update(cx, |calls, cx| calls.end(cx));
                 }
                 entry
