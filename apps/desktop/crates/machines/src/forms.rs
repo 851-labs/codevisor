@@ -143,7 +143,9 @@ impl MachinesPane {
                 let profile = profile_id.as_ref().and_then(|id| catalog.profile(id));
                 if profile_id.is_some()
                     && !profile.is_some_and(|p| {
-                        p.account_id.as_ref() == Some(&account_id) && p.provider == account.provider
+                        p.account_id.as_ref() == Some(&account_id)
+                            && p.provider == account.provider
+                            && p.source == account.source
                     })
                 {
                     pane.error = Some("This profile isn’t available anymore.".into());

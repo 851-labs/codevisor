@@ -72,3 +72,128 @@ fn gpu_choices_include_the_saved_model_and_price_for_the_selected_count() {
     assert_eq!(editor.gpu_cost(), Some(2.5));
     assert_eq!(saved(&editor)["values"]["gpuCount"], 2.0);
 }
+
+fn orchard_profile() -> (
+    crate::catalog::Vendor,
+    crate::catalog::Account,
+    crate::catalog::Profile,
+) {
+    let mut definition = vendor();
+    definition.id = "tart-orchard".into();
+    definition.profile_fields = from_value(json!([
+        {"key":"password","label":"Password","section":"advanced","type":"string","required":false,"default":"admin"},
+        {"key":"cpu","label":"CPUs","type":"number","required":false,"default":4}
+    ])).unwrap();
+    let mut owner = account();
+    owner.provider = definition.id.clone();
+    let profile = from_value(json!({
+        "id":"settings","name":"Studio","provider":"tart-orchard","accountId":"abc",
+        "values":{"password":"custom-value","cpu":4}
+    }))
+    .unwrap();
+    (definition, owner, profile)
+}
+
+#[test]
+fn changing_an_orchard_profile_keeps_the_password_out_of_the_input_and_in_the_request() {
+    let (vendor, account, profile) = orchard_profile();
+    let mut form = Editor::profile(&vendor, &account, Some(&profile), &Options::default());
+    assert!(form.text("password").is_empty());
+    assert!(!form.dirty());
+    form.draft.insert("cpu".into(), Value::Number(8.));
+    let request = saved(&form);
+    assert_eq!(
+        request,
+        json!({"accountId":"abc","name":"Studio","provider":"tart-orchard",
+        "values":{"password":"custom-value","cpu":8.0}})
+    );
+    assert!(form.saved_secret("password"));
+    form.draft
+        .insert("password".into(), Value::Text("replacement".into()));
+    assert_eq!(saved(&form)["values"]["password"], "replacement");
+    form.draft
+        .insert("password".into(), Value::Text(" ".into()));
+    assert_eq!(saved(&form)["values"]["password"], "custom-value");
+}
+
+#[test]
+fn new_profiles_and_secret_definitions_never_inherit_a_password() {
+    let (mut vendor, account, profile) = orchard_profile();
+    let new = Editor::profile(&vendor, &account, None, &Options::default());
+    assert!(new.text("password").is_empty());
+    assert!(!new.saved_secret("password"));
+    assert!(saved(&new)["values"].get("password").is_none());
+    vendor.profile_fields[0].kind = crate::fields::Kind::Secret;
+    let form = Editor::profile(&vendor, &account, Some(&profile), &Options::default());
+    assert!(form.text("password").is_empty());
+    assert!(!form.saved_secret("password"));
+    assert!(saved(&form)["values"].get("password").is_none());
+}
+
+#[test]
+fn a_delayed_profile_save_uses_the_confirmed_value_for_the_next_edit() {
+    let (vendor, account, mut profile) = orchard_profile();
+    let mut form = Editor::profile(&vendor, &account, Some(&profile), &Options::default());
+    form.draft
+        .insert("password".into(), Value::Text("replacement".into()));
+    let Ok(crate::operation::Operation::Save(write)) = form.operation() else {
+        panic!()
+    };
+    let original = write.password.as_ref().unwrap();
+    assert!(original.current(std::slice::from_ref(&profile)));
+    assert!(!original.confirmed(&write, &profile));
+    let submitted = form.draft.clone();
+    form.draft
+        .insert("password".into(), Value::Text(String::new()));
+    form.draft
+        .insert("name".into(), Value::Text("New name".into()));
+    profile
+        .values
+        .insert("password".into(), Value::Text("replacement".into()));
+    assert!(original.confirmed(&write, &profile));
+    assert!(!original.current(std::slice::from_ref(&profile)));
+    form.did_save(submitted, &profile);
+    assert!(form.dirty());
+    let next = saved(&form);
+    assert_eq!(next["values"]["password"], "replacement");
+    assert_eq!(next["name"], "New name");
+}
+
+#[test]
+fn an_orchard_password_cannot_follow_an_ambiguous_or_superseded_profile() {
+    let (vendor, account, profile) = orchard_profile();
+    let form = Editor::profile(&vendor, &account, Some(&profile), &Options::default());
+    let Ok(crate::operation::Operation::Save(write)) = form.operation() else {
+        panic!()
+    };
+    let original = write.password.as_ref().unwrap();
+    assert!(!original.current(&[]));
+    assert!(!original.current(&[profile.clone(), profile.clone()]));
+    for change in [
+        |p: &mut crate::catalog::Profile| p.id = "new".into(),
+        |p: &mut crate::catalog::Profile| p.provider = "another".into(),
+        |p: &mut crate::catalog::Profile| p.source = crate::sandbox_api::Source::Cloud,
+        |p: &mut crate::catalog::Profile| p.account_id = Some("other".into()),
+    ] {
+        let mut changed = profile.clone();
+        change(&mut changed);
+        assert!(!original.current(std::slice::from_ref(&changed)));
+        assert!(!original.confirmed(&write, &changed));
+    }
+}
+
+#[test]
+fn the_menu_shows_the_unit_price_and_the_total_uses_the_gpu_count() {
+    let mut choice = crate::fields::Choice::new("card", "GPU");
+    choice.price = Some(0.89);
+    assert_eq!(choice.title(), "GPU · $0.89/hr");
+    assert_eq!(choice.hourly_cost(2), Some(1.78));
+    assert_eq!(choice.hourly_cost(0), None);
+    for bad in [-1., f64::NAN, f64::INFINITY, f64::MAX] {
+        choice.price = Some(bad);
+        assert!(choice.hourly_cost(2).is_none());
+    }
+    choice.price = None;
+    assert_eq!(choice.title(), "GPU");
+    assert!(choice.hourly_cost(8).is_none());
+}

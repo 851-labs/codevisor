@@ -299,6 +299,8 @@ impl Direct {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Save {
     #[serde(skip)]
+    pub password: Option<crate::profile_password::ProfilePassword>,
+    #[serde(skip)]
     pub id: Option<String>,
     pub provider: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -325,6 +327,11 @@ impl Save {
 
     async fn submit(self, api: &Api, source: Source) -> Result<Done> {
         let (method, path) = self.endpoint()?;
+        if let Some(password) = &self.password
+            && let Some(refused) = password.check(api, source, &self).await?
+        {
+            return Ok(refused);
+        }
         let response = source
             .request(api, method, &path)?
             .json(&self)
@@ -344,6 +351,16 @@ impl Save {
                 "Unexpected profile response."
             );
             profile.source = source;
+            if self
+                .password
+                .as_ref()
+                .is_some_and(|p| !p.confirmed(&self, &profile))
+            {
+                return Ok(Done::Refused(Invalid::at(
+                    "password",
+                    "The provider didn’t confirm the password. Reopen this profile and check its settings.",
+                )));
+            }
             return Ok(Done::SavedProfile(profile));
         }
         let mut provider: Account = response.json().await?;
@@ -419,6 +436,7 @@ mod tests {
     #[test]
     fn the_provider_and_profile_endpoints_use_the_right_collection_and_escaped_id() {
         let mut save = Save {
+            password: None,
             id: None,
             provider: "daytona".into(),
             label: None,

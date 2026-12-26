@@ -414,20 +414,7 @@ impl MachinesPane {
                 self.show(Page::Main, cx);
                 self.open_profile(id, None, cx);
             }
-            Done::SavedProfile(profile) => {
-                if let Some(previous) = self
-                    .data
-                    .catalog
-                    .profiles
-                    .iter_mut()
-                    .find(|p| p.id == profile.id)
-                {
-                    *previous = profile;
-                } else {
-                    self.data.catalog.profiles.push(profile);
-                }
-                self.profile_saved(work, cx);
-            }
+            Done::SavedProfile(profile) => self.profile_saved(work, profile, cx),
             Done::Created(sandbox) => {
                 let id = sandbox.id.clone();
                 self.data.sandboxes.retain(|s| s.id != id);
@@ -453,15 +440,29 @@ impl MachinesPane {
         cx.emit(MachineEvent::Changed);
     }
 
-    fn profile_saved(&mut self, work: Write, cx: &mut Context<Self>) {
-        let (Work::SaveProfile(saved), Page::Editor(editor)) = (work.kind, &mut self.page) else {
-            self.home(cx);
-            return;
+    fn profile_saved(
+        &mut self,
+        work: Write,
+        profile: crate::catalog::Profile,
+        cx: &mut Context<Self>,
+    ) {
+        let next = match (work.kind, &mut self.page) {
+            (Work::SaveProfile(saved), Page::Editor(editor)) => {
+                editor.did_save(saved, &profile);
+                Some((work.follow_up, editor.dirty()))
+            }
+            _ => None,
         };
-        editor.did_save(saved);
-        match work.follow_up {
-            FollowUp::Leave => self.finish_editing(cx),
-            FollowUp::Save if editor.dirty() => self.submit(cx),
+        let profiles = &mut self.data.catalog.profiles;
+        if let Some(previous) = profiles.iter_mut().find(|p| p.id == profile.id) {
+            *previous = profile;
+        } else {
+            profiles.push(profile);
+        }
+        match next {
+            None => self.home(cx),
+            Some((FollowUp::Leave, _)) => self.finish_editing(cx),
+            Some((FollowUp::Save, true)) => self.submit(cx),
             _ => {}
         }
     }
