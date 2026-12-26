@@ -10,33 +10,171 @@ fn page(items: Value, before: Option<&str>) -> Detail {
 }
 
 #[test]
+fn immediate_recall_in_a_started_chat_keeps_the_current_prompt_across_its_echo() {
+    let mut history = History::default();
+    let settled = page(
+        json!([{"role":"user","text":"earlier"},{"role":"assistant","text":"OK"}]),
+        None,
+    );
+    history.update(&settled, Some(("local", "latest")));
+    assert_eq!(history.step("", true), Some("latest"));
+    let echo = page(
+        json!([
+            {"role":"user","text":"earlier"},{"role":"assistant","text":"OK"},
+            {"role":"user","text":"latest","messageId":"local"}
+        ]),
+        None,
+    );
+    assert!(!history.update(&echo, None));
+    assert_eq!(history.step("latest", true), Some("earlier"));
+    assert_eq!(history.step("earlier", false), Some("latest"));
+    assert_eq!(history.step("latest", false), Some(""));
+}
+
+#[test]
+fn recall_follows_the_same_message_when_the_next_queued_turn_starts() {
+    let mut history = History::default();
+    let prior = page(
+        json!([
+            {"role":"user","text":"gamma","messageId":"g"},
+            {"role":"user","text":"delta","messageId":"d"},
+            {"role":"user","text":"echo","messageId":"e"}
+        ]),
+        Some("5"),
+    );
+    history.update(&prior, None);
+    assert_eq!(history.step("", true), Some("echo"));
+    let next = page(
+        json!([
+            {"role":"user","text":"delta","messageId":"d"},
+            {"role":"user","text":"echo","messageId":"E"},
+            {"role":"user","text":"foxtrot","messageId":"f"},
+            {"role":"user","text":"echo","messageId":"again"}
+        ]),
+        Some("7"),
+    );
+    history.update(&next, None);
+    assert_eq!(history.step("echo", true), Some("delta"));
+    assert_eq!(history.step("delta", false), Some("echo"));
+    assert_eq!(history.step("echo", false), Some("foxtrot"));
+}
+
+#[test]
+fn distinct_runner_ids_and_unrelated_sessions_cannot_inherit_the_cursor() {
+    let mut history = History::default();
+    let mut detail = page(
+        json!([
+            {"role":"user","text":"earlier","messageId":"before"},
+            {"role":"user","text":"same","messageId":"ID"}
+        ]),
+        None,
+    );
+    detail.runner = true;
+    history.update(&detail, None);
+    assert_eq!(history.step("", true), Some("same"));
+    let mut fresh = page(
+        json!([
+            {"role":"user","text":"earlier","messageId":"before"},
+            {"role":"user","text":"same","messageId":"id"}
+        ]),
+        None,
+    );
+    fresh.runner = true;
+    history.update(&fresh, None);
+    assert_eq!(history.step("same", true), None);
+    assert_eq!(history.step("", true), Some("same"));
+    fresh.session.id = "different".into();
+    history.update(&fresh, None);
+    assert_eq!(history.step("same", true), None);
+}
+
+#[test]
+fn recall_keeps_the_highlight_on_legacy_prompts_without_an_id() {
+    let mut history = History::default();
+    let first = page(
+        json!([
+            {"role":"user","text":"1"},{"role":"user","text":"2"},{"role":"user","text":"3"}
+        ]),
+        None,
+    );
+    history.update(&first, None);
+    assert_eq!(history.step("", true), Some("3"));
+    history.update(
+        &page(
+            json!([
+                {"role":"user","text":"2"},{"role":"user","text":"3"}
+            ]),
+            Some("5"),
+        ),
+        None,
+    );
+    assert_eq!(history.step("3", true), Some("2"));
+}
+
+#[test]
+fn recall_follows_the_selected_prompt_when_an_echo_advances_the_detail_window() {
+    let mut history = History::default();
+    let settled = page(
+        json!([
+            {"role":"user","text":"earliest"},
+            {"role":"user","text":"earlier"}
+        ]),
+        Some("11"),
+    );
+    history.update(&settled, Some(("local", "latest")));
+    assert_eq!(history.step("", true), Some("latest"));
+    let echoed = page(
+        json!([
+            {"role":"user","text":"earlier"},
+            {"role":"user","text":"latest","messageId":"local"}
+        ]),
+        Some("13"),
+    );
+    history.update(&echoed, None);
+    assert_eq!(history.step("latest", true), Some("earlier"));
+    assert_eq!(history.before("earlier"), Some("13"));
+}
+
+#[test]
+fn an_optimistic_turn_is_removed_on_failure_and_adjacent_identical_prompts_collapse() {
+    let mut history = History::default();
+    let settled = page(json!([{"role":"user","text":"first"}]), None);
+    history.update(&settled, Some(("local", " latest ")));
+    assert_eq!(history.step("", true), Some("latest"));
+    assert!(history.update(&settled, None));
+    assert!(!history.update(&settled, Some(("local", " first "))));
+    assert_eq!(history.step("", true), Some("first"));
+    assert_eq!(history.step("first", true), None);
+}
+
+#[test]
 fn recall_transfers_the_opening_to_the_echo_without_moving_the_cursor() {
     let mut history = History::default();
     let blank = page(json!([]), None);
-    history.update(&blank, Some("  first  "));
+    history.update(&blank, Some(("local", "  first  ")));
     assert_eq!(history.step("", true), Some("first"));
-    let echo = page(json!([{"role": "user", "text":"first"}]), None);
-    assert!(!history.update(&echo, Some("later")));
+    let echo = page(
+        json!([{"role": "user", "text":"first","messageId":"local"}]),
+        None,
+    );
+    assert!(!history.update(&echo, None));
     assert_eq!(history.step("first", true), None);
     assert_eq!(history.step("first", false), Some(""));
     assert_eq!(history.step("", true), Some("first"));
 }
 
 #[test]
-fn recall_drops_a_failed_opening_and_never_inserts_one_into_existing_history() {
+fn recall_drops_a_failed_opening_and_keeps_earlier_history_reachable() {
     let mut history = History::default();
     let blank = page(json!([]), None);
-    history.update(&blank, Some("first"));
+    history.update(&blank, Some(("local", "first")));
     assert!(history.update(&blank, None));
     assert_eq!(history.step("", true), None);
-    history.update(&blank, Some("   "));
+    history.update(&blank, Some(("local", "   ")));
     assert_eq!(history.step("", true), None);
-    history.update(&page(json!([]), Some("10")), Some("later"));
-    assert_eq!(history.step("", true), None);
-    assert_eq!(history.before(""), Some("10"));
-    let active = page(json!([{"role":"assistant","isGenerating":true}]), None);
-    history.update(&active, Some("queued"));
-    assert_eq!(history.step("", true), None);
+    history.update(&page(json!([]), Some("10")), Some(("local", "later")));
+    assert_eq!(history.step("", true), Some("later"));
+    assert_eq!(history.before("later"), Some("10"));
 }
 
 fn detail(body: Value) -> Detail {

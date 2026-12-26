@@ -64,12 +64,8 @@ impl ChatPane {
 
     pub(super) fn update_history(&mut self, cx: &gpui::App) {
         let Some(detail) = &self.detail else { return };
-        let opening = if detail.accepts_opening() {
-            self.outbox.read(cx).opening_prompt(&self.api)
-        } else {
-            None
-        };
-        if self.history.update(detail, opening) {
+        let turn = self.outbox.read(cx).turn_prompt(&self.api);
+        if self.history.update(detail, turn) {
             self.recall_task = None;
         }
     }

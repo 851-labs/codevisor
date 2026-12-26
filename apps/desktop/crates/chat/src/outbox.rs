@@ -107,9 +107,11 @@ impl ChatPane {
             PromptSource::Draft => self.files.clone(),
             PromptSource::Command => Vec::new(),
         };
+        let idle_draft =
+            matches!(source, PromptSource::Draft) && self.question.is_none() && !self.running();
         if !self
             .outbox
-            .update(cx, |outbox, cx| outbox.push(prompt, files, cx))
+            .update(cx, |outbox, cx| outbox.push(prompt, files, idle_draft, cx))
         {
             return false;
         }
@@ -192,10 +194,13 @@ impl Outbox {
         .detach();
         Self::watch_receipts(&outbox, window, cx);
         let mut empty = outbox.read(cx).entries.is_empty();
+        let mut turn_id: Option<String> = None;
         cx.observe_in(&outbox, window, move |pane, outbox, window, cx| {
             pane.sync_bot_state(window, cx);
             pane.sync_bot_outbox(cx);
-            if pane.detail.as_ref().is_some_and(Detail::accepts_opening) {
+            let turn = outbox.read(cx).turn_prompt(&pane.api).map(|(id, _)| id);
+            if turn_id.as_deref() != turn {
+                turn_id = turn.map(str::to_owned);
                 pane.update_history(cx);
             }
             let now_empty = outbox.read(cx).entries.is_empty();
@@ -209,12 +214,12 @@ impl Outbox {
         outbox
     }
 
-    pub(crate) fn opening_prompt(&self, api: &SessionApi) -> Option<&str> {
+    pub(crate) fn turn_prompt(&self, api: &SessionApi) -> Option<(&str, &str)> {
         let server = api.client.verified_server_id()?;
         (self.bot == BotState::Ordinary
             && self.api.client.connection_id() == api.client.connection_id()
             && self.bound_to(server, &api.session))
-        .then(|| self.entries.opening_prompt())
+        .then(|| self.entries.turn_prompt())
         .flatten()
     }
 
@@ -233,6 +238,7 @@ impl Outbox {
         &mut self,
         mut prompt: Prompt,
         files: Vec<Entity<Chip>>,
+        idle_draft: bool,
         cx: &mut Context<Self>,
     ) -> bool {
         let bot = prompt.delivery.is_bot();
@@ -248,7 +254,7 @@ impl Outbox {
             Self::observe_upload(chip, cx);
         }
         self.empty_queue_at = None;
-        if !self.entries.push(prompt, files) {
+        if !self.entries.submit(prompt, files, idle_draft) {
             return false;
         }
         if bot {
