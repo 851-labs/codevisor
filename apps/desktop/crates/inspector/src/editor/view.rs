@@ -289,6 +289,9 @@ impl Render for Source {
             .when(self.can_find(cx), |view| {
                 view.key_context(crate::keyboard::TEXT)
                     .on_action(cx.listener(Self::command))
+                    .capture_action(cx.listener(Self::newline))
+                    .capture_action(cx.listener(Self::tab))
+                    .capture_action(cx.listener(Self::backtab))
                     .capture_action(cx.listener(|this, _: &Search, win, cx| {
                         this.find(false, win, cx);
                         cx.stop_propagation();

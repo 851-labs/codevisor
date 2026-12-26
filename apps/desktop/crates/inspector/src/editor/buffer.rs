@@ -166,6 +166,35 @@ mod tests {
     }
 
     #[test]
+    fn returning_to_a_changed_file_replaces_clean_text_and_preserves_local_edits() {
+        let mut file = opened();
+        let version = file.buffer.version();
+        file.receive(version, Ok(Some(disk("updated"))), false);
+        assert_eq!(file.text, "updated");
+        let version = file.buffer.version();
+        file.edit(Rope::from("local"), &[]);
+        file.receive(version, Ok(Some(disk("remote"))), false);
+        assert_eq!(file.text, "local");
+        assert!(!file.buffer.can_autosave());
+        assert!(matches!(file.buffer.issue, Some(Issue::Conflict(_))));
+    }
+
+    #[test]
+    fn a_read_started_before_resigning_never_replaces_a_newer_save() {
+        let mut file = opened();
+        let version = file.buffer.version();
+        file.edit(Rope::from("saved"), &[]);
+        assert!(file.buffer.begin(&file.text, false).is_some());
+        file.receive(version.clone(), Ok(Some(disk("stale"))), false);
+        assert_eq!(file.text, "saved");
+        file.finish(Ok(disk("saved")));
+        file.receive(version, Ok(Some(disk("stale"))), false);
+        assert_eq!(file.text, "saved");
+        file.receive(file.buffer.version(), Ok(Some(disk("later"))), false);
+        assert_eq!(file.text, "later");
+    }
+
+    #[test]
     fn only_a_confirmed_deletion_of_a_seen_path_requests_close_once() {
         let mut file = SharedBuffer::default();
         assert!(!file.retry_missing());

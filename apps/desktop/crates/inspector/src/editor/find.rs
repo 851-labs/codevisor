@@ -214,15 +214,7 @@ impl Source {
     }
 
     fn replace_matches(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_use_find(window, cx) || !self.editable(cx) {
-            return;
-        }
-        let content = &self.document.read(cx).content;
-        let editor = self.editor.read(cx);
-        if !editor.is_editable()
-            || self.applied != Some(content.revision)
-            || editor.text() != &content.text
-        {
+        if !self.can_use_find(window, cx) || !self.editor_ready(cx) {
             return;
         }
         self.refresh_find(cx);

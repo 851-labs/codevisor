@@ -13,6 +13,7 @@ pub(crate) struct SharedDocument {
     pub(super) loading: Option<Task<()>>,
     pub(super) debounce: Option<Task<()>>,
     watch: Option<Task<()>>,
+    recheck: bool,
     sessions: usize,
 }
 
@@ -41,6 +42,7 @@ impl SharedDocument {
             loading: None,
             debounce: None,
             watch: None,
+            recheck: false,
             sessions: 0,
         }
     }
@@ -77,11 +79,30 @@ impl SharedDocument {
         Kind::media(self.location.name()).filter(|kind| !kind.supports_source())
     }
 
+    pub(super) fn activation(&mut self, active: bool, cx: &mut Context<Self>) {
+        if !self.active() || self.location.saved() {
+            return;
+        }
+        if active {
+            self.refresh(cx);
+        } else {
+            self.flush_autosave(cx);
+            self.recheck = self.loading.is_some() || self.content.buffer.saving;
+        }
+    }
+
+    fn poll_if_needed(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.recheck) && self.sessions > 0 {
+            cx.emit(Poll);
+        }
+    }
+
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         let buffer = &self.content.buffer;
         if !self.active() || self.loading.is_some() || buffer.saving {
             return;
         }
+        self.recheck = false;
         let client = self.client.clone();
         let location = self.location.clone();
         let version = buffer.version();
@@ -121,6 +142,7 @@ impl SharedDocument {
                     this.backup(false, cx);
                 }
                 this.schedule_autosave(cx);
+                this.poll_if_needed(cx);
             },
         ));
         cx.notify();
@@ -199,6 +221,7 @@ impl SharedDocument {
                     this.save(false, cx);
                 } else {
                     this.backup(false, cx);
+                    this.poll_if_needed(cx);
                 }
                 cx.notify();
             });
