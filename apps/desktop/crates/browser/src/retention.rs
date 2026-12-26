@@ -5,7 +5,7 @@ use crate::BrowserPane;
 use async_channel::Sender;
 use gpui::{App, AsyncApp, Context, EntityId, Global, Task, WeakEntity};
 use probe::Stamp;
-pub(super) use probe::Tracker;
+pub(super) use probe::{DownloadGuard, Tracker};
 use std::{collections::HashMap, time::Duration};
 
 #[derive(Clone)]
@@ -93,7 +93,7 @@ impl Pages {
         self.pages
             .values()
             .filter_map(|page| {
-                let stamp = page.upgrade()?.read(cx).discard_candidate(cx)?;
+                let stamp = page.upgrade()?.read(cx).discard_candidate()?;
                 Some((stamp, page.clone()))
             })
             .collect()

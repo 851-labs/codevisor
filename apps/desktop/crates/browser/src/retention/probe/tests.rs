@@ -33,11 +33,42 @@ fn popup_or_developer_tools_protects_the_current_session_only() {
     let (revision, mut reply) = tracker.start();
     tracker.protect();
     tracker.invalidate();
-    assert!(tracker.protected);
+    assert!(tracker.protected());
     assert!(reply.try_recv().is_err());
     tracker.reset();
-    assert!(!tracker.protected);
+    assert!(!tracker.protected());
     let (_, mut replacement) = tracker.start();
     tracker.complete(revision, true);
     assert_eq!(replacement.try_recv(), Ok(None));
+}
+
+#[test]
+fn downloads_exclude_only_their_page_until_the_last_request_finishes() {
+    let mut source = Tracker::default();
+    let idle = Tracker::default();
+    let (revision, mut probe) = source.start();
+    let receiving = source.download();
+    source.complete(revision, true);
+    assert!(probe.try_recv().is_err());
+    let pending = source.download();
+    assert!(source.protected());
+    assert!(!idle.protected());
+    drop(receiving);
+    assert!(source.protected());
+    drop(pending);
+    assert!(!source.protected());
+}
+
+#[test]
+fn an_old_transfer_cannot_pin_or_release_a_replacement_page() {
+    let mut page = Tracker::default();
+    let previous = page.download();
+    page.reset();
+    assert!(!page.protected());
+    let current = page.download();
+    drop(previous);
+    assert!(page.protected());
+    page.protect();
+    drop(current);
+    assert!(page.protected());
 }

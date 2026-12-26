@@ -1,7 +1,7 @@
 mod destination;
 mod view;
 
-use crate::BrowserProfile;
+use crate::{BrowserProfile, retention::DownloadGuard};
 use destination::{Destination, suggested_name};
 use futures::{
     channel::oneshot,
@@ -40,8 +40,14 @@ pub struct Downloads {
 }
 
 struct Prompts {
-    queue: async_channel::Sender<(String, Box<dyn Transfer>)>,
+    queue: async_channel::Sender<Request>,
     _task: Task<()>,
+}
+
+struct Request {
+    name: String,
+    transfer: Box<dyn Transfer>,
+    _guard: DownloadGuard,
 }
 
 struct Item {
@@ -66,10 +72,6 @@ enum State {
 }
 
 impl Downloads {
-    pub fn in_progress(&self) -> bool {
-        self.items.iter().any(|item| !item.finished())
-    }
-
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -99,13 +101,20 @@ impl Downloads {
         }
     }
 
-    pub fn request(&mut self, name: String, transfer: Box<dyn Transfer>, cx: &mut Context<Self>) {
+    pub fn request(
+        &mut self,
+        name: String,
+        transfer: Box<dyn Transfer>,
+        guard: DownloadGuard,
+        cx: &mut Context<Self>,
+    ) {
         let prompts = self.prompts.get_or_insert_with(|| Prompts::new(cx));
-        if prompts
-            .queue
-            .try_send((suggested_name(&name), transfer))
-            .is_err()
-        {
+        let request = Request {
+            name: suggested_name(&name),
+            transfer,
+            _guard: guard,
+        };
+        if prompts.queue.try_send(request).is_err() {
             self.failed(name, cx);
         }
     }
@@ -114,21 +123,16 @@ impl Downloads {
         self.insert(suggested_name(&name), State::Failed, cx);
     }
 
-    fn begin(
-        &mut self,
-        destination: Destination,
-        mut transfer: Box<dyn Transfer>,
-        cx: &mut Context<Self>,
-    ) {
+    fn begin(&mut self, destination: Destination, mut request: Request, cx: &mut Context<Self>) {
         let name = display_name(&destination.chosen);
-        if !transfer.start(&destination.staged) {
+        if !request.transfer.start(&destination.staged) {
             self.failed(name, cx);
             return;
         }
         let id = self.next_id;
         let (cancel, canceled) = oneshot::channel();
         cx.spawn(async move |weak, cx| {
-            follow(id, transfer, destination, weak, canceled, cx).await;
+            follow(id, request, destination, weak, canceled, cx).await;
         })
         .detach();
         self.insert(
@@ -187,7 +191,7 @@ impl Downloads {
 impl Prompts {
     fn new(cx: &mut Context<Downloads>) -> Self {
         const MAX_QUEUED: usize = 8;
-        let (queue, requests) = async_channel::bounded::<(String, Box<dyn Transfer>)>(MAX_QUEUED);
+        let (queue, requests) = async_channel::bounded::<Request>(MAX_QUEUED);
         let task = cx.spawn(async move |weak, cx| {
             let directory = cx
                 .background_spawn(async {
@@ -196,9 +200,9 @@ impl Prompts {
                         .unwrap_or_default()
                 })
                 .await;
-            while let Ok((name, transfer)) = requests.recv().await {
+            while let Ok(request) = requests.recv().await {
                 let selected = cx
-                    .update(|app| desktop_ui::prompt_for_new_path(app, &directory, &name))
+                    .update(|app| desktop_ui::prompt_for_new_path(app, &directory, &request.name))
                     .await;
                 let destination = match selected {
                     Ok(Ok(Some(path))) => {
@@ -209,8 +213,8 @@ impl Prompts {
                     _ => None,
                 };
                 let _ = weak.update(cx, |downloads, cx| match destination {
-                    Some(destination) => downloads.begin(destination, transfer, cx),
-                    None => downloads.failed(name, cx),
+                    Some(destination) => downloads.begin(destination, request, cx),
+                    None => downloads.failed(request.name, cx),
                 });
             }
         });
@@ -220,7 +224,7 @@ impl Prompts {
 
 async fn follow(
     id: usize,
-    transfer: Box<dyn Transfer>,
+    request: Request,
     destination: Destination,
     weak: WeakEntity<Downloads>,
     mut canceled: oneshot::Receiver<()>,
@@ -228,7 +232,7 @@ async fn follow(
 ) {
     let mut last = None;
     loop {
-        let progress = transfer.progress();
+        let progress = request.transfer.progress();
         if last != Some(progress) {
             let accepted = weak.update(cx, |list, cx| list.update(id, progress, cx));
             if !matches!(accepted, Ok(true)) {
@@ -247,7 +251,7 @@ async fn follow(
             _ => return,
         }
     }
-    drop(transfer);
+    drop(request.transfer);
     let result = cx
         .background_spawn(async move { destination.publish() })
         .await;
