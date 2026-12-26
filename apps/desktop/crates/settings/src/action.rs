@@ -10,6 +10,7 @@ pub(super) struct Action(Rc<Handler>);
 
 #[derive(Clone)]
 pub(super) struct Confirmation {
+    pub scroll: gpui::ScrollHandle,
     pub title: String,
     pub detail: String,
     pub submit: &'static str,
@@ -77,19 +78,18 @@ impl Action {
         submit: &'static str,
         destructive: bool,
     ) -> Self {
-        let confirmation = Confirmation {
-            title,
-            detail,
-            submit,
-            destructive,
-            action: self,
-        };
         Self::new(move |pane, _| {
             pane.error = None;
             pane.message = None;
             pane.focus_pending = true;
-            pane.scroll = gpui::ScrollHandle::new();
-            pane.confirmation = Some(confirmation.clone());
+            pane.confirmation = Some(Confirmation {
+                scroll: gpui::ScrollHandle::new(),
+                title: title.clone(),
+                detail: detail.clone(),
+                submit,
+                destructive,
+                action: self.clone(),
+            });
         })
     }
 

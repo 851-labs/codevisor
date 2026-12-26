@@ -214,6 +214,17 @@ impl Shell {
         )
         .detach();
         cx.set_global(profile.preferences.project_choices.clone());
+        profile.previews.observe(cx);
+        cx.observe_global::<desktop_settings::PreviewStatus>(|shell, cx| {
+            if *cx.global::<desktop_settings::PreviewStatus>()
+                == desktop_settings::PreviewStatus::CleanupFailed
+            {
+                shell.profile.update(cx, |profile, cx| {
+                    profile.change_settings(cx, |settings| settings.save_chat_previews = false)
+                });
+            }
+        })
+        .detach();
         Self::listen_for_project_defaults(cx);
         cx.observe_global::<desktop_projects::ProjectPreferences>(|shell, cx| {
             let projects = cx.global::<desktop_projects::ProjectPreferences>().clone();

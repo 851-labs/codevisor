@@ -139,6 +139,8 @@ impl Shell {
             })
         }) {
             self.forget_bot_lists(|owner| owner.device() == Some(device), cx);
+            self.profile
+                .update(cx, |p, cx| p.previews.forget_device(device, cx));
             self.forget_project_machine(device, cx);
             self.publish_saved_bots(cx);
             self.machines.reconnect.reject_identity(device);
@@ -242,6 +244,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if self.machines.access != access {
+            if let Some(verified) = &access {
+                self.profile.update(cx, |p, cx| {
+                    p.previews
+                        .revalidate(self.machines.access.as_ref(), verified, cx)
+                });
+            }
             self.machines.access = access;
             self.configure_machines(w, cx);
         }
@@ -307,6 +315,8 @@ impl Shell {
                 }
             }
             MachineRequest::Disconnected { device_id } => {
+                self.profile
+                    .update(cx, |p, cx| p.previews.forget_device(device_id, cx));
                 self.forget_bot_lists(|owner| owner.device() == Some(device_id), cx);
                 self.forget_project_machine(device_id, cx);
                 account.update(cx, |pane, cx| pane.forget_machine(device_id, cx));

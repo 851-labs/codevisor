@@ -53,6 +53,7 @@ impl Directory {
 
     pub(crate) fn prepare_reset(self) -> Result<ResetTarget> {
         let root = self.checked()?;
+        super::previews::preflight(&self)?;
         let mut directories = vec![root.to_owned()];
         while let Some(directory) = directories.pop() {
             for entry in fs::read_dir(&directory)? {

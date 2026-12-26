@@ -10,11 +10,13 @@ pub(super) const MAX_MESSAGES: usize = 32;
 pub(super) const MAX_BYTES: usize = 64 * 1024;
 pub(super) const MAX_MESSAGE_BYTES: usize = 8192;
 
-pub(crate) struct Snapshot {
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Snapshot {
     pub(super) cursor: u64,
-    pub messages: Box<[Message]>,
+    pub(crate) messages: Box<[Message]>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Message {
     pub(super) key: Option<MessageKey>,
     pub user: bool,
@@ -22,6 +24,29 @@ pub(crate) struct Message {
 }
 
 impl Snapshot {
+    pub fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+    }
+
+    pub fn is_valid(&self) -> bool {
+        let mut remaining = MAX_BYTES;
+        self.messages.len() <= MAX_MESSAGES
+            && self.messages.iter().all(|m| {
+                let key = m.key.as_ref().map_or(0, MessageKey::len);
+                let size = key.saturating_add(m.text.len());
+                if key > 256
+                    || size > remaining
+                    || size > MAX_MESSAGE_BYTES
+                    || m.text.trim().is_empty()
+                    || m.text.contains("<codevisor-event")
+                {
+                    return false;
+                }
+                remaining -= size;
+                true
+            })
+    }
+
     pub(crate) fn capture(page: &Page) -> Self {
         let count = if page.has_newer { 0 } else { MAX_MESSAGES };
         let messages = page

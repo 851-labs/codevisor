@@ -86,7 +86,8 @@ pub enum DeskEvent {
 pub(crate) struct Connection {
     pub client: Client,
     pub machine: Machine,
-    pub route: crate::profile::sidebar::Route,
+    pub owner: crate::profile::sidebar::Owner,
+    pub previews: Option<std::rc::Rc<dyn desktop_transcript::PreviewStorage>>,
 }
 
 pub struct Desk {
@@ -213,12 +214,12 @@ impl Desk {
         let Connection {
             client,
             machine,
-            route,
+            owner,
+            previews,
         } = connection;
-        let owner = crate::profile::sidebar::Owner::for_connection(&machine, &client, route);
         let scope = client.machine_scope(&machine);
         if scope.is_some() {
-            desktop_transcript::register_verified_connection(&client, cx);
+            desktop_transcript::register_verified_connection(&client, previews, cx);
             desktop_chat::model_picker::Catalog::register(&client, cx);
         }
         let dir = &profile.read(cx).dir;

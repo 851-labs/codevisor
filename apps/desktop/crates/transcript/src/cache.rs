@@ -1,4 +1,5 @@
 mod reading;
+mod saved;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -8,28 +9,58 @@ use desktop_core::{Client, ConnectionId, ServerError};
 use gpui::{App, Context, Global};
 pub(crate) use reading::Display;
 use reqwest::StatusCode;
-pub(crate) use snapshot::{Message, Snapshot};
+pub use saved::PreviewStorage;
+pub(crate) use snapshot::Message;
+pub use snapshot::Snapshot;
 use std::{
     cell::RefCell,
     collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
+    sync::Arc,
 };
 
 const MAX_SESSIONS: usize = 16;
 const MAX_SESSION_BYTES: usize = 256;
 
-pub fn register_verified_connection<T: 'static>(client: &Client, cx: &mut Context<T>) {
+pub fn register_verified_connection<T: 'static>(
+    client: &Client,
+    storage: Option<Rc<dyn PreviewStorage>>,
+    cx: &mut Context<T>,
+) {
     if client.is_runner() {
         return;
     }
     let id = client.connection_id();
-    let owner = cx.default_global::<Connections>().register(id);
+    let owner = cx
+        .default_global::<Connections>()
+        .register_with_storage(id, storage);
     cx.on_release(move |_, cx| {
         if owner.strong_count() != 0 {
             retire_transcripts(Some(id), cx);
         }
     })
     .detach();
+}
+
+pub fn save_connection_previews(connection: ConnectionId, cx: &App) {
+    if let Some(recent) = cx
+        .try_global::<Connections>()
+        .and_then(|store| store.0.get(&connection))
+        && let Some(storage) = &recent.storage
+    {
+        for entry in recent.entries.iter().rev() {
+            if let Some(snapshot) = entry.latest.borrow().clone() {
+                storage.save(&entry.session, entry.kind, snapshot);
+            }
+        }
+    }
+}
+
+pub fn clear_connection_previews(connection: ConnectionId, cx: &mut App) {
+    if let Some(recent) = cx.default_global::<Connections>().0.get_mut(&connection) {
+        recent.entries.clear();
+        recent.storage = None;
+    }
 }
 
 pub fn clear_transcript_previews(cx: &mut App) {
@@ -67,13 +98,23 @@ struct Connections(HashMap<ConnectionId, Recent>);
 impl Global for Connections {}
 
 impl Connections {
+    #[cfg(test)]
     fn register(&mut self, id: ConnectionId) -> Weak<ConnectionId> {
+        self.register_with_storage(id, None)
+    }
+
+    fn register_with_storage(
+        &mut self,
+        id: ConnectionId,
+        storage: Option<Rc<dyn PreviewStorage>>,
+    ) -> Weak<ConnectionId> {
         let owner = Rc::new(id);
         let weak = Rc::downgrade(&owner);
         self.0.insert(
             id,
             Recent {
                 owner,
+                storage,
                 entries: VecDeque::new(),
             },
         );
@@ -115,11 +156,12 @@ impl Connections {
 
 struct Recent {
     owner: Rc<ConnectionId>,
+    storage: Option<Rc<dyn PreviewStorage>>,
     entries: VecDeque<Rc<Entry>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Kind {
     Chat,
     Archive,
     Bot,
@@ -128,7 +170,8 @@ pub(crate) enum Kind {
 struct Entry {
     session: Rc<str>,
     kind: Kind,
-    latest: RefCell<Option<Rc<Snapshot>>>,
+    latest: RefCell<Option<Arc<Snapshot>>>,
+    storage: Option<Rc<dyn PreviewStorage>>,
     place: RefCell<reading::Saved>,
 }
 
@@ -144,11 +187,21 @@ impl Recent {
     fn open(&mut self, session: Rc<str>, kind: Kind) -> Rc<Entry> {
         let entry = self
             .take(&session)
-            .filter(|entry| entry.kind == kind)
+            .filter(|entry| {
+                if entry.kind == kind {
+                    true
+                } else {
+                    if let Some(storage) = &entry.storage {
+                        storage.forget(Some(&entry.session));
+                    }
+                    false
+                }
+            })
             .unwrap_or_else(|| {
                 Rc::new(Entry {
                     session,
                     kind,
+                    storage: self.storage.clone(),
                     latest: RefCell::default(),
                     place: RefCell::default(),
                 })
@@ -171,10 +224,15 @@ impl SessionCache {
     pub fn pending(client: &Client, id: &str, cx: &mut Context<TranscriptPane>) -> Option<Self> {
         let cache = cx.try_global::<Connections>()?.session(client, id)?;
         cx.observe_global::<Connections>(|pane, cx| {
-            if let Some(cache) = pane.cache.take_if(|cache| cache.retired())
-                && cache.display.is_some()
+            if let Some(cache) = &mut pane.cache
+                && cache.retired()
             {
-                cx.notify();
+                if cache.display.take().is_some() {
+                    cx.notify();
+                }
+                if cache.owner.strong_count() == 0 {
+                    pane.cache = None;
+                }
             }
         })
         .detach();
@@ -221,7 +279,11 @@ impl SessionCache {
                 .as_ref()
                 .is_none_or(|old| old.cursor <= snapshot.cursor)
             {
-                *latest = Some(Rc::new(snapshot));
+                let snapshot = Arc::new(snapshot);
+                if let Some(storage) = &entry.storage {
+                    storage.save(&entry.session, entry.kind, snapshot.clone());
+                }
+                *latest = Some(snapshot);
             }
         }
     }
@@ -231,10 +293,14 @@ impl SessionCache {
             return;
         };
         if matches!(scope, Revocation::Connection) {
+            if let Some(storage) = store.0.get(owner.as_ref()).and_then(|r| r.storage.as_ref()) {
+                storage.forget(None);
+            }
             store.retire(Some(*owner));
-        } else if !self.retired()
-            && let Some(recent) = store.0.get_mut(owner.as_ref())
-        {
+        } else if let Some(recent) = store.0.get_mut(owner.as_ref()) {
+            if let Some(storage) = &recent.storage {
+                storage.forget(Some(&self.session));
+            }
             recent.take(&self.session);
         }
     }
@@ -261,11 +327,12 @@ impl TranscriptPane {
         self.cache.as_ref()?.display()
     }
 
-    pub(crate) fn open_snapshot_cache(&mut self, kind: Kind, cx: &mut App) -> bool {
+    pub(crate) fn open_snapshot_cache(&mut self, kind: Kind, cx: &mut Context<Self>) -> bool {
         let Some(cache) = &mut self.cache else {
             return false;
         };
         cache.restore(cx.global_mut::<Connections>(), kind);
+        cache.load_saved(cx);
         cache.entry.is_some()
     }
 

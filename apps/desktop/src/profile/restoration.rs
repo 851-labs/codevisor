@@ -172,6 +172,7 @@ mod tests {
 
     fn server(name: &str) -> SavedServer {
         SavedServer {
+            preview_id: None,
             name: name.into(),
             machine_id: name.into(),
             instance_id: None,

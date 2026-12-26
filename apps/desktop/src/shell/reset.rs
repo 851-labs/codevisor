@@ -109,6 +109,7 @@ impl Shell {
                 profile.drafts.cleared(),
             )
         });
+        let previews = self.profile.read(cx).previews.clear();
         let models = desktop_chat::clear_retained_drafts(&root, cx);
         desktop_browser::BrowserPreview::reset_local(&root, cx);
         let browser = desktop_browser::BrowserProfile::reset_local(&root, cx);
@@ -120,6 +121,9 @@ impl Shell {
         let screen = desktop_screen::reset_local(cx);
         let work = desktop_core::spawn(async move {
             let mut failures = Vec::new();
+            if previews.await.is_err() {
+                failures.push("saved chat previews");
+            }
             if credentials.await.is_err() {
                 failures.push("saved credentials");
             }

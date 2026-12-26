@@ -21,6 +21,7 @@ pub struct SettingsPreferences {
     pub custom_sounds: Vec<String>,
     pub alpha_updates_enabled: bool,
     pub offline_developer_mode: bool,
+    pub save_chat_previews: bool,
     #[serde(
         skip_serializing_if = "general::OfflineChoices::empty",
         deserialize_with = "read_offline_choices"
@@ -83,6 +84,7 @@ impl Default for SettingsPreferences {
             custom_sounds: vec![],
             alpha_updates_enabled: false,
             offline_developer_mode: false,
+            save_chat_previews: false,
             offline_choices: general::OfflineChoices::default(),
             harness_install_methods: BTreeMap::new(),
         }

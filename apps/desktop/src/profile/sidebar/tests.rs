@@ -365,6 +365,7 @@ fn migration_requires_a_previously_bound_direct_server_and_runs_once() {
     prefs.remembered.insert(
         origin.into(),
         crate::profile::SavedServer {
+            preview_id: None,
             name: String::new(),
             machine_id: direct.server.clone(),
             instance_id: None,

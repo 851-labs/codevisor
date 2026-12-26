@@ -16,6 +16,13 @@ pub(super) struct Key {
     pub account: String,
 }
 
+#[cfg(any(target_os = "macos", test))]
+impl Key {
+    pub(super) fn preview(&self) -> bool {
+        self.account.starts_with("previews-v1-")
+    }
+}
+
 impl Profile {
     pub fn new(dir: &Path) -> Self {
         let profile = absolute(dir)
@@ -56,6 +63,14 @@ impl Profile {
         Ok(Key {
             service: SERVICE,
             account: format!("{purpose}-{}", hex::encode(id)),
+        })
+    }
+
+    pub(super) fn previews(&self) -> Result<Key> {
+        let id = self.0.context("Invalid credential profile directory")?;
+        Ok(Key {
+            service: SERVICE,
+            account: format!("previews-v1-{}", hex::encode(id)),
         })
     }
 }

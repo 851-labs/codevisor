@@ -119,20 +119,28 @@ impl Shell {
                             this.check_first_run(window, cx);
                             return;
                         }
-                        if let Err(error) = this.save_connection(persistence, &client, &machine, cx)
-                        {
-                            this.connection_failed(error.to_string(), window, cx);
-                            return;
-                        }
+                        let remembered =
+                            match this.save_connection(persistence, &client, &machine, cx) {
+                                Ok(id) => id,
+                                Err(error) => {
+                                    this.connection_failed(error.to_string(), window, cx);
+                                    return;
+                                }
+                            };
                         this.connected(
                             client,
                             machine,
                             relay.map(|(opening, _)| opening),
+                            remembered,
                             window,
                             cx,
                         );
                     }
                     Err(e) => {
+                        if let Some(origin) = persistence.rejected_origin(&e) {
+                            this.profile
+                                .update(cx, |p, cx| p.previews.forget_direct(origin, cx));
+                        }
                         if let Some((opening, connection)) = relay
                             && desktop_core::sync::is_identity_mismatch(&e)
                         {

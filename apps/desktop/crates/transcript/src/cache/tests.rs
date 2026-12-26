@@ -349,3 +349,21 @@ fn bot_previews_are_scoped_to_the_current_conversation_and_its_connection() {
     save(&mut live, 7, "late");
     assert!(first(&bot(&mut store, &client)).is_none());
 }
+
+#[test]
+fn evicting_a_loading_pane_cannot_hide_a_delayed_access_denial() {
+    let local = client();
+    let mut store = Connections::default();
+    store.register(local.connection_id());
+    let denied = reopen(&mut store, &local, "pending");
+    let expired = reopen(&mut store, &local, "expired");
+    for index in 0..MAX_SESSIONS {
+        reopen(&mut store, &local, &format!("other-{index}"));
+    }
+    assert!(denied.retired() && expired.retired());
+    save(&mut reopen(&mut store, &local, "pending"), 2, "restricted");
+    denied.forget(Revocation::Chat, &mut store);
+    assert!(first(&reopen(&mut store, &local, "pending")).is_none());
+    expired.forget(Revocation::Connection, &mut store);
+    assert!(store.session(&local, "other").is_none());
+}
