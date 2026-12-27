@@ -62,50 +62,18 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
     }
 }
 
-fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost } {
+fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost } {
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
     defer std.sync.Channel.release(move requests)
     defer std.sync.Channel.release(move replies)
+    if !live {
+        run_window(mut window, mut scene, mut state, requests, replies, false)
+        return
+    }
     scope {
         let worker = fork { receive(requests, replies) }
-        let host = window.host_handle()
-        let reading = Reading {}
-        let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
-        let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
-        while window.is_open() {
-            let kind = draw_page(mut reading, mut state, mut scene, mut window)
-            let active = scene.wants_frame()
-            if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
-                let _ = window.present(mut scene, kind, active)
-            }
-            let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
-            let marked = scene.eph.preedit_text().len() > 0
-            let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
-                if marked && (m is .Send { .. } || m is .Start { .. }) { return move cmds }
-                if m is .CopyCode { text } && !text.is_empty() {
-                    let _ = ui.engine.host_clipboard_write(host, text)
-                }
-                if m is .PasteDraft { line } && active_line(s, line) {
-                    if ui.engine.host_clipboard_read(host) is .Some(text) {
-                        draft_key(mut s, line, .Insert { text: text.clone() }, mut cmds)
-                    }
-                    return move cmds
-                }
-                if m is .DraftKey { line, key } && key is .Cut {
-                    if !active_line(s, line) { return move cmds }
-                    let copied = if line.target is .Some(i) {
-                        ui.engine.host_clipboard_write(host, s.drafts[i].field.selected())
-                    } else { ui.engine.host_clipboard_write(host, s.draft.selected()) }
-                    if !copied { return move cmds }
-                }
-                let tick = m is .Poll
-                let next = on(mut s, move m, move cmds)
-                read_views(mut s, requests, replies, tick, mut next)
-                move next
-            })
-            if !alive { break }
-        }
+        run_window(mut window, mut scene, mut state, requests, replies, true)
         requests.close()
         replies.close()
         let _ = std.tasks.Task.join_ok(move worker)
@@ -219,4 +187,44 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
         if !r.pending { r.reply = .Some(Reply { route: r.wanted.clone(), ok: false }) }
     }
     if r.pending { cmds.after(std.time.millis(32), .Poll) }
+}
+
+fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool) needs { ui.WindowHost } {
+    let host = window.host_handle()
+    let reading = Reading {}
+    let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+    let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
+    while window.is_open() {
+        let kind = draw_page(mut reading, mut state, mut scene, mut window)
+        let active = scene.wants_frame()
+        if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
+            let _ = window.present(mut scene, kind, active)
+        }
+        let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
+        let marked = scene.eph.preedit_text().len() > 0
+        let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
+            if marked && (m is .Send { .. } || m is .Start { .. }) { return move cmds }
+            if m is .CopyCode { text } && !text.is_empty() {
+                let _ = ui.engine.host_clipboard_write(host, text)
+            }
+            if m is .PasteDraft { line } && active_line(s, line) {
+                if ui.engine.host_clipboard_read(host) is .Some(text) {
+                    draft_key(mut s, line, .Insert { text: text.clone() }, mut cmds)
+                }
+                return move cmds
+            }
+            if m is .DraftKey { line, key } && key is .Cut {
+                if !active_line(s, line) { return move cmds }
+                let copied = if line.target is .Some(i) {
+                    ui.engine.host_clipboard_write(host, s.drafts[i].field.selected())
+                } else { ui.engine.host_clipboard_write(host, s.draft.selected()) }
+                if !copied { return move cmds }
+            }
+            let tick = m is .Poll
+            let next = on(mut s, move m, move cmds)
+            if live { read_views(mut s, requests, replies, tick, mut next) }
+            move next
+        })
+        if !alive { break }
+    }
 }

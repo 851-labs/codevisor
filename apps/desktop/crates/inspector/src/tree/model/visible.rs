@@ -2,6 +2,26 @@ use super::{Listing, Model, Subtrees, paths, scope};
 use std::{collections::HashSet, ops::Range};
 
 impl Model {
+    pub(in crate::tree) fn root_ready(
+        &self,
+        loading: bool,
+        error: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        anyhow::ensure!(
+            !self.root.is_empty(),
+            "The Files inspector needs a workspace folder."
+        );
+        anyhow::ensure!(error.is_none(), "Could not load the Files tree.");
+        if loading {
+            return Ok(false);
+        }
+        anyhow::ensure!(
+            self.loaded_folder(&self.root),
+            "The Files tree has no root listing."
+        );
+        Ok(true)
+    }
+
     fn loaded_folder(&self, mut path: &str) -> bool {
         if self.searching || self.root.is_empty() || !self.folders.contains_key(path) {
             return false;

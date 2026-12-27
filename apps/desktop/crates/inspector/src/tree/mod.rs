@@ -175,6 +175,14 @@ impl Tree {
         self.loading.contains_key(&self.model.root)
     }
 
+    pub(crate) fn frame_ready(&self, window: &Window) -> anyhow::Result<bool> {
+        anyhow::ensure!(!self.hidden, "The Files tree is hidden.");
+        let ready = self
+            .model
+            .root_ready(self.loading_root(), self.message.as_deref())?;
+        Ok(ready && self.focus.is_rendered(window))
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.hover = None;
         if self.hidden || self.model.root.is_empty() {

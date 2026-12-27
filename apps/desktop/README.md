@@ -46,6 +46,8 @@ The notification tests run independently of GPUI and Settings. The inspector rec
 
 Run `node apps/desktop/dev.mjs run --live-layout` to adjust layout without rebuilding. Edit `apps/desktop/dimensions.json` while the debug client is running. The watcher applies all fields together and keeps the last valid values through missing, incomplete or out-of-range saves. Ordinary builds embed these defaults. Release builds disable the watcher.
 
+On macOS and Linux, use `node apps/desktop/dev.mjs run-ui` when alternating between interactive checks and offscreen frames. It starts a live layout session using the same debug build as `frame`, including the relay, screen and voice features. Both commands accept `--no-build` to reuse the last shared executable, even after an ordinary `run`. Rebuild with either command after editing Rust. The usual development profile and connection options apply to the interactive app.
+
 The `transcript` group adjusts line height, paragraph and heading spacing, the gap before a list, list indentation and code panels. Spacing supports fractional logical pixels. Keep a conversation open while editing those values. The client remeasures its transcript rows with each accepted change.
 
 Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, chat, transcript, browser and inspector suites with a consistent Cargo feature set. Add a test filter to narrow execution while keeping the same dependencies built.
@@ -61,6 +63,8 @@ node apps/desktop/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide
 Choose an open local chat by its session UUID. For a text file already open in a local checkout, pass `--tab "file:$PANE_ID"` in either client. Add `--inspector` to include Files. Omit `--tab` to show New Chat. Options include `--dark`, `--size 1280x820` and `--scale 1` or `--scale 2`. Use `--no-build` for repeated comparisons after changing only the layout dimensions. Use a new PNG path for each frame and keep private chat images out of version control.
 
 Use `--layout tmp/variant.json` with a copy of `apps/desktop/dimensions.json` to compare layouts without changing the running client's settings.
+
+Pass `--timings` to `frame` to print elapsed milliseconds for connection, initialization, settling, rendering and saving. Settling includes worktree data loads. Cargo build time is reported separately.
 
 For matching New Chat frames in both clients, pass `--harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the worktree server. A missing or ambiguous choice fails the render. Omit all three flags to keep the initial selection.
 

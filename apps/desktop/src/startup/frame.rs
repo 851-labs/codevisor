@@ -1,5 +1,5 @@
 use crate::{
-    desk::{Connection, Desk},
+    desk::{Connection, Desk, DeskEvent},
     profile::Profile,
     shell::frame_machine,
 };
@@ -9,10 +9,16 @@ use desktop_core::Client;
 use desktop_notifications::ChatNotificationManager;
 use gpui::{AppContext as _, Entity, HeadlessAppContext, WindowHandle, px, size};
 use gpui_component::Root;
+use image::{
+    ImageEncoder as _,
+    codecs::png::{CompressionType, FilterType, PngEncoder},
+};
 use serde::Deserialize;
 use std::{
+    cell::Cell,
     io::{self, Read},
     path::PathBuf,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -50,6 +56,8 @@ pub(crate) struct Frame {
     pub sidebar: bool,
     pub inspector: bool,
     dark: bool,
+    #[serde(default)]
+    timings: bool,
     width: u16,
     height: u16,
     scale: u8,
@@ -62,12 +70,15 @@ fn draft_text<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Strin
 }
 
 pub fn render() -> Result<()> {
+    let start = Instant::now();
     let spec = Frame::read(io::stdin().lock())?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()?;
     let connection = runtime.block_on(spec.connection())?;
+    let client = connection.client.clone();
+    spec.timing("connect", start);
     let scratch = tempfile::tempdir()?;
     let (result, writer) = {
         let _guard = runtime.enter();
@@ -75,10 +86,20 @@ pub fn render() -> Result<()> {
         (spec.render(profile, connection), writer)
     };
     runtime.block_on(writer.finish());
-    result
+    spec.publish(&result?, || {
+        runtime
+            .block_on(client.verify_connection())
+            .context("The worktree machine changed before capture finished.")
+    })
 }
 
 impl Frame {
+    fn timing(&self, step: &str, since: Instant) {
+        if self.timings {
+            eprintln!("frame {step} {}ms", since.elapsed().as_millis());
+        }
+    }
+
     fn read(input: impl Read) -> Result<Self> {
         let mut bytes = Vec::new();
         input
@@ -172,12 +193,14 @@ impl Frame {
         })
     }
 
-    fn render(&self, profile: Profile, connection: Connection) -> Result<()> {
+    fn render(&self, profile: Profile, connection: Connection) -> Result<image::RgbaImage> {
+        let start = Instant::now();
         let mut app = HeadlessAppContext::with_platform(
             gpui_platform::current_platform(true).text_system(),
             Arc::new(gpui_kit_assets::AllAssets),
             gpui_platform::current_headless_renderer,
         );
+        app.allow_parking();
         app.update(|cx| {
             gpui_component::init(cx);
             cx.set_global(self.dimensions);
@@ -215,8 +238,18 @@ impl Frame {
         app.update_window(window.into(), |_, window, cx| {
             window.simulate_mouse_move(gpui::point(px(-1.), px(-1.)), cx);
         })?;
+        self.timing("initialize", start);
+        let start = Instant::now();
         self.settle(&mut app, window, desk.context("Missing worktree window")?)?;
+        self.timing("settle", start);
+        let start = Instant::now();
         let image = app.capture_screenshot(window.into())?;
+        self.timing("render", start);
+        Ok(image)
+    }
+
+    fn publish(&self, image: &image::RgbaImage, verify: impl FnOnce() -> Result<()>) -> Result<()> {
+        let start = Instant::now();
         let scale = u32::from(self.scale);
         ensure!(
             image.dimensions()
@@ -229,9 +262,17 @@ impl Frame {
         let mut file = tempfile::Builder::new()
             .suffix(".png")
             .tempfile_in(self.output.parent().context("Missing output directory")?)?;
-        image.save(file.path())?;
+        PngEncoder::new_with_quality(&mut file, CompressionType::Fast, FilterType::Sub)
+            .write_image(
+                image,
+                image.width(),
+                image.height(),
+                image::ExtendedColorType::Rgba8,
+            )?;
         file.as_file_mut().sync_all()?;
+        verify()?;
         file.persist_noclobber(&self.output)?;
+        self.timing("save", start);
         Ok(())
     }
 
@@ -244,8 +285,18 @@ impl Frame {
         let started = Instant::now();
         let mut draft = self.draft.as_deref().map(FrameDraft::new);
         let mut settled = 0;
+        let mismatch = Rc::new(Cell::new(false));
+        let _watch = app.update(|cx| {
+            let mismatch = mismatch.clone();
+            cx.subscribe(&desk, move |_, event: &DeskEvent, _| {
+                if matches!(event, DeskEvent::IdentityMismatch) {
+                    mismatch.set(true);
+                }
+            })
+        });
         loop {
             app.run_until_parked();
+            ensure!(!mismatch.get(), "The worktree machine changed.");
             let ready = app.update_window(handle.into(), |_, window, cx| {
                 let ready = desk.update(cx, |desk, cx| {
                     desk.frame_ready(self, draft.as_mut(), window, cx)
@@ -269,7 +320,9 @@ impl Frame {
             );
             let step = Duration::from_millis(32);
             app.advance_clock(step);
-            std::thread::sleep(step);
+            if !ready {
+                std::thread::sleep(step);
+            }
         }
     }
 }
@@ -290,6 +343,29 @@ mod tests {
 
     fn read(input: &Value) -> Result<Frame> {
         Frame::read(serde_json::to_vec(input)?.as_slice())
+    }
+
+    #[test]
+    fn a_changed_server_cannot_publish_a_frame_or_leave_a_partial_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let frame = read(&request(&dir)).unwrap();
+        let pixels = image::RgbaImage::new(980, 670);
+        let result = frame.publish(&pixels, || anyhow::bail!("installation changed"));
+        assert_eq!(result.unwrap_err().to_string(), "installation changed");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_verified_frame_round_trips_every_channel_and_cannot_replace_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let frame = read(&request(&dir)).unwrap();
+        let pixels = image::RgbaImage::from_fn(980, 670, |x, y| {
+            image::Rgba([x as u8, y as u8, 173, (x + y) as u8])
+        });
+        frame.publish(&pixels, || Ok(())).unwrap();
+        let next = image::RgbaImage::new(980, 670);
+        assert!(frame.publish(&next, || Ok(())).is_err());
+        assert_eq!(image::open(&frame.output).unwrap().into_rgba8(), pixels);
     }
 
     #[test]

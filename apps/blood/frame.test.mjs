@@ -1,7 +1,53 @@
 import assert from "node:assert/strict"
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { isAbsolute, join, relative } from "node:path"
 import { test } from "node:test"
 
-import { frameData } from "./frame.mjs"
+import { frameData, publishFrame } from "./frame.mjs"
+
+test("frame publication rechecks the server after rendering and never replaces a file", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "blood-frame-test-"))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const output = relative(process.cwd(), join(directory, "out.png"))
+  let rendered = false
+  const render = (file) => {
+    assert.equal(isAbsolute(file), true)
+    assert.equal(existsSync(output), false)
+    writeFileSync(file, "test frame")
+    rendered = true
+  }
+  await assert.rejects(
+    publishFrame(
+      output,
+      async () => {
+        assert.equal(rendered, true)
+        throw new Error("Worktree changed")
+      },
+      render
+    ),
+    /Worktree changed/
+  )
+  assert.deepEqual(readdirSync(directory), [])
+  await assert.rejects(
+    publishFrame(output, () => writeFileSync(output, "first"), render),
+    { code: "EEXIST" }
+  )
+  assert.equal(readFileSync(output, "utf8"), "first")
+  rmSync(output)
+  await publishFrame(output, () => {}, render)
+  assert.deepEqual(readdirSync(directory), ["out.png"])
+  assert.equal(readFileSync(output, "utf8"), "test frame")
+  if (process.platform !== "win32") assert.equal(statSync(output).mode & 0o777, 0o600)
+})
 
 const tab = { id: "session", kind: "chat", folder: "tree:1" }
 const navigation = {

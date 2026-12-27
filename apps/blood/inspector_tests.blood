@@ -25,7 +25,7 @@ test "the inspector takes the trailing 260 points and keeps the selected chat" {
     assert s.files_panel.read.wanted.is_empty()
 }
 
-test "compact inspector pages its controls and full width exposes all sections" {
+test "inspector keeps its section position when moving into a drawer" {
     let s = inspecting()
     let host = ui.FakeShell {}
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
@@ -42,9 +42,11 @@ test "compact inspector pages its controls and full width exposes all sections" 
     assert scene.rect_of(strip.child("Files")) is .None
     let whole = ui.Scene.new<Msg>(500.0, 820.0)
     let _ = whole.step_with(s, mut host, ui.OutlineText {}, draw)
+    let strip = ui.key("root").child("drawer").child("place").child("inspector").child("sections")
     assert whole.rect_of(strip.child("Info")) is .Some
-    assert whole.rect_of(strip.child("Files")) is .Some
-    assert whole.rect_of(strip.child("scroll")) is .None
+    assert whole.rect_of(strip.child("Files")) is .None
+    assert whole.rect_of(strip.child("Machine")) is .Some
+    assert whole.rect_of(strip.child("scroll")) is .Some
 }
 
 test "expanded folders survive hiding and a matching open file is selected only once" {
@@ -114,9 +116,9 @@ test "compact file navigation reveals the preview only for a current action" {
     let scene = ui.Scene.new<Msg>(500.0, 820.0)
     let host = ui.FakeShell {}
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let root = content_id()
+    let root = ui.key("root").child("drawer").child("place")
     let .Some(box) = scene.rect_of(root.child("inspector")) else { assert false; return }
-    assert box.w == 500.0
+    assert box.w == 300.0 && box.x == 192.0 && box.y == 8.0 && box.h == 804.0
     pick_entry(mut s, 0, "stale", true)
     assert s.files_panel.visible
     scene.input_with(mut s, .Activate { id: root.child("inspector").child("tree:1").child("file:f") }, draw, on)
@@ -153,4 +155,19 @@ test "changing inspector sections discards late results and keeps the file tree"
     select_section(mut s.files_panel, .Files)
     assert s.files_panel.rows.len() == 1
     assert s.files_panel.rows[0].tab.id == "file:f" && s.files_panel.read.wanted.is_empty()
+}
+
+test "a narrow inspector overlays the content until the restore threshold and dismisses outside" {
+    let s = inspecting()
+    s.compact_inspector = true
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1000.0, 600.0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(main) = scene.rect_of(content_id().child("main")) else { assert false; return }
+    assert main.w == 1000.0
+    let wide = ui.Scene.new<Msg>(1001.0, 600.0)
+    let _ = wide.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert wide.rect_of(content_id().child("inspector")) is .Some
+    scene.input_with(mut s, .Activate { id: ui.key("root").child("drawer").child("dismiss") }, draw, on)
+    assert !s.files_panel.visible && s.reader.wanted == "home"
 }

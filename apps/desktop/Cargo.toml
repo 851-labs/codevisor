@@ -58,12 +58,13 @@ license.workspace = true
 
 [features]
 default = []
-ui-frames = ["gpui_platform/test-support", "desktop-chat/ui-frames"]
+ui-frames = ["gpui_platform/test-support", "desktop-chat/ui-frames", "dep:image"]
 relay = ["desktop-account/relay"]
 screen = ["dep:desktop-screen", "desktop-chat/screen"]
 voice = ["dep:desktop-voice"]
 
 [dependencies]
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 desktop-credentials = { path = "crates/credentials" }
 desktop-status = { path = "crates/status" }
 desktop-onboarding = { path = "crates/onboarding" }

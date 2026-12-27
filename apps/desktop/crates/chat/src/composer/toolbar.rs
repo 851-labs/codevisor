@@ -50,6 +50,12 @@ impl ChatPane {
         bar.child(spacer()).child(self.actions(cx))
     }
 
+    pub(crate) fn loading_model_chip(&self) -> bool {
+        self.configuration.model().is_none()
+            && self.pending_model.is_none()
+            && (self.capabilities.is_some() || self.detail.is_none())
+    }
+
     fn settings(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut items = Vec::new();
         let config = &self.configuration;
@@ -69,7 +75,7 @@ impl ChatPane {
                 self.model_chip(PickerChip::Model(selected), cx)
                     .into_any_element(),
             );
-        } else if self.capabilities.is_some() || self.detail.is_none() {
+        } else if self.loading_model_chip() {
             items.push(controls::spinner().into_any_element());
         }
         if self.pending_model.is_none() {

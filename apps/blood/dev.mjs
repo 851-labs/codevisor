@@ -97,6 +97,7 @@ if (["check", "test", "lint"].includes(command)) {
   else if (!lstatSync(binary, { throwIfNoEntry: false })?.isFile())
     throw new Error("Build the Blood client first with node apps/blood/dev.mjs build")
   if (launch) {
+    const started = performance.now()
     let client
     if (values.worktree)
       client = await worktree(repo, { live: command === "run" && values.live === true })
@@ -122,7 +123,9 @@ if (["check", "test", "lint"].includes(command)) {
         return reply
       }
       if (command === "frame") {
-        await renderFrame(binary, cwd, values, navigation, open, metal)
+        if (values.timings)
+          console.error("frame initialize %dms", Math.round(performance.now() - started))
+        await renderFrame(binary, cwd, values, navigation, { open, metal, verify: client?.verify })
       } else {
         let page
         if (values.tab !== undefined) {

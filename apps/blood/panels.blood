@@ -1,0 +1,31 @@
+namespace codevisor
+
+fn sidebar_collapsed(s: State, width: f32) -> bool {
+    width < 720.0 || (s.compact_sidebar && width <= 760.0)
+}
+
+fn inspector_collapsed(s: State, width: f32) -> bool {
+    width < 960.0 || (s.compact_inspector && width <= 1000.0)
+}
+
+fn panel_surface(drawer: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    let base = ui.Style { bg: .Some(ink(0xecedee)), clip_children: true }
+    v.style(if drawer {
+        ui.Style { radius: 12.0, shadow_blur: 18.0, shadow_alpha: 0.22, shadow_dy: 6.0, blocks_input: true, ..base }
+    } else { base })
+}
+
+fn panel_drawer(s: State, width: f32, trailing: bool, mut v: ui.View<Msg>) {
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.12)) })
+    v.stack("drawer", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        v.key(.Escape, ui.Mods {}, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
+        v.rect("dismiss", ui.Box { w: .Fill, h: .Fill, style: shade })
+        v.on_click(if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
+        v.decorative()
+        let pad = ui.Insets { left: if trailing { width - 308.0 } else { 8.0 }, top: 8.0, bottom: 8.0, right: 8.0 }
+        v.col("place", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            if trailing { files_panel(s, 300.0, mut v) } else { sidebar(s, true, mut v) }
+        }
+    }
+}

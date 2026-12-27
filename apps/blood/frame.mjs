@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process"
-import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
 import { validId } from "./records.mjs"
@@ -9,6 +8,7 @@ import { launchPacket } from "./typography.mjs"
 
 export const frameOptions = {
   tab: { type: "string" },
+  timings: { type: "boolean" },
   harness: { type: "string" },
   model: { type: "string" },
   models: { type: "boolean" },
@@ -179,16 +179,33 @@ export async function frameData(values, navigation, open, input = process.stdin)
   return frame
 }
 
-export async function renderFrame(binary, cwd, values, navigation, open, metal) {
-  if (!values.output?.endsWith(".png") || lstatSync(values.output, { throwIfNoEntry: false }))
-    throw new Error("Specify a new PNG file with --output")
-  const frame = await frameData(values, navigation, open)
-  const input = launchPacket(frame, metal) + "\n"
-  const scratch = mkdtempSync(join(tmpdir(), "codevisor-blood-frame-"))
+export async function publishFrame(output, verify, render) {
+  const scratch = mkdtempSync(join(dirname(resolve(output)), ".codevisor-blood-"))
   try {
     const path = join(scratch, "frame.png")
+    render(path)
+    if (!lstatSync(path).isFile()) throw new Error("Expected a regular PNG file.")
+    chmodSync(path, 0o600)
+    await verify()
+    linkSync(path, output)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+export async function renderFrame(binary, cwd, values, navigation, { open, metal, verify }) {
+  if (values.worktree && !verify) throw new Error("The worktree must be verified before saving.")
+  if (!values.output?.endsWith(".png") || lstatSync(values.output, { throwIfNoEntry: false }))
+    throw new Error("Specify a new PNG file with --output")
+  const start = performance.now()
+  const frame = await frameData(values, navigation, open)
+  const input = launchPacket(frame, metal) + "\n"
+  const ready = performance.now()
+  if (values.timings) console.error("frame prepare %dms", Math.round(ready - start))
+  await publishFrame(values.output, verify ?? (() => {}), (path) => {
     const child = spawnSync(binary, ["--frame", path], {
       cwd,
+      timeout: 90000,
       input,
       stdio: ["pipe", "inherit", "inherit"]
     })
@@ -200,8 +217,7 @@ export async function renderFrame(binary, cwd, values, navigation, open, metal) 
       data.readUInt32BE(20) !== frame.height * frame.scale
     )
       throw new Error("The rendered frame has the wrong scale")
-    writeFileSync(values.output, data, { mode: 0o600, flag: "wx" })
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
+  })
+  if (values.timings)
+    console.error("frame render and save %dms", Math.round(performance.now() - ready))
 }

@@ -1,5 +1,6 @@
 use super::{buffer::SharedBuffer, *};
 use crate::{document::Snapshot, paths};
+use anyhow::{Context as _, ensure};
 
 pub trait HtmlPreview {
     fn element(&self) -> AnyElement;
@@ -53,6 +54,27 @@ fn changed_html(content: &SharedBuffer, shown: &SharedString) -> Option<SharedSt
     (content.text != shown.as_str()).then(|| content.text.to_string().into())
 }
 
+fn markdown_ready(
+    content: &SharedBuffer,
+    path: &str,
+    applied: Option<u64>,
+) -> anyhow::Result<bool> {
+    ensure!(
+        content.buffer.issue.is_none(),
+        "Could not load the Markdown file."
+    );
+    let base = content
+        .buffer
+        .base
+        .as_deref()
+        .context("Missing Markdown document.")?;
+    ensure!(
+        base.path == path && Preview::for_snapshot(path, base, true) == Some(Preview::Markdown),
+        "Expected the requested Markdown text document."
+    );
+    Ok(applied == Some(content.revision))
+}
+
 pub(super) enum Rendered {
     Media(Entity<Viewer>),
     Markdown(Entity<markup::Markup>),
@@ -82,6 +104,36 @@ impl Rendered {
 }
 
 impl Source {
+    pub(crate) fn prepare_markdown_frame(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<bool> {
+        let doc = self.document.read(cx);
+        if doc.loading.is_some() || !markdown_ready(&doc.content, path, self.applied)? {
+            return Ok(false);
+        }
+        ensure!(
+            self.location.path == path && self.can_find(cx),
+            "The Markdown editor is unavailable."
+        );
+        if !self.focus.is_rendered(window) {
+            return Ok(false);
+        }
+
+        let activating = !self.preview;
+        if activating {
+            self.reveal(None, true, window, cx);
+        }
+        ensure!(
+            self.preview && matches!(self.viewer, Some(Rendered::Markdown(_))),
+            "The editor could not show the Markdown preview."
+        );
+        let size = self.markup_scroll.bounds().size;
+        Ok(!activating && size.width > px(0.) && size.height > px(0.))
+    }
+
     pub fn cover_media(&mut self, open: bool, cx: &mut App) {
         self.covered = open;
         if let Some(viewer) = &self.viewer {
@@ -202,7 +254,7 @@ impl Source {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Preview, SharedBuffer, Snapshot, changed_html};
+    use super::{Issue, Kind, Preview, SharedBuffer, Snapshot, changed_html, markdown_ready};
     use gpui::SharedString;
     use gpui_component::input::Rope;
 
@@ -215,6 +267,29 @@ mod tests {
             writable: true,
             reason: None,
         }
+    }
+
+    #[test]
+    fn markdown_frames_require_the_current_text_revision_and_reject_failed_reloads() {
+        let path = "/repo/note.MDX";
+        let mut file = SharedBuffer::default();
+        let mut first = snapshot("1", Some(""));
+        first.path = path.into();
+        first.writable = false;
+        file.receive(None, Ok(Some(first)), false);
+        assert!(!markdown_ready(&file, path, None).unwrap());
+        let applied = Some(file.revision);
+        assert!(markdown_ready(&file, path, applied).unwrap());
+        assert!(markdown_ready(&file, "/repo/other.md", applied).is_err());
+
+        let mut next = snapshot("2", Some("# Updated"));
+        next.path = path.into();
+        file.receive(file.buffer.version(), Ok(Some(next)), false);
+        assert!(!markdown_ready(&file, path, applied).unwrap());
+        let applied = Some(file.revision);
+        assert!(markdown_ready(&file, path, applied).unwrap());
+        file.receive(file.buffer.version(), Err(Issue::Missing), false);
+        assert!(markdown_ready(&file, path, applied).is_err());
     }
 
     #[test]

@@ -33,9 +33,6 @@ impl Launcher {
                     && machine.connection_id == Some(self.client.connection_id())),
             "The worktree launch machine is unavailable."
         );
-        if !models && choice.is_none() && draft.is_none() {
-            return Ok(true);
-        }
         ensure!(
             self.client.is_worktree_preview()
                 && self.client.verified_server_id() == Some(self.draft.machine.as_str())

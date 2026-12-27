@@ -1,10 +1,19 @@
 import assert from "node:assert/strict"
-import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs"
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { frameInput, frameOptions, renderFrame } from "../dev-frame.mjs"
+import { frameBinary, frameInput, frameOptions, renderFrame } from "../dev-frame.mjs"
 
 const local = { origin: "http://127.0.0.1:48923", pid: 27, bootId: "this-run" }
 const tab = "aa7a394c-fe11-49c9-85c2-02d426d269fe"
@@ -14,6 +23,46 @@ function paths(t) {
   t.after(() => rmSync(path, { force: true, recursive: true }))
   return [path, join(path, "out.png")]
 }
+
+test(
+  "interactive UI runs and frame renders retain the same build across unrelated Cargo launches",
+  {
+    skip: !["darwin", "linux"].includes(process.platform)
+  },
+  (t) => {
+    const [dir] = paths(t)
+    const binary = join(dir, "desktop")
+    const install = (content) => {
+      writeFileSync(binary + ".fresh", content)
+      renameSync(binary + ".fresh", binary)
+    }
+    install("client")
+    assert.throws(() => frameBinary(binary), /prepare the renderer/)
+    const shared = frameBinary(binary, () => install("first UI build"))
+    assert.equal(
+      frameBinary(binary, () => {}),
+      shared
+    )
+    install("client")
+    assert.equal(readFileSync(frameBinary(binary), "utf8"), "first UI build")
+    assert.throws(
+      () =>
+        frameBinary(binary, () => {
+          throw new Error("interrupted")
+        }),
+      /interrupted/
+    )
+    assert.equal(readFileSync(shared, "utf8"), "first UI build")
+    assert.equal(
+      frameBinary(binary, () => install("second UI build")),
+      shared
+    )
+    assert.equal(readFileSync(shared, "utf8"), "second UI build")
+    rmSync(shared)
+    symlinkSync(binary, shared)
+    assert.throws(() => frameBinary(binary), /prepare the renderer/)
+  }
+)
 
 function draftRequest(t) {
   const [dir, out] = paths(t)
@@ -75,6 +124,7 @@ test("frames default to a fresh worktree New Chat with bounded dimensions", (t) 
       "140",
       "--inspector",
       "--dark",
+      "--timings",
       "--hide-sidebar",
       "--no-build",
       "--scale",
@@ -100,6 +150,7 @@ test("frames default to a fresh worktree New Chat with bounded dimensions", (t) 
       sidebar: false,
       inspector: true,
       dark: true,
+      timings: true,
       width: 980,
       height: 670,
       scale: 2,

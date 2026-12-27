@@ -215,7 +215,9 @@ impl Launcher {
         launcher.load_previews(&launcher.draft.files, cx);
         launcher.load_previews(&launcher.draft.next.files, cx);
         launcher.sync_commands(cx);
-        launcher.reload(cx);
+        if !launcher.client.is_worktree_preview() {
+            launcher.reload(cx);
+        }
         launcher
     }
 
