@@ -48,10 +48,12 @@ impl Source {
         if self.show_line {
             return;
         }
-        if let Some(search) = self.search.as_mut().filter(|s| s.open) {
+        if let Some(search) = self.search.as_mut().filter(|s| s.settings.open) {
             let field = if search.query.focus_handle(cx).is_focused(window) {
                 Some(Field::Query)
-            } else if search.replace && search.replacement.focus_handle(cx).is_focused(window) {
+            } else if search.settings.replace
+                && search.replacement.focus_handle(cx).is_focused(window)
+            {
                 Some(Field::Replacement)
             } else {
                 None
@@ -69,8 +71,10 @@ impl Source {
     pub(in crate::editor) fn resume_focus(&mut self, window: &mut Window, cx: &mut App) {
         let editable = self.editable(cx);
         if self.can_find(cx)
-            && let Some(search) = self.search.as_mut().filter(|s| s.open)
-            && let Some(field) = search.navigation.resume(search.replace && editable)
+            && let Some(search) = self.search.as_mut().filter(|s| s.settings.open)
+            && let Some(field) = search
+                .navigation
+                .resume(search.settings.replacing(editable))
         {
             let input = match field {
                 Field::Query => &search.query,

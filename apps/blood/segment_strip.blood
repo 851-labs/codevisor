@@ -69,7 +69,8 @@ fn strip_indicator(mut v: ui.View<Msg>, item: Segment, colors: Palette) {
     let width = v.spring("indicator-width", item.w, SEGMENT_SLIDE)
     let inset = ui.Insets { top: 8.0 - SLIDING_EDGE, left: x - SLIDING_EDGE }
     v.col("position", ui.Box { h: .Fill, pad: inset }) { mut v =>
-        sliding_selection(mut v, "indicator", colors, width, 27.0)
+        let plate = toolbar_plate(colors, mut v, true, 27.0)
+        plate.draw(mut v, "indicator", width, 27.0)
     }
 }
 

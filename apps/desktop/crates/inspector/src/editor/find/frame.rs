@@ -30,8 +30,8 @@ impl FilePane {
             );
             let search = source.active_find(cx).context("File Find is not open.")?;
             ensure!(
-                !search.replace
-                    && search.options == Options::default()
+                !search.settings.replace
+                    && search.settings.options == Options::default()
                     && search.query.focus_handle(cx).is_focused(window),
                 "File Find changed during capture."
             );
@@ -93,7 +93,11 @@ impl Find {
             .as_ref()
             .context("Missing file search request.")?;
         ensure!(
-            request.matches(editor.text(), &self.query.read(cx).value(), self.options),
+            request.matches(
+                editor.text(),
+                &self.query.read(cx).value(),
+                self.settings.options
+            ),
             "The file search results are stale."
         );
         Ok(self.matches.as_ref())

@@ -38,6 +38,11 @@ impl Desk {
             Side::Sidebar.action_title(self.panels.visible(Side::Sidebar, &self.state)),
             "sidebar.leading",
             IconName::PanelLeft,
+            if self.docked_sidebar() {
+                cx.theme().sidebar
+            } else {
+                cx.theme().background
+            },
             cx,
         )
         .map(|d| keyboard_button(d, cx))
@@ -49,6 +54,11 @@ impl Desk {
             Side::Inspector.action_title(self.panels.visible(Side::Inspector, &self.state)),
             "sidebar.trailing",
             IconName::PanelRight,
+            if self.docked_inspector() {
+                cx.theme().sidebar
+            } else {
+                cx.theme().background
+            },
             cx,
         )
         .map(|d| keyboard_button(d, cx))
@@ -161,7 +171,7 @@ impl Desk {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(if controls.is_some() { 13.5 } else { 15. }))
+                    .text_size(px(if controls.is_some() { 13. } else { 15. }))
                     .when(controls.is_none(), |title| title.pb(px(1.)))
                     .when(self.archived(), |title| {
                         title.flex().flex_col().line_height(px(18.))
@@ -170,14 +180,18 @@ impl Desk {
                         self.workspace().is_some() && controls.is_none() && !cx.theme().is_dark(),
                         |title| title.text_color(gpui::black().opacity(0.7)),
                     )
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(if controls.is_some() {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::SEMIBOLD
+                    })
                     .when(!self.hides_bot_title(), |d| {
                         d.child(
                             div()
                                 .truncate()
                                 .when(controls.is_some(), |d| {
                                     let inset = if self.docked_sidebar() {
-                                        8.
+                                        8.5
                                     } else {
                                         19. - action_gap
                                     };

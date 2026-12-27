@@ -6,7 +6,7 @@ fn files_panel(s: State, width: f32, mut v: ui.View<Msg>) {
     v.col("inspector", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         if !drawer {
             v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
-                panel_button(s.colors, mut v, .HideInspector)
+                panel_button(s, mut v, .HideInspector)
             }
         }
         sections(s, width, mut v)

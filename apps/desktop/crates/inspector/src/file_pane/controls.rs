@@ -17,10 +17,10 @@ impl FilePane {
             .h(px(38.))
             .flex_none()
             .rounded_full()
-            .pl(px(3.))
-            .border_1()
-            .border_color(material::toolbar_rim(cx))
-            .map(|bar| material::toolbar_surface(bar, None, cx));
+            .relative()
+            .pl(px(4.5))
+            .pr(px(2.5))
+            .child(material::toolbar_plate(cx.theme().background, cx).left(px(1.5)));
         if let Content::File(source) = &self.content
             && let Some(toggle) = source.read(cx).preview_action(cx)
         {
@@ -31,12 +31,12 @@ impl FilePane {
                 Button::new("file-actions")
                     .ghost()
                     .rounded_full()
-                    .w(px(37.))
+                    .w(px(36.))
                     .h(px(32.))
-                    .pt(px(1.))
                     .child(
                         system_icon("ellipsis.circle", I::CircleEllipsis, 21)
-                            .points(17)
+                            .points(16.5)
+                            .physical_size()
                             .color(cx.theme().foreground),
                     )
                     .tooltip("File Actions")

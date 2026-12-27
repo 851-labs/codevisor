@@ -78,10 +78,7 @@ impl Source {
     }
 
     pub(super) fn has_text(&self, cx: &App) -> bool {
-        self.buffer(cx)
-            .base
-            .as_ref()
-            .is_some_and(|s| s.content.is_some())
+        self.document.read(cx).content.has_text()
     }
 
     pub(super) fn editable(&self, cx: &App) -> bool {

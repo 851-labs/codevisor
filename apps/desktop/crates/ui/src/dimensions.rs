@@ -11,7 +11,7 @@ pub struct Dimensions {
     pub composer_gap: f32,
     pub dock_top: f32,
     pub panel_button: f32,
-    pub panel_symbol: u8,
+    pub panel_symbol: f32,
     pub mode_width: f32,
     pub transcript: Transcript,
 }
@@ -64,7 +64,7 @@ impl Dimensions {
             && (0.0..=32.0).contains(&self.composer_gap)
             && (0.0..=80.0).contains(&self.dock_top)
             && (28.0..=44.0).contains(&self.panel_button)
-            && (10..=22).contains(&self.panel_symbol)
+            && (10.0..=22.0).contains(&self.panel_symbol)
             && (90.0..=140.0).contains(&self.mode_width)
             && self.transcript.valid()
     }

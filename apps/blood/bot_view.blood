@@ -42,7 +42,7 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, m
     v.row("tools", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets { right: 12.0 } }) { mut v =>
         if !sidebar {
             v.spacer("traffic", .Fixed(95.0), .Fill)
-            panel_button(s.colors, mut v, .ShowSidebar)
+            panel_button(s, mut v, .ShowSidebar)
         }
         if !s.directory.thread.is_empty() {
             let button = IconButton {
@@ -68,7 +68,7 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, m
         }
         if !s.files_panel.root.is_empty() && (!s.files_panel.visible || s.drawer == .Inspector) {
             v.spacer("panel-gap", .Fixed(11.0), .Fill)
-            panel_button(s.colors, mut v, .ShowInspector)
+            panel_button(s, mut v, .ShowInspector)
         }
     }
     if !s.directory.thread.is_empty() {

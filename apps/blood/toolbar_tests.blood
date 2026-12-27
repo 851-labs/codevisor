@@ -1,0 +1,46 @@
+namespace codevisor
+
+test "toolbar gloss and icon density never shrink the panel hit areas" {
+    for density in [1.0f32, 2.0f32] {
+        let tab = Tab { id: "file:p", title: "Alpha.md", kind: "file", format: "md", folder: "tree:1" }
+        let workspace = Workspace { name: "Work", id: "w", project: "Project", tabs: [move tab] }
+        let state = State {
+            density, navigation: Navigation { workspaces: [move workspace] }
+            workspace: .Some(0), tab: .Some(0), sidebar: true
+        }
+        request(mut state)
+        toggle_files(mut state)
+        state.reader.reply = .Some(Reply { route: "file:p", ok: true, document: .Some("# Heading") })
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(state, mut host, ui.OutlineText {}, draw)
+        for side in ["sidebar", "inspector"] {
+            let toggle = content_id().child(side).child("header").child("toggle")
+            let .Some(button) = scene.rect_of(toggle.child("button")) else { assert false; return }
+            let .Some(plate) = scene.rect_of(toggle.child("chrome").child("glass")) else { assert false; return }
+            assert button.w == 38.0 && button.h == 38.0
+            assert plate.w == 37.0 && plate.h == 37.0
+            assert plate.x + plate.w * 0.5 == button.x + button.w * 0.5
+            assert plate.y + plate.h * 0.5 == button.y + button.h * 0.5
+        }
+        let actions = content_id().child("main").child("header").child("actions").child("items")
+        let .Some(preview) = scene.rect_of(actions.child("preview").child("button")) else { assert false; return }
+        let .Some(more) = scene.rect_of(actions.child("more").child("button")) else { assert false; return }
+        assert preview.w == 39.0 && more.w == 36.0
+        assert preview.x + preview.w == more.x
+        let x = preview.x + preview.w - 1.0
+        let y = preview.y + preview.h * 0.5
+        scene.input_with(mut state, .Down { x, y }, draw, on)
+        scene.input_with(mut state, .Up { x, y }, draw, on)
+        assert previewing(state)
+        assert state.menu == .Closed
+    }
+}
+
+test "toolbar symbols rasterize at screen resolution without scaling their logical hit areas" {
+    let small = toolbar_symbol(24, 1.0)
+    let large = toolbar_symbol(24, 2.0)
+    assert small.edge() == 24 && small.points == 16.5
+    assert large.edge() == 48 && large.points == 33.0
+    assert toolbar_symbol(28, 2.0).edge() == 56
+}

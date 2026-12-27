@@ -1,4 +1,5 @@
 mod controls;
+mod find;
 
 use crate::{
     Document, FileRoute, InspectorEvent, InspectorProfile,
@@ -281,21 +282,6 @@ impl FilePane {
             source.update(cx, |source, cx| source.focus(window, cx));
         } else if let Content::Review(review) = &self.content {
             review.focus_handle(cx).focus(window, cx);
-        }
-    }
-
-    pub fn can_find(&self, cx: &App) -> bool {
-        self.visible_tree().is_some()
-            || matches!(&self.content, Content::File(source) if source.read(cx).can_find(cx))
-    }
-
-    pub fn find(&self, window: &mut Window, cx: &mut App) {
-        if let Content::File(source) = &self.content
-            && self.visible_tree().is_none()
-        {
-            source.update(cx, |source, cx| source.find(false, window, cx));
-        } else {
-            self.focus(window, cx);
         }
     }
 

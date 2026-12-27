@@ -1,0 +1,83 @@
+namespace codevisor
+
+const SLIDING_EDGE: f32 = 0.5
+
+@derive(Copy)
+struct ToolbarPlate {
+    rim: ui.StyleId
+    surface: ui.StyleId
+    sheen: ui.StyleId
+}
+
+fn toolbar_plate(colors: Palette, mut v: ui.View<Msg>, panel: bool, height: f32) -> ToolbarPlate {
+    let radius = height / 2.0
+    let dark = colors.dark
+    let base = ink(if panel { colors.panel } else { colors.surface })
+    let edge = ui.Color.from_rgb(0, if dark { 0.55 } else { 0.17 })
+    let rim = v.style(ui.Style {
+        radius: radius + SLIDING_EDGE
+        bg: .Some(edge)
+        shadow_alpha: if dark { 0.16 } else { 0.037 }
+        shadow_blur: 9.0
+        shadow_dy: 4.0
+    })
+    let light = ui.Gradient {
+        from: base.over_srgb(ink(if dark { 0xffffff } else { 0xf3f3f3 }), if dark { 0.07 } else { 0.60 })
+        to: base.over_srgb(ink(if dark { 0xffffff } else { 0xfcfcfc }), if dark { 0.11 } else { 0.60 })
+        vertical: true
+        rim_alpha: if dark { 0.12 } else { 0.90 }
+    }
+    let surface = v.style(ui.Style { radius, gradient: .Some(light), border_w: 1.0 })
+    let gloss = ui.Gradient {
+        from: ui.Color.from_rgb(0xffffff, if dark { 0.02 } else { 0.14 })
+        to: ui.Color.from_rgb(0xffffff, 0.0)
+        vertical: true
+    }
+    let sheen = v.style(ui.Style { radius, gradient: .Some(gloss) })
+    ToolbarPlate { rim, surface, sheen }
+}
+
+fn ToolbarPlate.draw(plate: ToolbarPlate, mut v: ui.View<Msg>, key: str, width: f32, height: f32) {
+    let w = width + 2.0 * SLIDING_EDGE
+    let h = height + 2.0 * SLIDING_EDGE
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: plate.rim, pad: ui.Insets.all(SLIDING_EDGE) }) { mut v =>
+        v.col("surface", ui.Box { h: .Fill, style: plate.surface }) { mut v =>
+            v.rect("light", ui.Box { h: .Fill, style: plate.sheen })
+            v.decorative()
+        }
+    }
+}
+
+fn ToolbarPlate.button(plate: ToolbarPlate, mut v: ui.View<Msg>, width: f32, height: f32) {
+    v.col("chrome", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
+        plate.draw(mut v, "glass", width - 2.0, height - 2.0)
+    }
+}
+
+struct ToolbarIcons {
+    sidebar: TemplateImage = TemplateImage {}
+    inspector: TemplateImage = TemplateImage {}
+    preview: TemplateImage = TemplateImage {}
+    actions: TemplateImage = TemplateImage {}
+}
+
+fn toolbar_symbol(side: u64, density: f32) -> SymbolStyle {
+    let scale = if density > 1.0 { 2u64 } else { 1u64 }
+    SymbolStyle { scale: 1, side: side * scale, points: 16.5 * scale.to_f32(), weight: 0u8 }
+}
+
+fn prepare_toolbar_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    let button = toolbar_symbol(24, s.density)
+    let panel = s.colors.panel
+    let changed = s.toolbar_icons.sidebar.prepare(mut window, "sidebar.leading", button, panel, s.colors.label)
+    changed = s.toolbar_icons.inspector.prepare(mut window, "sidebar.trailing", button, panel, s.colors.label) || changed
+    if viewing_file(s) {
+        let tint = s.colors.primary
+        let bg = s.colors.surface
+        let preview = toolbar_symbol(28, s.density)
+        let glyph = if previewing(s) { "chevron.left.forwardslash.chevron.right" } else { "eye" }
+        changed = s.toolbar_icons.preview.prepare(mut window, glyph, preview, bg, tint) || changed
+        changed = s.toolbar_icons.actions.prepare(mut window, "ellipsis.circle", button, bg, tint) || changed
+    }
+    changed
+}

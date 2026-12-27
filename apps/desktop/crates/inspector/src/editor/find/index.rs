@@ -1,10 +1,34 @@
 use super::*;
+use crate::editor::buffer::SharedBuffer;
 
 #[derive(PartialEq)]
 pub(super) struct Request {
     text: Rope,
     query: SharedString,
     options: Options,
+}
+
+impl Settings {
+    fn request(
+        &self,
+        content: &SharedBuffer,
+        applied: Option<u64>,
+        editor: &Rope,
+        query: SharedString,
+    ) -> Option<Request> {
+        if !self.open
+            || query.is_empty()
+            || !content.has_text()
+            || applied != Some(content.revision)
+        {
+            return None;
+        }
+        Some(Request {
+            text: editor.clone(),
+            query,
+            options: self.options,
+        })
+    }
 }
 
 impl Request {
@@ -41,19 +65,19 @@ impl Source {
     }
 
     pub(in crate::editor) fn refresh_find(&mut self, cx: &mut Context<Self>) {
-        let Some(search) = self.search.as_mut().filter(|s| s.open) else {
+        let Some(search) = self.search.as_mut().filter(|s| s.settings.open) else {
             return;
         };
+        let content = &self.document.read(cx).content;
+        let editor = self.editor.read(cx);
         let query = search.query.read(cx).value();
-        if query.is_empty() {
+        let Some(request) = search
+            .settings
+            .request(content, self.applied, editor.text(), query)
+        else {
             search.clear(cx);
             cx.notify();
             return;
-        }
-        let request = Request {
-            text: self.editor.read(cx).text().clone(),
-            query,
-            options: search.options,
         };
         if search.indexed.as_deref() == Some(&request) {
             return;
@@ -82,7 +106,7 @@ impl Source {
         hits: Option<Matches>,
         cx: &mut Context<Self>,
     ) {
-        let Some(search) = self.search.as_mut().filter(|s| s.open) else {
+        let Some(search) = self.search.as_mut().filter(|s| s.settings.open) else {
             return;
         };
         let editor = self.editor.read(cx);
@@ -90,7 +114,7 @@ impl Source {
             search.indexed.as_ref(),
             editor.text(),
             &search.query.read(cx).value(),
-            search.options,
+            search.settings.options,
         ) {
             self.refresh_find(cx);
             return;
@@ -123,7 +147,8 @@ impl Source {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, Options, Request, Rope};
+    use super::{Arc, Options, Request, Rope, Settings, SharedBuffer};
+    use crate::{document::Issue, editor::media::file_snapshot};
 
     fn request(text: &str) -> Arc<Request> {
         Arc::new(Request {
@@ -131,6 +156,78 @@ mod tests {
             query: "tide".into(),
             options: Options::default(),
         })
+    }
+
+    #[test]
+    fn a_pane_search_waits_for_the_new_text_and_rebuilds_matches_after_a_failed_load() {
+        let bar = Settings {
+            open: true,
+            replace: true,
+            options: Options {
+                exact: true,
+                word: true,
+            },
+        };
+        let scan = |file: &SharedBuffer, applied| {
+            bar.request(file, applied, &file.text, "pearl".into())
+                .and_then(|request| request.run())
+        };
+        let mut first = SharedBuffer::default();
+        let a = file_snapshot("/a.md", "1", Some("pearl"));
+        first.receive(None, Ok(Some(a)), false);
+        let hits = scan(&first, Some(first.revision)).unwrap();
+        assert_eq!(hits.next(&(0..0), false), Some(0..5));
+
+        let mut next = SharedBuffer::default();
+        assert!(scan(&next, None).is_none());
+        next.receive(None, Err(Issue::Failure("offline".into())), false);
+        assert!(scan(&next, None).is_none());
+        let mut b = file_snapshot("/b.md", "1", Some("Pearl pearly (pearl)"));
+        b.writable = false;
+        next.receive(None, Ok(Some(b.clone())), false);
+        assert!(scan(&next, None).is_none());
+        let hits = scan(&next, Some(next.revision)).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits.next(&(0..0), false), Some(14..19));
+        assert!(!bar.replacing(next.buffer.editable()));
+
+        b.writable = true;
+        next.receive(next.buffer.version(), Ok(Some(b)), false);
+        assert!(bar.replacing(next.buffer.editable()));
+    }
+
+    #[test]
+    fn only_loaded_text_can_produce_a_match_count_even_when_it_is_empty() {
+        let bar = Settings {
+            open: true,
+            ..Settings::default()
+        };
+        let mut file = SharedBuffer::default();
+        let search = |file: &SharedBuffer| {
+            bar.request(file, Some(file.revision), &file.text, "pearl".into())
+        };
+        let binary = file_snapshot("/b", "1", None);
+        file.receive(None, Ok(Some(binary)), false);
+        assert!(search(&file).is_none());
+        let binary_revision = file.revision;
+        let empty = file_snapshot("/b", "2", Some(""));
+        file.receive(file.buffer.version(), Ok(Some(empty)), false);
+        assert_ne!(file.revision, binary_revision);
+        assert!(
+            bar.request(&file, Some(binary_revision), &file.text, "pearl".into())
+                .is_none()
+        );
+        assert_eq!(search(&file).unwrap().run().unwrap().len(), 0);
+
+        let text_revision = file.revision;
+        let blank = file_snapshot("/b", "3", Some(""));
+        file.receive(file.buffer.version(), Ok(Some(blank)), false);
+        assert_eq!(file.revision, text_revision);
+
+        let binary = file_snapshot("/b", "4", None);
+        file.receive(file.buffer.version(), Ok(Some(binary)), false);
+        assert_ne!(file.revision, text_revision);
+        assert!(search(&file).is_none());
     }
 
     #[test]
