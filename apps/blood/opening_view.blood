@@ -8,13 +8,12 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
         hover_bg: .Some(ink(0xf5f5f5))
         radius: 8.0
     })
-    v.scroll("opening", ui.Box { w: .Fixed(width), h: .Fill, gap: 10.0, pad: ui.Insets { top: 28.0 } }) { mut v =>
+    v.scroll("opening", ui.Box { w: .Fixed(width), h: .Fill, gap: 20.0, pad: ui.Insets { top: 28.0, bottom: 24.0 } }) { mut v =>
         v.row("prompt", ui.Box { w: .Fixed(width), justify: .End }) { mut v =>
             v.memo2("message", o.request.text, width, user_bubble)
         }
-    }
-    v.col("form", ui.Box { w: .Fixed(width + 2.0), h: .Hug, pad: ui.Insets { bottom: 15.0 } }) { mut v =>
-        v.row("status", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.row("status", ui.Box { h: .Fixed(if busy_start(s) { 18.0 } else { 36.0 }), align: .Center, gap: 6.0 }) { mut v =>
+            if busy_start(s) { symbol(mut v, "progress", "progress.indicator", 11.0, 12.0, 0x747474) }
             let note = match o.stage {
                 .Interrupted => "Couldn’t confirm chat creation"
                 .Declined => match o.reason {
@@ -36,6 +35,8 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
                 }
             }
         }
+    }
+    v.col("form", ui.Box { w: .Fixed(width + 2.0), h: .Hug, pad: ui.Insets { bottom: 15.0 } }) { mut v =>
         let layout = draft_layout(mut v, s.draft, width + 2.0, height - 246.0)
         composer(s, s.draft, layout, mut v)
     }

@@ -12,6 +12,7 @@ export const frameOptions = {
   harness: { type: "string" },
   model: { type: "string" },
   models: { type: "boolean" },
+  opening: { type: "boolean", multiple: true },
   effort: { type: "string" },
   "draft-stdin": { type: "boolean" },
   preview: { type: "boolean" },
@@ -105,6 +106,20 @@ export async function frameData(values, navigation, open, input = process.stdin)
     if (values.preview || values.follow != null)
       throw new Error("Draft text needs a visible composer.")
     frame.draft = await readDraft(input)
+  }
+  if (values.opening) {
+    if (
+      values.opening.length !== 1 ||
+      values.models ||
+      !values.harness ||
+      !values.model ||
+      !frame.draft?.trim() ||
+      Buffer.byteLength(frame.draft) > 8192 ||
+      navigation.launch
+    ) {
+      throw new Error("Use --opening once with --draft-stdin, --harness and --model in New Chat.")
+    }
+    frame.opening = true
   }
   const offset = values["above-bottom"]
   if (offset != null) {

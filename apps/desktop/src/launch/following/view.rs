@@ -19,7 +19,7 @@ fn summary(text: &str) -> String {
 impl Launcher {
     pub(in crate::launch) fn opening(&self, cx: &Context<Self>) -> Div {
         let first = self.editor.read(cx);
-        let text = summary(&composer::prompt(first));
+
         let handoff = self.following.as_ref().map(|next| &next.handoff);
         let delivered = matches!(handoff, Some(Handoff::Paused { .. }));
         let review = self.review_checkout(cx);
@@ -42,29 +42,23 @@ impl Launcher {
         };
         column()
             .w_full()
-            .gap(px(8.))
-            .items_end()
+            .min_w_0()
+            .gap(px(20.))
             .child(
                 column()
-                    .max_w_full()
-                    .rounded(px(14.))
-                    .px(px(14.))
-                    .py(px(10.))
-                    .bg(cx.theme().muted)
-                    .when(!text.is_empty(), |bubble| bubble.child(text))
-                    .children(
-                        self.draft
-                            .files
-                            .iter()
-                            .map(|file| file.label())
-                            .chain(self.attachments.opening_names())
-                            .map(|name| div().text_xs().truncate().child(name.to_owned())),
-                    ),
+                    .w_full()
+                    .min_w_0()
+                    .items_end()
+                    .pl(px(40.))
+                    .gap(px(8.))
+                    .children(self.opening_thumbnails(cx))
+                    .children(composer::opening_bubble(first, cx)),
             )
             .child(
                 row()
                     .gap(px(6.))
-                    .text_xs()
+                    .text_size(px(12.))
+                    .line_height(px(18.))
                     .id("opening-status")
                     .role(Role::Status)
                     .aria_label(status)
@@ -189,56 +183,38 @@ impl Launcher {
                 },
             )
             .when(!pending.queued.is_empty(), |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(label),
-                )
-            })
-            .children(pending.queued.iter().map(|message| {
-                let id = message.id();
-                row()
-                    .min_w_0()
-                    .gap(px(6.))
-                    .text_sm()
-                    .child(
-                        div().flex_1().min_w_0().truncate().child(
-                            message
-                                .files
-                                .iter()
-                                .map(|file| file.label().to_owned())
-                                .chain((!message.text.is_empty()).then(|| summary(&message.text)))
-                                .collect::<Vec<_>>()
-                                .join(" · "),
-                        ),
-                    )
-                    .child(
-                        tool(
-                            format!("remove-follow-up-{id}"),
-                            "Remove queued message",
-                            IconName::X,
-                            cx,
+                let rows = composer::queue_rows(label)
+                    .track_scroll(&next.queue_scroll)
+                    .children(pending.queued.iter().map(|message| {
+                        let id = message.id();
+                        composer::opening_row(message, cx).child(
+                            tool(
+                                format!("remove-follow-up-{id}"),
+                                "Remove queued message",
+                                IconName::X,
+                                cx,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    let Some(index) =
+                                        this.draft.next.queued.iter().position(|m| m.id() == id)
+                                    else {
+                                        return;
+                                    };
+                                    let removed = this.draft.next.queued.remove(index);
+                                    if let Some(next) = this.following.as_mut() {
+                                        next.history = Default::default();
+                                    }
+                                    this.save_draft(cx);
+                                    super::super::discard_staged(&this.draft.store, removed.files);
+                                    this.focus(window, cx);
+                                    cx.notify();
+                                },
+                            )),
                         )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                let Some(index) =
-                                    this.draft.next.queued.iter().position(|m| m.id() == id)
-                                else {
-                                    return;
-                                };
-                                let removed = this.draft.next.queued.remove(index);
-                                if let Some(next) = this.following.as_mut() {
-                                    next.history = Default::default();
-                                }
-                                this.save_draft(cx);
-                                super::super::discard_staged(&this.draft.store, removed.files);
-                                this.focus(window, cx);
-                                cx.notify();
-                            },
-                        )),
-                    )
-            }));
+                    }));
+                d.child(composer::queue_surface(rows, cx))
+            });
         if !writing {
             return Some(
                 queue
@@ -316,60 +292,54 @@ impl Launcher {
             self.can_queue(cx)
         };
         let hint = if pending.goal {
-            "Finish setting this goal when the chat opens."
+            Some("Finish setting this goal when the chat opens.")
         } else if pending.settings.is_some() {
-            "Changes apply to the chat after the first message is sent."
+            Some("Changes apply to the chat after the first message is sent.")
         } else {
             self.runner_destination()
                 .then(|| desktop_chat::validate_runner_message(&pending.text, false).err())
                 .flatten()
                 .filter(|_| !pending.text.trim().is_empty())
-                .unwrap_or("Follow-ups will queue after the first message.")
         };
         let controls = row()
             .min_w_0()
-            .gap(px(8.))
+            .gap(px(10.))
             .text_size(px(12.))
             .when(self.supports_files(), |d| d.child(self.attach_button(cx)));
-        let card = desktop_chat::composer_surface(cx)
-            .relative()
-            .p(px(desktop_ui::dimensions(cx).composer_padding))
-            .gap(px(desktop_ui::dimensions(cx).composer_gap))
+        let field = field.on_paste(move |item, window, cx| {
+            owner
+                .update(cx, |this, cx| {
+                    !this.writing_follow_up()
+                        || this.paste(item, cx)
+                        || composer::paste_quote(&editor, item, window, cx)
+                })
+                .unwrap_or(true)
+        });
+        let input = column()
+            .gap(px(4.))
             .when(self.has_thumbnails(), |d| d.child(self.thumbnails(cx)))
-            .child(
-                clipboard
-                    .mx(px(-4.))
-                    .py(px(6.))
-                    .max_h(px(190.))
-                    .child(field.on_paste(move |item, window, cx| {
-                        owner
-                            .update(cx, |this, cx| {
-                                !this.writing_follow_up()
-                                    || this.paste(item, cx)
-                                    || composer::paste_quote(&editor, item, window, cx)
-                            })
-                            .unwrap_or(true)
-                    })),
-            )
-            .child(
-                self.model_bar(controls, cx).child(div().flex_1()).child(
-                    composer::send_button(enabled, cx)
-                        .aria_label("Queue follow-up")
-                        .when(enabled, |d| {
-                            d.on_click(
-                                cx.listener(|this, _, window, cx| this.queue_follow_up(window, cx)),
-                            )
-                        }),
-                ),
-            )
+            .child(composer::editor_box(clipboard, field, false));
+        let toolbar = self.model_bar(controls, cx).child(div().flex_1()).child(
+            composer::send_button(enabled, cx)
+                .aria_label("Queue follow-up")
+                .when(enabled, |d| {
+                    d.on_click(cx.listener(|this, _, window, cx| this.queue_follow_up(window, cx)))
+                }),
+        );
+        let card = composer::card(input, toolbar, cx)
             .when(self.show_commands(), |card| card.child(self.popup(cx)));
         Some(
-            queue.gap(px(8.)).child(self.bindings(card, cx)).child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(hint),
-            ),
+            queue
+                .gap(px(8.))
+                .when_some(hint, |queue, hint| {
+                    queue.child(
+                        div()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(hint),
+                    )
+                })
+                .child(self.bindings(card, cx)),
         )
     }
 }

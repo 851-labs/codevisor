@@ -4,9 +4,13 @@ mod drop_target;
 #[cfg(target_os = "linux")]
 mod file_paste;
 mod focus;
+mod pending;
+pub use pending::opening_bubble;
+pub(crate) use pending::pending_bubble;
 mod follow_up;
 mod toolbar;
 pub use crate::controls::attach_icon;
+pub use crate::queue::{opening_row, queue_rows, queue_surface};
 pub use crate::quotes::{QuoteLinks, clipboard as quote_clipboard, paste as paste_quote};
 pub use crate::slash::ComposerSkills;
 pub use crate::upload::MAX_FILES;
@@ -39,6 +43,33 @@ pub fn new_editor(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {
             .submit_on_enter(true)
             .placeholder("Do something")
     })
+}
+
+pub fn editor_box(clipboard: Div, field: Textarea, compact: bool) -> Div {
+    clipboard
+        .relative()
+        .mx(px(-4.))
+        .py(px(if compact { 4. } else { 6. }))
+        .max_h(px(240.))
+        .child(field)
+}
+
+pub fn card(input: Div, toolbar: Div, cx: &App) -> Div {
+    let dimensions = desktop_ui::dimensions(cx);
+    controls::surface(cx)
+        .p(px(dimensions.composer_padding))
+        .gap(px(dimensions.composer_gap))
+        .flex_none()
+        .child(input)
+        .child(toolbar)
+}
+
+pub fn message_column() -> Div {
+    column().w_full().max_w(px(880.)).px(px(24.))
+}
+
+pub fn dock() -> Div {
+    message_column().pb(px(16.)).gap(px(8.))
 }
 
 pub fn editor(editor: &Entity<TextareaState>, cx: &App) -> Textarea {
@@ -169,12 +200,7 @@ impl Render for ChatPane {
             }
         }
         let compact = self.compact_bot();
-        let dock = column()
-            .w_full()
-            .max_w(px(880.))
-            .px(px(24.))
-            .pb(px(16.))
-            .gap(px(8.))
+        let dock = dock()
             .children(self.panels(cx))
             .when_some(waiting, |dock, text| {
                 dock.child(
@@ -308,23 +334,11 @@ impl ChatPane {
                 )
             })
             .when(!self.files.is_empty(), |s| s.child(self.thumbnails(cx)))
-            .child(
-                clipboard
-                    .relative()
-                    .mx(px(-4.))
-                    .py(px(if compact { 4. } else { 6. }))
-                    .max_h(px(240.))
-                    .child(field)
-                    .child(focus::transcript_input(cx)),
-            );
+            .child(editor_box(clipboard, field, compact).child(focus::transcript_input(cx)));
         let card = if compact {
             self.bot_composer(input, cx)
         } else {
-            controls::surface(cx)
-                .p(px(desktop_ui::dimensions(cx).composer_padding))
-                .gap(px(desktop_ui::dimensions(cx).composer_gap))
-                .child(input)
-                .child(self.toolbar(cx))
+            card(input, self.toolbar(cx), cx)
         };
         let card = card
             .relative()

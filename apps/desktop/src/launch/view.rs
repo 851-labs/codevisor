@@ -99,12 +99,19 @@ impl Render for Launcher {
         let writing = self.following_active();
         let following = self.following_view(cx);
         let scroll = following.is_some() || self.worktree.is_some() || self.checkout.is_some();
-        let form = column()
-            .w_full()
+        let form = if writing {
+            composer::message_column()
+                .pt(px(28.))
+                .pb(px(24.))
+                .child(self.opening(cx))
+        } else {
+            column()
+                .w_full()
+                .max_w(px(desktop_ui::dimensions(cx).launch_width))
+        };
+        let form = form
             .min_w_0()
-            .max_w(px(desktop_ui::dimensions(cx).launch_width))
             .gap(px(8.))
-            .when(writing, |form| form.child(self.opening(cx)))
             .when(!writing, |form| {
                 form.child(
                     div()
@@ -146,8 +153,26 @@ impl Render for Launcher {
             .when(!writing, |d| d.child(self.composer(cx)))
             .when(!writing && self.draft.target.pane().is_none(), |d| {
                 d.child(self.project_bar(cx))
-            })
-            .children(following);
+            });
+        let (form, dock) = if writing {
+            let history = column()
+                .id("opening-transcript")
+                .when_some(self.following.as_ref(), |history, next| {
+                    history.track_scroll(&next.transcript_scroll)
+                })
+                .w_full()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .overflow_y_scroll()
+                .child(form);
+            (
+                history.into_any_element(),
+                following.map(|next| composer::dock().flex_none().child(next)),
+            )
+        } else {
+            (form.children(following).into_any_element(), None)
+        };
         column()
             .id("new-chat")
             .track_focus(&self.focus)
@@ -161,7 +186,7 @@ impl Render for Launcher {
                 column()
                     .w_full()
                     .h_full()
-                    .p(px(16.))
+                    .when(!writing, |d| d.p(px(16.)))
                     .items_center()
                     .overflow_hidden()
                     .on_children_prepainted(move |bounds, window, _| {
@@ -180,9 +205,10 @@ impl Render for Launcher {
                     })
                     .id("launch-form")
                     .when(scroll, |d| d.overflow_y_scroll())
-                    .child(div().flex_grow(2.))
+                    .when(!writing, |d| d.child(div().flex_grow(2.)))
                     .child(form)
-                    .child(div().flex_grow(3.)),
+                    .children(dock)
+                    .when(!writing, |d| d.child(div().flex_grow(3.))),
             )
             .children(self.attachments.preview.clone())
             .when(self.accepts_files(), |pane| {
@@ -270,20 +296,8 @@ impl Launcher {
         let input = column()
             .gap(px(4.))
             .when(self.has_thumbnails(), |d| d.child(self.thumbnails(cx)))
-            .child(
-                clipboard
-                    .mx(px(-4.))
-                    .py(px(6.))
-                    .max_h(px(240.))
-                    .child(field),
-            );
-        let card = desktop_chat::composer_surface(cx)
-            .relative()
-            .p(px(desktop_ui::dimensions(cx).composer_padding))
-            .gap(px(desktop_ui::dimensions(cx).composer_gap))
-            .flex_none()
-            .child(input)
-            .child(self.toolbar(cx))
+            .child(composer::editor_box(clipboard, field, false));
+        let card = composer::card(input, self.toolbar(cx), cx)
             .when(self.show_commands(), |card| card.child(self.popup(cx)));
         self.bindings(card, cx)
     }

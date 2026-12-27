@@ -186,18 +186,34 @@ fn pasted_content(item: &ClipboardItem) -> Option<InputContent> {
 }
 
 pub(crate) fn copyable(body: gpui::Stateful<Div>, source: gpui::SharedString) -> gpui::AnyElement {
-    use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
-    use gpui_kit_assets::IconName;
-
     if source.is_empty() {
         return body.into_any_element();
     }
+    with_copy(body, move |cx| QuotedPrompt::from_prompt(&source).copy(cx))
+}
+
+pub(crate) fn editor_message(content: &InputContent) -> QuotedPrompt {
+    let range = 0..content.text().len();
+    copied_prompt(content, std::slice::from_ref(&range)).unwrap_or_else(|| {
+        let mut plain = QuotedPrompt::default();
+        plain.push_str(content.text());
+        plain
+    })
+}
+
+pub(crate) fn with_copy(
+    body: gpui::Stateful<Div>,
+    copy: impl Fn(&mut App) + Clone + 'static,
+) -> gpui::AnyElement {
+    use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
+    use gpui_kit_assets::IconName;
+
     body.context_menu(move |menu, _, _| {
-        let source = source.clone();
+        let copy = copy.clone();
         menu.item(
             PopupMenuItem::new("Copy")
                 .icon(IconName::Copy)
-                .on_click(move |_, _, cx| QuotedPrompt::from_prompt(&source).copy(cx)),
+                .on_click(move |_, _, cx| copy(cx)),
         )
     })
     .into_any_element()

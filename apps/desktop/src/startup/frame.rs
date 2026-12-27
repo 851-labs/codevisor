@@ -45,6 +45,8 @@ pub(crate) struct Frame {
     pub file: Option<uuid::Uuid>,
     #[serde(default)]
     pub models: bool,
+    #[serde(default)]
+    pub opening: bool,
     pub launch: Option<LaunchChoice>,
     #[serde(default, deserialize_with = "draft_text")]
     draft: Option<String>,
@@ -137,6 +139,17 @@ impl Frame {
             ensure!(
                 (1..=MAX_DRAFT_BYTES).contains(&draft.len()) && !draft.contains('\0'),
                 "Expected 1 to {MAX_DRAFT_BYTES} bytes of UTF-8 draft text without NUL."
+            );
+        }
+        if self.opening {
+            ensure!(
+                !self.models
+                    && self.launch.is_some()
+                    && self
+                        .draft
+                        .as_ref()
+                        .is_some_and(|text| !text.trim().is_empty()),
+                "Opening needs a New Chat draft and model selection."
             );
         }
         if self.models || self.launch.is_some() {
@@ -328,161 +341,4 @@ impl Frame {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{Value, json};
-
-    fn request(dir: &tempfile::TempDir) -> Value {
-        json!({
-            "port":1375, "pid":27, "bootId":"boot", "sidebar":false, "inspector":false,
-            "tools":false, "aboveBottom":0, "dark":false, "width":980, "height":670, "scale":1,
-            "output":dir.path().join("frame.png"),
-            "dimensions":serde_json::from_str::<Value>(include_str!("../../dimensions.json")).unwrap()
-        })
-    }
-
-    fn read(input: &Value) -> Result<Frame> {
-        Frame::read(serde_json::to_vec(input)?.as_slice())
-    }
-
-    #[test]
-    fn a_changed_server_cannot_publish_a_frame_or_leave_a_partial_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let frame = read(&request(&dir)).unwrap();
-        let pixels = image::RgbaImage::new(980, 670);
-        let result = frame.publish(&pixels, || anyhow::bail!("installation changed"));
-        assert_eq!(result.unwrap_err().to_string(), "installation changed");
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn a_verified_frame_round_trips_every_channel_and_cannot_replace_an_existing_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let frame = read(&request(&dir)).unwrap();
-        let pixels = image::RgbaImage::from_fn(980, 670, |x, y| {
-            image::Rgba([x as u8, y as u8, 173, (x + y) as u8])
-        });
-        frame.publish(&pixels, || Ok(())).unwrap();
-        let next = image::RgbaImage::new(980, 670);
-        assert!(frame.publish(&next, || Ok(())).is_err());
-        assert_eq!(image::open(&frame.output).unwrap().into_rgba8(), pixels);
-    }
-
-    #[test]
-    fn the_model_chooser_is_opt_in_and_requires_new_chat_even_without_a_choice() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut input = request(&dir);
-        assert!(!read(&input).unwrap().models);
-        input["models"] = json!(true);
-        let frame = read(&input).unwrap();
-        assert!(frame.models && frame.launch.is_none());
-
-        for (key, value) in [
-            ("tab", json!(uuid::Uuid::nil())),
-            ("file", json!(uuid::Uuid::nil())),
-            ("inspector", json!(true)),
-            ("preview", json!(true)),
-            ("worked", json!(uuid::Uuid::nil())),
-            ("tools", json!(true)),
-            ("aboveBottom", json!(1)),
-            ("models", json!("true")),
-            ("models", Value::Null),
-        ] {
-            let mut conflict = input.clone();
-            conflict[key] = value;
-            assert!(read(&conflict).is_err(), "{key}");
-        }
-
-        input["draft"] = json!("message");
-        input["launch"] = json!({"harness":"studio","model":"small"});
-        let frame = read(&input).unwrap();
-        assert!(frame.models);
-        assert_eq!(frame.launch.unwrap().model, "small");
-        assert_eq!(frame.draft.as_deref(), Some("message"));
-    }
-
-    #[test]
-    fn renderer_accepts_complete_new_chat_choices_only_without_a_tab() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut request = request(&dir);
-        assert!(read(&request).unwrap().draft.is_none());
-        request["launch"] = json!({"harness":"studio","model":"small"});
-        read(&request).unwrap();
-        request["launch"]["effort"] = json!("max");
-        read(&request).unwrap();
-        for tab in ["tab", "file"] {
-            let mut conflict = request.clone();
-            conflict[tab] = json!(uuid::Uuid::nil());
-            assert!(read(&conflict).is_err());
-        }
-        for choice in [
-            json!({"model":"small"}),
-            json!({"harness":"studio"}),
-            json!({"effort":"max"}),
-            json!({"harness":"studio","model":""}),
-            json!({"harness":"studio","model":"small","effort":" max"}),
-            json!({"harness":"studio","model":"small","setting":"max"}),
-        ] {
-            request["launch"] = choice;
-            assert!(read(&request).is_err());
-        }
-    }
-
-    #[test]
-    fn drafts_are_bounded_after_json_unescaping_for_new_chat_and_open_chats() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut input = request(&dir);
-        let text = "\t🌿\r\n\"".repeat(2048);
-        input["draft"] = json!(text);
-        input["launch"] = json!({"harness":"studio","model":"small","effort":"max"});
-        assert_eq!(read(&input).unwrap().draft.as_ref(), Some(&text));
-
-        input["tab"] = json!(uuid::Uuid::nil());
-        assert!(read(&input).is_err());
-        input.as_object_mut().unwrap().remove("launch");
-        assert_eq!(read(&input).unwrap().draft.as_ref(), Some(&text));
-        for invalid in [
-            json!(""),
-            json!(text + "a"),
-            json!("a\0b"),
-            json!(42),
-            Value::Null,
-        ] {
-            input["draft"] = invalid;
-            assert!(read(&input).is_err());
-        }
-    }
-
-    #[test]
-    fn file_frames_cannot_accept_drafts_even_when_previewing_markdown() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut input = request(&dir);
-        input["file"] = json!(uuid::Uuid::nil());
-        for preview in [false, true] {
-            input["preview"] = json!(preview);
-            read(&input).unwrap();
-            let mut conflict = input.clone();
-            conflict["draft"] = json!("draft");
-            assert!(read(&conflict).is_err());
-        }
-    }
-
-    #[test]
-    fn renderer_rejects_invalid_utf8_and_oversized_streams_without_echoing_input() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut input = request(&dir);
-        input["draft"] = json!("private!");
-        let mut bytes = serde_json::to_vec(&input).unwrap();
-        let last = bytes.iter().position(|byte| *byte == b'!').unwrap();
-        bytes[last] = 0xff;
-        let error = Frame::read(bytes.as_slice()).err().unwrap();
-        assert!(!format!("{error:#}").contains("private"));
-
-        let mut bytes = serde_json::to_vec(&input).unwrap();
-        bytes.resize(MAX_REQUEST_BYTES + 2, b' ');
-        let mut stream = bytes.as_slice();
-        let error = Frame::read(&mut stream).err().unwrap();
-        assert!(!format!("{error:#}").contains("private"));
-        assert_eq!(stream.len(), 1);
-    }
-}
+mod tests;

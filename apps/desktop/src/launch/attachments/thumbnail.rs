@@ -52,6 +52,33 @@ impl Launcher {
         cx.notify();
     }
 
+    pub(in crate::launch) fn opening_thumbnails(&self, cx: &Context<Self>) -> Option<Div> {
+        let files = &self.draft.files;
+        let mut preparing = self.attachments.opening_names().peekable();
+        if files.is_empty() && preparing.peek().is_none() {
+            return None;
+        }
+        Some(
+            desktop_ui::row()
+                .min_w_0()
+                .max_w_full()
+                .justify_end()
+                .flex_wrap()
+                .gap(gpui::px(8.))
+                .children(files.iter().map(|file| {
+                    let image = match self.attachments.preview_for(&self.draft, file) {
+                        Some(Preview::Picture(image)) => Some(image),
+                        _ => None,
+                    };
+                    staged_attachment_face(file.label(), image, cx).flex_none()
+                }))
+                .children(
+                    preparing
+                        .map(|name| desktop_chat::preparing_attachment_face(name, cx).flex_none()),
+                ),
+        )
+    }
+
     pub(in crate::launch) fn has_thumbnails(&self) -> bool {
         !self.active_files().is_empty() || self.staging_here()
     }

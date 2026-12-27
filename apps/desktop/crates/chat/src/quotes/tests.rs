@@ -209,3 +209,29 @@ fn recovering_an_opening_draft_keeps_explicit_quotes_and_literal_markup_separate
     assert!(restored.text().contains(tag));
     assert_eq!(expand(&restored), body);
 }
+
+#[test]
+fn opening_message_keeps_paragraphs_and_long_indented_lines() {
+    let text = format!(
+        "  Work on this\n\n    {}\n\nLast line  ",
+        "α 🦐".repeat(111)
+    );
+    let message = editor_message(&InputContent::new(text.clone()));
+    assert_eq!(message.text(), text);
+    assert!(!message.has_quotes());
+}
+
+#[test]
+fn opening_message_preserves_only_editor_tokens_as_linked_quotes() {
+    let tag = "<codevisor-quote role=\"assistant\" message=\"id\">Title</codevisor-quote>";
+    let mut original = QuotedPrompt::default();
+    original.push_str(tag);
+    original.push_str("\n\n");
+    original.push_quote(tag).unwrap();
+    let content = pasted_content(&original.clipboard_item()).unwrap();
+    let message = editor_message(&content);
+    assert_eq!(message.text(), original.text());
+    let pasted = pasted_content(&message.clipboard_item()).unwrap();
+    assert_eq!(pasted.tokens().len(), 1);
+    assert_eq!(expand(&pasted), format!("{tag}\n\n{tag}"));
+}

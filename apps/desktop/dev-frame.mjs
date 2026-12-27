@@ -22,6 +22,7 @@ function parseFrameArgs(args) {
     options: {
       worktree: { type: "boolean" },
       tab: { type: "string", multiple: true },
+      opening: { type: "boolean", multiple: true },
       models: { type: "boolean", multiple: true },
       harness: { type: "string", multiple: true },
       model: { type: "string", multiple: true },
@@ -64,6 +65,8 @@ export function frameOptions(args, record) {
   const launch = newChatChoice(values)
   const file = values.tab?.startsWith("file:") ? values.tab.slice(5) : undefined
   const draft = values["draft-stdin"]
+  if (values.opening && (values.opening.length !== 1 || models || !draft || !launch || tabs))
+    throw new Error("Use --opening once with --draft-stdin, --harness and --model in New Chat.")
   if (draft && draft.length !== 1) throw new Error("Use --draft-stdin once.")
   if (draft && tabs?.length > 1) throw new Error("Choose one --tab for --draft-stdin.")
   if (draft && (file !== undefined || values.preview)) {
@@ -110,6 +113,7 @@ export function frameOptions(args, record) {
       pid,
       bootId,
       ...(file ? { file } : { tab: values.tab }),
+      ...(values.opening ? { opening: true } : {}),
       ...(models ? { models: true } : {}),
       ...(launch ? { launch } : {}),
       ...(values.preview ? { preview: true } : {}),
