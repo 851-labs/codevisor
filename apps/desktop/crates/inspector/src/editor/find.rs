@@ -161,7 +161,7 @@ impl Source {
     pub(super) fn active_find(&self, cx: &App) -> Option<&Find> {
         self.search
             .as_ref()
-            .filter(|s| s.settings.open && !self.show_line && self.can_find(cx))
+            .filter(|s| s.settings.open && self.can_find(cx))
     }
 
     pub(super) fn has_matches(&self, cx: &App) -> bool {

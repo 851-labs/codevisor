@@ -50,6 +50,18 @@ priv fn file_actions_button() -> ui.Id {
     content_id().child("main").child("header").child("actions").child("items").child("more").child("button")
 }
 
+priv fn expect_find_focus(app: EditorApp, id: ui.Id) {
+    assert app.scene.focused() == id
+    let .Some(node) = app.scene.slab.v.decl.find(id) else { assert false; return }
+    if id == find_field(true) || id == replacement_field() {
+        assert app.s.find.ring.field == id && app.s.find.ring.at.w > 0.0
+        assert app.scene.slab.shown.focus_anchor != node
+    } else {
+        assert app.s.find.ring.field.is_none()
+        assert app.scene.slab.shown.focus_anchor == node
+    }
+}
+
 test "Command F edits the chat query and Escape restores the selected draft text" {
     let app = find_keys(find_chat_fixture("seed leaf"))
     let draft = draft_id(app.state.active_draft)
@@ -62,6 +74,7 @@ test "Command F edits the chat query and Escape restores the selected draft text
     assert app.scene.focused() == draft && !app.state.find.open
     app.command('f')
     assert app.scene.focused() == find_field(false)
+    assert app.state.find.query.value.is_empty()
     app.input(.Commit { text: "sead" })
     app.input(.Key { key: .Left })
     app.input(.Key { key: .Backspace })
@@ -105,6 +118,113 @@ test "Enter and Command G advance one match and Shift reverses each shortcut" {
     assert app.state.drafts[0].field.value().is_empty()
 }
 
+test "file Find seeds a backward selection from unsaved edits only when the bar first opens" {
+    let app = editing_app("café rest")
+    app.input(.Commit { text: "Café " })
+    app.input(.Key { key: .Home, mods: ui.Mods { shift: true } })
+    assert app.s.sources.docs[0].buffer.selected() == "Café "
+
+    app.command('f')
+    assert app.s.find.query.selected() == "Café "
+    assert app.s.find.hits.len() == 2 && app.s.find.current is .None
+    app.input(.Commit { text: "rest" })
+    app.command('f', true)
+    assert app.scene.focused() == find_field(true) && app.s.find.replace
+    assert app.s.find.query.selected() == "rest"
+
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == app.field && app.s.find.query.value == "rest"
+    assert app.s.sources.docs[0].buffer.selected() == "Café "
+}
+
+test "Command Option F uses the current file when two documents have selections" {
+    let s = source_fixture("first")
+    s.sources.docs[0].buffer.select(0, 5)
+    s.navigation.workspaces[0].tabs.push(Tab { id: "file:next", folder: "tree:0", title: "Next", kind: "file" })
+    let page = versioned_reply("second")
+    page.route = "file:next"
+    page.document_id = "document:2"
+    assert place_page(mut s, page)
+
+    let editor = source_editor_id(s).child("input")
+    let app = find_keys(move s)
+    app.input(.Focus { id: editor })
+    app.command('a')
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true, opt: true } })
+    assert app.state.find.query.selected() == "second"
+    assert app.state.find.replace && app.scene.focused() == find_field(true)
+}
+
+priv fn reopened_file_query(text: str) -> str {
+    let s = source_fixture(text, false)
+    find_query(mut s, "previous")
+    let cmds = ui.Cmds.new<Msg>()
+    let generation = s.generation
+    find_action(mut s, generation, .Dismiss, mut cmds)
+
+    s.sources.docs[0].buffer.select(0, text.len())
+    let origin = source_editor_id(s).child("input")
+    open_find(mut s, false, origin, mut cmds)
+    s.find.query.selected()
+}
+
+test "read-only selections seed up to 512 bytes without truncating or normalizing invalid queries" {
+    let limit = std.text.repeat("é", 256)
+    assert reopened_file_query(limit) == limit
+    for invalid in ["", "  ", "a\nb", "a\rb", "a\tb", "a\u{2028}b", "${limit}x"] {
+        assert reopened_file_query(invalid) == "previous"
+    }
+}
+
+test "opening Find from a preview skips the hidden source selection" {
+    let s = source_fixture("hidden")
+    s.sources.docs[0].buffer.select(0, 6)
+    toggle_preview(mut s, "file:notes")
+    assert previewing(s)
+    let app = find_keys(move s)
+    app.command('f')
+    assert app.scene.focused() == find_field(true) && !previewing(app.state)
+    assert app.state.find.query.value.is_empty()
+}
+
+test "Shift Tab from Find and Tab from Replace cycle between the two visible fields" {
+    let app = editing_app("red")
+    app.command('f', true)
+    app.input(.Commit { text: "red" })
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    expect_find_focus(app, replacement_field())
+    app.input(.Commit { text: "blue" })
+    app.input(.Key { key: .Tab })
+    expect_find_focus(app, find_field(true))
+    assert app.s.find.query.value == "red" && app.s.find.replacement.value == "blue"
+
+    let replace = content_id().child("main").child("find").child("rows").child("replacement").child("replace")
+    app.input(.Focus { id: replace })
+    expect_find_focus(app, replace)
+}
+
+test "Escape dismisses file Find from the editor after composition but leaves other controls alone" {
+    let app = editing_app("leaf")
+    app.input(.Focus { id: file_actions_button() })
+    app.command('f')
+    app.input(.Commit { text: "leaf" })
+    app.input(.Focus { id: file_actions_button() })
+    assert app.scene.focused() == file_actions_button()
+    app.input(.Key { key: .Escape })
+    assert app.s.find.open
+
+    app.input(.Focus { id: app.field })
+    app.input(.Preedit { text: "き", cursor_end: 3 })
+    app.input(.Key { key: .Escape })
+    assert app.s.find.open && app.s.sources.interaction.marked == "き"
+    app.input(.Commit { text: "木", composed: true })
+    assert app.value() == "木leaf"
+
+    app.input(.Key { key: .Escape })
+    assert !app.s.find.open && app.scene.focused() == app.field
+    assert app.s.find.query.value == "leaf"
+}
+
 test "Command Option F opens both file fields and Escape in Replace restores File Actions" {
     let app = find_keys(find_file_fixture("red red red"))
     let origin = file_actions_button()
@@ -140,8 +260,7 @@ test "the file disclosure toggles Replace but the read-only action cannot be act
 
     app.click_control(disclosure)
     assert app.scene.a11y.node(disclosure) is .Some(open) && open.flags & ui.EXPANDED != 0
-    assert app.scene.focused() == find_field(true)
-    app.input(.Focus { id: replacement_field() })
+    assert app.scene.focused() == replacement_field()
     app.input(.Commit { text: "blue" })
     assert app.state.find.replacement.value == "blue"
     assert app.scene.a11y.node(replace) is .Some(button) && button.flags & ui.DISABLED != 0

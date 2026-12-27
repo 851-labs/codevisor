@@ -78,6 +78,8 @@ fn sidebar_ink(theme: &Theme, ink: Hsla) -> Hsla {
 fn apply(theme: &mut Theme, window: Option<Hsla>) {
     let dark = theme.is_dark();
     theme.font_size = px(13.);
+    theme.overlay = rgba(0x0000002a).into();
+    theme.tokens.overlay = theme.overlay.into();
     theme.foreground = rgb(if dark { 0xe5e5e7 } else { 0x272727 }).into();
     theme.muted_foreground = rgb(if dark { 0x9d9da5 } else { 0x66666c }).into();
     theme.border = rgba(if dark { 0xffffff25 } else { 0x0000001c }).into();

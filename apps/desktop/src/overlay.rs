@@ -1,9 +1,9 @@
-pub(crate) mod alert;
 use crate::picker::Palette;
+pub(crate) use desktop_ui::alert;
 use desktop_ui::column;
 use gpui::{
     AnyView, App, BoxShadow, Context, Div, Entity, IntoElement, MouseButton, Styled, Subscription,
-    Window, div, prelude::*, px, rgba,
+    Window, div, prelude::*, px,
 };
 use gpui_component::{ActiveTheme, FocusTrapElement};
 
@@ -140,7 +140,7 @@ impl Overlay {
                 height,
                 alert,
                 ..
-            } => scrim()
+            } => scrim(cx)
                 .child(
                     div()
                         .absolute()
@@ -179,12 +179,12 @@ fn panel(width: f32, height: f32, cx: &App) -> Div {
         .bg(cx.theme().background)
 }
 
-fn scrim() -> Div {
+fn scrim(cx: &App) -> Div {
     div()
         .absolute()
         .inset_0()
         .occlude()
-        .bg(rgba(0x0000002a))
+        .bg(cx.theme().overlay)
         .flex()
         .items_center()
         .justify_center()

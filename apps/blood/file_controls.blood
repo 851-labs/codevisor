@@ -59,6 +59,7 @@ fn file_menu(s: State, tab: Tab, source: str, mut v: ui.View<Msg>) {
                 label(mut v, "label", if editable { "Editing a local copy" } else { "Read-only preview" }, 12.0, ui.FACE_REGULAR, colors.muted)
             }
             hairline(colors, mut v)
+            if can_prompt_line(s) { file_item(colors, mut v, "Go to Line…", "number", .GoToLine { generation: s.generation, action: .Open }) }
             if index is .Some(i) && s.sources.save is .None {
                 let stamp = s.sources.docs[i].stamp(s.generation)
                 if s.sources.docs[i].can_export() { file_item(colors, mut v, "Save a Copy…", "square.and.arrow.down", .Source { stamp, action: .SaveCopy }) }

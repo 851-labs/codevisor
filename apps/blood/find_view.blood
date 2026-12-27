@@ -22,6 +22,7 @@ fn file_find_bar(s: State, available: f32, mut v: ui.View<Msg>) {
     let row = ui.Box { h: .Fixed(FILE_FIND_ROW_HEIGHT), gap: FILE_FIND_GAP, align: .Center }
 
     v.col("find", ui.Box { w: .Fixed(available), style: background }) { mut v =>
+        s.find.ring.paint(s.colors, 7.0, mut v)
         v.rect("top", divider)
         v.decorative()
         v.col("rows", ui.Box { pad, gap: FILE_FIND_GAP }) { mut v =>
@@ -89,7 +90,8 @@ priv fn file_find_replacement(s: State, room: f32, mut v: ui.View<Msg>) {
     if room < FILE_FIND_REPLACE + FILE_FIND_GAP { return }
     let generation = s.generation
     let enabled = allow_replace(s)
-    let style = v.style(file_button_style(s.colors, enabled))
+    let id = if enabled { v.scope_id().child("replace") } else { ui.Id.none() }
+    let style = v.style(file_button_style(s.colors, enabled).with_focus_for(id))
     v.button_box("replace", "Replace", .Fixed(FILE_FIND_REPLACE), .Fill, style, .Find { generation, action: .Replace })
     if !enabled { v.describe(ui.DISABLED, "") }
 }
@@ -192,11 +194,13 @@ priv fn find_input(s: State, field: ui.TextField, prompt: str, replacement: bool
     v.text_field("input", prompt, field, spec, |move change| .Find {
         generation, action: .Edit { replacement, change: move change }
     })
-    if !field.marked_line.is_empty() { return }
     if source && s.find.replace {
-        let switch = FindAction.SwitchField { replacement: !replacement }
-        v.on_key(.Tab, ui.Mods { shift: replacement }, .Find { generation, action: move switch })
+        for shift in [false, true] {
+            let action = FindAction.SwitchField { replacement: !replacement }
+            v.on_key(.Tab, ui.Mods { shift }, .Find { generation, action: move action })
+        }
     }
+    if !field.marked_line.is_empty() { return }
     v.on_key(.Escape, ui.Mods {}, .Find { generation, action: .Dismiss })
     let enter = if replacement && allow_replace(s) { FindAction.Replace } else { FindAction.Step { next: true } }
     v.on_key(.Enter, ui.Mods {}, .Find { generation, action: move enter })
@@ -222,7 +226,7 @@ priv fn find_input_style(colors: Palette, source: bool, empty: bool, mut v: ui.V
     let style = v.style(ui.Style {
         bg: .Some(ink(colors.surface)), radius: 7.0
         border: .Some(ink(colors.location_border)), border_w: 1.0
-        pressed_border: .Some(ink(colors.action))
+        pressed_border: .Some(ink(colors.surface).over_srgb(ink(colors.action), 0.80))
         pad: ui.Insets { left: 8.0, right: 8.0, top: 3.0, bottom: 5.0 }
         ..base
     })

@@ -35,7 +35,9 @@ fn editing_app(text: str, editable: bool = true, width: f32 = 800.0) -> EditorAp
 
 fn EditorApp.step(mut app: EditorApp) {
     let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
-    if follow_editor(mut app.s, mut app.scene) || follow_source(mut app.s, mut app.scene) {
+    let editor = follow_editor(mut app.s, mut app.scene)
+    let source = follow_source(mut app.s, mut app.scene)
+    if follow_find_ring(mut app.s, mut app.scene) || editor || source {
         let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
     }
     if app.s.menu == .Closed { app.s.commands.origin = app.scene.focused() }
@@ -63,6 +65,9 @@ test "editable source exposes one multiline field and commits composition once" 
     assert app.s.sources.interaction.marked == "に"
     assert app.value() == "Start\nEnd"
     app.input(.Key { key: .Enter })
+    app.input(.Key { key: .Tab })
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.s.sources.interaction.marked == "に" && app.scene.focused() == app.field
     assert app.value() == "Start\nEnd"
     app.input(.Commit { text: "日本語" })
     assert app.s.sources.interaction.marked.is_empty()
@@ -112,14 +117,17 @@ test "line gutter selects one entire line and direct keyboard edits keep source 
 }
 
 test "read-only source supports selection while edits and replacements are blocked" {
-    let app = editing_app("red", false)
+    let app = editing_app("  red", false)
     app.command('a')
-    assert app.s.sources.docs[0].buffer.selected() == "red"
+    assert app.s.sources.docs[0].buffer.selected() == "  red"
     app.input(.Commit { text: "pink" })
     app.input(.Key { key: .Backspace })
     app.input(.Key { key: .Tab })
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.s.sources.docs[0].buffer.doc.rev() == 0
+    assert app.s.sources.docs[0].buffer.selected() == "  red"
     app.command('s')
-    assert app.value() == "red" && app.s.sources.save is .None
+    assert app.value() == "  red" && app.s.sources.save is .None
     assert !unsaved_sources(app.s, "")
     app.command('f', true)
     app.input(.Commit { text: "red" })

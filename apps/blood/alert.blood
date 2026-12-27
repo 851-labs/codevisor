@@ -20,7 +20,7 @@ fn alert_panel(colors: Palette, height: f32, mut v: ui.View<Msg>) -> ui.Box {
         overlay: true, blocks_input: true, clip_children: true
         shadow_alpha: soft_shadow(ink(colors.surface), 0.18), shadow_blur: 46.0, shadow_dy: 12.0
         bg: .Some(alert_fill(colors))
-        border_w: 1.0, border: .Some(ui.Color.from_rgb(colors.label, 0.12))
+        border_w: 1.0, border: .Some(alert_fill(colors).over_srgb(ink(colors.label), 0.12))
         radius: 23.0
     })
     let pad = ui.Insets { top: 19.0, left: ALERT_INSET, right: ALERT_INSET, bottom: ALERT_INSET }
@@ -48,9 +48,66 @@ fn alert_button(colors: Palette, key: str, title: str, action: AlertAction, move
         font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center)
         color: .Some(fill.over_srgb(ink(color), alpha))
         bg: .Some(if primary { ink(colors.action) } else { fill.over_srgb(ink(colors.label), amount * alpha) })
-        radius: ALERT_ACTION_HEIGHT / 2.0, pad: ui.Insets { left: 6.0, top: 5.0, right: 6.0, bottom: 7.0 }
+        radius: ALERT_ACTION_HEIGHT / 2.0, pad: ui.Insets.all(6.0)
         hover_bg: if enabled { .Some(ink(if primary { colors.accent } else { colors.hover })) } else { .None }
     })
     v.button_box(key, title, .Fill, .Fixed(ALERT_ACTION_HEIGHT), style, move msg)
     if !enabled { v.describe(ui.DISABLED, "") }
+}
+
+struct InputAlert {
+    key: str
+    title: str
+    field: str
+    prompt: str
+    confirm: str
+    enabled: bool = true
+    busy: bool = false
+    hint: str = ""
+}
+
+fn input_alert(colors: Palette, dialog: InputAlert, input: ui.TextField, mut v: ui.View<Msg>, edit: |move ui.FieldChange| -> Msg, confirm: || -> Msg) {
+    let height: f32 = if dialog.hint.is_empty() { 136.0 } else { 182.0 }
+    let backdrop = alert_backdrop(colors, mut v)
+    v.stack(dialog.key, ui.Box { w: .Fill, h: .Fill, style: backdrop }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        v.rect("outside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.Dismiss)
+        v.decorative()
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let panel = alert_panel(colors, height, mut v)
+            v.col("sheet", panel) { mut v =>
+                v.describe_dialog()
+                v.describe_pane_title(dialog.title)
+                alert_title(colors, dialog.title, mut v)
+                let border = if dialog.busy { colors.border } else { colors.action }
+                let style = v.style(ui.Style {
+                    radius: 9.0, bg: .Some(ink(colors.surface)), border_w: 2.0
+                    border: .Some(ink(border))
+                })
+                let empty = input.value.is_empty() && input.marked_line.is_empty()
+                let spec = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(0.0, 5.0)
+                    font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+                    color: .Some(ink(if empty { colors.muted } else { colors.body })), caret_ink: .Some(ink(colors.action))
+                })
+                v.row("entry", ui.Box { h: .Fixed(30.0), pad: ui.Insets.xy(13.0, 3.0), align: .Center, style }) { mut v =>
+                    let field = ui.FieldSpec { h: .Fixed(24.0), style: spec }
+                    v.text_field(dialog.field, dialog.prompt, input, field, edit)
+                    if dialog.enabled { v.on_key(.Enter, ui.Mods {}, confirm()) }
+                }
+                if !dialog.hint.is_empty() {
+                    let error = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(ink(colors.failure)) })
+                    v.text_box("hint", dialog.hint, .Fill, .Fixed(34.0), error)
+                }
+                v.row("actions", ui.Box { h: .Fixed(ALERT_ACTION_HEIGHT), gap: 6.0, align: .Center }) { mut v =>
+                    let cancel = if dialog.busy { AlertAction.Disabled } else { AlertAction.Cancel }
+                    alert_button(colors, "cancel", "Cancel", cancel, .Dismiss, mut v)
+                    let role = if dialog.enabled { AlertAction.Default } else { AlertAction.Disabled }
+                    alert_button(colors, dialog.key, dialog.confirm, role, confirm(), mut v)
+                }
+            }
+        }
+    }
 }

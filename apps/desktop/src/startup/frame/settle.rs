@@ -41,6 +41,7 @@ impl FrameWork {
 
 pub(crate) enum FrameOverlay {
     Find(FrameFind),
+    Line(FocusHandle),
     Palette(FramePalette),
     Rename(FrameRename),
 }

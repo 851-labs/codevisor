@@ -1,0 +1,39 @@
+namespace codevisor
+
+@derive(Copy) struct FocusRing {
+    field: ui.Id = ui.Id.none()
+    at: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+}
+
+fn FocusRing.paint(ring: FocusRing, colors: Palette, radius: f32, mut v: ui.View<Msg>) {
+    if ring.field.is_none() { return }
+    let r = ring.at
+    let at = ui.Rect.new(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0)
+    let fill = ink(colors.card_top).over_srgb(ink(colors.action), 0.42)
+    let _ = v.paint_rect(ui.PaintRect { at, fill, radius: radius + 2.0 })
+}
+
+fn FocusRing.follow(mut ring: FocusRing, mut scene: ui.Scene<Msg>, panel: ui.Id, field: ui.Id) -> bool {
+    if !field.is_none() && scene.rect_of(field) is .Some(rect) &&
+        scene.rect_of(panel) is .Some(area) && rect.w > 0.0 && rect.h > 0.0 {
+        let at = ui.Rect.new(rect.x - area.x, rect.y - area.y, rect.w, rect.h)
+        if ring.field == field && ring.at.x == at.x && ring.at.y == at.y && ring.at.w == at.w && ring.at.h == at.h {
+            return false
+        }
+        ring.field = field
+        ring.at = at
+    } else {
+        if ring.field.is_none() { return false }
+        ring.field = ui.Id.none()
+    }
+    scene.invalidate()
+    true
+}
+
+fn follow_find_ring(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if !s.find.source || !find_open(s) { return false }
+    let field = scene.focused()
+    let active = field == find_field(true) || (s.find.replace && field == replacement_field())
+    let panel = content_id().child("main").child("find")
+    s.find.ring.follow(mut scene, panel, if active { field } else { ui.Id.none() })
+}

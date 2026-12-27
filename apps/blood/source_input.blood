@@ -30,6 +30,7 @@ enum SourceAction {
     Edit { key: ui.EditKey }
     Vertical { direction: SourceDirection, extend: bool, edge: bool, visual: Option<RowJump> }
     Newline
+    Tab { outdent: bool }
     SaveCopy
     Revert
 }
@@ -42,9 +43,6 @@ fn input_document(s: State, stamp: SourceStamp) -> Option<u64> {
 }
 
 fn source_key(key: ui.KeyIn, mods: ui.Mods, layout: SourceLayout, caret: u64) -> Option<SourceAction> {
-    if key is .Tab && !mods.cmd && !mods.ctrl && !mods.opt && !mods.shift {
-        return .Some(.Insert { text: "\t" })
-    }
     if key is .Char { ch: 's' } && mods.cmd && !mods.ctrl && !mods.opt { return .Some(.SaveCopy) }
     if !mods.ctrl && !mods.opt && (key is .Up || key is .Down) {
         let direction = if key is .Down { SourceDirection.Down } else { SourceDirection.Up }
@@ -53,6 +51,7 @@ fn source_key(key: ui.KeyIn, mods: ui.Mods, layout: SourceLayout, caret: u64) ->
     }
     if !mods.cmd && !mods.ctrl && !mods.opt {
         if key is .Enter { return .Some(.Newline) }
+        if key is .Tab { return .Some(.Tab { outdent: mods.shift }) }
         if key is .Space { return .Some(.Insert { text: " " }) }
     }
     let command = ui.edit_key(key, mods)
@@ -172,6 +171,9 @@ priv fn apply_source_input(mut doc: SourceFile, mut input: SourceInteraction, mo
         }
         .Newline => {
             if doc.editable { doc.limited = !doc.buffer.newline() }
+        }
+        .Tab { outdent } => {
+            if doc.editable { doc.limited = !doc.buffer.try_tab(outdent) }
         }
         .Edit { key } => {
             if key == .Copy || key == .Cut || key == .Paste { return }

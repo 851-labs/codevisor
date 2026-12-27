@@ -149,7 +149,7 @@ impl Source {
         self.reviewing.is_none()
             && self.editing_allowed(cx)
             && !self.editor.read(cx).is_composing()
-            && !(self.show_line && self.line.read(cx).is_composing())
+            && self.line_dialog.is_none()
             && self.conflict_interactive(window, cx)
     }
 

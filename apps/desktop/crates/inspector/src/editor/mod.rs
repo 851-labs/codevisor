@@ -4,6 +4,7 @@ mod conflict;
 mod find;
 mod indent;
 mod lightbox;
+mod line;
 mod links;
 mod markup;
 mod media;
@@ -61,7 +62,7 @@ pub(super) struct Source {
     markup_scroll: ScrollHandle,
     wrap: bool,
     numbers: bool,
-    show_line: bool,
+    line_dialog: Option<line::Prompt>,
     pending_line: Option<u32>,
     message: Option<String>,
 }
@@ -79,8 +80,11 @@ impl Source {
         #[cfg(target_os = "macos")]
         desktop_ui::source::register(cx);
         document.update(cx, SharedDocument::attach);
-        cx.on_release(|this, cx| this.document.update(cx, SharedDocument::detach))
-            .detach();
+        cx.on_release(|this, cx| {
+            this.retire_line(cx);
+            this.document.update(cx, SharedDocument::detach);
+        })
+        .detach();
         let client = document.read(cx).client.clone();
         let location = document.read(cx).location.clone();
         let kind = Kind::media(location.name());
@@ -97,7 +101,7 @@ impl Source {
                 .line_number(session.numbers)
                 .soft_wrap(session.wrap)
         });
-        let line = cx.new(|cx| InputState::new(window, cx).placeholder("Line:column"));
+        let line = cx.new(|cx| InputState::new(window, cx).placeholder("Line number"));
         let mut source = Self {
             lightbox: None,
             client,
@@ -120,7 +124,7 @@ impl Source {
             markup_scroll: session.markup_scroll,
             wrap: session.wrap,
             numbers: session.numbers,
-            show_line: false,
+            line_dialog: None,
             pending_line: None,
             message: None,
         };
@@ -237,6 +241,9 @@ impl Source {
         if renamed {
             self.retarget(doc.location.clone(), cx);
         }
+        if changed || renamed || !self.can_find(cx) {
+            self.retire_line(cx);
+        }
         if changed {
             if self.applied.is_none() && self.buffer(cx).dirty {
                 self.recovered(window, cx);
@@ -299,7 +306,7 @@ impl Source {
     }
 
     pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
-        if self.show_line && self.can_find(cx) {
+        if self.line_dialog.is_some() && self.can_find(cx) {
             self.line.update(cx, |state, cx| state.focus(window, cx));
         } else if let Some(Rendered::Media(viewer)) = &self.viewer
             && self.reviewing.is_none()
@@ -323,7 +330,7 @@ impl Source {
         if let Some(line) = line {
             self.cancel_find_navigation();
             self.pending_viewport = None;
-            self.show_line = false;
+            self.retire_line(cx);
             if self.has_text(cx) {
                 self.jump(Position::new(line.saturating_sub(1), 0), cx);
             } else if self.buffer(cx).base.is_none() && self.kind.is_none_or(Kind::supports_source)
@@ -334,7 +341,7 @@ impl Source {
         } else if rendered && self.can_preview() && !self.preview {
             self.cancel_find_navigation();
             self.preview = true;
-            self.show_line = false;
+            self.retire_line(cx);
             self.update_media(window, cx);
         }
         if self.focus.contains_focused(window, cx) {
@@ -362,29 +369,6 @@ impl Source {
         self.cancel_find_navigation();
         self.preview = false;
         self.viewer = None;
-        self.show_line = false;
-    }
-
-    fn prompt_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.interrupt_find(window, cx);
-        self.show_line = true;
-        self.line.update(cx, |state, cx| {
-            state.focus(window, cx);
-            state.select_all(window, cx);
-        });
-        cx.notify();
-    }
-
-    fn go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.show_line || !self.can_find(cx) {
-            return;
-        }
-        let value = self.line.read(cx).value();
-        let Some(pos) = parse_position(&value) else {
-            return;
-        };
-        self.jump(pos, cx);
-        self.focus(window, cx);
     }
 
     fn jump(&mut self, pos: Position, cx: &mut Context<Self>) {

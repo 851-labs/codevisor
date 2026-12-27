@@ -69,11 +69,13 @@ Media and Links show the first 60 items at most. They display file metadata and 
 
 To launch directly into an open file, use `node apps/blood/dev.mjs run --worktree --tab "file:$PANE_ID"`. Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.
 
-Press ⌘F in a chat to search the assistant replies loaded in that tab, including visible link labels and code. In a file, ⌘F searches the entire source, including lines above a link destination. Return and ⌘G move forward. Hold Shift to go back. Escape dismisses Find. Each of the last 16 tabs keeps its own query in memory. In the editor, ⌥⌘F opens Replace. Replace changes the selection only when it matches the query. Otherwise it selects the next match. You can search read-only files too.
+Press ⌘F in a chat to search the assistant replies loaded in that tab, including visible link labels and code. In a file, ⌘F searches the entire source, including lines above a link destination. Return and ⌘G move forward. Hold Shift to go back. Escape dismisses Find. Each of the last 16 tabs keeps its own query in memory. In the editor, ⌘F can start from a single-line selection up to 512 UTF-8 bytes. ⌥⌘F opens Replace. Tab and Shift-Tab cycle between the two fields. Replace changes the selection only when it matches the query. Otherwise it selects the next match. You can search read-only files too.
+
+In a file, press ⌃G or choose Go to Line… from File Actions or the command palette. Enter a one-based line number. Go returns to source. Cancel preserves the preview or search field.
 
 Use the eye button to switch a Markdown file between numbered source and a formatted preview. Short source lines highlight heading text and inline links outside code fences. Longer lines wrap as plain text. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text.
 
-For verified writable files, Blood edits a local copy in memory. Typing keeps a temporary tab open. Use ⌘Z to undo and ⇧⌘Z to redo. Source and Markdown preview share the draft. You can keep up to 24 edited files open. Reopening a file checks the original version and flags changes while preserving your edits.
+For verified writable files, Blood edits a local copy in memory. Typing keeps a temporary tab open. Tab inserts two spaces or indents the selected lines. Shift-Tab removes one indentation level. Use ⌘Z to undo and ⇧⌘Z to redo. Source and Markdown preview share the draft. You can keep up to 24 edited files open. Reopening a file checks the original version and flags changes while preserving your edits.
 
 Choose File Actions → Save a Copy… or press ⌘S to export UTF-8 text with LF line endings. Pick a new, visible text filename in an existing folder you own. On Unix, the folder must disallow writes by other users. Blood leaves the workspace file and existing copies untouched. Choose Discard Changes… to return to the last verified contents. Save your work before quitting. Unsaved edits have no disk backup.
 
@@ -183,6 +185,8 @@ For matching New Chat frames in both clients, pass `--worktree --harness <id> --
 Use `node apps/blood/dev.mjs frame --worktree --harnesses --output tmp/evidence/harnesses.png` to capture the read-only Harnesses panel.
 
 Add `--opening` with `--draft-stdin --harness <id> --model <id>` to see the first message and the follow-up composer during setup. Supply a plain prompt of up to 8 KiB. No chat is created or prompt sent. Use a separate frame for `--models`.
+
+Capture the focused Go to Line dialog with `node apps/blood/dev.mjs frame --worktree --tab "file:$PANE_ID" --go-to-line --output tmp/evidence/line-blood.png`.
 
 To capture Find, pipe one nonblank UTF-8 line of up to 512 bytes without a trailing newline. Use an active chat ID or `--tab "file:$PANE_ID"`. A file capture selects the first match when available. The query appears in the PNG.
 

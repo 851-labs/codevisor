@@ -16,6 +16,7 @@ enum Msg {
     HidePinWarning
     Commands { action: CommandAction }
     Find { generation: u64, action: FindAction }
+    GoToLine { generation: u64, action: LineAction }
     Rename { action: RenameAction }
     ConfirmArchive
     ShowUpdates
@@ -146,6 +147,7 @@ struct State {
     picker: Picker = Picker {}
     favorite: Option<FavoriteWrite> = .None
     pin: Option<PinWrite> = .None
+    line_prompt: LinePrompt = LinePrompt {}
     rename: RenameEditor = RenameEditor {}
     archive: ArchiveDialog = ArchiveDialog {}
     management: HarnessPanel = HarnessPanel {}
@@ -211,6 +213,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .ShowUpdates => show_updates(mut s, s.commands.origin, mut cmds)
         .RefreshUpdates => refresh_updates(mut s)
+        .GoToLine { generation, action } => line_action(mut s, generation, move action, mut cmds)
         .Rename { action } => rename_action(mut s, move action)
         .ConfirmArchive => confirm_archive(mut s, mut cmds)
         .ArchiveWorkspace { id, generation } => {
@@ -366,6 +369,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu == .Commands { command_panel(s, mut v) }
         if s.menu == .ProjectOverview { project_overview(s, mut v) }
         if s.menu == .Rename { rename_dialog(s, mut v) }
+        if s.menu == .GoToLine { line_dialog(s, mut v) }
         if s.menu == .Archive { archive_alert(s, mut v) }
         if s.menu == .Updates { updates_dialog(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }
@@ -429,6 +433,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     if s.menu == .Closed { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle }) }
     if s.menu == .Closed && !showing_picture(s) { v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Settings { action: .Open }) }
     find_shortcuts(s, mut v)
+    line_shortcut(s, mut v)
     source_shortcuts(s, mut v)
     archive_shortcut(s, mut v)
     if s.drawer == .Closed { navigation_keys(s, visible, mut v) }

@@ -3,9 +3,8 @@ use crate::{Document, widgets::*};
 use desktop_ui::source::{TABULAR_DIGITS, family as source_family};
 use desktop_ui::{column, muted, row};
 use gpui_component::{
-    ActiveTheme, Disableable, Sizable, Size as InputSize, Theme,
-    button::{Button, ButtonVariants},
-    input::{Editor, Escape, GutterStyle, Input, Replace, Search},
+    ActiveTheme, Size as InputSize, Theme,
+    input::{Editor, GutterStyle, Replace, Search},
 };
 use gpui_kit_assets::IconName as I;
 
@@ -69,53 +68,12 @@ impl Source {
         }
     }
 
-    fn dismiss_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.show_line || !self.can_find(cx) {
-            return;
-        }
-        self.show_line = false;
-        self.resume_focus(window, cx);
-        cx.notify();
-        cx.stop_propagation();
-    }
-
     pub(super) fn has_text(&self, cx: &App) -> bool {
         self.document.read(cx).content.has_text()
     }
 
     pub(super) fn editable(&self, cx: &App) -> bool {
         self.document.read(cx).active() && self.buffer(cx).editable() && self.editing_allowed(cx)
-    }
-
-    fn line_prompt(&self, cx: &Context<Self>) -> Div {
-        let valid = parse_position(&self.line.read(cx).value()).is_some();
-        row()
-            .px(px(8.))
-            .py(px(4.))
-            .gap(px(6.))
-            .child("Go to")
-            .child(
-                div().min_w_0().flex_1().child(
-                    Input::new(&self.line)
-                        .small()
-                        .aria_label("Line number and optional column"),
-                ),
-            )
-            .child(
-                Button::new("cancel-jump")
-                    .small()
-                    .ghost()
-                    .label("Cancel")
-                    .on_click(cx.listener(|this, _, win, cx| this.dismiss_line(win, cx))),
-            )
-            .child(
-                Button::new("jump")
-                    .small()
-                    .primary()
-                    .label("Go")
-                    .disabled(!valid)
-                    .on_click(cx.listener(|this, _, win, cx| this.go(win, cx))),
-            )
     }
 
     fn issue(
@@ -294,14 +252,6 @@ impl Render for Source {
                         this.find(true, win, cx);
                         cx.stop_propagation();
                     }))
-            })
-            .when(self.show_line && self.can_find(cx), |view| {
-                view.capture_action(cx.listener(|this, _: &Escape, win, cx| {
-                    if !this.line.read(cx).is_composing() {
-                        this.dismiss_line(win, cx);
-                    }
-                }))
-                .child(self.line_prompt(cx))
             })
             .when_some(self.active_find(cx), |view, search| {
                 view.capture_action(cx.listener(Self::dismiss_find))

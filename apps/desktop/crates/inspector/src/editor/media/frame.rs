@@ -6,6 +6,34 @@ use gpui::{App, Focusable, Pixels, Size, Window, px};
 use gpui_component::input::Rope;
 
 impl FilePane {
+    pub fn line_frame_visible(
+        &self,
+        client: &desktop_core::Client,
+        path: &str,
+        field: &gpui::FocusHandle,
+        window: &Window,
+        cx: &App,
+    ) -> Result<bool> {
+        let source = self.frame_source(path, cx)?.read(cx);
+        let input = source.line.read(cx);
+        ensure!(
+            client.is_worktree_preview()
+                && client.verified_server_id().is_some()
+                && source.matches_frame(client, path, cx)
+                && !source.covered
+                && source.lightbox.is_none()
+                && source.line_dialog.is_some()
+                && input.focus_handle(cx) == *field
+                && field.is_focused(window)
+                && input.value().is_empty(),
+            "The Go to Line dialog changed."
+        );
+        let bounds = input.input_bounds();
+        Ok(field.is_rendered(window)
+            && has_area(bounds.size)
+            && window.fully_visible_bounds().contains(&bounds.center()))
+    }
+
     pub fn prepare_source_frame(&self, path: &str, window: &Window, cx: &App) -> Result<bool> {
         let source = self.frame_source(path, cx)?.read(cx);
         ensure!(

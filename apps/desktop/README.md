@@ -109,6 +109,8 @@ In the app, starred models appear first. Other models keep their provider order.
 
 Use `--bots` for the first active worktree bot. Add `--thread <uuid>` to open a thread linked from its loaded conversation. Both accept window and sidebar options and wait for the conversation and visible artwork. Add `--draft-stdin`, `--attachment <path>`, or both to inspect the compact composer of an active bot. These options require a bot home and cannot be used with `--thread`. An empty roster shows the Bots home unless a thread or draft was requested. This requires a verified local development server. The frame neither marks the chat read nor sends messages. A capture can contain private bot conversations.
 
+In an open text file, press ⌃G to jump to a line. The dialog also accepts `line:column`. Cancel returns to the previous field. To capture the dialog, use `node apps/desktop/dev.mjs frame --worktree --tab "file:$PANE_ID" --go-to-line --output tmp/evidence/line-rust.png`.
+
 To capture Find, pipe a nonblank UTF-8 query of up to 512 bytes without a trailing newline. Use a local chat ID or `--tab "file:$PANE_ID"`. A file capture advances to the first match when available. The query appears in the PNG.
 
 ```sh

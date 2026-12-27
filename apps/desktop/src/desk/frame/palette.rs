@@ -16,6 +16,17 @@ impl Desk {
             "The worktree cannot open the requested overlay."
         );
         let content = window.focused(cx).context("Missing worktree focus.")?;
+        if spec.go_to_line {
+            ensure!(
+                self.dispatch_document(desktop_inspector::Document::GoToLine, window, cx),
+                "Go to Line is unavailable for this file."
+            );
+            let field = window
+                .focused(cx)
+                .filter(|focus| *focus != content)
+                .context("Go to Line did not take focus.")?;
+            return Ok(FrameOverlay::Line(field));
+        }
         if spec.wants_find() {
             self.perform(Command::Find, window, cx);
             return FrameFind::opened(content, window, cx).map(FrameOverlay::Find);
@@ -41,10 +52,20 @@ impl Desk {
                 && self.context_menu.is_none()
                 && !cx.has_active_drag()
                 && !window.has_active_prompt()
-                && !window.has_active_dialog(cx),
+                && window.has_active_dialog(cx) == matches!(overlay, FrameOverlay::Line(_)),
             "The requested overlay is obscured."
         );
         match overlay {
+            FrameOverlay::Line(field) => {
+                let Some(super::Content::File(pane, file)) =
+                    self.current().and_then(|p| self.views.get(&p.id))
+                else {
+                    anyhow::bail!("Go to Line lost the selected file.");
+                };
+                let path = pane.resource_id.as_deref().context("Missing local file.")?;
+                file.read(cx)
+                    .line_frame_visible(&self.client, path, field, window, cx)
+            }
             FrameOverlay::Find(find) => {
                 ensure!(self.frame_unobscured(window, cx), "Find is obscured.");
                 find.visible(window)
@@ -73,7 +94,8 @@ impl Desk {
                 && self.panels.visible(Side::Sidebar, &self.state) == spec.sidebar_visible(),
             "The worktree behind the requested overlay changed."
         );
-        Ok(self.focus.is_rendered(window) && self.focus.contains_focused(window, cx))
+        Ok(self.focus.is_rendered(window)
+            && (self.focus.contains_focused(window, cx) || spec.go_to_line))
     }
 }
 

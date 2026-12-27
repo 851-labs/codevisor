@@ -9,12 +9,20 @@ use gpui::{
     ElementId, FocusHandle, IntoElement, RenderOnce, SharedString, StyleRefinement, Styled,
 };
 use gpui_component::{
-    Disableable, IconNamed, Sizable,
+    ActiveTheme, Disableable, IconNamed, Sizable,
     button::{Button, ButtonVariant, ButtonVariants},
 };
 use std::rc::Rc;
 
 type Listener = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+pub fn focus_ring(control: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    control.focus_visible(|s| s.opacity(1.).border_2().border_color(cx.theme().ring))
+}
+
+pub fn keyboard_button(control: Stateful<Div>, cx: &App) -> Stateful<Div> {
+    focus_ring(control.tab_index(0), cx)
+}
 
 pub trait Activate {
     fn on_activate(self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self;
