@@ -174,7 +174,7 @@ const decodeSession = async (
   return loaded
 }
 
-type LoadedSession = Awaited<ReturnType<typeof loadSession>>
+export type LoadedSession = Awaited<ReturnType<typeof loadSession>>
 
 export const saveSessionValues = async (
   tx: CloudQueries,

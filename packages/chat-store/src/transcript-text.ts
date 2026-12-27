@@ -1,7 +1,7 @@
 import type { TranscriptBodyResource } from "@codevisor/api"
 import { Effect } from "effect"
 
-import type { ChatRows } from "./chat-rows.js"
+import type { ChatEntryRow, ChatRows } from "./chat-rows.js"
 import { payloadGeneration } from "./json-column.js"
 
 export const transcriptTextBlockSize = 8192
@@ -72,19 +72,25 @@ export const transcriptTextResource = (rows: ChatRows, itemId: string, key: stri
     const entry = yield* rows.entry(itemId, key)
     if (entry === undefined) return undefined
     const last = yield* rows.lastTextChunk(itemId, key)
-    const resource: TranscriptBodyResource = {
-      itemId,
-      entryKey: key,
-      fields: [
-        {
-          name: "text",
-          revision: entry.revision,
-          encoding: "text",
-          sizeBytes: entry.textLength * 2,
-          pageCount: last === undefined ? 0 : last.position + 1,
-          generation: payloadGeneration(entry.payload, entry.revision)
-        }
-      ]
-    }
-    return resource
+    return textResourceForEntry(itemId, key, entry, last === undefined ? 0 : last.position + 1)
   })
+
+export const textResourceForEntry = (
+  itemId: string,
+  entryKey: string,
+  entry: Pick<ChatEntryRow, "revision" | "textLength" | "payload">,
+  pageCount: number
+): TranscriptBodyResource => ({
+  itemId,
+  entryKey,
+  fields: [
+    {
+      name: "text",
+      revision: entry.revision,
+      encoding: "text",
+      sizeBytes: entry.textLength * 2,
+      pageCount,
+      generation: payloadGeneration(entry.payload, entry.revision)
+    }
+  ]
+})

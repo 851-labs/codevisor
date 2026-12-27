@@ -1,12 +1,13 @@
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
-import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql } from "drizzle-orm"
+import { and, desc, eq, inArray, isNotNull, lt, sql } from "drizzle-orm"
 import { Hono } from "hono"
 
 import type { CloudEnv } from "../env.js"
 import { callerOf } from "../sandboxes/caller.js"
 import { SandboxFailure } from "../sandboxes/errors.js"
 import { attentionSummary } from "./chat-attention.js"
+import { sealedBodyPage } from "./chat-body.js"
 
 const pageStateKeys = ["available_commands_update", "config_option_update", "current_mode_update"]
 
@@ -63,9 +64,7 @@ chatReadRoutes.get("/api/chats/:chatId/items/:itemId/bodies/:entryKey/:field", a
     await ownedChat(c.env, c.req.raw.headers, chatId)
     const from = position(c.req.query("position"))
     if (from === undefined) return c.json({ error: "position must be a page number" }, 400)
-    let page: object | undefined
-    if (field === "text") page = await textBodyPage(c.env, chatId, itemId, entryKey, from)
-    else page = await fieldBodyPage(c.env, chatId, itemId, entryKey, field, from)
+    const page = await sealedBodyPage(c.env.DB, chatId, itemId, entryKey, field, from)
     if (page === undefined) return c.json({ error: "No such page" }, 404)
     return c.json(page)
   } catch (cause) {
@@ -73,93 +72,6 @@ chatReadRoutes.get("/api/chats/:chatId/items/:itemId/bodies/:entryKey/:field", a
     throw cause
   }
 })
-
-const textBodyPage = async (
-  env: CloudEnv,
-  chatId: string,
-  itemId: string,
-  entryKey: string,
-  from: number
-) => {
-  const entry = schema.cloudChatEntry
-  const [owner] = await env.DB.select({
-    revision: entry.revision,
-    sealed: entry.sealed,
-    category: entry.category
-  })
-    .from(entry)
-    .where(and(eq(entry.chatId, chatId), eq(entry.itemId, itemId), eq(entry.entryKey, entryKey)))
-  if (owner === undefined || (owner.category !== "text" && owner.category !== "plan"))
-    return undefined
-  const chunk = schema.cloudChatTextChunk
-  const chunks = await env.DB.select({ position: chunk.position, sealed: chunk.sealed })
-    .from(chunk)
-    .where(
-      and(
-        eq(chunk.chatId, chatId),
-        eq(chunk.itemId, itemId),
-        eq(chunk.entryKey, entryKey),
-        gte(chunk.position, from)
-      )
-    )
-    .orderBy(asc(chunk.position))
-    .limit(2)
-  const [first, next] = chunks
-  if (first === undefined) return undefined
-  return {
-    encoding: "text" as const,
-    entryRevision: owner.revision,
-    sealedEntry: owner.sealed,
-    position: first.position,
-    sealed: first.sealed,
-    ...(next === undefined ? {} : { nextPosition: next.position })
-  }
-}
-
-const fieldBodyPage = async (
-  env: CloudEnv,
-  chatId: string,
-  itemId: string,
-  entryKey: string,
-  field: string,
-  from: number
-) => {
-  const body = schema.cloudChatBodyField
-  const [owner] = await env.DB.select({ revision: body.revision, encoding: body.encoding })
-    .from(body)
-    .where(
-      and(
-        eq(body.chatId, chatId),
-        eq(body.itemId, itemId),
-        eq(body.entryKey, entryKey),
-        eq(body.field, field)
-      )
-    )
-  if (owner === undefined) return undefined
-  const chunk = schema.cloudChatBodyChunk
-  const chunks = await env.DB.select({ position: chunk.position, sealed: chunk.sealed })
-    .from(chunk)
-    .where(
-      and(
-        eq(chunk.chatId, chatId),
-        eq(chunk.itemId, itemId),
-        eq(chunk.entryKey, entryKey),
-        eq(chunk.field, field),
-        gte(chunk.position, from)
-      )
-    )
-    .orderBy(asc(chunk.position))
-    .limit(2)
-  const [first, next] = chunks
-  if (first === undefined) return undefined
-  return {
-    encoding: owner.encoding === "json" ? ("json" as const) : ("text" as const),
-    revision: owner.revision,
-    position: first.position,
-    sealed: first.sealed,
-    ...(next === undefined ? {} : { nextPosition: next.position })
-  }
-}
 
 chatReadRoutes.get("/api/chats/:chatId/items", async (c) => {
   try {

@@ -1,6 +1,11 @@
 import type { TranscriptBodyPage, TranscriptBodyResource } from "@codevisor/api"
 import type { JsonRecord } from "@codevisor/chat-store"
-import { parseJsonObject, payloadGeneration } from "@codevisor/chat-store"
+import {
+  inlineTranscriptFields,
+  parseJsonObject,
+  payloadGeneration,
+  textResourceForEntry
+} from "@codevisor/chat-store"
 import type Database from "better-sqlite3"
 
 import { integer, literal, optional, rowReader, text } from "./row-reader.js"
@@ -126,30 +131,8 @@ export const transcriptTextResource = (
 ): TranscriptBodyResource | undefined => {
   const entry = textResourceEntry(db, itemId, key)
   if (entry === undefined) return undefined
-  return {
-    itemId,
-    entryKey: key,
-    fields: [
-      {
-        name: "text",
-        revision: entry.revision,
-        encoding: "text",
-        sizeBytes: entry.textLength * 2,
-        pageCount: entry.pageCount,
-        generation: payloadGeneration(entry.payload, entry.revision)
-      }
-    ]
-  }
+  return textResourceForEntry(itemId, key, entry, entry.pageCount)
 }
-
-export const inlineTranscriptFields = (payload: JsonRecord): JsonRecord =>
-  Object.fromEntries(
-    Object.entries(payload).flatMap(([key, value]) => {
-      if (typeof value !== "object" || value === null || !("transcriptBodyField" in value))
-        return [[key, value]]
-      return "preview" in value ? [[key, value.preview]] : []
-    })
-  )
 
 interface ToolSnapshot {
   readonly payload: JsonRecord

@@ -26,7 +26,12 @@ export const nextCommand = async (machine: MachineSetup) => {
   }
 }
 
-export const uploadTurn = (machine: MachineSetup, chatId: string, finished: boolean) =>
+export const uploadEvents = (
+  machine: MachineSetup,
+  chatId: string,
+  journal: string,
+  events: ReadonlyArray<{ seq: number; kind: string; payload: unknown }>
+) =>
   SELF.fetch(`${BASE}/api/machine/chats/${chatId}/events`, {
     method: "POST",
     headers: {
@@ -34,27 +39,31 @@ export const uploadTurn = (machine: MachineSetup, chatId: string, finished: bool
       [CHAT_KEY_HEADER]: chatKey,
       "content-type": "application/json"
     },
-    body: JSON.stringify({
-      journal: finished ? "first" : "interrupted",
-      after: 0,
-      events: [
-        { seq: 1, kind: "session.updated", payload: { turnState: "started", turnId: "one" } },
-        {
-          seq: 2,
-          kind: "session.output",
-          payload: {
-            sessionUpdate: "agent_message_chunk",
-            content: { type: "text", text: "Saved the code" }
-          }
-        },
-        {
-          seq: 3,
-          kind: "session.updated",
-          payload: { turnState: "ended", turnId: "one", stopReason: "end_turn" }
-        }
-      ].slice(0, finished ? 3 : 2)
-    })
+    body: JSON.stringify({ journal, after: 0, events })
   })
+
+export const uploadTurn = (machine: MachineSetup, chatId: string, finished: boolean) =>
+  uploadEvents(
+    machine,
+    chatId,
+    finished ? "first" : "interrupted",
+    [
+      { seq: 1, kind: "session.updated", payload: { turnState: "started", turnId: "one" } },
+      {
+        seq: 2,
+        kind: "session.output",
+        payload: {
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Saved the code" }
+        }
+      },
+      {
+        seq: 3,
+        kind: "session.updated",
+        payload: { turnState: "ended", turnId: "one", stopReason: "end_turn" }
+      }
+    ].slice(0, finished ? 3 : 2)
+  )
 
 export const finishTurn = (machine: MachineSetup, chatId: string) =>
   uploadTurn(machine, chatId, true)

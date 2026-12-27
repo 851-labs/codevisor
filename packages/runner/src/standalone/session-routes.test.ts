@@ -127,6 +127,25 @@ it("forwards only session operations using the runner's credentials and preserve
   expect(calls[1]?.url).toBe("https://cloud.example" + machine + "/transcript?before=2&limit=1")
 })
 
+it("forwards transcript details and body cursors only for supported reads", async () => {
+  const item = crypto.randomUUID()
+  const details = `/transcript/${item}/details?after=latest`
+  const body = `/transcript/${item}/body?key=tool%3Aa%2Fb&field=rawOutput&position=2`
+  const { calls, url } = await serve(() => ({ revision: 7 }))
+  for (const path of [details, body]) {
+    const response = await fetch(url + path)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    expect(await response.json()).toEqual({ revision: 7 })
+  }
+  expect((await fetch(url + details, { method: "POST" })).status).toBe(404)
+  expect((await fetch(url + "/transcript/" + item + "/events")).status).toBe(404)
+  expect(calls.map((request) => request.url)).toEqual([
+    "https://cloud.example" + machine + details,
+    "https://cloud.example" + machine + body
+  ])
+})
+
 it("catches up from the last seen revision, streams committed uploads and requests a snapshot on gaps", async () => {
   let revision = 3
   const { socketAt, post } = await serve((url) => {

@@ -1,8 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 
+import { transcriptDetailCursor } from "@codevisor/chat-store"
+
 import { HttpFailure, matchRoute, matchRouteParams, run, writeJson } from "../server-context.js"
 import type { CodevisorServerServices, RouteState } from "../server-context.js"
-import { field } from "../unknown-values.js"
 import { withAutoResume } from "./auto-resume-routes.js"
 import { routeParam } from "./route-params.js"
 import { withUpdateGate } from "./update-gate.js"
@@ -133,7 +134,7 @@ const readTranscriptDetails = async (
   itemId: string
 ): Promise<void> => {
   const after = url.searchParams.get("after") ?? undefined
-  if (!validTranscriptDetailCursor(after)) {
+  if (!transcriptDetailCursor(after)) {
     writeJson(response, 400, { error: "Invalid transcript detail cursor" })
     return
   }
@@ -142,22 +143,4 @@ const readTranscriptDetails = async (
     throw new HttpFailure(404, `Transcript item not found: ${itemId}`)
   }
   writeJson(response, 200, details)
-}
-
-const validTranscriptDetailCursor = (after: string | undefined): boolean => {
-  if (after !== undefined && after !== "latest") {
-    try {
-      const cursor: unknown = JSON.parse(Buffer.from(after, "base64url").toString())
-      const reverse = field(cursor, "reverse")
-      if (
-        !Number.isSafeInteger(field(cursor, "position")) ||
-        typeof field(cursor, "key") !== "string" ||
-        (reverse !== undefined && typeof reverse !== "boolean")
-      )
-        throw new Error("Invalid cursor")
-    } catch {
-      return false
-    }
-  }
-  return true
 }

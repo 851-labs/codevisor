@@ -21,7 +21,9 @@ import { z } from "zod"
 
 import { requireMachine, type MachineEnv } from "../machine-auth.js"
 import { answerFailure, SandboxFailure } from "../sandboxes/errors.js"
+import { sessionBody } from "./chat-body.js"
 import { sendCommand } from "./chat-command-routes.js"
+import { sessionDetails } from "./chat-details.js"
 import { sendChatPrompt } from "./chat-prompt-routes.js"
 import { promptQueue } from "./chat-prompts.js"
 import { afterCommit, decodedKey } from "./chat-routes.js"
@@ -167,6 +169,27 @@ machineSessionRoutes.get(`${sessionPath}/transcript`, (c) =>
         c.req.query("before"),
         c.req.query("limit")
       )
+    )
+  )
+)
+
+machineSessionRoutes.get(`${sessionPath}/transcript/:itemId/details`, (c) =>
+  respond(c, (access) =>
+    c.env.DB.transaction(async (tx) =>
+      sessionDetails(
+        tx,
+        await loadSession(tx, access, "share"),
+        c.req.param("itemId"),
+        c.req.query("after")
+      )
+    )
+  )
+)
+
+machineSessionRoutes.get(`${sessionPath}/transcript/:itemId/body`, (c) =>
+  respond(c, (access) =>
+    c.env.DB.transaction(async (tx) =>
+      sessionBody(tx, await loadSession(tx, access, "share"), c.req.param("itemId"), c.req.query())
     )
   )
 )
