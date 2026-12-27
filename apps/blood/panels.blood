@@ -1,5 +1,37 @@
 namespace codevisor
 
+@derive(Copy, Eq) enum Drawer { Closed, Sidebar, Inspector }
+
+fn dismiss_drawer(mut s: State) {
+    s.drawer = .Closed
+    sync_inspector(mut s)
+}
+
+fn toggle_sidebar(mut s: State) {
+    if s.compact_sidebar {
+        s.drawer = if s.drawer == .Sidebar { .Closed } else { .Sidebar }
+        sync_inspector(mut s)
+    } else { s.sidebar = !s.sidebar }
+}
+
+fn toggle_files(mut s: State) {
+    if s.files_panel.root.is_empty() { return }
+    if s.compact_inspector {
+        s.drawer = if s.drawer == .Inspector { .Closed } else { .Inspector }
+    } else { s.inspector_open = !s.inspector_open }
+    sync_inspector(mut s)
+}
+
+fn resize_panels(mut s: State, width: f32) {
+    if width <= 0.0 { return }
+    s.compact_sidebar = sidebar_collapsed(s, width)
+    s.compact_inspector = inspector_collapsed(s, width)
+    if (s.drawer == .Sidebar && !s.compact_sidebar) || (s.drawer == .Inspector && !s.compact_inspector) {
+        s.drawer = .Closed
+    }
+    sync_inspector(mut s)
+}
+
 fn sidebar_collapsed(s: State, width: f32) -> bool {
     width < 720.0 || (s.compact_sidebar && width <= 760.0)
 }
@@ -8,18 +40,23 @@ fn inspector_collapsed(s: State, width: f32) -> bool {
     width < 960.0 || (s.compact_inspector && width <= 1000.0)
 }
 
+priv const DRAWER_DIM: f32 = 0.12
+
 fn panel_surface(colors: Palette, drawer: bool, mut v: ui.View<Msg>) -> ui.StyleId {
     let base = ui.Style { bg: .Some(ink(colors.panel)), clip_children: true }
     v.style(if drawer {
-        ui.Style { radius: 12.0, shadow_blur: 18.0, shadow_alpha: 0.22, shadow_dy: 6.0, blocks_input: true, ..base }
+        let surface = ink(colors.surface).over_srgb(ink(0), DRAWER_DIM)
+        ui.Style { radius: 12.0, shadow_blur: 36.0, shadow_alpha: soft_shadow(surface, 0.22), shadow_dy: 6.0, blocks_input: true, ..base }
     } else { base })
 }
 
 fn panel_drawer(s: State, width: f32, trailing: bool, mut v: ui.View<Msg>) {
     let cover = v.style(ui.Style { overlay: true, blocks_input: true })
-    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.12)) })
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, black_opacity(ink(s.colors.surface), DRAWER_DIM))) })
     v.stack("drawer", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
         v.key(.Escape, ui.Mods {}, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
+        v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
+        if !s.files_panel.root.is_empty() { v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles) }
         if !trailing { navigation_keys(s, true, mut v) }
         v.rect("dismiss", ui.Box { w: .Fill, h: .Fill, style: shade })
         v.on_click(if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })

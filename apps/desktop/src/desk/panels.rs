@@ -1,10 +1,15 @@
-use super::{Desk, inspect::Details};
-use crate::profile::ServerState;
+use super::{Desk, inspect::Details, sidebar::SidebarButton};
+use crate::{
+    controls::{keyboard_button, tool},
+    profile::ServerState,
+};
+use desktop_inspector::InspectorTab;
 use desktop_ui::column;
 use gpui::{
     BoxShadow, Context, Div, DragMoveEvent, EntityId, Render, Stateful, Window, black, div,
     prelude::*, px,
 };
+use gpui_kit_assets::IconName;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Side {
@@ -12,9 +17,24 @@ pub(super) enum Side {
     Inspector,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Header {
+    Titlebar,
+    DrawerModePicker,
+}
+
 use Side::*;
 
 impl Side {
+    pub(super) fn action_title(self, visible: bool) -> &'static str {
+        match (self, visible) {
+            (Sidebar, true) => "Hide Sidebar",
+            (Sidebar, false) => "Show Sidebar",
+            (Inspector, true) => "Hide Inspector",
+            (Inspector, false) => "Show Inspector",
+        }
+    }
+
     fn bounds(self) -> (f32, f32) {
         match self {
             Sidebar => (260., 360.),
@@ -31,18 +51,18 @@ impl Side {
         width.clamp(min, max)
     }
 
-    fn threshold(self) -> f32 {
+    pub(super) const fn threshold(self) -> u16 {
         match self {
-            Sidebar => 720.,
-            Inspector => 960.,
+            Sidebar => 720,
+            Inspector => 960,
         }
     }
 
     fn docked(self, width: f32, docked: bool) -> bool {
         if docked {
-            width >= self.threshold()
+            width >= f32::from(self.threshold())
         } else {
-            width > self.threshold() + 40.
+            width > f32::from(self.threshold()) + 40.
         }
     }
 
@@ -110,6 +130,16 @@ impl Panels {
             Sidebar => state.sidebar,
             Inspector => state.inspector,
         }
+    }
+
+    pub(super) fn header(self, side: Side, state: &ServerState) -> Option<Header> {
+        if !self.visible(side, state) {
+            return None;
+        }
+        if self.docks(side) {
+            return Some(Header::Titlebar);
+        }
+        (side == Sidebar).then_some(Header::DrawerModePicker)
     }
 
     fn set(&mut self, side: Side, visible: bool, state: &mut ServerState) {
@@ -227,12 +257,16 @@ impl Desk {
     }
 
     pub(super) fn inspector_panel(&self, details: &Details, width: f32, cx: &Context<Self>) -> Div {
+        let header = self.panels.header(Inspector, &self.state);
+        let drawer_search = header.is_none() && details.view.read(cx).tab() == InspectorTab::Files;
         column()
             .h_full()
             .w(px(width))
             .flex_none()
             .bg(crate::appearance::sidebar(cx))
-            .child(self.inspector_header(details, cx))
+            .when(header.is_some(), |panel| {
+                panel.child(self.inspector_header(details, cx))
+            })
             .child(
                 div()
                     .w_full()
@@ -240,6 +274,26 @@ impl Desk {
                     .min_h_0()
                     .child(details.view.clone()),
             )
+            .when(drawer_search, |panel| {
+                panel.child(self.file_search_button(cx).ml_auto().mr(px(7.)).mb(px(6.)))
+            })
+    }
+
+    pub(super) fn file_search_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+        tool(
+            "find-files",
+            "Search files and show file actions",
+            IconName::Search,
+            cx,
+        )
+        .map(|button| keyboard_button(button, cx))
+        .on_sidebar_action(cx, |desk, _, window, cx| {
+            if let Some(details) = &desk.inspector {
+                details
+                    .view
+                    .update(cx, |view, cx| view.search_files(window, cx));
+            }
+        })
     }
 
     pub(super) fn drawer(
@@ -277,6 +331,43 @@ impl Desk {
             .child(panel);
         Some(div().absolute().inset_0().child(backdrop).child(content))
     }
+}
+
+#[test]
+fn compact_drawers_replace_only_their_own_titlebars() {
+    let mut state = ServerState {
+        sidebar: true,
+        inspector: true,
+        inspector_width: 300.,
+        ..Default::default()
+    };
+    let mut panels = Panels::new(1080.);
+    assert_eq!(panels.header(Sidebar, &state), Some(Header::Titlebar));
+    assert_eq!(panels.header(Inspector, &state), Some(Header::Titlebar));
+
+    panels.set(Sidebar, false, &mut state);
+    panels.update(680.);
+    panels.set(Sidebar, true, &mut state);
+    panels.update(740.);
+    assert_eq!(
+        panels.header(Sidebar, &state),
+        Some(Header::DrawerModePicker)
+    );
+
+    panels.set(Inspector, true, &mut state);
+    assert_eq!(panels.header(Sidebar, &state), None);
+    assert!(panels.visible(Inspector, &state));
+    assert_eq!(panels.header(Inspector, &state), None);
+
+    panels.update(980.);
+    assert_eq!(panels.header(Sidebar, &state), None);
+    panels.set(Sidebar, true, &mut state);
+    assert_eq!(panels.header(Sidebar, &state), Some(Header::Titlebar));
+    assert!(panels.visible(Inspector, &state));
+    assert_eq!(panels.header(Inspector, &state), None);
+
+    panels.update(1080.);
+    assert_eq!(panels.header(Inspector, &state), Some(Header::Titlebar));
 }
 
 #[cfg(test)]

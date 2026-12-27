@@ -22,6 +22,7 @@ namespace codevisor
     file: Option<Reply> = .None
     folder: Option<Reply> = .None
     sidebar: bool = true
+    sidebar_drawer: bool = false
     width: u64 = 1280
     height: u64 = 820
     scale: u64 = 1
@@ -83,6 +84,7 @@ fn preset(mut s: State, harness: str, model: str, effort: str) -> bool {
 
 fn prepare_frame(mut s: State, frame: Frame) -> bool {
     s.sidebar = frame.sidebar
+    resize_panels(mut s, frame.width.to_f32())
     if frame.page is .Some && !frame.harness.is_empty() { return false }
     if !preset(mut s, frame.harness, frame.model, frame.effort) { return false }
     if frame.page is .Some(page) && !place_page(mut s, page) { return false }
@@ -146,6 +148,11 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         s.files_panel.read.reply = .Some(folder.clone())
         finish_files(mut s.files_panel)
         if !s.files_panel.loaded { return false }
+    }
+    if frame.sidebar_drawer {
+        if !s.compact_sidebar || !s.sidebar || s.menu != .Closed || !frame.lightbox.is_empty() || s.files_panel.visible { return false }
+        toggle_sidebar(mut s)
+        return s.drawer == .Sidebar
     }
     true
 }

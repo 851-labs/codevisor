@@ -15,6 +15,7 @@ import { parseArgs } from "node:util"
 
 const maxChoiceLength = 512
 const maxDraftBytes = 16 * 1024
+const sidebarDockWidth = 720
 
 function parseFrameArgs(args) {
   return parseArgs({
@@ -35,6 +36,7 @@ function parseFrameArgs(args) {
       tools: { type: "boolean" },
       "above-bottom": { type: "string" },
       "hide-sidebar": { type: "boolean" },
+      "sidebar-drawer": { type: "boolean", multiple: true },
       inspector: { type: "boolean" },
       dark: { type: "boolean" },
       timings: { type: "boolean" },
@@ -57,11 +59,13 @@ function frameFlags(args) {
 }
 
 export function frameOptions(args, record) {
-  const { tab: tabs, models, ...flags } = frameFlags(args)
+  const flags = frameFlags(args)
+  const { tab: tabs, models } = flags
   const values = { ...flags, tab: tabs?.at(-1) }
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
+  const sidebarDrawer = sidebarDrawerRequested(values)
   if (models && models.length !== 1) throw new Error("Use --models once.")
   if (models && tabs) throw new Error("--models requires New Chat and cannot be used with --tab.")
   const launch = newChatChoice(values)
@@ -104,6 +108,9 @@ export function frameOptions(args, record) {
   if (!size || width < 420 || height < 320 || width > 2560 || height > 1600) {
     throw new Error("Choose --size between 420x320 and 2560x1600.")
   }
+  if (sidebarDrawer && width >= sidebarDockWidth) {
+    throw new Error(`--sidebar-drawer requires a width below ${sidebarDockWidth} logical points.`)
+  }
   if (!/^[12]$/.test(values.scale)) throw new Error("Choose --scale 1 or 2.")
   const output = resolve(values.output ?? "")
   if (extname(output) !== ".png" || existsSync(output))
@@ -131,6 +138,7 @@ export function frameOptions(args, record) {
       tools: !!values.tools,
       aboveBottom: Number(offset),
       sidebar: !values["hide-sidebar"],
+      ...(sidebarDrawer ? { sidebarDrawer } : {}),
       inspector: !!values.inspector,
       dark: !!values.dark,
       ...(values.timings ? { timings: true } : {}),
@@ -140,6 +148,16 @@ export function frameOptions(args, record) {
       output
     }
   }
+}
+
+function sidebarDrawerRequested(values) {
+  const drawer = values["sidebar-drawer"]
+  if (!drawer) return false
+  if (drawer.length !== 1) throw new Error("Use --sidebar-drawer once.")
+  for (const flag of ["hide-sidebar", "inspector", "models", "lightbox"]) {
+    if (values[flag]) throw new Error(`--sidebar-drawer cannot be used with --${flag}.`)
+  }
+  return true
 }
 
 function draftImage(values, tabs) {

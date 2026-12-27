@@ -11,6 +11,7 @@ enum Msg {
     RemoveAttachment { target: Option<u64>, id: str }
     HideFileWarning
     ToggleSidebar
+    ResizePanels { width: f32 }
     ToggleFiles
     Inspect { section: Section }
     ScrollSections
@@ -68,7 +69,8 @@ struct State {
     automatic_appearance: bool = false
     compact_inspector: bool = false
     compact_sidebar: bool = false
-    sidebar_drawer: bool = false
+    drawer: Drawer = .Closed
+    inspector_open: bool = false
     sidebar: bool = true
     collapsed: Vec<str> = []
     bots: bool = false
@@ -109,8 +111,10 @@ struct State {
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if showing_picture(s) && !gallery_allows(msg) { return move cmds }
-    if s.menu == .Harnesses && !harness_action(msg) && !(msg is .ClearFenceCopy) { return move cmds }
+    if !(msg is .ResizePanels) {
+        if showing_picture(s) && !gallery_allows(msg) { return move cmds }
+        if s.menu == .Harnesses && !harness_action(msg) && !(msg is .ClearFenceCopy) { return move cmds }
+    }
     match move msg {
         .CloseWindow => cmds.quit()
         .CloseDocument { workspace, route } => close_document(mut s, workspace, route, mut cmds)
@@ -142,24 +146,26 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .EntireFile { route } => {
             if viewing_file(s) && s.reader.wanted == route { s.reader.line = 0 }
         }
-        .ToggleSidebar => {
-            if s.compact_sidebar {
-                if s.files_panel.visible { toggle_files(mut s) }
-                s.sidebar_drawer = !s.sidebar_drawer
-            } else { s.sidebar = !s.sidebar }
-        }
-        .ToggleFiles => {
-            s.sidebar_drawer = false
-            toggle_files(mut s)
+        .ToggleSidebar => toggle_sidebar(mut s)
+        .ToggleFiles => toggle_files(mut s)
+        .ResizePanels { width } => {
+            resize_panels(mut s, width)
+            if s.files_panel.visible && !s.files_panel.read.wanted.is_empty() {
+                cmds.after(std.time.millis(0), .Poll)
+            }
         }
         .Inspect { section } => select_section(mut s.files_panel, section)
         .ScrollSections => s.files_panel.leading = !s.files_panel.leading
         .Tree { row, action } => tree_action(mut s, row, move action, mut cmds)
         .ReloadFiles => reload_files(mut s.files_panel)
         .Mode { bots } => {
+            if s.menu != .Closed || bots == s.bots { return move cmds }
             s.bots = bots
             request(mut s)
-            s.menu = .Closed
+            if !bots && s.drawer == .Closed {
+                if s.workspace is .None { cmds.focus(draft_id(.None)) }
+                else { s.focus_launch = .Some(s.generation) }
+            }
         }
         .Open { menu } => open_menu(mut s, menu, mut cmds)
         .Filter { query } => {
@@ -203,7 +209,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Navigate { step } => navigate(mut s, step, mut cmds)
         .ToggleSection { key } => toggle_section(mut s, key)
         .Workspace { id, tab } => {
-            s.sidebar_drawer = false
+            dismiss_drawer(mut s)
             select_destination(mut s, id, tab)
         }
         .Poll => {}
@@ -281,11 +287,12 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 priv fn content(s: State, mut v: ui.View<Msg>) {
     let width = v.width()
     let height = v.height()
-    let inspector = s.files_panel.visible
-    let drawer = inspector && inspector_collapsed(s, width)
+    let compact = inspector_collapsed(s, width)
+    let inspector = s.files_panel.visible && !compact
+    let drawer = s.drawer == .Inspector && s.files_panel.visible && compact
     let visible = s.sidebar && !sidebar_collapsed(s, width)
     let inset: f32 = if visible { 270.0 } else { 0.0 }
-    let detail: f32 = if inspector && !drawer { 260.0 } else { 0.0 }
+    let detail: f32 = if inspector { 260.0 } else { 0.0 }
     let main_width = width - inset - detail
     let root = v.style(ui.Style { bg: .Some(ink(s.colors.surface)) })
     v.row("content", ui.Box { h: .Fill, style: root }) { mut v =>
@@ -308,16 +315,16 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if inspector && !drawer { files_panel(s, detail, mut v) }
+        if inspector { files_panel(s, detail, mut v) }
     }
-    if drawer || (s.sidebar_drawer && sidebar_collapsed(s, width)) { panel_drawer(s, width, drawer, mut v) }
+    if drawer || (s.drawer == .Sidebar && sidebar_collapsed(s, width)) { panel_drawer(s, width, drawer, mut v) }
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
     if !s.files_panel.root.is_empty() {
         v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles)
     }
     if !showing_picture(s) { document_close_key(s, mut v) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
-    if !s.sidebar_drawer && !drawer { navigation_keys(s, visible, mut v) }
+    if s.drawer == .Closed { navigation_keys(s, visible, mut v) }
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
 }
 

@@ -42,3 +42,22 @@ test "template masks use the current tint without changing transparency" {
         assert light[i * 4 + 3] == mask[i] && dark[i * 4 + 3] == mask[i]
     }
 }
+
+test "dimmed windows reproduce the encoded shade in light and dark appearances" {
+    for dark in [false, true] {
+        let surface = ink(palette(dark).surface)
+        for opacity in [0.12f32, 0.5f32] {
+            let alpha = black_opacity(surface, opacity)
+            let target = surface.over_srgb(ink(0), opacity)
+            let after = ui.linear_to_srgb_u8(surface.g * (1.0 - alpha)).to_u64()
+            let expected = ui.linear_to_srgb_u8(target.g).to_u64()
+            assert after <= expected + 1 && expected <= after + 1
+            assert alpha > opacity && alpha < 1.0
+        }
+        let shadow = soft_shadow(surface, 0.22)
+        assert shadow > 0.22 && shadow < 0.5
+    }
+    assert black_opacity(ink(0), 0.5) == 0.5
+    assert black_opacity(ink(0xffffff), 0.0) == 0.0
+    assert black_opacity(ink(0xffffff), 1.0) == 1.0
+}

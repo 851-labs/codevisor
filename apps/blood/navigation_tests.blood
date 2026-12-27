@@ -132,6 +132,6 @@ test "compact sidebar overlays the page without changing the docked preference" 
     let .Some(box) = scene.rect_of(drawer.child("place").child("sidebar")) else { assert false; return }
     assert box.x == 8.0 && box.w == 270.0 && box.h == 494.0
     scene.input_with(mut s, .Activate { id: drawer.child("dismiss") }, draw, on)
-    assert !s.sidebar_drawer && !s.sidebar
+    assert s.drawer != .Sidebar && !s.sidebar
     assert sidebar_collapsed(s, 760.0) && !sidebar_collapsed(s, 761.0)
 }

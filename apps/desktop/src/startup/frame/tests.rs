@@ -14,6 +14,65 @@ fn read(input: &Value) -> Result<Frame> {
     Frame::read(serde_json::to_vec(input)?.as_slice())
 }
 
+fn compact_request(dir: &tempfile::TempDir) -> Value {
+    let mut input = request(dir);
+    input["sidebar"] = json!(true);
+    input["width"] = json!(719);
+    input
+}
+
+#[test]
+fn compact_frames_keep_the_sidebar_drawer_opt_in_for_new_chat_and_local_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = compact_request(&dir);
+    input["scale"] = json!(2);
+    input["dark"] = json!(true);
+    assert!(!read(&input).unwrap().sidebar_drawer);
+
+    input["sidebarDrawer"] = json!(true);
+    assert!(read(&input).unwrap().sidebar_drawer);
+    let mut chat = input.clone();
+    chat["draft"] = json!("message");
+    for tab in [None, Some(uuid::Uuid::nil())] {
+        chat["tab"] = json!(tab);
+        let frame = read(&chat).unwrap();
+        assert!(frame.sidebar_drawer);
+        assert_eq!(frame.tab, tab);
+        assert_eq!(frame.draft.as_deref(), Some("message"));
+    }
+
+    input["file"] = json!(uuid::Uuid::nil());
+    input["preview"] = json!(true);
+    let file = read(&input).unwrap();
+    assert!(file.sidebar_drawer && file.preview);
+    assert_eq!(file.file, Some(uuid::Uuid::nil()));
+}
+
+#[test]
+fn direct_drawer_requests_reject_docked_widths_hidden_sidebars_and_competing_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = compact_request(&dir);
+    input["sidebarDrawer"] = json!(true);
+    for (key, value) in [
+        ("width", json!(720)),
+        ("width", json!(1280)),
+        ("sidebar", json!(false)),
+        ("models", json!(true)),
+        ("sidebarDrawer", json!("true")),
+        ("sidebarDrawer", Value::Null),
+    ] {
+        let mut conflict = input.clone();
+        conflict[key] = value;
+        assert!(read(&conflict).is_err(), "{key}");
+    }
+
+    input["tab"] = json!(uuid::Uuid::nil());
+    input["inspector"] = json!(true);
+    assert!(read(&input).is_err());
+    input["sidebarDrawer"] = json!(false);
+    assert!(read(&input).unwrap().inspector);
+}
+
 #[test]
 fn a_changed_server_cannot_publish_a_frame_or_leave_a_partial_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -194,6 +253,15 @@ fn a_local_attachment_can_open_the_real_preview_without_a_text_draft() {
     input["opening"] = json!(true);
     input["launch"] = json!({"harness":"studio","model":"small"});
     assert!(read(&input).unwrap().lightbox);
+
+    let mut drawer = input.clone();
+    drawer["sidebar"] = json!(true);
+    drawer["width"] = json!(540);
+    drawer["sidebarDrawer"] = json!(true);
+    assert!(read(&drawer).is_err());
+    drawer["lightbox"] = json!(false);
+    assert!(read(&drawer).unwrap().sidebar_drawer);
+
     input["attachment"] = Value::Null;
     input["draft"] = json!("text");
     assert!(read(&input).is_err());

@@ -116,11 +116,11 @@ test "navigation ignores shortcuts under a search overlay and binds inside the c
     scene.input_with(mut s, .Key { key: .Down, mods: arrows }, draw, on)
     assert s.workspace is .None && s.menu == .Models
     s.menu = .Closed
-    s.sidebar_drawer = true
+    s.drawer = .Sidebar
     scene.invalidate()
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     scene.input_with(mut s, .Key { key: .Down, mods: arrows }, draw, on)
-    assert s.workspace == .Some(0) && !s.sidebar_drawer
+    assert s.workspace == .Some(0) && s.drawer != .Sidebar
 }
 
 test "sidebar reveal follows wrap to New Chat once without cancelling later manual scroll" {
@@ -145,4 +145,32 @@ test "sidebar reveal follows wrap to New Chat once without cancelling later manu
     scene.input_with(mut s, .Wheel { x: 80.0, y: 160.0, dy: 126.0 }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.scroll_of(list) > 0.0 && !follow_sidebar(mut reading, s, mut scene)
+}
+
+test "mode shortcuts preserve the focused draft and reject input behind a picker" {
+    let s = navigation_scene()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let arrows = ui.Mods { cmd: true, opt: true }
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: draft_id(.None) }, draw, on)
+    scene.input_with(mut s, .Commit { text: "unsent" }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Left, mods: arrows }, draw, on)
+    assert s.bots && s.draft.value() == "unsent" && s.draft.selection.caret == 6
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Right, mods: arrows }, draw, on)
+    assert !s.bots && s.draft.value() == "unsent"
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Commit { text: " again" }, draw, on)
+    assert s.draft.value() == "unsent again"
+    let current = s.generation
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Right, mods: arrows }, draw, on)
+    assert !s.bots && s.generation == current
+    s.menu = .Models
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Left, mods: arrows }, draw, on)
+    assert !s.bots && s.menu == .Models
 }

@@ -159,6 +159,57 @@ test("frames default to a fresh worktree New Chat with bounded dimensions", (t) 
   })
 })
 
+test("compact frames opt into the sidebar drawer independently of display scale", (t) => {
+  const [, out] = paths(t)
+  const compact = ["--size", "719x670", "--scale", "2", "--dark"]
+  const request = (...flags) => {
+    const options = frameOptions(["--worktree", "--output", out, ...compact, ...flags], local)
+    return JSON.parse(frameInput(options, {}, -1))
+  }
+  assert.equal(Object.hasOwn(request(), "sidebarDrawer"), false)
+  assert.throws(() => request("--sidebar-drawer=false"), /--sidebar-drawer/)
+  const fresh = request("--sidebar-drawer")
+  assert.equal(fresh.sidebarDrawer, true)
+  assert.equal(fresh.sidebar, true)
+  assert.equal(fresh.inspector, false)
+  assert.equal(fresh.width, 719)
+  assert.equal(fresh.scale, 2)
+  assert.equal(fresh.dark, true)
+
+  const file = request("--tab", "file:" + tab, "--preview", "--sidebar-drawer")
+  assert.equal(file.file, tab)
+  assert.equal(file.preview, true)
+  assert.equal(file.sidebarDrawer, true)
+
+  const read = draftRequest(t)
+  const draft = "  Draft\nSecond line\n"
+  for (const id of [undefined, tab]) {
+    const target = id ? ["--tab", id] : []
+    const chat = read(draft, ...compact, "--sidebar-drawer", ...target)
+    assert.equal(chat.tab, id)
+    assert.equal(chat.draft, draft)
+    assert.equal(chat.sidebarDrawer, true)
+  }
+})
+
+test("the sidebar drawer requires one explicit request and a compact, unobstructed frame", (t) => {
+  const [, out] = paths(t)
+  const options = (...flags) =>
+    frameOptions(["--worktree", "--output", out, "--sidebar-drawer", ...flags], local)
+  assert.throws(() => options(), /--sidebar-drawer .*720/)
+  assert.throws(() => options("--size", "720x670"), /--sidebar-drawer .*720/)
+
+  const compact = ["--size", "420x320"]
+  assert.equal(options(...compact).spec.sidebarDrawer, true)
+  assert.throws(() => options(...compact, "--sidebar-drawer"), /--sidebar-drawer once/)
+  assert.throws(() => options(...compact, "--hide-sidebar"), /--sidebar-drawer .*--hide-sidebar/)
+  assert.throws(
+    () => options(...compact, "--tab", tab, "--inspector"),
+    /--sidebar-drawer .*--inspector/
+  )
+  assert.throws(() => options(...compact, "--models"), /--sidebar-drawer .*--models/)
+})
+
 test("draft stdin preserves multiline text with New Chat choices or chat controls", (t) => {
   const read = draftRequest(t)
   const draft = '\uFEFF  🐚\tfirst\r\n\n/plan "two"  \n'
@@ -382,6 +433,14 @@ test("attachment-only opening frames select one local image without reading stdi
   assert.equal(frame.spec.attachment, image)
   assert.equal(frame.spec.lightbox, true)
   assert.equal(JSON.parse(frameInput(frame, {}, -1)).draft, undefined)
+
+  const drawer = ["--size", "540x670", "--sidebar-drawer"]
+  assert.equal(render(...selected, ...attach, ...drawer).spec.sidebarDrawer, true)
+  assert.throws(
+    () => render(...selected, ...attach, "--lightbox", ...drawer),
+    /--sidebar-drawer .*--lightbox/
+  )
+
   assert.equal(render(...attach).spec.attachment, image)
   assert.throws(() => render(...attach, "--tab", tab))
   assert.throws(() => render(...attach, ...attach))

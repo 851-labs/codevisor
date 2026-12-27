@@ -57,6 +57,26 @@ const navigation = {
 }
 const values = { size: "1280x820", scale: "1" }
 
+test("compact frames must explicitly request a single sidebar drawer", async () => {
+  const compact = { ...values, size: "719x600" }
+  const args = { ...compact, "sidebar-drawer": [true] }
+  assert.equal((await frameData(compact, navigation, assert.fail)).sidebar_drawer, undefined)
+  assert.equal((await frameData(args, navigation, assert.fail)).sidebar_drawer, true)
+  for (const change of [
+    { size: "720x600" },
+    { "hide-sidebar": true },
+    { "sidebar-drawer": [true, true] },
+    { models: true },
+    { harnesses: [true] },
+    { lightbox: [true] },
+    { inspector: true }
+  ])
+    await assert.rejects(
+      frameData({ ...args, ...change }, navigation, assert.fail),
+      /--sidebar-drawer/
+    )
+})
+
 test("only an explicit appearance override produces dark comparison frames", async () => {
   const dark = await frameData({ ...values, dark: true }, navigation, assert.fail)
   const light = await frameData(values, navigation, assert.fail)

@@ -40,6 +40,9 @@ test "inspector keeps its section position when moving into a drawer" {
     assert s.files_panel.leading && s.files_panel.section == .Files
     assert scene.rect_of(strip.child("Machine")) is .Some
     assert scene.rect_of(strip.child("Files")) is .None
+    resize_panels(mut s, 500.0)
+    assert !s.files_panel.visible && s.drawer == .Closed
+    toggle_files(mut s)
     let whole = ui.Scene.new<Msg>(500.0, 820.0)
     let _ = whole.step_with(s, mut host, ui.OutlineText {}, draw)
     let strip = ui.key("root").child("drawer").child("place").child("inspector").child("sections")
@@ -113,6 +116,9 @@ test "compact file navigation reveals the preview only for a current action" {
     let file = Tab { id: "file:f", title: "Source", kind: "file" }
     s.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true, entries: [move file] })
     finish_files(mut s.files_panel)
+    resize_panels(mut s, 500.0)
+    assert !s.files_panel.visible && s.drawer == .Closed
+    toggle_files(mut s)
     let scene = ui.Scene.new<Msg>(500.0, 820.0)
     let host = ui.FakeShell {}
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
@@ -159,17 +165,25 @@ test "changing inspector sections discards late results and keeps the file tree"
 
 test "a narrow inspector overlays the content until the restore threshold and dismisses outside" {
     let s = inspecting()
-    s.compact_inspector = true
+    resize_panels(mut s, 959.0)
+    assert !s.files_panel.visible && s.inspector_open
+    toggle_files(mut s)
+    resize_panels(mut s, 1000.0)
     let host = ui.FakeShell {}
     let scene = ui.Scene.new<Msg>(1000.0, 600.0)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let .Some(main) = scene.rect_of(content_id().child("main")) else { assert false; return }
     assert main.w == 1000.0
-    let wide = ui.Scene.new<Msg>(1001.0, 600.0)
-    let _ = wide.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert wide.rect_of(content_id().child("inspector")) is .Some
+    let id = ui.key("root").child("drawer").child("place").child("inspector")
+    assert scene.rect_of(id.child("header")) is .None
+    assert scene.rect_of(id.child("sections")) is .Some
     scene.input_with(mut s, .Activate { id: ui.key("root").child("drawer").child("dismiss") }, draw, on)
     assert !s.files_panel.visible && s.reader.wanted == "home"
+    resize_panels(mut s, 1001.0)
+    assert s.files_panel.visible && s.drawer == .Closed
+    let wide = ui.Scene.new<Msg>(1001.0, 600.0)
+    let _ = wide.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert wide.rect_of(content_id().child("inspector").child("header")) is .Some
 }
 
 test "the Files tree separates its hit targets and opens from the far edge of a row" {
@@ -224,4 +238,45 @@ test "fallback and model glyphs respect their tree and sidebar slots" {
     assert declared_text(scene, sidebar.child("file")) == "cube"
     let .Some(slot) = scene.rect_of(sidebar) else { assert false; return }
     assert slot.w == 18.0 && slot.h == 14.0
+}
+
+test "resizing retires outstanding file reads and restores only the docked preference" {
+    let s = inspecting()
+    s.files_panel.read.pending = true
+    let _ = on(mut s, .ResizePanels { width: 710.0 }, ui.Cmds.new<Msg>())
+    assert s.files_panel.read.superseded && s.files_panel.read.wanted.is_empty()
+    assert s.drawer == .Closed && s.compact_sidebar && s.compact_inspector
+    let _ = on(mut s, .ResizePanels { width: 1001.0 }, ui.Cmds.new<Msg>())
+    assert s.files_panel.read.superseded && s.files_panel.read.wanted == "tree:1"
+    assert s.files_panel.visible && !s.compact_sidebar && !s.compact_inspector
+    toggle_files(mut s)
+    resize_panels(mut s, 680.0)
+    toggle_files(mut s)
+    assert s.drawer == .Inspector
+    resize_panels(mut s, 1280.0)
+    assert !s.inspector_open && !s.files_panel.visible && s.drawer == .Closed
+}
+
+test "panel commands replace an open drawer and leave the document selected" {
+    let s = inspecting()
+    resize_panels(mut s, 620.0)
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(620.0, 590.0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: true } }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.drawer == .Inspector && s.files_panel.visible
+    scene.input_with(mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.drawer == .Sidebar && !s.files_panel.visible
+    let bar = ui.key("root").child("drawer").child("place").child("sidebar").child("header")
+    assert scene.rect_of(bar.child("toggle")) is .None
+    let .Some(mode) = scene.rect_of(bar.child("mode")) else { assert false; return }
+    assert mode.x == 86.0 && mode.y == 18.0 && mode.w == 114.0
+    scene.input_with(mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true, opt: true } }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.drawer == .Inspector
+    scene.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw, on)
+    assert s.drawer == .Closed && !s.files_panel.visible && s.inspector_open
+    assert s.workspace == .Some(0) && s.reader.wanted == "home"
 }

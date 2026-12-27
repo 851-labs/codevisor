@@ -156,3 +156,18 @@ fn palette(dark: bool) -> Palette {
         link: 0xdbedff
     }
 }
+
+priv fn luminance(color: ui.Color) -> f32 {
+    0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
+}
+
+fn black_opacity(background: ui.Color, opacity: f32) -> f32 {
+    let start = luminance(background)
+    if start <= 0.0 { return opacity }
+    let target = background.over_srgb(ink(0), opacity)
+    1.0 - luminance(target) / start
+}
+
+fn soft_shadow(background: ui.Color, opacity: f32) -> f32 {
+    std.num.min(1.0, 2.0 * black_opacity(background, opacity / 2.0))
+}

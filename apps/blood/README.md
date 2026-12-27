@@ -106,7 +106,7 @@ node apps/blood/dev.mjs frame --output tmp/evidence/new.png
 node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply.png
 ```
 
-Omit `--tab` for New Chat. For real data use `--worktree` with an active local session ID or `file:<pane-id>`. Add `--inspector` for that tab's Files panel. Rendering reads the selected development data and writes it to the specified new file. Keep private captures outside version control.
+Omit `--tab` for New Chat. For real data use `--worktree` with an active local session ID or `file:<pane-id>`. Add `--inspector` for that tab's Files panel. To compare compact drawers, use `--size 640x600` with either `--sidebar-drawer` or `--inspector`. The sidebar collapses below 720 points and the inspector below 960. Narrowing a live window leaves the document visible until you ask for a drawer with ⌘B or ⌥⌘B. Rendering reads the selected development data and writes it to the specified new file. Keep private captures outside version control.
 
 Comparison frames default to light regardless of the desktop appearance. Pass `--dark` in either client for a dark frame.
 
