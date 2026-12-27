@@ -1,7 +1,9 @@
-use super::{Launcher, Owner, Preview, StagedFile, copying::Ticket, files};
+use super::{Field, Launcher, Owner, Preview, StagedFile, copying::Ticket, files};
 use desktop_chat::{remove_attachment_button, staged_attachment_face};
 use desktop_ui::Activate;
-use gpui::{Context, Div, ElementId, Role, SharedString, Stateful, Window, prelude::*};
+use gpui::{
+    App, ClickEvent, Context, Div, ElementId, Role, SharedString, Stateful, Window, prelude::*,
+};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 
 #[derive(Clone)]
@@ -11,7 +13,14 @@ pub(super) struct Item {
 }
 
 impl Item {
-    fn id(&self) -> ElementId {
+    pub(super) fn new(index: usize, file: &StagedFile) -> Self {
+        Self {
+            index,
+            file: file.clone(),
+        }
+    }
+
+    pub(super) fn id(&self) -> ElementId {
         (SharedString::from(self.file.id.to_string()), self.index).into()
     }
 
@@ -21,20 +30,25 @@ impl Item {
 }
 
 impl Launcher {
-    fn remove(&mut self, owner: &Owner, item: &Item, window: &mut Window, cx: &mut Context<Self>) {
+    fn remove(
+        &mut self,
+        owner: &Owner,
+        field: Field,
+        item: &Item,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_edit_files()
             || self.attachments.preview.is_some()
+            || field != self.attachment_field()
             || !self.attachments.current(owner, &self.draft)
         {
             return;
         }
-        let Some(index) = item.position(self.active_files()) else {
+        let Some(index) = item.position(field.files(&self.draft)) else {
             return;
         };
-        let file = self
-            .attachment_field()
-            .files_mut(&mut self.draft)
-            .remove(index);
+        let file = field.files_mut(&mut self.draft).remove(index);
         if !self.active_files().contains(&file) {
             self.attachments.forget_preview(&file, cx);
         }
@@ -50,33 +64,6 @@ impl Launcher {
         }
         self.focus(window, cx);
         cx.notify();
-    }
-
-    pub(in crate::launch) fn opening_thumbnails(&self, cx: &Context<Self>) -> Option<Div> {
-        let files = &self.draft.files;
-        let mut preparing = self.attachments.opening_names().peekable();
-        if files.is_empty() && preparing.peek().is_none() {
-            return None;
-        }
-        Some(
-            desktop_ui::row()
-                .min_w_0()
-                .max_w_full()
-                .justify_end()
-                .flex_wrap()
-                .gap(gpui::px(8.))
-                .children(files.iter().map(|file| {
-                    let image = match self.attachments.preview_for(&self.draft, file) {
-                        Some(Preview::Picture(image)) => Some(image),
-                        _ => None,
-                    };
-                    staged_attachment_face(file.label(), image, cx).flex_none()
-                }))
-                .children(
-                    preparing
-                        .map(|name| desktop_chat::preparing_attachment_face(name, cx).flex_none()),
-                ),
-        )
     }
 
     pub(in crate::launch) fn has_thumbnails(&self) -> bool {
@@ -139,43 +126,59 @@ impl Launcher {
         file: &StagedFile,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let name = file.label().to_owned();
-        let preview = self.attachments.preview_for(&self.draft, file);
+        let field = self.attachment_field();
         let owner = self.attachments.owner(&self.draft);
         let preview_owner = owner.clone();
-        let item = Item {
-            index,
-            file: file.clone(),
-        };
+        let item = Item::new(index, file);
         let expected = item.clone();
         let id = item.id();
-        let image = match preview {
-            Some(Preview::Picture(image)) => Some(image),
-            _ => None,
-        };
-        let cell = staged_attachment_face(&name, image, cx)
-            .id(("preview-attachment", index))
-            .role(Role::Button)
-            .aria_label(format!("Preview {name}"))
-            .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
-            .when(self.can_edit_files(), |d| {
-                d.cursor_pointer()
-                    .tab_index(0)
-                    .focus_visible(|s| s.border_2().border_color(cx.theme().ring))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.preview_attachment(&preview_owner, &expected, window, cx);
-                    }))
-            });
+        let cell = self.preview_face(
+            ("preview-attachment", index).into(),
+            file,
+            self.can_edit_files(),
+            cx,
+            cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.preview_attachment(&preview_owner, field, &expected, window, cx);
+            }),
+        );
         let remove = self.can_edit_files().then(|| {
             remove_attachment_button(index, file.label(), cx).on_click(cx.listener(
                 move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.remove(&owner, &item, window, cx);
+                    this.remove(&owner, field, &item, window, cx);
                 },
             ))
         });
         desktop_chat::attachment_tile(id, index, &self.attachments.scroll, cell, remove)
+    }
+
+    pub(super) fn preview_face(
+        &self,
+        id: ElementId,
+        file: &StagedFile,
+        enabled: bool,
+        cx: &App,
+        activate: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let name = file.label();
+        let image = match self.attachments.preview_for(&self.draft, file) {
+            Some(Preview::Picture(image)) => Some(image),
+            _ => None,
+        };
+        let tooltip = name.to_owned();
+        let face = staged_attachment_face(name, image, cx)
+            .id(id)
+            .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx));
+        if !enabled {
+            return face.role(Role::Label).aria_label(name.to_owned());
+        }
+        face.role(Role::Button)
+            .aria_label(format!("Preview {name}"))
+            .cursor_pointer()
+            .tab_index(0)
+            .focus_visible(|s| s.border_2().border_color(cx.theme().ring))
+            .on_activate(activate)
     }
 }
 

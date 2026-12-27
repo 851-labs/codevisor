@@ -1,15 +1,15 @@
 namespace codevisor
 
 fn files_panel(s: State, width: f32, mut v: ui.View<Msg>) {
-    let side = panel_surface(width > 260.0, mut v)
+    let side = panel_surface(s.colors, width > 260.0, mut v)
     v.col("inspector", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
-            panel_button(mut v, true)
+            panel_button(s.colors, mut v, true)
         }
-        sections(s.files_panel, width, mut v)
+        sections(s.colors, s.files_panel, width, mut v)
         match s.files_panel.section {
             .Files => file_list(s, width, mut v)
-            .Media | .Links => gallery(s.files_panel, width, mut v)
+            .Media | .Links => gallery(s.colors, s.files_panel, width, mut v)
             _ => workspace_summary(s, width, mut v)
         }
     }
@@ -21,27 +21,27 @@ priv fn file_list(s: State, width: f32, mut v: ui.View<Msg>) {
             file_row(s.files_panel.rows[i], i, s, width, mut v)
         }
         if s.files_panel.failed {
-            label(mut v, "error", "Folder unavailable", 12.0, ui.FACE_REGULAR, 0x777777)
+            label(mut v, "error", "Folder unavailable", 12.0, ui.FACE_REGULAR, s.colors.secondary)
         } else if !s.files_panel.read.wanted.is_empty() {
-            label(mut v, "loading", "Loading files…", 12.0, ui.FACE_REGULAR, 0x777777)
+            label(mut v, "loading", "Loading files…", 12.0, ui.FACE_REGULAR, s.colors.secondary)
         } else if s.files_panel.truncated {
-            label(mut v, "limit", "Preview limit reached", 12.0, ui.FACE_REGULAR, 0x777777)
+            label(mut v, "limit", "Preview limit reached", 12.0, ui.FACE_REGULAR, s.colors.secondary)
         } else if s.files_panel.rows.is_empty() {
-            label(mut v, "empty", "No files", 12.0, ui.FACE_REGULAR, 0x777777)
+            label(mut v, "empty", "No files", 12.0, ui.FACE_REGULAR, s.colors.secondary)
         }
     }
 }
 
 priv fn file_row(row: FileRow, i: u64, s: State, width: f32, mut v: ui.View<Msg>) {
     let active = s.reader.wanted == row.tab.id
-    let style = selection(mut v, active)
+    let style = selection(s.colors, mut v, active)
     let inset = 4.0 + std.num.min(112.0, row.depth.to_f32() * 14.0)
     v.row(row.tab.id, ui.Box { h: .Fixed(23.0), pad: ui.Insets { left: inset }, gap: 4.0, align: .Center, style }) { mut v =>
         v.on_click(.FileEntry { index: i, id: row.tab.id.clone(), compact: width > 260.0 })
         v.describe_click_label(row.tab.title)
         if row.tab.kind == "folder" {
             let arrow = if row.expanded { "chevron.down" } else { "chevron.right" }
-            weighted_symbol(mut v, "arrow", arrow, 11.0, 12.0, 2, 0x838383)
+            weighted_symbol(mut v, "arrow", arrow, 11.0, 12.0, 2, s.colors.file_disclosure)
             v.row("folder", ui.Box { w: .Fixed(17.0), justify: .Center }) { mut v =>
                 symbol(mut v, "icon", "folder.fill", 17.0, 20.0, 0x5bbfec)
             }
@@ -49,6 +49,6 @@ priv fn file_row(row: FileRow, i: u64, s: State, width: f32, mut v: ui.View<Msg>
             v.spacer("start", .Fixed(11.0), .Fill)
             file_symbol(row.tab, s, 15.0, mut v)
         }
-        compact(mut v, "title", row.tab.title, 13.0, ui.FACE_REGULAR, width - 62.0 - inset, 0x000000)
+        compact(mut v, "title", row.tab.title, 13.0, ui.FACE_REGULAR, width - 62.0 - inset, s.colors.label)
     }
 }

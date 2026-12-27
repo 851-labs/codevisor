@@ -16,6 +16,31 @@ priv fn send_current(mut s: State) {
     let _ = on(mut s, .Send { index: 0, revision: rev, ticket: "ticket" }, ui.Cmds.new<Msg>())
 }
 
+test "leaving a sending tab for New Chat keeps favorite writes behind the chat receipt" {
+    let s = live_chat()
+    s.navigation.catalog = picker_sample().navigation.catalog.clone()
+    s.discovery = .Ready
+    s.navigation.can_favorite = true
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    send_current(mut s)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(sent) && sent.starts_with("@send:")
+    let _ = on(mut s, .Compose, ui.Cmds.new<Msg>())
+    open_menu(mut s, .Models, mut cmds)
+    save_favorite(mut s, Choice { provider: 0, model: 0 }, "a", "one", true, mut cmds)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    assert replies.try_send(Reply { route: "@send", ok: true, ticket: "ticket", delivery: "accepted" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.drafts[0].delivery is .Some(out) && out.progress == .Accepted
+    assert requests.try_recv() is .Ok(save) && save.starts_with("@favorite:")
+    assert s.favorite is .Some(write) && write.pending
+}
+
 test "duplicate Return enqueues one message and a late receipt cannot erase the next draft" {
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)

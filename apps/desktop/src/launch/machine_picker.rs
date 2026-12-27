@@ -15,8 +15,7 @@ use gpui::{
     ListState, Pixels, Point, Window, div, prelude::*, px,
 };
 use gpui_component::{
-    ActiveTheme, Sizable,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
+    Sizable,
     input::{InputEvent, InputState},
 };
 use results::{Action, Results, Target};
@@ -61,17 +60,9 @@ pub(super) fn trigger(
     press: impl Fn(&(), &mut Window, &mut App) + 'static,
 ) -> PickerTrigger {
     let (title, image) = current.chip(catalog);
-    let hover = cx.theme().foreground.opacity(0.06);
-    let button = Button::new("machine")
-        .custom(ButtonCustomVariant::new(cx).hover(hover).active(hover))
-        .small()
-        .h(px(26.))
+    let button = material::picker_button("machine", cx)
         .pl(px(8.))
         .pr(px(6.))
-        .min_w_0()
-        .max_w_full()
-        .rounded(px(13.))
-        .active(|button| button.opacity(0.8))
         .accessibility_id("machine")
         .accessibility_label("Machine")
         .tooltip("Choose which machine this chat runs on")

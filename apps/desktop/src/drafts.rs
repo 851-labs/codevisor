@@ -57,7 +57,7 @@ struct Pending {
 pub struct Drafts {
     generation: u64,
     pending: watch::Sender<Pending>,
-    receipts: profile::Receipts,
+    receipts: Option<profile::Receipts>,
     profile: profile::Directory,
     pub attachments: PathBuf,
     previews: previews::Previews,
@@ -84,13 +84,25 @@ impl Drafts {
             Self {
                 generation: 0,
                 pending,
-                receipts,
+                receipts: Some(receipts),
                 profile,
                 attachments,
                 previews: Default::default(),
             },
             writer,
         ))
+    }
+
+    #[cfg(feature = "ui-frames")]
+    pub(crate) fn isolate_for_frame(&mut self) {
+        self.pending = watch::channel(Pending::default()).0;
+        self.generation = 0;
+        self.previews = Default::default();
+        self.receipts = None;
+    }
+
+    pub(crate) fn memory_only(&self) -> bool {
+        self.receipts.is_none()
     }
 
     pub fn launcher(&self, machine: &str, pane: Option<&str>) -> Option<LaunchDraft> {
@@ -163,6 +175,7 @@ impl Drafts {
     }
 
     pub fn clear(&mut self) -> Result<()> {
+        anyhow::ensure!(!self.memory_only(), "No durable draft store.");
         self.generation += 1;
         self.previews = Default::default();
         self.pending.send_modify(|pending| {
@@ -177,7 +190,16 @@ impl Drafts {
     }
 
     pub fn cleared(&self) -> impl Future<Output = Result<()>> + use<> {
-        self.receipts.wait(self.pending.borrow().revision)
+        self.written(self.pending.borrow().revision)
+    }
+
+    fn written(&self, revision: u64) -> impl Future<Output = Result<()>> + use<> {
+        let receipt = self.receipts.as_ref().map(|writer| writer.wait(revision));
+        async move {
+            receipt
+                .ok_or_else(|| anyhow::anyhow!("No durable draft store."))?
+                .await
+        }
     }
 
     pub fn checkpoint(&self) -> impl Future<Output = Result<()>> + use<> {
@@ -191,7 +213,7 @@ impl Drafts {
             revision = Some(pending.revision);
             true
         });
-        let receipt = self.receipts.wait(revision.unwrap_or_default());
+        let receipt = self.written(revision.unwrap_or_default());
         let generation = self.generation;
         let pending = self.pending.subscribe();
         async move {
@@ -249,6 +271,29 @@ mod tests {
 
     fn read(path: &Path) -> Result<Database> {
         Ok(serde_json::from_slice(&fs::read(path)?)?)
+    }
+
+    #[cfg(feature = "ui-frames")]
+    #[tokio::test]
+    async fn frames_can_reserve_drafts_without_feeding_the_writer() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let (mut store, writer) = Drafts::load(temp.path())?;
+        let disk = store.clone();
+        store.isolate_for_frame();
+        let mut launch = LaunchDraft::default();
+        launch.text = "frame input".into();
+        store.save_launcher("s", None, Some(launch));
+        assert_eq!(
+            store.clone().launcher("s", None).unwrap().text,
+            "frame input"
+        );
+        assert!(disk.launcher("s", None).is_none());
+        assert!(store.checkpoint().await.is_err());
+        assert!(store.clear().is_err());
+        drop(disk);
+        writer.await?;
+        assert!(!temp.path().join(DATABASE).exists());
+        Ok(())
     }
 
     #[tokio::test]

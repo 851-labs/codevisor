@@ -35,7 +35,7 @@ export async function opening(line, start) {
   }
 }
 
-export async function runReader(program, cwd, input, open, submit, start) {
+export async function runReader(program, cwd, input, open, submit, start, favorite) {
   const child = spawn(program, ["--reader"], { cwd, stdio: ["pipe", "pipe", "inherit"] })
   const done = once(child, "close")
   const ids = createInterface({ input: child.stdout, crlfDelay: Infinity })
@@ -45,6 +45,12 @@ export async function runReader(program, cwd, input, open, submit, start) {
   child.stdin.write(input + "\n")
   async function read() {
     for await (const route of ids) {
+      if (route.startsWith("@favorite:")) {
+        const reply = favorite?.(route) ?? { route: "@favorite", ok: false }
+        if (child.stdin.destroyed) break
+        child.stdin.write(JSON.stringify(reply) + "\n")
+        continue
+      }
       if (route.startsWith("@send:") || route.startsWith("@launch:")) {
         const action = route.startsWith("@launch:")
           ? opening(route, start)

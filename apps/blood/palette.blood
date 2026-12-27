@@ -1,0 +1,154 @@
+namespace codevisor
+
+struct Palette {
+    dark: bool = false
+    surface: u32 = 0xffffff
+    primary: u32 = 0x272727
+    body: u32 = 0x242424
+    label: u32 = 0x000000
+    subtitle: u32 = 0x858585
+    secondary: u32 = 0x777777
+    muted: u32 = 0x757575
+    secondary_label: u32 = 0x878787
+    detail: u32 = 0x808080
+    action: u32 = 0x007aff
+    accent: u32 = 0x087fff
+    destructive: u32 = 0xff3b30
+    failure: u32 = 0xb83832
+    inactive: u32 = 0x989898
+    disclosure: u32 = 0xbbbbbb
+    toolbar: u32 = 0xf7f7f7
+    title: u32 = 0x4d4d4d
+    panel: u32 = 0xecedee
+    selected: u32 = 0xd0d1d2
+    hover: u32 = 0xdedfe0
+    segmented: u32 = 0xf2f3f4
+    segment: u32 = 0xddddde
+    segment_rim: u32 = 0xc9caca
+    panel_heading: u32 = 0x9a9a9a
+    glass: u32 = 0xfdfdfd
+    border: u32 = 0xe0e0e0
+    location_top: u32 = 0xf9f9f9
+    location_border: u32 = 0xcccccc
+    divider: u32 = 0xe6e6e6
+    card: u32 = 0xfefefe
+    card_top: u32 = 0xf8f8f8
+    placeholder: u32 = 0xb2b2b2
+    input: u32 = 0x4c4c4c
+    send: u32 = 0x1987ff
+    disabled: u32 = 0xf4f4f4
+    disabled_label: u32 = 0xc6c6c6
+    search: u32 = 0xdedede
+    search_icon: u32 = 0x454545
+    search_hint: u32 = 0x555555
+    search_text: u32 = 0x191919
+    separator: u32 = 0xe2e2e2
+    group_title: u32 = 0x7f7f7f
+    choice_hint: u32 = 0x767676
+    effort: u32 = 0x888888
+    start_status: u32 = 0x747474
+    button_hover: u32 = 0xf5f5f5
+    blank_icon: u32 = 0xa0a0a0
+    empty_folder: u32 = 0x999999
+    file_symbol: u32 = 0x393939
+    file_detail: u32 = 0x898989
+    file_disclosure: u32 = 0x838383
+    file_line: u32 = 0xe5f1ff
+    overflow: u32 = 0xa8a8a8
+    bubble: u32 = 0xeeeeee
+    quote: u32 = 0xd5d5d5
+    quote_icon: u32 = 0x6f6f6f
+    highlight: u32 = 0xfff2b7
+    rail: u32 = 0xd9d9d9
+    rule: u32 = 0xd8d8d8
+    tool: u32 = 0xefefef
+    tool_detail: u32 = 0x494949
+    code: u32 = 0xf0f0f0
+    code_button: u32 = 0x797979
+    number: u32 = 0x005cc5
+    string: u32 = 0x032f62
+    keyword: u32 = 0xd73a49
+    callable: u32 = 0x6f42c1
+    comment: u32 = 0x6a737d
+    quote_edge: u32 = 0xcccccc
+    popover: u32 = 0xfefefe
+    link: u32 = 0x032f62
+}
+
+fn palette(dark: bool) -> Palette {
+    if !dark { return Palette {} }
+    Palette {
+        dark: true
+        surface: 0x21222d
+        primary: 0xe5e5e7
+        body: 0xe5e5e7
+        label: 0xffffff
+        subtitle: 0xb5b5bf
+        secondary: 0xa3a3ad
+        muted: 0x9d9da5
+        secondary_label: 0xa9a9b1
+        detail: 0x9d9da5
+        action: 0x0a84ff
+        accent: 0x409cff
+        destructive: 0xff453a
+        failure: 0xff716b
+        inactive: 0xababaf
+        disclosure: 0x777781
+        toolbar: 0x444652
+        title: 0xd8d8dd
+        panel: 0x23263a
+        selected: 0x3e4152
+        hover: 0x343749
+        segmented: 0x222536
+        segment: 0x373a4c
+        segment_rim: 0x484a59
+        panel_heading: 0x9999a6
+        glass: 0x282934
+        border: 0x444551
+        location_top: 0x30313d
+        location_border: 0x454652
+        divider: 0x474853
+        card: 0x22232d
+        card_top: 0x2a2b35
+        placeholder: 0x8e8e96
+        input: 0xe5e5e7
+        send: 0x0a84ff
+        disabled: 0x383943
+        disabled_label: 0x696a74
+        search: 0x41424d
+        search_icon: 0xc4c4cf
+        search_hint: 0xbcbcc5
+        search_text: 0xf4f4f5
+        separator: 0x424350
+        group_title: 0xa5a5ae
+        choice_hint: 0xa9a9ae
+        effort: 0xababb5
+        start_status: 0x9d9da5
+        button_hover: 0x3a3b46
+        blank_icon: 0x8d8d97
+        empty_folder: 0x93939e
+        file_symbol: 0xd9d9e1
+        file_detail: 0xa0a0a5
+        file_disclosure: 0xa9a9b1
+        file_line: 0x243654
+        overflow: 0x83838f
+        bubble: 0x31323c
+        quote: 0x484951
+        quote_icon: 0xaeafb9
+        highlight: 0x655627
+        rail: 0x464753
+        rule: 0x444551
+        tool: 0x2f303b
+        tool_detail: 0xd4d4de
+        code: 0x30313c
+        code_button: 0xb6b6bc
+        number: 0x79b8ff
+        string: 0x9ecbff
+        keyword: 0xf97583
+        callable: 0xb392f0
+        comment: 0x9d9da5
+        quote_edge: 0x494a55
+        popover: 0x30313b
+        link: 0xdbedff
+    }
+}

@@ -8,8 +8,8 @@ fn inspector_collapsed(s: State, width: f32) -> bool {
     width < 960.0 || (s.compact_inspector && width <= 1000.0)
 }
 
-fn panel_surface(drawer: bool, mut v: ui.View<Msg>) -> ui.StyleId {
-    let base = ui.Style { bg: .Some(ink(0xecedee)), clip_children: true }
+fn panel_surface(colors: Palette, drawer: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    let base = ui.Style { bg: .Some(ink(colors.panel)), clip_children: true }
     v.style(if drawer {
         ui.Style { radius: 12.0, shadow_blur: 18.0, shadow_alpha: 0.22, shadow_dy: 6.0, blocks_input: true, ..base }
     } else { base })

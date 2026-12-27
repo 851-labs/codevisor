@@ -90,7 +90,7 @@ fn finish_activity(mut a: Activity) {
     a.read = Reader {}
 }
 
-fn worked_section(mut v: ui.View<Msg>, line: Line, a: Activity) {
+fn worked_section(colors: Palette, mut v: ui.View<Msg>, line: Line, a: Activity) {
     let current = work_index(a, line.detail)
     let expanded = false
     let can_open = !line.detail.is_empty()
@@ -105,13 +105,13 @@ fn worked_section(mut v: ui.View<Msg>, line: Line, a: Activity) {
             v.on_click(.ToggleWorked { key: line.detail.clone() })
             v.describe_click_label(if expanded { "Hide activity" } else { "Show activity" })
         }
-        let header = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(0x808080)) })
+        let header = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(colors.detail)) })
         v.text_box("title", title, .Hug, .Fixed(12.0), header)
         if can_open {
-            weighted_symbol(mut v, "disclosure", if expanded { "chevron.down" } else { "chevron.right" }, 10.0, 14.0, 2, 0xbbbbbb)
+            weighted_symbol(mut v, "disclosure", if expanded { "chevron.down" } else { "chevron.right" }, 10.0, 14.0, 2, colors.disclosure)
         }
     }
-    if expanded && current is .Some(i) { timeline(mut v, a.sections[i]) }
+    if expanded && current is .Some(i) { timeline(colors, mut v, a.sections[i]) }
 }
 
 priv fn marker(kind: str) -> str {
@@ -131,22 +131,22 @@ priv fn marker(kind: str) -> str {
     }
 }
 
-priv fn timeline(mut v: ui.View<Msg>, part: WorkSection) {
+priv fn timeline(colors: Palette, mut v: ui.View<Msg>, part: WorkSection) {
     if part.failed {
         v.row("retry", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center }) { mut v =>
             v.on_click(.ToggleWorked { key: part.key.clone() })
             v.describe_click_label("Retry activity")
-            label(mut v, "title", "Couldn’t load activity. Try again", 12.0, ui.FACE_REGULAR, 0x007aff)
+            label(mut v, "title", "Couldn’t load activity. Try again", 12.0, ui.FACE_REGULAR, colors.action)
         }
         return
     }
     if !part.loaded {
-        label(mut v, "loading", "Loading activity…", 12.0, ui.FACE_REGULAR, 0x808080)
+        label(mut v, "loading", "Loading activity…", 12.0, ui.FACE_REGULAR, colors.detail)
         return
     }
     v.col("timeline", ui.Box { pad: ui.Insets { top: 2.0 } }) { mut v =>
         if part.truncated {
-            label(mut v, "more", "Showing recent activity", 12.0, ui.FACE_REGULAR, 0x808080)
+            label(mut v, "more", "Showing recent activity", 12.0, ui.FACE_REGULAR, colors.detail)
         }
         for j in 0..part.steps.len() {
             let step = part.steps[j]
@@ -157,7 +157,7 @@ priv fn timeline(mut v: ui.View<Msg>, part: WorkSection) {
                     v.describe_click_label(step.text)
                 }
                 v.col("marks", ui.Box { w: .Fixed(18.0), h: .Fill, align: .Center }) { mut v =>
-                    let rail = v.style(ui.Style { bg: .Some(ink(0xd9d9d9)) })
+                    let rail = v.style(ui.Style { bg: .Some(ink(colors.rail)) })
                     let top: f32 = if note { 11.5 } else { 5.0 }
                     if j > 0 {
                         v.rect("before", ui.Box { w: .Fixed(1.5), h: .Fixed(top), style: rail })
@@ -165,12 +165,12 @@ priv fn timeline(mut v: ui.View<Msg>, part: WorkSection) {
                         v.spacer("pad", .Fill, .Fixed(top))
                     }
                     if note {
-                        let dot = v.style(ui.Style { bg: .Some(ink(0x808080)), radius: 2.5 })
+                        let dot = v.style(ui.Style { bg: .Some(ink(colors.detail)), radius: 2.5 })
                         v.rect("dot", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: dot })
                     } else if step.expanded {
-                        symbol(mut v, "icon", "chevron.down", 10.0, 18.0, 0x808080)
+                        symbol(mut v, "icon", "chevron.down", 10.0, 18.0, colors.detail)
                     } else {
-                        symbol(mut v, "icon", marker(step.kind), 14.0, 18.0, 0x808080)
+                        symbol(mut v, "icon", marker(step.kind), 14.0, 18.0, colors.detail)
                     }
                     if j + 1 < part.steps.len() {
                         v.rect("after", ui.Box { w: .Fixed(1.5), h: .Fill, style: rail })
@@ -178,15 +178,15 @@ priv fn timeline(mut v: ui.View<Msg>, part: WorkSection) {
                 }
                 let pad = ui.Insets { top: 6.0, bottom: if note { 7.0 } else { 6.0 } }
                 v.col("step", ui.Box { pad }) { mut v =>
-                    let color = if note { 0x272727u32 } else if step.failed { 0xb83832u32 } else { 0x808080u32 }
+                    let color = if note { colors.primary } else if step.failed { colors.failure } else { colors.detail }
                     let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(color)) })
                     v.text_box("label", step.text, .Fill, .Hug, text)
                     if step.expanded {
                         for k in 0..step.labels.len() {
                             let call = step.labels[k]
                             v.row("call-${k}", ui.Box { min_h: 24.0, gap: 8.0, align: .Center }) { mut v =>
-                                if !call.icon.is_empty() { symbol(mut v, "icon", call.icon, 14.0, 18.0, 0x808080) }
-                                let child = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(if call.failed { 0xb83832 } else { 0x808080 })) })
+                                if !call.icon.is_empty() { symbol(mut v, "icon", call.icon, 14.0, 18.0, colors.detail) }
+                                let child = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(if call.failed { colors.failure } else { colors.detail })) })
                                 v.text_box("title", call.text, .Fill, .Hug, child)
                             }
                         }
@@ -202,13 +202,13 @@ priv fn timeline(mut v: ui.View<Msg>, part: WorkSection) {
     tool: str = ""
 }
 
-fn plugin_label(mut v: ui.View<Msg>, app: PluginLabel, i: u64, width: f32) {
+fn plugin_label(colors: Palette, mut v: ui.View<Msg>, app: PluginLabel, i: u64, width: f32) {
     let style = v.style(ui.Style {
-        bg: .Some(ink(0xefefef)), radius: 8.0, border_w: 1.0, border: .Some(ink(0xd8d8d8))
+        bg: .Some(ink(colors.tool)), radius: 8.0, border_w: 1.0, border: .Some(ink(colors.rule))
     })
     v.col("plugin-${i}", ui.Box { h: .Fixed(80.0), gap: 4.0, pad: ui.Insets.all(12.0), style }) { mut v =>
         let detail = if app.tool.is_empty() { "Interactive plugin" } else { "Interactive plugin · ${app.tool}" }
-        compact(mut v, "title", app.title, 14.0, ui.FACE_BOLD, width - 24.0, 0x000000)
-        compact(mut v, "detail", detail, 12.0, ui.FACE_REGULAR, width - 24.0, 0x494949)
+        compact(mut v, "title", app.title, 14.0, ui.FACE_BOLD, width - 24.0, colors.label)
+        compact(mut v, "detail", detail, 12.0, ui.FACE_REGULAR, width - 24.0, colors.tool_detail)
     }
 }

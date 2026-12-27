@@ -55,6 +55,14 @@ const navigation = {
 }
 const values = { size: "1280x820", scale: "1" }
 
+test("only an explicit appearance override produces dark comparison frames", async () => {
+  const dark = await frameData({ ...values, dark: true }, navigation, assert.fail)
+  const light = await frameData(values, navigation, assert.fail)
+  assert.equal(dark.dark, true)
+  assert.equal(light.dark, false)
+  assert.deepEqual(dark, { ...light, dark: true })
+})
+
 test("frame drafts require explicit bounded UTF-8 input and an editable destination", async () => {
   const args = { ...values, "draft-stdin": true }
   const data = Buffer.from("1\n  🌱\n3")
@@ -164,7 +172,14 @@ test("read a fixed distance above the latest chat message", async () => {
 
 test("New Chat renders at a chosen scale without querying a machine", async () => {
   const frame = await frameData({ ...values, scale: "2" }, navigation, assert.fail)
-  assert.deepEqual(frame, { navigation, width: 1280, height: 820, scale: 2, sidebar: true })
+  assert.deepEqual(frame, {
+    navigation,
+    dark: false,
+    width: 1280,
+    height: 820,
+    scale: 2,
+    sidebar: true
+  })
 })
 
 test("the inspector follows the active chat in the frame", async () => {

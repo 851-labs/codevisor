@@ -1,6 +1,13 @@
 use super::*;
 
 #[test]
+fn the_popover_arrow_shares_the_existing_gap_with_the_trigger() {
+    assert_eq!(tip_gap(px(13.)), px(7.125));
+    assert_eq!(tip_gap(px(16.)), px(6.));
+    assert_eq!(tip_gap(px(40.)), px(0.));
+}
+
+#[test]
 fn new_chat_centers_below_the_chip_and_leaves_the_window_margin() {
     let placement = Placement::new(px(820.), px(394.)..px(420.));
 

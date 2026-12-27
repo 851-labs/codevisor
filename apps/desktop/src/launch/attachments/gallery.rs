@@ -1,7 +1,10 @@
-use super::{Attachments, LIMIT, Launcher, Owner, Preview, Source, thumbnail::Item};
+use super::{
+    ActiveDraft, Attachments, Field, LIMIT, Launcher, Owner, Preview, Source,
+    opening::OpeningPreview, thumbnail::Item,
+};
 use anyhow::ensure;
-use desktop_transcript::StagedAttachments;
-use gpui::{App, Context, DismissEvent, Window, prelude::*};
+use desktop_transcript::{StagedAttachments, TranscriptPane};
+use gpui::{App, Context, DismissEvent, Entity, Window, prelude::*};
 
 impl Attachments {
     pub(in crate::launch) fn forget_preview(&mut self, file: &super::StagedFile, cx: &mut App) {
@@ -12,10 +15,22 @@ impl Attachments {
     }
 
     pub(in crate::launch) fn release(&mut self, cx: &mut App) {
+        self.close_preview();
         for (_, (_, preview)) in self.previews.drain() {
             if let Preview::Picture(image) = preview {
                 cx.drop_image(image, None);
             }
+        }
+    }
+
+    fn close_preview(&mut self) {
+        self.opening_preview = None;
+        self.preview = None;
+    }
+
+    pub(super) fn close_opening_preview(&mut self) {
+        if self.opening_preview.is_some() {
+            self.close_preview();
         }
     }
 
@@ -32,34 +47,41 @@ impl Attachments {
     }
 }
 
+impl Field {
+    pub(super) fn gallery(self, draft: &ActiveDraft, selected: usize) -> Option<StagedAttachments> {
+        StagedAttachments::new(
+            self.files(draft)
+                .iter()
+                .map(|file| draft.store.preview_file(file)),
+            selected,
+        )
+    }
+}
+
 impl Launcher {
     pub(super) fn preview_attachment(
         &mut self,
         owner: &Owner,
+        field: Field,
         expected: &Item,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.can_edit_files()
             || self.attachments.preview.is_some()
+            || field != self.attachment_field()
             || !self.attachments.current(owner, &self.draft)
         {
             return;
         }
-        let Some(selected) = expected.position(self.active_files()) else {
+        let Some(selected) = expected.position(field.files(&self.draft)) else {
             return;
         };
-        let field = self.attachment_field();
-        let files = self
-            .active_files()
-            .iter()
-            .map(|item| self.draft.store.preview_file(item));
-        let Some(group) = StagedAttachments::new(files, selected) else {
+        let Some(group) = field.gallery(&self.draft, selected) else {
             self.attachments.error = Some(expected.file.reattach_message());
             cx.notify();
             return;
         };
-        self.dismiss_commands(cx);
         let launcher = cx.weak_entity();
         let owner = owner.clone();
         let preview = cx.new(|cx| {
@@ -93,20 +115,36 @@ impl Launcher {
                 })?
             })
         });
+        self.present_preview(preview, None, window, cx);
+    }
+
+    pub(super) fn present_preview(
+        &mut self,
+        preview: Entity<TranscriptPane>,
+        opening: Option<OpeningPreview>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_commands(cx);
         cx.subscribe_in(
             &preview,
             window,
             |this, view, _: &DismissEvent, window, cx| {
                 if this.attachments.preview.as_ref() == Some(view) {
-                    this.attachments.preview = None;
+                    let refocus =
+                        this.focus.is_rendered(window) && this.opening_preview_current(cx);
+                    this.attachments.close_preview();
                     this.attachments.resume_chat();
-                    this.focus(window, cx);
+                    if refocus {
+                        this.focus(window, cx);
+                    }
                     cx.notify();
                 }
             },
         )
         .detach();
         self.attachments.preview = Some(preview);
+        self.attachments.opening_preview = opening;
         cx.notify();
     }
 }

@@ -45,11 +45,11 @@ impl Desk {
         }
         let Some(target) = target else {
             ensure!(
-                self.state.selected.is_none() && self.selected_launch().is_none(),
+                self.state.selected.is_none() && (self.selected_launch().is_none() || spec.opening),
                 "New Chat is no longer selected."
             );
             return self
-                .home
+                .active_launcher()
                 .update(cx, |home, cx| home.prepare_frame(spec, draft, window, cx));
         };
         ensure!(

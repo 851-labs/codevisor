@@ -8,6 +8,8 @@ import { parseArgs } from "node:util"
 
 import { filePalette, pageArt } from "./artwork.mjs"
 import { frameOptions, renderFrame, selectModel } from "./frame.mjs"
+import { modelFavorites } from "./model-favorites.mjs"
+import { pickerSettings } from "./picker-settings.mjs"
 import { runReader } from "./reader.mjs"
 import { launchPacket, macTypography } from "./typography.mjs"
 import { worktree } from "./worktree.mjs"
@@ -23,6 +25,8 @@ if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { 
 if (command === "frame") Object.assign(flags, frameOptions)
 if (command === "run")
   Object.assign(flags, {
+    light: { type: "boolean" },
+    dark: frameOptions.dark,
     live: { type: "boolean" },
     tab: frameOptions.tab,
     harness: frameOptions.harness,
@@ -30,6 +34,7 @@ if (command === "run")
     effort: frameOptions.effort
   })
 const { values } = parseArgs({ args: options, options: flags })
+if (values.light && values.dark) throw new Error("Choose either --light or --dark.")
 if (command === "run" && (values.live || values.tab !== undefined) && !values.worktree)
   throw new Error("Use --worktree to open a chat or enable live sends.")
 const repo = resolve(cwd, "../..")
@@ -103,6 +108,7 @@ if (["check", "test", "lint"].includes(command)) {
       client = await worktree(repo, { live: command === "run" && values.live === true })
     try {
       const snapshot = client?.snapshot ?? { workspaces: [] }
+      const picker = client && pickerSettings(modelFavorites(repo), command === "run")
       const [icons, palette, pages] = await Promise.all([
         client ? harnessArt() : {},
         client ? filePalette(repo, snapshot.workspaces) : { files: [] },
@@ -111,13 +117,16 @@ if (["check", "test", "lint"].includes(command)) {
       const navigation = {
         checkout: basename(repo),
         ...snapshot,
+        ...picker?.load(),
         ...icons,
         files: palette.files,
+        dark_files: palette.darkFiles,
         pages
       }
       const metal = macTypography(tool, cwd)
       async function open(route) {
         const reply = await client.open(route)
+        picker.models(reply)
         if (reply.entries) palette.decorate(reply.entries)
         if (reply.links) palette.decorate(reply.links.map((link) => link.tab))
         return reply
@@ -139,9 +148,11 @@ if (["check", "test", "lint"].includes(command)) {
             throw new Error("The selected chat is unavailable.")
         }
         const launchOptions = { navigation, page }
+        if (values.light || values.dark) launchOptions.dark = !!values.dark
         await selectModel(values, launchOptions, open)
         const input = launchPacket(launchOptions, metal)
-        if (client) await runReader(binary, cwd, input, open, client.submit, client.start)
+        if (client)
+          await runReader(binary, cwd, input, open, client.submit, client.start, picker.change)
         else run(binary, ["--snapshot"], input)
       }
     } finally {

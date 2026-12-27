@@ -13,38 +13,48 @@ fn worked(seconds: i64) -> str {
     "Worked for ${minutes}m ${extra}s"
 }
 
-fn message_row(mut v: ui.View<Msg>, line: Line, width: f32, route: str, activity: Activity, row: u64) {
+fn message_row(colors: Palette, mut v: ui.View<Msg>, line: Line, width: f32, route: str, activity: Activity, row: u64) {
     if !line.user {
         v.col("answer", ui.Box { gap: 13.0 }) { mut v =>
-            if line.seconds >= 0 || !line.detail.is_empty() { worked_section(mut v, line, activity) }
+            if line.seconds >= 0 || !line.detail.is_empty() { worked_section(colors, mut v, line, activity) }
             for i in 0..line.apps.len() {
-                plugin_label(mut v, line.apps[i], i, width)
+                plugin_label(colors, mut v, line.apps[i], i, width)
             }
-            v.memo3("formatted", line.text, width, route, answer)
+            v.memo3("formatted", line.text, (width, colors.dark), route, cached_answer)
         }
         return
     }
     if valid_marks(line) {
-        quoted_bubble(mut v, line, width, route, row)
+        quoted_bubble(colors, mut v, line, width, route, row)
     } else {
-        v.memo2("prompt", line.text, width, user_bubble)
+        v.memo2("prompt", line.text, (width, colors.dark), cached_user_bubble)
     }
 }
 
-fn bubble_style(mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(ink(0xeeeeee)), radius: 16.0, squircle: true })
+fn cached_user_bubble(mut v: ui.View<Msg>, prompt: str, layout: (f32, bool)) {
+    let (width, dark) = layout
+    user_bubble(palette(dark), mut v, prompt, width)
 }
 
-fn user_bubble(mut v: ui.View<Msg>, prompt: str, width: f32) {
+fn cached_answer(mut v: ui.View<Msg>, source: str, layout: (f32, bool), route: str) {
+    let (width, dark) = layout
+    answer(palette(dark), mut v, source, width, route)
+}
+
+fn bubble_style(colors: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(ink(colors.bubble)), radius: 16.0, squircle: true })
+}
+
+fn user_bubble(colors: Palette, mut v: ui.View<Msg>, prompt: str, width: f32) {
     let font = ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_REGULAR) }
-    let text = v.style(ui.Style { font, color: .Some(ink(0x242424)) })
+    let text = v.style(ui.Style { font, color: .Some(ink(colors.body)) })
     let max_width = std.num.max(1.0, width - 64.0)
     let parts = prompt.split("\n")
     let measured: f32 = 0.0
     for i in 0..parts.len() {
         measured = std.num.max(measured, v.measure_text(parts[i], font))
     }
-    let bubble = bubble_style(mut v)
+    let bubble = bubble_style(colors, mut v)
     let content = std.num.min(max_width, std.num.max(1.0, measured))
     v.col("bubble", ui.Box { w: .Fixed(content + 24.0), pad: ui.Insets.xy(12.0, 8.0), style: bubble }) { mut v =>
         for i in 0..parts.len() {
@@ -75,25 +85,25 @@ fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, s: State) {
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
             let pad = ui.Insets { top: turn_gap(reply.lines, i) }
             let style = if s.highlight is .Some(h) && h.route == reply.route && h.source == reply.lines[i].message {
-                v.style(ui.Style { bg: .Some(ink(0xfff2b7)), radius: 8.0 })
+                v.style(ui.Style { bg: .Some(ink(s.colors.highlight)), radius: 8.0 })
             } else { ui.StyleId.none() }
             v.row_ix(i, ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
-                message_row(mut v, reply.lines[i], width, reply.route, s.activity, i)
+                message_row(s.colors, mut v, reply.lines[i], width, reply.route, s.activity, i)
             }
         }
         if pending && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
-            outgoing_row(mut v, out, i, s.drafts[i].field.doc.len() == 0, width)
+            outgoing_row(s.colors, mut v, out, i, s.drafts[i].field.doc.len() == 0, width)
         } else if reply.following {
             v.spacer("before-working", .Fill, .Fixed(19.0))
-            label(mut v, "working", "Working…", 12.0, ui.FACE_REGULAR, 0x808080)
+            label(mut v, "working", "Working…", 12.0, ui.FACE_REGULAR, s.colors.detail)
         }
     }
 }
 
-fn latest_button(mut v: ui.View<Msg>, route: str) {
+fn latest_button(colors: Palette, mut v: ui.View<Msg>, route: str) {
     v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xf7f7f7, 0.95)), ..toolbar_surface(13.0) })
-        let button = IconButton { title: "Scroll to bottom", glyph: "arrow.down", face: 13.0, side: 16.0, color: 0x757575, surface: style }
+        let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colors.toolbar, 0.95)), ..toolbar_surface(colors, 13.0) })
+        let button = IconButton { title: "Scroll to bottom", glyph: "arrow.down", face: 13.0, side: 16.0, color: colors.muted, surface: style }
         icon_button(mut v, "latest", button, .Latest { route: route.clone() })
     }
 }
@@ -104,29 +114,29 @@ fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
     if s.reader.reply is .Some(reply) && reply.ok && (pending || !reply.lines.is_empty() || reply.following) {
         v.stack("messages", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
             history(mut v, reply, width, s)
-            if s.jump_visible { latest_button(mut v, reply.route) }
+            if s.jump_visible { latest_button(s.colors, mut v, reply.route) }
         }
     } else {
         let status = if s.reader.reply is .Some(result) {
             if result.ok { "No text to preview" } else { "Chat unavailable" }
         } else { "Loading conversation…" }
-        reader_status(status, mut v)
+        reader_status(s.colors, status, mut v)
     }
     if s.reader.reply is .Some(reply) && reply.ok {
-        if !s.link_target.is_empty() { link_actions(mut v, s.link_target, width) }
+        if !s.link_target.is_empty() { link_actions(s.colors, mut v, s.link_target, width) }
         chat_dock(s, reply, width, mut v)
     }
 }
 
-fn reader_status(status: str, mut v: ui.View<Msg>) {
+fn reader_status(colors: Palette, status: str, mut v: ui.View<Msg>) {
     v.col("status", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-        label(mut v, "message", status, 13.0, ui.FACE_REGULAR, 0x757575)
+        label(mut v, "message", status, 13.0, ui.FACE_REGULAR, colors.muted)
     }
 }
 
-fn readonly(mut v: ui.View<Msg>) {
+fn readonly(colors: Palette, mut v: ui.View<Msg>) {
     v.row("readonly", ui.Box { h: .Fixed(42.0), gap: 6.0, justify: .Center, align: .Center }) { mut v =>
-        symbol(mut v, "lock", "lock", 11.0, 12.0, 0x858585)
-        label(mut v, "notice", "Read-only preview", 12.0, ui.FACE_REGULAR, 0x757575)
+        symbol(mut v, "lock", "lock", 11.0, 12.0, colors.subtitle)
+        label(mut v, "notice", "Read-only preview", 12.0, ui.FACE_REGULAR, colors.muted)
     }
 }

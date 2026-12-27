@@ -1,0 +1,46 @@
+namespace codevisor
+
+extern service SystemAppearance {
+    fn dark() -> u64 = "codevisor_dark_appearance"
+}
+
+fn apply_appearance(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, dark: bool) needs { ui.WindowHost } {
+    if s.colors.dark == dark { return }
+    let _ = window.set_theme(if dark { .Dark } else { .Light })
+    s.colors = palette(dark)
+    s.icons = load_icons(mut window, s.navigation.artwork, [], dark, s.icons)
+    s.files = load_icons(mut window, s.navigation.files, s.navigation.dark_files, dark, s.files)
+    scene.invalidate()
+}
+
+fn load_icons(mut window: ui.Window, artwork: Vec<Vec<u8>>, variants: Vec<Vec<u8>>, dark: bool, previous: Vec<ui.ImageId>) -> Vec<ui.ImageId> needs { ui.WindowHost } {
+    let icons = Vec.with_capacity<ui.ImageId>(artwork.len())
+    for i in 0..artwork.len() {
+        let slot = if i < previous.len() { previous[i] } else { ui.ImageId.none() }
+        if dark && i < variants.len() && (variants[i].len() == 1024 || variants[i].len() == 4096) {
+            icons.push(icon_slot(mut window, slot, variants[i], dark))
+        } else {
+            icons.push(icon_slot(mut window, slot, artwork[i], dark))
+        }
+    }
+    move icons
+}
+
+fn icon_slot(mut window: ui.Window, slot: ui.ImageId, art: Vec<u8>, dark: bool) -> ui.ImageId needs { ui.WindowHost } {
+    if art.len() == 4096 { return window.replace_image(slot, art, 32, 32) }
+    if art.len() != 1024 { return ui.ImageId.none() }
+    let bytes = tint_mask(art, dark)
+    window.replace_image(slot, bytes, 32, 32)
+}
+
+fn tint_mask(art: Vec<u8>, dark: bool) -> Vec<u8> {
+    let bytes = Vec.with_capacity<u8>(art.len() * 4)
+    let value = if dark { 170u8 } else { 145u8 }
+    for i in 0..art.len() {
+        bytes.push(value)
+        bytes.push(value)
+        bytes.push(value)
+        bytes.push(art[i])
+    }
+    move bytes
+}

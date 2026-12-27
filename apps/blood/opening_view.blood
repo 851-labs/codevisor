@@ -4,16 +4,16 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
     let width = transcript_width(available)
     let button = v.style(ui.Style {
         font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
-        color: .Some(ink(0x087fff))
-        hover_bg: .Some(ink(0xf5f5f5))
+        color: .Some(ink(s.colors.accent))
+        hover_bg: .Some(ink(s.colors.button_hover))
         radius: 8.0
     })
     v.scroll("opening", ui.Box { w: .Fixed(width), h: .Fill, gap: 20.0, pad: ui.Insets { top: 28.0, bottom: 24.0 } }) { mut v =>
         v.row("prompt", ui.Box { w: .Fixed(width), justify: .End }) { mut v =>
-            v.memo2("message", o.request.text, width, user_bubble)
+            v.memo2("message", o.request.text, (width, s.colors.dark), cached_user_bubble)
         }
         v.row("status", ui.Box { h: .Fixed(if busy_start(s) { 18.0 } else { 36.0 }), align: .Center, gap: 6.0 }) { mut v =>
-            if busy_start(s) { symbol(mut v, "progress", "progress.indicator", 11.0, 12.0, 0x747474) }
+            if busy_start(s) { symbol(mut v, "progress", "progress.indicator", 11.0, 12.0, s.colors.start_status) }
             let note = match o.stage {
                 .Interrupted => "Couldn’t confirm chat creation"
                 .Declined => match o.reason {
@@ -23,7 +23,7 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
                 }
                 _ => "Starting chat…"
             }
-            label(mut v, "note", note, 12.0, ui.FACE_REGULAR, 0x747474)
+            label(mut v, "note", note, 12.0, ui.FACE_REGULAR, s.colors.start_status)
             if o.stage == .Interrupted {
                 v.button_box("retry", "Retry", .Fixed(58.0), .Fixed(24.0), button, .RetryStart { ticket: o.request.ticket.clone() })
             }

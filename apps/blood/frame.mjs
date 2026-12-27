@@ -7,6 +7,7 @@ import { validId } from "./records.mjs"
 import { launchPacket } from "./typography.mjs"
 
 export const frameOptions = {
+  dark: { type: "boolean" },
   tab: { type: "string" },
   timings: { type: "boolean" },
   harness: { type: "string" },
@@ -97,6 +98,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
     throw new Error("Use 420x320 to 2560x1600 points at scale 1 or 2")
   const frame = {
     navigation,
+    dark: !!values.dark,
     width: w,
     height: h,
     scale: Number(values.scale),

@@ -222,7 +222,9 @@ impl Launcher {
     }
 
     fn save_draft(&mut self, cx: &Context<Self>) {
-        if !self.client.is_worktree_preview() && !matches!(self.promotion, Promotion::Locked) {
+        if (!self.client.is_worktree_preview() || self.draft.store.memory_only())
+            && !matches!(self.promotion, Promotion::Locked)
+        {
             let (text, links) = composer::QuoteLinks::capture(self.editor.read(cx));
             self.draft.quote_links = links;
             self.draft.save(&text);

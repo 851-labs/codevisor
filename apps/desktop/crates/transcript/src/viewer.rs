@@ -38,6 +38,27 @@ enum Phase {
     Failed(String),
 }
 
+#[cfg(feature = "ui-frames")]
+impl TranscriptPane {
+    pub fn staged_image_ready(&self, window: &Window, cx: &App) -> Result<bool> {
+        let Some(viewer) = &self.media.viewer else {
+            anyhow::bail!("The image preview closed.");
+        };
+        anyhow::ensure!(
+            self.media.preview_only && viewer.on_device() && viewer.group.from_composer,
+            "Expected a local staged preview."
+        );
+        match &viewer.phase {
+            Phase::Loading { .. } => Ok(false),
+            Phase::Media(view) if view.read(cx).loading() => Ok(false),
+            Phase::Media(view) if view.read(cx).image().is_some() => {
+                Ok(viewer.focus.is_rendered(window))
+            }
+            _ => anyhow::bail!("Image preview failed."),
+        }
+    }
+}
+
 impl Viewer {
     pub(crate) fn has_message(&self) -> bool {
         !self.group.from_composer

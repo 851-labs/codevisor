@@ -47,6 +47,9 @@ pub(crate) struct Frame {
     pub models: bool,
     #[serde(default)]
     pub opening: bool,
+    pub attachment: Option<PathBuf>,
+    #[serde(default)]
+    pub lightbox: bool,
     pub launch: Option<LaunchChoice>,
     #[serde(default, deserialize_with = "draft_text")]
     draft: Option<String>,
@@ -84,7 +87,8 @@ pub fn render() -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let (result, writer) = {
         let _guard = runtime.enter();
-        let (profile, writer) = Profile::open(scratch.path().join("client"))?;
+        let (mut profile, writer) = Profile::open(scratch.path().join("client"))?;
+        profile.drafts.isolate_for_frame();
         (spec.render(profile, connection), writer)
     };
     runtime.block_on(writer.finish());
@@ -141,14 +145,33 @@ impl Frame {
                 "Expected 1 to {MAX_DRAFT_BYTES} bytes of UTF-8 draft text without NUL."
             );
         }
+        ensure!(
+            !self.lightbox || self.opening && self.attachment.is_some(),
+            "The lightbox needs an opening attachment."
+        );
+        if let Some(path) = &self.attachment {
+            ensure!(
+                self.tab.is_none()
+                    && self.file.is_none()
+                    && path.is_absolute()
+                    && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                        matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg")
+                    })
+                    && path
+                        .symlink_metadata()
+                        .is_ok_and(|m| { m.is_file() && (1..=8 * 1024 * 1024).contains(&m.len()) }),
+                "Choose a single local PNG or JPEG up to 8 MiB for New Chat."
+            );
+        }
         if self.opening {
             ensure!(
                 !self.models
                     && self.launch.is_some()
-                    && self
-                        .draft
-                        .as_ref()
-                        .is_some_and(|text| !text.trim().is_empty()),
+                    && (self.attachment.is_some()
+                        || self
+                            .draft
+                            .as_ref()
+                            .is_some_and(|text| !text.trim().is_empty())),
                 "Opening needs a New Chat draft and model selection."
             );
         }

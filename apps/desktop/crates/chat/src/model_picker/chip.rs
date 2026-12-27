@@ -4,11 +4,6 @@ use std::rc::Rc;
 
 use desktop_ui::{choices::PickerTrigger, icon, material, row};
 use gpui::{App, ElementId, Entity, StyleRefinement, Window, div, prelude::*, px, relative};
-use gpui_component::{
-    ActiveTheme, Sizable,
-    button::{Button, ButtonCustomVariant, ButtonVariants},
-    popover::Popover,
-};
 use gpui_kit_assets::IconName;
 
 use super::{ModelPicker, PickerEvent, PickerKind};
@@ -46,7 +41,6 @@ impl PickerChip<'_> {
             Self::Mode(title) => ("choose-mode", "Mode", title),
         };
         let picker = picker.filter(|picker| picker.read(cx).kind() == kind);
-        let hover = cx.theme().foreground.opacity(0.06);
         let muted = material::secondary(cx);
         let label = material::control(cx).gap(px(6.));
         let label = match self {
@@ -64,15 +58,9 @@ impl PickerChip<'_> {
         let label = label.when(kind != PickerKind::Modes, |row| {
             row.child(div().min_w_0().truncate().child(title.to_owned()))
         });
-        let trigger = Button::new(id)
-            .custom(ButtonCustomVariant::new(cx).hover(hover).active(hover))
-            .small()
-            .h(px(26.))
-            .min_w_0()
-            .max_w_full()
+        let trigger = material::picker_button(id, cx)
             .px(px(5.))
             .when(kind == PickerKind::Parameters, |button| button.pl(px(7.)))
-            .rounded(px(7.))
             .accessibility_id(id)
             .accessibility_label(help)
             .tooltip(format!("{help} · {title}"))
@@ -96,9 +84,7 @@ impl PickerChip<'_> {
             0.38
         };
         let id = ElementId::from((ElementId::from("model-picker"), id));
-        let popover = Popover::new(id.clone())
-            .p_0()
-            .rounded(px(14.))
+        let popover = material::picker_popover(id.clone(), cx)
             .trigger_style(
                 StyleRefinement::default()
                     .mx(px(-5.))

@@ -1,0 +1,128 @@
+namespace codevisor
+
+priv fn favorite_sample() -> State {
+    let s = picker_sample()
+    s.navigation.can_favorite = true
+    s.discovery = .Ready
+    s.model = .Some(Choice { provider: 0, model: 1 })
+    move s
+}
+
+test "favorite order comes from saved provider and model keys and has no empty headings" {
+    let s = favorite_sample()
+    s.navigation.catalog[1].models.push(OptionItem { name: "Two", id: "two" })
+    s.navigation.favorites = [
+        Favorite { harness: "absent", model: "one" },
+        Favorite { harness: "b", model: "two" },
+        Favorite { harness: "a", model: "one" },
+        Favorite { harness: "b", model: "three" }
+    ]
+    let rows = ordered_models(s.navigation, "")
+    assert rows.favorites == 3 && rows.choices.len() == 4
+    assert rows.choices[0] == Choice { provider: 1, model: 1 }
+    assert rows.choices[1] == Choice { provider: 0, model: 0 }
+    assert rows.choices[2] == Choice { provider: 1, model: 0 }
+    assert rows.choices[3] == Choice { provider: 0, model: 1 }
+    assert !rows.heading(0) && !rows.heading(1) && !rows.heading(2) && rows.heading(3)
+    let two = ordered_models(s.navigation, "two")
+    assert two.favorites == 1 && two.choices.len() == 2
+    assert two.choices[0] == rows.choices[0] && two.choices[1] == rows.choices[3]
+    assert !two.heading(0) && two.heading(1)
+    let size = preferred_picker(s)
+    s.query = "missing"
+    assert preferred_picker(s) == size
+}
+
+test "Command Shift F moves the highlighted model and preserves the draft, effort and checked model" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = favorite_sample()
+    s.navigation.catalog[0].efforts.push(OptionItem { name: "Low", id: "low" })
+    s.effort = .Some(0)
+    let scene = ui.Scene.new<Msg>(640.0, 600.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "e" }, draw, on)
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.picker.active == .Some(1)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true, shift: true } }, draw, on)
+    assert s.favorite is .Some(write) && write.change.model == "three"
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id.starts_with("@favorite:")
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok(_))
+    assert s.navigation.favorites.is_empty()
+    let saved = Reply { ok: true, route: "@favorite", harness: "b", model: "three", favorite: true, favorites: [Favorite { harness: "b", model: "three" }] }
+    assert replies.try_send(move saved) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.picker.active == .Some(0) && s.menu == .Models && s.query == "e"
+    assert s.draft.value() == "Keep this" && s.effort == .Some(0)
+    assert s.model == .Some(Choice { provider: 0, model: 1 })
+    assert s.navigation.favorites.len() == 1 && s.favorite is .None
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.model == .Some(Choice { provider: 1, model: 0 }) && s.menu == .Closed
+}
+
+test "clicking a hover star never activates the enclosing model" {
+    let s = favorite_sample()
+    let scene = ui.Scene.new<Msg>(640.0, 600.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    let id = picker_id().child("models").child("results:").child("a:one")
+    let .Some(row) = scene.rect_of(id) else { assert false; return }
+    let x = row.x + row.w - 13.0
+    let y = row.y + row.h * 0.5
+    scene.input_with(mut s, .Move { x, y }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.rect_of(id.child("favorite").child("button")) is .Some
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert s.menu == .Models && s.favorite is .Some(write) && write.change.model == "one"
+    assert s.model == .Some(Choice { provider: 0, model: 1 })
+}
+
+test "Tab and Space target the highlighted star without choosing the model" {
+    let s = favorite_sample()
+    s.navigation.favorites = [Favorite { harness: "b", model: "three" }]
+    let scene = ui.Scene.new<Msg>(640.0, 600.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Tab }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Space }, draw, on)
+    assert s.menu == .Models && s.favorite is .Some(write) && write.change.model == "three" && !write.change.favorite
+    assert s.model == .Some(Choice { provider: 0, model: 1 })
+}
+
+test "a stale model selection or a mismatched write response cannot change favorites" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = favorite_sample()
+    s.menu = .Models
+    let choice = Choice { provider: 0, model: 0 }
+    let cmds = ui.Cmds.new<Msg>()
+    save_favorite(mut s, choice, "a", "two", true, mut cmds)
+    assert s.favorite is .None
+    save_favorite(mut s, choice, "a", "one", true, mut cmds)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    let mismatch = Reply { ok: true, route: "@favorite", harness: "b", model: "one", favorite: true, favorites: [Favorite { harness: "b", model: "one" }] }
+    assert replies.try_send(move mismatch) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.favorite is .None && s.navigation.favorite_error && s.navigation.favorites.is_empty()
+}

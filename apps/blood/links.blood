@@ -49,15 +49,15 @@ fn follow(mut s: State, route: str, href: str) {
     s.link_target = href.clone()
 }
 
-fn link_actions(mut v: ui.View<Msg>, target: str, width: f32) {
+fn link_actions(colors: Palette, mut v: ui.View<Msg>, target: str, width: f32) {
     v.row("link", ui.Box { w: .Fixed(width), h: .Fixed(32.0), align: .Center, gap: 12.0 }) { mut v =>
-        symbol(mut v, "icon", "link", 12.0, 14.0, 0x777777)
-        single_line(mut v, "destination", target, 12.0, width - 152.0, 0x777777)
+        symbol(mut v, "icon", "link", 12.0, 14.0, colors.secondary)
+        single_line(mut v, "destination", target, 12.0, width - 152.0, colors.secondary)
         v.spacer("space", .Fill, .Fill)
-        label(mut v, "copy", "Copy link", 12.0, ui.FACE_MEDIUM, 0x007aff)
+        label(mut v, "copy", "Copy link", 12.0, ui.FACE_MEDIUM, colors.action)
         v.on_click(.CopyCode { text: target.clone() })
         v.describe_click_label("Copy link")
-        symbol(mut v, "dismiss", "xmark", 10.0, 16.0, 0x767676)
+        symbol(mut v, "dismiss", "xmark", 10.0, 16.0, colors.choice_hint)
         v.on_click(.DismissLink)
         v.describe_click_label("Dismiss link")
     }

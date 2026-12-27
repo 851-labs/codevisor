@@ -1,5 +1,9 @@
-use gpui::{App, BoxShadow, Div, Hsla, Styled, black, px, white};
-use gpui_component::ActiveTheme;
+use gpui::{App, BoxShadow, Div, ElementId, Hsla, black, prelude::*, px, rgb, white};
+use gpui_component::{
+    ActiveTheme, Sizable,
+    button::{Button, ButtonCustomVariant, ButtonVariants},
+    popover::Popover,
+};
 
 pub struct ListSelection {
     pub focused: Hsla,
@@ -42,6 +46,42 @@ pub fn control(cx: &App) -> Div {
         .text_color(label(cx))
         .text_size(px(12.))
         .pt(px(2.))
+}
+
+pub fn picker_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    let hover = cx.theme().foreground.opacity(0.06);
+    Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .hover(hover)
+                .active(hover.opacity(0.)),
+        )
+        .small()
+        .h(px(26.))
+        .min_w_0()
+        .max_w_full()
+        .rounded(px(13.))
+        .active(|button| button.opacity(0.8))
+}
+
+pub fn picker_popover(id: impl Into<ElementId>, cx: &App) -> Popover {
+    let dark = cx.theme().is_dark();
+    let surface = if dark {
+        cx.theme().background.blend(white().opacity(0.07))
+    } else {
+        rgb(0xfefefe).into()
+    };
+    let rim = label(cx).opacity(if dark { 0.15 } else { 0.04 });
+    let shade = black().opacity(if dark { 0.22 } else { 0.055 });
+    Popover::new(id)
+        .arrow(true)
+        .p_0()
+        .rounded(px(18.))
+        .bg(surface)
+        .shadow(vec![
+            BoxShadow::new(px(0.), px(6.), shade).blur_radius(px(12.)),
+            BoxShadow::new(px(0.), px(0.), rim).spread_radius(px(0.5)),
+        ])
 }
 
 pub fn label(cx: &App) -> Hsla {

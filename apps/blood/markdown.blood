@@ -48,11 +48,11 @@ fn accents(text: str) -> Vec<Fragment> {
     link: ui.StyleId
 }
 
-fn source_styles(mut v: ui.View<Msg>) -> SourceStyles {
+fn source_styles(colors: Palette, mut v: ui.View<Msg>) -> SourceStyles {
     let font = ui.Font { line_height: 16.0, ..ui.Font.sized(13.0, ui.FACE_MONO) }
-    let plain = v.style(ui.Style { font, color: .Some(ink(0x272727)) })
-    let title = v.style(ui.Style { font, color: .Some(ink(0x005cc5)) })
-    let link = v.style(ui.Style { font, color: .Some(ink(0x032f62)) })
+    let plain = v.style(ui.Style { font, color: .Some(ink(colors.primary)) })
+    let title = v.style(ui.Style { font, color: .Some(ink(colors.number)) })
+    let link = v.style(ui.Style { font, color: .Some(ink(colors.link)) })
     SourceStyles { font, plain, title, link }
 }
 

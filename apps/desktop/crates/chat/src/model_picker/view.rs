@@ -177,7 +177,12 @@ impl ModelPicker {
             .aria_selected(entry.selected)
             .aria_value(if favorite { "Favorite" } else { "" })
             .child(div().w(px(14.)).flex_none().when(entry.selected, |d| {
-                d.child(system_icon("checkmark", IconName::Check, 14).points(12))
+                d.child(
+                    system_icon("checkmark", IconName::Check, 14)
+                        .points(12)
+                        .weight(FontWeight::SEMIBOLD)
+                        .color(choices::menu_label(cx)),
+                )
             }))
             .child(div().min_w_0().truncate().child(entry.title.clone()))
             .child(div().flex_1())
@@ -222,9 +227,10 @@ impl ModelPicker {
                     d.child(
                         div()
                             .h(px(DIVIDER))
-                            .px(px(11.))
+                            .pl(px(31.))
+                            .pr(px(11.))
                             .py(px(5.))
-                            .child(div().h(px(1.)).bg(cx.theme().border)),
+                            .child(div().h(px(1.)).bg(cx.theme().foreground.opacity(0.12))),
                     )
                 })
                 .child(

@@ -23,6 +23,8 @@ function parseFrameArgs(args) {
       worktree: { type: "boolean" },
       tab: { type: "string", multiple: true },
       opening: { type: "boolean", multiple: true },
+      attachment: { type: "string", multiple: true },
+      lightbox: { type: "boolean", multiple: true },
       models: { type: "boolean", multiple: true },
       harness: { type: "string", multiple: true },
       model: { type: "string", multiple: true },
@@ -65,8 +67,14 @@ export function frameOptions(args, record) {
   const launch = newChatChoice(values)
   const file = values.tab?.startsWith("file:") ? values.tab.slice(5) : undefined
   const draft = values["draft-stdin"]
-  if (values.opening && (values.opening.length !== 1 || models || !draft || !launch || tabs))
-    throw new Error("Use --opening once with --draft-stdin, --harness and --model in New Chat.")
+  const attachment = draftImage(values, tabs)
+  if (
+    values.opening &&
+    (values.opening.length !== 1 || models || (!draft && !attachment) || !launch || tabs)
+  )
+    throw new Error(
+      "Use --opening once with --harness, --model and a draft or attachment in New Chat."
+    )
   if (draft && draft.length !== 1) throw new Error("Use --draft-stdin once.")
   if (draft && tabs?.length > 1) throw new Error("Choose one --tab for --draft-stdin.")
   if (draft && (file !== undefined || values.preview)) {
@@ -114,6 +122,8 @@ export function frameOptions(args, record) {
       bootId,
       ...(file ? { file } : { tab: values.tab }),
       ...(values.opening ? { opening: true } : {}),
+      ...(attachment ? { attachment } : {}),
+      ...(values.lightbox ? { lightbox: true } : {}),
       ...(models ? { models: true } : {}),
       ...(launch ? { launch } : {}),
       ...(values.preview ? { preview: true } : {}),
@@ -130,6 +140,18 @@ export function frameOptions(args, record) {
       output
     }
   }
+}
+
+function draftImage(values, tabs) {
+  if (values.lightbox && (values.lightbox.length !== 1 || !values.opening || !values.attachment))
+    throw new Error("Use --lightbox once with --opening and --attachment.")
+  if (!values.attachment) return undefined
+  if (values.attachment.length !== 1 || tabs) throw new Error("Use --attachment once in New Chat.")
+  const path = resolve(values.attachment[0])
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!/\.(png|jpe?g)$/i.test(path) || !stat?.isFile() || !stat.size || stat.size > 8 * 1024 * 1024)
+    throw new Error("Choose a local PNG or JPEG up to 8 MiB.")
+  return path
 }
 
 export function frameInput({ spec, draftStdin }, dimensions, stdin) {
