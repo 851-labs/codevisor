@@ -20,10 +20,12 @@ const sidebarDockWidth = 720
 function parseFrameArgs(args) {
   return parseArgs({
     args,
+    tokens: true,
     options: {
       worktree: { type: "boolean", multiple: true },
       bots: { type: "boolean", multiple: true },
       palette: { type: "boolean", multiple: true },
+      rename: { type: "boolean" },
       thread: { type: "string", multiple: true },
       tab: { type: "string", multiple: true },
       opening: { type: "boolean", multiple: true },
@@ -50,7 +52,7 @@ function parseFrameArgs(args) {
       output: { type: "string" },
       "no-build": { type: "boolean" }
     }
-  }).values
+  })
 }
 
 function frameFlags(args) {
@@ -63,12 +65,13 @@ function frameFlags(args) {
 }
 
 export function frameOptions(args, record) {
-  const flags = frameFlags(args)
+  const { values: flags, tokens } = frameFlags(args)
   const { tab: tabs, models } = flags
   const values = { ...flags, tab: tabs?.at(-1) }
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
+  if (flags.rename) validateRename(flags, tokens)
   const palette = paletteRequested(flags)
   const bots = botsRequested(flags)
   const thread = botThread(flags)
@@ -138,6 +141,7 @@ export function frameOptions(args, record) {
       bootId,
       ...(bots ? { bots } : {}),
       ...(palette ? { palette } : {}),
+      ...(values.rename ? { rename: true } : {}),
       ...(thread ? { thread } : {}),
       ...(file ? { file } : { tab: values.tab }),
       ...(values.opening ? { opening: true } : {}),
@@ -171,14 +175,9 @@ function worktreePort(origin) {
   return Number(match[1])
 }
 
-const paletteFlags = new Set([
+const overlayFlags = [
   "worktree",
-  "palette",
-  "bots",
   "tab",
-  "harness",
-  "model",
-  "effort",
   "size",
   "hide-sidebar",
   "scale",
@@ -186,7 +185,21 @@ const paletteFlags = new Set([
   "timings",
   "output",
   "no-build"
-])
+]
+
+const renameFlags = new Set([...overlayFlags, "rename"])
+const paletteFlags = new Set([...overlayFlags, "palette", "bots", "harness", "model", "effort"])
+
+function validateRename(flags, tokens) {
+  if (flags.tab?.length !== 1) throw new Error("--rename requires one --tab.")
+  const seen = new Set()
+  for (const { kind, name } of tokens) {
+    if (kind !== "option") continue
+    if (!renameFlags.has(name)) throw new Error(`--rename cannot be used with --${name}.`)
+    if (seen.has(name)) throw new Error(`Use --${name} once.`)
+    seen.add(name)
+  }
+}
 
 function paletteRequested(flags) {
   if (!flags.palette) return false

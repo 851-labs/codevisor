@@ -43,6 +43,8 @@ Press Command-K to search commands and workspaces. Type a command, section, work
 
 In a workspace, choose Pin Workspace or Unpin Workspace from Command-K. Blood picks up the worktree server’s pins on launch. Your changes stay in `tmp/blood/profile/workspace-pins.json` for this checkout and take precedence over that workspace’s synced preference. Unpinning returns a row to its original section. The active tab stays selected.
 
+With `--live`, choose **Rename Workspace…** in Command-K. Type the new name and press Return, or press Escape to cancel. Saving updates the workspace and its main chat on the local worktree server. Side chats retain their own titles. The client checks for changed ownership and names before writing. The server cannot reject an intervening edit between that check and the write.
+
 Use Command-[ and Command-] to go Back and Forward through the last 100 workspace visits in this window. Each visit remembers its latest tab. Switching tabs preserves Forward history. Press Back from New Chat to return to the last workspace without losing the draft.
 
 Press Command-Option-Up or Command-Option-Down to step through New Chat, workspaces and visible tabs. With the sidebar visible, Command-Shift-[ and Command-Shift-] follow the same order. With it hidden, they cycle through tabs in the current workspace. Command-1 through Command-9 select tabs directly, starting with the main chat. Click a section heading to collapse or expand it. The active workspace and selected tab stay visible.
@@ -69,7 +71,7 @@ In the model picker, click the star beside a model or highlight it and press Com
 
 Use Option-Return or Shift-Return to insert a line break. The composer wraps text and grows to show up to fourteen lines. Command-A selects the entire draft. Copy, cut, paste, undo and redo work across lines. The draft limit is 64 KiB of UTF-8 text.
 
-While the sidebar is visible, Blood checks the worktree event cursor every three seconds. When it changes, Blood refreshes activity for the same workspaces and tabs. Working time uses the server’s turn start. With Reduce Motion enabled the activity glyph stays still. Reading these indicators does not mark a conversation as read.
+While the sidebar, command palette or Rename dialog is visible, Blood checks the worktree event cursor every three seconds. When it changes, Blood refreshes workspace names and activity for the same workspaces and tabs. Working time uses the server’s turn start. With Reduce Motion enabled the activity glyph stays still. Reading these indicators does not mark a conversation as read.
 
 Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
@@ -83,7 +85,7 @@ The panel is read-only by default. Run `node apps/blood/dev.mjs run --worktree -
 
 ## Start or continue a development chat
 
-Run `node apps/blood/dev.mjs run --worktree --live` to permit sending messages and attachments to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
+Run `node apps/blood/dev.mjs run --worktree --live` to permit workspace renames and sending messages and attachments to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
 
 In New Chat, choose a model and optionally a reasoning level. You can also pass `--harness <id> --model <id>` and optional `--effort <id>` to start with those choices. Choose an existing local project to work in its project directory, or leave No project selected to create a scratch folder. Blood verifies the chosen configuration in that directory before creating the workspace. You can type a follow-up during setup. Retry keeps the original identifiers if a creation response is lost. A successful creation adds a real workspace to the sidebar.
 
@@ -121,6 +123,8 @@ mkdir -p tmp/evidence
 node apps/blood/dev.mjs frame --output tmp/evidence/new.png
 node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply.png
 ```
+
+Capture the focused name field with `frame --worktree --tab "$SESSION_ID" --rename` and a fresh `--output` path. A file pane ID with the `file:` prefix also works. A frame can show live commands and dialogs without submitting edits.
 
 Add `--palette` to a worktree frame for New Chat, a local chat, a file tab or the Bots view to open the command palette without running a command. Use it separately from inspector, drawer, preview, thread, draft and model picker options.
 

@@ -11,6 +11,7 @@ import { frameCapabilities } from "./launch-config.mjs"
 import { chatPictures } from "./picture-sources.mjs"
 import { pinPanel } from "./pin-panel.mjs"
 import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
+import { workspaceRename } from "./rename-workspace.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
@@ -190,6 +191,48 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
         verifyTab,
         get: checkedRead
       })
+  async function write(method, path, body) {
+    if (!live) throw new Error("Read-only worktree")
+    stop.signal.throwIfAborted()
+    await checkMachine()
+    const request = {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30000)]),
+      redirect: "error"
+    }
+    const response = await fetch("http://127.0.0.1:" + record.port + "/v1/" + path, request)
+    const prompt = path.startsWith("sessions/")
+    let allowed = [200, 201]
+    if (method === "PATCH") allowed = [200]
+    else if (prompt) allowed = [202]
+    if (!allowed.includes(response.status)) {
+      await response.body?.cancel()
+      throw new Error("No worktree confirmation")
+    }
+    const data = await readJson(response, prompt ? 64 * 1024 : 1024 * 1024)
+    await checkMachine()
+    stop.signal.throwIfAborted()
+    return data
+  }
+  const rename =
+    live || frame
+      ? workspaceRename({
+          info: after,
+          navigation,
+          view,
+          get: checkedRead,
+          patch: live
+            ? (id, name) =>
+                write("PATCH", "workspaces/" + encodeURIComponent(id), {
+                  name,
+                  hasCustomName: true
+                })
+            : undefined,
+          refresh: (id) => sidebar?.refresh(id)
+        })
+      : undefined
   let catalog
   let actions
   if (live) {
@@ -208,24 +251,8 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
       pins,
       catalog: () => catalog,
       get: checkedRead,
-      async post(path, body) {
-        stop.signal.throwIfAborted()
-        await checkMachine()
-        const response = await fetch("http://127.0.0.1:" + record.port + "/v1/" + path, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-          signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30000)]),
-          redirect: "error"
-        })
-        const prompt = path.startsWith("sessions/")
-        if (prompt ? response.status !== 202 : ![200, 201].includes(response.status))
-          throw new Error("No worktree confirmation")
-        const data = await readJson(response, prompt ? 64 * 1024 : 1024 * 1024)
-        await checkMachine()
-        stop.signal.throwIfAborted()
-        return data
-      }
+      rename,
+      post: (path, body) => write("POST", path, body)
     })
   }
   const delivery = actions?.delivery
@@ -352,6 +379,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     favicon,
     submit: delivery?.submit.bind(delivery),
     start: actions?.start,
+    rename: live ? rename.change : undefined,
     pin: frame ? undefined : pins.change,
     toggle: manageHarnesses ? harnesses.change : undefined,
     async close() {

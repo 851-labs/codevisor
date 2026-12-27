@@ -39,9 +39,20 @@ impl FrameWork {
     }
 }
 
+pub(crate) enum FrameOverlay {
+    Palette(FramePalette),
+    Rename(FrameRename),
+}
+
 pub(crate) struct FramePalette {
     pub picker: EntityId,
     pub input: FocusHandle,
+    pub content: FocusHandle,
+}
+
+pub(crate) struct FrameRename {
+    pub dialog: EntityId,
+    pub workspace: String,
     pub content: FocusHandle,
 }
 
@@ -49,7 +60,7 @@ pub(super) struct FrameDesk<'a> {
     view: Entity<Desk>,
     spec: &'a Frame,
     draft: Option<FrameDraft<'a>>,
-    palette: Option<FramePalette>,
+    overlay: Option<FrameOverlay>,
     status: Rc<Cell<Capture>>,
     _watches: Vec<Subscription>,
 }
@@ -117,7 +128,7 @@ impl<'a> FrameDesk<'a> {
             view,
             spec,
             draft,
-            palette: None,
+            overlay: None,
             status,
             _watches: watches,
         }
@@ -135,7 +146,7 @@ impl<'a> FrameDesk<'a> {
             desk.frame_ready(
                 self.spec,
                 self.draft.as_mut(),
-                self.palette.as_ref(),
+                self.overlay.as_ref(),
                 window,
                 cx,
             )
@@ -189,13 +200,13 @@ impl<'a> FrameDesk<'a> {
             self.check()?;
             settled = if ready { settled + 1 } else { 0 };
             if settled >= READY_FRAMES {
-                if spec.bots || spec.palette {
+                if spec.bots || spec.wants_overlay() {
                     self.verify_view(app, handle)?;
                 }
-                if spec.palette && self.palette.is_none() {
-                    self.palette = Some(app.update_window(handle.into(), |_, window, cx| {
+                if spec.wants_overlay() && self.overlay.is_none() {
+                    self.overlay = Some(app.update_window(handle.into(), |_, window, cx| {
                         self.view
-                            .update(cx, |desk, cx| desk.open_frame_palette(window, cx))
+                            .update(cx, |desk, cx| desk.open_frame_overlay(spec, window, cx))
                     })??);
                     settled = 0;
                     continue;

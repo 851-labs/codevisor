@@ -20,6 +20,8 @@ namespace codevisor
 
 @derive(std.Json) struct Reply {
     key: str = ""
+    name: str = ""
+    main_session_id: str = ""
     png: Vec<u8> = []
     picture: PictureData = PictureData {}
     asset: Option<SelectedFile> = .None
@@ -96,6 +98,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
         }
         let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" }
             else if route.starts_with("@pin:") { "@pin" }
+            else if route.starts_with("@rename:") { "@rename" }
             else if route.starts_with("@save-picture:") { "@save-picture" }
             else if route.starts_with("@stage:") { "@stage" } else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
         let reply = query(route) ?? Reply { route: move fallback, ok: false }
@@ -363,7 +366,8 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if state.menu == .Closed { state.commands.origin = scene.focused() }
         let gestures = begin_gestures(window, state)
         let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
-            if marked && (m is .Send || m is .Start || m is .Navigate || m is .Compose || m is .Mode || m is .Bot || command_shortcut(m)) { return move cmds }
+            if marked && (m is .Send || m is .Start || m is .Navigate || m is .Compose || m is .Mode || m is .Bot || command_shortcut(m) || m is .Rename { action: .Save }) { return move cmds }
+            if s.menu == .Rename && !rename_allows(m) { return move cmds }
             if s.menu == .Commands && !command_allows(m) { return move cmds }
             if showing_picture(s) && !gallery_allows(m) { return move cmds }
             let payload = copy_text(m)

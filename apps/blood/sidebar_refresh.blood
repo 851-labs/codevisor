@@ -17,6 +17,8 @@ namespace codevisor
 
 @derive(std.Json) struct WorkspaceMarks {
     id: str
+    name: str = ""
+    main_session_id: str = ""
     mark: str = ""
     home: str = ""
     status: str = ""
@@ -31,6 +33,7 @@ priv fn install_marks(mut w: Workspace, marks: WorkspaceMarks) -> bool {
         w.status = marks.status.clone()
         w.working_since_ms = marks.working_since_ms
     }
+    if rename_projection(mut w, marks.name, marks.main_session_id) { changed = true }
     if w.home is .Some(home) && home.mark != marks.home {
         let newest = home.clone()
         newest.mark = marks.home.clone()
@@ -135,11 +138,21 @@ fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
                     corrected = true
                     s.navigation.observed_ms = reply.observed_ms
                 }
-                if !reply.unchanged { changed = refresh_marks(mut s.navigation, reply.sidebar) }
+                if !reply.unchanged {
+                    changed = refresh_marks(mut s.navigation, reply.sidebar)
+                    if changed && s.menu == .Commands {
+                        for observed in reply.sidebar {
+                            if !observed.name.is_empty() {
+                                refresh_commands(mut s)
+                                break
+                            }
+                        }
+                    }
+                }
             }
         }
     } else if now >= s.pulse.due && !s.navigation.workspaces.is_empty() &&
-            (sidebar_in_use(s) || terminal_open(s)) && ready_for_sidebar(s) {
+            (sidebar_in_use(s) || terminal_open(s) || s.menu == .Rename || s.menu == .Commands) && ready_for_sidebar(s) {
         s.pulse.pending = requests.try_send("@sidebar") is .Ok
         if !s.pulse.pending { s.pulse.due = now + 1000 }
     }

@@ -1,27 +1,33 @@
-use super::{Desk, Frame, FramePalette, Side};
+use super::{Desk, Frame, FrameOverlay, FramePalette, Side};
 use crate::{overlay::Overlay, picker::Palette};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context, Entity, FocusHandle, Window};
 use gpui_component::WindowExt;
 
 impl Desk {
-    pub(crate) fn open_frame_palette(
+    pub(crate) fn open_frame_overlay(
         &mut self,
+        spec: &Frame,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<FramePalette> {
+    ) -> Result<FrameOverlay> {
         ensure!(
-            self.client.is_worktree_preview() && self.frame_unobscured(window, cx),
-            "The worktree cannot open the Command Palette."
+            spec.matches_worktree(&self.client) && self.frame_unobscured(window, cx),
+            "The worktree cannot open the requested overlay."
         );
         let content = window.focused(cx).context("Missing worktree focus.")?;
+        if spec.rename {
+            return self
+                .open_frame_rename(content, window, cx)
+                .map(FrameOverlay::Rename);
+        }
         self.toggle_command_palette(window, cx);
-        FramePalette::opened(self.overlay.as_ref(), content, window, cx)
+        FramePalette::opened(self.overlay.as_ref(), content, window, cx).map(FrameOverlay::Palette)
     }
 
-    pub(super) fn frame_palette_visible(
+    pub(super) fn frame_overlay_visible(
         &self,
-        palette: &FramePalette,
+        overlay: &FrameOverlay,
         window: &mut Window,
         cx: &mut App,
     ) -> Result<bool> {
@@ -32,12 +38,17 @@ impl Desk {
                 && !cx.has_active_drag()
                 && !window.has_active_prompt()
                 && !window.has_active_dialog(cx),
-            "The Command Palette is obscured."
+            "The requested overlay is obscured."
         );
-        palette.visible(self.overlay.as_ref(), window, cx)
+        match overlay {
+            FrameOverlay::Palette(palette) => palette.visible(self.overlay.as_ref(), window, cx),
+            FrameOverlay::Rename(rename) => {
+                rename.visible(self.overlay.as_ref(), self.workspace(), window, cx)
+            }
+        }
     }
 
-    pub(super) fn palette_content_ready(
+    pub(super) fn overlay_content_ready(
         &self,
         spec: &Frame,
         window: &Window,
@@ -52,7 +63,7 @@ impl Desk {
                 && self.inspector.is_none()
                 && self.panels.drawer.is_none()
                 && self.panels.visible(Side::Sidebar, &self.state) == spec.sidebar_visible(),
-            "The worktree behind the Command Palette changed."
+            "The worktree behind the requested overlay changed."
         );
         Ok(self.focus.is_rendered(window) && self.focus.contains_focused(window, cx))
     }

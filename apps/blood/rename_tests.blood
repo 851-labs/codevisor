@@ -1,0 +1,210 @@
+namespace codevisor
+
+priv fn name_state() -> State {
+    let row = Workspace {
+        id: "orchard", name: "Plants", project: "Tools", rename: true, pinnable: true
+        home: .Some(Tab { id: "main", title: "Seed" })
+        tabs: [Tab { id: "side", title: "Notes" }]
+    }
+    let s = State { navigation: Navigation { workspaces: [move row] } }
+    let page = Reply { route: "side", ok: true }
+    assert place_page(mut s, page)
+    s.drafts[0].field.insert("Continue")
+    move s
+}
+
+priv fn run_rename(mut s: State) {
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    assert s.commands.choices[1].title == "Rename Workspace…"
+    let action = CommandAction.Run { version: s.commands.version, index: 1 }
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert s.menu == .Rename
+}
+
+priv fn queue_rename(mut s: State, name: str) {
+    run_rename(mut s)
+    s.rename.input.set(name)
+    let _ = on(mut s, .Rename { action: .Save }, ui.Cmds.new<Msg>())
+    assert s.rename.phase == .Queued
+}
+
+priv fn name_step(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+}
+
+test "Rename from the palette selects the name, prevents click-through and restores the side draft on Escape" {
+    let s = name_state()
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    name_step(mut s, mut scene, mut shell)
+    let id = draft_id(.Some(0))
+    scene.input_with(mut s, .Focus { id }, draw, on)
+    s.commands.origin = id
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, on)
+    name_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "rename" }, draw, on)
+    name_step(mut s, mut scene, mut shell)
+    assert s.commands.visible.len() == 1
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    name_step(mut s, mut scene, mut shell)
+    assert scene.focused() == rename_field()
+    assert s.rename.input.selected() == "Plants"
+    assert !can_rename(s)
+    scene.input_with(mut s, .Commit { text: "Azalea" }, draw, on)
+    name_step(mut s, mut scene, mut shell)
+    assert s.rename.input.value == "Azalea" && can_rename(s)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert s.menu == .Rename && s.workspace == .Some(0)
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    name_step(mut s, mut scene, mut shell)
+    assert s.menu == .Closed && scene.focused() == id
+    assert s.navigation.workspaces[0].name == "Plants" && s.drafts[0].field.value() == "Continue"
+}
+
+test "Rename waits for confirmation and applies the main title without redirecting the side tab or draft" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = name_state()
+    let generation = s.generation
+    let visits = s.visits.through
+    queue_rename(mut s, "  Test  name 🌱  ")
+    read_views(mut s, requests, replies, false, mut cmds)
+    let expected = RenameRequest { id: "orchard", before: "Plants", name: "Test  name 🌱" }
+    let payload = std.json.encode<RenameRequest>(expected)
+    assert requests.try_recv() is .Ok(id) && id == "@rename:${payload}"
+    let _ = on(mut s, .Rename { action: .Save }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Err && s.rename.phase == .Saving
+    assert s.navigation.workspaces[0].name == "Plants"
+    let reply = Reply { ok: true, route: "@rename", key: "orchard", name: "Test  name 🌱", main_session_id: "main" }
+    assert replies.try_send(move reply) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.menu == .Closed && !profile_queued(s)
+    assert s.navigation.workspaces[0].name == "Test  name 🌱"
+    assert s.navigation.workspaces[0].home is .Some(main) && main.title == "Test  name 🌱"
+    assert s.workspace == .Some(0) && s.tab == .Some(0) && destination_title(s) == "Notes"
+    assert s.visits.through == visits && s.generation == generation
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "Continue"
+    assert command_catalog(s)[1].group == "Test  name 🌱"
+}
+
+test "rejected and mismatched confirmations keep the editable name without changing the sidebar or resending" {
+    for reply in [
+        Reply { ok: false, route: "@rename" },
+        Reply { ok: true, route: "@rename", key: "other", name: "Today" },
+        Reply { ok: true, route: "@rename", key: "orchard", name: "Tomorrow" },
+        Reply { ok: true, route: "@pin", key: "orchard", name: "Today" }
+    ] {
+        let requests = std.sync.Channel.new<str>(1)
+        let replies = std.sync.Channel.new<Reply>(1)
+        defer std.sync.Channel.release(move requests)
+        defer std.sync.Channel.release(move replies)
+        let s = name_state()
+        let cmds = ui.Cmds.new<Msg>()
+        queue_rename(mut s, "Today")
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(_)
+        assert replies.try_send(reply.clone()) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert s.rename.phase == .Failed && s.rename.input.value == "Today" && !s.rename.input.read_only
+        assert s.navigation.workspaces[0].name == "Plants" && !profile_queued(s)
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert requests.try_recv() is .Err
+    }
+}
+
+test "a late sidebar title prevents save and does not rename a substituted home chat" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = name_state()
+    let cmds = ui.Cmds.new<Msg>()
+    s.pulse.pending = true
+    queue_rename(mut s, "Today")
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Err && s.rename.phase == .Queued
+    let row = WorkspaceMarks { id: "orchard", name: "External", main_session_id: "archived" }
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, sidebar: [move row] }) is .Ok
+    assert sidebar_tick(mut s, requests, replies, 3001)
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Err && !can_rename(s)
+    assert s.rename.phase == .Failed && s.rename.input.value == "Today"
+    assert s.navigation.workspaces[0].name == "External"
+    assert s.navigation.workspaces[0].home is .Some(home) && home.title == "Seed"
+}
+
+test "renaming refreshes the open palette without retargeting a stale command" {
+    let s = name_state()
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    s.commands.filter("Rename")
+    let version = s.commands.version
+    assert rename_projection(mut s.navigation.workspaces[0], "New group", "main")
+    refresh_commands(mut s)
+    assert s.commands.query == "Rename" && s.commands.choices[1].group == "New group"
+    assert s.commands.visible.len() == 1 && s.commands.cursor == 0
+    let action = CommandAction.Run { version, index: 0 }
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert s.menu == .Commands
+}
+
+test "names must be distinct and fit the same UTF-16 limit as the bridge" {
+    let s = name_state()
+    run_rename(mut s)
+    for text in ["", "   ", "  Plants   "] {
+        s.rename.input.set(text)
+        assert !can_rename(s)
+    }
+    assert !valid_name("a\nb") && !valid_name("a\tb")
+    let text = ""
+    for _ in 0..128 { text.push("🌱") }
+    assert valid_name(text)
+    text.push("x")
+    assert !valid_name(text)
+    s.rename.input.set("Today")
+    assert can_rename(s)
+    s.rename.input.preedit("x", 0, 1)
+    assert !can_rename(s)
+}
+
+test "a read-only workspace and bot roster do not expose a rename command" {
+    let s = name_state()
+    s.navigation.workspaces[0].rename = false
+    for choice in command_catalog(s) { assert choice.target != .Rename }
+    s.navigation.workspaces[0].rename = true
+    s.bots = true
+    for choice in command_catalog(s) { assert choice.target != .Rename }
+}
+
+test "the focused name field and paired actions follow the Swift sheet geometry across compact and desktop sizes" {
+    for size in [ui.Size { w: 420.0, h: 320.0 }, ui.Size { w: 1280.0, h: 820.0 }] {
+        let s = name_state()
+        let frame = Frame { navigation: s.navigation.clone(), rename: true, page: s.reader.reply.clone(), width: size.w.to_u64(), height: size.h.to_u64() }
+        assert prepare_frame(mut s, frame)
+        let scene = frame_scene(frame)
+        let shell = ui.FakeShell {}
+        name_step(mut s, mut scene, mut shell)
+        let panel = ui.key("root").child("rename").child("place").child("sheet")
+        let .Some(rect) = scene.rect_of(panel) else { assert false; return }
+        assert rect.w == 260.0 && rect.h == 136.0
+        assert rect.x == (size.w - rect.w) / 2.0 && rect.y == (size.h - rect.h) / 2.0
+        let .Some(input) = scene.rect_of(rename_field()) else { assert false; return }
+        assert input.x == rect.x + 28.0 && input.y == rect.y + 52.0
+        assert input.w == 204.0 && input.h == 24.0
+        assert scene.focused() == rename_field() && s.rename.input.selected() == "Plants"
+        let actions = panel.child("actions")
+        for id in ["cancel", "rename"] {
+            let .Some(button) = scene.rect_of(actions.child(id)) else { assert false; return }
+            assert button.w == 112.0 && button.h == 30.0
+            assert button.x == rect.x + (if id == "cancel" { 15.0 } else { 133.0 })
+            assert button.y == rect.y + 91.0
+        }
+        scene.input_with(mut s, .Down { x: 3.0, y: 3.0 }, draw, on)
+        scene.input_with(mut s, .Up { x: 3.0, y: 3.0 }, draw, on)
+        assert s.menu == .Closed && s.tab == .Some(0) && s.workspace == .Some(0)
+    }
+}

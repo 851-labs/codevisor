@@ -6,7 +6,7 @@ mod palette;
 use super::{Content, Desk, Destination, panels::Side};
 use crate::{
     shell::Routes,
-    startup::frame::{Frame, FramePalette},
+    startup::frame::{Frame, FrameOverlay, FramePalette},
 };
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::FrameDraft;
@@ -27,15 +27,15 @@ impl Desk {
         &mut self,
         spec: &Frame,
         draft: Option<&mut FrameDraft<'_>>,
-        palette: Option<&FramePalette>,
+        overlay: Option<&FrameOverlay>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<bool> {
-        if let Some(palette) = palette {
-            if !self.frame_palette_visible(palette, window, cx)? {
+        if let Some(overlay) = overlay {
+            if !self.frame_overlay_visible(overlay, window, cx)? {
                 return Ok(false);
             }
-        } else if spec.bots || (spec.palette && self.visible) {
+        } else if spec.bots || (spec.wants_overlay() && self.visible) {
             ensure!(
                 self.frame_unobscured(window, cx),
                 "The requested view is obscured."
@@ -53,8 +53,8 @@ impl Desk {
         if !self.frame_inspector_ready(spec, window, cx)? {
             return Ok(false);
         }
-        if spec.palette {
-            return self.palette_content_ready(spec, window, cx);
+        if spec.wants_overlay() {
+            return self.overlay_content_ready(spec, window, cx);
         }
         if !spec.sidebar_drawer {
             return Ok(true);
@@ -106,7 +106,7 @@ impl Desk {
             self.select_frame_destination(spec, target, window, cx);
             return Ok(false);
         }
-        if (spec.sidebar || spec.palette) && self.sections.awaiting_order() {
+        if (spec.sidebar || spec.wants_overlay()) && self.sections.awaiting_order() {
             return Ok(false);
         }
         let Some(target) = target else {
@@ -124,7 +124,7 @@ impl Desk {
         );
         match self.views.get(&target.pane) {
             Some(Content::Chat(_, view)) if spec.tab.is_some() => view.update(cx, |view, cx| {
-                if spec.info || spec.palette || draft.is_some() {
+                if spec.info || spec.wants_overlay() || draft.is_some() {
                     ensure!(
                         view.connection_id() == self.client.connection_id()
                             && Uuid::try_parse(view.session_id()).ok() == spec.tab,
@@ -258,13 +258,21 @@ fn regular_document(path: &Path) -> std::io::Result<bool> {
 }
 
 fn workspace<'a>(nav: &'a Navigation, machine: &str, id: Option<&str>) -> Result<&'a Workspace> {
-    let ws = one(nav.workspaces.iter().filter(|w| id == Some(w.id.as_str())))
-        .context("Expected a workspace for the selected tab.")?;
+    let id = id.context("Missing workspace for the selected tab.")?;
+    let ws = one(nav
+        .workspaces
+        .iter()
+        .filter(|w| w.id.eq_ignore_ascii_case(id)))
+    .filter(|w| w.id == id)
+    .context("Expected one matching workspace for the selected tab.")?;
+    let project = one(nav
+        .projects
+        .iter()
+        .filter(|p| p.id.eq_ignore_ascii_case(&ws.project_id)));
     ensure!(
         !ws.is_archived
             && ws.server_id == machine
-            && one(nav.projects.iter().filter(|p| p.id == ws.project_id))
-                .is_some_and(|p| !p.is_bot),
+            && project.is_some_and(|p| p.id == ws.project_id && !p.is_bot),
         "Expected an active, ordinary worktree workspace."
     );
     Ok(ws)
@@ -395,6 +403,19 @@ mod tests {
         nav.workspaces[0].is_archived = true;
         check(&nav);
         nav.workspaces[0].is_archived = false;
+        nav.workspaces[0].server_id = "peer".into();
+        check(&nav);
+        nav.workspaces[0].server_id = "dev".into();
+        let mut duplicate = nav.workspaces[0].clone();
+        duplicate.id = "W".into();
+        nav.workspaces.push(duplicate);
+        check(&nav);
+        nav.workspaces.pop();
+        let mut duplicate = nav.projects[0].clone();
+        duplicate.id = "P".into();
+        nav.projects.push(duplicate);
+        check(&nav);
+        nav.projects.pop();
         nav.projects[0].is_bot = true;
         check(&nav);
         nav.projects[0].is_bot = false;

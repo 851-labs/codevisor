@@ -7,6 +7,7 @@ namespace codevisor
     model: str = ""
     models: bool = false
     palette: bool = false
+    rename: bool = false
     harnesses: Option<Reply> = .None
     bots: Option<Reply> = .None
     thread: str = ""
@@ -95,7 +96,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     if frame.bots is .Some(list) {
         if !bot_frame(mut s, list, frame.page) { return false }
     } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
-    if frame.palette { return prepare_palette(mut s, frame) }
+    if frame.palette || frame.rename { return prepare_palette(mut s, frame) }
     if !frame.thread.is_empty() || frame.thread_page is .Some {
         if !s.bots || frame.thread.is_empty() { return false }
         let .Some(thread) = frame.thread_page else { return false }
@@ -196,6 +197,17 @@ priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
         if page.waiting || document != viewing_file(s) { return false }
     }
     let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    if frame.rename {
+        if frame.palette || frame.bots is .Some || frame.page is .None { return false }
+        for i in 0..s.commands.visible.len() {
+            if s.commands.choices[s.commands.visible[i]].target == .Rename {
+                let action = CommandAction.Run { index: i, version: s.commands.version }
+                let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+                return s.menu == .Rename
+            }
+        }
+        return false
+    }
     s.menu == .Commands
 }
 
@@ -204,6 +216,7 @@ fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     if frame.models { let _ = scene.eph.focus_to(model_search()) }
     if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }
     if frame.palette { let _ = scene.eph.focus_to(command_search()) }
+    if frame.rename { let _ = scene.eph.focus_to(rename_field()) }
     move scene
 }
 
@@ -249,6 +262,11 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 n
     if frame.palette {
         let search = command_search()
         if scene.focused() != search || scene.rect_of(search) is .None { return 3u8 }
+    }
+    if frame.rename {
+        let field = rename_field()
+        if scene.focused() != field || scene.rect_of(field) is .None { return 3u8 }
+        if !rename_current(state) || state.rename.input.selected() != state.rename.before { return 3u8 }
     }
     if frame.above_bottom > 0 {
         if reading.pages.is_empty() { return 3u8 }

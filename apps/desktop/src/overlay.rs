@@ -1,3 +1,4 @@
+pub(crate) mod alert;
 use crate::picker::Palette;
 use desktop_ui::column;
 use gpui::{
@@ -14,6 +15,7 @@ enum Surface {
         width: f32,
         height: f32,
         files: Option<Box<crate::desk::FileSource>>,
+        alert: bool,
     },
     Palette {
         picker: Entity<Palette>,
@@ -28,6 +30,17 @@ impl Overlay {
             width,
             height,
             files: None,
+            alert: false,
+        })
+    }
+
+    pub(crate) fn alert(view: impl Into<AnyView>, height: f32) -> Self {
+        Self(Surface::Dialog {
+            view: view.into(),
+            width: alert::WIDTH,
+            height,
+            files: None,
+            alert: true,
         })
     }
 
@@ -47,6 +60,18 @@ impl Overlay {
 
     pub(crate) fn is<T: 'static>(&self) -> bool {
         matches!(&self.0, Surface::Dialog {view,..} if view.entity_type() == std::any::TypeId::of::<T>())
+    }
+
+    #[cfg(all(
+        debug_assertions,
+        feature = "ui-frames",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    pub(crate) fn dialog<T: 'static>(&self) -> Option<Entity<T>> {
+        match &self.0 {
+            Surface::Dialog { view, .. } => view.clone().downcast().ok(),
+            Surface::Palette { .. } => None,
+        }
     }
 
     pub(crate) fn contains<T: 'static>(&self, entity: &Entity<T>) -> bool {
@@ -113,6 +138,7 @@ impl Overlay {
                 view,
                 width,
                 height,
+                alert,
                 ..
             } => scrim()
                 .child(
@@ -123,8 +149,13 @@ impl Overlay {
                 )
                 .child(
                     panel(*width, *height, cx)
-                        .border_1()
-                        .border_color(cx.theme().border)
+                        .map(|panel| {
+                            if *alert {
+                                alert::surface(panel, cx)
+                            } else {
+                                panel.border_1().border_color(cx.theme().border)
+                            }
+                        })
                         .child(view.clone()),
                 ),
         }
