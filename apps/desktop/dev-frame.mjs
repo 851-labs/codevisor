@@ -9,6 +9,7 @@ export function frameOptions(args, record) {
     options: {
       worktree: { type: "boolean" },
       tab: { type: "string" },
+      preview: { type: "boolean" },
       worked: { type: "string" },
       tools: { type: "boolean" },
       "above-bottom": { type: "string" },
@@ -25,17 +26,19 @@ export function frameOptions(args, record) {
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
-  for (const option of ["tab", "worked"]) {
-    if (
-      values[option] !== undefined &&
-      !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(values[option])
-    ) {
+  const file = values.tab?.startsWith("file:") ? values.tab.slice(5) : undefined
+  for (const [option, id] of [
+    ["tab", file ?? values.tab],
+    ["worked", values.worked]
+  ]) {
+    if (id !== undefined && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) {
       throw new Error(`Expected a UUID for --${option}.`)
     }
   }
   if (values.inspector && !values.tab) throw new Error("--inspector needs --tab.")
-  if (!values.tab && (values.worked || values["above-bottom"] !== undefined)) {
-    throw new Error("Chat reading controls need --tab.")
+  if (values.preview && !file) throw new Error("Preview needs a Markdown file tab.")
+  if ((!values.tab || file) && (values.worked || values["above-bottom"] !== undefined)) {
+    throw new Error("Chat reading controls need a chat tab.")
   }
   if (values.tools && !values.worked) throw new Error("--tools needs --worked.")
   const offset = values["above-bottom"] ?? "0"
@@ -63,7 +66,8 @@ export function frameOptions(args, record) {
       port,
       pid,
       bootId,
-      tab: values.tab,
+      ...(file ? { file } : { tab: values.tab }),
+      ...(values.preview ? { preview: true } : {}),
       worked: values.worked,
       tools: !!values.tools,
       aboveBottom: Number(offset),

@@ -175,6 +175,7 @@ impl Desk {
             _ if self.bots.is_some() => ("Bots".into(), None),
             _ => (self.launcher_title().into(), None),
         };
+        let action_gap = if controls.is_some() { 6. } else { 11. };
         row()
             .group("workspace-toolbar")
             .w_full()
@@ -183,7 +184,7 @@ impl Desk {
             .flex_none()
             .pl(px(if self.docked_sidebar() { 12. } else { 20. }))
             .pr(px(7.))
-            .gap(px(11.))
+            .gap(px(action_gap))
             .map(desktop_ui::titlebar)
             .when(!self.docked_sidebar(), |d| {
                 d.when(cfg!(target_os = "macos"), |d| d.pl(px(95.)))
@@ -206,7 +207,12 @@ impl Desk {
                             div()
                                 .truncate()
                                 .when(controls.is_some(), |d| {
-                                    d.ml(px(8.)).max_w(px(260.)).text_ellipsis_middle()
+                                    let inset = if self.docked_sidebar() {
+                                        8.
+                                    } else {
+                                        19. - action_gap
+                                    };
+                                    d.ml(px(inset)).max_w(px(260.)).text_ellipsis_middle()
                                 })
                                 .child(title),
                         )
@@ -215,12 +221,6 @@ impl Desk {
             .when_some(header, |bar, header| {
                 bar.child(row().absolute().inset_0().justify_center().child(header))
             })
-            .children(controls)
-            .map(|d| {
-                #[cfg(feature = "voice")]
-                let d = d.children(self.bot_call_controls(cx));
-                d
-            })
             .when(
                 self.bots.is_none()
                     && self.workspace().is_some()
@@ -228,6 +228,12 @@ impl Desk {
                     && !self.archived(),
                 |d| d.child(self.tab_button(cx)),
             )
+            .children(controls)
+            .map(|d| {
+                #[cfg(feature = "voice")]
+                let d = d.children(self.bot_call_controls(cx));
+                d
+            })
             .when_some(
                 self.workspace()
                     .filter(|ws| ws.is_archived)

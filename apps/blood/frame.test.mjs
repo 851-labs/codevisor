@@ -9,6 +9,28 @@ const navigation = {
 }
 const values = { size: "1280x820", scale: "1" }
 
+test("preview is limited to Markdown tabs, with explicit in-folder link selection", async () => {
+  const options = { ...values, tab: tab.id, worktree: true, preview: true }
+  await assert.rejects(frameData(options, navigation, assert.fail), /Markdown/)
+  const md = { id: "file:md", kind: "file", format: "md", folder: "tree:1" }
+  const listing = { workspaces: [{ tabs: [md] }] }
+  const target = { id: "preview:7", kind: "file", folder: "tree:1" }
+  const args = { ...options, tab: md.id, follow: "notes.txt" }
+  const opened = []
+  const open = (route) => {
+    opened.push(route)
+    return { route, ok: true, document: "Title", links: [{ href: args.follow, tab: target }] }
+  }
+  await assert.rejects(frameData({ ...args, preview: false }, listing, assert.fail), /preview/)
+  const frame = await frameData(args, listing, open)
+  assert.equal(frame.preview, true)
+  assert.equal(frame.file.route, target.id)
+  assert.deepEqual(opened, [md.id, target.id])
+  target.folder = "tree:2"
+  await assert.rejects(frameData(args, listing, open))
+  assert.deepEqual(opened, [md.id, target.id, md.id])
+})
+
 test("read a fixed distance above the latest chat message", async () => {
   const opts = { ...values, worktree: true, tab: tab.id, "above-bottom": "140" }
   const frame = await frameData(opts, navigation, (route) => ({ route, ok: true }))

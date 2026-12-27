@@ -1,6 +1,6 @@
 use super::*;
 use crate::Document;
-use desktop_ui::{icon, row};
+use desktop_ui::{row, system_icon};
 use gpui_component::{
     ActiveTheme,
     input::{Replace, Search},
@@ -27,18 +27,23 @@ impl Toggle {
 
     pub fn button(self, source: &Entity<Source>, cx: &App) -> impl IntoElement {
         let (glyph, title) = self.label();
+        let symbol = match self {
+            Self::Preview => "eye",
+            Self::Edit => "pencil",
+            Self::Source => "chevron.left.forwardslash.chevron.right",
+        };
         let owner = source.downgrade();
         row()
             .id("preview")
             .h(px(32.))
-            .w(px(37.))
+            .w(px(40.))
             .role(Role::Button)
             .aria_label(title)
             .cursor_pointer()
             .justify_center()
             .rounded_full()
             .hover(|s| s.bg(cx.theme().foreground.opacity(0.08)))
-            .child(icon(glyph, 20.))
+            .child(system_icon(symbol, glyph, 28).points(18))
             .tooltip(move |win, cx| {
                 Tooltip::new(title)
                     .action(&Document::TogglePreview, Some(crate::keyboard::TEXT))

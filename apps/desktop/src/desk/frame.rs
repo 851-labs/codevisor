@@ -1,8 +1,9 @@
 use super::{Content, Desk, Destination};
 use crate::startup::frame::Frame;
 use anyhow::{Context as _, Result, ensure};
-use desktop_core::navigation::Navigation;
+use desktop_core::navigation::{Navigation, Workspace};
 use gpui::{Context, Window};
+use std::path::{Component, Path};
 use uuid::Uuid;
 
 impl Desk {
@@ -16,10 +17,11 @@ impl Desk {
         if self.loading {
             return Ok(false);
         }
-        let target = spec
-            .tab
-            .map(|id| destination(&self.nav, &self.machine.id, id))
-            .transpose()?;
+        let target = match (spec.file, spec.tab) {
+            (Some(id), _) => Some(file_destination(&self.nav, &self.machine.id, id)?),
+            (_, Some(id)) => Some(destination(&self.nav, &self.machine.id, id)?),
+            _ => None,
+        };
         if !self.visible {
             self.visible = true;
             self.state.sidebar = spec.sidebar;
@@ -39,18 +41,130 @@ impl Desk {
             self.destination().as_ref() == Some(&target),
             "The selected tab changed during rendering."
         );
-        let Some(Content::Chat(_, view)) = self.views.get(&target.pane) else {
-            anyhow::bail!("The selected tab does not contain an active conversation.");
-        };
         let loading_files = self
             .inspector
             .as_ref()
             .is_some_and(|d| d.view.read(cx).loading_files(cx));
-        let chat_ready = view.update(cx, |view, cx| {
-            view.prepare_frame(spec.worked, spec.tools, spec.above_bottom, cx)
-        })?;
-        Ok(!loading_files && chat_ready)
+        let ready = match self.views.get(&target.pane) {
+            Some(Content::Chat(_, view)) if spec.tab.is_some() => view.update(cx, |view, cx| {
+                view.prepare_frame(spec.worked, spec.tools, spec.above_bottom, cx)
+            })?,
+            Some(Content::File(pane, view)) if spec.file.is_some() => {
+                ensure!(
+                    self.nav.panes.iter().any(|current| current == pane),
+                    "The file tab changed during rendering."
+                );
+                let loaded = view.read(cx).can_find(cx);
+                if spec.preview && loaded {
+                    let path =
+                        Path::new(pane.resource_id.as_deref().context("Missing file path.")?);
+                    ensure!(
+                        path.extension().is_some_and(|ext| ["md", "markdown", "mdx"]
+                            .iter()
+                            .any(|name| ext.eq_ignore_ascii_case(name))),
+                        "Preview needs a Markdown file."
+                    );
+                    view.update(cx, |file, cx| file.reveal(None, true, window, cx));
+                }
+                loaded
+            }
+            _ => anyhow::bail!("The selected tab is unavailable."),
+        };
+        Ok(!loading_files && ready)
     }
+}
+
+fn file_destination(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destination> {
+    let pane = one(nav
+        .panes
+        .iter()
+        .filter(|pane| Uuid::try_parse(&pane.id).ok() == Some(id)))
+    .context("Expected one matching worktree pane.")?;
+    ensure!(
+        pane.provider_id == "codevisor"
+            && pane.pane_type == "file"
+            && pane.resource_kind.as_deref() == Some("file")
+            && pane
+                .resource_server_id
+                .as_deref()
+                .is_none_or(|v| v == machine),
+        "Choose a local file tab."
+    );
+    let ws = workspace(nav, machine, Some(&pane.workspace_id))?;
+    let checkout = |id: &str| {
+        one(nav
+            .checkouts
+            .iter()
+            .filter(|c| !id.is_empty() && c.id.eq_ignore_ascii_case(id)))
+        .filter(|c| {
+            c.server_id.as_deref() == Some(machine)
+                && c.project_id.as_ref() == Some(&ws.project_id)
+                && c.retired_at.is_none()
+        })
+        .map(|c| Path::new(&c.path))
+    };
+    let declared = pane
+        .checkout_id
+        .as_deref()
+        .and_then(checkout)
+        .context("The file needs a unique, active checkout.")?;
+    let name = pane.resource_id.as_deref().context("Missing file path.")?;
+    let path = Path::new(name);
+    let root = if path.starts_with(declared) {
+        declared
+    } else {
+        let main = one(nav.sessions.iter().filter(|s| {
+            ws.main_session_id
+                .as_deref()
+                .is_some_and(|id| !id.is_empty() && s.id.eq_ignore_ascii_case(id))
+        }))
+        .filter(|s| {
+            !s.is_archived
+                && s.server_id.as_deref() == Some(machine)
+                && s.project_id == ws.project_id
+                && s.workspace_id.as_ref() == Some(&ws.id)
+        })
+        .context("The file is outside the tab's checkout.")?;
+        main.checkout_id
+            .as_deref()
+            .and_then(checkout)
+            .filter(|root| main.cwd.as_deref().map(Path::new) == Some(*root))
+            .context("The chat checkout is unavailable.")?
+    };
+    ensure!(
+        root.is_absolute()
+            && root.parent().is_some()
+            && !path.components().any(|p| p == Component::ParentDir)
+            && path.starts_with(root)
+            && desktop_inspector::preview::Kind::media(name).is_none()
+            && root.canonicalize()? == root
+            && path.canonicalize()? == path
+            && regular_document(path)?,
+        "Expected a text file inside the local checkout."
+    );
+    Ok(Destination {
+        workspace: ws.id.clone(),
+        pane: pane.id.clone(),
+    })
+}
+
+fn regular_document(path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = path.symlink_metadata()?;
+    Ok(meta.is_file() && meta.nlink() == 1 && meta.len() <= 128 * 1024)
+}
+
+fn workspace<'a>(nav: &'a Navigation, machine: &str, id: Option<&str>) -> Result<&'a Workspace> {
+    let ws = one(nav.workspaces.iter().filter(|w| id == Some(w.id.as_str())))
+        .context("Expected a workspace for the selected tab.")?;
+    ensure!(
+        !ws.is_archived
+            && ws.server_id == machine
+            && one(nav.projects.iter().filter(|p| p.id == ws.project_id))
+                .is_some_and(|p| !p.is_bot),
+        "Expected an active, ordinary worktree workspace."
+    );
+    Ok(ws)
 }
 
 fn destination(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destination> {
@@ -63,18 +177,10 @@ fn destination(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destination>
         !session.is_archived && session.server_id.as_deref() == Some(machine),
         "The chat is archived or belongs to another machine."
     );
-    let workspace = one(nav
-        .workspaces
-        .iter()
-        .filter(|w| session.workspace_id.as_deref() == Some(w.id.as_str())))
-    .context("Expected a workspace for the selected chat.")?;
+    let workspace = workspace(nav, machine, session.workspace_id.as_deref())?;
     ensure!(
-        !workspace.is_archived
-            && workspace.server_id == machine
-            && workspace.project_id == session.project_id
-            && one(nav.projects.iter().filter(|p| p.id == workspace.project_id))
-                .is_some_and(|p| !p.is_bot),
-        "Expected an active, ordinary worktree workspace."
+        workspace.project_id == session.project_id,
+        "The selected chat moved to another project."
     );
     let pane = one(nav.panes.iter().filter(|p| {
         p.workspace_id == workspace.id
@@ -150,5 +256,65 @@ mod tests {
         nav.sessions.pop();
         nav.panes.push(nav.panes[0].clone());
         check(&nav);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_file_frames_require_a_unique_live_checkout_and_reject_redirects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap().join("project");
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("note.md");
+        std::fs::write(&path, "# Hello").unwrap();
+        let mut nav = ordinary();
+        nav.checkouts.push(
+            serde_json::from_value(json!({
+                "id":"local","serverId":"dev","projectId":"p","path": root
+            }))
+            .unwrap(),
+        );
+        let pane = &mut nav.panes[0];
+        pane.pane_type = "file".into();
+        pane.resource_kind = Some("file".into());
+        pane.resource_id = Some(path.display().to_string());
+        pane.checkout_id = Some("local".into());
+        pane.id = Uuid::nil().to_string();
+        let read = |nav: &Navigation| file_destination(nav, "dev", Uuid::nil());
+        assert_eq!(read(&nav).unwrap().workspace, "w");
+        assert!(destination(&nav, "dev", Uuid::nil()).is_err());
+        let mut project = nav.checkouts[0].clone();
+        project.id = "other".into();
+        project.path = root.with_extension("other").display().to_string();
+        nav.checkouts.push(project);
+        nav.panes[0].checkout_id = Some("other".into());
+        assert!(read(&nav).is_err());
+        nav.workspaces[0].main_session_id = Some(nav.sessions[0].id.clone());
+        nav.sessions[0].checkout_id = Some("local".into());
+        nav.sessions[0].cwd = Some(root.display().to_string());
+        assert!(read(&nav).is_ok());
+        nav.sessions.push(nav.sessions[0].clone());
+        assert!(read(&nav).is_err());
+        nav.sessions.pop();
+        nav.sessions[0].cwd = None;
+        assert!(read(&nav).is_err());
+        nav.panes[0].checkout_id = Some("local".into());
+        nav.checkouts.push(nav.checkouts[0].clone());
+        assert!(read(&nav).is_err());
+        nav.checkouts.pop();
+        nav.checkouts[0].retired_at = Some("1".into());
+        assert!(read(&nav).is_err());
+        nav.checkouts[0].retired_at = None;
+        nav.panes[0].resource_server_id = Some("other".into());
+        assert!(read(&nav).is_err());
+        nav.panes[0].resource_server_id = None;
+        let outside = root.with_extension("md");
+        std::fs::hard_link(&path, &outside).unwrap();
+        assert!(read(&nav).is_err());
+        std::fs::remove_file(&outside).unwrap();
+        std::fs::rename(&path, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &path).unwrap();
+        assert!(read(&nav).is_err());
+        nav.panes[0].resource_id = Some(outside.display().to_string());
+        assert!(read(&nav).is_err());
     }
 }

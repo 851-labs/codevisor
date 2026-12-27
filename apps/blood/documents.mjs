@@ -30,6 +30,7 @@ export function documentRoute(pane, workspace, checkouts) {
       (c) =>
         c.serverId === workspace.serverId &&
         c.projectId === workspace.projectId &&
+        !c.retiredAt &&
         typeof c.path === "string" &&
         c.id &&
         c.createdAt &&

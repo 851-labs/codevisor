@@ -4,6 +4,7 @@ namespace codevisor
     navigation: Navigation
     metal: str = ""
     page: Option<Reply> = .None
+    preview: bool = false
     activity: Option<Reply> = .None
     tools: bool = false
     above_bottom: u64 = 0
@@ -44,6 +45,10 @@ fn place_page(mut s: State, page: Reply) -> bool {
 fn prepare_frame(mut s: State, frame: Frame) -> bool {
     s.sidebar = frame.sidebar
     if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if frame.preview {
+        let _ = on(mut s, .PreviewFile { route: s.reader.wanted.clone() }, ui.Cmds.new<Msg>())
+        if !previewing(s) { return false }
+    }
     if frame.activity is .Some(activity) {
         if !activity.ok || activity.route.is_empty() || !frame.follow.is_empty() { return false }
         let _ = on(mut s, .ToggleWorked { key: activity.route.clone() }, ui.Cmds.new<Msg>())

@@ -1,6 +1,6 @@
 use super::Shell;
 use crate::{
-    desk::{Desk, Restore, WorkspaceIndexUpdate},
+    desk::{Desk, Restore, SidebarSymbols, WorkspaceIndexUpdate},
     profile::sidebar::{
         projects::Fleet,
         workspaces::{Index, Offer, Request},
@@ -85,23 +85,27 @@ impl Shell {
 
     pub(super) fn publish_workspace_search(&self, cx: &mut Context<Self>) {
         let mut index = self.workspace_index(cx);
-        let offers = self
+        let (offers, symbols) = self
             .verified_fleet(cx)
-            .map(|fleet| self.collect_workspace_search(&fleet, &mut index, cx))
+            .map(|fleet| {
+                let offers = self.collect_workspace_search(&fleet, &mut index, cx);
+                let symbols = SidebarSymbols::new(&fleet, &offers);
+                (offers, symbols)
+            })
             .unwrap_or_default();
         self.save_workspace_index(index, cx);
         for server in &self.desks {
             let desk = server.desk.read(cx);
-            let active = desk.participates_in_fleet() && !self.resetting;
-            let next = if active {
-                offers.clone()
+            let (next, icons) = if desk.participates_in_fleet() && !self.resetting {
+                (offers.clone(), symbols.clone())
             } else {
-                Rc::default()
+                Default::default()
             };
-            if desk.workspace_offers() != next.as_ref() {
-                server
-                    .desk
-                    .update(cx, |desk, cx| desk.set_workspace_offers(next, cx));
+            if desk.workspace_offers() != next.as_ref() || desk.sidebar_symbols() != &icons {
+                server.desk.update(cx, |desk, cx| {
+                    desk.set_sidebar_symbols(icons, cx);
+                    desk.set_workspace_offers(next, cx);
+                });
             }
         }
     }

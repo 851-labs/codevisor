@@ -1,11 +1,114 @@
 use super::*;
-use desktop_core::Client;
+use crate::{
+    desk::SidebarSymbols,
+    profile::sidebar::{
+        Owner, Route,
+        projects::{Fleet, Scope},
+        workspaces::Offer,
+    },
+};
+use desktop_account::{MachineAccess, MachineLabel};
+use desktop_core::{Client, navigation::Machine};
 use serde_json::json;
 
+fn client() -> Client {
+    Client::new("http://127.0.0.1:3000", None).unwrap()
+}
+
 fn connection() -> ConnectionId {
-    Client::new("http://127.0.0.1:3000", None)
-        .unwrap()
-        .connection_id()
+    client().connection_id()
+}
+
+fn label(server: &str, icon: &str) -> MachineLabel {
+    MachineLabel {
+        server: Some(server.into()),
+        name: "Same name".into(),
+        icon: Some(icon.into()),
+    }
+}
+
+#[test]
+fn live_machine_symbols_require_the_verified_installation_and_current_connection() {
+    let machine: Machine = serde_json::from_value(json!({
+        "id":"local", "machineId":"installation", "name":"Same name",
+        "version":"dev", "platform":"darwin"
+    }))
+    .unwrap();
+    let owner = Owner::new(&machine, Route::Development);
+    let client = client();
+    let current = Some(client.connection_id());
+    let access = MachineAccess {
+        local_device_id: Some("device".into()),
+        labels: [
+            ("device".into(), label("local", "macstudio")),
+            ("other".into(), label("peer", "server.rack")),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let scope = Scope::verified("scope", &owner, "device", &access).unwrap();
+    let fleet = Fleet {
+        account: "scope",
+        access: &access,
+        online: vec![(scope, (machine.clone(), client.clone()))],
+    };
+    let fallback = Symbol::System("desktopcomputer", IconName::Monitor);
+    assert_eq!(
+        SidebarSymbols::new(&fleet, &[]).symbol(&owner, current),
+        fallback
+    );
+    client.bind_local(&machine).unwrap();
+    let symbols = SidebarSymbols::new(&fleet, &[]);
+    assert_eq!(
+        symbols.symbol(&owner, current),
+        Symbol::System("macstudio", IconName::HardDrive)
+    );
+    assert_eq!(symbols.symbol(&owner, Some(connection())), fallback);
+    let replacement = Machine {
+        machine_id: Some("replacement".into()),
+        ..machine
+    };
+    assert_eq!(
+        symbols.symbol(&Owner::new(&replacement, Route::Development), current),
+        fallback
+    );
+}
+
+#[test]
+fn saved_machine_symbols_follow_the_exact_offer_and_clear_on_missing_or_conflicting_metadata() {
+    let offer = Offer::archive_fixture("ws", "2026-04-02");
+    let owner = offer.owner();
+    let resolve = |access: &MachineAccess| {
+        let fleet = Fleet {
+            account: "scope",
+            access,
+            online: Vec::new(),
+        };
+        SidebarSymbols::new(&fleet, std::slice::from_ref(&offer))
+    };
+    let mut access = MachineAccess {
+        verified_keys: [("peer".into(), "key".into())].into(),
+        labels: [("peer".into(), label("server", "cloud.fill"))].into(),
+        ..Default::default()
+    };
+    let fallback = Symbol::System("desktopcomputer", IconName::Monitor);
+    let symbols = resolve(&access);
+    assert_eq!(
+        symbols.symbol(owner, None),
+        Symbol::System("cloud", IconName::Cloud)
+    );
+    assert_eq!(symbols.symbol(owner, Some(connection())), fallback);
+    access.labels.insert("other".into(), label("SERVER", "pc"));
+    assert_eq!(resolve(&access).symbol(owner, None), fallback);
+    access.labels.remove("other");
+    for (server, icon) in [("Server", "pc"), ("server", "unknown.symbol")] {
+        access.labels.insert("peer".into(), label(server, icon));
+        assert_eq!(resolve(&access).symbol(owner, None), fallback);
+    }
+    access.labels.clear();
+    assert_eq!(resolve(&access).symbol(owner, None), fallback);
+    access.labels.insert("other".into(), label("server", "pc"));
+    assert_eq!(resolve(&access).symbol(owner, None), fallback);
 }
 
 fn workspace(machine: &str, project: &str) -> Workspace {

@@ -19,7 +19,7 @@ test "a file-only workspace never automatically requests a document" {
     scene.invalidate()
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
     let main = ui.key("root").child("main")
-    let source = main.child("file:p")
+    let source = main.child("document").child("file:p")
     let line = source.index(0)
     let syntax = line.child("syntax")
     let .Some(number) = scene.rect_of(line.child("number")) else { assert false; return }
@@ -29,11 +29,52 @@ test "a file-only workspace never automatically requests a document" {
     assert marker.x == number.x + number.w + 18.0
     assert title.x == marker.x + marker.w
     assert last.y == number.y + 48.0
-    assert scene.rect_of(main.child("readonly")) is .Some
+    let preview = main.child("header").child("actions").child("preview")
+    scene.input_with(mut state, .Activate { id: preview }, draw, on)
+    assert previewing(state)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(main.child("document").child("preview-file:p").child("body")) is .Some
+    scene.input_with(mut state, .Activate { id: preview }, draw, on)
+    assert !previewing(state)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(line.child("number")) is .Some
+    scene.input_with(mut state, .Activate { id: main.child("header").child("actions").child("more") }, draw, on)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let menu = main.child("document").child("popover").child("file-menu")
+    assert scene.rect_of(menu.child("Copy Contents")) is .Some
+    scene.input_with(mut state, .Activate { id: menu.child("Copy Contents") }, draw, on)
+    assert state.menu == .Closed
     scene.input_with(mut state, .Activate { id: list.child("new") }, draw, on)
     assert !viewing_file(state)
     assert state.reader.reply is .None
     assert state.draft.value == "Keep this"
+}
+
+test "a preview link keeps the active checkout, line and chat draft across navigation" {
+    let a = Tab { id: "file:a", kind: "file", title: "A.md", format: "md", folder: "tree:1" }
+    let b = Tab { id: "file:b", kind: "file", title: "B.md", format: "md", folder: "tree:1", preview: true }
+    let link = FileLink { href: "B.md#L3", tab: b.clone(), line: 3 }
+    let ws = Workspace { id: "w", name: "Docs", project: "Garden", tabs: [move a, move b] }
+    let s = State { navigation: Navigation { workspaces: [move ws] }, workspace: .Some(0), tab: .Some(0), draft: ui.TextField { value: "Later" } }
+    request(mut s)
+    s.reader.reply = .Some(Reply { route: "file:a", ok: true, document: .Some("[Open](B.md#L3)"), links: [move link] })
+    follow(mut s, "file:a", "B.md#L3")
+    assert s.tab == .Some(0)
+    toggle_preview(mut s, "file:b")
+    assert !previewing(s)
+    toggle_preview(mut s, "file:a")
+    let scene = ui.Scene.new<Msg>(980.0, 620.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let preview = ui.key("root").child("main").child("document").child("preview-file:a")
+    let target = preview.child("body").index(0).child("row").child("run-0")
+    assert scene.rect_of(target) is .Some
+    scene.input_with(mut s, .Activate { id: target }, draw, on)
+    assert s.tab == .Some(1) && s.reader.line == 3 && s.reader.wanted == "file:b"
+    assert s.navigation.workspaces[0].tabs.len() == 2
+    assert s.navigation.workspaces[0].tabs[0].preview
+    assert !s.navigation.workspaces[0].tabs[1].preview
+    assert s.draft.value == "Later"
 }
 
 test "a late file reply cannot replace a selected side conversation" {

@@ -22,6 +22,22 @@ use std::time::Duration;
 
 const INDENT: f32 = 8.;
 
+fn machine_detail(
+    server: &str,
+    name: &str,
+    symbol: desktop_icons::Symbol,
+    id: impl std::fmt::Display,
+    cx: &App,
+) -> Stateful<Div> {
+    let name = name.to_owned();
+    TRAILING
+        .frame(TRAILING.render(symbol), cx)
+        .id(format!("machine-{server}-{id}"))
+        .role(Role::Label)
+        .aria_label(format!("On {name}"))
+        .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
+}
+
 fn sidebar_row(
     id: String,
     title: &str,
@@ -156,13 +172,13 @@ impl Desk {
             index.session(server, id)
         };
         let state = &self.sidebar_host(cx).state;
+        let machine_details = state.row_details.contains(&RowDetail::Machine);
         let mut git_rows = self.git_rows(state);
         let offset = new_chat_index + 1;
         let mut target_index = listing.new_chat_selected.then_some(new_chat_index);
         for group in &listing.groups {
             let closed = group.closed;
-            let show_machine =
-                state.row_details.contains(&RowDetail::Machine) && !listing.names_machine(group);
+            let show_machine = machine_details && !listing.names_machine(group);
             let enter = elements.is_empty() && listing.new_chat_selected;
             let keys = frame.row(Key::Header(group.id.clone()), enter, cx);
             elements.push(self.section_header(group, keys, cx));
@@ -176,7 +192,9 @@ impl Desk {
                 };
                 let workspace = match item.entry {
                     groups::Entry::Saved(saved) => {
-                        let line = self.saved_row(saved, &group.id, state, frame, cx);
+                        let show_project = !matches!(group.id, Id::Project(_))
+                            && state.row_details.contains(&RowDetail::Project);
+                        let line = self.saved_row(saved, show_project, show_machine, frame, cx);
                         elements.push(position(line).into_any_element());
                         continue;
                     }
@@ -292,6 +310,11 @@ impl Desk {
                     }
                     let row = Row::new(connection, workspace, Some(tab.pane));
                     let glyph = desk.pane_icon_with(tab.pane, LEADING.glyph.into(), cx, lookup);
+                    let guest = if machine_details {
+                        desk.tab_guest(tab.pane, &indices)
+                    } else {
+                        None
+                    };
                     let controls = frame.entry(
                         Key::Tab(connection, workspace.id.clone(), tab.pane.id.clone()),
                         focused && tab.selected,
@@ -299,7 +322,7 @@ impl Desk {
                         cx,
                     );
                     let line = desk
-                        .tab_row(&tab, &row, glyph, controls, cx)
+                        .tab_row(&tab, &row, glyph, guest, controls, cx)
                         .ml(px(indent + INDENT));
                     let line = if !workspace.is_archived
                         && let Some(layout) = desk.state.layouts.get(&workspace.id)
@@ -357,12 +380,13 @@ impl Desk {
     }
 
     pub(super) fn machine_detail(&self, id: impl std::fmt::Display, cx: &App) -> Stateful<Div> {
-        let name = self.machine.name.clone();
-        accessory("desktopcomputer", IconName::Monitor, cx)
-            .id(format!("machine-{}-{id}", self.machine.id))
-            .role(Role::Label)
-            .aria_label(format!("On {name}"))
-            .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
+        machine_detail(
+            &self.machine.id,
+            &self.machine.name,
+            self.machine_symbol(),
+            id,
+            cx,
+        )
     }
 
     fn tab_row(
@@ -370,6 +394,7 @@ impl Desk {
         tab: &SidebarTab<'_>,
         target: &Row,
         glyph: gpui::AnyElement,
+        guest: Option<&Desk>,
         controls: RowControls<'_>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
@@ -395,6 +420,9 @@ impl Desk {
         let mut trailing = Trailing::default();
         if tab.split {
             trailing.property(accessory("rectangle.split.2x1", IconName::Columns2, cx));
+        }
+        if let Some(guest) = guest {
+            trailing.property(guest.machine_detail(&pane.id, cx));
         }
         let fixed = target.archived() || (self.client.is_runner() && pane.session_id().is_some());
         if !fixed {

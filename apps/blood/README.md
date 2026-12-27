@@ -39,7 +39,9 @@ Press Command-Option-B in a chat or file with a verified local checkout to open 
 
 Media and Links show the first 60 items at most. They display file metadata and link origins without fetching attachments or visiting websites. Use the arrow to reach Info, Harness and Machine for summaries of the workspace, active model and local machine.
 
-Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts. The preview numbers lines and colors simple Markdown headings and links. It never follows links or fetches embedded resources.
+Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.
+
+Use the eye button to switch a Markdown file between numbered source and a formatted preview. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text. Files remain read-only.
 
 Use Command-B for the sidebar and Command-N to return to your draft. Choose a project and a model, type to filter models, then press Return to accept the first filtered match. Each loaded chat has an independent local draft, selection and undo history. The composer displays that session's current model and reasoning level. Use Command-A and Command-C to copy a draft. Drafts and selections last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list or catalog.
 
@@ -68,7 +70,7 @@ node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-s
 
 Omit `--tab` for New Chat. For real data use `--worktree` with an active local session ID or `file:<pane-id>`. Add `--inspector` for that tab's Files panel. Rendering reads the selected development data and writes it to the specified new file. Keep private captures outside version control.
 
-To exercise an assistant file link, add `--follow 'Guide.md#L42'` with its exact destination from the selected chat. Rendering fails if that chat has no matching verified file link.
+Use `--preview` for a Markdown file. To exercise an assistant or Markdown link, add `--follow 'Guide.md#L42'` with its exact destination from the chat or preview. Rendering fails without a matching verified file link.
 
 Use `--worked "$ITEM_ID"` to expand an assistant turn in the selected chat. Add `--tools` to expand its tool groups too. The viewer checks the turn's revision before displaying details. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Rust accepts the same options.
 
