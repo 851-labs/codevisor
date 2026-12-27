@@ -97,6 +97,8 @@ pub(crate) struct Frame {
     pub preview: bool,
     pub worked: Option<uuid::Uuid>,
     pub tools: bool,
+    #[serde(default, deserialize_with = "controls::tool_result")]
+    pub tool_result: Option<desktop_transcript::FrameToolResult>,
     pub above_bottom: u16,
     pub sidebar: bool,
     #[serde(default)]
@@ -377,15 +379,7 @@ impl Frame {
             self.tab.is_some() || self.file.is_some() || !self.inspector,
             "The inspector needs a tab."
         );
-        ensure!(
-            self.tab.is_some() || (self.worked.is_none() && self.above_bottom == 0),
-            "The reading controls need a chat."
-        );
-        ensure!(
-            self.worked.is_some() || !self.tools,
-            "Choose a Worked section first."
-        );
-        ensure!(self.above_bottom <= 4096, "Invalid scroll distance.");
+        self.validate_reading()?;
         self.validate_displays()
     }
 

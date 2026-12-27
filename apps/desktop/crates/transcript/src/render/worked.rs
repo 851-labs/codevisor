@@ -169,15 +169,17 @@ pub(super) fn indicator(expanded: bool) -> Div {
     } else {
         ("chevron.right", IconName::ChevronRight)
     };
-    row()
-        .flex_none()
-        .opacity(0.5)
-        .child(system_icon(symbol, fallback, 10).weight(FontWeight::SEMIBOLD))
+    row().flex_none().opacity(0.5).child(
+        system_icon(symbol, fallback, 10)
+            .natural_size()
+            .weight(FontWeight::SEMIBOLD),
+    )
 }
 
 pub(super) fn glyph(symbol: &'static str, fallback: IconName) -> AnyElement {
     system_icon(symbol, fallback, ICON)
         .points(GLYPH)
+        .natural_size()
         .into_any_element()
 }
 

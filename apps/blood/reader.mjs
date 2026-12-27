@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { createInterface } from "node:readline"
 
+import { activityTarget } from "./activity.mjs"
 import { copyResponse, pictureResponse } from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
 import { savePicture } from "./save-picture.mjs"
@@ -158,7 +159,7 @@ export async function runReader(
         route !== "@updates" &&
         route !== "@server-preferences" &&
         route !== "@harness-refresh" &&
-        !/^work:[a-z0-9_-]{1,128}:[a-z0-9_-]{1,128}:\d{1,16}$/i.test(route) &&
+        !activityRoute(route) &&
         !/^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) &&
         !/^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128})$/i.test(route)
       ) {
@@ -175,4 +176,14 @@ export async function runReader(
   }
   const [[code]] = await Promise.all([done, read()])
   process.exitCode = code ?? 1
+}
+
+export function activityRoute(route) {
+  if (!route.startsWith("work:") || route.length > 361) return false
+  try {
+    activityTarget(route)
+    return true
+  } catch {
+    return false
+  }
 }

@@ -62,6 +62,18 @@ fn follow_opening(mut reading: Reading, mut scene: ui.Scene<Msg>) -> bool {
     true
 }
 
+priv fn scroll_end(scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect) -> Option<f32> {
+    let x = port.x + port.w * 0.5
+    let y = port.y + port.h * 0.5
+    let before = scene.pointer_routes_len()
+    while before > 0 {
+        let .Some((range, index)) = scene.scroll_range_below(x, y, before) else { return .None }
+        if range.key == id.bits { return .Some(range.most) }
+        before = index
+    }
+    .None
+}
+
 fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if s.opening is .Some && s.workspace is .None && !s.bots {
         reading.visible = false
@@ -74,37 +86,40 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     }
     let id = history_id(s.reader.wanted)
     let .Some(port) = scene.rect_of(id) else { reading.visible = false; return false }
-    let .Some(limits) = scene.scroll_range(port.x + port.w * 0.5, port.y + port.h * 0.5) else { return false }
-    if limits.key != id.bits { return false }
+    let .Some(bottom) = scroll_end(scene, id, port) else { return false }
     let y = scene.scroll_of(id)
     let last = reading.pages.len()
-    let earlier = s.reader.prepended && last > 0 && reading.pages[last - 1].route == s.reader.wanted
+    let current = last > 0 && reading.pages[last - 1].route == s.reader.wanted
+    let earlier = current && s.reader.prepended
     let previous = if earlier { reading.pages[last - 1].bottom } else { 0.0 }
-    let target = position(mut reading, s.reader.wanted, y, limits.most)
-    if earlier { target = std.num.clamp(y + limits.most - previous, 0.0, limits.most) }
+    let held = current && reading.visible && s.activity.hold_scroll
+    s.activity.hold_scroll = false
+    let target = position(mut reading, s.reader.wanted, y, bottom)
+    if held { target = std.num.clamp(y, 0.0, bottom) }
+    if earlier { target = std.num.clamp(y + bottom - previous, 0.0, bottom) }
     s.reader.prepended = false
     if reading.revealed != s.reveal_generation && s.highlight is .Some(h) &&
        h.route == s.reader.wanted && s.reader.reply is .Some(page) &&
        quote_target(page.lines, h.source) is .Some(i) && scene.rect_of(id.index(i)) is .Some(row) {
         let top = row.y - port.y + turn_gap(page.lines, i)
         if top < 0.0 || row.y + row.h > port.y + port.h {
-            target = std.num.clamp(y + top - 24.0, 0.0, limits.most)
+            target = std.num.clamp(y + top - 24.0, 0.0, bottom)
         } else { target = y }
         reading.revealed = s.reveal_generation
     }
     if s.jump_requested {
-        target = limits.most
+        target = bottom
         s.jump_requested = false
     }
     if s.find.open && !s.find.source && s.find.route == s.reader.wanted {
         if s.find.anchor is .None { s.find.first = first_visible(scene, id, port.y, 0) }
-        target = find_position(mut s.find, scene, id, port, y, target, limits.most)
+        target = find_position(mut s.find, scene, id, port, y, target, bottom)
     }
     reading.pages[reading.pages.len() - 1].offset = target
-    let visible = limits.most - target > 1.0
+    let visible = bottom - target > 1.0
     let changed = visible != s.jump_visible
     s.jump_visible = visible
-    if (target == y || !scene.eph.scroll_by(id, target - y, limits.most, 0u64)) && !changed { return false }
+    if (target == y || !scene.eph.scroll_by(id, target - y, bottom, 0u64)) && !changed { return false }
     scene.invalidate()
     true
 }
@@ -161,6 +176,7 @@ fn follow_tree(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
 }
 
 fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
+    if !s.activity.outputs.is_empty() { follow_output_focus(mut s.copies, mut scene) }
     if s.find.dirty { refresh_find(mut s, false) }
     let kind = scene.step_host_with(s, mut window, draw)
     if scene.rect_of(content_id()) is .Some(bounds) {

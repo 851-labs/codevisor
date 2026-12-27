@@ -1,3 +1,10 @@
+mod position;
+
+#[cfg(debug_assertions)]
+mod tool_result;
+#[cfg(debug_assertions)]
+pub use tool_result::FrameToolResult;
+
 use super::{Kind, Line, Row, TranscriptPane, bot_thread::Page};
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::Client;
@@ -177,55 +184,10 @@ impl TranscriptPane {
         if !self.has_snapshot() {
             return Ok(false);
         }
-        if let Some(item) = worked {
-            let header = activity(&self.rows, item)?;
-            if matches!(
-                header.kind,
-                Kind::Header {
-                    expanded: false,
-                    ..
-                }
-            ) {
-                let id = header.id.clone();
-                self.toggle(&id, cx);
-                return Ok(false);
-            }
-            if let Some(request) = header.worked_request() {
-                ensure!(
-                    !self.errors.contains_key(&request),
-                    "Activity could not be loaded."
-                );
-                self.load(request, cx);
-                return Ok(false);
-            }
-            if tools {
-                let mut groups = self
-                    .rows
-                    .iter()
-                    .filter_map(Line::message)
-                    .filter(|row| {
-                        row.turn.item.id.eq_ignore_ascii_case(item)
-                            && matches!(row.kind, Kind::Group { .. })
-                    })
-                    .peekable();
-                ensure!(
-                    groups.peek().is_some(),
-                    "This activity has no grouped tools."
-                );
-                if let Some(row) = groups.find(|row| {
-                    matches!(
-                        row.kind,
-                        Kind::Group {
-                            expanded: false,
-                            ..
-                        }
-                    )
-                }) {
-                    let id = row.id.clone();
-                    self.toggle(&id, cx);
-                    return Ok(false);
-                }
-            }
+        if let Some(item) = worked
+            && !self.frame_activity_ready(item, tools, cx)?
+        {
+            return Ok(false);
         }
         if self.list.viewport_bounds().size.height == px(0.) {
             return Ok(false);
@@ -235,17 +197,58 @@ impl TranscriptPane {
                 self.follow_latest(cx);
                 return Ok(false);
             }
-        } else {
-            let max = self.list.max_offset_for_scrollbar().y;
-            let current = self.list.scroll_px_offset_for_scrollbar().y;
-            let delta = adjustment(max.into(), current.into(), above_bottom);
-            if delta.abs() > 0.5 {
-                self.list.scroll_by(px(delta));
-                cx.notify();
-                return Ok(false);
-            }
+        } else if !position::settled(&self.list, above_bottom) {
+            cx.notify();
+            return Ok(false);
         }
         Ok(true)
+    }
+
+    fn frame_activity_ready(
+        &mut self,
+        item: &str,
+        tools: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        let header = activity(&self.rows, item)?;
+        if let Kind::Header {
+            expanded: false, ..
+        } = header.kind
+        {
+            let id = header.id.clone();
+            self.toggle(&id, cx);
+            return Ok(false);
+        }
+        if let Some(request) = header.worked_request() {
+            ensure!(
+                !self.errors.contains_key(&request),
+                "Activity could not be loaded."
+            );
+            self.load(request, cx);
+            return Ok(false);
+        }
+        if !tools {
+            return Ok(true);
+        }
+
+        let mut grouped = false;
+        let mut changed = false;
+        for row in self.rows.iter().filter_map(Line::message) {
+            if let Kind::Group { expanded, .. } = row.kind
+                && Arc::ptr_eq(&row.turn, &header.turn)
+            {
+                grouped = true;
+                if !expanded {
+                    changed |= self.disclosure.toggle(row);
+                }
+            }
+        }
+        ensure!(grouped, "This activity has no grouped tools.");
+        if changed {
+            self.list.pause_following_tail();
+            self.project(cx);
+        }
+        Ok(!changed)
     }
 }
 
@@ -340,6 +343,91 @@ mod tests {
             cx.set_global(serde_json::from_str::<desktop_ui::Dimensions>(defaults).unwrap());
         });
         app
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn chat(
+        check: impl FnOnce(
+            &mut TranscriptPane,
+            &mut Context<TranscriptPane>,
+            async_channel::Receiver<crate::feed::Request>,
+        ),
+    ) {
+        chat_with_frame(check, |_, _| {});
+    }
+
+    #[cfg(debug_assertions)]
+    pub(super) fn chat_with_frame(
+        check: impl FnOnce(
+            &mut TranscriptPane,
+            &mut Context<TranscriptPane>,
+            async_channel::Receiver<crate::feed::Request>,
+        ),
+        after: impl FnOnce(&mut TranscriptPane, &mut Context<TranscriptPane>),
+    ) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let mut app = app();
+        let (view, cx) = app.add_window_view(|window, cx| {
+            TranscriptPane::new(worktree(), "chat".into(), window, cx).with_interactions(
+                cx.focus_handle(),
+                |_, _, _| None,
+                |_, _, _| {},
+            )
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |pane, cx| pane.receive(history("chat"), cx));
+            window.refresh();
+            window.draw(cx).clear(cx);
+            view.update(cx, |pane, cx| {
+                let (send, requests) = async_channel::unbounded();
+                pane.feed.as_mut().unwrap().requests = send;
+                check(pane, cx, requests);
+            });
+            window.refresh();
+            window.draw(cx).clear(cx);
+            view.update(cx, after);
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn tool_results_verify_the_chat_before_loading_only_the_selected_activity() {
+        chat(|pane, cx, requests| {
+            let turn = Turn::new(Item {
+                id: "turn".into(),
+                session_id: "chat".into(),
+                role: "assistant".into(),
+                has_details: true,
+                ..Default::default()
+            });
+            pane.receive(
+                Update::History(History {
+                    turns: vec![Arc::new(turn)],
+                    ..Default::default()
+                }),
+                cx,
+            );
+            let client = pane.client.clone();
+            let result = FrameToolResult::new(1).unwrap();
+            let mut prepare = |client: &Client, session: &str| {
+                pane.prepare_tool_result_frame(client, session, "turn", &result, 0, cx)
+            };
+            assert!(prepare(&worktree(), "chat").is_err());
+            assert!(prepare(&client, "other").is_err());
+            assert!(!prepare(&client, "chat").unwrap());
+            assert!(requests.is_empty());
+            assert!(!prepare(&client, "chat").unwrap());
+            assert!(!prepare(&client, "chat").unwrap());
+            let request = requests.try_recv().unwrap();
+            assert_eq!(
+                request,
+                crate::feed::Request::Details("turn".into(), "latest".into())
+            );
+            assert!(requests.is_empty());
+        });
     }
 
     #[test]

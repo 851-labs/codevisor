@@ -25,7 +25,7 @@ Add `--no-build` to reuse an existing client binary when only the worktree serve
 
 The launcher reads the checkout's server port record and verifies the local process, boot, health and machine identity. It requests navigation and workspace sections and starts model discovery in the background. You can navigate while the picker loads or type a search before the models arrive. Reopen the picker to retry a failed lookup.
 
-Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It shows attachments on user messages and omits live generation, raw tool output and attributed messages. Opening a delivered image requests its contents after rechecking the chat, message and attachment. The default worktree connection is read-only.
+Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It shows attachments on user messages and omits live generation, tool results and attributed messages from the initial page. Opening a delivered image requests its contents after rechecking the chat, message and attachment. The default worktree connection is read-only.
 
 Expand **Archived** to browse local project archives, ten at a time. The list includes up to 128 recent workspaces and 64 tabs per workspace. Select a row for its main tab, then use Command-1 through Command-9 or search for a tab in Command-K. Chat history is read-only even with `--live`. Terminals stay stopped and other files remain closed. Blood rechecks the archive and machine when opening a tab.
 
@@ -35,7 +35,9 @@ Select Bots to browse this worktree’s local conversations. Use ⌘⌥↑ or �
 
 Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold, italic, strikethrough, inline code and fenced code. Italic uses the registered macOS system font. Nested emphasis is limited, and marked-up lines over 16 KiB fall back to plain text. Use Copy in a code block to copy its contents without the fences. Syntax coloring covers common keywords, strings and comments in a subset of languages.
 
-Select a Worked disclosure to load public progress notes and tool summaries. Select a tool group to see individual actions. This view uses the most recent page of activity, capped at 64 entries. It skips partial commentary and raw tool output. If there is no separate activity the disclosure disappears after loading. Plugin cards show the plugin and tool names without starting a plugin.
+Select a Worked disclosure to load public progress notes and tool summaries. Select a tool group to see individual actions. This view uses the most recent page of activity, capped at 64 entries, and skips partial commentary. If there is no separate activity the disclosure disappears after loading.
+
+Select an action with a disclosure arrow to read its text output inline. Blood checks the turn revision and the specific call again before showing the result. The panel displays up to 8 KiB or 100 lines and marks shortened results. Copy takes the displayed text. Up to 16 results stay open. Closing the group or switching chats drops its results. Private, mixed and incomplete results and source text over 64 KiB are excluded. Plugin cards show the plugin and tool names without starting a plugin.
 
 Chats open at the latest message. Scroll up to read earlier messages or select a quote badge to reveal the original message when it is present on the page. Both current and legacy Swift quotes are supported. Badges without a unique earlier source stay visible without a jump action. The client remembers scroll offsets for the last 16 chats while the app stays open.
 
@@ -190,7 +192,7 @@ printf '%s' 'ready' | node apps/blood/dev.mjs frame --worktree --tab "$SESSION_I
 
 Use `--preview` for a Markdown file. To exercise an assistant or Markdown link, add `--follow 'Guide.md#L42'` with its exact destination from the chat or preview. Rendering fails without a matching verified file link.
 
-Use `--worked "$ITEM_ID"` to expand an assistant turn in the selected chat. Add `--tools` to expand its tool groups too. The viewer checks the turn's revision before displaying details. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Rust accepts the same options.
+Use `--worked "$ITEM_ID"` to expand an assistant turn in the selected chat. Add `--tools` to expand its tool groups too. To include one result in the image, add `--tool-result 3` for the third grouped call, counting from one across the expanded groups. Calls without available output count toward the position. Choose a turn with test data suitable for sharing. The viewer checks the turn's revision before displaying details. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Rust accepts the same options.
 
 Capture several display settings with one worktree read. Each `--variant` adds a sibling PNG with its size, scale and theme in the name, such as `picker-blood-620x540-1x-dark.png`. Omitted scale and theme inherit from the first image.
 

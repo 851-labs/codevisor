@@ -127,7 +127,7 @@ New Chat accepts one local PNG or JPEG up to 8 MiB. The renderer stages a copy i
 
 Add `--preview` to a Markdown file frame to exercise the preview toolbar action. The renderer skips embedded image requests. File frames require a regular text file no larger than 128 KiB inside the tab or main chat's verified checkout. Only use trusted development checkouts.
 
-For a conversation, use `--worked "$ITEM_ID"` to expand a visible assistant turn and `--tools` to show individual calls in its groups. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Blood accepts the same options. The distance is clamped at the start of the loaded conversation.
+For a conversation, use `--worked "$ITEM_ID"` to expand a visible assistant turn and `--tools` to show individual calls in its groups. Add `--tool-result 3` to expand the third grouped call, counting from one across the groups. Calls without available output count toward the position. Use test data suitable for sharing. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Blood accepts the same options. The distance is clamped at the start of the loaded conversation.
 
 Capture each window at the same size and display scale with matching focus, selections and appearance. Compare original PNG files from the repository root.
 

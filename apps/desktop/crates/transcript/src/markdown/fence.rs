@@ -40,7 +40,7 @@ pub(crate) fn fenced(chunk: &str, language: &str) -> SharedString {
 }
 
 pub(crate) fn code(source: SharedString, id: String) -> TextView {
-    code_block(source, id, 360.)
+    code_block(source, id, 320.)
 }
 
 pub(crate) fn code_block(source: SharedString, id: String, height: f32) -> TextView {

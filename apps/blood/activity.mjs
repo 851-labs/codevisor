@@ -1,5 +1,9 @@
 import { toolSummary, workedSteps } from "./activity-groups.mjs"
+import { toolResult } from "./activity-results.mjs"
+import { hasHiddenTag } from "./quote-tags.mjs"
 import { validId } from "./records.mjs"
+
+const stepLimit = 64
 
 export function detailKey(item) {
   if (
@@ -11,21 +15,120 @@ export function detailKey(item) {
     item.revision < 0
   )
     return undefined
-  return "work:" + item.sessionId + ":" + item.id + ":" + item.revision
+  return turnPrefix(item.sessionId, item.id) + item.revision
 }
 
 export function activityTarget(key) {
-  const [prefix, chat, id, revision, ...extra] = key.split(":")
-  if (
-    prefix !== "work" ||
-    !validId(chat) ||
-    !validId(id) ||
-    !/^(0|[1-9]\d{0,15})$/.test(revision) ||
-    !Number.isSafeInteger(Number(revision)) ||
-    extra.length
-  )
+  if (typeof key !== "string") throw new Error("Invalid activity identifier")
+  const [prefix, chat, id, revision, ...suffix] = key.split(":")
+  if (prefix !== "work" || !validId(chat) || !validId(id) || !decimal(revision))
     throw new Error("Invalid activity identifier")
-  return { chat, id, revision: Number(revision) }
+
+  const target = { chat, id, revision: Number(revision) }
+  if (!suffix.length) return target
+
+  const [position, digest] = suffix
+  if (suffix.length !== 2 || !decimal(position) || !/^[a-f0-9]{64}$/.test(digest))
+    throw new Error("Invalid activity identifier")
+  return { ...target, position: Number(position), digest }
+}
+
+export async function readActivity(key, reply, read) {
+  const target = activityTarget(key)
+  const { chat, id, revision } = target
+  const parent = turnPrefix(chat, id) + revision
+  if (!displayedTurn(reply, target, parent)) throw new Error("The turn is no longer available")
+
+  const data = await read("sessions/" + chat + "/transcript/" + id + "/details?after=latest")
+  if (!currentPage(data, target)) throw new Error("Turn changed while loading activity")
+
+  const { steps, truncated, selected } = projectActivity(data, target, parent)
+  if (target.position === undefined) return { route: key, ok: true, steps, truncated }
+  if (selected?.route !== key || !offersResult(steps, key))
+    throw new Error("Tool result is no longer available")
+  return selected
+}
+
+function turnPrefix(chat, id) {
+  return "work:" + chat + ":" + id + ":"
+}
+
+function decimal(value) {
+  return /^(0|[1-9]\d{0,15})$/.test(value) && Number.isSafeInteger(Number(value))
+}
+
+function displayedTurn(reply, { chat, id }, parent) {
+  if (reply?.ok !== true || reply.route !== chat || !Array.isArray(reply.lines)) return false
+  const prefix = turnPrefix(chat, id)
+  const matches = reply.lines.filter(
+    (line) => typeof line?.detail === "string" && line.detail.startsWith(prefix)
+  )
+  return matches.length === 1 && matches[0].user === false && matches[0].detail === parent
+}
+
+function currentPage(data, { chat, id, revision }) {
+  return (
+    data?.itemId === id &&
+    data.revision === revision &&
+    (data.sessionId === undefined || data.sessionId === chat) &&
+    data.nextAfter == null &&
+    !data.partial &&
+    !data.truncated &&
+    Array.isArray(data.entries)
+  )
+}
+
+function projectActivity(data, target, parent) {
+  const { rows, calls } = activityRows(data.entries, target)
+  const truncated = rows.length > stepLimit || data.previousBefore != null
+  const visible = rows.slice(-stepLimit)
+  let selected
+  for (const { entry, step } of visible) {
+    if (calls.get(entry.payload.toolCallId) !== entry) continue
+    const result = toolResult(parent, entry, step)
+    if (!result) continue
+    step.result = result.route
+    if (entry.position === target.position) selected = result
+  }
+  const steps = workedSteps(visible.map(({ step }) => step))
+  return { steps, truncated, selected }
+}
+
+function activityRows(entries, { id, chat }) {
+  let cursor = -1
+  const calls = new Map()
+  const rows = []
+  for (const entry of entries) {
+    if (!Number.isSafeInteger(entry?.position) || entry.position <= cursor)
+      throw new Error("Unexpected activity order")
+    cursor = entry.position
+    const payload = entry.payload
+    if (payload?.chatItemId != null && payload.chatItemId !== id)
+      throw new Error("Activity belongs to a different turn")
+    if (payload?.sessionId != null && payload.sessionId !== chat)
+      throw new Error("Activity belongs to a different chat")
+
+    indexCall(calls, entry)
+    let step
+    if (payload?.sessionUpdate === "agent_message_patch") step = commentary(payload, id)
+    else if (payload?.sessionUpdate === "tool_call") step = toolSummary(payload)
+    if (step) rows.push({ entry, step })
+  }
+  return { rows, calls }
+}
+
+function indexCall(calls, entry) {
+  const id = entry.payload?.toolCallId
+  if (typeof id === "string") calls.set(id, calls.has(id) ? null : entry)
+  if (typeof entry.key !== "string" || !entry.key.startsWith("tool:")) return
+  const stored = entry.key.slice("tool:".length)
+  if (stored !== id) calls.set(stored, null)
+}
+
+function offersResult(steps, key) {
+  return steps.some(
+    (step) => step.result === key || step.labels?.some((label) => label.result === key)
+  )
 }
 
 function commentary(payload, id) {
@@ -38,42 +141,9 @@ function commentary(payload, id) {
     payload.text.length > 4096 ||
     payload.origin != null ||
     payload.attribution != null ||
-    payload.text.includes("<codevisor-")
+    hasHiddenTag(payload.text)
   )
     return undefined
   const text = payload.text.toWellFormed().trim()
   return text ? { kind: "commentary", text } : undefined
-}
-
-export async function readActivity(key, reply, read) {
-  const { chat, id, revision } = activityTarget(key)
-  if (
-    !reply.ok ||
-    reply.route !== chat ||
-    reply.lines.filter((line) => line.detail === key && !line.user).length !== 1
-  )
-    throw new Error("The turn is no longer available")
-  const data = await read("sessions/" + chat + "/transcript/" + id + "/details?after=latest")
-  if (data.itemId !== id || data.revision !== revision || !Array.isArray(data.entries))
-    throw new Error("Turn changed while loading activity")
-  let cursor = -1
-  const steps = []
-  for (const entry of data.entries) {
-    if (!Number.isSafeInteger(entry.position) || entry.position <= cursor)
-      throw new Error("Unexpected activity order")
-    cursor = entry.position
-    const payload = entry.payload
-    if (payload?.chatItemId != null && payload.chatItemId !== id)
-      throw new Error("Activity belongs to a different turn")
-    let step
-    if (payload?.sessionUpdate === "agent_message_patch") step = commentary(payload, id)
-    else if (payload?.sessionUpdate === "tool_call") step = toolSummary(payload)
-    if (step) steps.push(step)
-  }
-  return {
-    route: key,
-    ok: true,
-    steps: workedSteps(steps.slice(-64)),
-    truncated: steps.length > 64 || data.previousBefore != null
-  }
 }

@@ -1,0 +1,66 @@
+namespace codevisor
+
+struct WorkIcons {
+    scale: u64 = 0
+    dark: bool = false
+    marks: Vec<TemplateImage> = []
+    right: TemplateImage = TemplateImage {}
+    down: TemplateImage = TemplateImage {}
+}
+
+priv fn work_glyph_names() -> Vec<str> {
+    ["book", marker("read"), marker("edit"), marker("delete"), marker("move"), marker("search"),
+        marker("execute"), marker("fetch"), marker("agent"), marker("question"), marker("integration"), marker("")]
+}
+
+fn prepare_work_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    if s.bots || s.reader.wanted.is_empty() || s.reader.reply is .None { return false }
+    let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
+    let arrow = SymbolStyle { scale, side: 10, points: 10.0, weight: 2u8 }
+    let colors = s.colors
+    let right = s.work_icons.right.prepare(mut window, "chevron.right", arrow, colors.surface, colors.disclosure)
+    let down = s.work_icons.down.prepare(mut window, "chevron.down", arrow, colors.surface, colors.disclosure)
+    if s.activity.sections.is_empty() || (s.work_icons.scale == scale && s.work_icons.dark == colors.dark) {
+        return right || down
+    }
+    let glyph = SymbolStyle { scale, side: 14, points: 13.0, weight: 0u8 }
+    let names = work_glyph_names()
+    for i in 0..names.len() {
+        if i >= s.work_icons.marks.len() { s.work_icons.marks.push(TemplateImage {}) }
+        let _ = s.work_icons.marks[i].prepare(mut window, names[i], glyph, colors.surface, colors.detail)
+    }
+    s.work_icons.scale = scale
+    s.work_icons.dark = colors.dark
+    true
+}
+
+priv fn WorkIcons.image(icons: WorkIcons, name: str, color: u32) -> ui.ImageId {
+    for mark in icons.marks {
+        if mark.name == name && mark.tint == color { return mark.image }
+    }
+    ui.ImageId.none()
+}
+
+fn work_glyph(s: State, mut v: ui.View<Msg>, glyph: str, height: f32, color: u32) {
+    let image = s.work_icons.image(glyph, color)
+    if image.is_none() {
+        let spec = ui.IconSpec { pt_size: TOOL_POINTS, tint: .Color { color: ink(color) } }
+        v.icon("icon", glyph, ui.Size { w: TOOL_SIDE, h: height }, spec)
+        return
+    }
+    v.col("symbol", ui.Box { w: .Fixed(TOOL_SIDE), h: .Fixed(height), justify: .Center }) { mut v =>
+        v.image("icon", ui.Size { w: TOOL_SIDE, h: TOOL_SIDE }, image)
+        v.decorative()
+    }
+}
+
+fn work_disclosure(s: State, mut v: ui.View<Msg>, key: str, expanded: bool) {
+    let image = if expanded { s.work_icons.down.image } else { s.work_icons.right.image }
+    if image.is_none() {
+        let glyph = if expanded { "chevron.down" } else { "chevron.right" }
+        weighted_symbol(mut v, key, glyph, DISCLOSURE_SIDE, DISCLOSURE_SIDE, 2, s.colors.disclosure)
+    } else {
+        v.image(key, ui.Size { w: DISCLOSURE_SIDE, h: DISCLOSURE_SIDE }, image)
+        v.decorative()
+    }
+}

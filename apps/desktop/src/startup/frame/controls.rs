@@ -1,8 +1,18 @@
 use super::{Desk, Frame, MAX_FIND_BYTES};
 use anyhow::{Context as _, Result, ensure};
 use desktop_projects::ProjectDirectory;
+use desktop_transcript::FrameToolResult;
 use same_file::Handle;
+use serde::{Deserialize, Deserializer};
 use std::path::Path;
+
+pub(super) fn tool_result<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<FrameToolResult>, D::Error> {
+    FrameToolResult::new(u8::deserialize(input)?)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
 
 pub(super) struct ProjectFolder {
     directory: ProjectDirectory,
@@ -72,6 +82,23 @@ impl Frame {
 
     pub(crate) fn wants_picker(&self) -> bool {
         self.models || self.parameters || self.projects || self.locations
+    }
+
+    pub(super) fn validate_reading(&self) -> Result<()> {
+        ensure!(
+            self.tab.is_some() || (self.worked.is_none() && self.above_bottom == 0),
+            "The reading controls need a chat."
+        );
+        ensure!(
+            self.worked.is_some() || !self.tools,
+            "Choose a Worked section first."
+        );
+        ensure!(
+            self.tool_result.is_none() || self.tools,
+            "--tool-result requires --worked and --tools."
+        );
+        ensure!(self.above_bottom <= 4096, "Invalid scroll distance.");
+        Ok(())
     }
 
     pub(super) fn validate_controls(&self) -> Result<()> {
@@ -198,6 +225,7 @@ impl Frame {
         self.worked.is_some()
             || self.above_bottom != 0
             || self.tools
+            || self.tool_result.is_some()
             || self.opening
             || self.lightbox
             || self.preview

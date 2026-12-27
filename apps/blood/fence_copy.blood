@@ -11,6 +11,7 @@ namespace codevisor
 }
 
 struct FenceCopies {
+    focus: ui.Id = ui.NO_KEY
     active: Vec<CopiedFence> = []
     generation: u64 = 0
 }

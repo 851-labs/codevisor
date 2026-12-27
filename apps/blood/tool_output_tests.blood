@@ -1,0 +1,224 @@
+namespace codevisor
+
+priv struct ToolOutputSample {
+    result: ToolResult
+    colors: Palette = Palette {}
+    copies: FenceCopies = FenceCopies {}
+    written: bool = true
+    sent: Vec<Msg> = []
+}
+
+priv fn tool_output_sample(text: str) -> ToolOutputSample {
+    let result = ToolResult {
+        key: "work:garden:turn:5", index: 3, route: "work:garden:turn:5:a"
+        loading: false, text: text.clone()
+    }
+    ToolOutputSample { result: move result }
+}
+
+priv fn draw_tool_output(app: ToolOutputSample, mut v: ui.View<Msg>) {
+    let pad = ui.Insets { left: 52.0, right: 24.0 }
+    v.scroll("history", ui.Box { h: .Fill, pad }) { mut v =>
+        v.spacer("title", .Fill, .Fixed(16.0))
+        tool_output(app.colors, mut v, app.result, app.copies)
+        v.spacer("following", .Fill, .Fixed(600.0))
+    }
+}
+
+priv fn record_tool_output(mut app: ToolOutputSample, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .ClearFenceCopy { generation } {
+        expire_copy(mut app.copies, generation)
+        return move cmds
+    }
+    if msg is .CopyFence { copy_result(mut app.copies, msg, app.written, mut cmds) }
+    app.sent.push(move msg)
+    move cmds
+}
+
+priv fn tool_output_frame(app: ToolOutputSample, mut scene: ui.Scene<Msg>) {
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(app, mut host, ui.OutlineText {}, draw_tool_output)
+}
+
+priv fn tool_output_scene(app: ToolOutputSample, width: f32) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(width, 480.0)
+    scene.prefer(.Instant)
+    tool_output_frame(app, mut scene)
+    move scene
+}
+
+priv fn tool_output_input(mut app: ToolOutputSample, mut scene: ui.Scene<Msg>, event: ui.Input) {
+    scene.input_with(mut app, event, draw_tool_output, record_tool_output)
+    follow_output_focus(mut app.copies, mut scene)
+    tool_output_frame(app, mut scene)
+}
+
+priv fn sample_output_id(app: ToolOutputSample) -> ui.Id {
+    ui.key("history").child("output-${app.result.route}")
+}
+
+priv fn lines_in_panel(scene: ui.Scene<Msg>, node: ui.Id, text: str) {
+    let rows = text.split("\n")
+    for i in 0..rows.len() {
+        let line = node.index(i).child("line")
+        assert declared_text(scene, line) == rows[i]
+    }
+}
+
+test "tool output uses the supplied title inset and preserves even whitespace-only lines in both palettes" {
+    for width in [320.0f32, 900.0f32] {
+        for dark in [false, true] {
+            let app = tool_output_sample("  \t\n\n   \n")
+            app.colors = palette(dark)
+            let scene = tool_output_scene(app, width)
+            let panel = sample_output_id(app).child("panel")
+            let scroll = panel.child("scroll")
+            let title = work_rect(scene, ui.key("history").child("title"))
+            let port = work_rect(scene, scroll)
+            assert port.x == title.x && port.w == title.w && port.y == title.bottom() + 8.0
+            assert port.h == 4.0 * 14.0 + 8.0
+            let text = scroll.child("text")
+            assert work_rect(scene, text) == ui.Rect.new(port.x + 8.0, port.y + 4.0, port.w - 16.0, port.h - 8.0)
+            lines_in_panel(scene, text, app.result.text)
+            let source = appearance_node(scene, text.index(0).child("line"))
+            assert source.font.face == ui.FACE_MONO && source.font.size_pt == 10.0
+            assert source.color == .Some(ink(app.colors.primary))
+            let style = appearance_node(scene, panel)
+            assert style.radius == 8.0 && style.border_w == 1.0
+            assert style.bg == .Some(output_fill(app.colors)) && style.border == .Some(ink(app.colors.border))
+            assert scene.rect_of(panel.child("actions").child("truncated")) is .None
+        }
+    }
+}
+
+priv fn full_tool_output() -> str {
+    let row = std.text.repeat("x", 81)
+    let text = std.text.repeat("${row}\n", 99)
+    text.push(row[0..70])
+    text.push("🌿")
+    move text
+}
+
+test "a wheel reaches the end of 100 lines and 8192 bytes inside the clipped output before scrolling history" {
+    for width in [320.0f32, 900.0f32] {
+        let app = tool_output_sample(full_tool_output())
+        let scene = tool_output_scene(app, width)
+        let panel = sample_output_id(app).child("panel")
+        let scroll = panel.child("scroll")
+        let text = scroll.child("text")
+        let actions = panel.child("actions")
+        let copy = actions.child("copy")
+        let button = work_rect(scene, copy)
+        let port = work_rect(scene, scroll)
+        let content = work_rect(scene, text)
+        assert port.h == 320.0
+        let unwrapped = 100.0f32 * 14.0
+        if width == 320.0 { assert content.h > unwrapped } else { assert content.h == unwrapped }
+        assert content.w <= port.w && content.bottom() > button.bottom()
+        lines_in_panel(scene, text, app.result.text)
+        assert app.result.text.len() == 8192
+        assert scene.rect_of(actions.child("truncated")) is .None
+        let .Some(node) = scene.slab.v.decl.find(text) else { assert false; return }
+        let clip = scene.slab.shown.clip[node.to_u64()]
+        assert clip.y >= port.y && clip.y <= content.y
+        assert clip.bottom() >= port.bottom() - 4.0 && clip.bottom() <= port.bottom()
+        assert button.y == port.y && button.right() <= port.right()
+
+        let x = port.x + port.w / 2.0
+        let y = port.y + port.h / 2.0
+        let .Some(range) = scene.scroll_range(x, y) else { assert false; return }
+        assert range.most == content.h + 8.0 - port.h && scene.scroll_of(scroll) == 0.0
+        tool_output_input(mut app, mut scene, .Wheel { x, y, dy: range.most })
+        assert scene.scroll_of(scroll) == range.most && scene.scroll_of(ui.key("history")) == 0.0
+        assert work_rect(scene, text).bottom() == port.bottom() - 4.0
+        assert work_rect(scene, copy) == button && work_rect(scene, scroll) == port
+        tool_output_input(mut app, mut scene, .Wheel { x, y, dy: 24.0 })
+        assert scene.scroll_of(ui.key("history")) == 24.0 && app.sent.is_empty()
+        tool_output_input(mut app, mut scene, .Activate { id: copy })
+        assert app.sent.len() == 1 && copy_text(app.sent[0]) == app.result.text
+    }
+}
+
+test "links and fences stay literal and inert and a truncation notice stays out of the copied source" {
+    let text = "  [open](notes.md)  \n\n\t**bold**\n~~~sh\necho 🌿   \n~~~\n"
+    let app = tool_output_sample(text)
+    app.result.truncated = true
+    let scene = tool_output_scene(app, 320.0)
+    let panel = sample_output_id(app).child("panel")
+    let source = panel.child("scroll").child("text")
+    lines_in_panel(scene, source, text)
+    assert scene.a11y.node(source.index(0).child("line")) is .Some(node) && node.role == .Label
+    assert scene.control(source) is .None
+    let body = work_rect(scene, source)
+    let x = body.x + 24.0
+    let y = body.y + 7.0
+    tool_output_input(mut app, mut scene, .Down { x, y })
+    tool_output_input(mut app, mut scene, .Up { x, y })
+    assert app.sent.is_empty()
+
+    let actions = panel.child("actions")
+    let notice = actions.child("truncated")
+    assert declared_text(scene, notice) == "Output truncated"
+    let copy = work_rect(scene, actions.child("copy"))
+    assert work_rect(scene, notice).right() <= copy.x
+    tool_output_input(mut app, mut scene, .Down { x: copy.x + 4.0, y: copy.y + 8.0 })
+    tool_output_input(mut app, mut scene, .Up { x: copy.x + 4.0, y: copy.y + 8.0 })
+    assert app.sent.len() == 1 && app.sent[0] is .CopyFence
+    assert copy_text(app.sent[0]) == text
+}
+
+test "keyboard Copy confirms only a successful write and identical sibling outputs have independent feedback" {
+    let app = tool_output_sample("  same output  \n")
+    app.written = false
+    let scene = tool_output_scene(app, 900.0)
+    let first = sample_output_id(app).child("panel").child("actions").child("copy")
+    assert scene.a11y.node(first) is .Some(node) && node.role == .Button
+    assert scene.a11y.speak(first).contains("Copy")
+    let caption = first.child("caption").child("action")
+    assert appearance_node(scene, caption).color == .Some(ui.Color.clear())
+    tool_output_input(mut app, mut scene, .Focus { id: first })
+    assert appearance_node(scene, caption).color == .Some(ink(app.colors.code_button))
+    tool_output_input(mut app, mut scene, .Key { key: .Enter })
+    assert app.sent.len() == 1 && app.sent[0] is .CopyFence
+    check_copy_button(scene, first, "Copy", "doc.on.doc")
+    assert scene.next_deadline_ns() is .None
+
+    app.written = true
+    tool_output_input(mut app, mut scene, .Key { key: .Space })
+    check_copy_button(scene, first, "Copied", "checkmark")
+    assert scene.focused() == first
+    app.result.route = "work:garden:turn:5:b"
+    scene.invalidate()
+    tool_output_frame(app, mut scene)
+    let second = sample_output_id(app).child("panel").child("actions").child("copy")
+    check_copy_button(scene, second, "Copy", "doc.on.doc")
+    tool_output_input(mut app, mut scene, .Activate { id: second })
+    assert app.sent.len() == 3
+    let .CopyFence { target: a, .. } = app.sent[1] else { assert false; return }
+    let .CopyFence { target: b, .. } = app.sent[2] else { assert false; return }
+    assert a.owner != b.owner && a.block != b.block
+    check_copy_button(scene, second, "Copied", "checkmark")
+    let .Some(deadline) = scene.next_deadline_ns() else { assert false; return }
+    tool_output_input(mut app, mut scene, .Tick { now_ns: deadline })
+    check_copy_button(scene, second, "Copy", "doc.on.doc")
+}
+
+test "loading offers no action and an empty failed output retries the exact call" {
+    let app = tool_output_sample("")
+    app.result.loading = true
+    let scene = tool_output_scene(app, 320.0)
+    let output = sample_output_id(app)
+    let retry = output.child("retry")
+    assert declared_text(scene, output.child("loading")) == "Loading output…"
+    assert scene.control(retry) is .None && scene.rect_of(output.child("panel")) is .None
+    app.result.loading = false
+    scene.invalidate()
+    tool_output_frame(app, mut scene)
+    assert scene.rect_of(output.child("loading")) is .None && scene.rect_of(output.child("panel")) is .None
+    assert scene.a11y.node(retry) is .Some(button) && button.role == .Button
+    assert scene.a11y.speak(retry).contains("Try again")
+    tool_output_input(mut app, mut scene, .Activate { id: retry })
+    assert app.sent.len() == 1
+    let .ToggleOutput { key, index, result } = app.sent[0] else { assert false; return }
+    assert key == "work:garden:turn:5" && index == 3 && result == "work:garden:turn:5:a"
+}

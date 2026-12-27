@@ -59,7 +59,7 @@ fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f
             compact(mut v, "language", block.label, 10.0, ui.FACE_SEMIBOLD, room, colors.code_button)
             v.spacer("space", .Fill, .Fill)
             if !block.text.is_empty() {
-                fence_button(mut v, block.text, target, copied, colors.code_button)
+                fence_button(mut v, block.text, target, copied, ink(colors.code_button))
             }
         }
         hairline(colors, mut v)
@@ -77,17 +77,18 @@ fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f
     }
 }
 
-priv fn fence_button(mut v: ui.View<Msg>, text: str, target: FenceTarget, copied: bool, color: u32) {
+priv fn fence_button(mut v: ui.View<Msg>, text: str, target: FenceTarget, copied: bool, color: ui.Color) {
     v.row("copy", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
         v.on_click(.CopyFence { target, text: text.clone() })
         v.describe_click_label("Copy code")
         let glyph = if copied { "checkmark" } else { "doc.on.doc" }
-        let spec = ui.IconSpec { pt_size: 12.0, weight: 1, tint: .Color { color: ink(color) } }
+        let spec = ui.IconSpec { pt_size: 12.0, weight: 1, tint: .Color { color } }
         v.row("symbol", ui.Box { w: .Fixed(16.0), h: .Fill, pad: ui.Insets { top: 2.0 }, align: .Center, justify: .Center }) { mut v =>
             v.icon("icon", glyph, ui.Size { w: 15.0, h: 15.0 }, spec)
         }
         v.col("caption", ui.Box { w: .Hug, pad: ui.Insets { bottom: 2.0 } }) { mut v =>
-            label(mut v, "action", if copied { "Copied" } else { "Copy" }, 10.0, ui.FACE_MEDIUM, color)
+            let style = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_MEDIUM), color: .Some(color) })
+            v.text("action", if copied { "Copied" } else { "Copy" }, style)
             if copied { v.describe_live_polite() }
         }
     }

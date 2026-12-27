@@ -73,6 +73,7 @@ namespace codevisor
     details: Option<WorkspaceDetails> = .None
     links: Vec<FileLink> = []
     steps: Vec<WorkStep> = []
+    output: str = ""
     truncated: bool = false
 }
 

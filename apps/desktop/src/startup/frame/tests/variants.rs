@@ -54,14 +54,62 @@ fn variants_describe_only_the_display_and_share_the_initial_request() {
         (980, 670, 1, false)
     );
     for key in [
-        "port", "pid", "tab", "file", "draft", "sidebar", "launch", "projects", "palette",
+        "port",
+        "pid",
+        "tab",
+        "file",
+        "draft",
+        "sidebar",
+        "launch",
+        "projects",
+        "palette",
         "variants",
+        "toolResult",
     ] {
         let mut other = input.clone();
         other["variants"][1][key] = Value::Null;
         assert!(read(&other).is_err(), "{key}");
     }
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn tool_results_require_one_bounded_position_in_the_base_chat_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    input["tab"] = json!(uuid::Uuid::from_u128(1));
+    input["worked"] = json!(uuid::Uuid::from_u128(2));
+    input["tools"] = json!(true);
+    input["aboveBottom"] = json!(140);
+    input["variants"] = json!([view(&dir, 420, 320, 1, true)]);
+    assert!(read(&input).unwrap().tool_result.is_none());
+    for position in [1, 64] {
+        input["toolResult"] = json!(position);
+        let frame = read(&input).unwrap();
+        assert!(frame.tool_result.is_some());
+        assert_eq!(frame.above_bottom, 140);
+    }
+
+    for (key, value) in [
+        ("tools", json!(false)),
+        ("worked", Value::Null),
+        ("tab", Value::Null),
+        ("toolResult", Value::Null),
+        ("toolResult", json!(0)),
+        ("toolResult", json!(65)),
+        ("toolResult", json!(-1)),
+        ("toolResult", json!(1.5)),
+        ("toolResult", json!("private")),
+        ("toolResult", json!(true)),
+    ] {
+        let mut bad = input.clone();
+        bad[key] = value;
+        let error = read(&bad).err().unwrap();
+        assert!(!format!("{error:#}").contains("private"));
+    }
+    let encoded = serde_json::to_string(&input).unwrap();
+    let duplicate = format!(r#"{{"toolResult":1,{}"#, &encoded[1..]);
+    assert!(Frame::read(duplicate.as_bytes()).is_err());
 }
 
 #[test]

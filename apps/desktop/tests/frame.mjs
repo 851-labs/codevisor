@@ -112,30 +112,10 @@ test("frames default to a fresh worktree New Chat with bounded dimensions", (t) 
       output: out
     }
   })
-  const tweaked = frameOptions(
-    [
-      ...args,
-      "--tab",
-      tab,
-      "--worked",
-      tab,
-      "--tools",
-      "--above-bottom",
-      "140",
-      "--inspector",
-      "--dark",
-      "--timings",
-      "--hide-sidebar",
-      "--no-build",
-      "--scale",
-      "2",
-      "--layout",
-      out + ".json",
-      "--size",
-      "980x670"
-    ],
-    local
-  )
+  const chat = ["--tab", tab, "--worked", tab, "--tools", "--above-bottom", "140"]
+  const display = ["--inspector", "--dark", "--timings", "--hide-sidebar", "--no-build"]
+  const layout = ["--scale", "2", "--layout", out + ".json", "--size", "980x670"]
+  const tweaked = frameOptions([...args, ...chat, ...display, ...layout], local)
   assert.deepEqual(tweaked, {
     build: false,
     layout: out + ".json",
@@ -157,6 +137,26 @@ test("frames default to a fresh worktree New Chat with bounded dimensions", (t) 
       output: out
     }
   })
+})
+
+test("a tool result selects one decimal position in one chat's grouped activity", (t) => {
+  const [, out] = paths(t)
+  const turn = "7267a7f6-83cf-485b-b134-e5c41b88da77"
+  const options = (...flags) => frameOptions(["--worktree", "--output", out, ...flags], local)
+  const chat = ["--tab", tab, "--worked", turn, "--tools", "--above-bottom", "140"]
+  const selected = [...chat, "--tool-result", "1"]
+  const expected = { tab, worked: turn, tools: true, toolResult: 1, aboveBottom: 140 }
+  assert.partialDeepStrictEqual(JSON.parse(frameInput(options(...selected), {}, -1)), expected)
+  assert.equal(options(...chat, "--tool-result=64").spec.toolResult, 64)
+  for (const value of ["", "0", "01", "-1", "+1", "1.0", "1e1", " 1", "65", "999"]) {
+    assert.throws(() => options(...chat, `--tool-result=${value}`), /--tool-result/)
+  }
+  for (const duplicate of [`--tab=${turn}`, `--worked=${tab}`, "--tools", "--tool-result=2"]) {
+    assert.throws(() => options(...selected, duplicate), /once|one --tab/)
+  }
+  for (const partial of [["--tools"], ["--worked", turn]]) {
+    assert.throws(() => options("--tab", tab, ...partial, "--tool-result=1"), /--worked .*--tools/)
+  }
 })
 
 test("Info requires one tab and preserves file preview and chat reading controls", (t) => {

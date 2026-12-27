@@ -8,12 +8,10 @@ import { parseArgs } from "node:util"
 
 import { parseFrameArgs } from "../desktop/dev-settings.mjs"
 import { filePalette, pageArt } from "./artwork.mjs"
-import { frameOptions, frameWorktree, renderFrame, selectModel } from "./frame.mjs"
 import { generalPreferences } from "./general-preferences.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
-import { runReader } from "./reader.mjs"
 import { launchPacket, macTypography } from "./typography.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
@@ -22,6 +20,9 @@ const tool = process.env.BLOOD_BIN || "blood"
 const bundleId = createHash("sha256").update(cwd).digest("hex").slice(0, 12)
 const [command = "run", ...options] = process.argv.slice(2)
 const launch = command === "run" || command === "frame"
+let frames = {}
+if (launch) frames = await import("./frame.mjs")
+const { frameOptions, frameWorktree, renderFrame, selectModel } = frames
 const flags = {}
 if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { type: "boolean" } })
 if (command === "frame") Object.assign(flags, frameOptions)
@@ -38,7 +39,7 @@ if (command === "run")
     effort: frameOptions.effort
   })
 const parse = command === "frame" ? parseFrameArgs : parseArgs
-const { values } = parse({ args: options, options: flags })
+const { values, tokens } = parse({ args: options, options: flags })
 if (options.filter((arg) => /^--tab(?:=|$)/.test(arg)).length > 1)
   throw new Error("Choose one --tab.")
 if (values.attachment && (!values.worktree || values.attachment.length > 10))
@@ -48,7 +49,7 @@ if (values["manage-harnesses"] && !values.worktree)
   throw new Error("Use --manage-harnesses only with --worktree.")
 if (command === "run" && (values.live || values.tab !== undefined) && !values.worktree)
   throw new Error("Use --worktree to open a tab or enable live sends.")
-const frame = command === "frame" && frameWorktree(values)
+const frame = command === "frame" && frameWorktree(values, tokens)
 const repo = resolve(cwd, "../..")
 
 async function harnessArt() {
@@ -172,6 +173,7 @@ if (["check", "test", "lint"].includes(command)) {
         }
         if (values.light || values.dark) launchOptions.dark = !!values.dark
         await selectModel(values, launchOptions, open, { interactive: true })
+        const { runReader } = await import("./reader.mjs")
         const input = launchPacket(launchOptions, metal)
         if (client)
           await runReader(binary, cwd, input, open, {

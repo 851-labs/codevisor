@@ -10,6 +10,7 @@ import {
 } from "../desktop/dev-settings.mjs"
 import { frameVariants } from "../desktop/dev-variants.mjs"
 import { frameActions, sharedFlags, showsUpdates } from "./frame-actions.mjs"
+import { frameActivity, validateToolResult } from "./frame-activity.mjs"
 import { findFrame, validateFindCommand } from "./frame-find.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { selectModel } from "./model-selection.mjs"
@@ -48,6 +49,7 @@ export const frameOptions = {
   worked: { type: "string" },
   "above-bottom": { type: "string" },
   tools: { type: "boolean" },
+  "tool-result": { type: "string", multiple: true },
   "hide-sidebar": { type: "boolean" },
   "sidebar-drawer": { type: "boolean", multiple: true },
   inspector: { type: "boolean" },
@@ -56,7 +58,8 @@ export const frameOptions = {
 
 const defaultSize = "1280x820"
 
-export function frameWorktree(values) {
+export function frameWorktree(values, tokens) {
+  validateToolResult(values, tokens)
   if (values.settings) {
     const { options } = framePlan(values)
     return { frame: options, reportUpdates: false }
@@ -198,6 +201,7 @@ async function panelDetails(frame, open, root) {
 }
 
 export async function frameData(values, navigation, open, input) {
+  validateToolResult(values)
   if (values.settings) {
     const display = settingsDisplay(values)
     const blank = { checkout: navigation?.checkout, workspaces: [], files: [], pages: [] }
@@ -336,20 +340,7 @@ export async function frameData(values, navigation, open, input) {
     throw new Error("Open the Markdown preview before following a file link.")
   if (values.inspector && !tab.folder) throw new Error("This tab has no local checkout")
   frame.page = await openTab(tab, open)
-  if (values.worked != null) {
-    const hits = frame.page.lines?.filter(
-      (line) => !line.user && line.detail?.split(":")[2] === values.worked
-    )
-    if (hits?.length !== 1) throw new Error("Choose an assistant turn in the selected chat.")
-    frame.activity = await open(hits[0].detail)
-    if (!frame.activity.ok || frame.activity.route !== hits[0].detail)
-      throw new Error("The requested activity is unavailable.")
-    if (values.tools) {
-      if (!frame.activity.steps?.some((step) => step.labels?.length))
-        throw new Error("This activity has no grouped tools.")
-      frame.tools = true
-    }
-  }
+  if (values.worked != null) await frameActivity(values, frame, open)
   if (values.follow != null) {
     const links = frame.page.links?.filter((link) => link.href === values.follow)
     const dest = links?.[0]?.tab
@@ -406,6 +397,7 @@ async function publishStaged(staged, verify) {
 }
 
 function renderPlan(values, client) {
+  validateToolResult(values)
   if (values.settings) return framePlan(values)
   if (values["find-stdin"]) validateFindCommand(values)
   if (values.palette || values.rename || values.archive || values.updates) {

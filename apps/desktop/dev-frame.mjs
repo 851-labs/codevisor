@@ -27,6 +27,7 @@ import { frameVariants } from "./dev-variants.mjs"
 const maxChoiceLength = 512
 const maxDraftBytes = 16 * 1024
 const maxFindBytes = 512
+const maxToolResult = 64
 const sidebarDockWidth = 720
 
 const frameFlags = {
@@ -53,6 +54,7 @@ const frameFlags = {
   preview: { type: "boolean" },
   worked: { type: "string" },
   tools: { type: "boolean" },
+  "tool-result": { type: "string" },
   "above-bottom": { type: "string" },
   "hide-sidebar": { type: "boolean" },
   "sidebar-drawer": { type: "boolean", multiple: true },
@@ -82,6 +84,7 @@ function worktreeFrame(flags, tokens, record) {
     validateSingleTab(flags, tokens, "--tab archive:<pane UUID>", archiveFlags)
   }
   if (flags.rename) validateSingleTab(flags, tokens, "--rename", renameFlags)
+  const toolResult = toolResultPosition(flags, tokens)
   const palette = paletteRequested(flags)
   const bots = botsRequested(flags)
   const thread = botThread(flags)
@@ -170,6 +173,7 @@ function worktreeFrame(flags, tokens, record) {
       ...(values.preview ? { preview: true } : {}),
       worked: values.worked,
       tools: !!values.tools,
+      ...(toolResult === undefined ? {} : { toolResult }),
       aboveBottom: Number(offset),
       sidebar: !values["hide-sidebar"],
       ...(sidebarDrawer ? { sidebarDrawer } : {}),
@@ -246,6 +250,31 @@ const archiveFlags = new Set(overlayFlags)
 const findFlags = new Set([...overlayFlags, "find-stdin"])
 const renameFlags = new Set([...overlayFlags, "rename"])
 const paletteFlags = new Set([...overlayFlags, "palette", "bots", ...choiceFlags])
+const toolResultFlags = new Set([
+  ...overlayFlags,
+  "worked",
+  "tools",
+  "tool-result",
+  "above-bottom",
+  "draft-stdin",
+  "inspector",
+  "info",
+  "sidebar-drawer",
+  "layout"
+])
+
+function toolResultPosition(flags, tokens) {
+  const position = flags["tool-result"]
+  if (position === undefined) return undefined
+  validateSingleTab(flags, tokens, "--tool-result", toolResultFlags)
+
+  const grouped = flags.worked && flags.tools
+  if (!grouped) throw new Error("--tool-result requires --worked and --tools.")
+  if (!/^[1-9]\d?$/.test(position) || Number(position) > maxToolResult) {
+    throw new Error(`Choose --tool-result between 1 and ${maxToolResult}.`)
+  }
+  return Number(position)
+}
 
 function validateNewChatFlags(flags, tokens) {
   if (flags.parameters) {
