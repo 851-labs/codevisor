@@ -1,0 +1,139 @@
+namespace codevisor
+
+priv fn location_sample() -> State {
+    let s = picker_sample()
+    s.navigation.projects = [
+        Project { id: "garden", name: "Garden", git: true },
+        Project { id: "notes", name: "Notes", git: true, worktree: true },
+        Project { id: "docs", name: "Documents" },
+        Project { id: "archived", name: "Missing", git: true, unavailable: true }
+    ]
+    s.project = .Some(0)
+    move s
+}
+
+test "only an available local Git choice exposes run locations" {
+    let s = location_sample()
+    assert git_project(s) == .Some(0) && !wants_worktree(s)
+    s.project = .Some(1)
+    assert git_project(s) == .Some(1) && wants_worktree(s)
+    for index in [2u64, 3u64, 4u64] {
+        s.project = .Some(index)
+        assert git_project(s) is .None && !wants_worktree(s)
+        let _ = on(mut s, .Open { menu: .Locations }, ui.Cmds.new<Msg>())
+        assert s.menu == .Closed
+    }
+    s.project = .None
+    assert git_project(s) is .None
+    s.project = .Some(1)
+    s.bots = true
+    assert git_project(s) is .None && !wants_worktree(s)
+}
+
+test "run locations follow the chip without moving the draft or clipping a long project" {
+    for size in [ui.Size { w: 1280.0, h: 820.0 }, ui.Size { w: 420.0, h: 320.0 }] {
+        let s = location_sample()
+        s.navigation.machine = "A long machine name for the branch picker"
+        s.navigation.has_sandbox_choices = true
+        s.navigation.projects[0].name = "A very long project name with a repository"
+        let shell = ui.FakeShell {}
+        let scene = ui.Scene.new<Msg>(size.w, size.h)
+        picker_step(mut s, mut scene, mut shell)
+        let form = content_id().child("main").child("form")
+        let before = scene.rect_of(form.child("card"))
+        scene.input_with(mut s, .Activate { id: picker_anchor(.Locations) }, draw, on)
+        picker_step(mut s, mut scene, mut shell)
+        assert s.menu == .Locations && before is .Some && scene.rect_of(form.child("card")) == before
+        let .Some(anchor) = s.picker.anchor else { assert false; return }
+        let .Some(panel) = scene.rect_of(picker_id().child("locations")) else { assert false; return }
+        let .Some(project) = scene.rect_of(picker_anchor(.Projects)) else { assert false; return }
+        assert project.y == anchor.y && project.x + project.w + 1.0 == anchor.x
+        assert anchor.x + anchor.w <= size.w && anchor.h == 26.0
+        assert panel.w == 220.0 && panel.h == 122.0
+        assert panel.x >= 8.0 && panel.x + panel.w <= size.w - 8.0
+        assert panel.y >= 8.0 && panel.y + panel.h <= size.h - 8.0
+        assert panel.y == anchor.y + anchor.h + 13.0 || panel.y + panel.h + 13.0 == anchor.y
+        scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+        assert s.menu == .Closed && !wants_worktree(s) && s.draft.value() == "Keep this"
+    }
+}
+
+test "keyboard activation edits just the selected project and leaves the shared default alone" {
+    let s = location_sample()
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Locations) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'n' }, mods: ui.Mods { ctrl: true } }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.picker.active == .Some(1) && !wants_worktree(s)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.menu == .Closed && wants_worktree(s)
+    assert !s.navigation.projects[0].worktree && s.draft.value() == "Keep this"
+    s.project = .Some(1)
+    let _ = on(mut s, .Open { menu: .Locations }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .ChooseLocation { project: "garden", worktree: false }, ui.Cmds.new<Msg>())
+    assert s.menu == .Locations && wants_worktree(s)
+    let _ = on(mut s, .ChooseLocation { project: "notes", worktree: false }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && !wants_worktree(s) && s.navigation.projects[1].worktree
+    s.project = .Some(0)
+    assert wants_worktree(s)
+}
+
+test "empty location search cannot submit a draft and Manage Project opens its own overview" {
+    let s = location_sample()
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Locations) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "unknown" }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.picker.active is .None
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .Locations && s.opening is .None
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .ProjectOverview && s.project_query == "Garden"
+    assert s.draft.value() == "Keep this" && !wants_worktree(s)
+}
+
+test "filtered run location is frozen before launch and explicit retry" {
+    let s = location_sample()
+    let _ = on(mut s, .Open { menu: .Locations }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Filter { query: "WoRKtReE" }, ui.Cmds.new<Msg>())
+    assert s.picker.active == .Some(0)
+    let _ = on(mut s, .ChooseLocation { project: "garden", worktree: false }, ui.Cmds.new<Msg>())
+    assert s.menu == .Locations
+    let _ = on(mut s, .ChooseLocation { project: "garden", worktree: true }, ui.Cmds.new<Msg>())
+    assert begin_opening(mut s, Choice { provider: 0, model: 0 }, "ticket")
+    let .Some(job) = s.opening else { assert false; return }
+    assert job.request.run_location == "newWorktree" && job.request.project == "garden"
+    s.opening = .Some(Opening { request: job.request.clone(), stage: .Sending })
+    finish_start(mut s, Reply { ok: true, route: "@launch", ticket: "ticket", delivery: "unknown", reason: "worktree" })
+    s.project = .Some(2)
+    resume_start(mut s, "ticket")
+    let .Some(retry) = s.opening else { assert false; return }
+    assert retry.request.retry && retry.request.run_location == "newWorktree" && retry.request.project == "garden"
+}
+
+test "project frame selection goes through the actual menu and rejects ambiguous or missing Git locations" {
+    for id in ["garden", "notes", "docs", "archived", "unknown", ""] {
+        let frame = Frame { navigation: location_sample().navigation.clone(), project: id.clone(), locations: true, draft: "Ready" }
+        let s = State { navigation: frame.navigation.clone() }
+        let ready = prepare_frame(mut s, frame)
+        if id == "garden" || id == "notes" {
+            assert ready && s.menu == .Locations && s.draft.value() == "Ready"
+            assert wants_worktree(s) == (id == "notes")
+        } else { assert !ready }
+    }
+    let s = location_sample()
+    s.navigation.projects[2].id = "garden"
+    let frame = Frame { navigation: s.navigation.clone(), project: "garden", locations: true }
+    assert !prepare_frame(mut s, frame)
+}

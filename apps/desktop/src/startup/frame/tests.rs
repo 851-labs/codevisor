@@ -1,6 +1,7 @@
 mod archive;
 mod info;
 mod palette;
+mod project;
 mod rename;
 mod variants;
 

@@ -12,6 +12,7 @@ use desktop_chat::FrameDraft;
 use desktop_core::{Client, navigation::Navigation, sync::verified_navigation};
 use desktop_inspector::InspectorTab;
 use desktop_notifications::ChatNotificationManager;
+use desktop_projects::ProjectPicker;
 use gpui::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_component::Root;
 use serde::Deserialize;
@@ -63,6 +64,14 @@ pub(crate) struct Frame {
     pub models: bool,
     #[serde(default)]
     pub projects: bool,
+    #[serde(default, deserialize_with = "target_uuid")]
+    pub project: Option<uuid::Uuid>,
+    #[serde(default)]
+    pub locations: bool,
+    #[serde(skip)]
+    project_folder: Option<Arc<controls::ProjectFolder>>,
+    #[serde(skip)]
+    pub project_launcher: OnceCell<gpui::EntityId>,
     #[serde(skip)]
     pub project_picker: OnceCell<gpui::EntityId>,
     #[serde(default)]
@@ -134,7 +143,7 @@ fn target_uuid<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<uuid
 
 pub fn render() -> Result<()> {
     let start = Instant::now();
-    let spec = Frame::read(io::stdin().lock())?;
+    let mut spec = Frame::read(io::stdin().lock())?;
     let runtime = spec.runtime()?;
     let connection = runtime.block_on(spec.connection())?;
     let client = connection.client.clone();
@@ -143,7 +152,24 @@ pub fn render() -> Result<()> {
     } else {
         None
     };
-    let cursor = navigation.as_ref().map(|nav| nav.event_cursor);
+    let project = spec
+        .project
+        .map(|id| {
+            runtime.block_on(ProjectPicker::load_frame_project(
+                &client,
+                &connection.machine,
+                id,
+                spec.locations,
+            ))
+        })
+        .transpose()?;
+    let cursor = navigation
+        .as_ref()
+        .map(|nav| nav.event_cursor)
+        .or_else(|| project.as_ref().map(|project| project.cursor));
+    if let Some(project) = &project {
+        spec.project_folder = Some(Arc::new(controls::ProjectFolder::open(&project.directory)?));
+    }
     spec.timing("connect", start);
     let scratch = tempfile::tempdir()?;
     let (result, writer) = {
@@ -151,7 +177,7 @@ pub fn render() -> Result<()> {
         let (mut profile, writer) = Profile::open(scratch.path().join("client"))?;
         profile.drafts.isolate_for_frame();
         (
-            spec.render(profile, connection, navigation, &runtime),
+            spec.render(profile, connection, navigation, project, &runtime),
             writer,
         )
     };
@@ -160,6 +186,9 @@ pub fn render() -> Result<()> {
     let save = Instant::now();
     for (index, image) in images.into_iter().enumerate() {
         let publish = image.publish(|| {
+            if let Some(folder) = &spec.project_folder {
+                folder.verify()?;
+            }
             runtime.block_on(async {
                 if let Some(expected) = cursor {
                     client
@@ -367,6 +396,7 @@ impl Frame {
         profile: Profile,
         connection: Connection,
         navigation: Option<Navigation>,
+        project: Option<impl gpui::Global>,
         runtime: &Runtime,
     ) -> Result<Vec<variants::Image>> {
         let start = Instant::now();
@@ -380,6 +410,9 @@ impl Frame {
             gpui_component::init(cx);
             cx.set_global(self.dimensions);
             cx.set_global(profile.preferences.project_choices.clone());
+            if let Some(project) = project {
+                cx.set_global(project);
+            }
             desktop_bots::MachineFavorites::install(&profile.dir, cx);
             super::previews::install(cx);
             #[cfg(target_os = "linux")]

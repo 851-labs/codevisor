@@ -35,6 +35,8 @@ function parseFrameArgs(args) {
       lightbox: { type: "boolean", multiple: true },
       models: { type: "boolean", multiple: true },
       projects: { type: "boolean" },
+      project: { type: "string" },
+      locations: { type: "boolean" },
       harness: { type: "string", multiple: true },
       model: { type: "string", multiple: true },
       effort: { type: "string", multiple: true },
@@ -75,7 +77,7 @@ export function frameOptions(args, record) {
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
-  if (flags.projects) validateFlags(tokens, "--projects", projectFlags)
+  validateProjectFlags(flags, tokens)
   if (tabs?.some((tab) => tab.startsWith("archive:"))) {
     validateSingleTab(flags, tokens, "--tab archive:<pane UUID>", archiveFlags)
   }
@@ -108,6 +110,7 @@ export function frameOptions(args, record) {
   for (const [option, id] of [
     ["tab", target.archive ?? file ?? values.tab],
     ["thread", thread],
+    ["project", values.project],
     ["worked", values.worked]
   ]) {
     if (id !== undefined && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) {
@@ -159,6 +162,8 @@ export function frameOptions(args, record) {
       ...(values.lightbox ? { lightbox: true } : {}),
       ...(models ? { models: true } : {}),
       ...(values.projects ? { projects: true } : {}),
+      ...(values.project ? { project: values.project } : {}),
+      ...(values.locations ? { locations: true } : {}),
       ...(launch ? { launch } : {}),
       ...(values.preview ? { preview: true } : {}),
       worked: values.worked,
@@ -210,10 +215,24 @@ const displayFlags = [
 
 const overlayFlags = [...displayFlags, "tab"]
 const choiceFlags = ["harness", "model", "effort"]
-const projectFlags = new Set([...displayFlags, "projects", "draft-stdin", ...choiceFlags])
+const projectFlags = [...displayFlags, "project", "draft-stdin", ...choiceFlags]
+const selectedProjectFlags = new Set([...projectFlags, "models"])
+const projectPickerFlags = new Set([...projectFlags, "projects"])
+const locationPickerFlags = new Set([...projectFlags, "locations"])
 const archiveFlags = new Set(overlayFlags)
 const renameFlags = new Set([...overlayFlags, "rename"])
 const paletteFlags = new Set([...overlayFlags, "palette", "bots", ...choiceFlags])
+
+function validateProjectFlags(flags, tokens) {
+  if (flags.locations) {
+    if (flags.project === undefined) throw new Error("--locations requires --project.")
+    validateFlags(tokens, "--locations", locationPickerFlags)
+  } else if (flags.projects) {
+    validateFlags(tokens, "--projects", projectPickerFlags)
+  } else if (flags.project !== undefined) {
+    validateFlags(tokens, "--project", selectedProjectFlags)
+  }
+}
 
 function validateSingleTab(flags, tokens, mode, allowed) {
   if (flags.tab?.length !== 1) throw new Error(`${mode} requires one --tab.`)

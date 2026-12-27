@@ -73,6 +73,8 @@ Use Command-B for the sidebar and Command-N to return to your draft. Type to fil
 
 In the project picker, **No project** starts a scratch chat. The list groups verified local checkouts by repository and shows up to 128 projects. **Manage projects…** opens a read-only summary of their registered locations and Git defaults. Star a project or **No project** with the star button or Command-Shift-F. Blood reads synced favorites when the app opens and keeps changes in this worktree’s own profile. It never changes Swift’s preferences.
 
+When you choose a local Git project, use the adjacent menu to choose **Project directory** or **New worktree**. It starts at the project’s saved default. Blood remembers your choice per project for the current run. **Manage Project…** shows the registered location and shared defaults.
+
 In the model picker, click the star beside a model or highlight it and press Command-Shift-F. Tab and Space also toggle the highlighted model’s star. Favorites appear first in saved order and keep the current selection unchanged. Blood stores up to 64 favorites per checkout in `tmp/blood/profile/model-picker.json`. Frames can display saved favorites. Only the interactive client can change them.
 
 Use Option-Return or Shift-Return to insert a line break. The composer wraps text and grows to show up to fourteen lines. Command-A selects the entire draft. Copy, cut, paste, undo and redo work across lines. The draft limit is 64 KiB of UTF-8 text.
@@ -103,7 +105,7 @@ Use Command-Shift-A or **Archive Workspace** in Command-K on an eligible local w
 
 Blood currently supports an ordinary local workspace with one verified checkout and no attached agents. Send or save unsent edits elsewhere and wait for chats to finish before archiving. If the change is unconfirmed, check the workspace before trying again. Blood never retries it automatically.
 
-In New Chat, choose a model and optionally a reasoning level. You can also pass `--harness <id> --model <id>` and optional `--effort <id>` to start with those choices. Choose an existing local project to work in its project directory, or leave No project selected to create a scratch folder. Blood verifies the chosen configuration in that directory before creating the workspace. You can type a follow-up during setup. Retry keeps the original identifiers if a creation response is lost. A successful creation adds a real workspace to the sidebar.
+In New Chat, choose a model and optionally a reasoning level. You can also pass `--harness <id> --model <id>` and optional `--effort <id>` to start with those choices. Choose a local project and run location, or leave **No project** selected to create a scratch folder. Blood checks the configuration before requesting a worktree and again in the resulting checkout before opening a chat. If setup loses contact, Retry checks the same job. A prepared worktree can remain on disk if a later step fails. You can type a follow-up during setup. Retry keeps the original identifiers if a creation response is lost. A successful creation adds a real workspace to the sidebar.
 
 To continue a conversation, choose an idle local chat with an established session and a completed response. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, busy, requires approval or cannot be verified. Remote machines and slash commands are unavailable.
 
@@ -147,6 +149,8 @@ Add `--archive` to a worktree frame with a selected eligible tab to show its Arc
 Capture the focused name field with `frame --worktree --tab "$SESSION_ID" --rename` and a fresh `--output` path. A file pane ID with the `file:` prefix also works. A frame can show live commands and dialogs without submitting edits.
 
 Add `--palette` to a worktree frame for New Chat, a local chat, a file tab or the Bots view to open the command palette without running a command. Use it separately from inspector, drawer, preview, thread, draft and model picker options.
+
+On a New Chat worktree frame, add `--project "$PROJECT_ID"` to select a local project by UUID. Add `--locations` to inspect the run-location menu for a Git project. Capturing the menu creates no worktrees.
 
 Omit `--tab` for New Chat. Add `--projects` to `frame --worktree` to inspect the searchable project picker with its current favorites. For real data use `--worktree` with an active local session ID or `file:<pane-id>`. Add `--inspector` for that tab's Files panel or `--info` for Info. The Info panel also works with `--bots` and an optional `--thread <uuid>`. In the app, expand Details to see the project, available Git metadata, workspace size and machine. Click a row to copy its value. To compare compact drawers, use `--size 640x600` with `--sidebar-drawer`, `--inspector` or `--info`. The sidebar collapses below 720 points and the inspector below 960. Narrowing a live window leaves the document visible until you ask for a drawer with ⌘B or ⌥⌘B. Rendering reads the selected development data and writes it to the specified new file. Keep private captures outside version control.
 

@@ -10,6 +10,7 @@ import {
   verifyWorkspace,
   workspaceBody
 } from "./launch-workspace.mjs"
+import { WorktreeSetup } from "./launch-worktree.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
 
@@ -18,6 +19,8 @@ function offered(request, catalog) {
     !Array.isArray(catalog) ||
     !validId(request.harness) ||
     !request.prompt ||
+    !["projectDirectory", "newWorktree"].includes(request.location) ||
+    (request.location === "newWorktree" && !request.project) ||
     typeof request.model !== "string" ||
     typeof request.effort !== "string" ||
     !(request.project === "" || validId(request.project))
@@ -33,7 +36,8 @@ function offered(request, catalog) {
 
 function requestKey(request) {
   const { ticket, project, harness, model, effort } = request
-  return { ticket, project, harness, model, effort, prompt: promptInput(request) }
+  const location = request.run_location === undefined ? "projectDirectory" : request.run_location
+  return { ticket, project, location, harness, model, effort, prompt: promptInput(request) }
 }
 
 class WorkspaceConflict extends Error {}
@@ -137,7 +141,7 @@ export class Launcher {
       return this.#finish(key, result)
     } catch (error) {
       const reason = attempt.stage
-      const uncertain = attempt.awaitingScratch || attempt.creation
+      const uncertain = attempt.awaitingScratch || attempt.setup?.pending || attempt.creation
       if (!uncertain || error instanceof WorkspaceConflict)
         return this.#finish(key, { delivery: "blocked", reason })
       return { route: "@launch", ok: true, ticket: key.ticket, delivery: "unknown", reason }
@@ -178,12 +182,69 @@ export class Launcher {
       folder = localFolder([created], server, project, true)
     }
     if (!folder) throw new Error("Project unavailable")
-    const plan = { ...folder, server, workspace, session, harness: key.harness, ...key.prompt }
-    plan.identity = checkoutIdentity(folder.path)
-    verifyProject(plan, await get("projects"))
+    const { repository, ...registered } = folder
+    attempt.source ??= Object.freeze({
+      ...registered,
+      server,
+      workspace,
+      session,
+      harness: key.harness,
+      ...key.prompt,
+      identity: checkoutIdentity(folder.path),
+      repository: key.location === "newWorktree" ? repository : undefined
+    })
+    const source = attempt.source
+    if (key.location === "newWorktree" && !source.repository)
+      throw new WorkspaceConflict("This project cannot prepare a worktree")
+    await this.#verifySource(source)
     attempt.stage = "model"
-    const settings = await resolveConfiguration(get, plan.path, key)
-    return Object.freeze({ ...plan, ...settings })
+    attempt.settings ??= await resolveConfiguration(get, source.path, key)
+    if (key.location === "projectDirectory")
+      return Object.freeze({ ...source, ...attempt.settings })
+    return this.#worktree(attempt)
+  }
+
+  async #verifySource(source) {
+    const projects = await this.#api.get("projects")
+    try {
+      verifyProject(source, projects)
+    } catch (cause) {
+      throw new WorkspaceConflict("Project changed", { cause })
+    }
+  }
+
+  async #worktree(attempt) {
+    const { source, key, settings } = attempt
+    const { get, post } = this.#api
+    attempt.setup ??= new WorktreeSetup({
+      project: source.project,
+      server: source.server,
+      source: source.path,
+      get,
+      post: async (path, body) => {
+        this.#checkFiles(attempt)
+        attempt.stage = "worktree"
+        await this.#verifySource(source)
+        return post(path, body)
+      }
+    })
+    attempt.stage = "worktree"
+    const worktree = await attempt.setup.prepare()
+    const plan = {
+      ...source,
+      source: source.path,
+      sourceIdentity: source.identity,
+      worktree,
+      path: worktree.path,
+      identity: checkoutIdentity(worktree.path)
+    }
+    if (isDeepStrictEqual(plan.identity, source.identity))
+      throw new WorkspaceConflict("The worktree reuses the project directory")
+    await this.#verifySource(plan)
+    attempt.stage = "model"
+    const ready = await resolveConfiguration(get, plan.path, key)
+    if (!isDeepStrictEqual(ready, settings)) throw new WorkspaceConflict("Configuration changed")
+    return Object.freeze({ ...plan, ...ready })
   }
 
   async #workspace(attempt) {

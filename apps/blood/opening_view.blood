@@ -18,13 +18,14 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
         v.row("status", ui.Box { h: .Fixed(if busy_start(s) { 18.0 } else { 36.0 }), align: .Center, gap: 6.0 }) { mut v =>
             if busy_start(s) { ui.kit.spinner(mut v, "progress", 12.0, ink(s.colors.start_status)) }
             let note = match o.stage {
-                .Interrupted => "Couldn’t confirm chat creation"
+                .Interrupted => if o.reason == "worktree" { "Checking the new worktree failed" } else { "Couldn’t confirm chat creation" }
                 .Declined => match o.reason {
                     "project" => "Project is unavailable"
+                    "worktree" => "Couldn’t set up a new worktree"
                     "model" => "Check the model and reasoning level"
                     _ => "Chat didn’t start"
                 }
-                _ => "Starting chat…"
+                _ => if o.request.run_location == "newWorktree" { "Setting up a new worktree…" } else { "Starting chat…" }
             }
             label(mut v, "note", note, 12.0, ui.FACE_REGULAR, s.colors.start_status)
             if o.stage == .Interrupted {

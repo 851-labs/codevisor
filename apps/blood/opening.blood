@@ -3,6 +3,7 @@ namespace codevisor
 @derive(std.Json) struct StartRequest {
     ticket: str
     project: str
+    run_location: str = "projectDirectory"
     harness: str
     model: str
     effort: str
@@ -57,6 +58,7 @@ fn begin_opening(mut s: State, choice: Choice, ticket: str) -> bool {
     let start = StartRequest {
         ticket: ticket.clone()
         project: if s.project is .Some(index) { s.navigation.projects[index].id.clone() } else { "" }
+        run_location: if wants_worktree(s) { "newWorktree" } else { "projectDirectory" }
         harness: provider.id.clone()
         model: provider.models[choice.model].id.clone()
         effort: if s.effort is .Some(i) { provider.efforts[i].id.clone() } else { "" }
@@ -147,7 +149,7 @@ fn finish_start(mut s: State, reply: Reply) {
             return
         }
     }
-    s.opening = .Some(Opening { request: o.request.clone(), stage: .Interrupted })
+    s.opening = .Some(Opening { request: o.request.clone(), stage: .Interrupted, reason: if valid { reply.reason.clone() } else { "" } })
 }
 
 fn insert_workspace(mut s: State, workspace: Workspace, before: str) -> u64 {

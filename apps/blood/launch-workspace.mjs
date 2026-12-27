@@ -5,18 +5,12 @@ import { promptInput } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
 
 export function workspaceBody(plan) {
-  const { workspace, session, pane } = expectedChat(plan)
+  const { workspace, session, pane } = expectedChat(plan, launchTarget(plan))
   return { workspace, session: { ...session, deferAgentSession: true }, pane }
 }
 
 export function verifyWorkspace(plan, response) {
-  const expected = expectedChat(plan)
-  const checkoutId = response?.workspace?.defaultCheckoutId
-  if (!validId(checkoutId)) throw new Error("Missing workspace checkout")
-
-  verifyOwner(response.workspace, expected, plan.server)
-  verifySession(response.session, expected.session, plan, checkoutId)
-  verifyPane(response.pane, expected.pane, plan, checkoutId, response.session.createdAt)
+  verifyChat(plan, response, launchTarget(plan))
 }
 
 export function inspectWorkspace(plan, navigation, cursor = 0) {
@@ -25,8 +19,9 @@ export function inspectWorkspace(plan, navigation, cursor = 0) {
   if (!completeNavigation(navigation) || navigation.eventCursor < cursor)
     return { kind: "unknown", observed }
 
-  verifyProject(plan, navigation.projects)
-  if (!observed) return { kind: "absent", checkout: projectCheckout(plan, navigation.checkouts) }
+  const target = launchTarget(plan)
+  verifyProject(plan, navigation.projects, target.location)
+  if (!observed) return { kind: "absent", checkout: openingCheckout(target, navigation.checkouts) }
   if (matches.checkout.length) throw new Error("Launch identifier used by a checkout")
 
   const chat = {}
@@ -35,8 +30,8 @@ export function inspectWorkspace(plan, navigation, cursor = 0) {
     if (rows.length !== 1) throw new Error(`Expected one opening ${kind}`)
     chat[kind] = rows[0]
   }
-  verifyWorkspace(plan, chat)
-  const checkout = projectCheckout(plan, navigation.checkouts, chat.session.checkoutId)
+  verifyChat(plan, chat, target)
+  const checkout = openingCheckout(target, navigation.checkouts, chat.session.checkoutId)
   return { kind: "existing", chat, checkout }
 }
 
@@ -52,15 +47,41 @@ const uuid = /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/
 const titleLimit = 48
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" })
 
-function expectedChat(plan) {
+function launchTarget(plan) {
+  const { project, server, name, path, source, worktree } = plan
+  const checkout = { projectId: project, serverId: server, path }
+  if (worktree === undefined) {
+    if (source !== undefined || plan.sourceIdentity !== undefined)
+      throw new Error("Missing prepared worktree")
+    return { name, location: { folderPath: path }, checkout }
+  }
+
+  const separate = projectPath(source) && projectPath(path) && source !== path
+  if (plan.scratch !== false || !separate) throw new Error("Invalid worktree directories")
+
+  verifyRow("worktree", worktree, { ...checkout, name: posix.basename(path) })
+  const named = nonempty(worktree.name) && nonempty(worktree.branch)
+  if (!validId(worktree.id) || !named) throw new Error("Invalid worktree")
+
+  const worktreeName = worktree.name
+  return {
+    name: worktreeName,
+    location: { folderPath: source, isGitRepository: true },
+    session: { worktreeName },
+    checkout: { ...checkout, worktreeId: worktree.id, worktreeName },
+    branch: worktree.branch
+  }
+}
+
+function expectedChat(plan, target) {
   verifyPlan(plan)
-  const { project, workspace, name, path, session, harness, config } = plan
+  const { project, workspace, path, session, harness, config } = plan
   const title = chatTitle(plan.text)
   return {
     workspace: {
       id: workspace,
       projectId: project,
-      name,
+      name: target.name,
       hasCustomName: false,
       rootDirectory: path
     },
@@ -68,6 +89,7 @@ function expectedChat(plan) {
       id: session,
       projectId: project,
       workspaceId: workspace,
+      ...target.session,
       harnessId: harness,
       title,
       origin: "codevisor",
@@ -113,6 +135,17 @@ function chatTitle(text) {
     count++
   }
   return line
+}
+
+function verifyChat(plan, response, target) {
+  const expected = expectedChat(plan, target)
+  const checkoutId = response?.workspace?.defaultCheckoutId
+  if (!validId(checkoutId)) throw new Error("Missing workspace checkout")
+
+  verifyOwner(response.workspace, expected, plan.server)
+  verifyBranch(response.workspace, target.branch)
+  verifySession(response.session, expected.session, plan, checkoutId)
+  verifyPane(response.pane, expected.pane, plan, checkoutId, response.session.createdAt)
 }
 
 function verifyOwner(workspace, expected, serverId) {
@@ -230,7 +263,7 @@ function openingMatches({ workspace, session }, navigation) {
   }
 }
 
-function verifyProject(plan, projects) {
+function verifyProject(plan, projects, location) {
   const project = only(projects, (row) => sameId(row.id, plan.project), "project")
   verifyRow("project", project, { id: plan.project, name: plan.name })
   const scratch = project.isScratch === undefined ? false : project.isScratch
@@ -240,20 +273,35 @@ function verifyProject(plan, projects) {
   verifyRow("location", local, {
     projectId: plan.project,
     serverId: plan.server,
-    folderPath: plan.path
+    ...location
   })
   if (!validId(local.id)) throw new Error("Invalid project location")
 }
 
-function projectCheckout({ server, project, path }, checkouts, id) {
-  const live = (row) => sameId(row.serverId, server) && row.path === path && row.retiredAt == null
+function openingCheckout(target, checkouts, id) {
+  const live = (row) => claimsCheckout(row, target.checkout)
   id ??= checkouts.find(live)?.id
   if (id === undefined) return undefined
   if (!validId(id)) throw new Error("Invalid project checkout")
   const checkout = only(checkouts, (row) => sameId(row.id, id) || live(row), "checkout")
-  verifyRow("checkout", checkout, { id, projectId: project, serverId: server, path })
+  verifyRow("checkout", checkout, { id, ...target.checkout })
   if (checkout.retiredAt !== undefined) throw new Error("Project checkout was retired")
+  verifyBranch(checkout, target.branch)
   return { id, createdAt: checkout.createdAt }
+}
+
+function claimsCheckout(row, checkout) {
+  if (!sameId(row.serverId, checkout.serverId) || row.retiredAt != null) return false
+  if (row.path === checkout.path) return true
+  if (checkout.worktreeId === undefined) return false
+  if (sameId(row.worktreeId, checkout.worktreeId)) return true
+  return sameId(row.projectId, checkout.projectId) && row.worktreeName === checkout.worktreeName
+}
+
+function verifyBranch({ git }, branch) {
+  if (branch === undefined || git === undefined) return
+  const matches = record(git) && git.branch === branch && git.detachedHead === undefined
+  if (!matches) throw new Error("Unexpected worktree branch")
 }
 
 function sameId(value, id) {
@@ -268,14 +316,14 @@ function only(rows, matches, kind) {
 }
 
 function verifyRow(kind, row, expected) {
-  if (!record(row) || !nonempty(row.createdAt) || !available(row))
+  if (!record(row) || !nonempty(row.createdAt) || !available(row, expected))
     throw new Error(`Unavailable opening ${kind}`)
   for (const [key, value] of Object.entries(expected)) {
     if (!isDeepStrictEqual(row[key], value)) throw new Error(`Unexpected ${kind} ${key}`)
   }
 }
 
-function available(row) {
+function available(row, expected = {}) {
   return (
     (row.enabled === undefined || row.enabled === true) &&
     off(row.disabled) &&
@@ -283,8 +331,8 @@ function available(row) {
     off(row.isBot) &&
     off(row.isArchived) &&
     row.archivedAt === undefined &&
-    row.worktreeId === undefined &&
-    row.worktreeName === undefined &&
+    row.worktreeId === expected.worktreeId &&
+    row.worktreeName === expected.worktreeName &&
     emptyMap(row.labels)
   )
 }
@@ -311,16 +359,51 @@ function initialPage(page) {
 }
 
 function completedSetup(plan, activities) {
-  if (emptyList(activities)) return true
-  if (!Array.isArray(activities) || activities.length !== 1) return false
-  const [setup] = activities
+  if (!Array.isArray(activities)) return false
+  const seen = new Set()
+  for (const setup of activities) {
+    if (!record(setup) || seen.has(setup.kind)) return false
+    if (setup.state !== "completed" || setup.projectId !== plan.project) return false
+    if (!matchesSetup(plan, setup)) return false
+    seen.add(setup.kind)
+  }
+  return true
+}
+
+function matchesSetup({ project, server, source, path, worktree }, setup) {
+  if (worktree === undefined) return matchesProjectSetup(setup, project, path)
+  if (!matchesSetupReferences(setup, server)) return false
+  if (setup.kind === "worktree.setup") return matchesWorktreeSetup(setup, worktree)
   return (
-    setup?.kind === "project.setup" &&
-    setup.state === "completed" &&
-    setup.subjectId === plan.project &&
-    setup.projectId === plan.project &&
-    setup.folderPath === plan.path
+    matchesProjectSetup(setup, project, source) &&
+    setup.worktreeId === undefined &&
+    setup.worktreeName === undefined
   )
+}
+
+function matchesWorktreeSetup(setup, worktree) {
+  return (
+    setup.subjectId === worktree.id &&
+    setup.worktreeId === worktree.id &&
+    setup.name === worktree.name &&
+    setup.branch === worktree.branch &&
+    (setup.worktreeName === undefined || setup.worktreeName === worktree.name) &&
+    (setup.path === undefined || setup.path === worktree.path) &&
+    (setup.folderPath === undefined || setup.folderPath === worktree.path)
+  )
+}
+
+function matchesProjectSetup(setup, project, folder) {
+  return (
+    setup.kind === "project.setup" && setup.subjectId === project && setup.folderPath === folder
+  )
+}
+
+function matchesSetupReferences({ id, kind, subjectId, resource, serverId }, server) {
+  if (serverId !== undefined && serverId !== server) return false
+  if (id !== undefined && id !== `${kind}:${subjectId}`) return false
+  if (resource === undefined) return true
+  return resource?.itemId === `setup:${subjectId}` && resource.entryKey === kind
 }
 
 function unblocked(state) {

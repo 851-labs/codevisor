@@ -58,11 +58,39 @@ export function localFolder(rows, server, id, scratch) {
   }
 }
 
+function repository(rows, server, id) {
+  const project = exact(rows, "id", id)
+  const location = exact(project?.locations, "serverId", server)
+  if (
+    location?.isGitRepository !== true ||
+    project.isScratch ||
+    project.isCloning ||
+    project.cloning ||
+    project.deletedAt != null ||
+    location.deletedAt != null
+  )
+    return undefined
+  const base = project.worktreeBase
+  if (
+    base != null &&
+    ![base.remote, base.branch].every(
+      (v) => typeof v === "string" && v.trim() && !/\p{Cc}/u.test(v)
+    )
+  )
+    return undefined
+  return { key: project.repoKey, remote: base?.remote, branch: base?.branch }
+}
+
 export function verifyProject(plan, rows) {
   const folder = localFolder(rows, plan.server, plan.project, plan.scratch)
   if (
-    Object.entries(folder).some(([key, value]) => plan[key] !== value) ||
-    !isDeepStrictEqual(plan.identity, checkoutIdentity(folder.path))
+    Object.entries(folder).some(
+      ([key, value]) => (key === "path" && plan.worktree ? plan.source : plan[key]) !== value
+    ) ||
+    !isDeepStrictEqual(plan.identity, checkoutIdentity(plan.path)) ||
+    (plan.worktree && !isDeepStrictEqual(plan.sourceIdentity, checkoutIdentity(folder.path))) ||
+    (plan.repository &&
+      !isDeepStrictEqual(plan.repository, repository(rows, plan.server, plan.project)))
   )
     throw new Error("Project changed")
 }
@@ -72,6 +100,7 @@ export function launchProjects(projects, server, navigation) {
   for (const item of projects) {
     try {
       const folder = localFolder(navigation.projects, server, item.id, false)
+      if (item.git === true) folder.repository = repository(navigation.projects, server, item.id)
       available.set(item.id, folder)
     } catch {
       item.unavailable = true

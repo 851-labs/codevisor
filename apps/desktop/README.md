@@ -95,6 +95,8 @@ For matching New Chat frames in both clients, pass `--harness <id> --model <id>`
 
 Use `--projects` on a New Chat worktree frame in either client to inspect the project chooser. You can supply a draft and a model selection. The picker stays anchored to its button as the composer changes size.
 
+Add `--project "$PROJECT_ID"` to select an available local project by UUID in either client. For a Git project, add `--locations` to inspect the run-location menu. This uses the project’s saved default and creates no worktrees. Open one picker per frame.
+
 If the frame specifies a model, the renderer can inspect only its harness. Add `--models` to open the picker and discover all available harnesses. The renderer checks that the selected option or first available row is visible. You can combine it with a draft or a model choice.
 
 In the app, starred models appear first. Other models keep their provider order. Type `is:recent` in the search field to find recently selected models, optionally followed by a model name.

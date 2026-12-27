@@ -2,6 +2,8 @@ namespace codevisor
 
 struct ProjectIcons {
     trigger: TemplateImage = TemplateImage {}
+    location: TemplateImage = TemplateImage {}
+    branch: TemplateImage = TemplateImage {}
     folder: TemplateImage = TemplateImage {}
     none: TemplateImage = TemplateImage {}
     check: TemplateImage = TemplateImage {}
@@ -16,7 +18,14 @@ fn prepare_project_icons(mut s: State, mut window: ui.Window) -> bool needs { ui
     let symbol = if s.project is .Some { "folder.fill" } else { "folder" }
     let c = s.colors
     let changed = s.project_icons.trigger.prepare(mut window, symbol, style, c.glass, c.subtitle)
-    if s.menu != .Projects { return changed }
+    if git_project(s) is .Some {
+        let place = location_symbol(wants_worktree(s))
+        changed = s.project_icons.location.prepare(mut window, place, style, c.glass, c.subtitle) || changed
+    }
+    if s.menu != .Projects && s.menu != .Locations { return changed }
+    if s.menu == .Locations {
+        changed = s.project_icons.branch.prepare(mut window, location_symbol(true), style, c.popover, c.group_title) || changed
+    }
     changed = s.project_icons.folder.prepare(mut window, "folder.fill", style, c.popover, c.group_title) || changed
     changed = s.project_icons.none.prepare(mut window, "folder", style, c.popover, c.group_title) || changed
     changed = s.project_icons.check.prepare(mut window, "checkmark", SymbolStyle { side: 14, ..style }, c.popover, c.title) || changed

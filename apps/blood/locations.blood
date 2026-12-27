@@ -1,0 +1,136 @@
+namespace codevisor
+
+struct LocationChoice {
+    project: str
+    worktree: bool
+}
+
+fn git_project(s: State) -> Option<u64> {
+    if s.bots || s.workspace is .Some { return .None }
+    let .Some(i) = s.project else { return .None }
+    if i >= s.navigation.projects.len() { return .None }
+    let project = s.navigation.projects[i]
+    if project.unavailable || !project.git || project.id.is_empty() { return .None }
+    .Some(i)
+}
+
+fn wants_worktree(s: State) -> bool {
+    let .Some(i) = git_project(s) else { return false }
+    let project = s.navigation.projects[i]
+    for choice in s.locations {
+        if choice.project == project.id { return choice.worktree }
+    }
+    project.worktree
+}
+
+fn location_search() -> ui.Id {
+    picker_id().child("locations").child("filter").child("search")
+}
+
+fn location_title(worktree: bool) -> str {
+    if worktree { "New worktree" } else { "Project directory" }
+}
+
+fn location_symbol(worktree: bool) -> str {
+    if worktree { "arrow.trianglehead.branch" } else { "folder.fill" }
+}
+
+fn available_locations(raw: str) -> Vec<bool> {
+    let query = std.text.trim(raw)
+    let choices = Vec.new<bool>()
+    if matches(location_title(false), query) { choices.push(false) }
+    if matches(location_title(true), query) { choices.push(true) }
+    move choices
+}
+
+fn choose_location(mut s: State, project: str, worktree: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Locations || s.opening is .Some { return }
+    let .Some(i) = git_project(s) else { return }
+    if s.navigation.projects[i].id != project || !available_locations(s.query).contains(worktree) { return }
+    for j in 0..s.locations.len() {
+        if s.locations[j].project == project {
+            s.locations[j].worktree = worktree
+            dismiss_menu(mut s, mut cmds)
+            return
+        }
+    }
+    s.locations.push(LocationChoice { project: project.clone(), worktree })
+    dismiss_menu(mut s, mut cmds)
+}
+
+fn manage_project(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.opening is .Some { return }
+    if s.menu == .Locations {
+        let .Some(i) = git_project(s) else { return }
+        s.project_query = s.navigation.projects[i].name.clone()
+    } else if s.menu == .Projects { s.project_query = "" } else { return }
+    s.picker = Picker {}
+    s.menu = .ProjectOverview
+    cmds.focus(overview_search())
+}
+
+fn location_keys(s: State, mut v: ui.View<Msg>) {
+    chooser_keys(mut v, false)
+    let .Some(i) = git_project(s) else { return }
+    let .Some(row) = s.picker.active else { return }
+    let rows = available_locations(s.query)
+    if row < rows.len() {
+        v.on_key(.Enter, ui.Mods {}, .ChooseLocation { project: s.navigation.projects[i].id.clone(), worktree: rows[row] })
+    } else if row == rows.len() {
+        v.on_key(.Enter, ui.Mods {}, .ManageProjects)
+    }
+}
+
+fn location_menu(s: State, rect: ui.Rect, mut v: ui.View<Msg>) {
+    let .Some(project) = git_project(s) else { return }
+    let panel = picker_panel(s.colors, mut v, 14.0)
+    let rows = available_locations(s.query)
+    let pad = ui.Insets { left: 5.0, right: 5.0, top: 5.0, bottom: 4.0 }
+    v.col("locations", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style: panel }) { mut v =>
+        chooser_search(s, s.query, .Locations, mut v)
+        v.spacer("before", .Fill, .Fixed(4.0))
+        if rows.is_empty() {
+            v.row("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                label(mut v, "hint", "No matching run locations", 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
+            }
+        } else {
+            v.col("results", ui.Box { h: .Fill }) { mut v =>
+                for i in 0..rows.len() {
+                    location_item(s, s.navigation.projects[project].id, rows[i], s.picker.active == .Some(i), mut v)
+                }
+            }
+        }
+        project_footer(s, rows.len(), mut v)
+    }
+}
+
+priv fn location_item(s: State, project: str, worktree: bool, active: bool, mut v: ui.View<Msg>) {
+    let color = s.colors.group_title
+    let style = selection(s.colors, mut v, active)
+    let pad = ui.Insets { left: 11.0, right: 2.0 }
+    let name = location_title(worktree)
+    let key = if worktree { "worktree" } else { "directory" }
+    v.row(key, ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
+        v.on_click(.ChooseLocation { project: project.clone(), worktree })
+        v.describe_click_label(name)
+        project_check(s, wants_worktree(s) == worktree, mut v)
+        if worktree { s.project_icons.branch.draw(mut v, "icon", 16.0, location_symbol(true), color) }
+        else { s.project_icons.folder.draw(mut v, "icon", 16.0, location_symbol(false), color) }
+        v.spacer("after", .Fixed(8.0), .Fill)
+        project_label(name, 140.0, s.colors.title, mut v)
+    }
+}
+
+fn location_button(s: State, mut v: ui.View<Msg>) {
+    let worktree = wants_worktree(s)
+    let title = location_title(worktree)
+    let rule = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
+    v.rect("location-rule", ui.Box { w: .Fixed(1.0), h: .Fixed(14.0), style: rule })
+    let pad = ui.Insets { left: 5.0, right: 6.0 }
+    v.row("location", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 5.0, align: .Center, pad }) { mut v =>
+        v.on_click(.Open { menu: .Locations })
+        v.describe_click_label("Run location, ${title}")
+        s.project_icons.location.draw(mut v, "place", 16.0, location_symbol(worktree), s.colors.subtitle)
+        label(mut v, "name", title, 12.0, ui.FACE_REGULAR, s.colors.label)
+    }
+}

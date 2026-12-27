@@ -7,6 +7,8 @@ namespace codevisor
     model: str = ""
     models: bool = false
     projects: bool = false
+    project: str = ""
+    locations: bool = false
     palette: bool = false
     updates: bool = false
     rename: bool = false
@@ -94,11 +96,14 @@ fn preset(mut s: State, harness: str, model: str, effort: str) -> bool {
 fn prepare_frame(mut s: State, frame: Frame) -> bool {
     s.sidebar = frame.sidebar
     resize_panels(mut s, frame.width.to_f32())
-    if frame.projects && (
-        frame.models || frame.opening || frame.palette || frame.rename || frame.updates || frame.archive is .Some ||
+    if (frame.projects || frame.locations) && frame.models { return false }
+    if frame.locations && (frame.project.is_empty() || frame.projects) { return false }
+    if (frame.projects || !frame.project.is_empty()) && (
+        frame.opening || frame.palette || frame.rename || frame.updates || frame.archive is .Some ||
         frame.harnesses is .Some || frame.page is .Some || frame.bots is .Some || frame.sidebar_drawer ||
         frame.folder is .Some || frame.info is .Some || frame.preview || !frame.assets.is_empty()
     ) { return false }
+    if !frame.project.is_empty() && !select_frame_project(mut s, frame.project) { return false }
     if frame.page is .Some && !frame.harness.is_empty() { return false }
     if !preset(mut s, frame.harness, frame.model, frame.effort) { return false }
     if frame.bots is .Some(list) {
@@ -135,6 +140,11 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         let .Some(choice) = s.model else { return false }
         if frame.models || frame.page is .Some || !s.navigation.launch.is_empty() || !ready_opening_draft(s) { return false }
         if !begin_opening(mut s, choice, "") { return false }
+    }
+    if frame.locations {
+        if s.menu != .Closed || git_project(s) is .None { return false }
+        let _ = on(mut s, .Open { menu: .Locations }, ui.Cmds.new<Msg>())
+        if s.menu != .Locations { return false }
     }
     if frame.projects {
         if s.menu != .Closed { return false }
@@ -253,6 +263,7 @@ priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
 fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     let scene = ui.Scene.new<Msg>(frame.width.to_f32(), frame.height.to_f32())
     if frame.projects { let _ = scene.eph.focus_to(project_search()) }
+    if frame.locations { let _ = scene.eph.focus_to(location_search()) }
     if frame.models { let _ = scene.eph.focus_to(model_search()) }
     if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }
     if frame.palette { let _ = scene.eph.focus_to(command_search()) }
@@ -326,4 +337,18 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 n
     let _ = window.present_offscreen(mut scene, kind, false)
     if !window.screenshot(path) { return 4u8 }
     0u8
+}
+
+priv fn select_frame_project(mut s: State, project: str) -> bool {
+    let index: Option<u64> = .None
+    for i in 0..s.navigation.projects.len() {
+        let member = s.navigation.projects[i]
+        if member.id != project { continue }
+        if index is .Some || member.unavailable { return false }
+        index = .Some(i)
+    }
+    if index is .None || s.menu != .Closed || s.workspace is .Some || s.bots { return false }
+    let _ = on(mut s, .Open { menu: .Projects }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Project { index }, ui.Cmds.new<Msg>())
+    s.menu == .Closed && s.project == index
 }

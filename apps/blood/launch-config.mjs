@@ -24,11 +24,14 @@ export async function resolveConfiguration(get, path, choice) {
   }
 }
 
-export async function frameCapabilities(get, { harness, model, effort, models }) {
-  if (!harness && !model) return get("capabilities")
+export async function frameCapabilities(get, { harness, model, effort, models }, cwd) {
+  const directory = cwd ? new URLSearchParams({ cwd }) : undefined
+  const all = directory ? `capabilities?${directory}` : "capabilities"
+  if (!harness && !model) return get(all)
   if (!identifier(harness) || !identifier(model)) throw new Error("Choose a harness and model.")
-  const query = new URLSearchParams({ harnessId: harness })
-  const catalog = await get(models ? "capabilities" : `capabilities?${query}`)
+  const query = new URLSearchParams(directory)
+  query.set("harnessId", harness)
+  const catalog = await get(models ? all : `capabilities?${query}`)
   const initial = checkedScope(catalog, harness)
   const field = offeredField(initial.options, "model", model)
   let selected = initial
