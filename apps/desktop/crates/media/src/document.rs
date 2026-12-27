@@ -1,3 +1,5 @@
+pub mod code;
+
 use gpui::{AnyView, ClickEvent, EventEmitter, SharedString};
 
 pub struct WorkspacePage {

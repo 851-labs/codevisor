@@ -21,6 +21,7 @@ pub mod source;
 mod spinner;
 mod system_icon;
 mod titlebar;
+pub mod typography;
 pub use spinner::Spinner;
 pub use system_icon::{SystemIcon, system_icon};
 pub use titlebar::{titlebar, titlebar_control};

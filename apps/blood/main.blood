@@ -42,6 +42,8 @@ enum Msg {
     PasteDraft { line: DraftLine }
     DraftKey { line: DraftLine, key: DraftKey }
     CopyCode { text: str }
+    CopyFence { target: FenceTarget, text: str }
+    ClearFenceCopy { generation: u64 }
     Follow { route: str, href: str }
     DismissLink
     EntireFile { route: str }
@@ -78,6 +80,7 @@ struct State {
     tab: Option<u64> = .None
     reader: Reader = Reader {}
     activity: Activity = Activity {}
+    copies: FenceCopies = FenceCopies {}
     highlight: Option<Highlight> = .None
     reveal_generation: u64 = 0
     jump_visible: bool = false
@@ -96,7 +99,7 @@ struct State {
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if s.menu == .Harnesses && !harness_action(msg) { return move cmds }
+    if s.menu == .Harnesses && !harness_action(msg) && !(msg is .ClearFenceCopy) { return move cmds }
     match move msg {
         .ToggleWorked { key } => toggle_activity(mut s, key)
         .ToggleTools { key, index } => toggle_tools(mut s.activity, key, index)
@@ -114,7 +117,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 s.jump_requested = true
             }
         }
-        .CopyCode { .. } => {
+        .ClearFenceCopy { generation } => expire_copy(mut s.copies, generation)
+        .CopyCode { .. } | .CopyFence { .. } => {
             if s.menu is .File { s.menu = .Closed }
         }
         .PreviewFile { route } => toggle_preview(mut s, route)

@@ -2,12 +2,10 @@ mod links_menu;
 use super::{Source, links};
 use crate::{location::Location, preview};
 use desktop_core::Client;
-use desktop_ui::{column, muted, row};
+use desktop_media::document::code;
+use desktop_ui::column;
 use gpui::{prelude::*, *};
-use gpui_component::{
-    clipboard::Clipboard,
-    text::{TextView, TextViewStyle},
-};
+use gpui_component::text::{TextView, TextViewStyle};
 use std::{collections::HashMap, sync::Arc};
 use tokio::sync::Semaphore;
 
@@ -112,7 +110,7 @@ impl Render for Markup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let images = cx.weak_entity();
         let owner = cx.weak_entity();
-        let view = markdown(self.text.clone())
+        let view = markdown(self.text.clone(), cx)
             .selectable(true)
             .image_source(move |uri| {
                 let images = images.clone();
@@ -146,36 +144,17 @@ impl Render for Markup {
     }
 }
 
-fn markdown(text: SharedString) -> TextView {
-    let mut code = StyleRefinement::default()
-        .whitespace_nowrap()
-        .rounded(px(8.))
-        .pt(px(36.))
-        .px(px(10.))
-        .pb(px(10.));
+fn markdown(text: SharedString, cx: &App) -> TextView {
+    let mut code = code::frame(cx);
     code.overflow.x = Some(Overflow::Scroll);
     let mut table = StyleRefinement::default();
     table.overflow.x = Some(Overflow::Scroll);
     TextView::markdown("markdown", text)
-        .style(TextViewStyle::default().code_block(code).table(table))
-        .code_block_actions(|block, _, cx| {
-            let language = block.lang().filter(|lang| !lang.is_empty());
-            row()
-                .gap(px(6.))
-                .child(
-                    muted(language.as_deref().unwrap_or("code").to_uppercase(), cx)
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .max_w(px(100.))
-                        .truncate(),
-                )
-                .child(
-                    Clipboard::new("copy-code")
-                        .label("Copy")
-                        .tooltip("Copy code")
-                        .accessibility_label("Copy code")
-                        .value(block.code())
-                        .on_copied(|_, _, cx| crate::clipboard::invalidate(cx)),
-                )
-        })
+        .style(
+            TextViewStyle::default()
+                .heading_font_size(|level, _| desktop_ui::typography::heading_size(level))
+                .code_block(code)
+                .table(table),
+        )
+        .code_block_actions(|block, _, _| code::Header::new(block.code(), block.lang()))
 }

@@ -10,8 +10,9 @@ fn run_font(kind: Role, level: u64, style: StyleRun) -> ui.Font {
         return ui.Font { line_height: 15.0, ..ui.Font.sized(12.0, ui.FACE_MONO) }
     }
     if kind is .Heading {
-        let size: f32 = if level == 1 { 20.0 } else if level == 2 { 17.0 } else if level == 3 { 15.0 } else { 13.0 }
-        return ui.Font { line_height: size + 6.0, ..ui.Font.sized(size, ui.FACE_BOLD) }
+        let size: f32 = if level == 1 { 22.0 } else if level == 2 { 17.0 } else if level == 3 { 15.0 } else if level == 4 { 13.0 } else { 11.0 }
+        let face = if level == 1 || level == 2 || level == 4 || style is .Strong { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD }
+        return ui.Font { line_height: size + 6.0, ..ui.Font.sized(size, face) }
     }
     let face = match style {
         .Strong => ui.FACE_SEMIBOLD

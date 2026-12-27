@@ -1,0 +1,52 @@
+namespace codevisor
+
+@derive(Copy, Eq) struct FenceTarget {
+    owner: ui.Id
+    block: ui.Id
+}
+
+@derive(Copy) struct CopiedFence {
+    target: FenceTarget
+    generation: u64
+}
+
+struct FenceCopies {
+    active: Vec<CopiedFence> = []
+    generation: u64 = 0
+}
+
+fn copy_text(msg: Msg) -> view str from { msg } {
+    match msg {
+        .CopyCode { text } => text
+        .CopyFence { text, .. } => text
+        _ => ""
+    }
+}
+
+fn copy_result(mut copies: FenceCopies, msg: Msg, written: bool, mut cmds: ui.Cmds<Msg>) {
+    if !written { return }
+    let .CopyFence { target, .. } = msg else { return }
+    copies.generation += 1
+    let generation = copies.generation
+    let entry = CopiedFence { target, generation }
+    if copied_index(copies, target) is .Some(i) {
+        copies.active[i] = entry
+    } else { copies.active.push(entry) }
+    cmds.after(std.time.millis(1500), .ClearFenceCopy { generation })
+}
+
+fn copied_index(copies: FenceCopies, target: FenceTarget) -> Option<u64> {
+    for i in 0..copies.active.len() {
+        if copies.active[i].target == target { return .Some(i) }
+    }
+    .None
+}
+
+fn expire_copy(mut copies: FenceCopies, generation: u64) {
+    for i in 0..copies.active.len() {
+        if copies.active[i].generation == generation {
+            let _ = copies.active.remove(i) catch { NotFound {} => break }
+            return
+        }
+    }
+}
