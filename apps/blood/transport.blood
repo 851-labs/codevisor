@@ -19,6 +19,7 @@ namespace codevisor
 }
 
 @derive(std.Json) struct Reply {
+    side: Option<Tab> = .None
     updates: Option<UpdateReport> = .None
     server: Option<ServerPreferences> = .None
     preferences: Option<GeneralPreferences> = .None
@@ -185,7 +186,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         finish_files(mut s.files_panel)
         if s.files_panel.read.pending { return }
     }
-    let inspecting = s.reader.wanted.starts_with("@parameters:")
+    let inspecting = s.reader.target().starts_with("@parameters:")
     let reading = s.reader.pending
     pump(mut s.reader, requests, replies, tick, mut cmds)
     if reading && !s.reader.pending {
@@ -197,7 +198,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     finish_harnesses(mut s)
     if finish_bots(mut s) { pump(mut s.reader, requests, replies, false, mut cmds) }
     request_parameters(mut s, tick && !inspecting)
-    if !s.reader.pending && s.reader.wanted.starts_with("@parameters:") {
+    if !s.reader.pending && s.reader.target().starts_with("@parameters:") {
         pump(mut s.reader, requests, replies, false, mut cmds)
         finish_parameters(mut s, mut cmds)
     }
@@ -244,109 +245,6 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         finish_files(mut s.files_panel)
         if !s.files_panel.read.pending { let _ = read_companion(mut s, requests, replies, false, mut cmds) }
     }
-}
-
-struct Reader {
-    blank: Option<TabPage> = .None
-    line: u64 = 0
-    wanted: str = ""
-    pending: bool = false
-    superseded: bool = false
-    refresh: bool = false
-    scheduled: bool = false
-    earlier: str = ""
-    earlier_error: bool = false
-    prepended: bool = false
-    rechecks: u64 = 0
-    reply: Option<Reply> = .None
-}
-
-fn request(mut s: State) {
-    leave_split(mut s)
-    s.reader.blank = .None
-    defer reopen_split(mut s)
-    s.sources.interaction = SourceInteraction {}
-    record_destination(mut s)
-    if s.inspection.status == .Checking { s.inspection.status = .Queued }
-    close_picture(mut s)
-    if s.menu is .File { s.menu = .Closed }
-    let pending = s.activity.read.pending
-    s.activity = Activity { read: Reader { pending, superseded: pending } }
-    s.link_target = ""
-    s.copies.active.clear()
-    s.highlight = .None
-    s.jump_visible = false
-    s.jump_requested = false
-    s.reader.line = 0
-    s.generation += 1
-    s.reader.scheduled = false
-    s.reader.earlier = ""
-    s.reader.earlier_error = false
-    s.reader.prepended = false
-    s.reader.refresh = false
-    s.reader.rechecks = 0
-    s.reader.superseded = s.reader.pending
-    s.reader.wanted = ""
-    s.reader.reply = .None
-    defer switch_find(mut s)
-    defer switch_draft(mut s)
-    defer sync_files(mut s)
-    if s.bots {
-        s.reader.wanted = bot_target(s)
-        return
-    }
-    let .Some(i) = s.workspace else { return }
-    if s.navigation.workspaces[i].archived {
-        if archived_tab(s.navigation.workspaces[i], s.tab) is .Some(tab) { s.reader.wanted = tab.id.clone() }
-        return
-    }
-    if s.tab is .Some(j) {
-        let tab = s.navigation.workspaces[i].tabs[j]
-        if tab.kind == "file" || tab.kind == "chat" || tab.kind == "new-tab" {
-            s.reader.wanted = tab.id.clone()
-            if tab.kind == "new-tab" { install_tab_page(mut s) }
-        }
-    } else if s.navigation.workspaces[i].home is .Some(home) {
-        s.reader.wanted = home.id.clone()
-    }
-}
-
-fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
-    if r.blank is .Some { pump_tab(mut r, requests, replies, tick, mut cmds); return }
-    if r.pending {
-        if !tick { return }
-        if replies.try_recv() is .Ok(reply) {
-            r.pending = false
-            if !r.superseded {
-                let keep = r.reply is .Some(old) && old.ok && old.route == r.wanted &&
-                    (!reply.ok || reply.route != r.wanted || old.cursor > reply.cursor)
-                if !r.earlier.is_empty() {
-                    r.earlier_error = keep || !reply.ok || reply.route != r.wanted || reply.before == r.earlier
-                    r.prepended = !r.earlier_error
-                    r.earlier = ""
-                    if r.earlier_error { return }
-                }
-                if !keep && reply.route == r.wanted {
-                    r.reply = .Some(move reply)
-                } else if !keep {
-                    r.reply = .Some(Reply { route: r.wanted.clone(), ok: false })
-                }
-            }
-        }
-    }
-    if !r.pending && !r.wanted.is_empty() && (r.reply is .None || r.refresh) {
-        r.refresh = false
-        let query = if r.earlier.is_empty() { r.wanted.clone() } else { "${r.wanted}:${r.earlier}" }
-        r.pending = requests.try_send(move query) is .Ok
-        if !r.pending && !r.earlier.is_empty() {
-            r.earlier_error = true
-            r.earlier = ""
-            return
-        }
-        r.superseded = false
-        if !r.pending { r.reply = .Some(Reply { route: r.wanted.clone(), ok: false }) }
-    }
-    if r.pending { cmds.after(std.time.millis(32), .Poll) }
 }
 
 fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool, metal: str) needs { ui.WindowHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {

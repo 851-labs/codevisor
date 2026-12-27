@@ -32,8 +32,12 @@ fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.picker = Picker {}
 }
 
-fn picker_anchor(menu: Menu) -> ui.Id {
-    let form = center_id().child("form")
+fn picker_has_footer(s: State) -> bool {
+    s.navigation.has_harnesses && s.workspace is .None && !s.bots
+}
+
+fn picker_anchor(menu: Menu, target: Option<u64> = .None) -> ui.Id {
+    let form = center_id().child(if target is .Some(i) { "draft-${i}" } else { "form" })
     if menu == .Projects { return form.child("options").child("project") }
     if menu == .Locations { return form.child("options").child("location") }
     form.child("card").child("content").child("tools").child(if menu == .Parameters { "reasoning" } else { "model" })
@@ -55,7 +59,7 @@ fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if !has_picker(s.menu) { return false }
     let anchor = if s.menu == .Attach {
         scene.rect_of(attachment_trigger(s))
-    } else { scene.rect_of(picker_anchor(s.menu)) }
+    } else { scene.rect_of(picker_anchor(s.menu, side_index(s))) }
     if s.picker.anchor == anchor { return false }
     s.picker.anchor = anchor
     s.picker.reveal = true
@@ -87,7 +91,7 @@ fn preferred_picker(s: State) -> ui.Size {
         if rows.heading(i) { height += if i == 0 { 27.0 } else { 38.0 } }
     }
     if s.navigation.favorite_error { height += 22.0 }
-    if s.navigation.has_harnesses { height += 33.0 }
+    if picker_has_footer(s) { height += 33.0 }
     ui.Size { w: 402.0, h: std.num.min(430.0, height) }
 }
 
@@ -164,7 +168,7 @@ fn highlight_picker(mut s: State, direction: Option<bool>) {
 fn highlight_model(mut s: State, direction: Option<bool>) {
     if s.menu != .Models { return }
     let results = filtered_models(s.navigation.catalog, s.query).len()
-    highlight_results(mut s, results, s.navigation.has_harnesses, direction)
+    highlight_results(mut s, results, picker_has_footer(s), direction)
 }
 
 priv fn highlight_results(mut s: State, results: u64, footer: bool, direction: Option<bool>) {
@@ -192,7 +196,7 @@ fn model_keys(mut v: ui.View<Msg>, s: State, rows: ModelKeys) {
             v.on_key(.Tab, ui.Mods {}, .FocusFavorite)
             v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, favorite_action(p, choice, favorite))
         }
-    } else if s.navigation.has_harnesses && s.picker.active == .Some(rows.count) {
+    } else if picker_has_footer(s) && s.picker.active == .Some(rows.count) {
         v.on_key(.Enter, ui.Mods {}, .ManageHarnesses)
     }
 }

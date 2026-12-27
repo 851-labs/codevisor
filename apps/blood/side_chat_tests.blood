@@ -1,0 +1,242 @@
+namespace codevisor
+
+fn side_sample(placement: TabPlacement, live: bool = true) -> State {
+    let s = picker_workspace()
+    s.navigation.workspaces[0].side_project = "project"
+    let options = picker_sample()
+    s.navigation.catalog = move options.navigation.catalog
+    s.discovery = .Ready
+    s.draft = move options.draft
+    if live { s.navigation.launch = "ticket" }
+    assert add_new_tab(mut s, placement)
+    pick_visible(mut s, "Side Chat")
+    assert side_index(s) == .Some(1)
+    move s
+}
+
+priv fn side_result() -> Reply {
+    Reply {
+        route: "@launch", ok: true, ticket: "ticket", next: "next", delivery: "accepted"
+        key: "workspace", side: .Some(Tab { id: "created", title: "Hello", harness: "a", folder: "tree:1" })
+    }
+}
+
+priv fn start_sample_side(mut s: State) {
+    let cmds = ui.Cmds.new<Msg>()
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    s.drafts[1].field.insert("Hello")
+    assert composer_ticket(s) == "ticket"
+    let revision = s.drafts[1].field.doc.rev()
+    send_draft(mut s, 1, revision, "ticket", mut cmds)
+    assert s.opening is .Some(o) && o.target == .Some(1) && o.stage == .Queued
+    send_draft(mut s, 1, revision, "ticket", mut cmds)
+    assert s.flight is .None && s.drafts[1].field.value().is_empty()
+    let .Some(o) = std.mem.replace(mut s.opening, .None) else { assert false; return }
+    o.stage = .Sending
+    s.opening = .Some(move o)
+}
+
+test "Return converts a New Tab to a focused standalone or split Side Chat with no run controls" {
+    let keys: Vec<u32> = ['t', 'd']
+    for key in keys {
+        let s = picker_workspace()
+        s.navigation.workspaces[0].side_project = "project"
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let shell = ui.FakeShell {}
+        scene.prefer(.Instant)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        scene.input_with(mut s, .Key { key: .Char { ch: key }, mods: ui.Mods { cmd: true } }, draw, on)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert s.reader.blank is .Some(menu) && menu.choices[0].title == "Side Chat"
+        scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert side_index(s) == .Some(1)
+        assert scene.focused() == draft_id(.Some(1))
+        assert scene.rect_of(center_id().child("form").child("options")) is .None
+        let box = center_id().child("draft-1")
+        assert scene.rect_of(box.child("options")) is .None && scene.rect_of(box.child("heading")) is .Some
+        let .Some(card) = scene.rect_of(box.child("card")) else { assert false; return }
+        assert card.h == 90.0 && card.w == (if key == 'd' { 472.5 } else { 720.0 })
+        scene.input_with(mut s, .Commit { text: "Owned by side" }, draw, on)
+        assert s.drafts[1].field.value() == "Owned by side" && s.drafts[0].field.value() == "Unsent draft"
+        assert composer_ticket(s).is_empty() && !ready_start(s) && s.flight is .None
+    }
+}
+
+test "the isolated side draft never sends its local identifier to the worktree reader" {
+    let s = side_sample(.Tab, false)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    s.drafts[1].field.insert("A draft")
+    let revision = s.drafts[1].field.doc.rev()
+    send_draft(mut s, 1, revision, "", mut cmds)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert s.opening is .None && s.flight is .None && !s.reader.pending
+    assert requests.try_recv() is .Err
+    assert composer_notice(s, s.drafts[1].field, "") is .DraftOnly
+    assert !editable(s, .Some(0), .None) && !editable(s, .None, .None)
+    assert s.reader.wanted.starts_with("side-draft:") && s.reader.reply is .None
+}
+
+test "switching split focus retains independent model choices and never inspects a side in the main checkout" {
+    let s = side_sample(.Right)
+    s.inspection.enabled = true
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    let scope = s.inspection.route.clone()
+    assert scope.contains("\"workspace\":\"workspace\"") && scope.contains("\"project\":\"project\"")
+    assert !parameters_ready(s) && s.side_scope == .Some(1)
+    assert focus_other(mut s, false)
+    assert s.active_draft == .Some(0) && s.model is .None && s.side_scope is .None
+    assert focus_other(mut s, false)
+    assert side_index(s) == .Some(1) && s.model is .Some(choice) && choice.model == 0
+    assert s.inspection.route == scope && !parameters_ready(s)
+    request_parameters(mut s, false)
+    assert s.reader.target() == scope && s.reader.wanted.starts_with("side-draft:")
+    let cmds = ui.Cmds.new<Msg>()
+    let resolved = s.navigation.catalog[0].clone()
+    resolved.configured = "one"
+    s.reader.reply = .Some(Reply { route: scope.clone(), ok: true, catalog: [move resolved] })
+    finish_parameters(mut s, mut cmds)
+    assert side_index(s) == .Some(1) && s.reader.target().is_empty() && parameters_ready(s)
+    assert s.draft.value() == "Keep this"
+}
+
+test "a side draft's model and files only follow it into the created chat" {
+    let s = side_sample(.Right)
+    s.drafts[1].field.files.push("first")
+    start_sample_side(mut s)
+    assert s.opening is .Some(o) && o.request.project == "project" && o.request.workspace == "workspace" &&
+        o.request.run_location == "sideChat" && o.request.files[0] == "first" && o.request.model == "one"
+    s.drafts[1].field.insert("Unsent follow-up")
+    s.drafts[1].field.files.push("second")
+    let generation = s.generation
+    adjust_split(mut s, generation, 0.6)
+    finish_start(mut s, side_result())
+    assert s.opening is .None && s.active_draft == .Some(1) && s.tab == .Some(4)
+    assert s.drafts.len() == 2 && s.navigation.workspaces.len() == 1 && s.navigation.workspaces[0].tabs.len() == 5
+    assert s.reader.wanted == "created" && s.drafts[1].route == "created" && s.navigation.launch == "next"
+    assert s.drafts[1].delivery is .Some(out) && out.progress == .Accepted && out.request.ticket == "ticket" &&
+        out.request.files.len() == 1 && out.request.files[0] == "first"
+    assert s.drafts[1].field.value() == "Unsent follow-up" && s.drafts[1].field.files[0] == "second"
+    assert s.drafts[0].field.value() == "Unsent draft" && s.draft.value() == "Keep this"
+    assert s.split is .Some(pair) && pair.peer.reply is .Some(page) && page.lines[0].text == "Original" &&
+        pair.selected == "created" && pair.fraction == 0.6 && pair.second
+    assert s.layouts[0].companion == "created" && s.layouts[0].selected == "created"
+}
+
+test "a late side receipt updates its peer and leaves focus and active draft alone" {
+    let s = side_sample(.Below)
+    start_sample_side(mut s)
+    assert focus_other(mut s, false)
+    let generation = s.generation
+    finish_start(mut s, side_result())
+    assert s.generation == generation && s.reader.wanted == "home" && s.active_draft == .Some(0)
+    assert s.split is .Some(pair) && pair.peer.wanted == "created" && pair.selected == "home" && !pair.second
+    assert s.layouts[0].companion == "created" && s.layouts[0].selected == "home"
+    assert s.drafts[0].delivery is .None && s.drafts[1].delivery is .Some
+}
+
+test "a side creation interrupted by a lost receipt keeps its ticket and retry target" {
+    let s = side_sample(.Tab)
+    start_sample_side(mut s)
+    finish_start(mut s, Reply { route: "@launch", ok: true, ticket: "ticket", delivery: "unknown" })
+    assert s.opening is .Some(o) && o.stage == .Interrupted && o.target == .Some(1)
+    show_workspace(mut s, 0, .None)
+    resume_start(mut s, "ticket")
+    assert !busy_start(s)
+    show_workspace(mut s, 0, .Some(4))
+    resume_start(mut s, "ticket")
+    assert s.opening is .Some(o) && o.request.retry && o.request.text == "Hello" && o.target == .Some(1)
+}
+
+test "editing a declined side prompt restores attachments and a separate follow-up to the right draft" {
+    let s = side_sample(.Tab)
+    s.drafts[1].field.files.push("other")
+    start_sample_side(mut s)
+    s.drafts[1].field.insert("Following")
+    finish_start(mut s, Reply { route: "@launch", ok: true, ticket: "ticket", next: "next", delivery: "blocked", reason: "model" })
+    assert s.opening is .Some(o) && o.stage == .Declined && o.target == .Some(1)
+    let cmds = ui.Cmds.new<Msg>()
+    restore_start(mut s, "ticket", mut cmds)
+    assert s.opening is .None && s.drafts[1].field.value() == "Hello\nFollowing"
+    assert s.drafts[1].field.files[0] == "other" && s.draft.value() == "Keep this"
+    assert s.drafts[0].field.value() == "Unsent draft"
+}
+
+test "a mismatched side session receipt never replaces an existing tab" {
+    for n in 0..5u64 {
+        let s = side_sample(.Tab)
+        start_sample_side(mut s)
+        let result = side_result()
+        if n == 0 { result.key = "different" }
+        if n == 1 { result.side = .Some(Tab { id: "home", title: "Other", folder: "tree:1", harness: "a" }) }
+        if n == 2 { result.side = .Some(Tab { id: "fresh", title: "Other", folder: "tree:2", harness: "a" }) }
+        if n == 3 { result.side = .Some(Tab { id: "fresh", title: "Other", folder: "tree:1", harness: "b" }) }
+        if n == 4 { result.ticket = "late" }
+        finish_start(mut s, result)
+        assert s.opening is .Some(o) && o.stage == .Interrupted
+        assert side_index(s) == .Some(1) && s.drafts[1].delivery is .None
+        assert s.navigation.workspaces[0].home is .Some(main) && main.id == "home"
+    }
+}
+
+test "discarding a side draft releases only that tab's files and restores its split peer" {
+    let s = side_sample(.Right)
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "one", name: "Photo" })
+    assert attach_card(mut s, .Some(1), SelectedFile { id: "two", name: "File" })
+    let cmds = ui.Cmds.new<Msg>()
+    let route = s.reader.wanted.clone()
+    assert exit_choice(s, .Window) == .Unsaved && exit_choice(s, .Hide) == .None
+    close_document(mut s, "workspace", route, mut cmds)
+    assert s.closing is .Some && side_index(s) == .Some(1)
+    resolve_close(mut s, false, mut cmds)
+    assert s.closing is .None && s.drafts[1].field.files.len() == 1 && s.attachments.cards.len() == 2
+    close_document(mut s, "workspace", route, mut cmds)
+    resolve_close(mut s, true, mut cmds)
+    assert s.closing is .None && s.split is .None && s.reader.wanted == "home"
+    assert s.attachments.cards.len() == 1 && s.attachments.release.len() == 1 && s.attachments.release[0] == "two"
+    assert s.drafts[0].field.files.len() == 1 && !unsent_sides(s)
+}
+
+test "a compact Side Chat wraps its heading or gives the composer all available height" {
+    for placement in [TabPlacement.Right, TabPlacement.Below] {
+        let s = side_sample(placement)
+        let scene = ui.Scene.new<Msg>(420.0, 320.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let root = center_id().child("draft-1")
+        let .Some(card) = scene.rect_of(root.child("card")) else { assert false; return }
+        let .Some(pane) = scene.rect_of(center_id()) else { assert false; return }
+        assert card.y >= pane.y + PANE_HEADER && card.bottom() <= pane.bottom()
+        if placement == .Right {
+            assert scene.rect_of(root.child("heading-1")) is .Some(second) && second.bottom() < card.y
+        } else { assert scene.rect_of(root.child("heading")) is .None }
+    }
+}
+
+test "the smallest vertical Side Chat keeps an attachment, its caret and Send inside the pane" {
+    let s = side_sample(.Below)
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    assert attach_card(mut s, .Some(1), SelectedFile { id: "one", name: "Note.txt" })
+    s.drafts[1].field.insert("first\nlast")
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    scene.prefer(.Instant)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let card = center_id().child("draft-1").child("card")
+    let .Some(bounds) = scene.rect_of(card) else { assert false; return }
+    let .Some(pane) = scene.rect_of(center_id()) else { assert false; return }
+    assert bounds.bottom() <= pane.bottom()
+    let .Some(send) = scene.rect_of(card.child("content").child("tools").child("send")) else { assert false; return }
+    assert send.h >= 26.0 && send.bottom() <= bounds.bottom()
+    let .Some(editor) = scene.rect_of(draft_id(.Some(1))) else { assert false; return }
+    assert editor.y >= bounds.y + 24.0 && editor.bottom() <= send.y
+    let x = send.x + send.w * 0.5
+    let y = send.y + send.h * 0.5
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert s.opening is .Some(o) && o.request.text == "first\nlast" && o.request.files.len() == 1
+}

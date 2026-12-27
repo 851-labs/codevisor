@@ -4,7 +4,7 @@ enum Msg {
     CloseWindow
     NewTab { generation: u64, action: TabAction }
     Source { stamp: SourceStamp, action: SourceAction }
-    ResolveSourceClose { discard: bool }
+    ResolveClose { discard: bool }
     Settings { action: SettingsAction }
     CloseDocument { workspace: str, route: str }
     KeepDocument { workspace: str, route: str }
@@ -158,6 +158,9 @@ struct State {
     archive: ArchiveDialog = ArchiveDialog {}
     management: HarnessPanel = HarnessPanel {}
     model_hint: Option<ModelHint> = .None
+    closing: Option<PendingClose> = .None
+    side_scope: Option<u64> = .None
+    home_model: DraftModel = DraftModel {}
     discovery: Discovery = .Offline
     query: str = ""
     model: Option<Choice> = .None
@@ -173,7 +176,7 @@ fn main_allows(s: State, msg: Msg) -> bool {
         if msg is .Settings { action } { return action is .ConfirmExit }
         return msg is .Poll
     }
-    if s.sources.closing is .Some { return msg is .ResolveSourceClose || msg is .Poll || msg is .ResizePanels }
+    if s.closing is .Some { return msg is .ResolveClose || msg is .Poll || msg is .ResizePanels }
     if !dialog_allows(s.menu, msg) { return false }
     if msg is .ResizePanels { return true }
     if showing_picture(s) && !gallery_allows(msg) { return false }
@@ -186,7 +189,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .CloseWindow => s.settings.close_main = true
         .NewTab { generation, action } => open_tab_action(mut s, generation, move action, mut cmds)
         .Source { stamp, action } => source_action(mut s, stamp, move action, mut cmds)
-        .ResolveSourceClose { discard } => resolve_source_close(mut s, discard, mut cmds)
+        .ResolveClose { discard } => resolve_close(mut s, discard, mut cmds)
         .Settings { action } => settings_main(mut s, action)
         .CloseDocument { workspace, route } => close_document(mut s, workspace, route, mut cmds)
         .KeepDocument { workspace, route } => keep_document(mut s, workspace, route)
@@ -383,7 +386,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu == .Updates { updates_dialog(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }
         if showing_picture(s) { lightbox(s, mut v) }
-        if s.sources.closing is .Some(close) { source_close_sheet(s, close, mut v) }
+        if s.closing is .Some(close) { discard_sheet(s, close, mut v) }
         if s.settings.prompt != .None { exit_sheet(s, mut v) }
     }
 }

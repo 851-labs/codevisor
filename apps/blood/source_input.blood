@@ -40,7 +40,7 @@ enum SourceAction {
 }
 
 fn input_document(s: State, stamp: SourceStamp) -> Option<u64> {
-    if showing_picture(s) || s.drawer != .Closed || s.sources.closing is .Some || s.settings.prompt != .None { return .None }
+    if showing_picture(s) || s.drawer != .Closed || s.closing is .Some || s.settings.prompt != .None { return .None }
     let .Some(i) = source_index(s) else { return .None }
     if stamp != s.sources.docs[i].stamp(s.generation) { return .None }
     .Some(i)

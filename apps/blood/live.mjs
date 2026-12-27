@@ -1,11 +1,13 @@
 import { workspaceArchive } from "./archive-change.mjs"
 import { archiveViews } from "./archives.mjs"
+import { verifiedSession } from "./conversation.mjs"
 import { Delivery } from "./delivery.mjs"
 import { launchProjects } from "./launch-project.mjs"
 import { Launcher } from "./launch.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 
 export function liveActions({
+  sides,
   info,
   navigation,
   view,
@@ -24,6 +26,7 @@ export function liveActions({
   get,
   post
 }) {
+  const owners = new WeakMap()
   const delivery = new Delivery({
     files,
     async check(route) {
@@ -35,7 +38,18 @@ export function liveActions({
         get(chat + "/queue")
       ])
       if (routes.get(route.id) !== route) throw new Error("Chat closed")
+      const owner = owners.get(route)
+      if (owner) await sides.verify(owner.side, listing, owner.worktree)
       verifyTab(route, projectNavigation(info, listing).routes.get(route.id))
+      const session = verifiedSession(route, page)
+      if (
+        session.archivedAt ||
+        session.isArchived ||
+        session.checkoutId !== route.checkout ||
+        session.cwd !== route.root ||
+        (owner && session.createdBy !== "user")
+      )
+        throw new Error("Chat moved")
       return { navigation: listing, page, queue }
     },
     post: (id, body) => post("sessions/" + id + "/prompt", body)
@@ -50,6 +64,7 @@ export function liveActions({
   }
   function registerActive(entry, listing) {
     inspector.register([entry], routes)
+    sides?.register(entry, listing)
     listed.add(entry.id)
     sidebar?.register(entry, listing)
     pins?.register(entry, listing)
@@ -84,6 +99,7 @@ export function liveActions({
     for (const [key, entry] of incoming) current.set(key, entry)
     if (archived) {
       listed.delete(id)
+      sides?.remove(id)
       sidebar?.remove(id)
       pins?.remove(id)
       workspace.archive_rank = index + 1
@@ -95,6 +111,7 @@ export function liveActions({
     ? workspaceArchive({ ...archiveOptions, info, navigation, get, replace })
     : undefined
   const launcher = new Launcher({
+    sides,
     server,
     get,
     post,
@@ -111,16 +128,39 @@ export function liveActions({
       if (
         !route ||
         !workspace ||
-        workspace.home?.id !== plan.session ||
         route.workspaceId !== plan.workspace ||
         route.projectId !== plan.project ||
         route.root !== plan.path ||
         route.pane !== plan.session ||
         route.serverId !== server ||
-        routes.has(plan.session) ||
-        listed.has(workspace.id)
+        routes.has(plan.session)
       )
         throw new Error("Unverified chat")
+      if (plan.side) {
+        const side = workspace.tabs.find((tab) => tab.id === plan.session)
+        if (!side || !listed.has(workspace.id) || workspace.home?.id !== plan.main)
+          throw new Error("Side chat changed")
+        const combined = new Map(routes).set(route.id, route)
+        inspector.register([workspace], combined)
+        if (!side.folder || workspace.home.folder !== side.folder)
+          throw new Error("Unexpected side chat folder")
+        routes.set(route.id, route)
+        owners.set(route, { side: plan.side, worktree: plan.worktree })
+        return {
+          route,
+          side,
+          confirm() {
+            sidebar?.register(workspace, listing)
+            archive?.register(workspace, listing)
+          },
+          cancel() {
+            if (routes.get(route.id) === route) routes.delete(route.id)
+            owners.delete(route)
+          }
+        }
+      }
+      if (workspace.home?.id !== plan.session || listed.has(workspace.id))
+        throw new Error("Unexpected workspace")
       const entry = { ...workspace, tabs: [] }
       routes.set(route.id, route)
       registerActive(entry, listing)

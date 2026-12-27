@@ -4,6 +4,7 @@ namespace codevisor
     harness: str
     model: str
     project: str
+    workspace: str = ""
 }
 
 @derive(Copy, Eq) enum ParameterStatus { Idle, Queued, Checking, Ready, Failed }
@@ -19,12 +20,17 @@ fn parameters_ready(s: State) -> bool {
 }
 
 fn inspect_parameters(mut s: State) {
-    if !s.inspection.enabled || s.opening is .Some { return }
+    if !s.inspection.enabled || (s.opening is .Some(o) && o.target == s.side_scope) { return }
     let .Some(choice) = s.model else { return }
     if choice.provider >= s.navigation.catalog.len() { return }
     let provider = s.navigation.catalog[choice.provider]
     if choice.model >= provider.models.len() { return }
-    let project = if s.project is .Some(i) {
+    let workspace = ""
+    let project = if s.side_scope is .Some && s.workspace is .Some(w) {
+        let owner = s.navigation.workspaces[w]
+        workspace = owner.id.clone()
+        owner.side_project.clone()
+    } else if s.project is .Some(i) {
         if i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable { return }
         s.navigation.projects[i].id.clone()
     } else { "" }
@@ -32,6 +38,7 @@ fn inspect_parameters(mut s: State) {
         harness: provider.id.clone()
         model: provider.models[choice.model].id.clone()
         project: move project
+        workspace: move workspace
     })
     let route = "@parameters:${json}"
     if s.inspection.route == route && s.inspection.status != .Failed { return }
@@ -39,20 +46,20 @@ fn inspect_parameters(mut s: State) {
 }
 
 fn request_parameters(mut s: State, tick: bool) {
-    if !s.inspection.enabled || s.workspace is .Some || s.bots || s.opening is .Some { return }
-    if s.reader.pending || !s.reader.wanted.is_empty() || s.reader.reply is .Some { return }
+    if !s.inspection.enabled || (s.workspace is .Some && side_index(s) is .None) || s.bots || s.opening is .Some { return }
+    if s.reader.pending || !s.reader.target().is_empty() || s.reader.reply is .Some { return }
     if s.menu == .Harnesses || s.model is .None { return }
     if s.inspection.status == .Queued || (tick && s.inspection.status == .Checking) {
-        s.reader.wanted = s.inspection.route.clone()
+        s.reader.set_target(s.inspection.route.clone())
     }
 }
 
 fn finish_parameters(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if !s.reader.wanted.starts_with("@parameters:") { return }
+    if !s.reader.target().starts_with("@parameters:") { return }
     let .Some(reply) = std.mem.replace(mut s.reader.reply, .None) else { return }
-    let active = s.reader.wanted == s.inspection.route
-    s.reader.wanted = ""
-    if !active || s.bots || s.workspace is .Some || s.opening is .Some { return }
+    let active = s.reader.target() == s.inspection.route
+    s.reader.set_target("")
+    if !active || s.bots || (s.workspace is .Some && side_index(s) is .None) || s.opening is .Some { return }
     s.inspection.status = .Failed
     if !reply.ok || reply.route != s.inspection.route { return }
     if reply.waiting {

@@ -83,7 +83,7 @@ fn follow_editor(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
 }
 
 fn source_ime(s: State, scene: ui.Scene<Msg>) -> Option<ui.ImeCursor> {
-    if !s.sources.interaction.focused || s.menu != .Closed || s.sources.closing is .Some { return .None }
+    if !s.sources.interaction.focused || s.menu != .Closed || s.closing is .Some { return .None }
     let .Some(i) = source_index(s) else { return .None }
     if !s.sources.docs[i].editable || previewing(s) { return .None }
     let editor = source_editor_id(s)

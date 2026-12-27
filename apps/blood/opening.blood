@@ -3,6 +3,7 @@ namespace codevisor
 @derive(std.Json) struct StartRequest {
     ticket: str
     project: str
+    workspace: str = ""
     run_location: str = "projectDirectory"
     harness: str
     model: str
@@ -16,6 +17,7 @@ namespace codevisor
 @derive(Copy, Eq) enum Stage { Queued, Sending, Interrupted, Declined }
 
 struct Opening {
+    target: Option<u64> = .None
     request: StartRequest
     stage: Stage = .Queued
     reason: str = ""
@@ -31,10 +33,14 @@ fn ready_start(s: State) -> bool {
 
 fn ready_opening_draft(s: State) -> bool {
     if s.opening is .Some || s.menu != .Closed || s.flight is .Some || !parameters_ready(s) { return false }
-    if !editable(s, .None, .None) || s.draft.doc.len() > 8192 || preparing_files(s, .None) { return false }
+    if !editable(s, .None, .None) || preparing_files(s, .None) { return false }
     if s.project is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return false }
-    let text = std.text.trim(s.draft.value())
-    (!text.is_empty() || !s.draft.files.is_empty()) && !text.starts_with("/")
+    launchable_prompt(s.draft)
+}
+
+fn launchable_prompt(field: Prompt) -> bool {
+    let text = std.text.trim(field.value())
+    field.doc.len() <= 8192 && (!text.is_empty() || !field.files.is_empty()) && !text.starts_with("/")
 }
 
 fn send_action(target: Option<u64>, revision: u64, ticket: str) -> Msg {
@@ -51,45 +57,51 @@ fn start_chat(mut s: State, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) 
     if begin_opening(mut s, choice, ticket) { cmds.focus(draft_id(.None)) }
 }
 
-fn begin_opening(mut s: State, choice: Choice, ticket: str) -> bool {
-    if !parameters_ready(s) { return false }
+fn begin_opening(mut s: State, choice: Choice, ticket: str, target: Option<u64> = .None) -> bool {
+    if !parameters_ready(s) || target != s.side_scope || s.opening is .Some { return false }
+    if target is .Some && side_index(s) != target { return false }
     if choice.provider >= s.navigation.catalog.len() { return false }
     let provider = s.navigation.catalog[choice.provider]
     if choice.model >= provider.models.len() { return false }
     if s.effort is .Some(i) && i >= provider.efforts.len() { return false }
+    let field = launch_field(s, target)
     let start = StartRequest {
         ticket: ticket.clone()
-        project: if s.project is .Some(index) { s.navigation.projects[index].id.clone() } else { "" }
-        run_location: if wants_worktree(s) { "newWorktree" } else { "projectDirectory" }
+        workspace: if target is .Some(i) { s.drafts[i].workspace.clone() } else { "" }
+        project: if target is .Some && s.workspace is .Some(j) { s.navigation.workspaces[j].side_project.clone() }
+            else if s.project is .Some(index) { s.navigation.projects[index].id.clone() } else { "" }
+        run_location: if target is .Some { "sideChat" } else if wants_worktree(s) { "newWorktree" } else { "projectDirectory" }
         harness: provider.id.clone()
         model: provider.models[choice.model].id.clone()
         effort: if s.effort is .Some(i) { provider.efforts[i].id.clone() } else { "" }
         parameters: s.parameter_picks.clone()
-        text: s.draft.submission()
-        files: s.draft.files.clone()
+        text: field.submission()
+        files: field.files.clone()
     }
-    s.opening = .Some(Opening { request: move start })
-    s.draft = Prompt {}
+    s.opening = .Some(Opening { target, request: move start })
+    if target is .Some(i) { s.drafts[i].field = Prompt {} } else { s.draft = Prompt {} }
     true
 }
 
 fn resume_start(mut s: State, ticket: str) {
     let .Some(o) = s.opening else { return }
-    if o.stage != .Interrupted || o.request.ticket != ticket || s.flight is .Some || !editable(s, .None, .None) { return }
+    if o.stage != .Interrupted || o.request.ticket != ticket || s.flight is .Some || !editable(s, o.target, .None) { return }
     let next = o.request.clone()
     next.retry = true
-    s.opening = .Some(Opening { request: move next })
+    s.opening = .Some(Opening { target: o.target, request: move next })
 }
 
 fn restore_start(mut s: State, ticket: str, mut cmds: ui.Cmds<Msg>) {
     let .Some(o) = s.opening else { return }
-    if o.stage != .Declined || o.request.ticket != ticket || !editable(s, .None, .None) { return }
-    if !restorable(s.draft, o.request.text, o.request.files) || preparing_files(s, .None) { return }
+    if o.stage != .Declined || o.request.ticket != ticket || !editable(s, o.target, .None) { return }
+    let target = o.target
+    if !restorable(launch_field(s, target), o.request.text, o.request.files) || preparing_files(s, target) { return }
     let text = o.request.text.clone()
     let files = o.request.files.clone()
-    restore_attachments(mut s.draft, text, files)
+    if target is .Some(i) { restore_attachments(mut s.drafts[i].field, text, files) }
+    else { restore_attachments(mut s.draft, text, files) }
     s.opening = .None
-    cmds.focus(draft_id(.None))
+    cmds.focus(draft_id(target))
 }
 
 fn opening_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
@@ -98,7 +110,7 @@ fn opening_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
     if o.stage == .Queued {
         let json = std.json.encode<StartRequest>(o.request)
         if requests.try_send("@launch:${json}") is .Ok {
-            s.opening = .Some(Opening { request: o.request.clone(), stage: .Sending })
+            s.opening = .Some(Opening { target: o.target, request: o.request.clone(), stage: .Sending })
         }
     } else if o.stage == .Sending && tick {
         if replies.try_recv() is .Ok(reply) {
@@ -110,12 +122,13 @@ fn opening_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
 }
 
 fn finish_start(mut s: State, reply: Reply) {
-    let .Some(o) = s.opening else { return }
+    let .Some(o) = s.opening.clone() else { return }
     if o.stage != .Sending { return }
     let key = o.request.ticket.clone()
     let valid = reply.route == "@launch" && reply.ok && reply.ticket == key
     if valid && !reply.next.is_empty() && reply.next != key {
-        if reply.workspace is .Some(workspace) && workspace.home is .Some(home) &&
+        if o.target is .Some && reply.side is .Some && finish_side(mut s, reply) { return }
+        if o.target is .None && reply.workspace is .Some(workspace) && workspace.home is .Some(home) &&
            !workspace.id.is_empty() && !home.id.is_empty() && home.harness == o.request.harness &&
            unclaimed(s, workspace.id, home.id) {
             let progress = if reply.delivery == "accepted" { Progress.Accepted } else if reply.delivery == "blocked" { Progress.Blocked } else { Progress.Unknown }
@@ -146,13 +159,13 @@ fn finish_start(mut s: State, reply: Reply) {
             }
             return
         }
-        if reply.delivery == "blocked" && reply.workspace is .None {
+        if reply.delivery == "blocked" && reply.workspace is .None && reply.side is .None {
             s.navigation.launch = reply.next.clone()
-            s.opening = .Some(Opening { request: o.request.clone(), stage: .Declined, reason: reply.reason.clone() })
+            s.opening = .Some(Opening { target: o.target, request: o.request.clone(), stage: .Declined, reason: reply.reason.clone() })
             return
         }
     }
-    s.opening = .Some(Opening { request: o.request.clone(), stage: .Interrupted, reason: if valid { reply.reason.clone() } else { "" } })
+    s.opening = .Some(Opening { target: o.target, request: o.request.clone(), stage: .Interrupted, reason: if valid { reply.reason.clone() } else { "" } })
 }
 
 fn insert_workspace(mut s: State, workspace: Workspace, before: str) -> u64 {
@@ -175,7 +188,7 @@ fn insert_workspace(mut s: State, workspace: Workspace, before: str) -> u64 {
     index
 }
 
-priv fn unclaimed(s: State, workspace: str, session: str) -> bool {
+fn unclaimed(s: State, workspace: str, session: str) -> bool {
     for w in s.navigation.workspaces {
         if w.id == workspace || (w.home is .Some(home) && home.id == session) { return false }
         for tab in w.tabs { if tab.id == session { return false } }

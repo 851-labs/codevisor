@@ -53,7 +53,7 @@ fn document_close_key(s: State, mut v: ui.View<Msg>) {
     let command = ui.Mods { cmd: true }
     if s.menu == .File {
         v.key(key, command, .Dismiss)
-    } else if (viewing_file(s) || choosing_tab(s)) && s.workspace is .Some(i) {
+    } else if (viewing_file(s) || choosing_tab(s) || side_index(s) is .Some) && s.workspace is .Some(i) {
         v.key(key, command, .CloseDocument { workspace: s.navigation.workspaces[i].id.clone(), route: s.reader.wanted.clone() })
     } else {
         v.key(key, command, .CloseWindow)
@@ -67,9 +67,11 @@ fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Ms
     } else { return }
     let j = for index in 0..s.navigation.workspaces[i].tabs.len() {
         let tab = s.navigation.workspaces[i].tabs[index]
-        if tab.id == route && (tab.kind == "file" || tab.kind == "new-tab") { break index }
+        if tab.id == route && (tab.kind == "file" || tab.kind == "new-tab" || tab.kind == "side") { break index }
     } else { return }
-    if should_keep_source(mut s, i, route, mut cmds) { return }
+    if s.navigation.workspaces[i].tabs[j].kind == "side" {
+        if keep_side(mut s, workspace, route, mut cmds) { return }
+    } else if should_keep_source(mut s, i, route, mut cmds) { return }
     if s.workspace == .Some(i) && split_peer(s) is .Some(peer) {
         if s.tab == .Some(j) {
             let ready = focus_other(mut s, true)
@@ -88,7 +90,7 @@ fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Ms
         if current > j { s.tab = .Some(current - 1) }
         return
     }
-    if closed.kind == "new-tab" {
+    if closed.kind == "new-tab" || closed.kind == "side" {
         let key: Option<str> = if closed.return_to.is_empty() { .None } else { .Some(closed.return_to.clone()) }
         if workspace_stop(s.navigation, workspace, key, false) is .Some(stop) {
             show_workspace(mut s, i, stop.tab)

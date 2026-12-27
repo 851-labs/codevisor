@@ -196,11 +196,11 @@ test "closing a dirty split asks first, cancel keeps both panes and discard expa
     let _ = on(mut s, .Source { stamp, action: .Insert { text: "unsaved" } }, ui.Cmds.new<Msg>())
     let cmds = ui.Cmds.new<Msg>()
     close_document(mut s, "w", "file:alpha", mut cmds)
-    assert s.sources.closing is .Some && s.split is .Some && s.navigation.workspaces[0].tabs.len() == 3
-    resolve_source_close(mut s, false, mut cmds)
-    assert s.sources.closing is .None && split_peer(s) is .Some && unsaved_sources(s, "w")
+    assert s.closing is .Some && s.split is .Some && s.navigation.workspaces[0].tabs.len() == 3
+    resolve_close(mut s, false, mut cmds)
+    assert s.closing is .None && split_peer(s) is .Some && unsaved_sources(s, "w")
     close_document(mut s, "w", "file:alpha", mut cmds)
-    resolve_source_close(mut s, true, mut cmds)
+    resolve_close(mut s, true, mut cmds)
     assert s.layouts.is_empty() && s.split is .None && s.reader.wanted == "file:beta"
     assert s.tab == .Some(0) && source_index(s) is .Some && !unsaved_sources(s, "w")
 }

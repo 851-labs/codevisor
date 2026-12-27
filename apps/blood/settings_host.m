@@ -81,7 +81,11 @@ uint64_t codevisor_confirm_exit(uint64_t reason) {
         if (!NSThread.isMainThread || !NSApp || NSApp.modalWindow) return 0;
         NSAlert *alert = [[NSAlert alloc] init];
         alert.alertStyle = NSAlertStyleWarning;
-        if (reason == 2) {
+        if (reason == 3) {
+            alert.messageText = @"Discard unsaved changes?";
+            alert.informativeText = @"Quitting discards local side chat drafts and any unsaved file edits.";
+            [alert addButtonWithTitle:@"Discard and Quit"].keyEquivalent = @"";
+        } else if (reason == 2) {
             alert.messageText = @"Discard unsaved file changes?";
             alert.informativeText = @"Use Save a Copy in File Actions to keep your edits before quitting.";
             [alert addButtonWithTitle:@"Discard and Quit"].keyEquivalent = @"";

@@ -81,7 +81,7 @@ test "the full File Actions menu fits below expanded Find at the minimum window 
     app.input(.Activate { id: menu.child("Wrap Lines").child("button") })
     assert app.s.menu == .Closed && app.s.sources.docs[0].wrap && find_open(app.s) && app.s.find.replace
     assert app.s.find.query.value == "red" && app.s.find.replacement.value == "blue"
-    assert app.value() == "draft red" && app.s.sources.save is .None && app.s.sources.closing is .None
+    assert app.value() == "draft red" && app.s.sources.save is .None && app.s.closing is .None
 }
 
 priv fn filter_source_command(mut app: EditorApp, query: str, title: str, detail: str) {

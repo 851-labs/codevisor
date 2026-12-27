@@ -11,9 +11,10 @@ function modelQuery(route, catalog) {
   if (!route.startsWith(prefix) || Buffer.byteLength(route) > 4096)
     throw new Error("Invalid model selection.")
   const choice = JSON.parse(route.slice(prefix.length))
-  const { harness, model, project } = choice
+  const { harness, model, project, workspace = "" } = choice
   if (
-    Object.keys(choice).length !== 3 ||
+    Object.keys(choice).length !== (Object.hasOwn(choice, "workspace") ? 4 : 3) ||
+    (workspace !== "" && (!validId(workspace) || !validId(project))) ||
     !validId(harness) ||
     (project !== "" && !validId(project))
   )
@@ -21,7 +22,7 @@ function modelQuery(route, catalog) {
   const providers = catalog?.filter((p) => p.id === harness)
   if (providers?.length !== 1 || providers[0].models.filter((m) => m.id === model).length !== 1)
     throw new Error("Choose an available model.")
-  return { harness, model, project }
+  return { harness, model, project, workspace }
 }
 
 function scopeFolder({ info, navigation, projects }, project) {
@@ -34,13 +35,21 @@ function scopeFolder({ info, navigation, projects }, project) {
 
 async function inspect(source, choice) {
   const { get } = source
-  const folder = scopeFolder(source, choice.project)
-  if (folder) verifyProject(folder, (await get("navigation")).projects)
+  const folder = choice.workspace
+    ? source.sides.lookup(choice)
+    : scopeFolder(source, choice.project)
+  const verify = async () => {
+    if (!folder) return
+    const navigation = await get("navigation")
+    if (choice.workspace) await source.sides.verify(folder, navigation)
+    else verifyProject(folder, navigation.projects)
+  }
+  await verify()
   const result = await frameCapabilities(get, choice, folder?.path)
   const selected = projectCatalog(result).filter((p) => p.id === choice.harness)
   if (selected.length !== 1 || selected[0].configured !== choice.model)
     throw new Error("The harness did not offer this model.")
-  if (folder) verifyProject(folder, (await get("navigation")).projects)
+  await verify()
   return selected
 }
 
@@ -64,6 +73,7 @@ export function modelScope(source) {
       if (!current || !key) return defaults
       const { choice, selected } = current
       if (
+        (key.workspace ?? "") !== choice.workspace ||
         key.project !== choice.project ||
         key.harness !== choice.harness ||
         key.model !== choice.model

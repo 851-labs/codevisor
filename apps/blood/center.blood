@@ -30,6 +30,8 @@ fn selected_pane(s: State, visible: bool, main_width: f32, height: f32, mut v: u
         if s.workspace is .Some(index) {
             if s.reader.blank is .Some(page) {
                 tab_page(s, page, main_width, false, mut v)
+            } else if side_index(s) is .Some(i) {
+                side_launcher(s, i, main_width, false, mut v)
             } else if is_archive(s) {
                 archived_view(s, s.navigation.workspaces[index], main_width, mut v)
             } else if s.tab is .Some(j) && viewing_file(s) {

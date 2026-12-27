@@ -1,6 +1,7 @@
 namespace codevisor
 
-fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.View<Msg>) {
+fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.View<Msg>, passive: bool = false) {
+    let field = launch_field(s, o.target)
     let width = transcript_width(available)
     let button = v.style(ui.Style {
         font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
@@ -20,6 +21,7 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
             let note = match o.stage {
                 .Interrupted => if o.reason == "worktree" { "Checking the new worktree failed" } else { "Couldn’t confirm chat creation" }
                 .Declined => match o.reason {
+                    "owner" => "Can’t verify this chat"
                     "project" => "Project is unavailable"
                     "worktree" => "Couldn’t set up a new worktree"
                     "model" => "Check the model and reasoning level"
@@ -32,7 +34,7 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
                 v.button_box("retry", "Retry", .Fixed(58.0), .Fixed(24.0), button, .RetryStart { ticket: o.request.ticket.clone() })
             }
             if o.stage == .Declined {
-                if restorable(s.draft, o.request.text, o.request.files) && !preparing_files(s, .None) {
+                if restorable(field, o.request.text, o.request.files) && !preparing_files(s, o.target) {
                     v.button_box("restore", "Edit draft", .Fixed(88.0), .Fixed(24.0), button, .RestoreStart { ticket: o.request.ticket.clone() })
                 } else {
                     v.button_box("copy", "Copy message", .Fixed(96.0), .Fixed(24.0), button, .CopyCode { text: o.request.text.clone() })
@@ -40,8 +42,12 @@ fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.Vi
             }
         }
     }
-    v.col("form", ui.Box { w: .Fixed(width + 2.0), h: .Hug, pad: ui.Insets { bottom: 15.0 } }) { mut v =>
-        let layout = attached_layout(s, mut v, s.draft, width + 2.0, height - 246.0)
-        composer(s, s.draft, layout, mut v)
+    let form = if o.target is .Some(k) { "draft-${k}" } else { "form" }
+    let extra = height - 52.0 - 90.0
+    let pad = dock_padding(s, o.target, extra)
+    v.col(form, ui.Box { w: .Fixed(width + 2.0), h: .Hug, pad }) { mut v =>
+        let layout = attached_layout(s, mut v, o.target, width + 2.0, height - 246.0)
+        layout.trim = std.num.clamp(layout.extra - extra, 0.0, 14.0)
+        composer(s, field, layout, mut v, passive)
     }
 }

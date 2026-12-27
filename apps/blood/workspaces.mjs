@@ -22,6 +22,8 @@ export function display(text) {
     .toWellFormed()
 }
 
+export const workspaceTabLimit = 64
+
 export function projectNavigation(info, navigation) {
   const { sessions, busyOwners, mainChat } = workspaceSessions(navigation, info.id)
   const listedPanes = navigation.panes ?? []
@@ -56,7 +58,10 @@ export function projectNavigation(info, navigation) {
       let home = null
       for (const pane of panes) {
         if (pane.workspaceId !== w.id) continue
-        if (tabs.length >= 64 && (pane.paneType !== "chat" || pane.resourceId !== w.mainSessionId))
+        if (
+          tabs.length >= workspaceTabLimit &&
+          (pane.paneType !== "chat" || pane.resourceId !== w.mainSessionId)
+        )
           continue
         if (pane.paneType === "browser" || pane.paneType === "terminal") {
           const tab = paneSummary(pane, info.id)

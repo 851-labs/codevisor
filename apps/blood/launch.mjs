@@ -6,6 +6,8 @@ import { resolveConfiguration } from "./launch-config.mjs"
 import { localFolder, verifyProject } from "./launch-project.mjs"
 import {
   inspectWorkspace,
+  sideBody,
+  verifySideReceipt,
   verifyOpening,
   verifyWorkspace,
   workspaceBody
@@ -14,14 +16,16 @@ import { WorktreeSetup } from "./launch-worktree.mjs"
 import { offeredParameters } from "./model-scope.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
+import { ChangedOwner } from "./side-targets.mjs"
 
 function offered(request, catalog) {
   if (
     !Array.isArray(catalog) ||
     !validId(request.harness) ||
     !request.prompt ||
-    !["projectDirectory", "newWorktree"].includes(request.location) ||
-    (request.location === "newWorktree" && !request.project) ||
+    !["projectDirectory", "newWorktree", "sideChat"].includes(request.location) ||
+    (request.location !== "projectDirectory" && !request.project) ||
+    (request.location === "sideChat" ? !validId(request.workspace) : request.workspace !== "") ||
     typeof request.model !== "string" ||
     typeof request.effort !== "string" ||
     !(request.project === "" || validId(request.project))
@@ -43,6 +47,7 @@ function requestKey(request) {
     ticket,
     project,
     location,
+    workspace: request.workspace === undefined ? "" : request.workspace,
     harness,
     model,
     effort,
@@ -81,6 +86,8 @@ function reconcileWorkspace(attempt, listing) {
   }
 
   const found = openingIdentity(current.chat)
+  if (creation.sessionCreated && creation.sessionCreated !== found.sessionCreated)
+    throw new WorkspaceConflict("New session identity changed")
   if (creation.kind === "confirmed") {
     if (!isDeepStrictEqual(creation.identity, found)) throw new WorkspaceConflict("Opening changed")
   } else if (plan.account !== found.account) {
@@ -141,7 +148,7 @@ export class Launcher {
       this.#current = {
         key,
         project: key.project || randomUUID(),
-        workspace: randomUUID(),
+        workspace: key.workspace || randomUUID(),
         session: randomUUID()
       }
     }
@@ -153,7 +160,7 @@ export class Launcher {
     } catch (error) {
       const reason = attempt.stage
       const uncertain = attempt.awaitingScratch || attempt.setup?.pending || attempt.creation
-      if (!uncertain || error instanceof WorkspaceConflict)
+      if (!uncertain || error instanceof WorkspaceConflict || error instanceof ChangedOwner)
         return this.#finish(key, { delivery: "blocked", reason })
       return { route: "@launch", ok: true, ticket: key.ticket, delivery: "unknown", reason }
     } finally {
@@ -185,6 +192,22 @@ export class Launcher {
     const { key, workspace, session, project } = attempt
     this.#checkFiles(attempt)
     attempt.stage = "project"
+    if (key.location === "sideChat") {
+      const side = this.#api.sides?.lookup(key)
+      if (!side) throw new WorkspaceConflict("Side chat unavailable")
+      const worktree = await this.#api.sides.verify(side, await get("navigation"))
+      attempt.stage = "model"
+      const settings = await resolveConfiguration(get, side.path, key)
+      return Object.freeze({
+        ...side,
+        side,
+        worktree,
+        session,
+        harness: key.harness,
+        ...key.prompt,
+        ...settings
+      })
+    }
     let folder = projects.get(project)
     if (!key.project) {
       attempt.awaitingScratch = true
@@ -271,8 +294,10 @@ export class Launcher {
     attempt.stage = "workspace"
     const listing = await get("navigation")
     const current = reconcileWorkspace(attempt, listing)
+    if (plan.side) await this.#api.sides.verify(plan.side, listing, plan.worktree)
     this.#checkFiles(attempt)
     if (current.kind === "existing") return listing
+    if (plan.side) this.#api.sides.requireRoom(plan.side, listing)
     return this.#createWorkspace(attempt, listing.eventCursor, current.checkout)
   }
 
@@ -280,23 +305,30 @@ export class Launcher {
     const { get, post } = this.#api
     const { plan } = attempt
     attempt.stage = "workspace"
-    const body = workspaceBody(plan)
+    const body = plan.side ? sideBody(plan) : workspaceBody(plan)
     attempt.creation = { kind: "pending", before, cursor: before, checkout }
-    const response = await post("workspaces", body)
+    const response = await post(plan.side ? "sessions" : "workspaces", body)
     try {
-      verifyWorkspace(plan, response)
+      if (plan.side) verifySideReceipt(plan, response)
+      else verifyWorkspace(plan, response)
     } catch (cause) {
       throw new WorkspaceConflict("Unexpected workspace creation response", { cause })
     }
-    attempt.creation = {
-      ...attempt.creation,
-      kind: "confirmed",
-      identity: openingIdentity(response)
+    if (plan.side) {
+      attempt.creation.kind = "observed"
+      attempt.creation.sessionCreated = response.createdAt
+    } else {
+      attempt.creation = {
+        ...attempt.creation,
+        kind: "confirmed",
+        identity: openingIdentity(response)
+      }
     }
 
     attempt.stage = "open"
     const fresh = await get("navigation")
     reconcileWorkspace(attempt, fresh)
+    if (plan.side) await this.#api.sides.verify(plan.side, fresh, plan.worktree)
     return fresh
   }
 
@@ -319,6 +351,14 @@ export class Launcher {
       },
       key.prompt.files
     )
+    if (plan.side) {
+      if (status === "blocked" && !(await delivery.retainOpening(opened.route, key.ticket))) {
+        opened.cancel()
+        return { delivery: "blocked", reason: "owner" }
+      }
+      opened.confirm()
+      return { key: plan.workspace, side: opened.side, delivery: status }
+    }
     return { workspace: opened.workspace, before: opened.before, delivery: status }
   }
 }

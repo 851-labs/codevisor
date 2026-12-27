@@ -31,6 +31,7 @@ namespace codevisor
     page: Option<Reply> = .None
     split: Option<Reply> = .None
     new_tab: str = ""
+    side_chat: bool = false
     preview: bool = false
     activity: Option<Reply> = .None
     tools: bool = false
@@ -122,6 +123,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         if !bot_frame(mut s, list, frame.page) { return false }
     } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
     if frame.split is .Some(other) && !install_frame_split(mut s, frame, other) { return false }
+    if frame.side_chat && frame.new_tab.is_empty() { return false }
     if !frame.new_tab.is_empty() && !tab_frame(mut s, frame) { return false }
     if frame.go_to_line { return frame.find is .None && viewing_file(s) && editor_capture(s, frame) }
     if frame.find is .Some(query) { return find_capture(s, frame, query) }
@@ -359,6 +361,7 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 n
         if state.lightbox.image.is_none() { return 3u8 }
     }
     let scene = frame_scene(frame)
+    if frame.side_chat { let _ = scene.eph.focus_to(draft_id(state.active_draft)) }
     let reading = Reading {}
     let kind = draw_page(mut reading, mut state, mut scene, mut window)
     if frame.find is .Some(query) {

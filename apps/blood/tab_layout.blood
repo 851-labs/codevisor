@@ -70,7 +70,10 @@ fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
         if existing is .Some || tab.kind != target.kind || target.folder != tab.folder { return }
         existing = .Some(k)
     }
-    if existing is .None && (target.kind != "file" || target.folder != w.tabs[j].folder) { return }
+    if existing is .None {
+        if target.folder != w.tabs[j].folder { return }
+        if target.kind != "file" && !(target.kind == "side" && target.id == "side-draft:${s.generation + 1}" && side_available(w, target.folder)) { return }
+    }
     let workspace = w.id.clone()
     let previous = std.mem.replace(mut s.split, .None)
     forget_split(mut s.layouts, workspace, route)
@@ -91,6 +94,7 @@ fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
         else { leave_split(mut s) }
     }
     s.focus_launch = .Some(s.generation)
+    if side_index(s) is .Some { focus_opened(mut s, mut cmds) }
     cmds.after(std.time.millis(0), .Poll)
 }
 
@@ -105,7 +109,15 @@ fn tab_frame(mut s: State, frame: Frame) -> bool {
         "below" => TabPlacement.Below
         _ => return false
     }
-    add_new_tab(mut s, placement)
+    if !add_new_tab(mut s, placement) { return false }
+    if !frame.side_chat { return true }
+    let .Some(page) = s.reader.blank else { return false }
+    if page.visible.is_empty() || page.choices[page.visible[0]].stage != .Side { return false }
+    let action = TabAction.Pick { version: page.version, index: 0 }
+    let generation = s.generation
+    let cmds = ui.Cmds.new<Msg>()
+    open_tab_action(mut s, generation, move action, mut cmds)
+    side_index(s) is .Some && s.opening is .None
 }
 
 fn new_tab_keys(s: State, mut v: ui.View<Msg>) {

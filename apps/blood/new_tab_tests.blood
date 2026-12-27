@@ -1,6 +1,6 @@
 namespace codevisor
 
-priv fn picker_workspace() -> State {
+fn picker_workspace() -> State {
     let w = Workspace {
         id: "workspace", name: "Code", project: "Project"
         home: .Some(Tab { id: "home", title: "Main", folder: "tree:1" })
@@ -22,7 +22,7 @@ priv fn tab_input(mut s: State, move action: TabAction) {
     let _ = on(mut s, move event, ui.Cmds.new<Msg>())
 }
 
-priv fn pick_visible(mut s: State, title: str) {
+fn pick_visible(mut s: State, title: str) {
     let .Some(menu) = s.reader.blank else { assert false; return }
     for i in 0..menu.visible.len() {
         if menu.choices[menu.visible[i]].title == title {
@@ -206,7 +206,7 @@ test "a short vertical split fits a whole file row and leaves room to return to 
 test "switching to an existing side conversation keeps both drafts independent" {
     let s = picker_workspace()
     assert add_new_tab(mut s, .Right)
-    pick_visible(mut s, "Side Chat")
+    pick_visible(mut s, "Open Chat")
     pick_visible(mut s, "Side discussion")
     assert s.reader.wanted == "side" && s.tab == .Some(1)
     assert s.split is .Some(pair) && pair.peer.wanted == "home"

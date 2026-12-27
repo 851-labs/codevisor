@@ -279,6 +279,11 @@ export class Selections {
     return item
   }
 
+  forgetUpload(id, fileId) {
+    const item = this.#items.get(id)
+    if (item?.receipt?.fileId === fileId) item.receipt = undefined
+  }
+
   async upload(ids) {
     if (!this.#send || !this.valid(ids)) throw new Error("Unavailable attachments")
     const attachments = []

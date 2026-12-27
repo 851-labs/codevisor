@@ -197,7 +197,7 @@ fn find_composing(s: State) -> bool {
 
 priv fn editor_can_dismiss_find(s: State) -> bool {
     if !s.sources.interaction.focused || find_composing(s) { return false }
-    if s.sources.closing is .Some || s.settings.prompt != .None { return false }
+    if s.closing is .Some || s.settings.prompt != .None { return false }
     find_open(s) && source_index(s) is .Some
 }
 

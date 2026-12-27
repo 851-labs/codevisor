@@ -1,0 +1,120 @@
+namespace codevisor
+
+struct Reader {
+    blank: Option<TabPage> = .None
+    line: u64 = 0
+    wanted: str = ""
+    lookup: str = ""
+    pending: bool = false
+    superseded: bool = false
+    refresh: bool = false
+    scheduled: bool = false
+    earlier: str = ""
+    earlier_error: bool = false
+    prepended: bool = false
+    rechecks: u64 = 0
+    reply: Option<Reply> = .None
+}
+
+fn Reader.target(r: Reader) -> view str from { r } {
+    if r.wanted.starts_with("side-draft:") { return r.lookup }
+    r.wanted
+}
+
+fn Reader.set_target(mut r: Reader, move value: str) {
+    if r.wanted.starts_with("side-draft:") { r.lookup = move value }
+    else { r.wanted = move value }
+}
+
+fn request(mut s: State) {
+    leave_split(mut s)
+    s.reader.blank = .None
+    defer reopen_split(mut s)
+    s.sources.interaction = SourceInteraction {}
+    record_destination(mut s)
+    if s.inspection.status == .Checking { s.inspection.status = .Queued }
+    close_picture(mut s)
+    if s.menu is .File { s.menu = .Closed }
+    let pending = s.activity.read.pending
+    s.activity = Activity { read: Reader { pending, superseded: pending } }
+    s.link_target = ""
+    s.copies.active.clear()
+    s.highlight = .None
+    s.jump_visible = false
+    s.jump_requested = false
+    s.reader.line = 0
+    s.generation += 1
+    s.reader.scheduled = false
+    s.reader.earlier = ""
+    s.reader.earlier_error = false
+    s.reader.prepended = false
+    s.reader.refresh = false
+    s.reader.rechecks = 0
+    s.reader.superseded = s.reader.pending
+    s.reader.wanted = ""
+    s.reader.lookup = ""
+    s.reader.reply = .None
+    defer switch_find(mut s)
+    defer switch_draft(mut s)
+    defer sync_files(mut s)
+    if s.bots {
+        s.reader.wanted = bot_target(s)
+        return
+    }
+    let .Some(i) = s.workspace else { return }
+    if s.navigation.workspaces[i].archived {
+        if archived_tab(s.navigation.workspaces[i], s.tab) is .Some(tab) { s.reader.wanted = tab.id.clone() }
+        return
+    }
+    if s.tab is .Some(j) {
+        let tab = s.navigation.workspaces[i].tabs[j]
+        if tab.kind == "file" || tab.kind == "chat" || tab.kind == "new-tab" || tab.kind == "side" {
+            s.reader.wanted = tab.id.clone()
+            if tab.kind == "new-tab" { install_tab_page(mut s) }
+        }
+    } else if s.navigation.workspaces[i].home is .Some(home) {
+        s.reader.wanted = home.id.clone()
+    }
+}
+
+fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if r.blank is .Some { pump_tab(mut r, requests, replies, tick, mut cmds); return }
+    if r.pending {
+        if !tick { return }
+        if replies.try_recv() is .Ok(reply) {
+            r.pending = false
+            if r.superseded && r.wanted.starts_with("side-draft:") && r.target().is_empty() {
+                r.superseded = false
+                return
+            }
+            if !r.superseded {
+                let keep = r.reply is .Some(old) && old.ok && old.route == r.target() &&
+                    (!reply.ok || reply.route != r.target() || old.cursor > reply.cursor)
+                if !r.earlier.is_empty() {
+                    r.earlier_error = keep || !reply.ok || reply.route != r.target() || reply.before == r.earlier
+                    r.prepended = !r.earlier_error
+                    r.earlier = ""
+                    if r.earlier_error { return }
+                }
+                if !keep && reply.route == r.target() {
+                    r.reply = .Some(move reply)
+                } else if !keep {
+                    r.reply = .Some(Reply { route: r.target().to_owned(), ok: false })
+                }
+            }
+        }
+    }
+    if !r.pending && !r.target().is_empty() && (r.reply is .None || r.refresh) {
+        r.refresh = false
+        let query = if r.earlier.is_empty() { r.target().to_owned() } else { "${r.target()}:${r.earlier}" }
+        r.pending = requests.try_send(move query) is .Ok
+        if !r.pending && !r.earlier.is_empty() {
+            r.earlier_error = true
+            r.earlier = ""
+            return
+        }
+        r.superseded = false
+        if !r.pending { r.reply = .Some(Reply { route: r.target().to_owned(), ok: false }) }
+    }
+    if r.pending { cmds.after(std.time.millis(32), .Poll) }
+}

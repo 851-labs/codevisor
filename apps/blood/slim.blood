@@ -37,7 +37,7 @@ priv fn slim_field(s: State, field: Prompt, width: f32, mut v: ui.View<Msg>) {
     let notice = composer_notice(s, field, send)
     let status: f32 = if notice is .Hidden { 0.0 } else { 20.0 }
     let text_width = width - SLIM_INSET * 2.0
-    let strip = attachment_height(s, field)
+    let strip = attachment_height(s, field, s.active_draft)
     let room = slim_room(s, v.width(), v.height(), strip, status)
     let layout = draft_layout(mut v, field, text_width, room)
     let pad = slim_padding(layout.count, strip)
@@ -51,7 +51,7 @@ priv fn slim_field(s: State, field: Prompt, width: f32, mut v: ui.View<Msg>) {
         }
         v.col("content", ui.Box { pad, style }) { mut v =>
             if strip > 0.0 {
-                attachment_strip(s, field, text_width, strip, mut v)
+                attachment_strip(s, s.active_draft, field, text_width, strip, mut v)
                 v.spacer("below-files", .Fill, .Fixed(SLIM_GAP))
             }
             prompt_view(s, field, layout, "Message", send, mut v)

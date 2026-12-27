@@ -1,7 +1,7 @@
 namespace codevisor
 
 @derive(Copy, Eq) enum TabPlacement { Tab, Right, Below }
-@derive(Copy, Eq) enum TabStage { Options, Chats, Browser, Terminal, Files }
+@derive(Copy, Eq) enum TabStage { Options, Side, Chats, Browser, Terminal, Files }
 
 enum TabAction {
     Open { placement: TabPlacement }
@@ -92,6 +92,10 @@ fn TabPage.step(mut page: TabPage, next: bool) {
 
 fn new_tab_page(w: Workspace, folder: str, companion: str) -> TabPage {
     let page = TabPage { folder: folder.clone() }
+    let side = side_available(w, folder)
+    if side {
+        page.choices.push(TabOption { stage: .Side, title: "Side Chat", glyph: "text.bubble", alias: "New Chat" })
+    }
     for stage in [TabStage.Chats, TabStage.Browser, TabStage.Terminal, TabStage.Files] {
         if stage == .Files {
             if !folder.is_empty() {
@@ -102,7 +106,7 @@ fn new_tab_page(w: Workspace, folder: str, companion: str) -> TabPage {
         let choices = tab_targets(w, stage, folder, companion)
         if choices.is_empty() { continue }
         if stage == .Chats {
-            page.choices.push(TabOption { stage, title: "Side Chat", glyph: "text.bubble", alias: "Chat" })
+            page.choices.push(TabOption { stage, title: "Open Chat", glyph: "text.bubble", alias: "Chat" })
         } else if stage == .Browser {
             page.choices.push(TabOption { stage, title: "Browser", glyph: "globe" })
         } else {
@@ -182,6 +186,11 @@ fn open_tab_action(mut s: State, generation: u64, move action: TabAction, mut cm
                         page.folders.push(tab.id.clone())
                         page.request()
                     } else { selection = .Some(tab.clone()) }
+                } else if row.stage == .Side && side_available(w, page.folder) {
+                    selection = .Some(Tab {
+                        id: "side-draft:${s.generation + 1}", kind: "side", title: "New Chat"
+                        folder: page.folder.clone(), return_to: w.tabs[j].return_to.clone()
+                    })
                 } else if row.stage == .Files {
                     page.stage = .Files
                     page.folders.push(page.folder.clone())

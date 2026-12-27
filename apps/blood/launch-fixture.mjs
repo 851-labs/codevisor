@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { chat } from "./delivery-fixture.mjs"
 import { Inspector } from "./inspector.mjs"
 import { liveActions } from "./live.mjs"
 import { localProjects } from "./project-choices.mjs"
 import { opening } from "./reader.mjs"
+import { sideTargets } from "./side-targets.mjs"
 import { projectCatalog, projectNavigation, verifyTab } from "./worktree.mjs"
 
 export const serverId = "local"
@@ -14,9 +16,11 @@ export const createdAt = "2026-02-16T09:00:00Z"
 export function fixture(t, files, { harness = "local-1", parameters = [], ...options } = {}) {
   const data = launchState(t, options, harness)
   data.models.harnesses[0].configOptions.push(...structuredClone(parameters))
+  if (options.side) existingWorkspace(data, options.side)
   const { live, routes, ticket } = connect(data, files)
   const choice = {
     project: "project",
+    ...(options.side && { workspace: data.nav.workspaces[0].id, run_location: "sideChat" }),
     harness,
     model: "large",
     effort: "high",
@@ -79,6 +83,37 @@ function initialNavigation(path, { git, defaultRunLocation, repoKey }) {
   }
 }
 
+function existingWorkspace(data, mode) {
+  let path = data.path
+  if (mode === "managed") {
+    path = join(data.directory, "original")
+    mkdirSync(path)
+    data.worktree = {
+      id: "worktree",
+      serverId,
+      projectId: "project",
+      path,
+      createdAt,
+      name: "original",
+      branch: "branch"
+    }
+  }
+  const { navigation } = chat(path)
+  const id = "ac123742-5b9e-45e3-b1b9-9985eb507e80"
+  Object.assign(navigation.workspaces[0], { id })
+  for (const row of [...navigation.sessions, ...navigation.panes]) row.workspaceId = id
+  if (mode === "managed") {
+    const { name, id: worktreeId } = data.worktree
+    Object.assign(navigation.checkouts[0], { worktreeId, worktreeName: name })
+    navigation.sessions[0].worktreeName = name
+    Object.assign(navigation.projects[0].locations[0], {
+      folderPath: data.path,
+      isGitRepository: true
+    })
+  }
+  data.nav = navigation
+}
+
 function connect(data, files) {
   const info = { kind: "local", id: serverId, machineId: "mac" }
   const navigation = structuredClone(data.nav)
@@ -86,12 +121,16 @@ function connect(data, files) {
   const { routes, ...view } = projectNavigation(info, navigation)
   view.projects = localProjects(info, navigation)
 
+  const inspector = new Inspector(view.workspaces, routes)
+  const sides = sideTargets(serverId, (route) => get(data, route))
+  for (const row of view.workspaces) sides.register(row, navigation)
   const live = liveActions({
+    sides,
     info,
     navigation,
     view,
     routes,
-    inspector: new Inspector(view.workspaces, routes),
+    inspector,
     projectNavigation,
     verifyTab,
     catalog: () => catalog,
@@ -99,6 +138,7 @@ function connect(data, files) {
     get: (route) => get(data, route),
     post: (route, body) => post(data, route, body)
   })
+  Object.assign(data, { sides, view })
   return { live, routes, ticket: view.launch }
 }
 
@@ -126,6 +166,7 @@ function capabilities(id) {
 async function get(data, route) {
   data.reads.push(route)
   if (route === "projects") return structuredClone(data.nav.projects)
+  if (route === "projects/project/worktrees") return [structuredClone(data.worktree)]
   if (route.startsWith("capabilities?")) {
     const cwd = new URLSearchParams(route.slice("capabilities?".length)).get("cwd")
     data.inspections.push(cwd)
@@ -146,6 +187,7 @@ async function post(data, route, body) {
   if (route === "projects/scratch") return scratch(data, body.id)
   if (route === "projects/project/worktree-setups") return setup(data, body.id)
   if (route === "workspaces") return createWorkspace(data, body)
+  if (route === "sessions") return createSide(data, body)
   if (route === "sessions/" + data.session?.id + "/prompt") {
     await data.prompt?.(body)
     return {
@@ -183,6 +225,27 @@ async function setup(data, id) {
 
 function completed(worktree) {
   return { state: "completed", worktreeId: worktree.id, worktree: structuredClone(worktree) }
+}
+
+async function createSide(data, body) {
+  if (data.failCreate) throw Error("not created")
+  const prior = data.nav.sessions.find((s) => s.id === body.id)
+  if (prior) return structuredClone(prior)
+  const { response, page } = addSide(data.nav, body)
+  data.session = response.session
+  data.page = page
+  if (data.worktree) data.page.setupActivities = [setupActivity(data.worktree)]
+  await data.create?.(response)
+  return structuredClone(data.session)
+}
+
+export function addSide(navigation, body) {
+  const pane = { id: body.id, title: body.title }
+  const response = present({ session: body, pane }, navigation.checkouts[0])
+  navigation.sessions.push(response.session)
+  navigation.panes.push(response.pane)
+  navigation.eventCursor++
+  return { response, page: deferred(response.session) }
 }
 
 async function createWorkspace(data, body) {

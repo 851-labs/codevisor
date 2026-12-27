@@ -225,3 +225,31 @@ test("an inspector reply for a different checkout cannot be displayed", async ()
   await assert.rejects(frameData(values, navigation, open), /checkout is unavailable/)
   assert.deepEqual(reads, [fileId, "tree:1"])
 })
+
+test("a local side draft is captured without creating a session in any placement", async () => {
+  for (const mode of ["tab", "right", "below"]) {
+    const { frame } = plan(...selectedChat, "--side-chat", mode)
+    const row = { ...workspace(), side_project: "project" }
+    const navigation = { workspaces: [row] }
+    const page = { route: sessionId, ok: true, lines: [] }
+    const { open, reads } = reader({ [sessionId]: page })
+    const result = await frameData(frame, navigation, open)
+    assert.equal(result.new_tab, mode)
+    assert.equal(result.side_chat, true)
+    assert.deepEqual(reads, [sessionId])
+    assert.equal(navigation.workspaces[0].tabs.length, 1)
+  }
+})
+
+test("side draft capture rejects ambiguous selectors and an unverified checkout before reads", async () => {
+  assert.throws(() => plan(...request, "--side-chat", "tab"))
+  assert.throws(() => plan(...selectedChat, "--side-chat", "right", "--side-chat", "tab"))
+  assert.throws(() => plan(...selectedChat, "--side-chat", "down"))
+  for (const row of [workspace(), { ...workspace(), home: undefined, side_project: "project" }]) {
+    const { frame } = plan("--worktree", "--tab", fileId, "--side-chat", "right")
+    await assert.rejects(
+      frameData(frame, { workspaces: [row] }, assert.fail),
+      /active local workspace/
+    )
+  }
+})
