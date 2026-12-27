@@ -5,7 +5,7 @@ import SwiftUI
 extension ComposerBar {
   private static let botFieldInset: CGFloat = 6
   private static let botTextLeadingInset: CGFloat = 16
-  private static let botFieldCornerRadius: CGFloat = 20
+  private static let botFieldShape = RoundedRectangle(cornerRadius: 20)
   private static let botAttachDiameter: CGFloat = 40
   private static let botSendSize = CGSize(width: 38, height: 28)
   private static let botEditorMinHeight: CGFloat = 28
@@ -56,9 +56,10 @@ extension ComposerBar {
     .padding(.leading, Self.botTextLeadingInset)
     .padding(.trailing, Self.botFieldInset)
     .padding(.vertical, Self.botFieldInset)
+    .clipShape(Self.botFieldShape)
     .animation(Motion.quick(reduceMotion: reduceMotion), value: hasDraft)
     .composerGlassSurface(
-      shape: RoundedRectangle(cornerRadius: Self.botFieldCornerRadius),
+      shape: Self.botFieldShape,
       id: .composer,
       in: glassNamespace
     )
