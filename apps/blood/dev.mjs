@@ -171,6 +171,7 @@ if (["check", "test", "lint"].includes(command)) {
             submit: client.submit,
             start: client.start,
             favorite: picker.change,
+            pin: client.pin,
             toggle: client.toggle
           })
         else run(binary, ["--snapshot"], input)

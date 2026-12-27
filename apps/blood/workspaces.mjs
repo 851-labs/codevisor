@@ -180,7 +180,7 @@ function closedChat(workspace, candidates = []) {
   return assigned.find((session) => session.id === workspace.mainSessionId)
 }
 
-function ownedChat(session) {
+export function ownedChat(session) {
   return (
     !session.isDetached &&
     validId(session.createdByAgentId) &&

@@ -9,10 +9,12 @@ import { readDetails } from "./info-panel.mjs"
 import { Inspector } from "./inspector.mjs"
 import { frameCapabilities } from "./launch-config.mjs"
 import { chatPictures } from "./picture-sources.mjs"
+import { pinPanel } from "./pin-panel.mjs"
 import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
+import { workspacePins } from "./workspace-pins.mjs"
 import { display, projectNavigation, unique } from "./workspaces.mjs"
 
 export { projectNavigation }
@@ -106,9 +108,10 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
   if (frame && (live || manageHarnesses)) throw new Error("Frames require a read-only worktree")
   const record = worktreeRecord(repo)
   const before = await verify(record)
-  const [navigation, sections, profiles] = await Promise.all([
+  const [navigation, sections, preferences, profiles] = await Promise.all([
     read(record.port, "navigation"),
     read(record.port, "sync/workspace-sections").catch(() => null),
+    read(record.port, "sync/client-preferences", 2 * 1024 * 1024).catch(() => null),
     read(record.port, "sandbox-profiles", 1024 * 1024)
       .then(hasSandboxChoices)
       .catch(() => false)
@@ -119,6 +122,14 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
   const { routes, ...view } = projectNavigation(after, navigation)
   view.observed_ms = Date.now()
   view.has_sandbox_choices = profiles
+  const pins = pinPanel({
+    info: after,
+    navigation,
+    view,
+    preferences,
+    store: workspacePins(repo),
+    get: frame ? undefined : checkedRead
+  })
   view.workspaces = groupedWorkspaces(view.workspaces, sections)
   const inspector = new Inspector(view.workspaces, routes)
   async function checkMachine() {
@@ -194,6 +205,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
       projectNavigation,
       verifyTab,
       sidebar,
+      pins,
       catalog: () => catalog,
       get: checkedRead,
       async post(path, body) {
@@ -340,6 +352,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     favicon,
     submit: delivery?.submit.bind(delivery),
     start: actions?.start,
+    pin: frame ? undefined : pins.change,
     toggle: manageHarnesses ? harnesses.change : undefined,
     async close() {
       stop.abort()

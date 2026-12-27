@@ -10,6 +10,7 @@ enum Msg {
     ChooseFiles { target: Option<u64>, images: bool }
     RemoveAttachment { target: Option<u64>, id: str }
     HideFileWarning
+    HidePinWarning
     Commands { action: CommandAction }
     ToggleSidebar
     ResizePanels { width: f32 }
@@ -112,6 +113,7 @@ struct State {
     menu: Menu = .Closed
     picker: Picker = Picker {}
     favorite: Option<FavoriteWrite> = .None
+    pin: Option<PinWrite> = .None
     management: HarnessPanel = HarnessPanel {}
     model_hint: Option<ModelHint> = .None
     discovery: Discovery = .Offline
@@ -244,6 +246,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if target is .Some(i) { page_files(mut s.drafts[i].field, next) }
             else { page_files(mut s.draft, next) }
         }
+        .HidePinWarning => s.navigation.pin_error = false
         .HideFileWarning => s.attachments.warning = ""
         .Start { revision, ticket } => start_chat(mut s, revision, ticket, mut cmds)
         .RetryStart { ticket } => resume_start(mut s, ticket)
@@ -297,9 +300,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 priv fn content(s: State, mut v: ui.View<Msg>) {
     let width = v.width()
     let height = v.height()
-    let compact = inspector_collapsed(s, width)
-    let inspector = s.files_panel.visible && !compact
-    let drawer = s.drawer == .Inspector && s.files_panel.visible && compact
+    let narrow = inspector_collapsed(s, width)
+    let inspector = s.files_panel.visible && !narrow
+    let drawer = s.drawer == .Inspector && s.files_panel.visible && narrow
     let visible = s.sidebar && !sidebar_collapsed(s, width)
     let inset: f32 = if visible { 270.0 } else { 0.0 }
     let detail: f32 = if inspector { 260.0 } else { 0.0 }
@@ -308,6 +311,12 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     v.row("content", ui.Box { h: .Fill, style: root }) { mut v =>
         if visible { sidebar(s, false, mut v) }
         v.col("main", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            if s.navigation.pin_error {
+                let message = "Couldn’t access saved workspace pins"
+                compact(mut v, "pin-error", message, 12.0, ui.FACE_REGULAR, main_width - 16.0, s.colors.destructive)
+                v.on_click(.HidePinWarning)
+                v.describe_click_label("${message}. Dismiss")
+            }
             if s.bots {
                 bot_conversation(s, visible, main_width, mut v)
             } else {

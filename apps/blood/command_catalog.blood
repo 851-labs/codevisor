@@ -2,6 +2,7 @@ namespace codevisor
 
 @derive(Copy, Eq) enum CommandTarget {
     NewChat
+    Pin { pinned: bool }
     Sidebar
     Inspector
     Panel { section: Section }
@@ -31,6 +32,7 @@ struct CommandChoice {
 
 fn command_catalog(s: State) -> Vec<CommandChoice> {
     let items = Vec.new<CommandChoice>()
+    pin_command(s, mut items)
     items.push(CommandChoice {
         group: "General", title: "New Chat", glyph: "square.and.pencil"
         keys: "⌘N", target: .NewChat
@@ -48,7 +50,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
             })
         }
     }
-    for i in 0..s.navigation.workspaces.len() {
+    for i in workspace_order(s.navigation) {
         let w = s.navigation.workspaces[i]
         if w.id.is_empty() { continue }
         items.push(CommandChoice {

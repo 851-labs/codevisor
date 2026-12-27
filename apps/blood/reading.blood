@@ -11,6 +11,7 @@ struct Reading {
     visible: bool = false
     revealed: u64 = 0
     sidebar: str = ""
+    pinned: bool = false
     opening_bottom: Option<f32> = .None
 }
 
@@ -122,8 +123,10 @@ fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> b
         let w = s.navigation.workspaces[i]
         if s.tab is .Some(j) { w.tabs[j].id } else { w.id }
     } else { "new" }
-    if reading.sidebar == key { return false }
+    let pinned = !s.bots && s.workspace is .Some(i) && has_pin(s.navigation.pinned, s.navigation.workspaces[i].id)
+    if reading.sidebar == key && reading.pinned == pinned { return false }
     let .Some(changed) = reveal_row(port, key, 8.0, false, mut scene) else { return false }
+    reading.pinned = pinned
     reading.sidebar = key.clone()
     changed
 }
