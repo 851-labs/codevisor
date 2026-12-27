@@ -22,6 +22,15 @@ pub(in crate::desk::sidebar) struct RowIcon {
 }
 
 impl RowIcon {
+    pub fn render(&self, symbol: desktop_icons::Symbol) -> gpui::AnyElement {
+        match symbol {
+            desktop_icons::Symbol::System(name, fallback) => {
+                self.symbol(name, fallback).into_any_element()
+            }
+            other => other.icon(self.glyph.into()).into_any_element(),
+        }
+    }
+
     pub fn symbol(&self, name: &'static str, fallback: IconName) -> SystemIcon {
         let side = if cfg!(target_os = "macos") {
             self.slot

@@ -7,6 +7,7 @@ import { launchPacket } from "./typography.mjs"
 
 export const frameOptions = {
   tab: { type: "string" },
+  preview: { type: "boolean" },
   follow: { type: "string" },
   worked: { type: "string" },
   "above-bottom": { type: "string" },
@@ -40,7 +41,13 @@ export async function frameData(values, navigation, open) {
   }
   if (values.tools && !values.worked)
     throw new Error("Choose an activity with --worked before expanding its tools.")
-  if (values.tab == null && !values.inspector && values.follow == null && values.worked == null)
+  if (
+    values.tab == null &&
+    !values.inspector &&
+    !values.preview &&
+    values.follow == null &&
+    values.worked == null
+  )
     return frame
   if (values.worked != null && values.follow != null)
     throw new Error("Choose one activity or file link")
@@ -53,6 +60,13 @@ export async function frameData(values, navigation, open) {
   if (candidates.length !== 1 || !["file", "chat"].includes(tab.kind ?? "chat"))
     throw new Error("Choose one active chat or file")
   if (offset != null && tab.kind === "file") throw new Error("Scrolling needs a chat tab.")
+  if (values.preview) {
+    if (tab.kind !== "file" || !["md", "markdown", "mdx"].includes(tab.format))
+      throw new Error("Preview needs an open Markdown file.")
+    frame.preview = true
+  }
+  if (tab.kind === "file" && values.follow != null && !values.preview)
+    throw new Error("Open the Markdown preview before following a file link.")
   if (values.inspector && !tab.folder) throw new Error("This tab has no local checkout")
   frame.page = await open(tab.id)
   if (!frame.page.ok || frame.page.route !== tab.id) throw new Error("This tab is unavailable")

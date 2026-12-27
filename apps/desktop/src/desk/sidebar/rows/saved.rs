@@ -1,6 +1,5 @@
 use super::{
-    Desk, Frame, Id, Key, RowDetail, ServerState, SidebarButton, groups::Saved, sidebar_row,
-    starting,
+    Desk, Frame, Key, SidebarButton, groups::Saved, machine_detail, sidebar_row, starting,
 };
 use crate::desk::DeskEvent;
 use desktop_ui::icon;
@@ -12,8 +11,8 @@ impl Desk {
     pub(super) fn saved_row(
         &self,
         saved: &Saved<'_>,
-        group: &Id,
-        state: &ServerState,
+        show_project: bool,
+        show_machine: bool,
         frame: &mut Frame<'_>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
@@ -31,17 +30,12 @@ impl Desk {
         } else {
             offer.status()
         };
-        let mut details = vec![status];
-        for field in &state.row_details {
-            let text = match field {
-                RowDetail::Machine if !group.machine_group() => offer.machine.as_str(),
-                RowDetail::Project if !matches!(group, Id::Project(_)) => row.project_name.as_str(),
-                _ => continue,
-            };
-            if !text.is_empty() && !details.contains(&text) {
-                details.push(text);
-            }
-        }
+        let project = &row.project_name;
+        let subtitle = if show_project && !project.is_empty() && project != status {
+            format!("{status} · {project}")
+        } else {
+            status.to_owned()
+        };
         let mark = if busy {
             starting(cx)
         } else {
@@ -61,11 +55,22 @@ impl Desk {
         let line = sidebar_row(
             format!("saved-workspace-{}-{device}-{}", device.len(), row.id),
             &row.title,
-            details.join(" · "),
+            subtitle,
             false,
             mark,
             cx,
         );
+        let line = line.when(show_machine, |line| {
+            let owner = offer.owner();
+            let symbol = self.sidebar_symbols.symbol(owner, None);
+            line.child(machine_detail(
+                &owner.server,
+                &offer.machine,
+                symbol,
+                &row.id,
+                cx,
+            ))
+        });
         let label = if busy {
             format!("Connecting to {} on {}", row.title, offer.machine)
         } else if offer.connectable && request.archived() {

@@ -139,25 +139,29 @@ fn sidebar(s: State, mut v: ui.View<Msg>) {
 }
 
 fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
-    let left: f32 = if visible && viewing_file(s) { 20.0 } else { 12.0 }
+    let file = viewing_file(s)
+    let left: f32 = if visible && file { 20.0 } else { 12.0 }
+    let gap: f32 = if file { 6.0 } else { 11.0 }
     let inspector = !s.files_panel.root.is_empty() && !s.files_panel.visible
-    v.row("header", ui.Box { h: .Fixed(52.0), pad: ui.Insets { left, right: 7.0, bottom: 1.0 }, gap: 11.0, align: .Center }) { mut v =>
+    let bottom: f32 = if file { 0.0 } else { 1.0 }
+    v.row("header", ui.Box { h: .Fixed(52.0), pad: ui.Insets { left, right: 7.0, bottom }, gap, align: .Center }) { mut v =>
         if !visible {
-            v.spacer("traffic", .Fixed(72.0), .Fill)
+            v.spacer("traffic", .Fixed(83.0 - gap), .Fill)
             panel_toggle(mut v)
+            if file { v.spacer("indent", .Fixed(19.0 - 2.0 * gap), .Fill) }
         }
         let title = destination_title(s)
         let buttons: f32 = if inspector { 60.0 } else { 0.0 }
-        let inset: f32 = buttons + if visible { 24.0 } else { 156.0 }
-        if viewing_file(s) {
-            compact(mut v, "title", title, 13.0, ui.FACE_SEMIBOLD, std.num.min(260.0, available - inset), 0x272727)
+        let inset: f32 = buttons + if visible { 28.0 } else { 156.0 }
+        if file {
+            let reserved: f32 = if can_preview(s) { 93.0 } else { 53.0 }
+            compact(mut v, "title", title, 13.0, ui.FACE_BOLD, std.num.min(260.0, available - inset - reserved), 0x272727)
         } else {
             let color: u32 = if s.workspace is .Some { 0x4d4d4d } else { 0x272727 }
             compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, available - inset, color)
         }
-        if inspector {
-            v.space()
-            v.row("inspector", ui.Box.hug()) { mut v => panel_button(mut v, true) }
-        }
+        if inspector || file { v.space() }
+        if file { file_controls(s, mut v) }
+        if inspector { v.row("inspector", ui.Box.hug()) { mut v => panel_button(mut v, true) } }
     }
 }

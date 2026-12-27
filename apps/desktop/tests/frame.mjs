@@ -18,6 +18,14 @@ function paths(t) {
 test("frames default to a fresh worktree New Chat with bounded dimensions", (t) => {
   const [, out] = paths(t)
   const args = ["--worktree", "--output", out]
+  const file = frameOptions([...args, "--tab", "file:" + tab, "--inspector"], local)
+  assert.equal(file.spec.file, tab)
+  assert.equal(file.spec.tab, undefined)
+  assert.equal(file.spec.inspector, true)
+  assert.equal(
+    frameOptions([...args, "--tab", "file:" + tab, "--preview"], local).spec.preview,
+    true
+  )
   assert.deepEqual(frameOptions(args, local), {
     build: true,
     layout: undefined,
@@ -102,6 +110,10 @@ test("frames require explicit use of this checkout and never overwrite existing 
     ["--server", "https://example.invalid"],
     ["--profile", "default"],
     ["--tab", "../x"],
+    ["--tab", "file:../x"],
+    ["--tab", tab, "--preview"],
+    ["--tab", "file:" + tab, "--worked", tab],
+    ["--tab", "file:" + tab, "--above-bottom", "0"],
     ["--tab", tab, "--worked", "wrong"],
     ["--worked", tab],
     ["--tab", tab, "--tools"],

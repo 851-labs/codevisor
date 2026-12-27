@@ -23,6 +23,9 @@ pub(crate) struct Frame {
     pid: u32,
     boot_id: String,
     pub tab: Option<uuid::Uuid>,
+    pub file: Option<uuid::Uuid>,
+    #[serde(default)]
+    pub preview: bool,
     pub worked: Option<uuid::Uuid>,
     pub tools: bool,
     pub above_bottom: u16,
@@ -64,9 +67,17 @@ impl Frame {
         );
         ensure!(self.dimensions.valid(), "Invalid desktop dimensions.");
         ensure!(
-            self.tab.is_some()
-                || (!self.inspector && self.worked.is_none() && self.above_bottom == 0),
-            "The inspector and reading controls need a tab."
+            !self.preview || self.file.is_some(),
+            "Preview needs a file."
+        );
+        ensure!(self.tab.is_none() || self.file.is_none(), "Choose one tab.");
+        ensure!(
+            self.tab.is_some() || self.file.is_some() || !self.inspector,
+            "The inspector needs a tab."
+        );
+        ensure!(
+            self.tab.is_some() || (self.worked.is_none() && self.above_bottom == 0),
+            "The reading controls need a chat."
         );
         ensure!(
             self.worked.is_some() || !self.tools,

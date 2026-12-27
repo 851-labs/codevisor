@@ -120,6 +120,7 @@ struct Reader {
 }
 
 fn request(mut s: State) {
+    if s.menu is .File { s.menu = .Closed }
     let pending = s.activity.read.pending
     s.activity = Activity { read: Reader { pending, superseded: pending } }
     s.link_target = ""

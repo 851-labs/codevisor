@@ -3,6 +3,7 @@ use super::{
     drag::Target,
     groups::{Group, Id},
     keyboard::{Controls, SidebarButton},
+    rows::LEADING,
 };
 use crate::desk::{
     fleet::{PeerAction, PeerTarget},
@@ -41,23 +42,23 @@ impl Desk {
                 group.title.as_str(),
                 sandbox_vendor(group.sandbox.map_or("", |profile| &profile.provider)),
             ),
-            Id::Machine(id) if *id == self.machine.id => {
-                (group.title.as_str(), Symbol::Named(IconName::Monitor))
-            }
-            Id::Machine(_) if !group.saved.is_empty() => {
-                (group.title.as_str(), Symbol::Named(IconName::Network))
-            }
-            Id::Machine(id) => self
-                .peers
-                .iter()
-                .find(|peer| peer.machine.id == *id)
-                .map_or(
-                    (
+            Id::Machine(id) => {
+                let symbol = if let Some(saved) = group.saved.first() {
+                    let owner = saved.offer.owner();
+                    (owner.server == *id).then(|| self.sidebar_symbols.symbol(owner, None))
+                } else {
+                    self.sidebar_desks(cx)
+                        .find(|desk| desk.machine.id == *id)
+                        .map(Desk::machine_symbol)
+                };
+                match symbol {
+                    Some(symbol) => (group.title.as_str(), symbol),
+                    None => (
                         "Unknown Machine",
-                        Symbol::Named(IconName::CircleQuestionMark),
+                        Symbol::System("questionmark.circle", IconName::CircleQuestionMark),
                     ),
-                    |peer| (peer.machine.name.as_str(), Symbol::Named(IconName::Monitor)),
-                ),
+                }
+            }
             _ => return div().into_any_element(),
         };
         let id = group.id.clone();
@@ -291,7 +292,7 @@ fn heading_icon(glyph: Symbol, closed: bool, cx: &App) -> Div {
         .child(
             div()
                 .group_hover(HEADER, |s| s.invisible())
-                .child(glyph.icon(13.)),
+                .child(LEADING.render(glyph)),
         )
         .child(
             row()

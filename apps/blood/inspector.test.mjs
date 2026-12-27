@@ -99,6 +99,36 @@ test("selecting an already open document reuses the same tab on its checkout", (
   assert.equal(listing.entries[0].id, file.id)
 })
 
+test("Markdown link targets stay inert until selected and resolve beside the source", (t) => {
+  const { root, files, routes, key } = fixture(t)
+  const dir = join(root, "docs")
+  mkdirSync(dir)
+  const path = join(dir, "a.md")
+  const content = "[note](note.txt#L3) [private](../private.txt) [web](https://example.org)"
+  writeFileSync(path, content)
+  const folder = files.reply(key, { path: root, entries: [entry(root, "docs", true)] }).entries[0]
+  const tab = files.reply(folder.id, { path: dir, entries: [entry(dir, "a.md")] }).entries[0]
+  const reply = files.reply(tab.id, { path, content })
+  assert.deepEqual(
+    reply.links.map((link) => link.href),
+    ["note.txt#L3"]
+  )
+  const [link] = reply.links
+  assert.equal(link.tab.folder, key)
+  assert.equal(link.line, 3)
+  assert.throws(() => files.request(link.tab.id, routes))
+  const sibling = join(dir, "note.txt")
+  writeFileSync(sibling, "one\ntwo\nthree")
+  assert.equal(
+    files.request(link.tab.id, routes),
+    "fs/document?" + new URLSearchParams({ path: sibling })
+  )
+  assert.throws(() => files.request(link.tab.id, new Map()))
+  rmSync(sibling)
+  symlinkSync(path, sibling)
+  assert.throws(() => files.request(link.tab.id, routes))
+})
+
 test("workspace previews accept only verified inspector roots and retain no link targets or attachment IDs", (t) => {
   const { root, files, routes, key } = fixture(t)
   const links = "links:" + key

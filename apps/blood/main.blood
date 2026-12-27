@@ -24,6 +24,7 @@ enum Msg {
     Follow { route: str, href: str }
     DismissLink
     EntireFile { route: str }
+    PreviewFile { route: str }
     ToggleWorked { key: str }
     ToggleTools { key: str, index: u64 }
     RevealQuote { route: str, row: u64, source: str }
@@ -77,7 +78,10 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 s.jump_requested = true
             }
         }
-        .CopyCode { .. } => ()
+        .CopyCode { .. } => {
+            if s.menu is .File { s.menu = .Closed }
+        }
+        .PreviewFile { route } => toggle_preview(mut s, route)
         .Follow { route, href } => follow(mut s, route, href)
         .DismissLink => s.link_target = ""
         .EntireFile { route } => {
@@ -168,7 +172,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 if !s.bots {
                     if s.workspace is .Some(index) {
                         if s.tab is .Some(j) && viewing_file(s) {
-                            document_view(s.reader, s.navigation.workspaces[index].tabs[j].format, main_width, mut v)
+                            document_view(s, s.navigation.workspaces[index].tabs[j], main_width, mut v)
                         } else if s.tab is .Some(j) && s.reader.wanted.is_empty() {
                             pane_details(s.navigation.workspaces[index].tabs[j], s, main_width, mut v)
                         } else if s.reader.wanted.is_empty() {

@@ -30,7 +30,8 @@ fn named_link(text: str, at: u64) -> Option<Run> {
 fn follow(mut s: State, route: str, href: str) {
     if s.reader.wanted != route || s.reader.superseded || s.reader.pending || s.bots { return }
     let .Some(reply) = s.reader.reply else { return }
-    if !reply.ok || reply.route != route || reply.document is .Some(_) { return }
+    if !reply.ok || reply.route != route { return }
+    if reply.document is .Some(_) && !previewing(s) { return }
     for i in 0..reply.links.len() {
         let dest = reply.links[i]
         if dest.href != href { continue }
@@ -39,6 +40,9 @@ fn follow(mut s: State, route: str, href: str) {
         let file = dest.tab.clone()
         if open_document(mut s, move file, false) {
             s.reader.line = line
+            if line > 0 && s.workspace is .Some(i) && s.tab is .Some(j) {
+                s.navigation.workspaces[i].tabs[j].preview = false
+            }
         }
         return
     }

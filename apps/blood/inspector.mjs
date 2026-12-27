@@ -88,13 +88,20 @@ export class Inspector {
     return id
   }
 
-  links(route, lines) {
-    return fileLinks(route.root, lines, (path) => {
+  links(route, lines, base = route.root) {
+    return fileLinks(base, lines, (path) => {
       const id = this.#node(route, path, false)
       const folder = this.#ids.get(this.#key(route, route.root, true))
       if (!id || !folder) return undefined
       return { ...documentTab({ id, path }), folder }
     })
+  }
+
+  document(node, value) {
+    const reply = documentReply(node, value)
+    if (!/\.(md|markdown|mdx)$/i.test(node.path)) return reply
+    reply.links = this.links(node.source ?? node, [{ text: reply.document }], dirname(node.path))
+    return reply
   }
 
   request(id, routes) {
@@ -120,7 +127,7 @@ export class Inspector {
     if (!node || node.path !== value.path) throw new Error("The target moved")
     if (!node.folder) {
       documentRequest(node)
-      return documentReply(node, value)
+      return this.document(node, value)
     }
     verifyFolder(node.path)
     const visibleRows = value.entries.filter((entry) => visible(entry, node.path))

@@ -1,4 +1,4 @@
-use super::activity::ActivityIndex;
+use super::{Desk, activity::ActivityIndex};
 use crate::layout::{Layout, Tree};
 use desktop_core::navigation::{Navigation, Pane, Session, Workspace};
 use std::collections::HashMap;
@@ -20,6 +20,25 @@ pub(super) struct WorkspaceTabs<'a> {
     pub main: Option<&'a Pane>,
     pub project: &'a str,
     pub side: Vec<SidebarTab<'a>>,
+}
+
+impl Desk {
+    pub(super) fn tab_guest<'a>(
+        &self,
+        pane: &Pane,
+        indices: &HashMap<&str, (&'a Desk, TabIndex<'_>)>,
+    ) -> Option<&'a Desk> {
+        let pane = self.bot_pages.pane(&pane.id).unwrap_or(pane);
+        let server = pane
+            .resource_server_id
+            .as_deref()
+            .filter(|id| *id != self.machine.id)?;
+        let (owner, _) = indices.get(server)?;
+        let client = self
+            .routes
+            .resource_client(&self.machine.id, &self.client, Some(server))?;
+        (client.connection_id() == owner.client.connection_id()).then_some(*owner)
+    }
 }
 
 impl WorkspaceTabs<'_> {

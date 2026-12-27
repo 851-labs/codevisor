@@ -28,6 +28,7 @@ fn launcher(s: State, available: f32, height: f32, mut v: ui.View<Msg>) {
             v.spacer("separator", .Fill, .Fixed(5.0))
             match s.menu {
                 .Closed => {}
+                .File => {}
                 .Projects => project_menu(s, limit, mut v)
                 .Models => model_menu(s, limit, std.num.min(402.0, form_width(available)), mut v)
                 .Effort => effort_menu(s, limit, mut v)

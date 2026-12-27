@@ -1,7 +1,7 @@
 import { activityTarget, readActivity } from "./activity.mjs"
 import { conversation } from "./conversation.mjs"
 import { discoverModels } from "./discovery.mjs"
-import { documentRoute, documentTab, documentRequest, documentReply } from "./documents.mjs"
+import { documentRoute, documentTab, documentRequest } from "./documents.mjs"
 import { chatCheckout, Inspector } from "./inspector.mjs"
 import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
@@ -286,7 +286,8 @@ export async function worktree(repo) {
     if (expected.path) {
       const file = await read(record.port, documentRequest(expected))
       await checkMachine()
-      return documentReply(expected, file)
+      documentRequest(expected)
+      return inspector.document(expected, file)
     }
     const page = await read(record.port, "sessions/" + id)
     await checkMachine()

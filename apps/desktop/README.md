@@ -58,9 +58,11 @@ node apps/desktop/dev.mjs frame --worktree --output tmp/evidence/new-rust.png
 node apps/desktop/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply-rust.png
 ```
 
-Choose an open local chat by its session UUID. Add `--inspector` to include Files. Omit `--tab` to show New Chat. Options include `--dark`, `--size 1280x820` and `--scale 1` or `--scale 2`. Use `--no-build` for repeated comparisons after changing only the layout dimensions. Use a new PNG path for each frame and keep private chat images out of version control.
+Choose an open local chat by its session UUID. For a text file already open in a local checkout, pass `--tab "file:$PANE_ID"` in either client. Add `--inspector` to include Files. Omit `--tab` to show New Chat. Options include `--dark`, `--size 1280x820` and `--scale 1` or `--scale 2`. Use `--no-build` for repeated comparisons after changing only the layout dimensions. Use a new PNG path for each frame and keep private chat images out of version control.
 
 Use `--layout tmp/variant.json` with a copy of `apps/desktop/dimensions.json` to compare layouts without changing the running client's settings.
+
+Add `--preview` to a Markdown file frame to exercise the preview toolbar action. The renderer skips embedded image requests. File frames require a regular text file no larger than 128 KiB inside the tab or main chat's verified checkout. Only use trusted development checkouts.
 
 For a conversation, use `--worked "$ITEM_ID"` to expand a visible assistant turn and `--tools` to show individual calls in its groups. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Blood accepts the same options. The distance is clamped at the start of the loaded conversation.
 

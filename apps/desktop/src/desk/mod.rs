@@ -12,6 +12,7 @@ mod commands;
 mod control;
 mod documents;
 mod fleet;
+pub(crate) use fleet::SidebarSymbols;
 mod floating;
 #[cfg(all(
     debug_assertions,
@@ -156,6 +157,7 @@ pub struct Desk {
     sandbox_suspended: bool,
     cloud_archives: std::rc::Rc<[desktop_machines::CloudArchive]>,
     workspace_offers: std::rc::Rc<[crate::profile::sidebar::workspaces::Offer]>,
+    sidebar_symbols: SidebarSymbols,
     pending_destination: Option<desktop_machines::RemoteDestination>,
     peers: Vec<fleet::Peer>,
     host_fetch: Option<Task<()>>,
@@ -362,6 +364,7 @@ impl Desk {
             sandbox_suspended: false,
             cloud_archives: Default::default(),
             workspace_offers: Default::default(),
+            sidebar_symbols: Default::default(),
             pending_destination: None,
             peers: Vec::new(),
             host_fetch: None,

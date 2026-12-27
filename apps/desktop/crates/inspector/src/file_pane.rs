@@ -1,3 +1,5 @@
+mod controls;
+
 use crate::{
     Document, FileRoute, InspectorEvent, InspectorProfile,
     editor::{Documents, Sessions, Source},
@@ -11,11 +13,7 @@ use crate::{
 use desktop_core::{Client, navigation::Pane};
 use desktop_ui::{column, row};
 use gpui::{prelude::*, *};
-use gpui_component::{
-    ActiveTheme,
-    button::{Button, ButtonVariants},
-    menu::{DropdownMenu, PopupMenu, PopupMenuItem},
-};
+use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName as I;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -343,52 +341,6 @@ impl FilePane {
         }
     }
 
-    fn file_menu(owner: &Entity<Self>, mut menu: PopupMenu, cx: &App) -> PopupMenu {
-        let pane = owner.read(cx);
-        let item =
-            |title: &'static str,
-             icon: I,
-             action: fn(&mut FilePane, &mut Window, &mut Context<FilePane>)| {
-                let weak = owner.downgrade();
-                PopupMenuItem::new(title)
-                    .icon(icon)
-                    .on_click(move |_, window, cx| {
-                        let _ = weak.update(cx, |this, cx| action(this, window, cx));
-                    })
-            };
-        if let Content::File(source) = &pane.content {
-            menu = Source::menu(source, menu, cx);
-            if !pane.location.saved() {
-                menu = menu.item(item("View Changes", I::GitCompare, |this, _, cx| {
-                    cx.emit(InspectorEvent::OpenDiff(this.location.path.clone()));
-                }));
-            }
-        }
-        if let Content::Review(review) = &pane.content {
-            menu = menu.action_context(review.focus_handle(cx));
-        }
-        menu = menu.item(
-            item("Open File…", I::FolderOpen, Self::toggle_explorer).checked(pane.show_explorer),
-        );
-        if !pane.location.saved() {
-            menu = menu
-                .item(item("Copy Path", I::Copy, |this, _, cx| {
-                    copy(this.location.path.clone(), cx)
-                }))
-                .item(item(
-                    "Insert Path in Chat",
-                    I::MessageSquarePlus,
-                    |this, _, cx| {
-                        cx.emit(InspectorEvent::Insert(paths::relative(
-                            &this.cwd,
-                            &this.location.path,
-                        )));
-                    },
-                ));
-        }
-        menu
-    }
-
     fn toggle_explorer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.content, Content::Directory(_)) {
             return;
@@ -455,53 +407,6 @@ impl FilePane {
                 source.cover_media(self.obscured || self.menu_open, cx)
             });
         }
-    }
-
-    pub fn controls(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if matches!(self.content, Content::Directory(_)) {
-            return None;
-        }
-        let weak = cx.weak_entity();
-        let mut bar = row()
-            .id("file-controls")
-            .map(desktop_ui::titlebar_control)
-            .h(px(38.))
-            .flex_none()
-            .rounded_full()
-            .px(px(3.))
-            .border_1()
-            .border_color(cx.theme().border.opacity(0.72))
-            .bg(cx.theme().background)
-            .shadow_sm();
-        if let Content::File(source) = &self.content
-            && let Some(toggle) = source.read(cx).preview_action(cx)
-        {
-            bar = bar.child(toggle.button(source, cx));
-        }
-        Some(
-            bar.child(
-                Button::new("file-actions")
-                    .ghost()
-                    .rounded_full()
-                    .w(px(36.))
-                    .icon(I::CircleEllipsis)
-                    .tooltip("File Actions")
-                    .accessibility_label("File Actions")
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
-                        let Some(owner) = weak.upgrade() else {
-                            return menu;
-                        };
-                        Self::file_menu(&owner, menu, cx)
-                            .scrollable(true)
-                            .max_h(window.viewport_size().height * 0.85)
-                    })
-                    .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                        this.menu_open = *open;
-                        this.cover(this.obscured, cx);
-                    })),
-            )
-            .into_any_element(),
-        )
     }
 }
 

@@ -73,8 +73,8 @@ impl Markup {
                 Entry::Loaded(result) => Some(result.clone()),
             };
         }
-        let Some(file) =
-            links::image(&self.location, target).filter(|file| file.available_on(&self.client))
+        let Some(file) = links::image(&self.location, target)
+            .filter(|file| !self.client.is_worktree_preview() && file.available_on(&self.client))
         else {
             return Some(Err(ImageCacheError::Asset("Unsupported image".into())));
         };

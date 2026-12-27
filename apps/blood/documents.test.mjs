@@ -85,6 +85,7 @@ test("the exact path must be local to one registered project checkout", () => {
     assert.equal(documentRoute({ ...pane, ...change }, workspace, [checkout]), undefined)
   }
   for (const options of [
+    [{ ...checkout, retiredAt: "retired" }],
     [{ ...checkout, projectId: "guest" }],
     [{ ...checkout, serverId: "guest" }],
     [checkout, { ...checkout, id: "twin" }]
