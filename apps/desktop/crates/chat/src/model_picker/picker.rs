@@ -75,6 +75,56 @@ impl ModelPicker {
         self.results.menu.kind
     }
 
+    #[cfg(feature = "ui-frames")]
+    pub fn prepare_models_frame(
+        &self,
+        selected: Option<&super::Model>,
+        window: &Window,
+        cx: &App,
+    ) -> anyhow::Result<bool> {
+        use anyhow::{Context as _, ensure};
+
+        ensure!(
+            self.kind() == PickerKind::Models,
+            "Expected the model chooser."
+        );
+        match self.discovery {
+            Discovery::Loading { .. } => return Ok(false),
+            Discovery::Failed => anyhow::bail!("Could not load the full model catalog."),
+            Discovery::Complete => {}
+        }
+        if !self.focus_handle(cx).is_rendered(window) {
+            return Ok(false);
+        }
+        let index = match selected {
+            Some(model) => self
+                .results
+                .visible
+                .iter()
+                .position(|item| {
+                    let row = &self.results.menu.rows[item.index];
+                    row.selected
+                        && matches!(&row.action, PickerEvent::Model(choice) if choice == model)
+                })
+                .context("The selected model is missing from the chooser.")?,
+            None if self.results.visible.is_empty() => return Ok(true),
+            None => 0,
+        };
+        let bounds = gpui::Bounds::new(gpui::point(px(0.), px(0.)), window.viewport_size());
+        let viewport = self.scroll.viewport_bounds().intersect(&bounds);
+        if viewport.is_empty() {
+            return Ok(false);
+        }
+        let tolerance = px(0.5);
+        if self.scroll.bounds_for_item(index).is_some_and(|row| {
+            row.top() >= viewport.top() - tolerance && row.bottom() <= viewport.bottom() + tolerance
+        }) {
+            return Ok(true);
+        }
+        self.scroll.scroll_to_reveal_item(index);
+        Ok(false)
+    }
+
     pub fn load_alternatives(&mut self, task: gpui::Task<()>, cx: &mut Context<Self>) {
         self.discovery = Discovery::Loading { _task: task };
         cx.notify();

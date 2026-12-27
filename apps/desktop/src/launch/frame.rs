@@ -1,7 +1,10 @@
 use super::{Catalog, Launcher, ModelSelection};
 use crate::startup::frame::LaunchChoice;
 use anyhow::{Context as _, Result, ensure};
-use desktop_chat::{FrameDraft, Setting, model_picker::PickerEvent};
+use desktop_chat::{
+    FrameDraft, Setting,
+    model_picker::{PickerEvent, PickerKind},
+};
 use gpui::{Context, Window};
 
 #[derive(Debug, PartialEq)]
@@ -15,6 +18,7 @@ impl Launcher {
     pub(crate) fn prepare_frame(
         &mut self,
         choice: Option<&LaunchChoice>,
+        models: bool,
         draft: Option<&mut FrameDraft<'_>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -29,33 +33,62 @@ impl Launcher {
                     && machine.connection_id == Some(self.client.connection_id())),
             "The worktree launch machine is unavailable."
         );
-        if choice.is_some() || draft.is_some() {
-            ensure!(
-                self.error.is_none() && !self.configuration_locked() && self.routed(),
-                "Could not load the requested New Chat model settings."
-            );
+        if !models && choice.is_none() && draft.is_none() {
+            return Ok(true);
         }
+        ensure!(
+            self.client.is_worktree_preview()
+                && self.client.verified_server_id() == Some(self.draft.machine.as_str())
+                && self.draft.target.pane().is_none()
+                && self.draft.slot.is_none()
+                && !self.following_active(),
+            "Expected a worktree New Chat composer."
+        );
+        ensure!(
+            self.error.is_none() && !self.configuration_locked() && self.routed(),
+            "Could not load the requested New Chat model settings."
+        );
+        if !self.prepare_frame_choice(choice, cx)? || self.loading_skills() {
+            return Ok(false);
+        }
+        if let Some(draft) = draft
+            && !draft.prepare(&self.editor, window, cx)?
+        {
+            return Ok(false);
+        }
+        if models {
+            return self.show_frame_models(window, cx);
+        }
+        Ok(true)
+    }
+
+    fn prepare_frame_choice(
+        &mut self,
+        choice: Option<&LaunchChoice>,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
         match self.selection.frame_step(&self.catalog, choice)? {
-            FrameStep::Ready => {
-                let Some(draft) = draft else {
-                    return Ok(true);
-                };
-                ensure!(
-                    self.client.is_worktree_preview()
-                        && self.draft.target.pane().is_none()
-                        && self.draft.slot.is_none()
-                        && !self.following_active(),
-                    "Expected a worktree New Chat composer."
-                );
-                if self.selection.pending() || self.loading_skills() {
-                    return Ok(false);
-                }
-                return draft.prepare(&self.editor, window, cx);
-            }
+            FrameStep::Ready => return Ok(true),
             FrameStep::Wait => {}
-            FrameStep::Pick(PickerEvent::Model(model)) => self.resolve_model(model, true, cx),
+            FrameStep::Pick(PickerEvent::Model(model)) => self.resolve_model(model, false, cx),
             FrameStep::Pick(setting) => self.configure(&setting, cx),
         }
+        Ok(false)
+    }
+
+    fn show_frame_models(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<bool> {
+        ensure!(!self.catalog.stale(), "The New Chat model catalog changed.");
+        if let Some(picker) = self.model_picker() {
+            return picker
+                .read(cx)
+                .prepare_models_frame(self.selection.model(), window, cx);
+        }
+        ensure!(self.menu.is_none(), "Another New Chat menu is open.");
+        self.show_picker(PickerKind::Models, window, cx);
+        ensure!(
+            self.model_picker().is_some(),
+            "The New Chat model chooser is unavailable."
+        );
         Ok(false)
     }
 }
@@ -63,6 +96,9 @@ impl Launcher {
 impl ModelSelection {
     fn frame_step(&self, catalog: &Catalog, choice: Option<&LaunchChoice>) -> Result<FrameStep> {
         let Some(choice) = choice else {
+            if self.pending() {
+                return Ok(FrameStep::Wait);
+            }
             return Ok(FrameStep::Ready);
         };
         let requested = catalog
@@ -171,9 +207,10 @@ mod tests {
         assert_eq!(model.field.as_deref(), Some("provider.model"));
         let pending = ModelSelection::Resolving {
             model: model.clone(),
-            retry: Some(Default::default()),
+            retry: None,
             _task: gpui::Task::ready(()),
         };
+        assert_eq!(pending.frame_step(&base, None).unwrap(), FrameStep::Wait);
         assert_eq!(
             pending.frame_step(&base, Some(&request)).unwrap(),
             FrameStep::Wait

@@ -20,7 +20,7 @@ struct Outgoing {
 }
 
 fn ready_prompt(s: State, i: u64) -> bool {
-    if s.flight is .Some || s.menu != .Closed || !editable(s, .Some(i), .None) { return false }
+    if busy_start(s) || s.flight is .Some || s.menu != .Closed || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
     if page.ticket.is_empty() || page.following || s.reader.pending || s.reader.refresh { return false }
     let draft = s.drafts[i]
@@ -48,7 +48,7 @@ fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmd
 }
 
 fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
-    if s.flight is .Some || !editable(s, .Some(i), .None) { return }
+    if busy_start(s) || s.flight is .Some || !editable(s, .Some(i), .None) { return }
     let .Some(out) = s.drafts[i].delivery else { return }
     if out.request.ticket != ticket || out.request.session != s.reader.wanted { return }
     if out.progress == .Blocked {

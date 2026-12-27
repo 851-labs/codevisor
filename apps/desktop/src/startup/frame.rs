@@ -37,6 +37,8 @@ pub(crate) struct Frame {
     boot_id: String,
     pub tab: Option<uuid::Uuid>,
     pub file: Option<uuid::Uuid>,
+    #[serde(default)]
+    pub models: bool,
     pub launch: Option<LaunchChoice>,
     #[serde(default, deserialize_with = "draft_text")]
     draft: Option<String>,
@@ -116,11 +118,13 @@ impl Frame {
                 "Expected 1 to {MAX_DRAFT_BYTES} bytes of UTF-8 draft text without NUL."
             );
         }
-        if let Some(choice) = &self.launch {
+        if self.models || self.launch.is_some() {
             ensure!(
                 self.tab.is_none() && self.file.is_none(),
                 "Model options require New Chat."
             );
+        }
+        if let Some(choice) = &self.launch {
             for id in [&choice.harness, &choice.model]
                 .into_iter()
                 .chain(&choice.effort)
@@ -286,6 +290,39 @@ mod tests {
 
     fn read(input: &Value) -> Result<Frame> {
         Frame::read(serde_json::to_vec(input)?.as_slice())
+    }
+
+    #[test]
+    fn the_model_chooser_is_opt_in_and_requires_new_chat_even_without_a_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut input = request(&dir);
+        assert!(!read(&input).unwrap().models);
+        input["models"] = json!(true);
+        let frame = read(&input).unwrap();
+        assert!(frame.models && frame.launch.is_none());
+
+        for (key, value) in [
+            ("tab", json!(uuid::Uuid::nil())),
+            ("file", json!(uuid::Uuid::nil())),
+            ("inspector", json!(true)),
+            ("preview", json!(true)),
+            ("worked", json!(uuid::Uuid::nil())),
+            ("tools", json!(true)),
+            ("aboveBottom", json!(1)),
+            ("models", json!("true")),
+            ("models", Value::Null),
+        ] {
+            let mut conflict = input.clone();
+            conflict[key] = value;
+            assert!(read(&conflict).is_err(), "{key}");
+        }
+
+        input["draft"] = json!("message");
+        input["launch"] = json!({"harness":"studio","model":"small"});
+        let frame = read(&input).unwrap();
+        assert!(frame.models);
+        assert_eq!(frame.launch.unwrap().model, "small");
+        assert_eq!(frame.draft.as_deref(), Some("message"));
     }
 
     #[test]

@@ -61,6 +61,10 @@ export class Inspector {
   #ids = new Map()
 
   constructor(workspaces, routes) {
+    this.register(workspaces, routes)
+  }
+
+  register(workspaces, routes) {
     for (const workspace of workspaces) {
       for (const tab of [workspace.home, ...workspace.tabs]) {
         const route = routes.get(tab?.id)

@@ -10,6 +10,7 @@ struct Reading {
     pages: Vec<Place> = []
     visible: bool = false
     revealed: u64 = 0
+    sidebar: str = ""
 }
 
 fn history_id(route: str) -> ui.Id {
@@ -76,8 +77,32 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     true
 }
 
+fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let port = ui.key("root").child("sidebar").child("workspaces")
+    if !(s.workspace is .Some) || s.bots || !s.sidebar {
+        reading.sidebar = ""
+        return false
+    }
+    let .Some(i) = s.workspace else { return false }
+    let w = s.navigation.workspaces[i]
+    let key = if s.tab is .Some(j) { w.tabs[j].id } else { w.id }
+    if reading.sidebar == key { return false }
+    let .Some(frame) = scene.rect_of(port) else { return false }
+    let .Some(row) = scene.rect_of(port.child(key)) else { return false }
+    let .Some(bounds) = scene.scroll_range(frame.x + frame.w * 0.5, frame.y + frame.h * 0.5) else { return false }
+    if bounds.key != port.bits { return false }
+    reading.sidebar = key.clone()
+    let top = row.y - frame.y - 8.0
+    let bottom = row.y + row.h - frame.y - frame.h + 8.0
+    let dy = if top < 0.0 { top } else if bottom > 0.0 { bottom } else { return false }
+    if !scene.eph.scroll_by(port, dy, bounds.most, 0u64) { return false }
+    scene.invalidate()
+    true
+}
+
 fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
     let kind = scene.step_host_with(s, mut window, draw)
-    if follow_history(mut reading, mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }
+    let sidebar = follow_sidebar(mut reading, s, mut scene)
+    if follow_history(mut reading, mut s, mut scene) || sidebar { return scene.step_host_with(s, mut window, draw) }
     kind
 }

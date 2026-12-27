@@ -157,7 +157,8 @@ impl Launcher {
                 InputEvent::Change => {
                     if !this.readonly() {
                         this.save_draft(cx);
-                        if this.draft.target.pane().is_none()
+                        if !this.client.is_worktree_preview()
+                            && this.draft.target.pane().is_none()
                             && this.editor.focus_handle(cx).is_focused(window)
                         {
                             cx.emit(LaunchEvent::Edited);
@@ -219,7 +220,7 @@ impl Launcher {
     }
 
     fn save_draft(&mut self, cx: &Context<Self>) {
-        if !matches!(self.promotion, Promotion::Locked) {
+        if !self.client.is_worktree_preview() && !matches!(self.promotion, Promotion::Locked) {
             let (text, links) = composer::QuoteLinks::capture(self.editor.read(cx));
             self.draft.quote_links = links;
             self.draft.save(&text);

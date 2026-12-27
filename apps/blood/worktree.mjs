@@ -1,6 +1,6 @@
 import { activityTarget, readActivity } from "./activity.mjs"
 import { conversation } from "./conversation.mjs"
-import { Delivery, following } from "./delivery.mjs"
+import { following } from "./delivery.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRoute, documentTab, documentRequest } from "./documents.mjs"
 import { chatCheckout, Inspector } from "./inspector.mjs"
@@ -287,47 +287,58 @@ export async function worktree(repo, { live = false } = {}) {
       throw new Error("Worktree machine changed")
   }
   const stop = new AbortController()
-  const delivery = live
-    ? new Delivery({
-        async check(route) {
-          if (routes.get(route.id) !== route || stop.signal.aborted) throw new Error("Chat closed")
-          await checkMachine()
-          const chat = "sessions/" + route.id
-          const [listing, page, queue] = await Promise.all([
-            read(record.port, "navigation"),
-            read(record.port, chat),
-            read(record.port, chat + "/queue")
-          ])
-          verifyTab(route, projectNavigation(after, listing).routes.get(route.id))
-          await checkMachine()
-          stop.signal.throwIfAborted()
-          return { navigation: listing, page, queue }
-        },
-        async post(id, body) {
-          stop.signal.throwIfAborted()
-          const response = await fetch(
-            "http://127.0.0.1:" + record.port + "/v1/sessions/" + id + "/prompt",
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(body),
-              signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30000)]),
-              redirect: "error"
-            }
-          )
-          if (response.status !== 202) throw new Error("No delivery confirmation")
-          const receipt = await readJson(response, 64 * 1024)
-          await checkMachine()
-          return receipt
-        }
-      })
-    : undefined
+  let catalog
+  let actions
+  if (live) {
+    const { liveActions } = await import("./live.mjs")
+    actions = liveActions({
+      info: after,
+      navigation,
+      view,
+      routes,
+      inspector,
+      sections,
+      projectNavigation,
+      verifyTab,
+      catalog: () => catalog,
+      async get(path) {
+        stop.signal.throwIfAborted()
+        await checkMachine()
+        const ms = path.startsWith("capabilities") ? 45000 : 7000
+        const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(ms)])
+        const data = await read(record.port, path, 16 * 1024 * 1024, signal)
+        await checkMachine()
+        stop.signal.throwIfAborted()
+        return data
+      },
+      async post(path, body) {
+        stop.signal.throwIfAborted()
+        await checkMachine()
+        const response = await fetch("http://127.0.0.1:" + record.port + "/v1/" + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30000)]),
+          redirect: "error"
+        })
+        const prompt = path.startsWith("sessions/")
+        if (prompt ? response.status !== 202 : ![200, 201].includes(response.status))
+          throw new Error("No worktree confirmation")
+        const data = await readJson(response, prompt ? 64 * 1024 : 1024 * 1024)
+        await checkMachine()
+        stop.signal.throwIfAborted()
+        return data
+      }
+    })
+  }
+  const delivery = actions?.delivery
   const models = discoverModels(async () => {
     await checkMachine()
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(45000)])
     const capabilities = await read(record.port, "capabilities", 16 * 1024 * 1024, signal)
     await checkMachine()
-    return projectCatalog(capabilities)
+    catalog = projectCatalog(capabilities)
+    return catalog
   })
   async function open(id) {
     if (id === "@models") {
@@ -392,6 +403,7 @@ export async function worktree(repo, { live = false } = {}) {
     open,
     favicon,
     submit: delivery?.submit.bind(delivery),
+    start: actions?.start,
     close: () => stop.abort()
   }
 }

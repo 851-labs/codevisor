@@ -64,6 +64,8 @@ Use `--layout tmp/variant.json` with a copy of `apps/desktop/dimensions.json` to
 
 For matching New Chat frames in both clients, pass `--harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the worktree server. A missing or ambiguous choice fails the render. Omit all three flags to keep the initial selection.
 
+Add `--models` to open the model picker on a New Chat frame. The renderer waits for discovery and checks that the selected option or first available row is visible. You can combine it with a draft or a model choice.
+
 To exercise draft layout, pipe up to 16 KiB of UTF-8 text to `frame --draft-stdin` with New Chat or an open local chat. The renderer fills the existing composer and waits for its layout. It does not submit the draft. A capture includes the visible draft text.
 
 ```sh

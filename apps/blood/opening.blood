@@ -1,0 +1,168 @@
+namespace codevisor
+
+@derive(std.Json) struct StartRequest {
+    ticket: str
+    project: str
+    harness: str
+    model: str
+    effort: str
+    text: str
+    retry: bool = false
+}
+
+@derive(Copy, Eq) enum Stage { Queued, Sending, Interrupted, Declined }
+
+struct Opening {
+    request: StartRequest
+    stage: Stage = .Queued
+    reason: str = ""
+}
+
+fn busy_start(s: State) -> bool {
+    s.opening is .Some(o) && (o.stage == .Queued || o.stage == .Sending)
+}
+
+fn ready_start(s: State) -> bool {
+    if s.opening is .Some || s.navigation.launch.is_empty() || s.menu != .Closed || s.flight is .Some { return false }
+    if !editable(s, .None, .None) || s.draft.doc.len() > 8192 { return false }
+    if s.project is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return false }
+    let text = std.text.trim(s.draft.value())
+    !text.is_empty() && !text.starts_with("/")
+}
+
+fn send_action(target: Option<u64>, revision: u64, ticket: str) -> Msg {
+    if target is .Some(i) { return .Send { index: i, revision, ticket: ticket.clone() } }
+    .Start { revision, ticket: ticket.clone() }
+}
+
+fn start_chat(mut s: State, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
+    if !ready_start(s) || revision != s.draft.doc.rev() || s.navigation.launch != ticket { return }
+    let .Some(choice) = s.model else {
+        open_menu(mut s, .Models, mut cmds)
+        return
+    }
+    if choice.provider >= s.navigation.catalog.len() { return }
+    let provider = s.navigation.catalog[choice.provider]
+    if choice.model >= provider.models.len() { return }
+    if s.effort is .Some(i) && i >= provider.efforts.len() { return }
+    let start = StartRequest {
+        ticket: ticket.clone()
+        project: if s.project is .Some(index) { s.navigation.projects[index].id.clone() } else { "" }
+        harness: provider.id.clone()
+        model: provider.models[choice.model].id.clone()
+        effort: if s.effort is .Some(i) { provider.efforts[i].id.clone() } else { "" }
+        text: s.draft.doc.to_str()
+    }
+    s.opening = .Some(Opening { request: move start })
+    s.draft = Prompt {}
+    cmds.focus(draft_id(.None))
+}
+
+fn resume_start(mut s: State, ticket: str) {
+    let .Some(o) = s.opening else { return }
+    if o.stage != .Interrupted || o.request.ticket != ticket || s.flight is .Some || !editable(s, .None, .None) { return }
+    let next = o.request.clone()
+    next.retry = true
+    s.opening = .Some(Opening { request: move next })
+}
+
+fn restore_start(mut s: State, ticket: str, mut cmds: ui.Cmds<Msg>) {
+    let .Some(o) = s.opening else { return }
+    if o.stage != .Declined || o.request.ticket != ticket || !editable(s, .None, .None) { return }
+    let body = if s.draft.doc.len() == 0 { o.request.text.clone() } else { "${o.request.text}\n" }
+    if body.len() + s.draft.doc.len() > 65536 { return }
+    s.draft.select(0, 0)
+    s.draft.insert(body)
+    s.opening = .None
+    cmds.focus(draft_id(.None))
+}
+
+fn opening_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(o) = s.opening else { return }
+    if o.stage == .Queued {
+        let json = std.json.encode<StartRequest>(o.request)
+        if requests.try_send("@launch:${json}") is .Ok {
+            s.opening = .Some(Opening { request: o.request.clone(), stage: .Sending })
+        }
+    } else if o.stage == .Sending && tick {
+        if replies.try_recv() is .Ok(reply) {
+            finish_start(mut s, reply)
+            return
+        }
+    }
+    if busy_start(s) { cmds.after(std.time.millis(32), .Poll) }
+}
+
+fn finish_start(mut s: State, reply: Reply) {
+    let .Some(o) = s.opening else { return }
+    if o.stage != .Sending { return }
+    let key = o.request.ticket.clone()
+    let valid = reply.route == "@launch" && reply.ok && reply.ticket == key
+    if valid && !reply.next.is_empty() && reply.next != key {
+        if reply.workspace is .Some(workspace) && workspace.home is .Some(home) &&
+           !workspace.id.is_empty() && !home.id.is_empty() && home.harness == o.request.harness &&
+           unclaimed(s, workspace.id, home.id) {
+            let progress = if reply.delivery == "accepted" { Progress.Accepted } else if reply.delivery == "blocked" { Progress.Blocked } else { Progress.Unknown }
+            let send = Submission { session: home.id.clone(), ticket: move key, text: o.request.text.clone(), retry: false }
+            let draft = move s.draft
+            s.draft = Prompt {}
+            s.drafts.push(ChatDraft {
+                route: home.id.clone()
+                field: move draft
+                delivery: .Some(Outgoing { request: move send, progress })
+            })
+            let row = insert_workspace(mut s, workspace, reply.before)
+            s.navigation.launch = reply.next.clone()
+            s.opening = .None
+            if !s.bots && s.workspace is .None {
+                s.workspace = .Some(row)
+                s.tab = .None
+                s.menu = .Closed
+                request(mut s)
+                s.focus_launch = .Some(s.generation)
+            }
+            return
+        }
+        if reply.delivery == "blocked" && reply.workspace is .None {
+            s.navigation.launch = reply.next.clone()
+            s.opening = .Some(Opening { request: o.request.clone(), stage: .Declined, reason: reply.reason.clone() })
+            return
+        }
+    }
+    s.opening = .Some(Opening { request: o.request.clone(), stage: .Interrupted })
+}
+
+fn insert_workspace(mut s: State, workspace: Workspace, before: str) -> u64 {
+    let count = s.navigation.workspaces.len()
+    let index = for i in 0..count {
+        if s.navigation.workspaces[i].id == before { break i }
+    } else { count }
+    if !workspace.heading.is_empty() && index < count && s.navigation.workspaces[index].heading == workspace.heading {
+        s.navigation.workspaces[index].heading = ""
+    }
+    s.navigation.workspaces.push(workspace.clone())
+    let i = count
+    while i > index {
+        s.navigation.workspaces.swap(i, i - 1)
+        i -= 1
+    }
+    if s.workspace is .Some(current) && index <= current { s.workspace = .Some(current + 1) }
+    index
+}
+
+priv fn unclaimed(s: State, workspace: str, session: str) -> bool {
+    for w in s.navigation.workspaces {
+        if w.id == workspace || (w.home is .Some(home) && home.id == session) { return false }
+        for tab in w.tabs { if tab.id == session { return false } }
+    }
+    for draft in s.drafts { if draft.route == session { return false } }
+    true
+}
+
+fn focus_opened(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(generation) = s.focus_launch else { return }
+    if generation == s.generation && s.active_draft is .Some(i) && editable(s, .Some(i), .None) {
+        cmds.focus(draft_id(.Some(i)))
+    }
+    s.focus_launch = .None
+}

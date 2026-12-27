@@ -179,12 +179,41 @@ test("New Chat forwards exact discovery IDs and only requests effort when suppli
   const { spec } = frameOptions([...args, "--hide-sidebar", "--effort", "max"], local)
   assert.equal(spec.sidebar, false)
   assert.deepEqual(spec.launch, { ...choice, effort: "max" })
+  assert.equal(Object.hasOwn(spec, "models"), false)
+
+  const chooser = frameOptions([...args, "--models"], local)
+  assert.equal(chooser.spec.models, true)
+  assert.deepEqual(chooser.spec.launch, choice)
+})
+
+test("the New Chat chooser opens independently of the model choice and draft", (t) => {
+  const [, out] = paths(t)
+  const options = frameOptions(["--worktree", "--output", out, "--models"], local)
+  const request = JSON.parse(frameInput(options, {}, -1))
+  assert.equal(request.models, true)
+  assert.equal(Object.hasOwn(request, "launch"), false)
+  assert.equal(Object.hasOwn(request, "draft"), false)
+
+  const read = draftRequest(t)
+  const text = "  First line\nSecond line\n"
+  const draft = read(text, "--models")
+  assert.equal(draft.models, true)
+  assert.equal(draft.draft, text)
+  assert.equal(Object.hasOwn(draft, "launch"), false)
+
+  const pair = ["--harness", "studio", "--model", "lab/spark-1.3"]
+  const selected = read(text, ...pair, "--models", "--effort", "max")
+  assert.equal(selected.models, true)
+  assert.equal(selected.draft, text)
+  assert.deepEqual(selected.launch, { harness: "studio", model: "lab/spark-1.3", effort: "max" })
 })
 
 test("New Chat rejects incomplete, repeated or invalid choices and tab controls", (t) => {
   const [, out] = paths(t)
   const options = (...flags) => frameOptions(["--worktree", "--output", out, ...flags], local)
   const pair = ["--harness", "studio", "--model", "spark"]
+  assert.throws(() => options("--models", "--models"), /--models once/)
+  assert.throws(() => options("--models=false"), /--models/)
   for (const flags of [
     ["--harness", "studio"],
     ["--model", "spark"],
@@ -192,6 +221,7 @@ test("New Chat rejects incomplete, repeated or invalid choices and tab controls"
     ["--model", "spark", "--effort", "max"]
   ]) {
     assert.throws(() => options(...flags), /--harness .*--model/)
+    assert.throws(() => options("--models", ...flags), /--harness .*--model/)
   }
   for (const flag of ["--harness", "--model", "--effort"]) {
     const selected = [...pair, "--effort", "max"]
@@ -203,6 +233,7 @@ test("New Chat rejects incomplete, repeated or invalid choices and tab controls"
   }
   for (const target of [tab, "file:" + tab]) {
     assert.throws(() => options(...pair, "--tab", target), /New Chat/)
+    assert.throws(() => options("--models", "--tab", target), /--models .*--tab/)
   }
   for (const flags of [
     ["--preview"],
@@ -212,6 +243,7 @@ test("New Chat rejects incomplete, repeated or invalid choices and tab controls"
     ["--above-bottom", "0"]
   ]) {
     assert.throws(() => options(...pair, ...flags))
+    assert.throws(() => options("--models", ...flags))
   }
 })
 

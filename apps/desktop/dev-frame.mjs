@@ -22,6 +22,7 @@ function parseFrameArgs(args) {
     options: {
       worktree: { type: "boolean" },
       tab: { type: "string", multiple: true },
+      models: { type: "boolean", multiple: true },
       harness: { type: "string", multiple: true },
       model: { type: "string", multiple: true },
       effort: { type: "string", multiple: true },
@@ -52,11 +53,13 @@ function frameFlags(args) {
 }
 
 export function frameOptions(args, record) {
-  const { tab: tabs, ...flags } = frameFlags(args)
+  const { tab: tabs, models, ...flags } = frameFlags(args)
   const values = { ...flags, tab: tabs?.at(-1) }
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
+  if (models && models.length !== 1) throw new Error("Use --models once.")
+  if (models && tabs) throw new Error("--models requires New Chat and cannot be used with --tab.")
   const launch = newChatChoice(values)
   const file = values.tab?.startsWith("file:") ? values.tab.slice(5) : undefined
   const draft = values["draft-stdin"]
@@ -106,6 +109,7 @@ export function frameOptions(args, record) {
       pid,
       bootId,
       ...(file ? { file } : { tab: values.tab }),
+      ...(models ? { models: true } : {}),
       ...(launch ? { launch } : {}),
       ...(values.preview ? { preview: true } : {}),
       worked: values.worked,

@@ -7,6 +7,10 @@ fn form_width(available: f32) -> f32 {
 }
 
 fn launcher(s: State, available: f32, height: f32, mut v: ui.View<Msg>) {
+    if s.opening is .Some(o) {
+        starting_chat(s, o, available, height, mut v)
+        return
+    }
     let reserve: f32 = if s.menu == .Closed { 226.0 } else { 312.0 }
     let layout = draft_layout(mut v, s.draft, form_width(available), height - reserve)
     let room = height - layout.extra
@@ -79,7 +83,8 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
                 font: ui.Font.sized(13.0, ui.FACE_REGULAR)
             })
             let target = s.active_draft
-            let send = if target is .Some(i) && ready_prompt(s, i) && s.reader.reply is .Some(r) { r.ticket.clone() } else { "" }
+            let send = if target is .Some(i) && ready_prompt(s, i) && s.reader.reply is .Some(r) { r.ticket.clone() }
+            else if target is .None && ready_start(s) { s.navigation.launch.clone() } else { "" }
             prompt_view(mut v, target, field, layout, input, send)
             v.spacer("to-controls", .Fill, .Fixed(9.0))
             v.row("tools", ui.Box { h: .Fixed(26.0), gap: 10.0, align: .Center }) { mut v =>
@@ -90,8 +95,8 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
                     model_controls(s, mut v)
                 }
                 v.space()
-                if !field.value().is_empty() && send.is_empty() {
-                    let caption = if target is .Some && field.doc.len() > 8192 { "Over 8 KiB" } else { "Draft only" }
+                if !field.value().is_empty() && send.is_empty() && s.opening is .None {
+                    let caption = if (target is .Some || !s.navigation.launch.is_empty()) && field.doc.len() > 8192 { "Over 8 KiB" } else { "Draft only" }
                     label(mut v, "notice", caption, 11.0, ui.FACE_REGULAR, 0x757575)
                 }
                 let fill = if send.is_empty() { ink(0xf4f4f4) } else { ink(0x1987ff) }
@@ -105,7 +110,7 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
                     surface: v.style(ui.Style { radius: 13.0, bg: .Some(fill) })
                     enabled: !send.is_empty()
                 }
-                icon_button(mut v, "send", button, .Send { index: target ?? 0u64, revision: field.doc.rev(), ticket: send.clone() })
+                icon_button(mut v, "send", button, send_action(target, field.doc.rev(), send))
             }
         }
     }

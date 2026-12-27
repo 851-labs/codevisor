@@ -23,7 +23,19 @@ export async function submission(line, submit) {
   }
 }
 
-export async function runReader(program, cwd, input, open, submit) {
+export async function opening(line, start) {
+  const failed = { route: "@launch", ok: false }
+  if (!start || !line.startsWith("@launch:") || line.length > 65536) return failed
+  try {
+    const request = JSON.parse(line.slice(8))
+    if (!validId(request?.ticket) || typeof request.retry !== "boolean") return failed
+    return await start(request)
+  } catch {
+    return failed
+  }
+}
+
+export async function runReader(program, cwd, input, open, submit, start) {
   const child = spawn(program, ["--reader"], { cwd, stdio: ["pipe", "pipe", "inherit"] })
   const done = once(child, "close")
   const ids = createInterface({ input: child.stdout, crlfDelay: Infinity })
@@ -33,8 +45,11 @@ export async function runReader(program, cwd, input, open, submit) {
   child.stdin.write(input + "\n")
   async function read() {
     for await (const route of ids) {
-      if (route.startsWith("@send:")) {
-        const receipt = await submission(route, submit)
+      if (route.startsWith("@send:") || route.startsWith("@launch:")) {
+        const action = route.startsWith("@launch:")
+          ? opening(route, start)
+          : submission(route, submit)
+        const receipt = await action
         if (child.stdin.destroyed) break
         child.stdin.write(JSON.stringify(receipt) + "\n")
         continue

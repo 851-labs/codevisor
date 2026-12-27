@@ -49,13 +49,15 @@ Use Option-Return or Shift-Return to insert a line break. The composer wraps tex
 
 Browser and terminal tabs show a snapshot from launch. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
-Editing files, starting conversations, attachments, full Markdown and tool rendering, interactive bot pages, web browsing, terminal input, continuous synchronization and settings are still missing. The app currently uses a light theme.
+Editing files, attachments, full Markdown and tool rendering, interactive bot pages, web browsing, terminal input, continuous synchronization and settings are still missing. The app currently uses a light theme.
 
-## Send in an existing development chat
+## Start or continue a development chat
 
 Run `node apps/blood/dev.mjs run --worktree --live` to permit sending text to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
 
-Choose an idle local chat with an established session and a completed response. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, busy, requires approval or cannot be verified. New Chat, bot conversations, remote machines, slash commands and attachments cannot send through this path.
+In New Chat, choose a model and optionally a reasoning level. You can also pass `--harness <id> --model <id>` and optional `--effort <id>` to start with those choices. Choose an existing local project to work in its project directory, or leave No project selected to create a scratch folder. Blood verifies the chosen configuration in that directory before creating the workspace. You can type a follow-up during setup. Retry keeps the original identifiers if a creation response is lost. A successful creation adds a real workspace to the sidebar.
+
+To continue a conversation, choose an idle local chat with an established session and a completed response. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, busy, requires approval or cannot be verified. This mode supports local text chats. Bot conversations, remote machines, slash commands and attachment uploads are unavailable.
 
 The composer stays editable while the response is pending. The active conversation refreshes until the reply settles or polling reaches its limit. If delivery is uncertain, Retry checks for the original message and keeps the original identifiers. It can resubmit the message when the chat is unchanged. A blocked submission can be restored to an empty draft. Unsent drafts and retry information last only until you close the app.
 

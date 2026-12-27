@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
 import { filePalette, pageArt } from "./artwork.mjs"
-import { frameOptions, renderFrame } from "./frame.mjs"
+import { frameOptions, renderFrame, selectModel } from "./frame.mjs"
 import { runReader } from "./reader.mjs"
 import { launchPacket, macTypography } from "./typography.mjs"
 import { worktree } from "./worktree.mjs"
@@ -21,7 +21,14 @@ const launch = command === "run" || command === "frame"
 const flags = {}
 if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { type: "boolean" } })
 if (command === "frame") Object.assign(flags, frameOptions)
-if (command === "run") Object.assign(flags, { live: { type: "boolean" }, tab: { type: "string" } })
+if (command === "run")
+  Object.assign(flags, {
+    live: { type: "boolean" },
+    tab: frameOptions.tab,
+    harness: frameOptions.harness,
+    model: frameOptions.model,
+    effort: frameOptions.effort
+  })
 const { values } = parseArgs({ args: options, options: flags })
 if (command === "run" && (values.live || values.tab !== undefined) && !values.worktree)
   throw new Error("Use --worktree to open a chat or enable live sends.")
@@ -128,8 +135,10 @@ if (["check", "test", "lint"].includes(command)) {
           if (!page.ok || page.route !== values.tab)
             throw new Error("The selected chat is unavailable.")
         }
-        const input = launchPacket({ navigation, page }, metal)
-        if (client) await runReader(binary, cwd, input, open, client.submit)
+        const launchOptions = { navigation, page }
+        await selectModel(values, launchOptions, open)
+        const input = launchPacket(launchOptions, metal)
+        if (client) await runReader(binary, cwd, input, open, client.submit, client.start)
         else run(binary, ["--snapshot"], input)
       }
     } finally {

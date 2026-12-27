@@ -1,0 +1,42 @@
+namespace codevisor
+
+fn starting_chat(s: State, o: Opening, available: f32, height: f32, mut v: ui.View<Msg>) {
+    let width = transcript_width(available)
+    let button = v.style(ui.Style {
+        font: ui.Font.sized(12.0, ui.FACE_MEDIUM)
+        color: .Some(ink(0x087fff))
+        hover_bg: .Some(ink(0xf5f5f5))
+        radius: 8.0
+    })
+    v.scroll("opening", ui.Box { w: .Fixed(width), h: .Fill, gap: 10.0, pad: ui.Insets { top: 28.0 } }) { mut v =>
+        v.row("prompt", ui.Box { w: .Fixed(width), justify: .End }) { mut v =>
+            v.memo2("message", o.request.text, width, user_bubble)
+        }
+    }
+    v.col("form", ui.Box { w: .Fixed(width + 2.0), h: .Hug, pad: ui.Insets { bottom: 15.0 } }) { mut v =>
+        v.row("status", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0 }) { mut v =>
+            let note = match o.stage {
+                .Interrupted => "Couldn’t confirm chat creation"
+                .Declined => match o.reason {
+                    "project" => "Project is unavailable"
+                    "model" => "Check the model and reasoning level"
+                    _ => "Chat didn’t start"
+                }
+                _ => "Starting chat…"
+            }
+            label(mut v, "note", note, 12.0, ui.FACE_REGULAR, 0x747474)
+            if o.stage == .Interrupted {
+                v.button_box("retry", "Retry", .Fixed(58.0), .Fixed(24.0), button, .RetryStart { ticket: o.request.ticket.clone() })
+            }
+            if o.stage == .Declined {
+                if s.draft.doc.len() + o.request.text.len() + 1 <= 65536 {
+                    v.button_box("restore", "Edit draft", .Fixed(88.0), .Fixed(24.0), button, .RestoreStart { ticket: o.request.ticket.clone() })
+                } else {
+                    v.button_box("copy", "Copy message", .Fixed(96.0), .Fixed(24.0), button, .CopyCode { text: o.request.text.clone() })
+                }
+            }
+        }
+        let layout = draft_layout(mut v, s.draft, width + 2.0, height - 246.0)
+        composer(s, s.draft, layout, mut v)
+    }
+}

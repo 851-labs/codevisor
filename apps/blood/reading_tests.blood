@@ -71,3 +71,31 @@ test "the live scroll container exposes the last answer without trapping the mou
     s.reader.wanted = "other"
     assert !follow_history(mut r, mut s, mut scene) && !r.visible
 }
+
+test "new workspace activation reveals its row once, then leaves sidebar scrolling alone" {
+    let s = State {}
+    for i in 0..28 {
+        s.navigation.workspaces.push(Workspace { id: "w${i}", name: "Project ${i}", project: "App" })
+    }
+    let page = Workspace { id: "new-chat", name: "Latest", project: "App", heading: "Workspaces" }
+    s.navigation.workspaces[22].heading = "Workspaces"
+    let index = insert_workspace(mut s, page, "w22")
+    assert index == 22 && s.navigation.workspaces[index + 1].heading.is_empty()
+    assert s.navigation.workspaces[index + 1].id == "w22"
+    let scene = ui.Scene.new<Msg>(960.0, 540.0)
+    let host = ui.FakeShell {}
+    let r = Reading {}
+    let list = ui.key("root").child("sidebar").child("workspaces")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    select_destination(mut s, "new-chat", .None)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert follow_sidebar(mut r, s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(port) = scene.rect_of(list) else { assert false; return }
+    let .Some(row) = scene.rect_of(list.child("new-chat")) else { assert false; return }
+    assert row.y >= port.y && row.y + row.h <= port.y + port.h
+    scene.input_with(mut s, .Wheel { x: 118.0, y: 134.0, dy: -100.0 }, draw, on)
+    assert !follow_sidebar(mut r, s, mut scene)
+    select_destination(mut s, "w0", .None)
+    assert follow_sidebar(mut r, s, mut scene)
+}

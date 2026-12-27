@@ -68,9 +68,9 @@ fn prompt_view(mut v: ui.View<Msg>, target: Option<u64>, p: Prompt, layout: Draf
         v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(16.0), style }, |move c| projected_change(line, selection, move c))
         if active {
             bind_editor_keys(mut v, p, line)
-            if !send.is_empty() && target is .Some(index) {
-                v.on_key(.Enter, ui.Mods {}, .Send { index, revision: line.revision, ticket: send.clone() })
-                v.on_key(.Enter, ui.Mods { cmd: true }, .Send { index, revision: line.revision, ticket: send.clone() })
+            if !send.is_empty() {
+                v.on_key(.Enter, ui.Mods {}, send_action(target, line.revision, send))
+                v.on_key(.Enter, ui.Mods { cmd: true }, send_action(target, line.revision, send))
             }
             if i > 0 { vertical(mut v, line, p, layout.rows[i - 1], .Up) }
             if i + 1 < layout.rows.len() { vertical(mut v, line, p, layout.rows[i + 1], .Down) }
