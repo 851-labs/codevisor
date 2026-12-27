@@ -1,0 +1,120 @@
+namespace codevisor
+
+@derive(std.Json) struct UpdateItem {
+    id: str
+    name: str
+    installed: str = ""
+    latest: str = ""
+    available: bool = false
+    active: bool = false
+}
+
+@derive(std.Json) struct UpdateReport {
+    count: u64 = 0
+    installing: bool = false
+    items: Vec<UpdateItem> = []
+}
+
+@derive(Copy) struct UpdatesPanel {
+    phase: Discovery = .Idle
+    pending: bool = false
+    discarded: bool = false
+    origin: ui.Id = ui.Id.none()
+    generation: u64 = 0
+}
+
+fn update_summary(report: UpdateReport) -> str {
+    if report.installing { return "Updating…" }
+    if report.count == 0 { return "No updates reported" }
+    if report.count == 1 { return "1 update available" }
+    "${report.count} updates available"
+}
+
+fn updates_visible(nav: Navigation) -> bool {
+    nav.has_updates && nav.updates is .Some(report) && (report.installing || report.count > 0)
+}
+
+fn updates_footer(s: State, mut v: ui.View<Msg>) {
+    if !updates_visible(s.navigation) { return }
+    let .Some(report) = s.navigation.updates else { return }
+    let tint = s.colors.secondary_label
+    let rule = ink(s.colors.panel).over_srgb(ink(s.colors.label), 0.098)
+    let divider = v.style(ui.Style { bg: .Some(rule) })
+    v.rect("updates-divider", ui.Box { h: .Fixed(1.0), style: divider })
+    let pad = ui.Insets.xy(12.0, 0.0)
+    let title = update_summary(report)
+    let style = v.style(ui.Style { hover_bg: .Some(ink(s.colors.hover)) })
+    v.row("updates-footer", ui.Box { h: .Fixed(31.0), pad, align: .Center, gap: 6.0, style }) { mut v =>
+        v.on_click(.ShowUpdates)
+        v.describe_click_label("${title}. Show Updates")
+        let inset = ui.Insets { top: 1.0 }
+        v.row("glyph", ui.Box { w: .Fixed(14.0), h: .Fill, pad: inset, align: .Center }) { mut v =>
+            if report.installing { ui.kit.spinner(mut v, "busy", 14.0, ink(tint)) }
+            else if s.update_icon.image.is_none() { symbol(mut v, "icon", "arrow.down.circle", 12.0, 14.0, tint) }
+            else { v.image("icon", ui.Size { w: 14.0, h: 14.0 }, s.update_icon.image) }
+        }
+        label(mut v, "status", title, 12.0, ui.FACE_REGULAR, tint)
+    }
+}
+
+fn show_updates(mut s: State, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || !s.navigation.has_updates || showing_picture(s) || s.opening is .Some { return }
+    s.updates.origin = origin
+    s.updates.generation = s.generation
+    s.updates.phase = if s.navigation.updates is .Some { .Ready } else { .Loading }
+    s.menu = .Updates
+    cmds.focus(updates_done())
+}
+
+fn dismiss_updates(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Updates { return }
+    s.menu = .Closed
+    restore_command_focus(s, s.updates.origin, s.generation == s.updates.generation, mut cmds)
+    s.updates = UpdatesPanel { pending: s.updates.pending, discarded: s.updates.pending }
+}
+
+fn refresh_updates(mut s: State) {
+    if s.menu == .Updates && s.navigation.has_updates { s.updates.phase = .Loading }
+}
+
+fn updates_queued(s: State) -> bool {
+    s.updates.pending || (s.menu == .Updates && s.updates.phase == .Loading)
+}
+
+priv fn consistent_report(report: UpdateReport) -> bool {
+    if report.items.len() > 256 { return false }
+    let available = 0u64
+    for item in report.items {
+        if item.id.is_empty() || item.name.is_empty() || (!item.available && !item.active) { return false }
+        if item.active && !report.installing { return false }
+        if item.available { available += 1 }
+    }
+    report.count == available
+}
+
+fn updates_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.updates.pending {
+        if !tick { return }
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        s.updates.pending = false
+        if s.updates.discarded || s.menu != .Updates {
+            s.updates.discarded = false
+            return
+        }
+        s.updates.phase = .Failed
+        if !s.navigation.has_updates || !reply.ok || reply.route != "@updates" { return }
+        if reply.updates is .Some(report) && consistent_report(report) {
+            s.navigation.updates = .Some(report.clone())
+            s.updates.phase = .Ready
+        }
+        return
+    }
+    if !updates_queued(s) { return }
+    if s.navigation.has_updates && requests.try_send("@updates") is .Ok {
+        s.updates.pending = true
+        cmds.after(std.time.millis(32), .Poll)
+    } else { s.updates.phase = .Failed }
+}

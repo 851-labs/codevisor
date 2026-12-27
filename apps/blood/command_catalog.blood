@@ -2,6 +2,7 @@ namespace codevisor
 
 @derive(Copy, Eq) enum CommandTarget {
     NewChat
+    Updates
     Pin { pinned: bool }
     Rename
     Archive { archived: bool }
@@ -41,6 +42,12 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
         group: "General", title: "New Chat", glyph: "square.and.pencil"
         keys: "⌘N", target: .NewChat
     })
+    if s.navigation.has_updates {
+        items.push(CommandChoice {
+            group: "General", title: "Show Updates…", glyph: "arrow.down.circle"
+            alias: "Check for Updates", target: .Updates
+        })
+    }
     panel_commands(s, mut items)
     tab_commands(s, mut items)
     navigation_commands(s, mut items)

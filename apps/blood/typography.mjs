@@ -1,7 +1,10 @@
-import { spawnSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { lstatSync, readFileSync } from "node:fs"
 import { join } from "node:path"
+import { promisify } from "node:util"
+
+const run = promisify(execFile)
 
 function source(root, file, expected) {
   const path = join(root, "mac", file)
@@ -32,15 +35,14 @@ export function textPipeline(root) {
     )
 }
 
-export function macTypography(compiler, cwd) {
+export async function macTypography(compiler, cwd) {
   if (process.platform !== "darwin") return ""
   try {
-    const info = spawnSync(compiler, ["--frozen", "--json", "pkg", "info", "ui"], {
+    const info = await run(compiler, ["--frozen", "--json", "pkg", "info", "ui"], {
       cwd,
       encoding: "utf8",
       timeout: 3000
     })
-    if (info.status !== 0) return ""
     const pkg = JSON.parse(info.stdout)
     if (pkg.name === "ui" && pkg.cached && pkg.cache_path) return textPipeline(pkg.cache_path)
   } catch {

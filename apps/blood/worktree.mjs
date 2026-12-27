@@ -16,6 +16,7 @@ import { workspaceRename } from "./rename-workspace.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
+import { projectUpdates } from "./updates.mjs"
 import { workspacePins } from "./workspace-pins.mjs"
 import { display, projectNavigation, unique } from "./workspaces.mjs"
 
@@ -106,10 +107,28 @@ export function hasSandboxChoices(listing) {
   })
 }
 
-export async function worktree(repo, { live = false, manageHarnesses = false, frame } = {}) {
+async function updateReport(port, signal) {
+  const [catalog, run] = await Promise.all([
+    read(port, "harnesses?include=lifecycle", 2 * 1024 * 1024, signal),
+    read(port, "updates/run", 128 * 1024, signal).catch(() => null)
+  ])
+  signal.throwIfAborted()
+  return projectUpdates(catalog, run)
+}
+
+export async function worktree(
+  repo,
+  { live = false, manageHarnesses = false, reportUpdates = false, frame } = {}
+) {
   if (frame && (live || manageHarnesses)) throw new Error("Frames require a read-only worktree")
   const record = worktreeRecord(repo)
   const before = await verify(record)
+  const stop = new AbortController()
+  const initialUpdates = reportUpdates
+    ? updateReport(record.port, AbortSignal.any([stop.signal, AbortSignal.timeout(3000)])).catch(
+        () => undefined
+      )
+    : undefined
   const [navigation, sections, preferences, profiles] = await Promise.all([
     read(record.port, "navigation"),
     read(record.port, "sync/workspace-sections").catch(() => null),
@@ -124,6 +143,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
   const { routes, ...view } = projectNavigation(after, navigation)
   view.observed_ms = Date.now()
   view.has_sandbox_choices = profiles
+  if (reportUpdates) view.has_updates = true
   const pins = pinPanel({
     info: after,
     navigation,
@@ -146,7 +166,6 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     if (current.id !== after.id || current.machineId !== after.machineId)
       throw new Error("Worktree machine changed")
   }
-  const stop = new AbortController()
   const files = new Selections({
     maxBytes: after.maxUploadBytes,
     send: live ? upload : undefined
@@ -326,7 +345,21 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     verifyTab(expected, fresh.routes.get(expected.id))
     return read(record.port, "sessions/" + expected.id)
   })
+  async function verifiedUpdates(report) {
+    const latest = await report
+    stop.signal.throwIfAborted()
+    if (latest) await checkMachine()
+    stop.signal.throwIfAborted()
+    return latest
+  }
   async function open(id) {
+    if (id === "@updates" && reportUpdates && !frame) {
+      stop.signal.throwIfAborted()
+      await checkMachine()
+      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
+      const updates = await verifiedUpdates(updateReport(record.port, signal))
+      return { ok: true, route: id, updates }
+    }
     if (frame?.archive && id.startsWith("@archive-review:")) {
       const key = id.slice("@archive-review:".length)
       const row = archiveRows.find((w) => w.id === key && w.archive_control)
@@ -418,6 +451,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
   }
   return {
     snapshot: { ...view, workspaces: archiveRows },
+    initialUpdates: initialUpdates && verifiedUpdates(initialUpdates).catch(() => undefined),
     files,
     verify: checkMachine,
     picture: pictures.load,

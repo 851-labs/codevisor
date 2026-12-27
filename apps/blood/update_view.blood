@@ -1,0 +1,162 @@
+namespace codevisor
+
+fn updates_done() -> ui.Id {
+    ui.key("root").child("updates").child("sheet").child("top").child("done")
+}
+
+fn updates_dialog(s: State, mut v: ui.View<Msg>) {
+    if s.menu != .Updates { return }
+    let shade = sheet_backdrop(s.colors, mut v)
+    let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: shade }
+    let busy = s.updates.phase == .Loading
+    v.col("updates", center) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        if !busy { v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .RefreshUpdates) }
+        updates_sheet(s, busy, mut v)
+    }
+}
+
+priv fn updates_sheet(s: State, busy: bool, mut v: ui.View<Msg>) {
+    let width = std.num.min(v.width() - 32.0, 520.0)
+    let height = std.num.min(v.height() - 32.0, 420.0)
+    let pad = ui.Insets.all(18.0)
+    let panel = sheet_panel(s.colors, mut v)
+    v.col("sheet", ui.Box { w: .Fixed(width), h: .Fixed(height), pad, gap: 14.0, style: panel }) { mut v =>
+        v.describe_dialog()
+        v.describe_pane_title("Updates")
+        updates_toolbar(s.colors, busy, mut v)
+        updates_content(s, width - pad.left - pad.right - 2.0, mut v)
+        updates_text(mut v, "note", "Refresh reads only the latest local harness report.", 11.0, s.colors.muted)
+    }
+}
+
+priv fn updates_toolbar(colors: Palette, busy: bool, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { h: .Fixed(28.0), align: .Center, gap: 10.0 }) { mut v =>
+        label(mut v, "heading", "Updates", 17.0, ui.FACE_SEMIBOLD, colors.primary)
+        v.describe_heading()
+        v.space()
+        let title = if busy { "Refreshing…" } else { "Refresh" }
+        sheet_button(colors, "refresh", title, 96.0, false, .RefreshUpdates, mut v)
+        if busy { v.describe(ui.DISABLED, "") }
+        sheet_button(colors, "done", "Done", 62.0, true, .Dismiss, mut v)
+    }
+}
+
+priv fn updates_content(s: State, width: f32, mut v: ui.View<Msg>) {
+    let .Some(report) = s.navigation.updates else {
+        updates_machine(s, width, "", mut v)
+        let message = match s.updates.phase {
+            .Loading => "Loading local report…"
+            .Failed => "Couldn’t refresh the local report."
+            _ => "No report loaded"
+        }
+        updates_empty(s.colors, message, s.updates.phase == .Failed, mut v)
+        return
+    }
+
+    let rows = reported_updates(report)
+    let summary = update_summary(report)
+    let caption = if rows.is_empty() { "" } else { summary.clone() }
+    updates_machine(s, width, caption, mut v)
+    if s.updates.phase == .Failed {
+        updates_text(mut v, "warning", "Refresh failed. Showing the previous report.", 12.0, s.colors.failure)
+        v.describe_live_polite()
+    }
+    if rows.is_empty() {
+        updates_empty(s.colors, summary, false, mut v)
+        return
+    }
+    updates_list(s, report, rows, mut v)
+}
+
+priv fn reported_updates(report: UpdateReport) -> Vec<u64> {
+    let rows = Vec.new<u64>()
+    for i in 0..report.items.len() {
+        let item = report.items[i]
+        let visible = item.available || item.active
+        if visible { rows.push(i) }
+    }
+    move rows
+}
+
+priv fn updates_machine(s: State, width: f32, summary: str, mut v: ui.View<Msg>) {
+    let side: f32 = 18.0
+    let gap: f32 = 8.0
+    let room = width - side - gap
+    if !summary.is_empty() { room -= gap + v.measure_text(summary, ui.Font.sized(13.0, ui.FACE_MEDIUM)) }
+    v.row("machine", ui.Box { h: .Fixed(20.0), align: .Center, gap }) { mut v =>
+        symbol(mut v, "icon", s.navigation.symbol, 14.0, side, s.colors.muted)
+        v.decorative()
+        let name = if s.navigation.machine.is_empty() { "This machine" } else { s.navigation.machine.clone() }
+        truncated(mut v, "name", name, 13.0, ui.FACE_MEDIUM, room, s.colors.title)
+        v.describe(0u8, name)
+        if !summary.is_empty() {
+            label(mut v, "summary", summary, 13.0, ui.FACE_MEDIUM, s.colors.body)
+            v.describe_live_polite()
+        }
+    }
+}
+
+priv fn updates_empty(colors: Palette, message: str, failed: bool, mut v: ui.View<Msg>) {
+    v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        let color = if failed { colors.failure } else { colors.muted }
+        label(mut v, "message", message, 13.0, ui.FACE_REGULAR, color)
+        v.describe_live_polite()
+    }
+}
+
+priv fn updates_list(s: State, report: UpdateReport, rows: Vec<u64>, mut v: ui.View<Msg>) {
+    let surface = v.style(ui.Style { radius: 12.0, bg: .Some(ink(s.colors.surface)), clip_children: true })
+    let clip = v.style(ui.Style { radius: 12.0, clip_children: true })
+    let divider = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
+    v.scroll("list", ui.Box { h: .Fill, style: clip }) { mut v =>
+        v.col("rows", ui.Box { style: surface }) { mut v =>
+            for i in 0..rows.len() {
+                if i > 0 { v.rect("divider-${i}", ui.Box { h: .Fixed(1.0), style: divider }) }
+                update_row(s, report.items[rows[i]], mut v)
+            }
+        }
+    }
+}
+
+priv fn update_row(s: State, item: UpdateItem, mut v: ui.View<Msg>) {
+    let pad = ui.Insets.xy(14.0, 11.0)
+    v.row("harness-${item.id}", ui.Box { gap: 12.0, pad, align: .Start }) { mut v =>
+        if harness_index(s, item.id) is .Some(i) {
+            v.image("icon", ui.Size { w: 18.0, h: 18.0 }, s.icons[i])
+        } else { symbol(mut v, "icon", "terminal", 16.0, 18.0, s.colors.muted) }
+        v.decorative()
+        v.col("info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            update_heading(s.colors, item, mut v)
+            update_versions(s.colors, item, mut v)
+        }
+    }
+}
+
+priv fn update_heading(colors: Palette, item: UpdateItem, mut v: ui.View<Msg>) {
+    v.row("heading", ui.Box { gap: 12.0, align: .Start }) { mut v =>
+        updates_text(mut v, "name", item.name, 13.0, colors.body)
+        let status = if item.active { "In progress" } else { "Available" }
+        let color = if item.active { colors.body } else { colors.muted }
+        label(mut v, "status", status, 12.0, ui.FACE_MEDIUM, color)
+    }
+}
+
+priv fn update_versions(colors: Palette, item: UpdateItem, mut v: ui.View<Msg>) {
+    let missing = item.installed.is_empty() && item.latest.is_empty()
+    if missing { return }
+    if item.installed.is_empty() {
+        updates_text(mut v, "versions", "Latest ${item.latest}", 11.0, colors.muted)
+    } else if item.latest.is_empty() {
+        updates_text(mut v, "versions", "Installed ${item.installed}", 11.0, colors.muted)
+    } else {
+        updates_text(mut v, "versions", "${item.installed} → ${item.latest}", 11.0, colors.muted)
+        v.describe(0u8, "${item.installed} to ${item.latest}")
+    }
+}
+
+priv fn updates_text(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: u32) {
+    let style = v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(ink(color)) })
+    v.text_box(key, text, .Fill, .Hug, style)
+}

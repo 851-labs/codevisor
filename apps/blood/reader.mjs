@@ -115,6 +115,7 @@ export async function runReader(
         !/^bot:[a-z0-9_-]{1,128}(?::[a-z0-9_-]{1,128}(?::[1-9]\d{0,15})?)?$/i.test(route) &&
         route !== "@models" &&
         route !== "@harnesses" &&
+        route !== "@updates" &&
         route !== "@harness-refresh" &&
         !/^work:[a-z0-9_-]{1,128}:[a-z0-9_-]{1,128}:\d{1,16}$/i.test(route) &&
         !/^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) &&

@@ -1,0 +1,107 @@
+import { selectedTab } from "./launch-tab.mjs"
+
+export const sharedFlags = [
+  "worktree",
+  "dark",
+  "size",
+  "scale",
+  "hide-sidebar",
+  "timings",
+  "output"
+]
+const paletteFlags = new Set([
+  ...sharedFlags,
+  "no-build",
+  "palette",
+  "bots",
+  "tab",
+  "harness",
+  "model",
+  "effort"
+])
+
+function singleFlag(value) {
+  if (!Array.isArray(value)) return value === true
+  return value.length === 1 && value[0] === true
+}
+
+function validateAction(values, action) {
+  if (!singleFlag(values[action]) || !singleFlag(values.worktree) || !values.tab)
+    throw new Error("Use --" + action + " once with --worktree and --tab.")
+  const allowed = new Set([...sharedFlags, "no-build", "tab", action])
+  const conflict = Object.keys(values).find((flag) => !allowed.has(flag) && values[flag] != null)
+  if (conflict) throw new Error(`--${action} cannot be used with --${conflict}.`)
+}
+
+function validatePalette(values) {
+  if (!singleFlag(values.palette)) throw new Error("Use --palette once.")
+  if (!singleFlag(values.worktree)) throw new Error("Use --worktree once with --palette.")
+
+  const conflict = Object.keys(values).find(
+    (flag) => !paletteFlags.has(flag) && values[flag] != null
+  )
+  if (conflict) throw new Error(`--palette cannot be used with --${conflict}.`)
+}
+
+export function showsUpdates(values) {
+  if (values.updates || values.palette || values["sidebar-drawer"]) return true
+  if (values["hide-sidebar"] || values.tab?.startsWith("archive:")) return false
+  const width = Number(values.size?.split("x")[0])
+  return Number.isInteger(width) && width >= 720 && width <= 2560
+}
+
+export async function frameActions(values, frame, open) {
+  const { navigation } = frame
+  if (values.archive) {
+    validateAction(values, "archive")
+    const tab = selectedTab(values, navigation)
+    const row = navigation.workspaces.find(
+      (entry) => entry.archive_control && (entry.home === tab || entry.tabs.includes(tab))
+    )
+    if (!row) throw new Error("Archive review unavailable.")
+    const review = await open("@archive-review:" + row.id)
+    if (
+      !review?.ok ||
+      review.route !== "@archive" ||
+      review.key !== row.id ||
+      review.archived !== !!row.archived ||
+      review.name !== row.name ||
+      review.delivery !== "review" ||
+      review.ticket !== "read-only"
+    )
+      throw new Error("Unverified archive review.")
+    frame.archive = review
+  } else if (values.tab?.startsWith("archive:")) {
+    const allowed = new Set([...sharedFlags, "no-build", "tab"])
+    if (
+      !singleFlag(values.worktree) ||
+      Object.keys(values).some((flag) => !allowed.has(flag) && values[flag] != null)
+    )
+      throw new Error("Open a read-only archived tab with --worktree and --tab alone.")
+  }
+  if (values.rename) {
+    validateAction(values, "rename")
+    const tab = selectedTab(values, navigation)
+    if (
+      !navigation.workspaces.some(
+        (row) => row.rename && (row.home === tab || row.tabs.includes(tab))
+      )
+    )
+      throw new Error("This workspace cannot be renamed.")
+    frame.rename = true
+  }
+  if (values.palette) {
+    validatePalette(values)
+    frame.palette = true
+  }
+  if (values.updates) {
+    if (!singleFlag(values.updates) || !singleFlag(values.worktree))
+      throw new Error("Use --updates once with --worktree.")
+    const allowed = new Set([...sharedFlags, "updates", "tab", "no-build", "bots"])
+    const conflict = Object.keys(values).find((flag) => !allowed.has(flag) && values[flag] != null)
+    if (conflict) throw new Error(`--updates cannot be used with --${conflict}.`)
+    if (!navigation.has_updates || !navigation.updates)
+      throw new Error("No verified worktree update report.")
+    frame.updates = true
+  }
+}

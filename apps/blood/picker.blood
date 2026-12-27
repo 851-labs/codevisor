@@ -19,6 +19,7 @@ fn model_search() -> ui.Id {
 }
 
 fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu == .Updates { dismiss_updates(mut s, mut cmds); return }
     if s.menu == .Rename { dismiss_rename(mut s, mut cmds); return }
     if s.menu == .Archive { dismiss_archive(mut s, mut cmds); return }
     if s.menu == .Commands { dismiss_commands(mut s, mut cmds); return }
