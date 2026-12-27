@@ -81,6 +81,12 @@ Browser and terminal titles come from the launch snapshot. Terminal activity als
 
 Editing files, image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
 
+## Inspect updates
+
+The worktree sidebar shows how many local harness updates are available. Click the count or choose **Show Updates…** in Command-K to see installed and available versions. Command-R rereads the local report. If the refresh fails, the sheet keeps the last report visible. Escape or Command-W closes the sheet.
+
+The report can be stale. Reading the local catalog can trigger the server’s usual background account status probes. Blood requests no installation, account changes or forced update checks. It reads the report on startup and explicit refresh only.
+
 ## Inspect harnesses
 
 Choose Manage Harnesses… in the New Chat model picker to see the latest stored readiness reports for this machine. They can be stale. Use Refresh or Command-R to reread the reports and reload model choices. Done or Escape returns to your draft.
@@ -131,6 +137,8 @@ mkdir -p tmp/evidence
 node apps/blood/dev.mjs frame --output tmp/evidence/new.png
 node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply.png
 ```
+
+Add `--updates` to a worktree frame for New Chat, Bots, or an active chat or file tab to show the read-only local report. Hidden and compact sidebar frames skip the report unless you request the drawer, command palette or Updates window.
 
 Add `--archive` to a worktree frame with a selected eligible tab to show its Archive or Restore confirmation. Frames can only request a review. They cannot submit it.
 

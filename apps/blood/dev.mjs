@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
 import { filePalette, pageArt } from "./artwork.mjs"
+import { showsUpdates } from "./frame-actions.mjs"
 import { frameOptions, renderFrame, selectModel } from "./frame.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
@@ -113,11 +114,13 @@ if (["check", "test", "lint"].includes(command)) {
     throw new Error("Build the Blood client first with node apps/blood/dev.mjs build")
   if (launch) {
     const started = performance.now()
+    const typography = macTypography(tool, cwd)
     let client
     if (values.worktree) {
       const { worktree } = await import("./worktree.mjs")
       client = await worktree(repo, {
         frame: command === "frame" ? values : undefined,
+        reportUpdates: command === "run" || showsUpdates(values),
         live: command === "run" && values.live === true,
         manageHarnesses: command === "run" && values["manage-harnesses"] === true
       })
@@ -125,14 +128,17 @@ if (["check", "test", "lint"].includes(command)) {
     try {
       const snapshot = client?.snapshot ?? { workspaces: [] }
       const picker = client && pickerSettings(modelFavorites(repo), command === "run")
-      const [icons, palette, pages] = await Promise.all([
+      const [icons, palette, pages, updates, metal] = await Promise.all([
         client ? harnessArt() : {},
         client ? filePalette(repo, snapshot.workspaces) : { files: [] },
-        pageArt(snapshot.workspaces, client?.favicon)
+        pageArt(snapshot.workspaces, client?.favicon),
+        client?.initialUpdates,
+        typography
       ])
       const navigation = {
         checkout: basename(repo),
         ...snapshot,
+        updates,
         ...picker?.load(),
         ...icons,
         files: palette.files,
@@ -140,7 +146,6 @@ if (["check", "test", "lint"].includes(command)) {
         image_art: palette.imageArt,
         pages
       }
-      const metal = macTypography(tool, cwd)
       async function open(route) {
         const reply = await client.open(route)
         picker.models(reply)

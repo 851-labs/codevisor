@@ -19,6 +19,7 @@ namespace codevisor
 }
 
 @derive(std.Json) struct Reply {
+    updates: Option<UpdateReport> = .None
     key: str = ""
     name: str = ""
     main_session_id: str = ""
@@ -375,9 +376,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         let gestures = begin_gestures(window, state)
         let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
             if marked && (m is .Send || m is .Start || m is .Navigate || m is .Compose || m is .Mode || m is .Bot || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }) { return move cmds }
-            if s.menu == .Archive && !archive_allows(m) { return move cmds }
-            if s.menu == .Rename && !rename_allows(m) { return move cmds }
-            if s.menu == .Commands && !command_allows(m) { return move cmds }
+            if !dialog_allows(s.menu, m) { return move cmds }
             if showing_picture(s) && !gallery_allows(m) { return move cmds }
             let payload = copy_text(m)
             if !payload.is_empty() {

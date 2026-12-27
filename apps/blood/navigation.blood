@@ -50,6 +50,8 @@ namespace codevisor
     can_favorite: bool = false
     favorite_error: bool = false
     has_harnesses: bool = false
+    has_updates: bool = false
+    updates: Option<UpdateReport> = .None
     bot_access: bool = false
     checkout: str = ""
     launch: str = ""

@@ -54,23 +54,32 @@ priv fn replace_template(mut window: ui.Window, name: str, style: SymbolStyle, c
     window.replace_image(slot, pixels, edge, edge)
 }
 
-struct MachineImage {
+struct SidebarImage {
+    side: u64 = 0
     name: str = ""
     scale: u64 = 0
     dark: bool = false
     image: ui.ImageId = ui.ImageId.none()
 }
 
-fn prepare_machine_icon(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
-    if s.navigation.machine.is_empty() || s.navigation.workspaces.is_empty() { return false }
+priv fn SidebarImage.prepare(mut icon: SidebarImage, mut window: ui.Window, name: str, side: u64, scale: u64, colors: Palette) -> bool needs { ui.WindowHost, SystemAppearance } {
+    if icon.scale == scale && icon.dark == colors.dark && icon.name == name && icon.side == side { return false }
+    let style = SymbolStyle { scale, points: 12.0, side, weight: 0u8 }
+    let coverage = template_coverage(ink(colors.panel), ink(colors.secondary_label))
+    let image = template_image(mut window, name, style, colors.secondary_label, coverage, icon.image)
+    icon = SidebarImage { name: name.clone(), side, scale, dark: colors.dark, image }
+    true
+}
+
+fn prepare_sidebar_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
     if s.drawer != .Sidebar && (!s.sidebar || s.compact_sidebar) { return false }
     let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
-    let dark = s.colors.dark
-    let name = s.navigation.symbol
-    if s.machine_icon.scale == scale && s.machine_icon.dark == dark && s.machine_icon.name == name { return false }
-    let style = SymbolStyle { scale, points: 12.0, side: 16, weight: 0u8 }
-    let coverage = template_coverage(ink(s.colors.panel), ink(s.colors.secondary_label))
-    let image = template_image(mut window, name, style, s.colors.secondary_label, coverage, s.machine_icon.image)
-    s.machine_icon = MachineImage { name: name.clone(), scale, dark, image }
-    true
+    let changed = false
+    if !s.navigation.machine.is_empty() && !s.navigation.workspaces.is_empty() {
+        changed = s.machine_icon.prepare(mut window, s.navigation.symbol, 16, scale, s.colors)
+    }
+    if updates_visible(s.navigation) {
+        changed = s.update_icon.prepare(mut window, "arrow.down.circle", 14, scale, s.colors) || changed
+    }
+    changed
 }

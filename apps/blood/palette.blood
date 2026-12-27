@@ -26,7 +26,6 @@ struct Palette {
     hover: u32 = 0xdedfe0
     segmented: u32 = 0xf5f6f6
     segment: u32 = 0xddddde
-    segment_rim: u32 = 0xc9caca
     panel_heading: u32 = 0xa0a0a2
     glass: u32 = 0xfdfdfd
     border: u32 = 0xe0e0e0
@@ -105,7 +104,6 @@ fn palette(dark: bool) -> Palette {
         hover: 0x343749
         segmented: 0x222536
         segment: 0x373a4c
-        segment_rim: 0x484a59
         panel_heading: 0x9999a6
         glass: 0x282934
         border: 0x444551

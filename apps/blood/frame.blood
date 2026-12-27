@@ -7,6 +7,7 @@ namespace codevisor
     model: str = ""
     models: bool = false
     palette: bool = false
+    updates: bool = false
     rename: bool = false
     archive: Option<Reply> = .None
     harnesses: Option<Reply> = .None
@@ -99,12 +100,12 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
     if frame.archive is .Some { return prepare_palette(mut s, frame) }
     if is_archive(s) {
-        return !frame.palette && !frame.rename && frame.assets.is_empty() && frame.draft.is_empty() &&
+        return !frame.palette && !frame.rename && !frame.updates && frame.assets.is_empty() && frame.draft.is_empty() &&
             !frame.opening && !frame.preview && !frame.tools && frame.activity is .None && frame.follow.is_empty() &&
             frame.folder is .None && frame.info is .None && frame.file is .None && !frame.sidebar_drawer &&
             frame.above_bottom == 0 && frame.thread.is_empty() && frame.thread_page is .None && frame.lightbox.is_empty()
     }
-    if frame.palette || frame.rename { return prepare_palette(mut s, frame) }
+    if frame.palette || frame.rename || frame.updates { return prepare_palette(mut s, frame) }
     if !frame.thread.is_empty() || frame.thread_page is .Some {
         if !s.bots || frame.thread.is_empty() { return false }
         let .Some(thread) = frame.thread_page else { return false }
@@ -204,6 +205,11 @@ priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
         let document = page.document is .Some
         if page.waiting || document != viewing_file(s) { return false }
     }
+    if frame.updates {
+        if frame.palette || frame.rename || frame.archive is .Some || !s.navigation.has_updates { return false }
+        let _ = on(mut s, .ShowUpdates, ui.Cmds.new<Msg>())
+        return s.menu == .Updates && s.updates.phase == .Ready
+    }
     let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
     if frame.archive is .Some(reply) {
         if frame.palette || frame.rename || frame.bots is .Some || frame.page is .None { return false }
@@ -238,6 +244,7 @@ fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     if frame.models { let _ = scene.eph.focus_to(model_search()) }
     if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }
     if frame.palette { let _ = scene.eph.focus_to(command_search()) }
+    if frame.updates { let _ = scene.eph.focus_to(updates_done()) }
     if frame.rename { let _ = scene.eph.focus_to(rename_field()) }
     if frame.archive is .Some { let _ = scene.eph.focus_to(archive_cancel()) }
     move scene
@@ -282,6 +289,7 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 n
     let scene = frame_scene(frame)
     let reading = Reading {}
     let kind = draw_page(mut reading, mut state, mut scene, mut window)
+    if frame.updates && (scene.focused() != updates_done() || scene.rect_of(updates_done()) is .None) { return 3u8 }
     if frame.palette {
         let search = command_search()
         if scene.focused() != search || scene.rect_of(search) is .None { return 3u8 }

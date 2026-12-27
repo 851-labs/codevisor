@@ -14,6 +14,8 @@ enum Msg {
     Commands { action: CommandAction }
     Rename { action: RenameAction }
     ConfirmArchive
+    ShowUpdates
+    RefreshUpdates
     ArchiveWorkspace { id: str, generation: u64 }
     ToggleSidebar
     ResizePanels { width: f32 }
@@ -99,7 +101,9 @@ struct State {
     files: Vec<ui.ImageId> = []
     folder: ui.ImageId = ui.ImageId.none()
     section_icons: SectionIcons = SectionIcons {}
-    machine_icon: MachineImage = MachineImage {}
+    machine_icon: SidebarImage = SidebarImage {}
+    update_icon: SidebarImage = SidebarImage {}
+    updates: UpdatesPanel = UpdatesPanel {}
     command_icons: CommandImages = CommandImages {}
     density: f32 = 1.0
     pages: Vec<ui.ImageId> = []
@@ -131,9 +135,7 @@ struct State {
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if s.menu == .Archive && !archive_allows(msg) { return move cmds }
-    if s.menu == .Rename && !rename_allows(msg) { return move cmds }
-    if s.menu == .Commands && !command_allows(msg) { return move cmds }
+    if !dialog_allows(s.menu, msg) { return move cmds }
     if !(msg is .ResizePanels) {
         if showing_picture(s) && !gallery_allows(msg) { return move cmds }
         if s.menu == .Harnesses && !harness_action(msg) && !(msg is .ClearFenceCopy) { return move cmds }
@@ -169,6 +171,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .EntireFile { route } => {
             if viewing_file(s) && s.reader.wanted == route { s.reader.line = 0 }
         }
+        .ShowUpdates => show_updates(mut s, s.commands.origin, mut cmds)
+        .RefreshUpdates => refresh_updates(mut s)
         .Rename { action } => rename_action(mut s, move action)
         .ConfirmArchive => confirm_archive(mut s, mut cmds)
         .ArchiveWorkspace { id, generation } => {
@@ -310,6 +314,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu == .Commands { command_panel(s, mut v) }
         if s.menu == .Rename { rename_dialog(s, mut v) }
         if s.menu == .Archive { archive_alert(s, mut v) }
+        if s.menu == .Updates { updates_dialog(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }
         if showing_picture(s) { lightbox(s, mut v) }
     }

@@ -1,0 +1,147 @@
+namespace codevisor
+
+priv fn offered_update() -> UpdateReport {
+    let item = UpdateItem { id: "codex", name: "Codex", installed: "1", latest: "2", available: true }
+    UpdateReport { count: 1, items: [move item] }
+}
+
+priv fn reported_state() -> State {
+    State { navigation: Navigation { has_updates: true, updates: .Some(offered_update()) } }
+}
+
+priv fn run_updates(mut s: State) {
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Commands { action: .Filter { query: "show updates" } }, ui.Cmds.new<Msg>())
+    assert s.commands.visible.len() == 1
+    let pick = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move pick }, ui.Cmds.new<Msg>())
+    assert s.menu == .Updates
+}
+
+test "update counts reserve space only for reported work or available versions" {
+    let nav = Navigation { updates: .Some(offered_update()) }
+    assert !updates_visible(nav)
+    nav.has_updates = true
+    assert updates_visible(nav)
+    assert update_summary(offered_update()) == "1 update available"
+    assert update_summary(UpdateReport { count: 4 }) == "4 updates available"
+    assert update_summary(UpdateReport { installing: true, count: 1 }) == "Updating…"
+    nav.updates = .Some(UpdateReport { installing: true })
+    assert updates_visible(nav)
+    nav.updates = .Some(UpdateReport {})
+    assert !updates_visible(nav)
+    nav.updates = .None
+    assert !updates_visible(nav)
+}
+
+test "the footer stays at the bottom of Code and Bots and opens a keyboard-accessible status view" {
+    let id = content_id().child("sidebar").child("updates-footer")
+    for bots in [false, true] {
+        let s = reported_state()
+        s.bots = bots
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let .Some(row) = scene.rect_of(id) else { assert false; return }
+        assert row.x == 0.0 && row.w == 270.0 && row.y == 789.0 && row.h == 31.0
+        let .Some(label) = scene.rect_of(id.child("status")) else { assert false; return }
+        assert label.x == 32.0
+        scene.input_with(mut s, .Down { x: 44.0, y: 804.0 }, draw, on)
+        scene.input_with(mut s, .Up { x: 44.0, y: 804.0 }, draw, on)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert s.menu == .Updates && s.updates.phase == .Ready && scene.focused() == updates_done()
+        scene.input_with(mut s, .Key { key: .Char { ch: 'r' }, mods: ui.Mods { cmd: true } }, draw, on)
+        assert s.updates.phase == .Loading
+        scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+        assert s.menu == .Closed && !updates_queued(s) && s.bots == bots
+    }
+}
+
+test "the updates sheet keeps compact drawer controls and drafts intact" {
+    let s = reported_state()
+    s.draft = Prompt.new("Save me")
+    resize_panels(mut s, 420.0)
+    toggle_sidebar(mut s)
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let id = ui.key("root").child("drawer").child("place").child("sidebar").child("updates-footer")
+    let .Some(row) = scene.rect_of(id) else { assert false; return }
+    assert row.x >= 8.0 && row.y + row.h <= 312.0
+    run_updates(mut s)
+    let _ = on(mut s, .ToggleSidebar, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Compose, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Mode { bots: true }, ui.Cmds.new<Msg>())
+    assert s.drawer == .Sidebar && s.menu == .Updates && !s.bots
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert s.drawer == .Sidebar && s.menu == .Closed && s.draft.doc.len() == 7
+}
+
+test "the command is unavailable on an unverified startup or when the route is withdrawn" {
+    let s = State {}
+    let _ = on(mut s, .ShowUpdates, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed
+    for item in command_catalog(s) { assert item.target != .Updates }
+    s.navigation.has_updates = true
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Commands { action: .Filter { query: "updates" } }, ui.Cmds.new<Msg>())
+    s.navigation.has_updates = false
+    let pick = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move pick }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed && !updates_queued(s)
+}
+
+test "read-only status refresh coalesces and retains the previous report on invalid replies" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = reported_state()
+    let cmds = ui.Cmds.new<Msg>()
+    run_updates(mut s)
+    assert !profile_queued(s)
+    for reply in [
+        Reply { ok: false, route: "@updates" },
+        Reply { ok: true, route: "@other", updates: .Some(UpdateReport {}) },
+        Reply { ok: true, route: "@updates", updates: .Some(UpdateReport { count: 9 }) }
+    ] {
+        refresh_updates(mut s)
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(route) && route == "@updates"
+        refresh_updates(mut s)
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Err
+        assert replies.try_send(reply.clone()) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert !profile_pending(s) && s.updates.phase == .Failed && updates_visible(s.navigation)
+    }
+    refresh_updates(mut s)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    assert replies.try_send(Reply { ok: true, route: "@updates", updates: .Some(UpdateReport {}) }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.updates.phase == .Ready && !updates_visible(s.navigation) && !profile_queued(s)
+}
+
+test "dismissing a loading report drains it before a fresh request and ignores late responses" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = State { navigation: Navigation { has_updates: true } }
+    let cmds = ui.Cmds.new<Msg>()
+    run_updates(mut s)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert profile_pending(s) && s.menu == .Closed
+    run_updates(mut s)
+    assert replies.try_send(Reply { ok: true, route: "@updates", updates: .Some(offered_update()) }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.updates.phase == .Loading && !profile_pending(s) && s.navigation.updates is .None
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "@updates"
+    assert replies.try_send(Reply { ok: true, route: "@updates", updates: .Some(UpdateReport {}) }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.updates.phase == .Ready && !profile_queued(s) && !updates_visible(s.navigation)
+}

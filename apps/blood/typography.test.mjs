@@ -4,7 +4,15 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { launchPacket, textPipeline } from "./typography.mjs"
+import { launchPacket, macTypography, textPipeline } from "./typography.mjs"
+
+test("missing typography tooling resolves to the built-in renderer without blocking startup", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "blood-no-compiler-"))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const pending = macTypography(join(dir, "missing"), dir)
+  assert.ok(pending instanceof Promise)
+  assert.equal(await pending, "")
+})
 
 test("unrecognized UI sources leave Blood's built-in text renderer in place", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "blood-ui-"))

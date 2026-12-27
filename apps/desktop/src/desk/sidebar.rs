@@ -43,7 +43,7 @@ use crate::{
     controls::{keyboard_button, tool},
 };
 
-use desktop_ui::{Spinner, column, icon, muted, row};
+use desktop_ui::{Spinner, column, muted, row};
 use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px};
 use gpui_component::{ActiveTheme, menu::ContextMenuExt};
 use gpui_kit_assets::IconName;
@@ -128,20 +128,14 @@ impl Desk {
     fn mode_picker(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
         let dimensions = desktop_ui::dimensions(cx);
         let dark = cx.theme().is_dark();
-        let muted = cx
-            .theme()
-            .foreground
-            .opacity(if dark { 0.105 } else { 0.12 });
-        row()
+        let muted = desktop_ui::material::label(cx).opacity(if dark { 0.105 } else { 0.09 });
+        desktop_ui::material::sliding_selection(row(), appearance::sidebar(cx), cx)
             .id("sidebar-mode")
             .role(Role::Group)
             .aria_label("Sidebar Mode")
-            .w(px(dimensions.mode_width))
-            .h(px(dimensions.panel_button))
-            .rounded_full()
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().background.opacity(if dark { 0.32 } else { 0.5 }))
+            .w(px(dimensions.mode_width - 2.))
+            .h(px(dimensions.panel_button - 2.))
+            .m(px(1.))
             .p(px(4.))
             .gap(px(6.))
             .children([("Bots", true), ("Code", false)].map(|(label, bots)| {
@@ -155,6 +149,7 @@ impl Desk {
                     .flex_1()
                     .h_full()
                     .justify_center()
+                    .when(bots, |button| button.pl(px(1.)))
                     .pt(px(1.))
                     .text_color(desktop_ui::material::label(cx))
                     .cursor_pointer()
@@ -311,19 +306,29 @@ impl Desk {
                 .h(px(32.))
                 .w_full()
                 .text_size(px(12.))
-                .text_color(cx.theme().muted_foreground)
+                .text_color(if cx.theme().is_dark() {
+                    desktop_ui::material::secondary(cx)
+                } else {
+                    gpui::black().opacity(0.43)
+                })
                 .hover(move |d| d.text_color(active))
+                .focus(move |d| d.text_color(active))
                 .px(px(12.))
                 .gap(px(6.))
                 .border_t_1()
-                .border_color(cx.theme().border)
+                .border_color(desktop_ui::material::label(cx).opacity(0.098))
                 .flex_none()
                 .on_sidebar_action(cx, |this, _, w, cx| this.show_updates(w, cx))
-                .child(if self.updates.installing {
-                    Spinner::new().xsmall().into_any_element()
-                } else {
-                    icon(IconName::CircleArrowDown, 13.).into_any_element()
-                })
+                .child(row().size(px(14.)).mt(px(2.)).justify_center().child(
+                    if self.updates.installing {
+                        Spinner::new().xsmall().into_any_element()
+                    } else {
+                        desktop_ui::system_icon("arrow.down.circle", IconName::CircleArrowDown, 14)
+                            .natural_size()
+                            .points(12.)
+                            .into_any_element()
+                    },
+                ))
                 .child(label);
             buttons.push(button.into_any_element());
         }

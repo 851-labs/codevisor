@@ -194,7 +194,8 @@ fn describe_choice(mut v: ui.View<Msg>, label: str, active: bool) {
 priv fn mode_option(colors: Palette, mut v: ui.View<Msg>, title: str, bots: bool, selected: bool) {
     let bg = if selected { ink(colors.segment) } else { ui.Color.clear() }
     let style = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { bg } else { ink(colors.hover) }), radius: 15.0 })
-    v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
+    let pad = ui.Insets { left: if bots { 1.0 } else { 0.0 } }
+    v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, pad, style }) { mut v =>
         v.on_click(.Mode { bots })
         describe_choice(mut v, title, selected)
         let weight = if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
@@ -211,14 +212,17 @@ fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
             ui.Box { h: .Fixed(52.0), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0) }
         }
         v.row("header", bar) { mut v =>
-            let mode = v.style(ui.Style { bg: .Some(ink(s.colors.segmented)), radius: 19.0, border_w: 1.0, border: .Some(ink(s.colors.segment_rim)) })
-            v.row("mode", ui.Box { w: .Fixed(114.0), h: .Fixed(38.0), pad: ui.Insets.all(5.0), gap: 6.0, style: mode }) { mut v =>
-                mode_option(s.colors, mut v, "Bots", true, s.bots)
-                mode_option(s.colors, mut v, "Code", false, !s.bots)
+            v.stack("mode", ui.Box { w: .Fixed(114.0), h: .Fixed(38.0) }) { mut v =>
+                sliding_selection(mut v, "glass", s.colors, 114.0 - 2.0 * SLIDING_EDGE, 38.0 - 2.0 * SLIDING_EDGE)
+                v.row("segments", ui.Box { h: .Fill, pad: ui.Insets.all(5.0), gap: 6.0 }) { mut v =>
+                    mode_option(s.colors, mut v, "Bots", true, s.bots)
+                    mode_option(s.colors, mut v, "Code", false, !s.bots)
+                }
             }
             if !drawer { panel_button(s.colors, mut v, .HideSidebar) }
         }
         if s.bots { bot_list(s, mut v) } else { workspace_list(s, mut v) }
+        updates_footer(s, mut v)
     }
 }
 

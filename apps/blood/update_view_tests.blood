@@ -1,0 +1,303 @@
+namespace codevisor
+
+priv struct UpdatesSample {
+    state: State
+    sent: Vec<Msg> = []
+}
+
+priv fn updates_sample(phase: Discovery, move report: Option<UpdateReport>) -> UpdatesSample {
+    let navigation = Navigation { machine: "Studio Mac", has_updates: true, updates: move report }
+    let state = State { menu: .Updates, navigation: move navigation }
+    state.updates.phase = phase
+    UpdatesSample { state: move state }
+}
+
+priv fn available_update_sample(phase: Discovery) -> UpdatesSample {
+    let item = UpdateItem { id: "cli", name: "CLI", available: true }
+    updates_sample(phase, .Some(UpdateReport { count: 1, items: [move item] }))
+}
+
+priv fn draw_updates_sample(app: UpdatesSample, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("behind", ui.Box { h: .Fill }) { mut v =>
+            v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .ReloadFiles)
+            v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .CloseWindow)
+            v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
+            v.key(.Escape, ui.Mods {}, .ToggleSidebar)
+            v.button_box("new", "New Chat", .Fill, .Fixed(40.0), ui.StyleId.none(), .Compose)
+            v.spacer("content", .Fill, .Fixed(1000.0))
+        }
+        updates_dialog(app.state, mut v)
+    }
+}
+
+priv fn updates_step(app: UpdatesSample, mut scene: ui.Scene<Msg>) {
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_updates_sample)
+}
+
+priv fn updates_scene(app: UpdatesSample) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    updates_step(app, mut scene)
+    move scene
+}
+
+priv fn record_updates_input(mut app: UpdatesSample, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    app.sent.push(move msg)
+    move cmds
+}
+
+priv fn updates_input(mut app: UpdatesSample, mut scene: ui.Scene<Msg>, event: ui.Input) {
+    scene.input_with(mut app, event, draw_updates_sample, record_updates_input)
+}
+
+priv fn updates_click(mut app: UpdatesSample, mut scene: ui.Scene<Msg>, x: f32, y: f32) {
+    updates_input(mut app, mut scene, .Down { x, y })
+    updates_input(mut app, mut scene, .Up { x, y })
+}
+
+priv fn updates_panel_id() -> ui.Id {
+    ui.key("root").child("updates").child("sheet")
+}
+
+priv fn updates_refresh_id() -> ui.Id {
+    updates_panel_id().child("top").child("refresh")
+}
+
+priv fn updates_info_id(id: str) -> ui.Id {
+    updates_panel_id().child("list").child("rows").child("harness-${id}").child("info")
+}
+
+priv fn updates_rect(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    assert rect.w > 0.0 && rect.h > 0.0
+    rect
+}
+
+test "Updates shows available and active harnesses with only the versions the machine reported" {
+    let report = UpdateReport { count: 2, installing: true, items: [
+        UpdateItem { id: "current", name: "Current", installed: "2", latest: "2" },
+        UpdateItem { id: "next", name: "Next CLI", installed: "1.7", latest: "2.0", available: true },
+        UpdateItem { id: "busy", name: "Busy", installed: "3.0", active: true },
+        UpdateItem { id: "both", name: "Both", latest: "4.0", active: true, available: true },
+        UpdateItem { id: "unknown", name: "Unknown", active: true }
+    ] }
+    let app = updates_sample(.Ready, .Some(move report))
+    let scene = ui.Scene.new<Msg>(640.0, 480.0)
+    updates_step(app, mut scene)
+    let sheet = updates_panel_id()
+    assert declared_text(scene, sheet.child("machine").child("name")) == "Studio Mac"
+    assert declared_text(scene, sheet.child("machine").child("summary")) == "Updating…"
+    assert declared_text(scene, sheet.child("note")).contains("only the latest local harness report")
+    assert scene.rect_of(updates_info_id("current")) is .None
+
+    let next = updates_info_id("next")
+    assert declared_text(scene, next.child("heading").child("name")) == "Next CLI"
+    assert declared_text(scene, next.child("heading").child("status")) == "Available"
+    assert declared_text(scene, next.child("versions")) == "1.7 → 2.0"
+    for id in ["busy", "both", "unknown"] {
+        assert declared_text(scene, updates_info_id(id).child("heading").child("status")) == "In progress"
+    }
+    assert declared_text(scene, updates_info_id("busy").child("versions")) == "Installed 3.0"
+    assert declared_text(scene, updates_info_id("both").child("versions")) == "Latest 4.0"
+    assert scene.rect_of(updates_info_id("unknown").child("versions")) is .None
+}
+
+priv fn updates_message(phase: Discovery, move report: Option<UpdateReport>) -> str {
+    let app = updates_sample(phase, move report)
+    let scene = updates_scene(app)
+    assert scene.rect_of(updates_panel_id().child("list")) is .None
+    declared_text(scene, updates_panel_id().child("empty").child("message"))
+}
+
+test "a missing report never claims the machine reported no updates" {
+    assert updates_message(.Idle, .None) == "No report loaded"
+    assert updates_message(.Loading, .None) == "Loading local report…"
+    assert updates_message(.Failed, .None).contains("Couldn’t refresh")
+    let quiet = UpdateItem { id: "quiet", name: "Quiet" }
+    assert updates_message(.Ready, .Some(UpdateReport { items: [move quiet] })) == "No updates reported"
+    assert updates_message(.Ready, .Some(UpdateReport { installing: true })) == "Updating…"
+}
+
+test "a failed refresh keeps a previous empty report visibly distinct from a successful refresh" {
+    let app = updates_sample(.Failed, .Some(UpdateReport {}))
+    let scene = updates_scene(app)
+    let sheet = updates_panel_id()
+    let message = sheet.child("empty").child("message")
+    let warning = sheet.child("warning")
+    assert declared_text(scene, message) == "No updates reported"
+    assert declared_text(scene, warning).contains("Refresh failed")
+    assert updates_rect(scene, warning).bottom() <= updates_rect(scene, message).y
+}
+
+test "the Done focus target dismisses on Return and Tab cycles through only Refresh and Done" {
+    let app = available_update_sample(.Ready)
+    let scene = updates_scene(app)
+    let info = updates_rect(scene, updates_info_id("cli"))
+    updates_click(mut app, mut scene, info.x + 2.0, info.y + 2.0)
+    assert app.sent.is_empty()
+
+    let done = updates_done()
+    let refresh = updates_refresh_id()
+    assert declared_text(scene, done) == "Done"
+    assert declared_text(scene, refresh) == "Refresh"
+    updates_input(mut app, mut scene, .Focus { id: done })
+    assert scene.focused() == done
+    updates_input(mut app, mut scene, .Key { key: .Enter })
+    assert app.sent.len() == 1 && app.sent[0] is .Dismiss
+
+    updates_step(app, mut scene)
+    updates_input(mut app, mut scene, .Key { key: .Tab })
+    assert scene.focused() == refresh
+    updates_input(mut app, mut scene, .Key { key: .Space })
+    assert app.sent.len() == 2 && app.sent[1] is .RefreshUpdates
+    updates_step(app, mut scene)
+    updates_input(mut app, mut scene, .Key { key: .Tab })
+    assert scene.focused() == done
+}
+
+test "Refresh and Done route clicks and shortcuts to the sheet even after a failure" {
+    let app = updates_sample(.Failed, .None)
+    let scene = updates_scene(app)
+    let refresh = updates_rect(scene, updates_refresh_id())
+    let done = updates_rect(scene, updates_done())
+    assert app.sent.is_empty()
+    updates_click(mut app, mut scene, refresh.x + refresh.w / 2.0, refresh.y + refresh.h / 2.0)
+    assert app.sent.len() == 1 && app.sent[0] is .RefreshUpdates
+    updates_step(app, mut scene)
+    updates_click(mut app, mut scene, done.x + done.w / 2.0, done.y + done.h / 2.0)
+    assert app.sent.len() == 2 && app.sent[1] is .Dismiss
+
+    let cmd = ui.Mods { cmd: true }
+    updates_step(app, mut scene)
+    updates_input(mut app, mut scene, .Key { key: .Char { ch: 'r' }, mods: cmd })
+    assert app.sent.len() == 3 && app.sent[2] is .RefreshUpdates
+    updates_step(app, mut scene)
+    updates_input(mut app, mut scene, .Key { key: .Char { ch: 'w' }, mods: cmd })
+    assert app.sent.len() == 4 && app.sent[3] is .Dismiss
+    updates_step(app, mut scene)
+    updates_input(mut app, mut scene, .Key { key: .Escape })
+    assert app.sent.len() == 5 && app.sent[4] is .Dismiss
+}
+
+test "loading keeps the prior rows readable and disables duplicate refresh without blocking Done" {
+    let app = available_update_sample(.Loading)
+    let scene = updates_scene(app)
+    assert declared_text(scene, updates_info_id("cli").child("heading").child("name")) == "CLI"
+    assert declared_text(scene, updates_panel_id().child("machine").child("summary")) == "1 update available"
+    let refresh = updates_refresh_id()
+    assert scene.a11y.node(refresh) is .Some(button) && button.flags & ui.DISABLED != 0
+    let rect = updates_rect(scene, refresh)
+    updates_click(mut app, mut scene, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
+    updates_input(mut app, mut scene, .Activate { id: refresh })
+    updates_input(mut app, mut scene, .Key { key: .Char { ch: 'r' }, mods: ui.Mods { cmd: true } })
+    assert app.sent.is_empty()
+    updates_input(mut app, mut scene, .Activate { id: updates_done() })
+    assert app.sent.len() == 1 && app.sent[0] is .Dismiss
+}
+
+test "the Updates overlay blocks clicks, scrolling, shortcuts and accessible actions behind it" {
+    let app = updates_sample(.Ready, .Some(UpdateReport {}))
+    app.state.menu = .Closed
+    let scene = updates_scene(app)
+    let behind = ui.key("root").child("behind")
+    let new_chat = behind.child("new")
+    assert scene.rect_of(updates_panel_id()) is .None
+    assert scene.control(new_chat) is .Some
+    assert scene.scroll_range(4.0, 4.0) is .Some(range) && range.most > 0.0
+    updates_input(mut app, mut scene, .Focus { id: new_chat })
+    assert scene.focused() == new_chat
+
+    app.state.menu = .Updates
+    scene.invalidate()
+    updates_step(app, mut scene)
+    assert scene.focused() != new_chat
+    assert scene.a11y.node(updates_panel_id()) is .Some(panel) && panel.role == .Dialog
+    assert scene.a11y.node(new_chat) is .None
+    updates_click(mut app, mut scene, 4.0, 4.0)
+    updates_input(mut app, mut scene, .Wheel { x: 4.0, y: 4.0, dy: 80.0 })
+    updates_input(mut app, mut scene, .Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true } })
+    updates_input(mut app, mut scene, .Activate { id: new_chat })
+    assert scene.scroll_of(behind) == 0.0 && app.sent.is_empty()
+}
+
+priv fn long_updates_sample() -> UpdatesSample {
+    let machine = ""
+    let item = UpdateItem { id: "long", name: "Tool", installed: "1.0", latest: "2.0", available: true }
+    for _ in 0..24 {
+        machine.push("Studio-")
+        item.name.push("界é🌱Tool")
+        item.installed.push(".1234")
+        item.latest.push(".5678")
+    }
+    let report = UpdateReport { count: 8, items: [move item] }
+    for i in 2..9u64 {
+        report.items.push(UpdateItem { id: "cli-${i}", name: "CLI ${i}", installed: "1", latest: "2", available: true })
+    }
+    let app = updates_sample(.Failed, .Some(move report))
+    app.state.navigation.machine = move machine
+    move app
+}
+
+priv fn assert_updates_layout(scene: ui.Scene<Msg>, size: ui.Size) {
+    let sheet = updates_panel_id()
+    let panel = updates_rect(scene, sheet)
+    assert panel.x == (size.w - panel.w) / 2.0 && panel.y == (size.h - panel.h) / 2.0
+    assert panel.x > 0.0 && panel.y > 0.0
+    let refresh = updates_rect(scene, updates_refresh_id())
+    let done = updates_rect(scene, updates_done())
+    assert refresh.y > panel.y && refresh.right() < done.x && done.right() < panel.right()
+
+    let machine = sheet.child("machine")
+    let name = updates_rect(scene, machine.child("name"))
+    let summary = updates_rect(scene, machine.child("summary"))
+    assert declared_text(scene, machine.child("name")).ends_with("…")
+    assert declared_text(scene, machine.child("summary")) == "8 updates available"
+    assert done.bottom() <= name.y && name.right() < summary.x && summary.right() < panel.right()
+
+    let warning = updates_rect(scene, sheet.child("warning"))
+    let list = updates_rect(scene, sheet.child("list"))
+    let note = updates_rect(scene, sheet.child("note"))
+    assert declared_text(scene, sheet.child("warning")).contains("previous report")
+    assert summary.bottom() < warning.y && warning.bottom() < list.y && warning.right() < panel.right()
+    assert list.bottom() < note.y && note.bottom() < panel.bottom() && note.right() < panel.right()
+}
+
+priv fn assert_updates_wrapping(scene: ui.Scene<Msg>, app: UpdatesSample) {
+    let .Some(report) = app.state.navigation.updates else { assert false; return }
+    let item = report.items[0]
+    let info = updates_info_id("long")
+    let heading = info.child("heading")
+    let name = updates_rect(scene, heading.child("name"))
+    let status = updates_rect(scene, heading.child("status"))
+    let versions = updates_rect(scene, info.child("versions"))
+    let list = updates_rect(scene, updates_panel_id().child("list"))
+    assert declared_text(scene, heading.child("name")) == item.name
+    assert declared_text(scene, info.child("versions")) == "${item.installed} → ${item.latest}"
+    assert name.h > status.h && name.right() < status.x && status.right() < list.right()
+    assert name.bottom() <= versions.y && versions.right() < list.right()
+    assert versions.h > status.h && versions.bottom() < updates_rect(scene, updates_info_id("cli-2")).y
+}
+
+test "long report fields scroll inside the sheet while the warning and controls stay visible" {
+    for size in [ui.Size { w: 420.0, h: 320.0 }, ui.Size { w: 1280.0, h: 820.0 }] {
+        let app = long_updates_sample()
+        let scene = ui.Scene.new<Msg>(size.w, size.h)
+        updates_step(app, mut scene)
+        assert_updates_layout(scene, size)
+        assert_updates_wrapping(scene, app)
+
+        let sheet = updates_panel_id()
+        let warning = updates_rect(scene, sheet.child("warning"))
+        let port = updates_rect(scene, sheet.child("list"))
+        let rows = updates_rect(scene, sheet.child("list").child("rows"))
+        let last = updates_info_id("cli-8")
+        assert updates_rect(scene, last).bottom() > port.bottom()
+        updates_input(mut app, mut scene, .Wheel { x: port.x + 16.0, y: port.y + 16.0, dy: rows.h })
+        updates_step(app, mut scene)
+        assert updates_rect(scene, last).bottom() <= port.bottom()
+        assert updates_rect(scene, sheet.child("warning")) == warning
+        assert_updates_layout(scene, size)
+        assert app.sent.is_empty()
+    }
+}

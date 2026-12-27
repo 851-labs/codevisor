@@ -3,6 +3,7 @@ import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } fro
 import { dirname, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
+import { frameActions, sharedFlags } from "./frame-actions.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { imagePacket } from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
@@ -19,6 +20,7 @@ export const frameOptions = {
   models: { type: "boolean" },
   palette: { type: "boolean", multiple: true },
   rename: { type: "boolean", multiple: true },
+  updates: { type: "boolean", multiple: true },
   archive: { type: "boolean", multiple: true },
   bots: { type: "boolean", multiple: true },
   thread: { type: "string", multiple: true },
@@ -104,46 +106,12 @@ export async function selectModel(values, frame, open) {
   }
 }
 
-const sharedFlags = ["worktree", "dark", "size", "scale", "hide-sidebar", "timings", "output"]
-const paletteFlags = new Set([
-  ...sharedFlags,
-  "no-build",
-  "palette",
-  "bots",
-  "tab",
-  "harness",
-  "model",
-  "effort"
-])
-
-function singleFlag(value) {
-  if (!Array.isArray(value)) return value === true
-  return value.length === 1 && value[0] === true
-}
-
-function validateAction(values, action) {
-  if (!singleFlag(values[action]) || !singleFlag(values.worktree) || !values.tab)
-    throw new Error("Use --" + action + " once with --worktree and --tab.")
-  const allowed = new Set([...sharedFlags, "no-build", "tab", action])
-  const conflict = Object.keys(values).find((flag) => !allowed.has(flag) && values[flag] != null)
-  if (conflict) throw new Error(`--${action} cannot be used with --${conflict}.`)
-}
-
-function validatePalette(values) {
-  if (!singleFlag(values.palette)) throw new Error("Use --palette once.")
-  if (!singleFlag(values.worktree)) throw new Error("Use --worktree once with --palette.")
-
-  const conflict = Object.keys(values).find(
-    (flag) => !paletteFlags.has(flag) && values[flag] != null
-  )
-  if (conflict) throw new Error(`--palette cannot be used with --${conflict}.`)
-}
-
 async function botFrame(values, frame, open) {
   const allowed = new Set([
     ...sharedFlags,
     "bots",
     "palette",
+    "updates",
     "thread",
     "info",
     "attachment",
@@ -166,8 +134,19 @@ async function botFrame(values, frame, open) {
   const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
   if (values.thread && (values.thread.length !== 1 || !uuid.test(thread)))
     throw new Error("Use --thread once with a thread UUID.")
-  const { checkout, machine, symbol, harnesses, artwork, branch_art, workspaces } = frame.navigation
+  const {
+    checkout,
+    machine,
+    symbol,
+    harnesses,
+    artwork,
+    branch_art,
+    workspaces,
+    has_updates,
+    updates
+  } = frame.navigation
   frame.navigation = { checkout, machine, symbol, harnesses, artwork, branch_art, bot_access: true }
+  if (has_updates) Object.assign(frame.navigation, { has_updates, updates })
   if (frame.palette) frame.navigation.workspaces = workspaces
   const bots = await open("@bots")
   if (!bots.ok || bots.route !== "@bots" || !Array.isArray(bots.bots))
@@ -227,48 +206,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
   }
-  if (values.archive) {
-    validateAction(values, "archive")
-    const tab = selectedTab(values, navigation)
-    const row = navigation.workspaces.find(
-      (entry) => entry.archive_control && (entry.home === tab || entry.tabs.includes(tab))
-    )
-    if (!row) throw new Error("Archive review unavailable.")
-    const review = await open("@archive-review:" + row.id)
-    if (
-      !review?.ok ||
-      review.route !== "@archive" ||
-      review.key !== row.id ||
-      review.archived !== !!row.archived ||
-      review.name !== row.name ||
-      review.delivery !== "review" ||
-      review.ticket !== "read-only"
-    )
-      throw new Error("Unverified archive review.")
-    frame.archive = review
-  } else if (values.tab?.startsWith("archive:")) {
-    const allowed = new Set([...sharedFlags, "no-build", "tab"])
-    if (
-      !singleFlag(values.worktree) ||
-      Object.keys(values).some((flag) => !allowed.has(flag) && values[flag] != null)
-    )
-      throw new Error("Open a read-only archived tab with --worktree and --tab alone.")
-  }
-  if (values.rename) {
-    validateAction(values, "rename")
-    const tab = selectedTab(values, navigation)
-    if (
-      !navigation.workspaces.some(
-        (row) => row.rename && (row.home === tab || row.tabs.includes(tab))
-      )
-    )
-      throw new Error("This workspace cannot be renamed.")
-    frame.rename = true
-  }
-  if (values.palette) {
-    validatePalette(values)
-    frame.palette = true
-  }
+  await frameActions(values, frame, open)
   if (
     values.info &&
     (!values.worktree ||
@@ -446,7 +384,7 @@ export async function publishFrame(output, verify, render) {
 }
 
 export async function renderFrame(binary, cwd, values, navigation, { open, metal, verify }) {
-  if (values.palette || values.rename || values.archive) {
+  if (values.palette || values.rename || values.archive || values.updates) {
     const tabs = process.argv.slice(2).filter((arg) => /^--tab(?:=|$)/.test(arg))
     if (tabs.length > 1) throw new Error("Choose one --tab for this dialog.")
   }
