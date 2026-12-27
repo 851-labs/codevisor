@@ -24,8 +24,10 @@ export function workspaceRename({ info, navigation, view, get, patch, refresh })
 
   function register(row, listing) {
     if (!validId(row?.id)) return
-    if (targets.has(row.id.toLowerCase())) return
-    offer(row, candidates(info, listing))
+    const expected = targets.get(row.id.toLowerCase())
+    const available = candidates(info, listing)
+    if (expected && !sameTarget(expected, available.get(row.id))) return
+    offer(row, available)
   }
 
   async function save(expected, { id, before, name }) {

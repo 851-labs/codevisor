@@ -1,0 +1,192 @@
+namespace codevisor
+
+fn archive_cancel() -> ui.Id {
+    ui.key("root").child("archive").child("sheet").child("actions").child("cancel")
+}
+
+fn archive_alert(s: State, mut v: ui.View<Msg>) {
+    let notice = archive_notice(s.archive)
+    let backdrop = alert_backdrop(s.colors, mut v)
+    let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }
+    v.col("archive", center) { mut v =>
+        if !notice.dismiss.is_empty() {
+            v.key(.Escape, ui.Mods {}, .Dismiss)
+            v.key(.Enter, ui.Mods {}, .Dismiss)
+            v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        }
+        archive_sheet(s, notice, mut v)
+    }
+}
+
+priv struct ArchiveNotice {
+    title: str
+    body: str = ""
+    dismiss: str = "Done"
+    approve: str = ""
+}
+
+priv fn archive_notice(a: ArchiveDialog) -> ArchiveNotice {
+    match a.phase {
+        .Checking => ArchiveNotice { title: "Checking Workspace…", dismiss: "Cancel" }
+        .Review => archive_review(a)
+        .Saving => ArchiveNotice {
+            title: if a.archived { "Restoring Workspace…" } else { "Archiving Workspace…" }
+            dismiss: ""
+        }
+        .Rejected => archive_unavailable()
+        .Draft => ArchiveNotice {
+            title: "Unsent Edits"
+            body: "Codevisor made no changes. Send your unsent edits or copy them somewhere safe and clear the draft before trying again."
+        }
+        .Unknown => ArchiveNotice {
+            title: if a.archived { "Restore Unconfirmed" } else { "Archive Unconfirmed" }
+            body: "The server didn’t confirm the change. Check the workspace on this machine before trying again."
+        }
+        .Incomplete => ArchiveNotice {
+            title: "Incomplete Restore"
+            body: "The workspace reopened, but some files couldn’t be restored. Check your files before continuing."
+        }
+        .Unverified => archive_unverified(a.archived)
+    }
+}
+
+priv fn archive_unverified(restoring: bool) -> ArchiveNotice {
+    if !restoring {
+        return ArchiveNotice {
+            title: "Workspace Archived"
+            body: "The workspace is now archived, but Codevisor couldn’t verify that every step finished. Check the workspace before continuing."
+        }
+    }
+    ArchiveNotice {
+        title: "Check Restored Files"
+        body: "The workspace reopened, but Codevisor couldn’t verify that all files were restored. Check your files before continuing."
+    }
+}
+
+priv fn archive_unavailable() -> ArchiveNotice {
+    ArchiveNotice {
+        title: "Workspace Unavailable"
+        body: "Codevisor made no changes. The workspace may be busy or have pending edits. It may also have changed or become unavailable."
+    }
+}
+
+priv fn archive_identified(a: ArchiveDialog) -> bool {
+    !std.text.trim(a.name).is_empty() && !std.text.trim(a.machine).is_empty()
+}
+
+priv fn archive_review(a: ArchiveDialog) -> ArchiveNotice {
+    if !archive_identified(a) { return archive_unavailable() }
+    if a.archived {
+        return ArchiveNotice {
+            title: "Restore Workspace?", dismiss: "Cancel", approve: "Restore"
+            body: if a.worktree {
+                "This reopens the workspace. Git-ignored files from a removed worktree won’t be restored."
+            } else { "This reopens the workspace on this machine." }
+        }
+    }
+
+    let body = "Archiving closes terminals and may archive attached agents."
+    if a.worktree {
+        body.push(" It may remove this managed worktree and its branch. Copy Git-ignored files elsewhere first. They won’t be restored.")
+    }
+    ArchiveNotice { title: "Archive Workspace?", body: move body, dismiss: "Cancel", approve: "Archive" }
+}
+
+priv const ARCHIVE_LINE: f32 = 16.0
+priv const ARCHIVE_MARGIN: f32 = 10.0
+priv const ARCHIVE_HEADING: f32 = 18.0
+
+priv fn archive_sheet(s: State, notice: ArchiveNotice, mut v: ui.View<Msg>) {
+    let width = std.num.min(388.0, v.width() - 32.0)
+    let panel = alert_panel(s.colors, 0.0, mut v)
+    panel.w = .Fixed(width)
+    panel.h = .Hug
+    let font = ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+    let inner = width - panel.pad.left - panel.pad.right
+    let rows = prompt_rows(mut v, notice.body, font, inner - 8.0)
+    let room = v.height() - 2.0 * ARCHIVE_MARGIN - panel.pad.top - panel.pad.bottom - ARCHIVE_HEADING - panel.gap
+    if !notice.body.is_empty() { room -= rows.len().to_f32() * ARCHIVE_LINE + panel.gap }
+    if !notice.dismiss.is_empty() { room -= ALERT_ACTION_HEIGHT + panel.gap }
+
+    v.col("sheet", panel) { mut v =>
+        v.describe_dialog()
+        v.describe_pane_title(notice.title)
+        alert_title(s.colors, notice.title, mut v)
+        if show_archive_identity(s.archive) { archive_identity(s, inner, room, mut v) }
+        if !notice.body.is_empty() { archive_explanation(s.colors, notice.body, rows, font, mut v) }
+        if !notice.dismiss.is_empty() { archive_actions(s, notice, mut v) }
+    }
+}
+
+priv fn archive_explanation(colors: Palette, text: str, rows: Vec<Run>, font: ui.Font, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { font, color: .Some(ink(colors.body)) })
+    v.col("message", ui.Box {}) { mut v =>
+        for i in 0..rows.len() {
+            let line = text[rows[i].start..rows[i].end]
+            v.text_box("line-${i}", line, .Fill, .Fixed(ARCHIVE_LINE), style)
+        }
+    }
+}
+
+priv fn show_archive_identity(a: ArchiveDialog) -> bool {
+    a.phase != .Checking && a.phase != .Rejected && archive_identified(a)
+}
+
+@derive(Copy) priv struct ArchiveFieldLayout {
+    column: f32
+    width: f32
+    lines: f32
+    font: ui.Font
+    label: ui.StyleId
+    value: ui.StyleId
+}
+
+priv const ARCHIVE_FIELD_GAP: f32 = 8.0
+
+priv fn archive_identity(s: State, width: f32, room: f32, mut v: ui.View<Msg>) {
+    let a = s.archive
+    let fields: f32 = if a.id.is_empty() { 2.0 } else { 3.0 }
+    let gap: f32 = 4.0
+    let pad = ui.Insets.xy(10.0, 6.0)
+    let available = room - pad.top - pad.bottom - (fields - 1.0) * gap
+    let surface = v.style(ui.Style { bg: .Some(ink(s.colors.surface)), radius: 10.0 })
+    let font = ui.Font { line_height: ARCHIVE_LINE, trim_line_height: false, ..ui.Font.sized(12.0, ui.FACE_REGULAR) }
+    let column = v.measure_text("Workspace", font) + 2.0
+    let layout = ArchiveFieldLayout {
+        column, font
+        width: width - pad.left - pad.right - column - ARCHIVE_FIELD_GAP
+        lines: std.num.max(1.0, std.f32.floor(available / fields / ARCHIVE_LINE))
+        label: v.style(ui.Style { font, color: .Some(ink(s.colors.title)) })
+        value: v.style(ui.Style { font, color: .Some(ink(s.colors.body)) })
+    }
+    v.col("identity", ui.Box { gap, pad, style: surface }) { mut v =>
+        archive_field(layout, "workspace", "Workspace", a.name, mut v)
+        archive_field(layout, "machine", "Machine", a.machine, mut v)
+        if !a.id.is_empty() { archive_field(layout, "id", "ID", a.id, mut v) }
+    }
+}
+
+priv fn archive_field(layout: ArchiveFieldLayout, key: str, title: str, text: str, mut v: ui.View<Msg>) {
+    let overflow = prompt_rows(mut v, text, layout.font, layout.width).len() > layout.lines.to_u64()
+    v.row(key, ui.Box { gap: ARCHIVE_FIELD_GAP }) { mut v =>
+        v.text_box("label", title, .Fixed(layout.column), .Fixed(ARCHIVE_LINE), layout.label)
+        v.scroll("lines", ui.Box { max_h: layout.lines * ARCHIVE_LINE }) { mut v =>
+            v.text_box("value", text, .Fill, .Hug, layout.value)
+        }
+        if overflow {
+            v.text_box("scroll", "↕", .Fixed(14.0), .Fixed(ARCHIVE_LINE), layout.label)
+            v.decorative()
+        }
+    }
+}
+
+priv fn archive_actions(s: State, notice: ArchiveNotice, mut v: ui.View<Msg>) {
+    v.row("actions", ui.Box { h: .Fixed(ALERT_ACTION_HEIGHT), gap: 6.0, align: .Center }) { mut v =>
+        alert_button(s.colors, "cancel", notice.dismiss, .Default, .Dismiss, mut v)
+        if !notice.approve.is_empty() {
+            let colors = s.colors.clone()
+            if !s.archive.archived { colors.body = colors.failure }
+            alert_button(colors, "confirm", notice.approve, .Cancel, .ConfirmArchive, mut v)
+        }
+    }
+}

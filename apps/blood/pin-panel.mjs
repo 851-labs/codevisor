@@ -64,7 +64,7 @@ export function pinPanel({ info, navigation, view, preferences, store, get }) {
   }
   function register(row, listing) {
     const key = targets(info, listing, [row]).get(row.id)
-    if (!key || keys.has(row.id)) return
+    if (!key || (keys.has(row.id) && keys.get(row.id) !== key)) return
     row.pinnable = true
     keys.set(row.id, key)
   }
@@ -99,5 +99,15 @@ export function pinPanel({ info, navigation, view, preferences, store, get }) {
       busy = false
     }
   }
-  return { register, change }
+  function current() {
+    try {
+      return pinned(store.load())
+    } catch {
+      return undefined
+    }
+  }
+  function remove(id) {
+    keys.delete(id)
+  }
+  return { register, change, current, remove }
 }

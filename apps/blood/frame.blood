@@ -8,6 +8,7 @@ namespace codevisor
     models: bool = false
     palette: bool = false
     rename: bool = false
+    archive: Option<Reply> = .None
     harnesses: Option<Reply> = .None
     bots: Option<Reply> = .None
     thread: str = ""
@@ -96,6 +97,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     if frame.bots is .Some(list) {
         if !bot_frame(mut s, list, frame.page) { return false }
     } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if frame.archive is .Some { return prepare_palette(mut s, frame) }
     if is_archive(s) {
         return !frame.palette && !frame.rename && frame.assets.is_empty() && frame.draft.is_empty() &&
             !frame.opening && !frame.preview && !frame.tools && frame.activity is .None && frame.follow.is_empty() &&
@@ -203,6 +205,20 @@ priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
         if page.waiting || document != viewing_file(s) { return false }
     }
     let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    if frame.archive is .Some(reply) {
+        if frame.palette || frame.rename || frame.bots is .Some || frame.page is .None { return false }
+        for i in 0..s.commands.visible.len() {
+            if s.commands.choices[s.commands.visible[i]].target is .Archive {
+                let action = CommandAction.Run { index: i, version: s.commands.version }
+                let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+                if s.menu != .Archive || s.archive.phase != .Checking { return false }
+                let cmds = ui.Cmds.new<Msg>()
+                install_archive_reply(mut s, reply.clone(), mut cmds)
+                return s.archive.phase == .Review
+            }
+        }
+        return false
+    }
     if frame.rename {
         if frame.palette || frame.bots is .Some || frame.page is .None { return false }
         for i in 0..s.commands.visible.len() {
@@ -223,6 +239,7 @@ fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }
     if frame.palette { let _ = scene.eph.focus_to(command_search()) }
     if frame.rename { let _ = scene.eph.focus_to(rename_field()) }
+    if frame.archive is .Some { let _ = scene.eph.focus_to(archive_cancel()) }
     move scene
 }
 
@@ -268,6 +285,9 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 n
     if frame.palette {
         let search = command_search()
         if scene.focused() != search || scene.rect_of(search) is .None { return 3u8 }
+    }
+    if frame.archive is .Some {
+        if !archive_current(state) || scene.focused() != archive_cancel() || scene.rect_of(archive_cancel()) is .None { return 3u8 }
     }
     if frame.rename {
         let field = rename_field()

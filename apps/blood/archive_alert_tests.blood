@@ -1,0 +1,332 @@
+namespace codevisor
+
+priv struct ArchiveAlertSample {
+    state: State
+    sent: Vec<Msg> = []
+}
+
+priv fn archive_alert_sample(phase: ArchivePhase, archived: bool, worktree: bool) -> ArchiveAlertSample {
+    let archive = ArchiveDialog { phase, archived, worktree, name: "Example", machine: "Mac" }
+    ArchiveAlertSample { state: State { menu: .Archive, archive: move archive } }
+}
+
+priv fn draw_archive_sample(app: ArchiveAlertSample, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("behind", ui.Box { h: .Fill }) { mut v =>
+            v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
+            v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .CloseWindow)
+            v.key(.Escape, ui.Mods {}, .ToggleSidebar)
+            v.button_box("new", "New Chat", .Fill, .Fixed(40.0), ui.StyleId.none(), .Compose)
+            v.field("draft", "Message", "", ui.FieldSpec {}, |move text| .Filter { query: move text })
+            v.on_key(.Enter, ui.Mods {}, .Compose)
+            v.spacer("content", .Fill, .Fixed(1000.0))
+        }
+        if app.state.menu == .Archive { archive_alert(app.state, mut v) }
+    }
+}
+
+priv fn record_archive_input(mut app: ArchiveAlertSample, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    app.sent.push(move msg)
+    move cmds
+}
+
+priv fn archive_alert_step(app: ArchiveAlertSample, mut scene: ui.Scene<Msg>) {
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(app, mut shell, ui.OutlineText {}, draw_archive_sample)
+}
+
+priv fn archive_alert_scene(app: ArchiveAlertSample) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    archive_alert_step(app, mut scene)
+    move scene
+}
+
+priv fn archive_input(mut app: ArchiveAlertSample, mut scene: ui.Scene<Msg>, event: ui.Input) {
+    scene.input_with(mut app, event, draw_archive_sample, record_archive_input)
+}
+
+priv fn archive_click(mut app: ArchiveAlertSample, mut scene: ui.Scene<Msg>, x: f32, y: f32) {
+    archive_input(mut app, mut scene, .Down { x, y })
+    archive_input(mut app, mut scene, .Up { x, y })
+}
+
+priv fn archive_panel_id() -> ui.Id {
+    ui.key("root").child("archive").child("sheet")
+}
+
+priv fn archive_approval_id() -> ui.Id {
+    archive_panel_id().child("actions").child("confirm")
+}
+
+priv fn archive_rect(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    assert rect.w > 0.0 && rect.h > 0.0
+    rect
+}
+
+priv fn archive_body(scene: ui.Scene<Msg>) -> str {
+    let message = archive_panel_id().child("message")
+    let rows = Vec.new<str>()
+    let i = 0u64
+    while scene.rect_of(message.child("line-${i}")) is .Some {
+        rows.push(declared_text(scene, message.child("line-${i}")))
+        i += 1
+    }
+    std.text.join(rows, " ")
+}
+
+test "Return cancels before focus arrives and while Cancel has focus" {
+    for phase in [ArchivePhase.Checking, ArchivePhase.Review] {
+        let app = archive_alert_sample(phase, false, false)
+        let scene = archive_alert_scene(app)
+        archive_input(mut app, mut scene, .Key { key: .Enter })
+        assert app.sent.len() == 1 && app.sent[0] is .Dismiss
+
+        archive_alert_step(app, mut scene)
+        archive_input(mut app, mut scene, .Focus { id: archive_cancel() })
+        assert scene.focused() == archive_cancel()
+        archive_input(mut app, mut scene, .Key { key: .Enter })
+        assert app.sent.len() == 2 && app.sent[1] is .Dismiss
+    }
+}
+
+test "Escape and Return stay safe even when the explicit button has focus" {
+    for key in [ui.KeyIn.Escape, ui.KeyIn.Enter] {
+        let app = archive_alert_sample(.Review, true, false)
+        let scene = archive_alert_scene(app)
+        archive_input(mut app, mut scene, .Focus { id: archive_cancel() })
+        archive_input(mut app, mut scene, .Key { key: .Tab })
+        assert scene.focused() == archive_approval_id()
+        archive_input(mut app, mut scene, .Key { key })
+        assert app.sent.len() == 1 && app.sent[0] is .Dismiss
+    }
+}
+
+test "when the check finishes focus stays on Cancel and Tab then Space can approve" {
+    let app = archive_alert_sample(.Checking, false, true)
+    let scene = archive_alert_scene(app)
+    assert scene.control(archive_approval_id()) is .None
+    assert declared_text(scene, archive_cancel()) == "Cancel"
+    archive_input(mut app, mut scene, .Key { key: .Tab })
+    assert scene.focused() == archive_cancel()
+    app.state.archive.phase = .Review
+    scene.invalidate()
+    archive_alert_step(app, mut scene)
+    assert scene.focused() == archive_cancel()
+    archive_input(mut app, mut scene, .Key { key: .Tab })
+    assert scene.focused() == archive_approval_id()
+    archive_input(mut app, mut scene, .Key { key: .Tab })
+    assert scene.focused() == archive_cancel()
+    archive_input(mut app, mut scene, .Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert scene.focused() == archive_approval_id()
+    archive_input(mut app, mut scene, .Key { key: .Space })
+    assert app.sent.len() == 1 && app.sent[0] is .ConfirmArchive
+}
+
+test "review identifies both targets and sends only the operation named on the clicked button" {
+    for archived in [false, true] {
+        let app = archive_alert_sample(.Review, archived, false)
+        let scene = archive_alert_scene(app)
+        let identity = archive_panel_id().child("identity")
+        assert declared_text(scene, identity.child("workspace").child("lines").child("value")) == "Example"
+        assert declared_text(scene, identity.child("machine").child("lines").child("value")) == "Mac"
+        let title = if archived { "Restore" } else { "Archive" }
+        assert declared_text(scene, archive_approval_id()) == title
+        assert declared_text(scene, archive_cancel()) == "Cancel"
+        let cancel = archive_rect(scene, archive_cancel())
+        let approve = archive_rect(scene, archive_approval_id())
+        assert cancel.right() < approve.x && cancel.y == approve.y
+        archive_click(mut app, mut scene, cancel.x + cancel.w / 2.0, cancel.y + cancel.h / 2.0)
+        assert app.sent.len() == 1 && app.sent[0] is .Dismiss
+        archive_alert_step(app, mut scene)
+        archive_click(mut app, mut scene, approve.x + approve.w / 2.0, approve.y + approve.h / 2.0)
+        assert app.sent.len() == 2 && app.sent[1] is .ConfirmArchive
+    }
+}
+
+test "only a managed worktree carries the branch and ignored file warning when archiving" {
+    for worktree in [false, true] {
+        let app = archive_alert_sample(.Review, false, worktree)
+        let message = archive_body(archive_alert_scene(app))
+        assert message.contains("closes terminals") && message.contains("attached agents")
+        assert message.contains("worktree") == worktree
+        assert message.contains("branch") == worktree
+        assert message.contains("Git-ignored") == worktree
+        if worktree { assert message.contains("won’t be restored") }
+    }
+    let restore = archive_alert_sample(.Review, true, true)
+    let message = archive_body(archive_alert_scene(restore))
+    assert message.contains("reopens") && !message.contains("closes terminals")
+}
+
+test "a missing workspace or machine never presents an approval button" {
+    for machine in [false, true] {
+        let app = archive_alert_sample(.Review, false, false)
+        if machine { app.state.archive.machine = "" } else { app.state.archive.name = "   " }
+        let scene = archive_alert_scene(app)
+        assert scene.control(archive_approval_id()) is .None
+        assert declared_text(scene, archive_cancel()) == "Done"
+    }
+}
+
+test "outside clicks, wheel, background shortcuts and edits cannot cross the modal" {
+    let app = archive_alert_sample(.Review, false, true)
+    app.state.menu = .Closed
+    let scene = archive_alert_scene(app)
+    let behind = ui.key("root").child("behind")
+    let draft = behind.child("draft")
+    let new_chat = behind.child("new")
+    assert scene.control(new_chat) is .Some
+    assert scene.scroll_range(4.0, 4.0) is .Some(range) && range.most > 0.0
+    archive_input(mut app, mut scene, .Focus { id: draft })
+    assert scene.focused() == draft
+
+    app.state.menu = .Archive
+    scene.invalidate()
+    archive_alert_step(app, mut scene)
+    assert scene.focused() != draft
+    assert scene.a11y.node(archive_panel_id()) is .Some(panel) && panel.role == .Dialog
+    assert scene.a11y.node(new_chat) is .None
+    archive_input(mut app, mut scene, .Commit { text: "unwanted" })
+    archive_input(mut app, mut scene, .Key { key: .Char { ch: 'n' }, mods: ui.Mods { cmd: true } })
+    archive_input(mut app, mut scene, .Activate { id: new_chat })
+    archive_click(mut app, mut scene, 4.0, 4.0)
+    archive_input(mut app, mut scene, .Wheel { x: 4.0, y: 4.0, dy: 50.0 })
+    assert scene.scroll_of(behind) == 0.0 && app.sent.is_empty()
+}
+
+test "Saving drops the approval target and blocks dismissal and background actions" {
+    let app = archive_alert_sample(.Review, true, true)
+    let scene = archive_alert_scene(app)
+    let approve = archive_rect(scene, archive_approval_id())
+    archive_input(mut app, mut scene, .Focus { id: archive_approval_id() })
+    app.state.archive.phase = .Saving
+    scene.invalidate()
+    archive_alert_step(app, mut scene)
+    assert scene.control(archive_cancel()) is .None && scene.control(archive_approval_id()) is .None
+    archive_input(mut app, mut scene, .Key { key: .Tab })
+    assert scene.focused().is_none()
+    archive_input(mut app, mut scene, .Key { key: .Space })
+    archive_input(mut app, mut scene, .Key { key: .Enter })
+    archive_input(mut app, mut scene, .Key { key: .Escape })
+    archive_input(mut app, mut scene, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } })
+    archive_click(mut app, mut scene, approve.x + 5.0, approve.y + 5.0)
+    archive_click(mut app, mut scene, 4.0, 4.0)
+    assert app.sent.is_empty()
+}
+
+priv fn archive_result(phase: ArchivePhase, archived: bool) -> str {
+    let app = archive_alert_sample(phase, archived, true)
+    let scene = archive_alert_scene(app)
+    let message = archive_body(scene)
+    assert scene.control(archive_approval_id()) is .None
+    assert declared_text(scene, archive_cancel()) == "Done"
+    archive_input(mut app, mut scene, .Key { key: .Tab })
+    assert scene.focused() == archive_cancel()
+    archive_input(mut app, mut scene, .Key { key: .Space })
+    assert app.sent.len() == 1 && app.sent[0] is .Dismiss
+    move message
+}
+
+test "blocked changes explain what prevented the write and unconfirmed changes advise checking first" {
+    let rejected = archive_result(.Rejected, false)
+    assert rejected.contains("busy") && rejected.contains("pending edits") && rejected.contains("no changes")
+    let draft = archive_result(.Draft, false)
+    assert draft.contains("unsent edits") && draft.contains("no changes")
+    let unknown = archive_result(.Unknown, true)
+    assert unknown.contains("Check the workspace") && unknown.contains("before trying again")
+    assert !unknown.contains("no changes")
+}
+
+test "an applied archive and a reopened workspace distinguish missing files from missing verification" {
+    let archived = archive_result(.Unverified, false)
+    assert archived.contains("now archived") && archived.contains("couldn’t verify")
+    assert !archived.contains("reopened")
+    let incomplete = archive_result(.Incomplete, true)
+    assert incomplete.contains("reopened") && incomplete.contains("some files couldn’t be restored")
+    let unverified = archive_result(.Unverified, true)
+    assert unverified.contains("reopened") && unverified.contains("couldn’t verify")
+    assert !unverified.contains("some files couldn’t be restored")
+}
+
+priv fn long_archive_sample() -> ArchiveAlertSample {
+    let app = archive_alert_sample(.Review, false, true)
+    app.state.archive.id = "18a4f9ae-7190-4680-bf6e-c032bb30321a"
+    for _ in 0..30 {
+        app.state.archive.name.push("界é🌱")
+        app.state.archive.machine.push("LongMac")
+    }
+    app.state.archive.name.push("-production")
+    app.state.archive.machine.push("-west")
+    move app
+}
+
+priv fn assert_archive_placement(scene: ui.Scene<Msg>, size: ui.Size) {
+    let sheet = archive_panel_id()
+    let panel = archive_rect(scene, sheet)
+    assert panel.x == (size.w - panel.w) / 2.0 && panel.y == (size.h - panel.h) / 2.0
+    assert panel.x > 0.0 && panel.y > 0.0
+    let title = archive_rect(scene, sheet.child("heading").child("title"))
+    let identity = archive_rect(scene, sheet.child("identity"))
+    let warning = archive_rect(scene, sheet.child("message"))
+    let actions = archive_rect(scene, sheet.child("actions"))
+    assert title.y > panel.y && title.bottom() <= identity.y
+    assert identity.bottom() <= warning.y && warning.bottom() <= actions.y
+    assert actions.bottom() < panel.bottom()
+    for key in ["cancel", "confirm"] {
+        let button = archive_rect(scene, sheet.child("actions").child(key))
+        assert button.x >= panel.x && button.right() <= panel.right()
+        assert button.y >= actions.y && button.bottom() <= actions.bottom()
+    }
+}
+
+test "the review stays centered and keeps warnings and both buttons visible with long Unicode titles" {
+    for size in [ui.Size { w: 420.0, h: 320.0 }, ui.Size { w: 1280.0, h: 820.0 }] {
+        let app = long_archive_sample()
+        let scene = ui.Scene.new<Msg>(size.w, size.h)
+        archive_alert_step(app, mut scene)
+        assert_archive_placement(scene, size)
+        let identity = archive_panel_id().child("identity")
+        let id = identity.child("id").child("lines").child("value")
+        assert declared_text(scene, id) == app.state.archive.id
+        let message = archive_panel_id().child("message")
+        let box = archive_rect(scene, message)
+        let view = ui.View.new<Msg>(16, size.w, size.h)
+        let i = 0u64
+        while scene.rect_of(message.child("line-${i}")) is .Some(row) {
+            let line = message.child("line-${i}")
+            let .Some(index) = scene.slab.v.decl.find(line) else { assert false; return }
+            let font = scene.slab.v.decl.font[index.to_u64()]
+            assert view.measure_text(declared_text(scene, line), font) <= row.w
+            assert row.y >= box.y && row.bottom() <= box.bottom()
+            i += 1
+        }
+        assert i > 1 && archive_body(scene).contains("won’t be restored")
+    }
+}
+
+test "the full workspace and machine names scroll independently without moving the warning or actions" {
+    let app = long_archive_sample()
+    let scene = archive_alert_scene(app)
+    let sheet = archive_panel_id()
+    let warning = archive_rect(scene, sheet.child("message"))
+    let approve = archive_rect(scene, archive_approval_id())
+    for key in ["workspace", "machine"] {
+        let id = sheet.child("identity").child(key).child("lines")
+        let port = archive_rect(scene, id)
+        let value = id.child("value")
+        assert scene.rect_of(sheet.child("identity").child(key).child("scroll")) is .Some
+        let text = if key == "workspace" { app.state.archive.name.clone() } else { app.state.archive.machine.clone() }
+        assert declared_text(scene, value) == text
+        let content = archive_rect(scene, value)
+        assert content.h > port.h && content.w <= port.w
+        assert scene.scroll_of(id) == 0.0
+        archive_input(mut app, mut scene, .Wheel { x: port.x + 2.0, y: port.y + 2.0, dy: content.h })
+        archive_alert_step(app, mut scene)
+        assert scene.scroll_of(id) == content.h - port.h
+        assert archive_rect(scene, value).bottom() == port.bottom()
+        assert archive_rect(scene, sheet.child("message")) == warning
+        assert archive_rect(scene, archive_approval_id()) == approve
+    }
+    assert app.sent.is_empty()
+}

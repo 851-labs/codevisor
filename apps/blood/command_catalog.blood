@@ -4,6 +4,7 @@ namespace codevisor
     NewChat
     Pin { pinned: bool }
     Rename
+    Archive { archived: bool }
     Sidebar
     Inspector
     Panel { section: Section }
@@ -35,6 +36,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
     let items = Vec.new<CommandChoice>()
     pin_command(s, mut items)
     rename_command(s, mut items)
+    archive_command(s, mut items)
     items.push(CommandChoice {
         group: "General", title: "New Chat", glyph: "square.and.pencil"
         keys: "⌘N", target: .NewChat

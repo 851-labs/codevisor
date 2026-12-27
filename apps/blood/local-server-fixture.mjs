@@ -7,7 +7,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { chat, createdAt, sessionId } from "./delivery-fixture.mjs"
-export async function localServer(t, { rename } = {}) {
+
+export async function localServer(t, { rename, routes = {} } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "blood-local-")))
   t.after(() => rm(root, { recursive: true, force: true }))
   const { navigation, detail } = chat(root)
@@ -41,6 +42,21 @@ export async function localServer(t, { rename } = {}) {
       res.writeHead(code, { "Content-Type": "application/json" })
       res.end(JSON.stringify(value))
     }
+    function serveRoute(handler, data) {
+      try {
+        const body = data.length ? JSON.parse(data) : undefined
+        const reply = handler(body, { navigation, detail, info })
+        if (reply.disconnect) res.destroy()
+        else if (reply.events !== undefined) {
+          res.writeHead(reply.status, { "Content-Type": "text/event-stream" })
+          res.end(reply.events)
+        } else respond(reply.status, reply.body)
+      } catch (error) {
+        unexpected.push(error)
+        respond(500, {})
+      }
+    }
+
     if (req.method === "GET" && pages.has(url.pathname)) {
       respond(200, pages.get(url.pathname))
       return
@@ -51,7 +67,9 @@ export async function localServer(t, { rename } = {}) {
     })
     req.on("end", () => {
       const data = Buffer.concat(chunks)
-      if (
+      const handler = routes[req.method + " " + req.url]
+      if (handler) serveRoute(handler, data)
+      else if (
         rename &&
         req.method === "PATCH" &&
         url.pathname === "/v1/workspaces/workspace" &&

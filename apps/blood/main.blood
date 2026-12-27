@@ -13,6 +13,8 @@ enum Msg {
     HidePinWarning
     Commands { action: CommandAction }
     Rename { action: RenameAction }
+    ConfirmArchive
+    ArchiveWorkspace { id: str, generation: u64 }
     ToggleSidebar
     ResizePanels { width: f32 }
     ToggleFiles
@@ -119,6 +121,7 @@ struct State {
     favorite: Option<FavoriteWrite> = .None
     pin: Option<PinWrite> = .None
     rename: RenameEditor = RenameEditor {}
+    archive: ArchiveDialog = ArchiveDialog {}
     management: HarnessPanel = HarnessPanel {}
     model_hint: Option<ModelHint> = .None
     discovery: Discovery = .Offline
@@ -128,6 +131,7 @@ struct State {
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if s.menu == .Archive && !archive_allows(msg) { return move cmds }
     if s.menu == .Rename && !rename_allows(msg) { return move cmds }
     if s.menu == .Commands && !command_allows(msg) { return move cmds }
     if !(msg is .ResizePanels) {
@@ -166,6 +170,10 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if viewing_file(s) && s.reader.wanted == route { s.reader.line = 0 }
         }
         .Rename { action } => rename_action(mut s, move action)
+        .ConfirmArchive => confirm_archive(mut s, mut cmds)
+        .ArchiveWorkspace { id, generation } => {
+            if generation == s.generation { begin_archive(mut s, id, false, s.commands.origin, mut cmds) }
+        }
         .Commands { action } => command_action(mut s, move action, mut cmds)
         .ToggleSidebar => toggle_sidebar(mut s)
         .ToggleFiles => toggle_files(mut s)
@@ -301,6 +309,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .Commands { command_panel(s, mut v) }
         if s.menu == .Rename { rename_dialog(s, mut v) }
+        if s.menu == .Archive { archive_alert(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }
         if showing_picture(s) { lightbox(s, mut v) }
     }
@@ -357,6 +366,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     if !s.bots && !showing_picture(s) { document_close_key(s, mut v) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
     if s.menu == .Closed { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle }) }
+    archive_shortcut(s, mut v)
     if s.drawer == .Closed { navigation_keys(s, visible, mut v) }
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
 }

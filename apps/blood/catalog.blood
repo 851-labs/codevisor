@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum Menu { Closed, Projects, Models, Effort, File, Harnesses, Attach, Commands, Rename }
+@derive(Copy, Eq) enum Menu { Closed, Projects, Models, Effort, File, Harnesses, Attach, Commands, Rename, Archive }
 @derive(Copy, Eq) struct Choice { provider: u64, model: u64 }
 @derive(std.Json) struct Provider {
     id: str
