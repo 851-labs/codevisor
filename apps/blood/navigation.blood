@@ -105,11 +105,11 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                 v.describe_click_label(s.navigation.workspaces[i].name)
                 workspace_icon(s, i, mut v)
                 v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
-                    compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_MEDIUM, room, 0x000000)
+                    compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_REGULAR, room, 0x000000)
                     single_line(mut v, "project", subtitle(s.navigation.workspaces[i]), 11.0, room, 0x858585)
                 }
                 if badge {
-                    symbol(mut v, "machine", s.navigation.symbol, 14.0, 16.0, 0x858585)
+                    symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, 0x858585)
                     v.describe_image("On ${s.navigation.machine}")
                 }
             }
@@ -120,7 +120,7 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                     v.describe_click_label(s.navigation.workspaces[i].tabs[j].title)
                     v.row("tab", ui.Box { h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
                         tab_icon(s.navigation.workspaces[i].tabs[j], s, mut v)
-                        compact(mut v, "title", s.navigation.workspaces[i].tabs[j].title, 13.0, ui.FACE_MEDIUM, 197.0, 0x000000)
+                        compact(mut v, "title", s.navigation.workspaces[i].tabs[j].title, 13.0, ui.FACE_REGULAR, 197.0, 0x000000)
                     }
                 }
             }

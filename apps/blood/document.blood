@@ -38,8 +38,10 @@ fn document_view(s: State, tab: Tab, available: f32, mut v: ui.View<Msg>) {
     if s.reader.reply is .Some(reply) && reply.ok && reply.route == tab.id && reply.document is .Some(source) {
         v.stack("document", ui.Box { h: .Fill }) { mut v =>
             if previewing(s) {
-                v.scroll("preview-${reply.route}", ui.Box { h: .Fill, pad: ui.Insets.xy(24.0, 20.0) }) { mut v =>
-                    answer(mut v, source, available - 48.0, reply.route)
+                let width = std.num.min(860.0, available - 56.0)
+                let inset = (available - width) * 0.5
+                v.scroll("preview-${reply.route}", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 28.0) }) { mut v =>
+                    answer(mut v, source, width, reply.route)
                 }
             } else {
                 source_view(reply.route, source, markdown_file(tab), s.reader.line, available, mut v)
