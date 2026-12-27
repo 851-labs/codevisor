@@ -30,7 +30,15 @@ struct SidebarRestorePlan {
   }
 
   private func codeCandidates(_ remembered: RememberedSidebarSelection?) -> [SidebarSelection] {
-    [remembered?.selection, remembered?.parentWorkspace].compactMap { $0 }
+    guard let remembered else { return [] }
+    if case let .session(serverId, id) = remembered.selection,
+      let chat = environment.projectList.session(id, serverId: serverId),
+      environment.chatHosts.botShowing(chat) != nil
+    {
+      return []
+    }
+
+    return [remembered.selection, remembered.parentWorkspace].compactMap { $0 }
   }
 
   private var recentBots: [SidebarSelection] {

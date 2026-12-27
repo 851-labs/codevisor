@@ -39,7 +39,9 @@ struct SessionRouteView: View {
     let lost = pendingRoute(session)
     Group {
       if let session, store.isHostedElsewhere(session) {
-        Color.clear.task(id: session.id) { onShownElsewhere(session) }
+        ActiveWorkspaceOnly {
+          Color.clear.task(id: session.id) { onShownElsewhere(session) }
+        }
       } else if let session, let project = project(for: session) {
         let workspace = entry?.workspace ?? store.workspace(for: session, project: project)
         let controller = store.controller(for: session, project: project)
