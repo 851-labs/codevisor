@@ -117,7 +117,8 @@ it("only downloads parts intersecting a requested range", async () => {
     data.subarray(partBytes - 2, partBytes + 2)
   )
   expect(reads).toEqual([id, id + "/0", id + "/1"])
-  expect(Buffer.from(await (await fetch(url)).arrayBuffer())).toEqual(data)
+  const original = Buffer.from(await (await fetch(url)).arrayBuffer())
+  expect(original.equals(data)).toBe(true)
 })
 
 it("reuses one generated image reference when delivery is retried", async () => {
