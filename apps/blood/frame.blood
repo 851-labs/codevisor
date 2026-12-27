@@ -24,6 +24,7 @@ namespace codevisor
     follow: str = ""
     file: Option<Reply> = .None
     folder: Option<Reply> = .None
+    info: Option<Reply> = .None
     sidebar: bool = true
     sidebar_drawer: bool = false
     width: u64 = 1280
@@ -154,6 +155,15 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         let _ = on(mut s, .Follow { route: move route, href: frame.follow.clone() }, ui.Cmds.new<Msg>())
         if !viewing_file(s) || file.route != s.reader.wanted || !file.ok || file.document is .None { return false }
         s.reader.reply = .Some(file.clone())
+    }
+    if frame.info is .Some(info) {
+        if frame.folder is .Some || !info.ok || info.details is .None || s.files_panel.root.is_empty() { return false }
+        s.files_panel.section = .Info
+        toggle_files(mut s)
+        if !s.files_panel.visible || s.files_panel.read.wanted != info.route { return false }
+        s.files_panel.read.reply = .Some(info.clone())
+        finish_files(mut s.files_panel)
+        if s.files_panel.details is .None { return false }
     }
     if frame.folder is .Some(folder) {
         if !folder.ok || folder.route.is_empty() || folder.route != s.files_panel.root { return false }

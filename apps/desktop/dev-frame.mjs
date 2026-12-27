@@ -40,6 +40,7 @@ function parseFrameArgs(args) {
       "hide-sidebar": { type: "boolean" },
       "sidebar-drawer": { type: "boolean", multiple: true },
       inspector: { type: "boolean" },
+      info: { type: "boolean", multiple: true },
       dark: { type: "boolean" },
       timings: { type: "boolean" },
       size: { type: "string", default: "1280x820" },
@@ -71,6 +72,7 @@ export function frameOptions(args, record) {
   const thread = botThread(flags)
   const port = worktreePort(record.origin)
   const sidebarDrawer = sidebarDrawerRequested(values)
+  const info = infoRequested(flags)
   if (models && models.length !== 1) throw new Error("Use --models once.")
   if (models && tabs) throw new Error("--models requires New Chat and cannot be used with --tab.")
   const launch = newChatChoice(values)
@@ -147,6 +149,7 @@ export function frameOptions(args, record) {
       sidebar: !values["hide-sidebar"],
       ...(sidebarDrawer ? { sidebarDrawer } : {}),
       inspector: !!values.inspector,
+      ...(info ? { info } : {}),
       dark: !!values.dark,
       ...(values.timings ? { timings: true } : {}),
       width,
@@ -200,11 +203,21 @@ function botThread({ thread, worktree, bots }) {
   return thread[0]
 }
 
+function infoRequested({ info, worktree, tab, bots, inspector }) {
+  if (!info) return false
+  if (info.length !== 1) throw new Error("Use --info once.")
+  if (worktree.length !== 1) throw new Error("Use --worktree once with --info.")
+  if (inspector) throw new Error("--info cannot be used with --inspector.")
+  const hasTarget = bots !== undefined || tab?.length === 1
+  if (!hasTarget) throw new Error("--info requires one --tab or --bots.")
+  return true
+}
+
 function sidebarDrawerRequested(values) {
   const drawer = values["sidebar-drawer"]
   if (!drawer) return false
   if (drawer.length !== 1) throw new Error("Use --sidebar-drawer once.")
-  for (const flag of ["hide-sidebar", "inspector", "models", "lightbox"]) {
+  for (const flag of ["hide-sidebar", "inspector", "info", "models", "lightbox"]) {
     if (values[flag]) throw new Error(`--sidebar-drawer cannot be used with --${flag}.`)
   }
   return true

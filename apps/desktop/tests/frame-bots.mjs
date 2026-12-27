@@ -43,11 +43,12 @@ test("Bots uses the checkout identity and supports docked, hidden and drawer sid
   assert.equal(compact.width, 640)
   assert.equal(compact.scale, 2)
   assert.equal(compact.dark, true)
+  assert.throws(() => request(...drawer, "--info"), /--sidebar-drawer .*--info/)
   assert.throws(() => request(...drawer, "--hide-sidebar"), /--sidebar-drawer .*--hide-sidebar/)
   assert.throws(() => request("--sidebar-drawer"), /--sidebar-drawer .*720/)
 })
 
-test("a thread adds only its UUID to the same read-only Bots frame request", (t) => {
+test("Bots Info preserves the same home or thread and read-only checkout identity", (t) => {
   const args = [...frameArgs(t), "--hide-sidebar", "--dark", "--scale", "2"]
   const request = (...flags) => {
     const options = frameOptions([...args, ...flags], local)
@@ -55,8 +56,12 @@ test("a thread adds only its UUID to the same read-only Bots frame request", (t)
   }
   const bots = request()
   assert.deepEqual(request("--thread", thread), { ...bots, thread })
+  assert.deepEqual(request("--info"), { ...bots, info: true })
+  assert.deepEqual(request("--info", "--thread", thread), { ...bots, info: true, thread })
   const upper = thread.toUpperCase()
   assert.deepEqual(request(`--thread=${upper}`), { ...bots, thread: upper })
+  assert.throws(() => request("--info", "--inspector"), /--bots .*--inspector/)
+  assert.throws(() => request("--thread", thread, "--info", "--preview"), /--bots .*--preview/)
 })
 
 test("a thread requires one UUID, one worktree and one Bots selection", (t) => {

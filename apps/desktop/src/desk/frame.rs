@@ -1,5 +1,6 @@
 mod bots;
 mod conversation;
+mod inspector;
 
 use super::{Content, Desk, Destination, panels::Side};
 use crate::{shell::Routes, startup::frame::Frame};
@@ -16,6 +17,7 @@ use uuid::Uuid;
 
 impl Desk {
     pub(crate) const SIDEBAR_DOCK_WIDTH: u16 = Side::Sidebar.threshold();
+    pub(crate) const INSPECTOR_DOCK_WIDTH: u16 = Side::Inspector.threshold();
 
     pub(crate) fn frame_ready(
         &mut self,
@@ -31,6 +33,9 @@ impl Desk {
         };
         let sidebar = spec.sidebar_drawer || self.panels.visible(Side::Sidebar, &self.state);
         if !ready || (sidebar && self.update_fetch.is_some()) {
+            return Ok(false);
+        }
+        if !self.frame_inspector_ready(spec, window, cx)? {
             return Ok(false);
         }
         if !spec.sidebar_drawer {
@@ -78,12 +83,7 @@ impl Desk {
             }
             self.visible = true;
             self.state.sidebar = spec.sidebar;
-            self.state.inspector = spec.inspector;
-            self.state.inspector_tab = desktop_inspector::InspectorTab::Files;
-            self.select_destination(target, window, cx);
-            if spec.inspector && !self.panels.visible(Side::Inspector, &self.state) {
-                self.panel_visibility(Side::Inspector, true, window, cx);
-            }
+            self.select_frame_destination(spec, target, window, cx);
             return Ok(false);
         }
         if spec.sidebar && self.sections.awaiting_order() {
@@ -102,21 +102,22 @@ impl Desk {
             self.destination().as_ref() == Some(&target),
             "The selected tab changed during rendering."
         );
-        let files_ready = self.frame_files_ready(spec.inspector, window, cx)?;
-        let ready = match self.views.get(&target.pane) {
+        match self.views.get(&target.pane) {
             Some(Content::Chat(_, view)) if spec.tab.is_some() => view.update(cx, |view, cx| {
-                if let Some(draft) = draft {
+                if spec.info || draft.is_some() {
                     ensure!(
                         view.connection_id() == self.client.connection_id()
                             && Uuid::try_parse(view.session_id()).ok() == spec.tab,
                         "The requested local chat changed during rendering."
                     );
-                    if !view.prepare_frame_draft(draft, window, cx)? {
-                        return Ok(false);
-                    }
+                }
+                if let Some(draft) = draft
+                    && !view.prepare_frame_draft(draft, window, cx)?
+                {
+                    return Ok(false);
                 }
                 view.prepare_frame(spec.worked, spec.tools, spec.above_bottom, cx)
-            })?,
+            }),
             Some(Content::File(pane, view)) if spec.file.is_some() => {
                 ensure!(
                     self.nav.panes.iter().any(|current| current == pane),
@@ -132,30 +133,13 @@ impl Desk {
                                 .any(|name| ext.eq_ignore_ascii_case(name))),
                         "Preview needs a Markdown file."
                     );
-                    view.update(cx, |file, cx| file.prepare_markdown_frame(path, window, cx))?
+                    view.update(cx, |file, cx| file.prepare_markdown_frame(path, window, cx))
                 } else {
-                    view.read(cx).prepare_source_frame(path, window, cx)?
+                    view.read(cx).prepare_source_frame(path, window, cx)
                 }
             }
             _ => anyhow::bail!("The selected tab is unavailable."),
-        };
-        Ok(files_ready && ready)
-    }
-
-    fn frame_files_ready(
-        &self,
-        requested: bool,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> Result<bool> {
-        let inspector = self.inspector.as_ref().map(|details| details.view.read(cx));
-        if !requested {
-            return Ok(!inspector.is_some_and(|view| view.loading_files(cx)));
         }
-        inspector
-            .filter(|_| self.panels.visible(Side::Inspector, &self.state))
-            .context("The Files inspector is not visible.")?
-            .files_frame_ready(window, cx)
     }
 }
 

@@ -1,0 +1,100 @@
+namespace codevisor
+
+@derive(std.Json) struct WorkspaceDetails {
+    project: str
+    branch: str = ""
+    worktree: str = ""
+    size: str = ""
+}
+
+fn workspace_details(s: State, width: f32, mut v: ui.View<Msg>) {
+    let p = s.files_panel
+    let pad = ui.Insets { top: 9.0, bottom: 10.0 }
+    v.scroll("overview", ui.Box { w: .Fixed(width), h: .Fill, pad, gap: 6.0 }) { mut v =>
+        inspector_heading(mut v, s.colors, "Details", s.details_collapsed, .ToggleDetails)
+        if !s.details_collapsed {
+            v.row("details", ui.Box { h: .Hug, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                let style = inspector_card(s.colors, mut v)
+                v.col("card", ui.Box { w: .Fixed(width - 20.0), h: .Hug, style }) { mut v =>
+                    if p.details is .Some(data) {
+                        let room = width - 70.0
+                        let icons = s.section_icons.details
+                        detail_row(mut v, s.colors, "Project", icons.project, "folder", data.project, room, true)
+                        detail_row(mut v, s.colors, "Branch", icons.branch, "arrow.triangle.branch", data.branch, room, false)
+                        detail_row(mut v, s.colors, "Worktree", icons.worktree, "arrow.trianglehead.branch", data.worktree, room, false)
+                        detail_row(mut v, s.colors, "Size", icons.size, "internaldrive", data.size, room, false)
+                        detail_row(mut v, s.colors, "Machine", icons.machine, s.navigation.symbol, s.navigation.machine, room, false)
+                    } else {
+                        detail_status(s.colors, p.failed, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn inspector_heading(mut v: ui.View<Msg>, colors: Palette, title: str, collapsed: bool, move action: Msg) {
+    let pad = ui.Insets { left: 20.0, right: 17.5 }
+    let hover = v.hover_within(v.scope_id().child(title))
+    v.row(title, ui.Box { h: .Fixed(14.0), align: .Center, pad }) { mut v =>
+        v.on_click(move action)
+        let status = if collapsed { "Collapsed" } else { "Expanded" }
+        v.describe(if collapsed { 0u8 } else { ui.EXPANDED }, "${title}, ${status}")
+        v.describe_click_label(if collapsed { "Expand ${title}" } else { "Collapse ${title}" })
+        label(mut v, "title", title, 11.0, ui.FACE_SEMIBOLD, colors.secondary_label)
+        v.space()
+        if hover {
+            let glyph = if collapsed { "chevron.right" } else { "chevron.down" }
+            weighted_symbol(mut v, "toggle", glyph, 11.0, 16.0, 2, colors.secondary_label)
+        }
+    }
+}
+
+priv fn panel_label(colors: Palette) -> ui.Color {
+    ink(colors.panel).over_srgb(ink(colors.label), 0.85)
+}
+
+fn inspector_fill(colors: Palette) -> ui.Color {
+    ink(colors.panel).over_srgb(panel_label(colors), 0.034)
+}
+
+fn inspector_card(colors: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
+    let bg = inspector_fill(colors)
+    v.style(ui.Style { radius: 10.0, bg: .Some(bg), clip_children: true })
+}
+
+priv fn detail_status(colors: Palette, failed: bool, mut v: ui.View<Msg>) {
+    v.row("status", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
+        if failed {
+            v.on_click(.ReloadFiles)
+            v.describe_click_label("Retry loading details")
+            label(mut v, "retry", "Try Again", 13.0, ui.FACE_REGULAR, colors.action)
+        } else {
+            label(mut v, "progress", "Loading…", 13.0, ui.FACE_REGULAR, colors.secondary)
+        }
+    }
+}
+
+priv fn detail_row(mut v: ui.View<Msg>, colors: Palette, name: str, image: ui.ImageId, glyph: str, value: str, limit: f32, first: bool) {
+    if value.is_empty() { return }
+    let pad = ui.Insets.xy(10.0, 0.0)
+    if !first {
+        let tone = inspector_fill(colors).over_srgb(panel_label(colors), 0.05)
+        let style = v.style(ui.Style { bg: .Some(tone) })
+        v.row("before-${name}", ui.Box { h: .Fixed(1.0), pad }) { mut v =>
+            v.rect("line", ui.Box { w: .Fill, h: .Fill, style })
+            v.decorative()
+        }
+    }
+    v.row(name, ui.Box { h: .Fixed(36.0), align: .Center, gap: 10.0, pad }) { mut v =>
+        v.on_click(.CopyCode { text: value.clone() })
+        v.describe(0u8, "${name}, ${value}")
+        v.describe_click_label("Copy ${name}")
+        if image.is_none() {
+            symbol(mut v, "symbol", glyph, 13.0, 20.0, colors.secondary_label)
+        } else {
+            v.image("symbol", ui.Size { w: 20.0, h: 20.0 }, image)
+        }
+        compact(mut v, "value", value, 13.0, ui.FACE_REGULAR, limit, colors.label)
+    }
+}

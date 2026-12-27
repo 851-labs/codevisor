@@ -1,3 +1,5 @@
+mod info;
+
 use super::*;
 use serde_json::{Value, json};
 
@@ -245,7 +247,10 @@ fn direct_drawer_requests_reject_docked_widths_hidden_sidebars_and_competing_vie
     input["inspector"] = json!(true);
     assert!(read(&input).is_err());
     input["sidebarDrawer"] = json!(false);
-    assert!(read(&input).unwrap().inspector);
+    assert_eq!(
+        read(&input).unwrap().inspector_tab(),
+        Some(InspectorTab::Files)
+    );
 }
 
 #[test]

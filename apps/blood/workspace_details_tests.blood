@@ -1,0 +1,130 @@
+namespace codevisor
+
+priv fn info_session() -> State {
+    let chat = Tab { id: "chat", title: "Chat", folder: "tree:1", harness: "codex" }
+    let ws = Workspace { id: "test", name: "Desk", project: "Garden", home: .Some(move chat) }
+    let navigation = Navigation { machine: "Mac App", symbol: "macstudio", workspaces: [move ws] }
+    let s = State { navigation: move navigation, workspace: .Some(0) }
+    request(mut s)
+    s.files_panel.section = .Info
+    toggle_files(mut s)
+    move s
+}
+
+priv fn fill_details(mut s: State, move details: WorkspaceDetails) {
+    let route = s.files_panel.read.wanted.clone()
+    assert route == "info:${s.files_panel.root}"
+    s.files_panel.read.reply = .Some(Reply { route: move route, ok: true, details: .Some(move details) })
+    finish_files(mut s.files_panel)
+    assert !s.files_panel.failed && s.files_panel.read.wanted.is_empty()
+}
+
+priv fn info_key() -> ui.Id {
+    content_id().child("inspector").child("overview")
+}
+
+test "three Details rows use Swift's 260 point sidebar geometry and inset separators" {
+    let s = info_session()
+    fill_details(mut s, WorkspaceDetails { project: "Garden", size: "16 kB" })
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let id = info_key().child("details").child("card")
+    let .Some(card) = scene.rect_of(id) else { assert false; return }
+    assert card.x == 1030.0 && card.w == 240.0 && card.y == 125.0 && card.h == 110.0
+    let names = ["Project", "Size", "Machine"]
+    for i in 0..names.len() {
+        let key = id.child(names[i])
+        let .Some(row) = scene.rect_of(key) else { assert false; return }
+        assert row.h == 36.0 && row.y == card.y + 37.0 * i.to_f32()
+        assert scene.rect_of(key.child("symbol")) is .Some(icon) && icon.x == 1040.0 && icon.w == 20.0
+        assert scene.rect_of(key.child("value")) is .Some(value) && value.x == 1070.0
+    }
+    let divider = id.child("before-Size").child("line")
+    assert scene.rect_of(divider) is .Some(rule) && rule.x == 1040.0 && rule.w == 220.0 && rule.h == 1.0 && rule.y == 161.0
+    assert scene.rect_of(id.child("Branch")) is .None && scene.rect_of(id.child("Worktree")) is .None
+}
+
+test "Details can collapse and reopen from the keyboard without discarding the original project" {
+    let s = info_session()
+    let details = WorkspaceDetails { project: "Garden", branch: "main", worktree: "irises" }
+    fill_details(mut s, move details)
+    let scene = ui.Scene.new<Msg>(1120.0, 620.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let header = info_key().child("Details")
+    let card = info_key().child("details").child("card")
+    assert scene.rect_of(header.child("toggle")) is .None
+    scene.input_with(mut s, .Focus { id: header }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.details_collapsed && scene.rect_of(card) is .None
+    scene.input_with(mut s, .Activate { id: header }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert !s.details_collapsed && scene.rect_of(card) is .Some(rect) && rect.h == 147.0
+    assert declared_text(scene, card.child("Worktree").child("value")) == "irises"
+    let project = card.child("Project")
+    scene.input_with(mut s, .Activate { id: project }, draw, |mut state, move msg, move cmds| {
+        assert copy_text(msg) == "Garden"
+        state.details_collapsed = true
+        on(mut state, move msg, move cmds)
+    })
+    assert s.details_collapsed
+}
+
+test "a failed Details read can retry and stale replies cannot replace the open section" {
+    let s = info_session()
+    let failure = Reply { route: "info:tree:1", ok: false }
+    s.files_panel.read.reply = .Some(move failure)
+    finish_files(mut s.files_panel)
+    assert s.files_panel.failed
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let button = info_key().child("details").child("card").child("status")
+    scene.input_with(mut s, .Activate { id: button }, draw, on)
+    assert !s.files_panel.failed && s.files_panel.read.wanted == "info:tree:1"
+    select_section(mut s.files_panel, .Links)
+    s.files_panel.read.reply = .Some(Reply { route: "info:tree:1", ok: true, details: .Some(WorkspaceDetails { project: "Late" }) })
+    finish_files(mut s.files_panel)
+    assert s.files_panel.details is .None
+    assert s.files_panel.read.wanted == "links:tree:1"
+    toggle_files(mut s)
+    assert s.files_panel.read.wanted.is_empty()
+}
+
+test "the bot inspector follows the selected bot and leaves drafts and archived rows alone" {
+    let s = slim_test_state()
+    s.drafts[0].field.insert("Remember this")
+    assert s.files_panel.root == "bot:a"
+    toggle_files(mut s)
+    assert shown_section(s) == .Info
+    fill_details(mut s, WorkspaceDetails { project: "Garden" })
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(info_key()) is .Some
+    assert s.drafts[0].field.value() == "Remember this"
+    select_section(mut s.files_panel, .Links)
+    assert s.files_panel.read.wanted == "links:bot:a"
+    bot_action(mut s, .Select { id: "b" })
+    assert s.files_panel.root == "bot:b" && s.files_panel.details is .None
+    assert s.files_panel.read.wanted == "links:bot:b"
+    bot_action(mut s, .Toggle { section: "archived" })
+    bot_action(mut s, .Select { id: "d" })
+    assert s.files_panel.root.is_empty() && !s.files_panel.visible
+    assert s.files_panel.read.wanted.is_empty() && s.drafts[0].field.value() == "Remember this"
+}
+
+test "Info frame loading requires a matching visible route even in the drawer" {
+    let s = info_session()
+    let page = Reply { route: "chat", ok: true }
+    let info = Reply { route: "info:tree:1", ok: true, details: .Some(WorkspaceDetails { project: "Garden" }) }
+    let frame = Frame { navigation: s.navigation.clone(), width: 820, page: .Some(move page), info: .Some(move info) }
+    let state = State { navigation: frame.navigation.clone() }
+    assert prepare_frame(mut state, frame)
+    assert state.drawer == .Inspector && state.files_panel.visible && shown_section(state) == .Info
+    let other = State { navigation: frame.navigation.clone() }
+    frame.info = .Some(Reply { route: "info:tree:2", ok: true, details: .Some(WorkspaceDetails { project: "Other" }) })
+    assert !prepare_frame(mut other, frame)
+}

@@ -299,3 +299,86 @@ test("bot frame drafts require a verified active home and are isolated from thre
     /--bots/
   )
 })
+
+test("Info is restricted to the verified active bot home and keeps machine and model artwork", async () => {
+  const { navigation, directory, data, calls } = fixture()
+  navigation.projects[0].name = "Desk"
+  navigation.sessions[0].harnessId = "codex"
+  data["workspaces/workspace/size"] = { bytes: 16384 }
+  await directory.load()
+  await assert.rejects(directory.panel("info:bot:echo"))
+  await directory.conversation("echo")
+  await assert.rejects(directory.panel("info:bot:session"))
+  await assert.rejects(directory.panel("info:bot:ECHO"))
+  assert.equal(calls.includes("workspaces/workspace/size"), false)
+  const open = (key) => {
+    if (key === "@bots") return directory.load()
+    return key.startsWith("info:") ? directory.panel(key) : directory.open(key)
+  }
+  const value = await frameData(
+    { ...frame, worktree: true, info: [true] },
+    {
+      bot_access: true,
+      machine: "Studio",
+      symbol: "macstudio",
+      harnesses: ["codex"],
+      artwork: [[1]],
+      workspaces: [{ name: "Other" }]
+    },
+    open
+  )
+  assert.equal(value.bots.bots[0].harness, "codex")
+  assert.equal(value.info.route, "info:bot:echo")
+  assert.equal(value.info.details.project, "Desk")
+  assert.equal(value.info.details.size, "16 kB")
+  assert.equal(value.navigation.machine, "Studio")
+  assert.equal(value.navigation.symbol, "macstudio")
+  assert.deepEqual(value.navigation.artwork, [[1]])
+  assert.equal(value.navigation.workspaces, undefined)
+  assert.equal(calls.filter((key) => key === "workspaces/workspace/size").length, 1)
+})
+
+test("bot Info and gallery replies cannot cross a fresh roster or a new owner", async () => {
+  for (const section of ["info", "media", "links"]) {
+    const { directory, navigation, data, bot } = fixture()
+    navigation.projects[0].name = "Desk"
+    const path = "workspaces/workspace/" + (section === "info" ? "size" : section + "?limit=60")
+    const value = { bytes: 0, links: [{ url: "https://example.org/" }], media: [] }
+    data[path] = value
+    await directory.load()
+    await directory.conversation("echo")
+    const panelId = section + ":bot:echo"
+    const panel = await directory.panel(panelId)
+    assert.equal(panel.route, panelId)
+    if (section === "media") assert.deepEqual(panel.entries, [])
+    if (section === "links") assert.equal(panel.entries[0].title, "example.org")
+    const start = Promise.withResolvers()
+    const gate = Promise.withResolvers()
+    Object.defineProperty(data, path, {
+      get() {
+        start.resolve()
+        return gate.promise
+      }
+    })
+    const pending = directory.panel(panelId)
+    await start.promise
+    if (section === "links") await directory.load()
+    else bot.isArchived = true
+    gate.resolve(value)
+    await assert.rejects(pending)
+  }
+})
+
+test("archived conversations expose no active workspace details or media", async () => {
+  const { directory, bot, calls } = fixture()
+  bot.isArchived = true
+  bot.archivedAt = createdAt
+  await directory.load()
+  await directory.conversation("echo")
+  for (const key of ["info", "media", "links", "tree"])
+    await assert.rejects(directory.panel(key + ":bot:echo"))
+  assert.equal(
+    calls.some((key) => key.startsWith("workspaces/")),
+    false
+  )
+})

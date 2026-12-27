@@ -76,7 +76,9 @@ impl Inspector {
             self.load_server_workspace(cx);
         }
         if self.session_id.is_some() {
-            self.load_subscriptions(cx);
+            if !self.clients.chat.is_worktree_preview() {
+                self.load_subscriptions(cx);
+            }
             if !shared_navigation {
                 self.fetch(
                     Scope::Chat,

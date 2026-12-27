@@ -8,6 +8,8 @@ mod desktop;
 mod disclosure;
 mod fetch;
 mod files;
+#[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
+mod frame;
 mod info;
 mod meters;
 mod mirrors;

@@ -108,11 +108,30 @@ export class Inspector {
     return reply
   }
 
-  request(id, routes) {
-    const gallery = /^(media|links):(tree:\d+)$/.exec(id)
-    const node = this.#nodes.get(gallery?.[2] ?? id)
+  #resolve(id, routes) {
+    const node = this.#nodes.get(id)
     if (!node || !Array.from(routes.values()).some((route) => scope(route) === scope(node.source)))
       throw new Error("This checkout is unavailable")
+    return node
+  }
+
+  owner(id, routes) {
+    const node = this.#resolve(id, routes)
+    if (!node.folder || node.path !== node.root) throw new Error("Unknown workspace root")
+    const source = node.source
+    return {
+      server: source.serverId,
+      workspace: source.workspaceId,
+      project: source.projectId,
+      workspaceCreated: source.workspaceCreated,
+      checkout: source.checkout,
+      checkoutCreated: source.checkoutCreated
+    }
+  }
+
+  request(id, routes) {
+    const gallery = /^(media|links):(tree:\d+)$/.exec(id)
+    const node = this.#resolve(gallery?.[2] ?? id, routes)
     if (gallery) {
       if (!node.folder || node.path !== node.root) throw new Error("Unknown workspace")
       return (

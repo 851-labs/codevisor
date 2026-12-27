@@ -4,6 +4,23 @@ use desktop_ui::{column, icon, muted, row};
 use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName as I;
 
+pub(super) const CARD_INSET: Pixels = px(10.);
+pub(super) const HEADER_GAP: Pixels = px(6.);
+
+pub(super) struct CardColors {
+    pub background: Hsla,
+    pub divider: Hsla,
+}
+
+impl CardColors {
+    pub fn new(primary: Hsla) -> Self {
+        Self {
+            background: primary.opacity(0.034),
+            divider: primary.opacity(0.05),
+        }
+    }
+}
+
 impl Inspector {
     pub(super) fn card(
         &self,
@@ -13,7 +30,7 @@ impl Inspector {
     ) -> Div {
         let rows = rows
             .into_iter()
-            .map(|item| div().w_full().p(px(10.)).child(item).into_any_element());
+            .map(|item| div().w_full().p(CARD_INSET).child(item).into_any_element());
         self.full_width_card(title, rows, cx)
     }
 
@@ -35,19 +52,11 @@ impl Inspector {
     ) -> Div {
         let closed = self.collapsed.contains(title);
         let tab = self.tab;
-        let header = row()
-            .id(title)
-            .role(Role::Button)
-            .aria_label(title)
-            .aria_expanded(!closed)
-            .focusable()
-            .tab_stop(true)
+        let header = disclosure_button(title, !closed)
             .focus_visible(|s| s.text_color(cx.theme().foreground))
             .flex_1()
-            .min_w_0()
             .h(px(16.))
-            .px(px(10.))
-            .cursor_pointer()
+            .px(CARD_INSET)
             .text_size(px(12.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(cx.theme().muted_foreground)
@@ -68,9 +77,9 @@ impl Inspector {
             }));
         let mut card = column()
             .w_full()
-            .px(px(10.))
+            .px(CARD_INSET)
             .flex_shrink_0()
-            .gap(px(6.))
+            .gap(HEADER_GAP)
             .child(row().w_full().child(header).children(accessory));
         if !closed {
             card = card.child(card_rows(rows, cx));
@@ -91,8 +100,8 @@ impl Inspector {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&scroll)
-            .py(px(10.))
-            .gap(px(10.))
+            .py(CARD_INSET)
+            .gap(CARD_INSET)
             .text_size(px(12.));
         if cards.is_empty() && self.errors.is_empty() {
             let (name, symbol, glyph) = self.tab.label();
@@ -108,6 +117,7 @@ impl Inspector {
                 cx,
             ));
         }
+        let show_refresh = self.tab != Tab::Info || !self.errors.is_empty() || cards.is_empty();
         view = view.children(cards);
         for (key, error) in &self.errors {
             view = view.child(
@@ -116,34 +126,49 @@ impl Inspector {
                     .px(px(14.)),
             );
         }
-        view.child(
-            row().flex_shrink_0().justify_center().child(
-                tool("refresh-inspector", I::RefreshCw, "Refresh", cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            ),
-        )
+        view.when(show_refresh, |view| {
+            view.child(
+                row().flex_shrink_0().justify_center().child(
+                    tool("refresh-inspector", I::RefreshCw, "Refresh", cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                ),
+            )
+        })
         .into_any_element()
     }
 }
 
+pub(super) fn disclosure_button(title: &'static str, expanded: bool) -> Stateful<Div> {
+    row()
+        .id(title)
+        .role(Role::Button)
+        .aria_label(title)
+        .aria_expanded(expanded)
+        .focusable()
+        .tab_stop(true)
+        .min_w_0()
+        .cursor_pointer()
+}
+
 pub(super) fn card_rows(rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> Div {
-    let mut body = column()
+    let colors = CardColors::new(cx.theme().foreground);
+    column()
         .w_full()
         .rounded(px(10.))
         .overflow_hidden()
-        .bg(cx.theme().foreground.opacity(0.034));
-    for (index, item) in rows.into_iter().enumerate() {
-        if index > 0 {
-            body = body.child(
-                div()
-                    .mx(px(10.))
-                    .h(px(1.))
-                    .bg(cx.theme().foreground.opacity(0.05)),
-            );
-        }
-        body = body.child(item);
-    }
-    body
+        .bg(colors.background)
+        .children(divided_rows(rows, colors.divider))
+}
+
+pub(super) fn divided_rows(
+    rows: impl IntoIterator<Item = AnyElement>,
+    color: Hsla,
+) -> impl Iterator<Item = AnyElement> {
+    rows.into_iter().enumerate().flat_map(move |(index, item)| {
+        let divider =
+            (index > 0).then(|| div().mx(CARD_INSET).h(px(1.)).bg(color).into_any_element());
+        divider.into_iter().chain([item])
+    })
 }
 
 impl Render for Inspector {

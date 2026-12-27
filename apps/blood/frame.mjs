@@ -34,6 +34,7 @@ export const frameOptions = {
   "hide-sidebar": { type: "boolean" },
   "sidebar-drawer": { type: "boolean", multiple: true },
   inspector: { type: "boolean" },
+  info: { type: "boolean", multiple: true },
   output: { type: "string" }
 }
 
@@ -106,6 +107,7 @@ async function botFrame(values, frame, open) {
     "scale",
     "bots",
     "thread",
+    "info",
     "attachment",
     "lightbox",
     "draft-stdin",
@@ -129,7 +131,8 @@ async function botFrame(values, frame, open) {
   const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
   if (values.thread && (values.thread.length !== 1 || !uuid.test(thread)))
     throw new Error("Use --thread once with a thread UUID.")
-  frame.navigation = { checkout: frame.navigation.checkout, bot_access: true }
+  const { checkout, machine, symbol, harnesses, artwork, branch_art } = frame.navigation
+  frame.navigation = { checkout, machine, symbol, harnesses, artwork, branch_art, bot_access: true }
   const bots = await open("@bots")
   if (!bots.ok || bots.route !== "@bots" || !Array.isArray(bots.bots))
     throw new Error("The bot list is unavailable.")
@@ -140,6 +143,10 @@ async function botFrame(values, frame, open) {
     frame.page = await open(route)
     if (!frame.page.ok || frame.page.route !== route)
       throw new Error("The bot conversation is unavailable.")
+  }
+  if (values.info) {
+    if (!frame.page) throw new Error("No active bot workspace.")
+    await panelDetails(frame, open, frame.page.route)
   }
   if (composing && !frame.page?.bot_scope) throw new Error("No active bot composer.")
   if (thread) {
@@ -161,6 +168,15 @@ async function botFrame(values, frame, open) {
   }
 }
 
+async function panelDetails(frame, open, root) {
+  if (!root) throw new Error("This tab has no local checkout")
+  const route = "info:" + root
+  const reply = await open(route)
+  if (!reply?.ok || reply.route !== route || !reply.details?.project)
+    throw new Error("The workspace details are unavailable.")
+  frame.info = reply
+}
+
 export async function frameData(values, navigation, open, input = process.stdin) {
   const [w, h] = values.size.split("x").map(Number)
   if (values.size !== w + "x" + h || !Number.isInteger(w) || !Number.isInteger(h))
@@ -175,6 +191,16 @@ export async function frameData(values, navigation, open, input = process.stdin)
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
   }
+  if (
+    values.info &&
+    (!values.worktree ||
+      values.info.length !== 1 ||
+      values.inspector ||
+      values["sidebar-drawer"] ||
+      values.lightbox ||
+      (!values.bots && !values.tab))
+  )
+    throw new Error("Use --info once with a worktree tab or bot and no other inspector or overlay.")
   if (values["sidebar-drawer"]) {
     if (
       values["sidebar-drawer"].length !== 1 ||
@@ -318,6 +344,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
     if (!frame.file.ok || frame.file.route !== dest.id || typeof frame.file.document !== "string")
       throw new Error("The linked file is unavailable.")
   }
+  if (values.info) await panelDetails(frame, open, tab.folder)
   if (values.inspector) {
     frame.folder = await open(tab.folder)
     if (!frame.folder.ok || frame.folder.route !== tab.folder)

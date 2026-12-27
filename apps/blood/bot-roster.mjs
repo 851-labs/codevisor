@@ -193,6 +193,7 @@ function botRow(bot, name, session) {
   const hasUnreadMessages = Number.isSafeInteger(session.unreadCount) && session.unreadCount > 0
   const unread = hasUnreadMessages || session.hasUnreadError === true
 
+  if (validId(session.harnessId) && !bot.isArchived) row.harness = session.harnessId
   if (status) row.status = status
   if (preview) row.preview = preview
   if (unread) row.unread = true

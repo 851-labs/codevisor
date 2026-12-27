@@ -5,6 +5,8 @@ import { botEvents } from "./bot-events.mjs"
 import { botHistory } from "./bot-history.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
 import { readThread } from "./bot-thread.mjs"
+import { galleryPage } from "./gallery.mjs"
+import { verifiedDetails } from "./info-panel.mjs"
 import { botArtwork, portrait } from "./mascots.mjs"
 import { validId } from "./records.mjs"
 import { threadReply } from "./thread-reply.mjs"
@@ -95,8 +97,34 @@ export function botDirectory(info, get, delivery) {
     }
     if (currentHome !== home) throw new Error("Superseded bot conversation")
     for (const line of reply.lines) if (line.thread) home.threads.add(line.thread)
+    home.verified = true
     if (icon) reply.portrait = icon
     return reply
+  }
+
+  async function panel(route) {
+    const match = /^(info|media|links):bot:([a-zA-Z0-9_-]{1,128})$/.exec(route)
+    const home = currentHome
+    if (
+      !match ||
+      !home?.verified ||
+      home.expected.id !== match[2] ||
+      home.expected.state !== "active"
+    )
+      throw new Error("Unknown bot workspace")
+    const owner = home.expected
+    async function context() {
+      const fresh = await verify(owner)
+      if (currentHome !== home) throw new Error("Superseded bot workspace")
+      return { owner, listing: fresh.navigation }
+    }
+    if (match[1] === "info") return verifiedDetails(route, get, context)
+    await context()
+    const data = await get(
+      "workspaces/" + encodeURIComponent(owner.workspace) + "/" + match[1] + "?limit=60"
+    )
+    await context()
+    return galleryPage(route, data)
   }
 
   async function thread(id, target, cursor) {
@@ -130,5 +158,5 @@ export function botDirectory(info, get, delivery) {
     return thread(parts[1], parts[2], parts[3])
   }
 
-  return { load, conversation, open }
+  return { load, conversation, open, panel }
 }
