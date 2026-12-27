@@ -14,6 +14,7 @@ fn weighted_symbol(mut v: ui.View<Msg>, key: str, name: str, pt: f32, side: f32,
 struct IconButton {
     title: str
     glyph: str
+    image: ui.ImageId = ui.ImageId.none()
     size: f32 = 26.0
     width: f32 = 0.0
     face: f32
@@ -28,7 +29,8 @@ fn icon_button(mut v: ui.View<Msg>, key: str, b: IconButton, move msg: Msg) {
     let w = if b.width > 0.0 { b.width } else { b.size }
     v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(b.size), style: b.surface }) { mut v =>
         v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            weighted_symbol(mut v, "icon", b.glyph, b.face, b.side, b.weight, b.color)
+            if b.image.is_none() { weighted_symbol(mut v, "icon", b.glyph, b.face, b.side, b.weight, b.color) }
+            else { v.image("icon", ui.Size { w: b.side, h: b.side }, b.image) }
         }
         let clear = ui.Color.clear()
         let target = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true })
