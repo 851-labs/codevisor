@@ -45,7 +45,11 @@ impl Header {
             old.portraits.release(cx);
         } else {
             cx.on_release(|pane, cx| {
-                if let Page::Reader(Some(header)) = &mut pane.bot_thread {
+                if let Page::Reader {
+                    header: Some(header),
+                    ..
+                } = &mut pane.bot_thread
+                {
                     header.portraits.release(cx);
                 }
             })
@@ -98,18 +102,41 @@ impl Header {
 }
 
 impl Page {
+    #[cfg(feature = "ui-frames")]
+    pub(crate) fn frame_header_ready(
+        &self,
+        id: &str,
+        bot: &str,
+        session: &str,
+        server: &str,
+    ) -> anyhow::Result<bool> {
+        let Self::Reader { header, .. } = self else {
+            anyhow::bail!("Expected the requested bot thread reader.");
+        };
+        let Some(header) = header else {
+            return Ok(false);
+        };
+        let details = &header.details;
+        anyhow::ensure!(
+            details.id == id
+                && details.bot.id == bot
+                && details.bot.session_id == session
+                && details.bot.server_id == server,
+            "The requested thread no longer belongs to the selected worktree bot."
+        );
+        header.portraits.frame_ready()
+    }
+
     pub(crate) fn header(&self, cx: &mut Context<TranscriptPane>) -> Option<Div> {
-        let Self::Reader(header) = self else {
+        let Self::Reader {
+            header,
+            in_toolbar: false,
+        } = self
+        else {
             return None;
         };
         let header = header.as_deref();
-        let group = header.filter(|header| !header.details.peer.voice());
-        let title = header.map_or_else(|| "Thread".into(), Header::title);
-        let label = if group.is_some() {
-            format!("Thread between {title}")
-        } else {
-            title.clone()
-        };
+        let (heading, height) = heading(header, cx);
         let back_label = header.map_or_else(
             || "Back to conversation".to_owned(),
             |header| format!("Back to your conversation with {}", header.details.bot.name),
@@ -126,38 +153,13 @@ impl Page {
                 cx.stop_propagation();
                 cx.emit(Back);
             }));
-        let heading = column()
-            .min_w_0()
-            .max_w_full()
-            .items_center()
-            .when_some(group, |stack, header| stack.child(header.group(cx)))
-            .child(
-                div()
-                    .id("bot-thread-title")
-                    .aria_label(label)
-                    .max_w_full()
-                    .truncate()
-                    .when(group.is_some(), |pill| pill.mt(px(-4.)))
-                    .rounded_full()
-                    .px(px(12.))
-                    .py(px(5.))
-                    .shadow_sm()
-                    .bg(cx.theme().background)
-                    .line_height(px(17.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            );
         Some(
             row()
                 .relative()
                 .w_full()
                 .min_w_0()
                 .flex_none()
-                .h(px(if group.is_some() {
-                    HEADER_HEIGHT
-                } else {
-                    TOOLBAR_HEIGHT
-                }))
+                .h(px(height))
                 .px(px(48.))
                 .justify_center()
                 .child(heading)
@@ -166,7 +168,11 @@ impl Page {
     }
 
     fn author(&self, author: &Author, cx: &App) -> Option<Div> {
-        let Self::Reader(Some(header)) = self else {
+        let Self::Reader {
+            header: Some(header),
+            ..
+        } = self
+        else {
             return None;
         };
         Some(
@@ -246,4 +252,49 @@ fn timestamp(time: DateTime<Local>, today: NaiveDate) -> String {
         "%b %-d, %Y %-I:%M %p"
     };
     time.format(format).to_string()
+}
+
+fn heading(header: Option<&Header>, cx: &App) -> (Div, f32) {
+    let group = header.filter(|header| !header.details.peer.voice());
+    let title = header.map_or_else(|| "Thread".into(), Header::title);
+    let label = if group.is_some() {
+        format!("Thread between {title}")
+    } else {
+        title.clone()
+    };
+
+    let height = if group.is_some() {
+        HEADER_HEIGHT
+    } else {
+        TOOLBAR_HEIGHT
+    };
+    let heading = column()
+        .min_w_0()
+        .max_w_full()
+        .items_center()
+        .h(px(height))
+        .pt(px(if group.is_some() { 4. } else { 13. }))
+        .when_some(group, |stack, header| stack.child(header.group(cx)))
+        .child(
+            desktop_ui::material::conversation_name(title, cx)
+                .id("bot-thread-title")
+                .aria_label(label)
+                .when(group.is_some(), |pill| pill.mt(px(-4.))),
+        );
+    (heading, height)
+}
+
+impl TranscriptPane {
+    pub fn present_thread_header(&self, external: bool, cx: &mut App) -> Option<(Div, f32)> {
+        self.bot_thread.viewer()?.update(cx, |viewer, cx| {
+            let Page::Reader { header, in_toolbar } = &mut viewer.bot_thread else {
+                return None;
+            };
+            if *in_toolbar != external {
+                *in_toolbar = external;
+                cx.notify();
+            }
+            external.then(|| heading(header.as_deref(), cx))
+        })
+    }
 }

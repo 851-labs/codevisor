@@ -282,7 +282,10 @@ impl Desk {
                 }
             }
             BotEvent::Home if self.bots.is_some() => self.navigate(None, w, cx),
-            BotEvent::Home => (),
+            BotEvent::SwitchServer if self.bots.is_some() && self.can_use_sidebar(cx) => {
+                self.perform(super::commands::Command::Connect, w, cx);
+            }
+            BotEvent::Home | BotEvent::SwitchServer => (),
         }
     }
 

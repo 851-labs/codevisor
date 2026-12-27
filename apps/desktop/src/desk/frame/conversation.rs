@@ -15,6 +15,10 @@ impl Desk {
         let sidebar = self.bot_sidebar.read(cx);
         let Some(bot) = sidebar.destinations().next() else {
             ensure!(
+                spec.thread.is_none(),
+                "--thread requires an active bot in this worktree."
+            );
+            ensure!(
                 self.state.selected.is_none() && self.views.is_empty(),
                 "The Bots home changed while loading."
             );
@@ -42,9 +46,11 @@ impl Desk {
                 && self
                     .workspace()
                     .and_then(|ws| sidebar.selected_home(ws))
-                    .is_some_and(
-                        |selected| selected.id == bot.id && selected.connection == bot.connection
-                    ),
+                    .is_some_and(|selected| {
+                        selected.id == bot.id
+                            && selected.session_id == bot.session_id
+                            && selected.connection == bot.connection
+                    }),
             "The current bot no longer matches the local conversation."
         );
         let Some(Content::Chat(session, view)) = self.views.get(&target.pane) else {
@@ -56,6 +62,17 @@ impl Desk {
                 && view.read(cx).connection_id() == bot.connection,
             "Bot session changed during capture."
         );
+        if let Some(thread) = spec.thread {
+            let bot_id = bot.id.to_owned();
+            let ready = view.update(cx, |chat, cx| {
+                chat.prepare_bot_thread_frame(&bot_id, thread, &spec.thread_reader, window, cx)
+            })?;
+            ensure!(
+                !ready || self.thread(cx).as_ref() == Some(view),
+                "The requested thread is no longer in the selected bot conversation."
+            );
+            return Ok(ready);
+        }
         if (!spec.sidebar_visible() || spec.sidebar_drawer)
             && !self.bot_sidebar.update(cx, |sidebar, cx| {
                 sidebar.frame_portrait_ready(&self.machine.id, session, cx)

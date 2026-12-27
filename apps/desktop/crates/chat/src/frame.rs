@@ -2,6 +2,7 @@ use crate::{BotState, ChatPane, composer, session::Detail};
 use anyhow::{Result, ensure};
 use gpui::{Bounds, Context, Entity, EntityId, Focusable, Pixels, Window, px};
 use gpui_component::input::{InputContent, TextareaState};
+use std::cell::OnceCell;
 
 pub struct FrameDraft<'a> {
     text: &'a str,
@@ -66,15 +67,62 @@ impl<'a> FrameDraft<'a> {
 
 impl ChatPane {
     pub fn prepare_bot_frame(&self, cx: &mut gpui::App) -> Result<bool> {
+        self.verify_bot_frame(cx)?;
+        ensure!(
+            !self.has_open_bot_thread(cx),
+            "Expected the selected worktree bot conversation."
+        );
+        self.prepare_frame(None, false, 0, cx)
+    }
+
+    pub fn prepare_bot_thread_frame(
+        &self,
+        bot: &str,
+        thread: uuid::Uuid,
+        reader: &OnceCell<EntityId>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Result<bool> {
+        self.verify_bot_frame(cx)?;
+        ensure!(
+            self.load_error.is_none(),
+            "Could not load the bot conversation for --thread."
+        );
+        let Some(detail) = &self.detail else {
+            return Ok(false);
+        };
+        ensure!(
+            !self.is_side_chat
+                && !detail.runner
+                && detail.belongs_to(&self.session_id)
+                && detail.session.is_archived != Some(true)
+                && self.api.client.verified_server_id() == Some(detail.session.server_id.as_str()),
+            "The requested thread needs the active local bot session."
+        );
+        if self.refresh_task.is_some() || !self.pane_focus.is_rendered(window) {
+            return Ok(false);
+        }
+        self.transcript.update(cx, |pane, cx| {
+            pane.prepare_bot_thread_frame(
+                &self.session_id,
+                bot,
+                &thread.to_string(),
+                reader,
+                window,
+                cx,
+            )
+        })
+    }
+
+    fn verify_bot_frame(&self, cx: &gpui::App) -> Result<()> {
         ensure!(
             self.api.client.is_worktree_preview()
                 && !self.api.client.is_runner()
                 && self.bot == BotState::Active
-                && self.writable_session(cx)
-                && !self.has_open_bot_thread(cx),
+                && self.writable_session(cx),
             "Expected the selected worktree bot conversation."
         );
-        self.prepare_frame(None, false, 0, cx)
+        Ok(())
     }
 
     pub fn prepare_frame_draft(

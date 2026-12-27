@@ -1,5 +1,7 @@
 #[cfg(feature = "voice")]
 mod calls;
+mod presentation;
+use presentation::Toolbar;
 
 use super::{Desk, commands::Command, panels::Side};
 use crate::controls::{keyboard_button, panel_toggle, tool};
@@ -86,62 +88,30 @@ impl Desk {
             .on_click(cx.listener(|this, _, w, cx| this.perform(Command::NewTab, w, cx)))
     }
 
-    fn present_panes(&self, window: &Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if self.archived() {
-            return None;
-        }
-        let layout = self.layout()?;
-        let mut ids = Vec::new();
-        layout.active()?.leaves(&mut ids);
-        let obscured = window.has_active_prompt()
-            || self.modal_open()
-            || self.panels.drawer.is_some()
-            || self.context_menu.is_some()
-            || (self.split_drop.is_some() && cx.has_active_drag());
-        let mut toolbar = None;
-        for id in ids {
-            let view = match self.views.get(id) {
-                Some(super::panes::Content::Browser(_, view)) => view,
-                Some(super::panes::Content::Chat(_, view)) => {
-                    view.update(cx, |chat, cx| chat.cover(obscured, cx));
-                    continue;
-                }
-                Some(super::panes::Content::File(_, view)) => {
-                    view.update(cx, |file, cx| file.cover(obscured, cx));
-                    continue;
-                }
-                _ => continue,
-            };
-            if layout.is_floating(id) {
-                view.update(cx, |browser, cx| browser.use_inline_toolbar(obscured, cx));
-                continue;
-            }
-            let insets = (id == layout.focus).then_some(desktop_browser::Titlebar {
-                leading: if self.docked_sidebar() {
-                    0.
-                } else if cfg!(target_os = "macos") {
-                    134.
-                } else {
-                    50.
-                },
-                trailing: if self.docked_inspector() { 8. } else { 52. }
-                    + if self.docked_sidebar() { 0. } else { 35. },
-            });
-            if let Some(bar) = view.update(cx, |browser, cx| browser.present(insets, obscured, cx))
-            {
-                toolbar = Some(bar);
-            }
-        }
-        toolbar
-    }
-
-    fn toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let header = self.bot_header(cx);
-        let container_height = if header.is_some() {
-            74.
-        } else {
-            crate::appearance::TITLEBAR_HEIGHT
+    fn toolbar(
+        &self,
+        window: &Window,
+        surface: Option<Toolbar>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let header = match surface {
+            Some(Toolbar::Browser(bar)) => return bar,
+            Some(Toolbar::Thread(bar, height)) => Some((bar, height)),
+            None => self.bot_header(cx).map(|header| (header, 74.)),
         };
+        let page_button = self.bot_page_button(cx);
+        let container_height = header
+            .as_ref()
+            .map_or(crate::appearance::TITLEBAR_HEIGHT, |(_, height)| *height);
+        let header = header.map(|(header, _)| {
+            self.place_bot_header(
+                header,
+                window,
+                page_button.is_some(),
+                container_height > crate::appearance::TITLEBAR_HEIGHT,
+                cx,
+            )
+        });
         let (title, controls) = match (self.workspace(), self.current()) {
             (Some(ws), _) if ws.is_archived => (ws.name.clone(), None),
             (Some(ws), Some(p)) if self.layout().is_some_and(|l| l.is_floating(&p.id)) => {
@@ -161,7 +131,7 @@ impl Desk {
                 }
                 _ => (self.pane_title(p).to_owned(), None),
             },
-            _ if self.bots.is_some() => ("Bots".into(), None),
+            _ if self.bots.is_some() => (String::new(), None),
             _ => (self.launcher_title().into(), None),
         };
         let action_gap = if controls.is_some() { 6. } else { 11. };
@@ -170,6 +140,7 @@ impl Desk {
             .w_full()
             .relative()
             .h(px(container_height))
+            .pb(px(container_height - crate::appearance::TITLEBAR_HEIGHT))
             .flex_none()
             .pl(px(if self.docked_sidebar() { 12. } else { 20. }))
             .pr(px(7.))
@@ -179,7 +150,13 @@ impl Desk {
                 d.when(cfg!(target_os = "macos"), |d| d.pl(px(95.)))
                     .child(self.sidebar_toggle(cx))
             })
-            .children(self.bot_page_button(cx))
+            .children(page_button)
+            .when(self.docked_sidebar(), |bar| {
+                bar.children(self.bots.as_ref().and_then(|bots| {
+                    bots.sidebar
+                        .update(cx, |sidebar, cx| sidebar.toolbar_search(cx))
+                }))
+            })
             .child(
                 div()
                     .flex_1()
@@ -207,9 +184,7 @@ impl Desk {
                         )
                     }),
             )
-            .when_some(header, |bar, header| {
-                bar.child(row().absolute().inset_0().justify_center().child(header))
-            })
+            .children(header)
             .when(
                 self.bots.is_none()
                     && self.workspace().is_some()
@@ -250,6 +225,7 @@ impl Desk {
                 !self.docked_inspector() && self.workspace().is_some() && !self.archived(),
                 |d| d.child(self.inspector_toggle(cx)),
             )
+            .into_any_element()
     }
 }
 impl Render for Desk {
@@ -261,8 +237,8 @@ impl Render for Desk {
             self.split_drop = None;
         }
         self.finish_interrupted_drag(cx);
-        let browser_bar = self.present_panes(window, cx);
-        let integrated = browser_bar.is_some();
+        let toolbar = self.present_panes(window, cx);
+        let integrated = matches!(toolbar, Some(Toolbar::Browser(_)));
         let body = if self.archived() {
             self.archive_view(cx)
         } else if let Some(body) = self.workspace_body(cx) {
@@ -321,10 +297,7 @@ impl Render for Desk {
                     .min_w_0()
                     .h_full()
                     .relative()
-                    .map(|d| match browser_bar {
-                        Some(bar) => d.child(bar),
-                        None => d.child(self.toolbar(cx)),
-                    })
+                    .child(self.toolbar(window, toolbar, cx))
                     .when_some(
                         self.connecting_workspace().map(|s| s.row().title.clone()),
                         |d, title| {

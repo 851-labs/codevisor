@@ -8,6 +8,8 @@ namespace codevisor
     models: bool = false
     harnesses: Option<Reply> = .None
     bots: Option<Reply> = .None
+    thread: str = ""
+    thread_page: Option<Reply> = .None
     assets: Vec<SelectedFile> = []
     opening: bool = false
     lightbox: str = ""
@@ -91,6 +93,14 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     if frame.bots is .Some(list) {
         if !bot_frame(mut s, list, frame.page) { return false }
     } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if !frame.thread.is_empty() || frame.thread_page is .Some {
+        if !s.bots || frame.thread.is_empty() { return false }
+        let .Some(thread) = frame.thread_page else { return false }
+        let route = s.reader.wanted.clone()
+        bot_action(mut s, .OpenThread { route, id: frame.thread.clone() })
+        if !thread.ok || thread.thread_title.is_empty() || s.directory.thread != frame.thread || s.reader.wanted != thread.route { return false }
+        s.reader.reply = .Some(thread.clone())
+    }
     for file in frame.assets {
         if !frame.follow.is_empty() || !editable(s, s.active_draft, .None) { return false }
         let target = s.active_draft

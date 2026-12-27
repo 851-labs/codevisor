@@ -9,6 +9,18 @@ use gpui::{App, Context, Window};
 pub use desktop_transcript::BotState;
 
 impl ChatPane {
+    pub fn present_thread_header(
+        &self,
+        in_toolbar: bool,
+        cx: &mut App,
+    ) -> Option<(gpui::Div, f32)> {
+        if !self.has_open_bot_thread(cx) {
+            return None;
+        }
+        self.transcript
+            .update(cx, |pane, cx| pane.present_thread_header(in_toolbar, cx))
+    }
+
     pub fn session_id(&self) -> &str {
         &self.session_id
     }

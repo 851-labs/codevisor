@@ -8,6 +8,10 @@ namespace codevisor
     detail: str = ""
     message: str = ""
     stamp: str = ""
+    marker: str = ""
+    thread: str = ""
+    author: str = ""
+    party: str = ""
     outgoing: str = ""
     files: Vec<ChatFile> = []
     quotes: Vec<QuoteMark> = []
@@ -43,6 +47,8 @@ namespace codevisor
     bots: Vec<BotRow> = []
     crew: str = ""
     portrait: str = ""
+    peer_portrait: str = ""
+    thread_title: str = ""
     enabled: Option<bool> = .None
     revision: str = ""
     observed_ms: i64 = 0
@@ -202,6 +208,9 @@ struct Reader {
     superseded: bool = false
     refresh: bool = false
     scheduled: bool = false
+    earlier: str = ""
+    earlier_error: bool = false
+    prepended: bool = false
     rechecks: u64 = 0
     reply: Option<Reply> = .None
 }
@@ -220,6 +229,9 @@ fn request(mut s: State) {
     s.reader.line = 0
     s.generation += 1
     s.reader.scheduled = false
+    s.reader.earlier = ""
+    s.reader.earlier_error = false
+    s.reader.prepended = false
     s.reader.refresh = false
     s.reader.rechecks = 0
     s.reader.superseded = s.reader.pending
@@ -250,6 +262,12 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
             if !r.superseded {
                 let keep = r.reply is .Some(old) && old.ok && old.route == r.wanted &&
                     (!reply.ok || reply.route != r.wanted || old.cursor > reply.cursor)
+                if !r.earlier.is_empty() {
+                    r.earlier_error = keep || !reply.ok || reply.route != r.wanted || reply.before == r.earlier
+                    r.prepended = !r.earlier_error
+                    r.earlier = ""
+                    if r.earlier_error { return }
+                }
                 if !keep && reply.route == r.wanted {
                     r.reply = .Some(move reply)
                 } else if !keep {
@@ -260,7 +278,13 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
     }
     if !r.pending && !r.wanted.is_empty() && (r.reply is .None || r.refresh) {
         r.refresh = false
-        r.pending = requests.try_send(r.wanted.clone()) is .Ok
+        let query = if r.earlier.is_empty() { r.wanted.clone() } else { "${r.wanted}:${r.earlier}" }
+        r.pending = requests.try_send(move query) is .Ok
+        if !r.pending && !r.earlier.is_empty() {
+            r.earlier_error = true
+            r.earlier = ""
+            return
+        }
         r.superseded = false
         if !r.pending { r.reply = .Some(Reply { route: r.wanted.clone(), ok: false }) }
     }

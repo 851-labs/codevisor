@@ -214,6 +214,15 @@ impl BotSidebar {
             .ghost()
             .small()
             .icon(IconName::Search)
+            .when(
+                self.display.window_selection && self.search.is_none(),
+                |button| {
+                    button
+                        .opacity(0.)
+                        .group_hover("workspace-toolbar", |style| style.opacity(1.))
+                        .focus_visible(|style| style.opacity(1.))
+                },
+            )
             .accessibility_label("Go to Bot")
             .tooltip("Go to Bot");
         SearchMenu::popup("bot-search", trigger, self.search.as_ref(), cx).on_open_change(

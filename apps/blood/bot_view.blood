@@ -28,7 +28,7 @@ fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>
                     }
                 }
             } else { reader_status(s.colors, "Loading conversation…", mut v) }
-            if selected is .Some { readonly(s.colors, mut v) }
+            if selected is .Some(i) && !list.rows[i].archived && list.thread.is_empty() { readonly(s.colors, mut v) }
         }
         bot_header(s, selected, sidebar, available, mut v)
     }
@@ -40,8 +40,17 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, m
             v.spacer("traffic", .Fixed(95.0), .Fill)
             panel_button(s.colors, mut v, .ShowSidebar)
         }
+        if !s.directory.thread.is_empty() {
+            let button = IconButton {
+                title: "Back to conversation", glyph: "chevron.backward", size: 38.0,
+                face: 16.0, side: 21.0, color: s.colors.primary, weight: 1,
+                surface: v.style(toolbar_surface(s.colors, 19.0))
+            }
+            v.spacer("inset", .Fixed(11.0), .Fill)
+            icon_button(mut v, "back", button, .Bot { action: .CloseThread })
+        }
         v.space()
-        if s.navigation.bot_access && s.directory.phase != .Loading {
+        if s.navigation.bot_access && s.directory.thread.is_empty() && s.directory.phase != .Loading {
             let reload = IconButton {
                 title: "Refresh bots"
                 glyph: "arrow.clockwise"
@@ -54,23 +63,55 @@ priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, m
             icon_button(mut v, "refresh", reload, .Bot { action: .Reload })
         }
     }
+    if !s.directory.thread.is_empty() {
+        thread_heading(s, sidebar, width, mut v)
+        return
+    }
     if sidebar { return }
     let .Some(i) = selected else { return }
     let bot = s.directory.rows[i]
-    v.col("portrait", ui.Box { h: .Fixed(74.0), align: .Center, pad: ui.Insets { top: 4.0 } }) { mut v =>
+    let layout = bot_heading_layout(width, 144.0)
+    v.col("portrait", ui.Box { h: .Fixed(74.0), align: .Center, pad: layout.padding(4.0) }) { mut v =>
         let portrait = s.directory.images.portrait
         if portrait.is_none() { bot_avatar(bot, 44.0, mut v) }
         else { v.image("avatar", ui.Size { w: 44.0, h: 44.0 }, portrait) }
     }
-    v.col("heading", ui.Box { h: .Fixed(74.0), align: .Center, pad: ui.Insets { top: 44.0 } }) { mut v =>
-        let style = v.style(glass(s.colors, 13.0))
+    bot_title(s.colors, bot.name, layout, false, mut v)
+}
+
+@derive(Copy)
+struct BotHeading {
+    width: f32
+    shift: f32
+}
+
+fn BotHeading.padding(area: BotHeading, top: f32) -> ui.Insets {
+    ui.Insets { top, left: std.num.max(0.0, area.shift), right: std.num.max(0.0, -area.shift) }
+}
+
+fn bot_heading_layout(width: f32, leading: f32) -> BotHeading {
+    let area = std.num.max(1.0, width - leading - 102.0)
+    let centered = std.num.clamp(width - std.num.max(leading, 102.0) * 2.0, 152.0, 344.0)
+    let size = std.num.min(area, centered)
+    let left = std.num.clamp((width - size) * 0.5, leading, leading + (area - size))
+    BotHeading { width: size, shift: left * 2.0 + size - width }
+}
+
+fn bot_title(colors: Palette, name: str, layout: BotHeading, voice: bool, mut v: ui.View<Msg>) {
+    let pad = layout.padding(if voice { 13.0 } else { 44.0 })
+    v.col("heading", ui.Box { h: .Fixed(if voice { 52.0 } else { 74.0 }), align: .Center, pad }) { mut v =>
+        let style = v.style(glass(colors, 13.0))
         v.row("capsule", ui.Box { w: .Hug, h: .Fixed(26.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), style }) { mut v =>
-            compact(mut v, "title", bot.name, 13.0, ui.FACE_SEMIBOLD, std.num.min(320.0, width - 108.0), s.colors.primary)
+            compact(mut v, "title", name, 13.0, ui.FACE_SEMIBOLD, std.num.max(1.0, layout.width - 24.0), colors.label)
         }
     }
 }
 
 fn bot_message(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64) {
+    if !line.marker.is_empty() {
+        bot_marker(s.colors, mut v, line, width, route)
+        return
+    }
     let side = if line.user { ui.Align.End } else if line.notice { ui.Align.Center } else { ui.Align.Start }
     v.col("message", ui.Box { w: .Fixed(width), align: side, gap: 8.0 }) { mut v =>
         for i in 0..line.files.len() {
@@ -107,15 +148,18 @@ priv fn outgoing_bot_text(mut v: ui.View<Msg>, prompt: str, layout: (f32, bool))
     user_bubble(bot_outgoing_palette(dark), mut v, prompt, width)
 }
 
-fn bot_clearance(docked: bool) -> f32 {
-    if docked { 80.0 } else { 102.0 }
+fn bot_clearance(s: State, reply: Reply, width: f32) -> f32 {
+    if !s.directory.thread.is_empty() {
+        return if reply.thread_title == "Voice chat" { 80.0 } else { 102.0 }
+    }
+    if s.sidebar && !sidebar_collapsed(s, width) { 80.0 } else { 102.0 }
 }
 
 fn bot_gap(lines: Vec<Line>, i: u64) -> f32 {
     if i == 0 { return 0.0 }
     let line = lines[i]
     let previous = lines[i - 1]
-    if line.notice || previous.notice || !line.stamp.is_empty() || line.user != previous.user { return 12.0 }
+    if line.notice || previous.notice || !line.stamp.is_empty() || line.user != previous.user || line.party != previous.party { return 12.0 }
     2.0
 }
 

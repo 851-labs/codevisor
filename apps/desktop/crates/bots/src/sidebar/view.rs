@@ -1,4 +1,4 @@
-use super::{BotSidebar, Origin, drag::Item, menu::Menu, requests::Refresh, roster::Row};
+use super::{BotSidebar, Origin, drag::Item, menu::Menu, roster::Row};
 use crate::{
     avatar::{avatar, symbol},
     conversation::{Activity, Conversation, Motion},
@@ -9,10 +9,7 @@ use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Render, Role, Window, div,
     list, prelude::*, px,
 };
-use gpui_component::{
-    ActiveTheme, Disableable, Sizable, button::ButtonVariants, menu::ContextMenuExt,
-    tooltip::Tooltip,
-};
+use gpui_component::{ActiveTheme, Sizable, menu::ContextMenuExt, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 use std::time::Duration;
 
@@ -30,35 +27,13 @@ impl Render for BotSidebar {
             .tab_index(0)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key));
-        if !self.rows.is_empty() {
-            pane = pane.child(
-                row()
-                    .justify_end()
-                    .gap(px(6.))
-                    .px(px(10.))
-                    .h(px(32.))
-                    .flex_shrink_0()
-                    .when(
-                        self.writing.is_some()
-                            || self.opening.is_some()
-                            || self.servers.iter().any(|s| {
-                                s.loading
-                                    .as_ref()
-                                    .is_some_and(|load| load.refresh == Refresh::Roster)
-                            }),
-                        |d| d.child(Spinner::new().small()),
-                    )
-                    .when(self.roster.active().next().is_some(), |d| {
-                        d.child(self.search_button(cx))
-                    })
-                    .child(
-                        ActionButton::new("compose-bot", Self::listener(cx, Self::new_bot))
-                            .disabled(!self.can_create_bot())
-                            .ghost()
-                            .icon(IconName::MessageSquarePlus)
-                            .tooltip("New Bot")
-                            .accessibility_label("New Bot"),
-                    ),
+        if !self.display.window_selection && !self.rows.is_empty() {
+            pane = pane.child(self.standalone_controls(cx));
+        }
+        if self.rows.is_empty() {
+            pane = pane.children(
+                self.worktree_button(cx)
+                    .map(|button| column().flex_none().pt(px(8.)).px(px(10.)).child(button)),
             );
         }
         if self.rows.is_empty() && matches!(self.availability(), super::Availability::Loading) {
@@ -143,7 +118,17 @@ impl BotSidebar {
                 )
             }
         };
-        div().w_full().pb(px(2.)).child(item).into_any_element()
+        column()
+            .w_full()
+            .pb(px(2.))
+            .when(index == 0, |line| {
+                line.children(
+                    self.worktree_button(cx)
+                        .map(|button| column().w_full().px(px(2.)).child(button)),
+                )
+            })
+            .child(item)
+            .into_any_element()
     }
 
     fn header(
@@ -352,7 +337,7 @@ fn preview(c: &Conversation, cx: &App) -> Div {
     let frame = div().w_full().h(px(32.)).overflow_hidden().line_clamp(2);
     match c.activity {
         Activity::Idle => frame
-            .text_color(cx.theme().muted_foreground)
+            .text_color(desktop_ui::material::secondary(cx))
             .child(c.preview.clone()),
         Activity::NeedsInput => frame
             .text_color(cx.theme().warning)
@@ -413,37 +398,23 @@ impl BotSidebar {
         Some(
             column()
                 .items_center()
-                .justify_center()
+                .justify_start()
                 .h(px(74.))
-                .max_w(px(214.))
+                .pt(px(4.))
+                .max_w_full()
                 .child(image.shadow_sm())
                 .child(
-                    row()
-                        .bg(cx.theme().background)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .rounded_full()
-                        .px(px(11.))
-                        .h(px(23.))
+                    desktop_ui::material::conversation_name(bot.name.clone(), cx)
                         .mt(px(-4.))
-                        .shadow_sm()
-                        .min_w_0()
-                        .max_w_full()
-                        .gap(px(3.))
                         .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(bot.name.clone()),
-                        )
-                        .when(!bot.is_archived, |d| {
-                            d.child(
-                                icon(IconName::ChevronRight, 10.)
-                                    .text_color(cx.theme().muted_foreground),
+                            desktop_ui::system_icon(
+                                "chevron.compact.forward",
+                                IconName::ChevronRight,
+                                12,
                             )
-                        }),
+                            .weight(FontWeight::BOLD)
+                            .color(cx.theme().muted_foreground.opacity(0.65)),
+                        ),
                 ),
         )
     }

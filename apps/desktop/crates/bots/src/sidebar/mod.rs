@@ -1,5 +1,6 @@
 mod actions;
 mod activation;
+mod controls;
 mod destinations;
 mod dialogs;
 mod documents;
@@ -214,7 +215,7 @@ impl BotSidebar {
         self.editors.set(options);
     }
 
-    pub(crate) fn can_create_bot(&self) -> bool {
+    pub fn can_create_bot(&self) -> bool {
         self.server(&self.display.home)
             .is_some_and(|server| server.status.registered())
     }
@@ -364,6 +365,7 @@ impl BotSidebar {
                 }
                 BotEvent::OpenSession(id) => sidebar.emit_session(&origin, id.clone(), cx),
                 BotEvent::Home => sidebar.open(None, cx),
+                BotEvent::SwitchServer => (),
                 BotEvent::OpenMachineSession {
                     machine_id,
                     session_id,

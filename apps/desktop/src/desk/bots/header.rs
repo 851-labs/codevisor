@@ -1,6 +1,11 @@
 use super::Desk;
-use crate::{controls::tool, desk::commands::Command, layout::Tree};
-use gpui::{AnyElement, Context, KeyDownEvent, Role, Window, prelude::*};
+use crate::{
+    controls::{keyboard_button, panel_toggle, toolbar_button},
+    desk::commands::Command,
+    layout::Tree,
+};
+use desktop_ui::{Activate, row};
+use gpui::{AnyElement, Context, KeyDownEvent, Role, Window, prelude::*, px};
 use gpui_kit_assets::IconName;
 
 impl Desk {
@@ -37,11 +42,12 @@ impl Desk {
         Some(
             header
                 .id("bot-conversation-header")
+                .map(|d| keyboard_button(d, cx))
                 .map(desktop_ui::titlebar_control)
                 .role(Role::Button)
                 .aria_label(title)
                 .cursor_pointer()
-                .on_click(cx.listener(move |desk, _, w, cx| {
+                .on_activate(cx.listener(move |desk, _, w, cx| {
                     if !desk.modal_open()
                         && desk.visible
                         && desk.hides_bot_title()
@@ -56,35 +62,82 @@ impl Desk {
         )
     }
 
+    pub(in crate::desk) fn place_bot_header(
+        &self,
+        header: AnyElement,
+        window: &Window,
+        adjacent_button: bool,
+        tall: bool,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let mut width = f32::from(window.viewport_size().width);
+        if self.docked_sidebar() {
+            width -= crate::desk::panels::Side::Sidebar.width(&self.state);
+        }
+        if self.docked_inspector() {
+            width -= crate::desk::panels::Side::Inspector.width(&self.state);
+        }
+        let button = desktop_ui::dimensions(cx).panel_button;
+        let traffic = if cfg!(target_os = "macos") { 95. } else { 20. };
+        let inset = if self.docked_sidebar() {
+            12.
+        } else {
+            traffic + button + 11.
+        };
+        let leading = if !adjacent_button {
+            inset
+        } else if tall {
+            inset + button / 2. + 6.
+        } else {
+            inset + button + 8.
+        };
+        let trailing = 7. + button * 2. + 11. + 8.;
+        let (left, space) = header_area(width, leading, trailing);
+        row()
+            .absolute()
+            .top_0()
+            .left(px(left))
+            .w(px(space))
+            .h_full()
+            .justify_center()
+            .when(space >= 52., |bar| bar.child(header))
+    }
+
     pub(in crate::desk) fn bot_page_button(&self, cx: &Context<Self>) -> Option<AnyElement> {
         self.bots.as_ref()?;
-        if self.thread(cx).is_some() {
-            return None;
-        }
+        let thread = self.thread(cx);
         let agent = self.presented_agent().cloned();
-        let (label, icon) = if agent.is_some() {
-            ("Back to conversation", IconName::ChevronLeft)
-        } else if !self.docked_sidebar()
-            && (self.workspace().is_some()
-                || self.bot_sidebar.read(cx).destinations().next().is_some())
+        let sidebar = self.bot_sidebar.read(cx);
+        let button = if agent.is_some() || thread.is_some() {
+            panel_toggle(
+                "bot-page-navigation",
+                "Back to conversation",
+                "chevron.backward",
+                IconName::ChevronLeft,
+                cx,
+            )
+        } else if sidebar.can_create_bot()
+            && (self.workspace().is_some() || sidebar.has_conversations())
         {
-            ("New Bot", IconName::MessageSquarePlus)
+            toolbar_button("bot-page-navigation", "New Bot", cx)
+                .child(desktop_icons::new_bot(19.).text_color(desktop_ui::material::label(cx)))
         } else {
             return None;
         };
         Some(
-            tool("bot-page-navigation", label, icon, cx)
-                .map(desktop_ui::titlebar_control)
-                .on_click(cx.listener(move |desk, _, w, cx| {
+            keyboard_button(button, cx)
+                .on_activate(cx.listener(move |desk, _, w, cx| {
                     if !desk.can_use_sidebar(cx)
                         || desk.panels.drawer.is_some()
                         || desk.bots.is_none()
-                        || desk.thread(cx).is_some()
+                        || desk.thread(cx) != thread
                         || desk.presented_agent() != agent.as_ref()
                     {
                         return;
                     }
-                    if agent.is_some() {
+                    if let Some(thread) = &thread {
+                        thread.update(cx, |chat, cx| chat.close_bot_thread(w, cx));
+                    } else if agent.is_some() {
                         desk.close_agent_page(w, cx);
                     } else {
                         desk.perform(Command::NewBot, w, cx);
@@ -114,5 +167,29 @@ impl Desk {
             cx.stop_propagation();
             w.prevent_default();
         }
+    }
+}
+
+fn header_area(width: f32, leading: f32, trailing: f32) -> (f32, f32) {
+    let available = (width - leading - trailing).max(0.);
+    let title = (width - 2. * leading.max(trailing))
+        .clamp(152., 344.)
+        .min(available);
+    let left = ((width - title) * 0.5).clamp(leading, leading + (available - title));
+    (left, title)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::header_area;
+
+    #[test]
+    fn conversation_names_stay_centered_until_the_toolbar_needs_space() {
+        assert_eq!(header_area(1280., 190., 102.), (468., 344.));
+        assert_eq!(header_area(620., 169., 102.), (169., 282.));
+        assert_eq!(header_area(620., 190., 102.), (190., 240.));
+        assert_eq!(header_area(420., 190., 102.), (190., 128.));
+        assert_eq!(header_area(420., 141., 102.), (141., 152.));
+        assert_eq!(header_area(252., 190., 102.), (190., 0.));
     }
 }

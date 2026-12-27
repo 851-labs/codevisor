@@ -76,7 +76,12 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     let .Some(limits) = scene.scroll_range(port.x + port.w * 0.5, port.y + port.h * 0.5) else { return false }
     if limits.key != id.bits { return false }
     let y = scene.scroll_of(id)
+    let last = reading.pages.len()
+    let earlier = s.reader.prepended && last > 0 && reading.pages[last - 1].route == s.reader.wanted
+    let previous = if earlier { reading.pages[last - 1].bottom } else { 0.0 }
     let target = position(mut reading, s.reader.wanted, y, limits.most)
+    if earlier { target = std.num.clamp(y + limits.most - previous, 0.0, limits.most) }
+    s.reader.prepended = false
     if reading.revealed != s.reveal_generation && s.highlight is .Some(h) &&
        h.route == s.reader.wanted && s.reader.reply is .Some(page) &&
        quote_target(page.lines, h.source) is .Some(i) && scene.rect_of(id.index(i)) is .Some(row) {

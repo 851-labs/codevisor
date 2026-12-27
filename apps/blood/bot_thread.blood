@@ -1,0 +1,101 @@
+namespace codevisor
+
+fn can_open_thread(s: State, route: str, id: str) -> bool {
+    if !s.directory.thread.is_empty() || s.drawer != .Closed || s.reader.pending { return false }
+    if id.is_empty() || route != bot_target(s) || route != s.reader.wanted { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    if !page.ok || page.route != route { return false }
+    for row in page.lines {
+        if row.thread == id && (row.marker == "thread" || row.marker == "voice") { return true }
+    }
+    false
+}
+
+fn bot_marker(colors: Palette, mut v: ui.View<Msg>, line: Line, width: f32, route: str) {
+    let target = !line.thread.is_empty() && (line.marker == "thread" || line.marker == "voice")
+    let hover = v.style(ui.Style { hover_bg: .Some(ink(colors.hover)), radius: 10.0 })
+    let style = if target { hover } else { ui.StyleId.none() }
+    let pad = ui.Insets { top: 8.0 }
+    v.row("summary", ui.Box { h: .Fixed(28.0), w: .Fixed(width), justify: .Center, pad }) { mut v =>
+        v.row("event", ui.Box { h: .Fixed(20.0), w: .Hug, align: .Center, gap: 4.0, pad: ui.Insets.xy(6.0, 0.0), style }) { mut v =>
+            if line.marker == "created" { symbol(mut v, "sparkle", "sparkles", 11.0, 12.0, colors.inactive) }
+            let available = std.num.max(1.0, width - 42.0)
+            compact(mut v, "label", line.text, 11.0, ui.FACE_MEDIUM, available, colors.inactive)
+            if !line.author.is_empty() {
+                let title_w = v.measure_text(line.text, ui.Font.sized(11.0, ui.FACE_MEDIUM))
+                symbol(mut v, "speech", "bubble.left.and.bubble.right", 11.0, 14.0, colors.secondary)
+                compact(mut v, "peer", line.author, 11.0, ui.FACE_MEDIUM, std.num.max(1.0, available - title_w), colors.secondary)
+            }
+        }
+        if target {
+            v.on_click(.Bot { action: .OpenThread { route: route.clone(), id: line.thread.clone() } })
+            let words = if line.author.is_empty() { line.text.clone() } else { "${line.text} ${line.author}" }
+            v.describe_click_label(words)
+        }
+    }
+}
+
+fn thread_heading(s: State, sidebar: bool, width: f32, mut v: ui.View<Msg>) {
+    let .Some(page) = s.reader.reply else { return }
+    if !page.ok || page.route != bot_target(s) || page.thread_title.is_empty() { return }
+    let voice = page.thread_title == "Voice chat"
+    let leading = if sidebar { 58.0 } else if voice { 190.0 } else { 169.0 }
+    let layout = bot_heading_layout(width, leading)
+    if !voice {
+        v.col("faces", ui.Box { h: .Fixed(74.0), pad: layout.padding(4.0), align: .Center }) { mut v =>
+            let style = v.style(ui.Style { bg: .Some(ink(s.colors.panel)), radius: 22.0 })
+            v.stack("pair", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), style }) { mut v =>
+                v.col("owner", ui.Box { pad: ui.Insets.xy(4.84, 4.84) }) { mut v =>
+                    thread_face(s, true, 24.64, mut v)
+                }
+                v.col("peer", ui.Box { h: .Fill, pad: ui.Insets.xy(4.4, 4.4), align: .End, justify: .End }) { mut v =>
+                    thread_face(s, false, 16.72, mut v)
+                }
+            }
+        }
+    }
+    bot_title(s.colors, page.thread_title, layout, voice, mut v)
+}
+
+priv fn thread_face(s: State, owner: bool, side: f32, mut v: ui.View<Msg>) {
+    let image = if owner { s.directory.images.portrait } else { s.directory.images.peer }
+    if !image.is_none() {
+        v.image("avatar", ui.Size { w: side, h: side }, image)
+    } else {
+        let style = v.style(ui.Style { bg: .Some(ink(s.colors.bubble)), radius: side * 0.5 })
+        v.row("fallback", ui.Box { w: .Fixed(side), h: .Fixed(side), style, align: .Center, justify: .Center }) { mut v =>
+            symbol(mut v, "symbol", "bubble.and.pencil", side * 0.42, side * 0.7, s.colors.secondary)
+        }
+    }
+}
+
+fn thread_message(s: State, mut v: ui.View<Msg>, reply: Reply, width: f32, i: u64) {
+    let line = reply.lines[i]
+    let first = i == 0 || bot_gap(reply.lines, i) > 2.0
+    let last = i + 1 == reply.lines.len() || bot_gap(reply.lines, i + 1) > 2.0
+    v.col("authored", ui.Box { w: .Fixed(width) }) { mut v =>
+        if first && !line.author.is_empty() {
+            let pad = ui.Insets { left: 46.0, top: 6.0 }
+            v.row("author", ui.Box { pad, h: .Fixed(24.0) }) { mut v =>
+                compact(mut v, "name", line.author, 11.0, ui.FACE_REGULAR, std.num.max(1.0, width - 46.0), s.colors.secondary)
+            }
+        }
+        v.row("entry", ui.Box { gap: 6.0, align: .End }) { mut v =>
+            if last { thread_face(s, line.party == "owner", 28.0, mut v) }
+            else { v.spacer("leading", .Fixed(28.0), .Fixed(28.0)) }
+            bot_message(s, mut v, line, std.num.max(1.0, width - 34.0), reply.route, i)
+        }
+    }
+}
+
+fn thread_earlier(s: State, page: Reply, mut v: ui.View<Msg>) {
+    v.row("older", ui.Box { h: .Fixed(34.0), justify: .Center, align: .Center }) { mut v =>
+        if !s.reader.earlier.is_empty() {
+            label(mut v, "loading", "Loading earlier messages…", 12.0, ui.FACE_REGULAR, s.colors.secondary)
+        } else {
+            let title = if s.reader.earlier_error { "Retry earlier messages" } else { "Load earlier messages" }
+            let action = BotAction.Earlier { route: page.route.clone(), cursor: page.before.clone() }
+            sheet_button(s.colors, "more", title, 184.0, false, .Bot { action: move action }, mut v)
+        }
+    }
+}
