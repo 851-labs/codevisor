@@ -1,7 +1,7 @@
 use super::{Control, Launcher};
 use desktop_chat::{
     ManageHarnesses,
-    model_picker::{ModelPicker, PickerChip, PickerEvent, PickerKind, PickerMenu},
+    model_picker::{ChipLayout, ModelPicker, PickerChip, PickerEvent, PickerKind, PickerMenu},
 };
 use desktop_projects::ProjectPicker;
 use gpui::{App, Context, Entity, Window, prelude::*};
@@ -26,12 +26,18 @@ impl Launcher {
             || (kind == PickerKind::Modes && self.runner_destination())
     }
 
-    pub(super) fn model_chip(&self, chip: PickerChip<'_>, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn model_chip(
+        &self,
+        chip: PickerChip<'_>,
+        layout: ChipLayout,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let kind = chip.kind();
         let picker = self.model_picker();
         chip.popover(
             picker,
             self.picker_disabled(kind),
+            layout,
             cx,
             cx.listener(move |this, open, w, cx| {
                 if *open {

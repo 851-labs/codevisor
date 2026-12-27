@@ -74,7 +74,7 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
             prompt_view(s, field, layout, "Do something", send, mut v, passive)
             v.spacer("bottom-inset", .Fill, .Fixed(7.0))
             v.spacer("to-controls", .Fill, .Fixed(9.0))
-            composer_tools(s, field, layout.width, send, mut v, passive)
+            composer_tools(s, field, layout.width, inset, send, mut v, passive)
         }
     }
 }
@@ -97,43 +97,37 @@ fn composer_notice(s: State, field: Prompt, send: str) -> ComposerNotice {
     if limited && field.doc.len() > 8192 { .OverLimit } else { .DraftOnly }
 }
 
+fn notice_caption(notice: ComposerNotice, short: bool = false) -> str {
+    if short { return if notice is .OverLimit { ">8KiB" } else { "Draft" } }
+    if notice is .OverLimit { "Over 8 KiB" } else { "Draft only" }
+}
+
 fn show_composer_notice(s: State, notice: ComposerNotice, limit: f32, mut v: ui.View<Msg>) {
     if notice is .Hidden { return }
     if notice is .FileWarning {
-        compact(mut v, "warning", s.attachments.warning, 11.0, ui.FACE_REGULAR, limit, s.colors.destructive)
-        v.on_click(.HideFileWarning)
-        v.describe_click_label(s.attachments.warning)
+        file_warning(s, limit, mut v)
         return
     }
-    let caption = if notice is .OverLimit { "Over 8 KiB" } else { "Draft only" }
-    label(mut v, "notice", caption, 11.0, ui.FACE_REGULAR, s.colors.muted)
+    let caption = notice_caption(notice)
+    if v.measure_text(caption, ui.Font.sized(11.0, ui.FACE_REGULAR)) <= limit {
+        label(mut v, "notice", caption, 11.0, ui.FACE_REGULAR, s.colors.muted)
+        return
+    }
+    let short = notice_caption(notice, true)
+    compact(mut v, "notice", short, 10.0, ui.FACE_REGULAR, limit, s.colors.muted)
+    v.describe(0u8, caption)
 }
 
-priv fn composer_tools(s: State, field: Prompt, width: f32, send: str, mut v: ui.View<Msg>, passive: bool) {
-    v.row("tools", ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
-        pick_control(s, mut v)
-        v.spacer("after-attach", .Fixed(5.0), .Fill)
-        if passive && s.split is .Some(pair) && pair.peer.reply is .Some(other) {
-            session_options(s, other, mut v)
-        } else if s.active_draft is .Some && s.reader.reply is .Some(reply) {
-            session_options(s, reply, mut v)
-        } else {
-            model_controls(s, mut v)
+priv fn file_warning(s: State, limit: f32, mut v: ui.View<Msg>) {
+    let warning = s.attachments.warning
+    if limit < 50.0 && v.measure_text(warning, ui.Font.sized(11.0, ui.FACE_REGULAR)) > limit {
+        v.row("warning", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
+            symbol(mut v, "alert", "exclamationmark.triangle.fill", 12.0, 16.0, s.colors.destructive)
         }
-        v.space()
-        let limit = std.num.clamp(width - 360.0, 50.0, 220.0)
-        if !passive { show_composer_notice(s, composer_notice(s, field, send), limit, mut v) }
-        let fill = if send.is_empty() { ink(s.colors.disabled) } else { ink(s.colors.send) }
-        let button = IconButton {
-            title: "Send message"
-            glyph: "arrow.up"
-            face: 12.0
-            side: 16.0
-            weight: 3
-            color: if send.is_empty() { s.colors.disabled_label } else { 0xffffff }
-            surface: v.style(ui.Style { radius: 13.0, bg: .Some(fill) })
-            enabled: !send.is_empty()
-        }
-        icon_button(mut v, "send", button, send_action(s.active_draft, field.doc.rev(), send))
+    } else {
+        compact(mut v, "warning", warning, 11.0, ui.FACE_REGULAR, limit, s.colors.destructive)
     }
+    v.on_click(.HideFileWarning)
+    v.describe_click_label(warning)
+    v.describe(0u8, warning)
 }

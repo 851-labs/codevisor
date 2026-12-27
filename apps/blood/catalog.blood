@@ -69,53 +69,22 @@ fn select_model(mut s: State, choice: Choice) {
     inspect_parameters(mut s)
 }
 
-fn model_label(s: State, harness: str, name: str, mut v: ui.View<Msg>) {
-    let chosen = !harness.is_empty()
-    if chosen && harness_index(s, harness) is .Some(i) {
-        v.row("harness", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .End }) { mut v =>
-            v.image("glyph", ui.Size { w: 15.0, h: 15.0 }, s.icons[i])
-        }
+fn model_controls(s: State, tools: ComposerTools, mut v: ui.View<Msg>) {
+    let mode = catalog_controls(s)
+    let summary = if mode == .Parameters { parameter_summary(s) } else { "" }
+    if s.model is .Some(current) {
+        let provider = s.navigation.catalog[current.provider]
+        tools.chips(s, provider.id, provider.models[current.model].name, summary, mode, mut v)
+    } else {
+        tools.chips(s, "", "Select a model", summary, mode, mut v)
     }
-    let tint = if chosen { s.colors.label } else { s.colors.inactive }
-    compact(mut v, "label", name, 12.0, ui.FACE_REGULAR, 148.0, tint)
 }
 
-fn parameter_label(s: State, title: str, width: f32, mut v: ui.View<Msg>) {
-    compact(mut v, "effort", title, 12.0, ui.FACE_REGULAR, width, s.colors.inactive)
-}
-
-fn model_box(settings: bool = false) -> ui.Box {
-    let left: f32 = if settings { 7.0 } else { 5.0 }
-    ui.Box { h: .Fill, w: .Hug, gap: 6.0, pad: ui.Insets { left, right: 6.0 }, align: .Center }
-}
-
-fn model_controls(s: State, mut v: ui.View<Msg>) {
-    v.row("model", model_box()) { mut v =>
-        if s.discovery != .Offline || !s.navigation.catalog.is_empty() { v.on_click(.Open { menu: .Models }) }
-        if s.model is .Some(current) {
-            let provider = s.navigation.catalog[current.provider]
-            model_label(s, provider.id, provider.models[current.model].name, mut v)
-        } else {
-            model_label(s, "", "Select a model", mut v)
-        }
-    }
-    if s.inspection.status == .Failed {
-        v.row("retry", model_box()) { mut v =>
-            v.on_click(.RetryParameters)
-            v.describe_click_label("Retry loading model parameters")
-            label(mut v, "label", "Retry", 12.0, ui.FACE_REGULAR, s.colors.accent)
-        }
-    } else if !parameters_ready(s) {
-        ui.kit.spinner(mut v, "loading-parameters", 12.0, ink(s.colors.subtitle))
-    } else if has_parameters(s) {
-        let summary = parameter_summary(s)
-        v.row("reasoning", model_box(true)) { mut v =>
-            v.on_click(.Open { menu: .Parameters })
-            v.describe_click_label("Model parameters")
-            v.describe(0u8, "Model parameters, ${summary}")
-            parameter_label(s, summary, 124.0, mut v)
-        }
-    }
+priv fn catalog_controls(s: State) -> ModelControls {
+    if s.inspection.status == .Failed { return .Retry }
+    if !parameters_ready(s) { return .Loading }
+    if has_parameters(s) { return .Parameters }
+    .Model
 }
 
 fn matches(text: str, query: str) -> bool {

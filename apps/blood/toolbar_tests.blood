@@ -42,5 +42,7 @@ test "toolbar symbols rasterize at screen resolution without scaling their logic
     let large = toolbar_symbol(24, 2.0)
     assert small.edge() == 24 && small.points == 16.5
     assert large.edge() == 48 && large.points == 33.0
+    let attach = toolbar_symbol(16, 2.0, 14.0, 1u8)
+    assert attach.edge() == 32 && attach.points == 28.0 && attach.weight == 1u8
     assert toolbar_symbol(28, 2.0).edge() == 56
 }

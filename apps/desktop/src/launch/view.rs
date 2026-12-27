@@ -3,7 +3,7 @@ use super::{LaunchEvent, Launcher, ModelSelection, Promotion};
 use crate::controls::pill;
 use desktop_chat::{
     composer,
-    model_picker::{PickerChip, PickerEvent, parameter_summary},
+    model_picker::{ChipLayout, PickerChip, PickerEvent, parameter_summary, picker_strip},
 };
 use desktop_ui::{Spinner, column, row};
 use gpui::{Context, Div, FontWeight, Render, Role, Window, div, prelude::*, px};
@@ -303,6 +303,18 @@ impl Launcher {
     }
 
     pub(super) fn model_bar(&self, row: Div, cx: &Context<Self>) -> Div {
+        row.child(picker_strip(cx, |this, row, room, window, cx| {
+            this.model_controls(row, room, window, cx)
+        }))
+    }
+
+    fn model_controls(
+        &self,
+        row: Div,
+        room: gpui::Pixels,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let following = self.following_active();
         let runner = self.runner_destination();
         let (controls, loading, goal) = if following {
@@ -329,14 +341,21 @@ impl Launcher {
         };
         let initial =
             !self.models_ready() && self.model_picker().is_none() && controls.selected.is_none();
+        let layout = ChipLayout::new(
+            room,
+            controls.selected.is_some(),
+            controls.parameters.as_deref(),
+            controls.mode.is_some(),
+            window,
+        );
         row.when(!initial, |d| {
-            d.child(self.model_chip(PickerChip::Model(controls.selected), cx))
+            d.child(self.model_chip(PickerChip::Model(controls.selected), layout, cx))
         })
         .when_some(controls.parameters, |d, summary| {
-            d.child(self.model_chip(PickerChip::Parameters(&summary), cx))
+            d.child(self.model_chip(PickerChip::Parameters(&summary), layout, cx))
         })
         .when_some(controls.mode, |d, setting| {
-            d.child(self.model_chip(PickerChip::Mode(setting), cx))
+            d.child(self.model_chip(PickerChip::Mode(setting), layout, cx))
         })
         .when(loading, |d| d.child(Spinner::new().xsmall()))
         .when_some(controls.exit_plan, |d, exit| {
@@ -380,7 +399,6 @@ impl Launcher {
                 d.child(self.attach_button(cx))
             });
         self.model_bar(bar, cx)
-            .child(div().flex_1())
             .when(
                 self.sending() || matches!(self.promotion, Promotion::Running { .. }),
                 |d| d.child(Spinner::new().small()),

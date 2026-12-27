@@ -1,0 +1,176 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum ModelControls { Session, Model, Parameters, Loading, Retry }
+
+@derive(Copy) struct ComposerTools {
+    width: f32
+    notice: ComposerNotice
+    warning_limit: f32
+}
+
+@derive(Copy) priv struct ChipLayout {
+    pad: f32
+    model: f32
+    parameter: f32
+    status: f32
+}
+
+priv const TOOL_BUTTON: f32 = 26.0
+priv const CHIP_PAD: f32 = 5.0
+priv const CHIP_FONT: f32 = 12.0
+priv const HARNESS_WIDTH: f32 = 16.0
+priv const HARNESS_GAP: f32 = 6.0
+priv const PARAMETER_LEAD: f32 = 2.0
+priv const PARAMETER_MIN: f32 = 30.0
+priv const PARAMETER_SHARE: f32 = 0.4
+priv const PARAMETER_SPINNER: f32 = 12.0
+
+fn composer_tools(s: State, field: Prompt, width: f32, inset: f32, send: str, mut v: ui.View<Msg>, passive: bool) {
+    let tools = ComposerTools {
+        width: width - inset * 2.0
+        notice: if passive { .Hidden } else { composer_notice(s, field, send) }
+        warning_limit: std.num.clamp(width - 360.0, 50.0, 220.0)
+    }
+    v.row("tools", ui.Box { h: .Fixed(TOOL_BUTTON), align: .Center }) { mut v =>
+        pick_control(s, mut v)
+        if passive && s.split is .Some(pair) && pair.peer.reply is .Some(other) {
+            session_options(s, other, tools, mut v)
+        } else if s.active_draft is .Some && s.reader.reply is .Some(reply) {
+            session_options(s, reply, tools, mut v)
+        } else {
+            model_controls(s, tools, mut v)
+        }
+        send_button(s, field, send, mut v)
+    }
+}
+
+fn ComposerTools.chips(tools: ComposerTools, s: State, harness: str, name: str, summary: str, mode: ModelControls, mut v: ui.View<Msg>) {
+    let visible = mode != .Session || !name.is_empty()
+    let icon = if harness.is_empty() { Option<u64>.None } else { harness_index(s, harness) }
+    let layout = tools.layout(s, visible, icon is .Some, summary, mode, mut v)
+    v.spacer("after-attach", .Fixed(layout.pad), .Fill)
+    if visible {
+        layout.model_chip(s, icon, name, !harness.is_empty(), mode, mut v)
+        layout.settings_chip(s, summary, mode, mut v)
+    }
+    v.space()
+    show_composer_notice(s, tools.notice, layout.status, mut v)
+    if layout.pad < CHIP_PAD { v.spacer("before-send", .Fixed(layout.pad), .Fill) }
+}
+
+priv fn ComposerTools.layout(tools: ComposerTools, s: State, visible: bool, icon: bool, summary: str, mode: ModelControls, mut v: ui.View<Msg>) -> ChipLayout {
+    let font = ui.Font.sized(CHIP_FONT, ui.FACE_REGULAR)
+    let ellipsis = std.num.max(CHIP_FONT, v.measure_text("…", font))
+    let model_min = if icon { HARNESS_WIDTH } else { ellipsis }
+    let wanted = if visible { parameter_width(mode, summary, font, mut v) } else { 0.0f32 }
+    let minimum = if mode == .Retry { wanted } else { std.num.min(wanted, PARAMETER_MIN) }
+
+    let room = ui.nonneg_f32(tools.width - TOOL_BUTTON * 2.0)
+    let spare = if visible { room - model_min - minimum } else { room }
+    let edges = if wanted > 0.0 { 6.0f32 } else { 4.0f32 }
+    let status = tools.status_width(s, ui.nonneg_f32(spare - edges), mut v)
+    let pad = std.num.clamp((spare - status) / edges, 1.0, CHIP_PAD)
+
+    let available = ui.nonneg_f32(room - pad * edges - status)
+    let parameter = std.num.min(wanted, std.num.max(minimum, available * PARAMETER_SHARE))
+    let model = available - parameter
+    let text = if icon { model - HARNESS_WIDTH - HARNESS_GAP } else { model }
+    if icon && text < ellipsis {
+        let remaining = room - status - HARNESS_WIDTH
+        if wanted <= remaining - edges {
+            let inset = std.num.min(pad, (remaining - wanted) / edges)
+            return ChipLayout { pad: inset, model: 0.0, parameter: ui.nonneg_f32(wanted - PARAMETER_LEAD), status }
+        }
+        return ChipLayout { pad, model: 0.0, parameter: ui.nonneg_f32(parameter - PARAMETER_LEAD), status }
+    }
+    ChipLayout { pad, model: std.num.min(148.0, text), parameter: ui.nonneg_f32(parameter - PARAMETER_LEAD), status }
+}
+
+priv fn parameter_width(mode: ModelControls, summary: str, font: ui.Font, mut v: ui.View<Msg>) -> f32 {
+    if mode == .Loading { return PARAMETER_SPINNER }
+    if mode == .Retry { return v.measure_text("Retry", font) }
+    if summary.is_empty() { return 0.0 }
+    let limit = if mode == .Session { 70.0f32 } else { 124.0f32 }
+    PARAMETER_LEAD + std.num.min(limit, v.measure_text(summary, font))
+}
+
+priv fn ComposerTools.status_width(tools: ComposerTools, s: State, limit: f32, mut v: ui.View<Msg>) -> f32 {
+    if tools.notice is .Hidden { return 0.0 }
+    let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
+    if tools.notice is .FileWarning {
+        let wanted = std.num.min(tools.warning_limit, v.measure_text(s.attachments.warning, font))
+        if limit < wanted && limit < 50.0 { return TOOL_BUTTON }
+        return std.num.min(wanted, limit)
+    }
+    let full = v.measure_text(notice_caption(tools.notice), font)
+    if full <= limit { return full }
+    let short = notice_caption(tools.notice, true)
+    std.num.min(limit, v.measure_text(short, ui.Font.sized(10.0, ui.FACE_REGULAR)))
+}
+
+priv fn ChipLayout.box(layout: ChipLayout, scale: f32, lead: f32 = 0.0) -> ui.Box {
+    let full = layout.pad == CHIP_PAD && layout.model > 0.0
+    let shift = if full && lead > 0.0 { 1.0 - 1.0 / std.num.max(1.0, scale) } else { 0.0f32 }
+    let right = if full { layout.pad + 1.0 + shift } else { layout.pad }
+    let pad = ui.Insets { left: layout.pad + lead - shift, right }
+    ui.Box { h: .Fill, w: .Hug, gap: HARNESS_GAP, pad, align: .Center }
+}
+
+priv fn ChipLayout.model_chip(layout: ChipLayout, s: State, icon: Option<u64>, name: str, chosen: bool, mode: ModelControls, mut v: ui.View<Msg>) {
+    v.row("model", layout.box(s.density)) { mut v =>
+        let selectable = s.discovery != .Offline || !s.navigation.catalog.is_empty()
+        if mode != .Session && selectable {
+            v.on_click(.Open { menu: .Models })
+            v.describe_click_label("Model")
+        }
+        v.describe(0u8, "Model, ${name}")
+        if icon is .Some(i) {
+            v.row("harness", ui.Box { w: .Fixed(HARNESS_WIDTH), h: .Fixed(16.0), align: .Center, justify: .End }) { mut v =>
+                v.decorative()
+                v.image("glyph", ui.Size { w: 15.0, h: 15.0 }, s.icons[i])
+            }
+        }
+        if layout.model > 0.0 {
+            let tint = if chosen { s.colors.label } else { s.colors.inactive }
+            compact(mut v, "label", name, CHIP_FONT, ui.FACE_REGULAR, layout.model, tint)
+            v.decorative()
+        }
+    }
+}
+
+priv fn ChipLayout.settings_chip(layout: ChipLayout, s: State, summary: str, mode: ModelControls, mut v: ui.View<Msg>) {
+    if mode == .Retry {
+        v.row("retry", layout.box(s.density)) { mut v =>
+            v.on_click(.RetryParameters)
+            v.describe_click_label("Retry loading model parameters")
+            label(mut v, "label", "Retry", CHIP_FONT, ui.FACE_REGULAR, s.colors.accent)
+        }
+    } else if mode == .Loading {
+        ui.kit.spinner(mut v, "loading-parameters", PARAMETER_SPINNER, ink(s.colors.subtitle))
+    } else if mode == .Parameters || !summary.is_empty() {
+        v.row("reasoning", layout.box(s.density, PARAMETER_LEAD)) { mut v =>
+            if mode == .Parameters {
+                v.on_click(.Open { menu: .Parameters })
+                v.describe_click_label("Model parameters")
+            }
+            v.describe(0u8, "Model parameters, ${summary}")
+            compact(mut v, "effort", summary, CHIP_FONT, ui.FACE_REGULAR, layout.parameter, s.colors.inactive)
+            v.decorative()
+        }
+    }
+}
+
+priv fn send_button(s: State, field: Prompt, send: str, mut v: ui.View<Msg>) {
+    let fill = if send.is_empty() { ink(s.colors.disabled) } else { ink(s.colors.send) }
+    let button = IconButton {
+        title: "Send message"
+        glyph: "arrow.up"
+        face: 12.0
+        side: 16.0
+        weight: 3
+        color: if send.is_empty() { s.colors.disabled_label } else { 0xffffff }
+        surface: v.style(ui.Style { radius: 13.0, bg: .Some(fill) })
+        enabled: !send.is_empty()
+    }
+    icon_button(mut v, "send", button, send_action(s.active_draft, field.doc.rev(), send))
+}

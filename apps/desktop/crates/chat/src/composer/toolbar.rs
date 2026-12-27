@@ -3,7 +3,7 @@ use crate::{
     ChatPane,
     action::Action,
     controls::{self, spacer, tool},
-    model_picker::PickerChip,
+    model_picker::{ChipLayout, PickerChip, picker_strip},
     submission::Busy,
 };
 use desktop_ui::row;
@@ -26,22 +26,25 @@ impl ChatPane {
                     .text_size(px(10.))
                     .child("esc to cancel"),
             );
-        } else if self.api.client.is_runner() {
-            if self.draft.goal() {
-                bar = bar.child(
+            bar = bar.child(spacer());
+        } else if self.api.client.is_runner() && self.draft.goal() {
+            bar = bar
+                .child(
                     mode("Exit goal mode", IconName::Target, cx)
                         .on_click(cx.listener(|this, _, w, cx| this.cancel_edit(w, cx))),
-                );
-            } else if self.draft.queue_id().is_none() {
-                bar = bar.children(self.settings(cx));
-            }
+                )
+                .child(spacer());
         } else {
-            bar = bar.child(self.attach_button(cx));
-            if self.draft.queue_id().is_none() {
-                bar = bar.children(self.settings(cx));
+            if !self.api.client.is_runner() {
+                bar = bar.child(self.attach_button(cx));
             }
+            bar = if self.draft.queue_id().is_none() {
+                bar.child(picker_strip(cx, Self::settings))
+            } else {
+                bar.child(spacer())
+            };
         }
-        bar.child(spacer()).child(self.actions(cx))
+        bar.child(self.actions(cx))
     }
 
     pub(crate) fn loading_model_chip(&self) -> bool {
@@ -50,8 +53,13 @@ impl ChatPane {
             && (self.capabilities.is_some() || self.detail.is_none())
     }
 
-    fn settings(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let mut items = Vec::new();
+    fn settings(
+        &self,
+        mut row: Div,
+        room: gpui::Pixels,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let config = &self.configuration;
         let selected = self
             .pending_model
@@ -61,54 +69,53 @@ impl ChatPane {
                 let name = config.selected_model_name(self.detail.as_ref()?)?;
                 Some((self.harness(), name))
             });
+        let summary = self
+            .pending_model
+            .is_none()
+            .then(|| config.summary())
+            .filter(|s| !s.is_empty());
+        let mode_title = (self.pending_model.is_none() && !self.bot.conversation())
+            .then(|| config.mode_title())
+            .flatten();
+        let layout = ChipLayout::new(
+            room,
+            selected.is_some(),
+            summary.as_deref(),
+            mode_title.is_some(),
+            window,
+        );
         if config.model().is_some()
             || self.pending_model.is_some()
             || (self.can_switch_harness(cx) && self.capabilities.is_none())
         {
-            items.push(
-                self.model_chip(PickerChip::Model(selected), cx)
-                    .into_any_element(),
-            );
+            row = row.child(self.model_chip(PickerChip::Model(selected), layout, cx));
         } else if self.loading_model_chip() {
-            items.push(controls::spinner().into_any_element());
+            row = row.child(controls::spinner());
         }
-        if self.pending_model.is_none() {
-            let summary = config.summary();
-            if !summary.is_empty() {
-                items.push(
-                    self.model_chip(PickerChip::Parameters(&summary), cx)
-                        .into_any_element(),
-                );
-            }
-            if !self.bot.conversation()
-                && let Some(title) = config.mode_title()
-            {
-                items.push(
-                    self.model_chip(PickerChip::Mode(title), cx)
-                        .into_any_element(),
-                );
-            }
+        if let Some(summary) = summary {
+            row = row.child(self.model_chip(PickerChip::Parameters(&summary), layout, cx));
+        }
+        if let Some(title) = mode_title {
+            row = row.child(self.model_chip(PickerChip::Mode(title), layout, cx));
         }
         if self.busy == Some(Busy::Configure) {
-            items.push(controls::spinner().into_any_element());
+            row = row.child(controls::spinner());
         }
         if !self.bot.conversation()
             && let Some((true, pick)) = config.plan()
         {
-            items.push(
+            row = row.child(
                 mode("Plan", IconName::Map, cx)
-                    .on_click(cx.listener(move |this, _, w, cx| this.pick(pick.clone(), w, cx)))
-                    .into_any_element(),
+                    .on_click(cx.listener(move |this, _, w, cx| this.pick(pick.clone(), w, cx))),
             );
         }
         if self.draft.goal() {
-            items.push(
+            row = row.child(
                 mode("Goal", IconName::Target, cx)
-                    .on_click(cx.listener(|this, _, w, cx| this.cancel_edit(w, cx)))
-                    .into_any_element(),
+                    .on_click(cx.listener(|this, _, w, cx| this.cancel_edit(w, cx))),
             );
         }
-        items
+        row
     }
 
     pub(super) fn actions(&self, cx: &mut Context<Self>) -> Div {
