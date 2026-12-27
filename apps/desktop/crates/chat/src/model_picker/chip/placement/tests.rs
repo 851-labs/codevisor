@@ -1,0 +1,47 @@
+use super::*;
+
+#[test]
+fn new_chat_centers_below_the_chip_and_leaves_the_window_margin() {
+    let placement = Placement::new(px(820.), px(394.)..px(420.));
+
+    assert_eq!(placement.anchor, Anchor::TopCenter);
+    assert_eq!(placement.available_height, px(380.));
+    assert_eq!(px(420.) + GAP + placement.available_height, px(812.));
+}
+
+#[test]
+fn a_longer_draft_flips_above_when_the_lower_side_becomes_cramped() {
+    let viewport = px(820.);
+    let open = Placement::new(viewport, px(410.)..px(436.));
+    let expanded = Placement::new(viewport, px(502.)..px(528.));
+
+    assert_eq!(open.anchor, Anchor::TopCenter);
+    assert_eq!(expanded.anchor, Anchor::BottomCenter);
+    assert_eq!(expanded.available_height, px(482.));
+}
+
+#[test]
+fn compact_windows_keep_the_roomier_side_and_break_ties_below() {
+    for (top, bottom, anchor, height) in [
+        (240., 266., Anchor::TopCenter, 314.),
+        (287., 313., Anchor::TopCenter, 267.),
+        (334., 360., Anchor::BottomCenter, 314.),
+        (556., 582., Anchor::BottomCenter, 536.),
+    ] {
+        let placement = Placement::new(px(600.), px(top)..px(bottom));
+        assert_eq!(placement.anchor, anchor, "trigger {top}..{bottom}");
+        assert_eq!(
+            placement.available_height,
+            px(height),
+            "trigger {top}..{bottom}"
+        );
+    }
+}
+
+#[test]
+fn a_resize_cannot_allocate_more_than_the_new_viewport_before_remeasurement() {
+    let placement = Placement::new(px(300.), px(394.)..px(420.));
+
+    assert_eq!(placement.anchor, Anchor::BottomCenter);
+    assert_eq!(placement.available_height, px(284.));
+}

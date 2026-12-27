@@ -17,9 +17,9 @@ test "the inspector takes the trailing 260 points and keeps the selected chat" {
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let .Some(box) = scene.rect_of(ui.key("root").child("inspector")) else { assert false; return }
+    let .Some(box) = scene.rect_of(content_id().child("inspector")) else { assert false; return }
     assert box.x == 1020.0 && box.w == 260.0
-    scene.input_with(mut s, .Activate { id: ui.key("root").child("inspector").child("header").child("toggle").child("button") }, draw, on)
+    scene.input_with(mut s, .Activate { id: content_id().child("inspector").child("header").child("toggle").child("button") }, draw, on)
     assert !s.files_panel.visible
     assert s.reader.wanted == "home"
     assert s.files_panel.read.wanted.is_empty()
@@ -29,7 +29,7 @@ test "compact inspector pages its controls and full width exposes all sections" 
     let s = inspecting()
     let host = ui.FakeShell {}
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
-    let strip = ui.key("root").child("inspector").child("sections")
+    let strip = content_id().child("inspector").child("sections")
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(strip.child("Files")) is .Some
     assert scene.rect_of(strip.child("Machine")) is .None
@@ -114,7 +114,7 @@ test "compact file navigation reveals the preview only for a current action" {
     let scene = ui.Scene.new<Msg>(500.0, 820.0)
     let host = ui.FakeShell {}
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let root = ui.key("root")
+    let root = content_id()
     let .Some(box) = scene.rect_of(root.child("inspector")) else { assert false; return }
     assert box.w == 500.0
     pick_entry(mut s, 0, "stale", true)

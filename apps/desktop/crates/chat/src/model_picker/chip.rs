@@ -1,9 +1,9 @@
+mod placement;
+
 use std::rc::Rc;
 
 use desktop_ui::{choices::PickerTrigger, icon, material, row};
-use gpui::{
-    Anchor, App, Entity, Focusable, StyleRefinement, Window, div, prelude::*, px, relative,
-};
+use gpui::{App, ElementId, Entity, StyleRefinement, Window, div, prelude::*, px, relative};
 use gpui_component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
@@ -34,7 +34,7 @@ impl PickerChip<'_> {
         disabled: bool,
         cx: &App,
         change: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    ) -> Popover {
+    ) -> impl IntoElement {
         let kind = self.kind();
         let (id, help, title) = match self {
             Self::Model(selection) => (
@@ -95,9 +95,8 @@ impl PickerChip<'_> {
         } else {
             0.38
         };
-        Popover::new((gpui::ElementId::from("model-picker"), id))
-            .anchor(Anchor::BottomCenter)
-            .arrow(true)
+        let id = ElementId::from((ElementId::from("model-picker"), id));
+        let popover = Popover::new(id.clone())
             .p_0()
             .rounded(px(14.))
             .trigger_style(
@@ -108,12 +107,7 @@ impl PickerChip<'_> {
             )
             .trigger(trigger)
             .open(open)
-            .on_open_change(move |open, window, cx| change(open, window, cx))
-            .when_some(picker, |popup, picker| {
-                popup
-                    .w(picker.read(cx).width)
-                    .track_focus(&picker.focus_handle(cx))
-                    .child(picker.clone())
-            })
+            .on_open_change(move |open, window, cx| change(open, window, cx));
+        placement::anchored(id, popover, picker.cloned())
     }
 }

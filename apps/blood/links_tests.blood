@@ -46,7 +46,7 @@ test "activating an assistant label opens the right tab and preserves the underl
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let history = ui.key("root").child("main").child("messages").child("history-chat").index(0).child("answer")
+    let history = content_id().child("main").child("messages").child("history-chat").index(0).child("answer")
     let target = history.child("body").index(0).child("row").child("run-0")
     assert scene.rect_of(target) is .Some
     scene.input_with(mut s, .Activate { id: target }, draw, on)

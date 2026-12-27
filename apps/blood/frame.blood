@@ -4,6 +4,7 @@ namespace codevisor
     navigation: Navigation
     harness: str = ""
     model: str = ""
+    models: bool = false
     effort: str = ""
     draft: str = ""
     metal: str = ""
@@ -86,6 +87,11 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         if !active_line(s, line) { return false }
         let _ = on(mut s, .DraftKey { line, key: .Insert { text: frame.draft.clone() } }, ui.Cmds.new<Msg>())
     }
+    if frame.models {
+        if frame.page is .Some || filtered_models(s.navigation.catalog, "").is_empty() { return false }
+        s.discovery = .Ready
+        let _ = on(mut s, .Open { menu: .Models }, ui.Cmds.new<Msg>())
+    }
     if frame.preview {
         let _ = on(mut s, .PreviewFile { route: s.reader.wanted.clone() }, ui.Cmds.new<Msg>())
         if !previewing(s) { return false }
@@ -146,6 +152,7 @@ fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost, std.s
     let state = initial(mut window, frame.navigation.clone(), .Offline)
     if !prepare_frame(mut state, frame) { return 3u8 }
     let scene = ui.Scene.new<Msg>(width, height)
+    if frame.models { let _ = scene.eph.focus_to(model_search()) }
     let reading = Reading {}
     let kind = draw_page(mut reading, mut state, mut scene, mut window)
     if frame.above_bottom > 0 {

@@ -32,6 +32,7 @@ fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
     } else {
         s.navigation.catalog = reply.catalog.clone()
         s.discovery = .Ready
+        highlight_model(mut s, .None)
     }
     s.reader.wanted = ""
     s.reader.reply = .None
@@ -148,15 +149,18 @@ fn filtered_models(catalog: Vec<Provider>, query: str) -> Vec<Choice> {
 }
 
 fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
-    let panel = v.style(glass(14.0))
-    v.col("models", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(5.0), style: panel }) { mut v =>
-        let field = v.style(ui.Style { radius: 14.0, bg: .Some(ink(0xe3e3e3)) })
-        v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: field }) { mut v =>
-            symbol(mut v, "icon", "magnifyingglass", 13.0, 15.0, 0x767676)
-            let search = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-            v.field("search", "Search", s.query, ui.FieldSpec { h: .Fixed(28.0), style: search }, |move query| .Filter { query: move query })
+    let panel = picker_panel(mut v, 14.0)
+    let results = filtered_models(s.navigation.catalog, s.query)
+    let accept: Option<Choice> = if s.picker.active is .Some(i) && i < results.len() { .Some(results[i]) } else { .None }
+    v.col("models", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets { left: 4.0, right: 6.0, top: 6.0, bottom: 4.0 }, style: panel }) { mut v =>
+        let field = v.style(ui.Style { radius: 14.0, bg: .Some(ink(0xdedede)) })
+        v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: field }) { mut v =>
+            symbol(mut v, "icon", "magnifyingglass", 15.0, 15.0, 0x454545)
+            let search = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ink(if s.query.is_empty() { 0x555555 } else { 0x191919 })), caret_ink: .Some(ink(0x087fff)), pad: ui.Insets.zero(), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
+            v.field("search", "Search", s.query, ui.FieldSpec { h: .Fixed(16.0), style: search }, |move query| .Filter { query: move query })
+            model_keys(mut v, accept)
         }
-        let results = filtered_models(s.navigation.catalog, s.query)
+        v.spacer("before", .Fill, .Fixed(4.0))
         if results.is_empty() {
             v.row("empty", ui.Box { h: .Fixed(52.0), justify: .Center, align: .Center }) { mut v =>
                 let hint = match s.discovery {
@@ -167,13 +171,17 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
                 label(mut v, "label", hint, 13.0, ui.FACE_REGULAR, 0x767676)
             }
         } else {
-            let filtered = !s.query.is_empty()
-            if filtered { v.key(.Enter, ui.Mods {}, .SelectModel { choice: results[0] }) }
             v.scroll("results:${s.query}", ui.Box { h: .Fill }) { mut v =>
                 for i in 0..results.len() {
                     let choice = results[i]
                     let section = i == 0 || choice.provider != results[i - 1].provider
-                    model_item(s.navigation.catalog[choice.provider], choice, s.model == .Some(choice), section, filtered && i == 0, mut v)
+                    if i != 0 && section {
+                        v.col("divider-${i}", ui.Box { h: .Fixed(11.0), pad: ui.Insets.xy(11.0, 5.0) }) { mut v =>
+                            let line = v.style(ui.Style { bg: .Some(ink(0xe2e2e2)) })
+                            v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+                        }
+                    }
+                    model_item(s.navigation.catalog[choice.provider], choice, s.model == .Some(choice), section, s.picker.active == .Some(i), mut v)
                 }
             }
         }
@@ -182,19 +190,19 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
 
 priv fn model_item(provider: Provider, choice: Choice, selected: bool, heading: bool, active: bool, mut v: ui.View<Msg>) {
     if heading {
-        v.row(provider.id, ui.Box { h: .Fixed(30.0), align: .Center, pad: ui.Insets.xy(25.0, 0.0) }) { mut v =>
-            compact(mut v, "provider", provider.name, 12.0, ui.FACE_REGULAR, 292.0, 0x828282)
+        v.row(provider.id, ui.Box { h: .Fixed(27.0), align: .Center, pad: ui.Insets { left: 31.0, top: 4.0 } }) { mut v =>
+            compact(mut v, "provider", provider.name, 12.0, ui.FACE_REGULAR, 292.0, 0x7f7f7f)
         }
     }
     let style = selection(mut v, active)
     let i = choice.model
-    v.row("${provider.id}:${provider.models[i].id}", ui.Box { h: .Fixed(24.0), align: .Center, style }) { mut v =>
+    v.row("${provider.id}:${provider.models[i].id}", ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: 7.0 }, style }) { mut v =>
         v.on_click(.SelectModel { choice })
         v.describe_click_label(provider.models[i].name)
         if selected {
-            symbol(mut v, "check", "checkmark", 12.0, 24.0, 0x242424)
+            weighted_symbol(mut v, "check", "checkmark", 14.0, 24.0, 1, 0x242424)
         } else { v.spacer("spacing", .Fixed(24.0), .Fill) }
-        single_line(mut v, "title", provider.models[i].name, 13.0, 308.0, 0x242424)
+        single_line(mut v, "title", provider.models[i].name, 13.0, 308.0, 0x4d4d4d)
     }
 }
 
@@ -203,7 +211,7 @@ fn effort_menu(s: State, height: f32, mut v: ui.View<Msg>) {
     let count = s.navigation.catalog[choice.provider].efforts.len()
     let h = count.to_f32() * 26.0 + 12.0
     let limit = if h > height { height } else { h }
-    let style = v.style(glass(12.0))
+    let style = picker_panel(mut v, 12.0)
     v.scroll("efforts", ui.Box { w: .Fixed(190.0), h: .Fixed(limit), pad: ui.Insets.all(6.0), style }) { mut v =>
         for i in 0..count {
             let item = selection(mut v, s.effort == .Some(i))

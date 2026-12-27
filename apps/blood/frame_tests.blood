@@ -65,7 +65,7 @@ test "user prompts keep the native line rhythm through soft wraps and blank line
     let scene = ui.Scene.new<Msg>(420.0, 640.0)
     let host = ui.FakeShell {}
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let prompt = ui.key("root").child("main").child("messages").child("history-chat").index(0).child("bubble")
+    let prompt = content_id().child("main").child("messages").child("history-chat").index(0).child("bubble")
     let .Some(box) = scene.rect_of(prompt) else { assert false; return }
     assert box.w == 332.0 && box.y == 80.0
     let .Some(first) = scene.rect_of(prompt.child("body-0-0")) else { assert false; return }

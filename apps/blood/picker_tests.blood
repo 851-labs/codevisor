@@ -1,0 +1,137 @@
+namespace codevisor
+
+priv fn picker_sample() -> State {
+    let a = Provider {
+        name: "First", id: "a"
+        models: [OptionItem { name: "One", id: "one" }, OptionItem { name: "Two", id: "two" }]
+        efforts: [], effort: ""
+    }
+    let b = Provider {
+        name: "Second", id: "b"
+        models: [OptionItem { name: "Three", id: "three" }]
+        efforts: [], effort: ""
+    }
+    let state = State { navigation: Navigation { catalog: [move a, move b] } }
+    state.draft.insert("Keep this")
+    move state
+}
+
+priv fn picker_step(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    if place_picker(mut s, mut scene) { let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw) }
+    if follow_model(mut s, mut scene) { let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw) }
+}
+
+test "a chooser follows its trigger and leaves the heading and editor fixed at all sizes" {
+    for size in [ui.Size { w: 420.0, h: 320.0 }, ui.Size { w: 1280.0, h: 820.0 }] {
+        let s = picker_sample()
+        let scene = ui.Scene.new<Msg>(size.w, size.h)
+        let shell = ui.FakeShell {}
+        picker_step(mut s, mut scene, mut shell)
+        let form = content_id().child("main").child("form")
+        let .Some(before) = scene.rect_of(form.child("card")) else { assert false; return }
+        scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+        picker_step(mut s, mut scene, mut shell)
+        assert scene.rect_of(form.child("card")) == .Some(before)
+        assert scene.rect_of(form.child("heading")) is .Some
+        let .Some(anchor) = s.picker.anchor else { assert false; return }
+        let .Some(panel) = scene.rect_of(picker_id().child("models")) else { assert false; return }
+        assert panel.x >= 8.0 && panel.y >= 8.0 && panel.x + panel.w <= size.w - 8.0
+        assert panel.y + panel.h <= size.h - 8.0
+        assert panel.y >= anchor.y + anchor.h || panel.y + panel.h <= anchor.y
+    }
+}
+
+test "keyboard navigation wraps across sections without changing model until Return" {
+    let s = picker_sample()
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    assert s.picker.active == .Some(2)
+    picker_step(mut s, mut scene, mut shell)
+    let port = picker_id().child("models").child("results:")
+    let .Some(frame) = scene.rect_of(port) else { assert false; return }
+    let .Some(row) = scene.rect_of(port.child("b:three")) else { assert false; return }
+    assert row.y >= frame.y && row.y + row.h <= frame.y + frame.h
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.picker.active == .Some(0)
+    picker_step(mut s, mut scene, mut shell)
+    let ctrl = ui.Mods { ctrl: true }
+    scene.input_with(mut s, .Key { key: .Char { ch: 'n' }, mods: ctrl }, draw, on)
+    assert s.picker.active == .Some(1)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'j' }, mods: ctrl }, draw, on)
+    assert s.picker.active == .Some(2)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ctrl }, draw, on)
+    assert s.picker.active == .Some(1)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'p' }, mods: ctrl }, draw, on)
+    assert s.picker.active == .Some(0)
+    assert s.model is .None
+    scene.input_with(mut s, .Commit { text: "Three" }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.query == "Three" && s.picker.active == .Some(0)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.model == .Some(Choice { provider: 1, model: 0 })
+    assert s.menu == .Closed
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "!" }, draw, on)
+    assert s.draft.value() == "Keep this!"
+}
+
+test "a checked model is revealed at compact sizes without fighting subsequent wheel input" {
+    let s = picker_sample()
+    s.model = .Some(Choice { provider: 1, model: 0 })
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.picker.active is .None
+    let port = picker_id().child("models").child("results:")
+    let .Some(frame) = scene.rect_of(port) else { assert false; return }
+    let .Some(row) = scene.rect_of(port.child("b:three")) else { assert false; return }
+    assert row.y >= frame.y && row.y + row.h <= frame.y + frame.h
+    scene.input_with(mut s, .Wheel { x: frame.x + 16.0, y: frame.y + 25.0, dy: -40.0 }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    let .Some(after) = scene.rect_of(port.child("b:three")) else { assert false; return }
+    assert after.y > row.y
+    assert s.model == .Some(Choice { provider: 1, model: 0 })
+}
+
+test "an empty menu ignores Return and Escape restores the draft" {
+    let s = picker_sample()
+    s.draft.select(4, 4)
+    let scene = ui.Scene.new<Msg>(800.0, 640.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "other" }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .Models && s.model is .None && s.picker.active is .None
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert s.menu == .Closed
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "!" }, draw, on)
+    assert s.draft.value() == "Keep! this"
+}
+
+test "outside clicks dismiss the chooser without activating a covered button" {
+    let s = picker_sample()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    let id = content_id().child("sidebar").child("header").child("toggle").child("button")
+    let .Some(toggle) = scene.rect_of(id) else { assert false; return }
+    let x = toggle.x + toggle.w * 0.5
+    let y = toggle.y + toggle.h * 0.5
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert s.menu == .Closed && s.sidebar
+}

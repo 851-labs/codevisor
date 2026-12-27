@@ -59,7 +59,7 @@ test "minimum window keeps the model search and first match usable" {
     let shell = ui.FakeShell {}
     let state = State { menu: .Models, navigation: Navigation { catalog: [move provider] } }
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    let models = ui.key("root").child("main").child("form").child("models")
+    let models = picker_id().child("models")
     let .Some(panel) = scene.rect_of(models) else { assert false; return }
     let .Some(list) = scene.rect_of(models.child("results:")) else { assert false; return }
     let .Some(item) = scene.rect_of(models.child("results:").child("test:alpha")) else { assert false; return }

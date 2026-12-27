@@ -58,7 +58,7 @@ test "the live scroll container exposes the last answer without trapping the mou
     assert follow_history(mut r, mut s, mut scene)
     assert s.jump_visible && scene.scroll_of(id) == up
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let latest = ui.key("root").child("main").child("messages").child("jump").child("latest")
+    let latest = content_id().child("main").child("messages").child("jump").child("latest")
     assert scene.rect_of(latest) is .Some(button) && button.h == 26.0 && button.y == port.y + port.h - 34.0
     assert !follow_history(mut r, mut s, mut scene)
     let _ = on(mut s, .Latest { route: "other" }, ui.Cmds.new<Msg>())
@@ -85,7 +85,7 @@ test "new workspace activation reveals its row once, then leaves sidebar scrolli
     let scene = ui.Scene.new<Msg>(960.0, 540.0)
     let host = ui.FakeShell {}
     let r = Reading {}
-    let list = ui.key("root").child("sidebar").child("workspaces")
+    let list = content_id().child("sidebar").child("workspaces")
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     select_destination(mut s, "new-chat", .None)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)

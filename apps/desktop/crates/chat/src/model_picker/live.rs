@@ -1,5 +1,4 @@
 use gpui::{App, Context, Entity, Window, prelude::*};
-use gpui_component::popover::Popover;
 
 use super::{
     ActiveHarness, ManageHarnesses, Model, ModelPicker, ModelPreferences, PickerChip, PickerEvent,
@@ -13,7 +12,7 @@ impl ChatPane {
             && self.outbox.read(cx).entries.is_empty()
     }
 
-    pub(crate) fn model_chip(&self, chip: PickerChip<'_>, cx: &Context<Self>) -> Popover {
+    pub(crate) fn model_chip(&self, chip: PickerChip<'_>, cx: &Context<Self>) -> impl IntoElement {
         let kind = chip.kind();
         chip.popover(
             self.menu.picker.as_ref(),

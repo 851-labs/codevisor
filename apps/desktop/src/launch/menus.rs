@@ -5,7 +5,6 @@ use desktop_chat::{
 };
 use desktop_projects::ProjectPicker;
 use gpui::{App, Context, Entity, Window, prelude::*};
-use gpui_component::popover::Popover;
 
 pub(super) enum Menu {
     Machine(Entity<super::machine_picker::MachinePicker>),
@@ -27,7 +26,7 @@ impl Launcher {
             || (kind == PickerKind::Modes && self.runner_destination())
     }
 
-    pub(super) fn model_chip(&self, chip: PickerChip<'_>, cx: &Context<Self>) -> Popover {
+    pub(super) fn model_chip(&self, chip: PickerChip<'_>, cx: &Context<Self>) -> impl IntoElement {
         let kind = chip.kind();
         let picker = self.model_picker();
         chip.popover(

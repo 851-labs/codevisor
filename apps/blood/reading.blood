@@ -14,7 +14,7 @@ struct Reading {
 }
 
 fn history_id(route: str) -> ui.Id {
-    ui.key("root").child("main").child("messages").child("history-${route}")
+    content_id().child("main").child("messages").child("history-${route}")
 }
 
 fn position(mut r: Reading, route: str, y: f32, bottom: f32) -> f32 {
@@ -78,7 +78,7 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
 }
 
 fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
-    let port = ui.key("root").child("sidebar").child("workspaces")
+    let port = content_id().child("sidebar").child("workspaces")
     if !(s.workspace is .Some) || s.bots || !s.sidebar {
         reading.sidebar = ""
         return false
@@ -103,6 +103,10 @@ fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> b
 fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
     let kind = scene.step_host_with(s, mut window, draw)
     let sidebar = follow_sidebar(mut reading, s, mut scene)
-    if follow_history(mut reading, mut s, mut scene) || sidebar { return scene.step_host_with(s, mut window, draw) }
+    let anchored = place_picker(mut s, mut scene)
+    if follow_history(mut reading, mut s, mut scene) || sidebar || anchored {
+        kind = scene.step_host_with(s, mut window, draw)
+    }
+    if follow_model(mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }
     kind
 }

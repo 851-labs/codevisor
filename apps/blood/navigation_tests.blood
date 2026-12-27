@@ -5,7 +5,7 @@ test "sidebar visibility follows the toolbar and command B" {
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    scene.input_with(mut state, .Activate { id: ui.key("root").child("sidebar").child("header").child("toggle").child("button") }, draw, on)
+    scene.input_with(mut state, .Activate { id: content_id().child("sidebar").child("header").child("toggle").child("button") }, draw, on)
     assert !state.sidebar
     scene.input_with(mut state, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } }, draw, on)
     assert state.sidebar
@@ -24,7 +24,7 @@ test "a named machine reserves a badge slot without hiding long workspace titles
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    let row = ui.key("root").child("sidebar").child("workspaces").child("w")
+    let row = content_id().child("sidebar").child("workspaces").child("w")
     let .Some(mark) = scene.rect_of(row.child("machine")) else { assert false; return }
     let .Some(title) = scene.rect_of(row.child("detail").child("name")) else { assert false; return }
     assert title.x + title.w <= mark.x && mark.x + mark.w <= 260.0
@@ -42,14 +42,15 @@ test "the draft and selected project survive a trip through a workspace" {
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    let root = ui.key("root")
+    let root = content_id()
     let form = root.child("main").child("form")
     scene.input_with(mut state, .Activate { id: form.child("options").child("project") }, draw, on)
     assert state.menu == .Projects
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    scene.input_with(mut state, .Activate { id: form.child("projects").child("p") }, draw, on)
+    scene.input_with(mut state, .Activate { id: picker_id().child("projects").child("p") }, draw, on)
     assert state.project == .Some(0)
     assert state.menu == .Closed
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
     let list = root.child("sidebar").child("workspaces")
     scene.input_with(mut state, .Activate { id: list.child("w") }, draw, on)
     assert state.workspace == .Some(0)
@@ -77,7 +78,7 @@ test "desktop composer stays centered with and without the sidebar" {
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    let card = ui.key("root").child("main").child("form").child("card")
+    let card = content_id().child("main").child("form").child("card")
     let .Some(open) = scene.rect_of(card) else { assert false; return }
     assert open.x == 415.0 && open.w == 720.0
     assert open.h == 90.0 && open.y >= 342.0 && open.y < 345.0
@@ -99,7 +100,7 @@ test "browser and terminal tabs reject late chat replies and preserve the main d
     s.drafts[0].field = Prompt.new("unsent")
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
-    let list = ui.key("root").child("sidebar").child("workspaces")
+    let list = content_id().child("sidebar").child("workspaces")
     for id in ["browser:a", "terminal:b"] {
         let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
         scene.input_with(mut s, .Activate { id: list.child(id) }, draw, on)
