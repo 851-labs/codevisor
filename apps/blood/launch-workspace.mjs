@@ -21,6 +21,7 @@ export function inspectWorkspace(plan, navigation, cursor = 0) {
 
   const target = launchTarget(plan)
   verifyProject(plan, navigation.projects, target.location)
+  if (plan.side) return inspectSide(plan, target, navigation, matches, observed)
   if (!observed) return { kind: "absent", checkout: openingCheckout(target, navigation.checkouts) }
   if (matches.checkout.length) throw new Error("Launch identifier used by a checkout")
 
@@ -33,6 +34,41 @@ export function inspectWorkspace(plan, navigation, cursor = 0) {
   verifyChat(plan, chat, target)
   const checkout = openingCheckout(target, navigation.checkouts, chat.session.checkoutId)
   return { kind: "existing", chat, checkout }
+}
+
+export function sideBody(plan) {
+  const { session } = workspaceBody(plan)
+  return { ...session, createdBy: "user", ...(plan.account && { harnessAccountId: plan.account }) }
+}
+
+export function verifySideReceipt(plan, session) {
+  const expected = expectedChat(plan, launchTarget(plan))
+  verifySession(session, expected.session, plan, plan.side.checkout)
+  if (plan.account !== session.harnessAccountId) throw new Error("Unexpected side chat account")
+}
+
+function inspectSide(plan, target, navigation, matches, observed) {
+  const workspace = only(navigation.workspaces, (w) => sameId(w.id, plan.workspace), "workspace")
+  const checkout = workspace.defaultCheckoutId
+  if (
+    !validId(checkout) ||
+    checkout !== plan.side.checkout ||
+    workspace.mainSessionId !== plan.main
+  )
+    throw new Error("Side chat owner changed")
+  if (!observed) return { kind: "absent", checkout }
+  if (
+    matches.workspace.length ||
+    matches.checkout.length ||
+    matches.session.length !== 1 ||
+    matches.pane.length !== 1
+  )
+    throw new Error("Side chat identity conflict")
+  const [session] = matches.session
+  const [pane] = matches.pane
+  verifySideReceipt(plan, session)
+  verifyPane(pane, expectedChat(plan, target).pane, plan, checkout, session.createdAt)
+  return { kind: "existing", chat: { workspace, session, pane }, checkout }
 }
 
 export function verifyOpening(plan, navigation, page, queue, cursor = 0) {
@@ -103,7 +139,10 @@ function verifyPlan(plan) {
   const { server, project, workspace, session, harness, name, path, scratch, config } = plan
   if (![server, project, harness, workspace, session].every(validId))
     throw new Error("Invalid launch identity")
-  const distinct = uuid.test(workspace) && uuid.test(session) && workspace !== session
+  const owner = plan.side
+    ? workspace === plan.side.workspace && workspace === workspace.toLowerCase()
+    : uuid.test(workspace)
+  const distinct = owner && uuid.test(session) && workspace !== session
   if (!distinct) throw new Error("Expected separate workspace and session UUIDs")
 
   const local = typeof scratch === "boolean" && nonempty(name) && projectPath(path)
@@ -177,7 +216,7 @@ function verifySession(session, expected, plan, checkoutId) {
     throw new Error("Launch account changed")
   if (session.harnessAccountId !== undefined && !validId(session.harnessAccountId))
     throw new Error("Invalid launch account")
-  if (session.createdBy !== undefined && session.createdBy !== "user")
+  if ((plan.side || session.createdBy !== undefined) && session.createdBy !== "user")
     throw new Error("Unexpected session creator")
   if (!unstarted(session)) throw new Error("Session is not a new ordinary chat")
 }
@@ -249,8 +288,8 @@ function listed(rows, references = []) {
   return true
 }
 
-function openingMatches({ workspace, session }, navigation) {
-  const reserved = (value) => sameId(value, workspace) || sameId(value, session)
+function openingMatches({ workspace, session, side }, navigation) {
+  const reserved = (value) => (!side && sameId(value, workspace)) || sameId(value, session)
   function matching(rows, fields) {
     if (!Array.isArray(rows)) return []
     return rows.filter((row) => fields.some((key) => reserved(row?.[key])))
@@ -370,10 +409,10 @@ function completedSetup(plan, activities) {
   return true
 }
 
-function matchesSetup({ project, server, source, path, worktree }, setup) {
+function matchesSetup({ project, server, source, path, worktree, side }, setup) {
   if (worktree === undefined) return matchesProjectSetup(setup, project, path)
   if (!matchesSetupReferences(setup, server)) return false
-  if (setup.kind === "worktree.setup") return matchesWorktreeSetup(setup, worktree)
+  if (setup.kind === "worktree.setup") return matchesWorktreeSetup(setup, worktree, side)
   return (
     matchesProjectSetup(setup, project, source) &&
     setup.worktreeId === undefined &&
@@ -381,7 +420,14 @@ function matchesSetup({ project, server, source, path, worktree }, setup) {
   )
 }
 
-function matchesWorktreeSetup(setup, worktree) {
+function matchesWorktreeSetup(setup, worktree, side) {
+  if (side && setup.subjectId === worktree.id && setup.worktreeId === worktree.id) {
+    return (
+      nonempty(setup.name) &&
+      nonempty(setup.branch) &&
+      (setup.worktreeName === undefined || setup.worktreeName === setup.name)
+    )
+  }
   return (
     setup.subjectId === worktree.id &&
     setup.worktreeId === worktree.id &&

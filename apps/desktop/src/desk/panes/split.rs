@@ -94,6 +94,9 @@ impl Desk {
             let name = desktop_inspector::FilePane::file_name(path);
             return desktop_icons::file(&name, size, cx);
         }
+        if pane.pane_type == "chat" && pane.resource_id.is_none() {
+            return pane_glyph("bubble.and.pencil", IconName::MessageSquare, 13.);
+        }
         let (name, fallback) = pane_symbol(&pane.pane_type);
         pane_glyph(name, fallback, size)
     }

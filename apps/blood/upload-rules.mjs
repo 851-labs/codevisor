@@ -1,5 +1,12 @@
 import { basename, extname } from "node:path"
 
+export class MissingAttachment extends Error {
+  constructor(fileId) {
+    super("The uploaded file is no longer available")
+    this.fileId = fileId
+  }
+}
+
 export function reference(receipt, expected) {
   if (!verifiedUpload(receipt, expected)) throw new Error("Could not verify file upload.")
 

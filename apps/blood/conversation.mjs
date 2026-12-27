@@ -24,7 +24,7 @@ export function archivedConversation(expected, page) {
   return conversationRows(page.items, archivedLine)
 }
 
-function verifiedSession(expected, page) {
+export function verifiedSession(expected, page) {
   const session = page?.session
   if (!session || sessionFields.some((key) => session[key] !== expected[key]))
     throw new Error("Chat identity changed")

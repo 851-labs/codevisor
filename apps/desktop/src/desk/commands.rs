@@ -333,7 +333,7 @@ impl Desk {
             Screen => Tab::display(false),
             #[cfg(feature = "screen")]
             Simulator => Tab::display(true),
-            SideChat => Tab::new("chat", "Side Chat"),
+            SideChat => Tab::side_chat(),
             Changes => Tab::new("review", "Changes"),
             File => {
                 let Some(checkout) = self.file_checkout() else {

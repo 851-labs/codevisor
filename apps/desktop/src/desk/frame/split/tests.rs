@@ -8,6 +8,10 @@ const CHAT: Uuid = Uuid::from_u128(0xab);
 const CHAT_PANE: Uuid = Uuid::from_u128(0xca);
 const LEFT: Uuid = Uuid::from_u128(0xde);
 const RIGHT: Uuid = Uuid::from_u128(0xef);
+const VIEWPORT: Size = Size {
+    width: 1280.,
+    height: 820.,
+};
 
 fn worktree(dir: &TempDir) -> Navigation {
     let root = dir.path().canonicalize().unwrap();
@@ -49,11 +53,11 @@ fn worktree(dir: &TempDir) -> Navigation {
 }
 
 fn chat_split(nav: &Navigation) -> Result<Split> {
-    Split::resolve(nav, "dev", Some(CHAT), None, RIGHT)
+    Split::resolve(nav, "dev", Some(CHAT), None, FileLayout::Split(RIGHT))
 }
 
 fn file_split(nav: &Navigation) -> Result<Split> {
-    Split::resolve(nav, "dev", None, Some(LEFT), RIGHT)
+    Split::resolve(nav, "dev", None, Some(LEFT), FileLayout::Split(RIGHT))
 }
 
 fn layout(nav: &Navigation) -> Layout {
@@ -71,7 +75,7 @@ fn a_local_scratch_project_can_focus_a_side_chat_or_source_file_on_the_left() {
     for (target, primary) in [(chat_split(&nav), CHAT_PANE), (file_split(&nav), LEFT)] {
         let split = target.unwrap();
         let mut layout = layout(&nav);
-        split.install(&mut layout).unwrap();
+        split.install(&mut layout, VIEWPORT).unwrap();
 
         assert_eq!(layout.focus, primary.to_string());
         let tree = layout.docked().unwrap();
@@ -89,25 +93,96 @@ fn a_local_scratch_project_can_focus_a_side_chat_or_source_file_on_the_left() {
 }
 
 #[test]
+fn a_floating_file_leaves_the_full_chat_or_file_selected_behind_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut nav = worktree(&dir);
+    let right = RIGHT.to_string().to_ascii_uppercase();
+    nav.panes[2].id.clone_from(&right);
+    for (tab, file, primary) in [(Some(CHAT), None, CHAT_PANE), (None, Some(LEFT), LEFT)] {
+        let pair = Split::resolve(&nav, "dev", tab, file, FileLayout::Float(RIGHT)).unwrap();
+        let mut layout = layout(&nav);
+        pair.install(&mut layout, VIEWPORT).unwrap();
+        let primary = primary.to_string();
+        assert_eq!(layout.focus, primary);
+        assert_eq!(
+            layout.docked().as_deref(),
+            Some(&Tree::Leaf(primary.clone()))
+        );
+        assert_eq!(layout.cards().count(), 1);
+        let card = layout.cards().next().unwrap();
+        assert_eq!(card.pane, right);
+        assert!(card.frame.is_some());
+        assert!(layout.tab(&MAIN.to_string()).is_some());
+
+        let mut changed = layout.clone();
+        changed.select(&right);
+        assert!(pair.ready(&changed, |_| Ok(true)).is_err());
+        assert!(layout.dock(&right));
+        layout.select(&primary);
+        assert!(pair.ready(&layout, |_| Ok(true)).is_err());
+    }
+}
+
+#[test]
+fn the_card_waits_for_measured_bounds_and_returns_to_the_top_right_on_each_display() {
+    let dir = tempfile::tempdir().unwrap();
+    let nav = worktree(&dir);
+    let pair = Split::resolve(&nav, "dev", Some(CHAT), None, FileLayout::Float(RIGHT)).unwrap();
+    let mut layout = layout(&nav);
+    pair.install(&mut layout, VIEWPORT).unwrap();
+    assert!(!pair.position_ready(&mut layout, Size::default()).unwrap());
+    for (width, height, x, card_width, card_height) in [
+        (960., 720., 528., 420., 480.),
+        (640., 320., 208., 420., 296.),
+        (400., 300., 12., 376., 276.),
+        (304., 204., 12., 280., 180.),
+        (1120., 760., 688., 420., 480.),
+    ] {
+        let area = Size { width, height };
+        assert!(!pair.position_ready(&mut layout, area).unwrap());
+        assert!(pair.position_ready(&mut layout, area).unwrap());
+        let card = layout.cards().next().unwrap();
+        assert_eq!(
+            card.frame,
+            Some(CardFrame {
+                x,
+                y: 12.,
+                width: card_width,
+                height: card_height
+            })
+        );
+        assert_eq!(layout.focus, CHAT_PANE.to_string());
+    }
+    let too_small = Size {
+        width: 303.,
+        height: 204.,
+    };
+    assert!(pair.position_ready(&mut layout, too_small).is_err());
+}
+
+#[test]
 fn readiness_requires_both_current_panes_and_propagates_a_failed_load() {
     let dir = tempfile::tempdir().unwrap();
     let nav = worktree(&dir);
-    let split = chat_split(&nav).unwrap();
-    let mut layout = layout(&nav);
-    split.install(&mut layout).unwrap();
-    let chat = CHAT_PANE.to_string();
-    let file = RIGHT.to_string();
-    let ready =
-        |loaded: &[&str]| split.ready(&layout, |target| Ok(loaded.contains(&target.pane.as_str())));
-    assert!(!ready(&[&chat]).unwrap());
-    assert!(!ready(&[&file]).unwrap());
-    assert!(ready(&[&file, &chat]).unwrap());
-    for failed in [chat, file] {
-        let result = split.ready(&layout, |target| {
-            ensure!(target.pane != failed, "load failed");
-            Ok(true)
-        });
-        assert_eq!(result.unwrap_err().to_string(), "load failed");
+    for requested in [FileLayout::Split(RIGHT), FileLayout::Float(RIGHT)] {
+        let split = Split::resolve(&nav, "dev", Some(CHAT), None, requested).unwrap();
+        let mut layout = layout(&nav);
+        split.install(&mut layout, VIEWPORT).unwrap();
+        let chat = CHAT_PANE.to_string();
+        let file = RIGHT.to_string();
+        let ready = |loaded: &[&str]| {
+            split.ready(&layout, |target| Ok(loaded.contains(&target.pane.as_str())))
+        };
+        assert!(!ready(&[&chat]).unwrap());
+        assert!(!ready(&[&file]).unwrap());
+        assert!(ready(&[&file, &chat]).unwrap());
+        for failed in [chat, file] {
+            let result = split.ready(&layout, |target| {
+                ensure!(target.pane != failed, "load failed");
+                Ok(true)
+            });
+            assert_eq!(result.unwrap_err().to_string(), "load failed");
+        }
     }
 }
 
@@ -120,11 +195,11 @@ fn missing_tabs_are_never_created_and_a_changed_split_cannot_settle() {
     let right = RIGHT.to_string();
     let mut missing = Layout::default();
     missing.reconcile([left.as_str()]);
-    assert!(split.install(&mut missing).is_err());
+    assert!(split.install(&mut missing, VIEWPORT).is_err());
     assert_eq!(missing.active(), Some(&Tree::Leaf(left.clone())));
 
     let mut original = layout(&nav);
-    split.install(&mut original).unwrap();
+    split.install(&mut original, VIEWPORT).unwrap();
     let rejected = |layout: &Layout| assert!(split.ready(layout, |_| Ok(true)).is_err());
     let mut changed = original.clone();
     changed.select(&right);
@@ -159,6 +234,7 @@ fn even_valid_local_tabs_cannot_span_two_workspaces_in_one_project() {
     );
     assert!(chat_split(&nav).is_err());
     assert!(file_split(&nav).is_err());
+    assert!(Split::resolve(&nav, "dev", Some(CHAT), None, FileLayout::Float(RIGHT)).is_err());
 }
 
 #[test]

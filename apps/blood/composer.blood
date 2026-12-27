@@ -7,20 +7,44 @@ fn form_width(available: f32) -> f32 {
 }
 
 fn launcher(s: State, available: f32, height: f32, mut v: ui.View<Msg>) {
-    if s.opening is .Some(o) {
+    if s.opening is .Some(o) && o.target is .None {
         starting_chat(s, o, available, height, mut v)
         return
     }
-    let layout = attached_layout(s, mut v, s.draft, form_width(available), height - 226.0)
-    let room = height - layout.extra
-    let lift = std.num.max(0.0, (room - 52.0 - 174.0) * 0.4 + 2.5)
+    launch_form(s, .None, available, height - 52.0, false, mut v)
+}
+
+fn launch_form(s: State, target: Option<u64>, available: f32, room: f32, passive: bool, mut v: ui.View<Msg>) {
+    let field = launch_field(s, target)
+    let width = form_width(available)
+    let title = "What should we build?"
+    let heading = ui.Font.aligned(26.0, ui.FACE_SEMIBOLD, .Center)
+    let lines = prompt_rows(mut v, title, heading, std.num.max(1.0, width))
+    let gap: f32 = if target is .Some { 22.0 } else { 21.0 }
+    let caption = gap + lines.len().to_f32() * 30.0
+    let minimum: f32 = if target is .Some { 90.0 } else { 123.0 }
+    let strip = minimum_strip(s, field, target)
+    let show_title = room >= minimum + caption + strip
+    let base = minimum + if show_title { caption } else { 0.0 }
+    let layout = attached_layout(s, mut v, target, width, room - base)
+    let spare = room - layout.extra - base
+    layout.trim = std.num.clamp(-spare, 0.0, 14.0)
+    let inset: f32 = if target is .Some { 16.0 } else { 12.5 }
+    let lift = std.num.clamp(spare * 0.4 + inset * 0.2, 0.0, ui.nonneg_f32(spare))
+    let key = if target is .Some(i) { "draft-${i}" } else { "form" }
     v.spacer("above", .Fill, .Fixed(lift))
-    v.col("form", ui.Box { w: .Fixed(form_width(available)) }) { mut v =>
-        let heading = ui.Font.aligned(26.0, ui.FACE_SEMIBOLD, .Center)
-        let style = v.style(ui.Style { font: heading, color: .Some(ink(s.colors.primary)) })
-        v.text_box("heading", "What should we build?", .Fill, .Fixed(30.0), style)
-        v.spacer("before", .Fill, .Fixed(21.0))
-        composer(s, s.draft, layout, mut v)
+    v.col(key, ui.Box { w: .Fixed(width) }) { mut v =>
+        if show_title {
+            let style = v.style(ui.Style { font: heading, color: .Some(ink(s.colors.primary)) })
+            for i in 0..lines.len() {
+                let line = lines[i]
+                let id = if i == 0 { "heading" } else { "heading-${i}" }
+                v.text_box(id, std.text.trim(title[line.start..line.end]), .Fill, .Fixed(30.0), style)
+            }
+            v.spacer("before", .Fill, .Fixed(gap))
+        }
+        composer(s, field, layout, mut v, passive, .Launch)
+        if target is .Some { return }
         v.spacer("after", .Fill, .Fixed(6.0))
         project_bar(s, form_width(available), mut v)
     }
@@ -56,23 +80,28 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, passive: bool = false) {
+@derive(Copy, Eq) enum ComposerPlacement { Dock, Launch }
+
+fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, passive: bool = false, placement: ComposerPlacement = .Dock) {
+    let form = placement == .Launch
     let send = if passive { "" } else { composer_ticket(s) }
-    let height = 90.0 + layout.extra
-    let face = card_face(layout.width, height, passive || s.active_draft is .Some || s.opening is .Some)
+    let height = 90.0 + layout.extra - layout.trim
+    let line_pad = 7.0 - layout.trim * 0.5
+    let baseline = if form && layout.target is .Some { std.num.min(line_pad, 1.0 / s.density) } else { 0.0 }
+    let face = card_face(layout.width, height, !form)
     let card = v.style(card_background(s.colors))
     v.stack("card", ui.Box { h: .Fixed(height), style: card }) { mut v =>
         card_lighting(s.colors, face, s.density, mut v)
-        let inset: f32 = if passive || s.active_draft is .Some { 13.0 } else { 12.0 }
+        let inset: f32 = if !form && (passive || s.active_draft is .Some) { 13.0 } else { 12.0 }
         let mask = v.style(ui.Style { radius: CARD_RADIUS, clip_children: true })
         v.col("content", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 12.0), style: mask }) { mut v =>
             if layout.strip > 0.0 {
-                attachment_strip(s, field, layout.width - 26.0, layout.strip, mut v)
+                attachment_strip(s, layout.target, field, layout.width - 26.0, layout.strip, mut v)
                 v.spacer("below-files", .Fill, .Fixed(4.0))
             }
-            v.spacer("top-inset", .Fill, .Fixed(7.0))
+            v.spacer("top-inset", .Fill, .Fixed(line_pad - baseline))
             prompt_view(s, field, layout, "Do something", send, mut v, passive)
-            v.spacer("bottom-inset", .Fill, .Fixed(7.0))
+            v.spacer("bottom-inset", .Fill, .Fixed(line_pad + baseline))
             v.spacer("to-controls", .Fill, .Fixed(9.0))
             composer_tools(s, field, layout.width, inset, send, mut v, passive)
         }
@@ -80,6 +109,7 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, p
 }
 
 fn composer_ticket(s: State) -> str {
+    if side_index(s) is .Some(i) && ready_side(s, i) { return s.navigation.launch.clone() }
     if s.active_draft is .Some(i) && ready_prompt(s, i) && s.reader.reply is .Some(reply) {
         return reply.ticket.clone()
     }

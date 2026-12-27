@@ -27,12 +27,17 @@ fn harness_action(msg: Msg) -> bool {
     }
 }
 
-fn take_catalog(mut s: State) {
-    if s.model is .Some(choice) {
+fn chosen_model(s: State) -> Option<ModelHint> {
+    if s.model is .Some(choice) && choice.provider < s.navigation.catalog.len() && choice.model < s.navigation.catalog[choice.provider].models.len() {
         let p = s.navigation.catalog[choice.provider]
         let value = if s.effort is .Some(index) && index < p.efforts.len() { p.efforts[index].id.clone() } else { "" }
-        s.model_hint = .Some(ModelHint { harness: p.id.clone(), model: p.models[choice.model].id.clone(), effort: move value })
+        return .Some(ModelHint { harness: p.id.clone(), model: p.models[choice.model].id.clone(), effort: move value })
     }
+    s.model_hint.clone()
+}
+
+fn take_catalog(mut s: State) {
+    s.model_hint = chosen_model(s)
     s.navigation.catalog = []
     s.model = .None
     s.effort = .None
@@ -44,16 +49,23 @@ fn take_catalog(mut s: State) {
 fn replace_catalog(mut s: State, catalog: Vec<Provider>) {
     if s.model is .Some { take_catalog(mut s) }
     s.navigation.catalog = catalog.clone()
+    restore_model(mut s)
+}
+
+fn restore_model(mut s: State) {
+    if s.navigation.catalog.is_empty() { return }
     let .Some(saved) = std.mem.replace(mut s.model_hint, .None) else { return }
-    for i in 0..catalog.len() {
-        let p = catalog[i]
+    for i in 0..s.navigation.catalog.len() {
+        let p = s.navigation.catalog[i]
         if p.id != saved.harness { continue }
         for j in 0..p.models.len() {
             if p.models[j].id != saved.model { continue }
-            select_model(mut s, Choice { provider: i, model: j })
+            let effort: Option<u64> = .None
             for k in 0..p.efforts.len() {
-                if p.efforts[k].id == saved.effort { s.effort = .Some(k); break }
+                if p.efforts[k].id == saved.effort { effort = .Some(k); break }
             }
+            select_model(mut s, Choice { provider: i, model: j })
+            if effort is .Some { s.effort = effort }
             return
         }
     }

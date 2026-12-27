@@ -2,6 +2,7 @@ mod controls;
 mod find;
 mod settings;
 mod settle;
+mod tab;
 mod variants;
 
 use crate::{
@@ -10,7 +11,7 @@ use crate::{
     shell::frame_machine,
 };
 use anyhow::{Context as _, Result, ensure};
-pub(crate) use controls::NewTab;
+pub(crate) use controls::FileLayout;
 use controls::target_uuid;
 use desktop_chat::FrameDraft;
 use desktop_core::{Client, navigation::Navigation, sync::verified_navigation};
@@ -30,6 +31,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+pub(crate) use tab::{NewTab, TabCheckout, TabLayout, TabView};
 use tokio::runtime::{Builder, Runtime};
 
 const FRAME_STEP: Duration = Duration::from_millis(32);
@@ -70,11 +72,15 @@ pub(crate) struct Frame {
     pub tab: Option<uuid::Uuid>,
     pub file: Option<uuid::Uuid>,
     #[serde(default, deserialize_with = "target_uuid")]
-    pub split_with: Option<uuid::Uuid>,
-    #[serde(default, deserialize_with = "controls::new_tab")]
-    pub new_tab: Option<NewTab>,
+    split_with: Option<uuid::Uuid>,
+    #[serde(default, deserialize_with = "target_uuid")]
+    float_with: Option<uuid::Uuid>,
+    #[serde(default, deserialize_with = "tab::placement")]
+    new_tab: Option<NewTab>,
+    #[serde(default, deserialize_with = "tab::placement")]
+    side_chat: Option<NewTab>,
     #[serde(skip)]
-    pub new_tab_view: OnceCell<gpui::EntityId>,
+    pub new_tab_view: OnceCell<TabView>,
     #[serde(skip)]
     pub pane_focus: OnceCell<gpui::FocusHandle>,
     #[serde(default, deserialize_with = "target_uuid")]
@@ -208,6 +214,9 @@ pub fn render() -> Result<()> {
             if let Some(folder) = &spec.project_folder {
                 folder.verify()?;
             }
+            if let Some(tab) = spec.new_tab_view.get() {
+                tab.verify_folder()?;
+            }
             runtime.block_on(async {
                 if let Some(expected) = cursor {
                     client
@@ -252,10 +261,6 @@ impl Frame {
             && client.development_boot() == Some((self.pid, self.boot_id.as_str()))
     }
 
-    pub(crate) fn sidebar_visible(&self) -> bool {
-        self.sidebar && (self.width >= Desk::SIDEBAR_DOCK_WIDTH || self.sidebar_drawer)
-    }
-
     pub(crate) fn inspector_tab(&self) -> Option<InspectorTab> {
         if self.info {
             return Some(InspectorTab::Info);
@@ -265,10 +270,6 @@ impl Frame {
 
     pub(crate) fn inspector_drawer(&self) -> bool {
         self.inspector_tab().is_some() && self.width < Desk::INSPECTOR_DOCK_WIDTH
-    }
-
-    pub(crate) fn has_draft(&self) -> bool {
-        self.draft.is_some() || self.attachment.is_some()
     }
 
     fn frame_draft(&self) -> Option<FrameDraft<'_>> {

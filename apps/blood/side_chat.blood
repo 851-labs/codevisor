@@ -1,0 +1,92 @@
+namespace codevisor
+
+struct DraftModel {
+    choice: Option<ModelHint> = .None
+    name: str = ""
+    summary: str = ""
+    preferences: Vec<ModelPreferences> = []
+}
+
+fn side_available(w: Workspace, folder: str) -> bool {
+    !w.archived && !w.side_project.is_empty() && !folder.is_empty() && w.home is .Some(home) && home.folder == folder
+}
+
+fn side_index(s: State) -> Option<u64> {
+    if s.bots || !s.reader.wanted.starts_with("side-draft:") { return .None }
+    let .Some(i) = s.workspace else { return .None }
+    let .Some(j) = s.tab else { return .None }
+    let .Some(k) = s.active_draft else { return .None }
+    if i >= s.navigation.workspaces.len() || k >= s.drafts.len() { return .None }
+    let w = s.navigation.workspaces[i]
+    if j >= w.tabs.len() || s.drafts[k].workspace != w.id || s.drafts[k].route != s.reader.wanted { return .None }
+    let tab = w.tabs[j]
+    if tab.id != s.reader.wanted || tab.kind != "side" || !side_available(w, tab.folder) { return .None }
+    .Some(k)
+}
+
+fn switch_side_scope(mut s: State) {
+    let next = side_index(s)
+    if next == s.side_scope { return }
+    let saved = DraftModel { choice: chosen_model(s) }
+    if s.model is .Some(choice) && saved.choice is .Some {
+        saved.name = s.navigation.catalog[choice.provider].models[choice.model].name.clone()
+        if parameters_ready(s) { saved.summary = parameter_summary(s) }
+    }
+    saved.preferences = std.mem.replace(mut s.preferences, [])
+    if s.side_scope is .Some(old) {
+        if old < s.drafts.len() && s.drafts[old].route.starts_with("side-draft:") {
+            s.drafts[old].side_model = .Some(move saved)
+        }
+    } else {
+        s.home_model = move saved
+    }
+    s.side_scope = next
+    let chosen = if next is .Some(index) {
+        std.mem.replace(mut s.drafts[index].side_model, .None) ?? s.home_model.clone()
+    } else { std.mem.replace(mut s.home_model, DraftModel {}) }
+    s.preferences = move chosen.preferences
+    s.inspection = ParameterInspection { enabled: s.inspection.enabled }
+    s.model = .None
+    s.effort = .None
+    s.parameter_picks.clear()
+    s.model_hint = move chosen.choice
+    restore_model(mut s)
+}
+
+fn passive_side_model(s: State, tools: ComposerTools, mut v: ui.View<Msg>) {
+    let .Some(pair) = s.split else { return }
+    let .Some(i) = pane_draft(s, pair.peer.wanted) else { return }
+    if s.drafts[i].side_model is .Some(saved) && saved.choice is .Some(choice) {
+        tools.chips(s, choice.harness, saved.name, saved.summary, .Session, mut v)
+    } else { tools.chips(s, "", "Select a model", "", .Session, mut v) }
+}
+
+fn side_launcher(s: State, i: u64, available: f32, passive: bool, mut v: ui.View<Msg>) {
+    let room = pane_room(s, v.height(), passive)
+    if s.opening is .Some(o) && o.target == .Some(i) {
+        starting_chat(s, o, available, room + 52.0, mut v, passive)
+        return
+    }
+    launch_form(s, .Some(i), available, room, passive, mut v)
+}
+
+fn launch_field(s: State, target: Option<u64>) -> view Prompt from { s } {
+    if target is .Some(i) { return s.drafts[i].field }
+    s.draft
+}
+
+fn ready_side(s: State, i: u64) -> bool {
+    if s.navigation.launch.is_empty() || s.opening is .Some || s.flight is .Some || s.menu != .Closed ||
+       s.drawer != .Closed || showing_picture(s) || !parameters_ready(s) || s.side_scope != .Some(i) ||
+       side_index(s) != .Some(i) || preparing_files(s, .Some(i)) { return false }
+    launchable_prompt(s.drafts[i].field)
+}
+
+fn start_side(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
+    if !ready_side(s, i) || revision != s.drafts[i].field.doc.rev() || s.navigation.launch != ticket { return }
+    let .Some(choice) = s.model else {
+        open_menu(mut s, .Models, mut cmds)
+        return
+    }
+    if begin_opening(mut s, choice, ticket, .Some(i)) { cmds.focus(draft_id(.Some(i))) }
+}

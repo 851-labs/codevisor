@@ -10,6 +10,8 @@ struct DraftLayout {
     count: u64
     extra: f32
     strip: f32 = 0.0
+    trim: f32 = 0.0
+    target: Option<u64> = .None
     width: f32 = 0.0
 }
 

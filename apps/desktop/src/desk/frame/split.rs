@@ -3,7 +3,11 @@ use super::{
 };
 use crate::{
     desk::{chats, inspect::FileContext},
-    layout::{Direction, Layout, Tree},
+    layout::{
+        Direction, Layout, Tree,
+        floating::{Frame as CardFrame, Size},
+    },
+    startup::frame::FileLayout,
 };
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::BotState;
@@ -17,41 +21,45 @@ mod tests;
 struct Split {
     primary: Destination,
     right: Destination,
+    floating: bool,
 }
 
 impl Desk {
     pub(super) fn open_split_frame(
         &mut self,
         spec: &Frame,
-        right: Uuid,
+        right: FileLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let split = Split::resolve(&self.nav, &self.machine.id, spec.tab, spec.file, right)?;
         self.sync_layouts();
-        let layout = self
-            .state
-            .layouts
-            .get_mut(&split.primary.workspace)
-            .context("Missing the selected worktree layout.")?;
-        split.install(layout)?;
+        let viewport = window.viewport_size();
+        split.install(
+            self.frame_layout_mut(&split.primary)?,
+            Size {
+                width: viewport.width.into(),
+                height: viewport.height.into(),
+            },
+        )?;
         self.select_frame_destination(spec, Some(split.primary), window, cx);
-        if spec.sidebar {
-            self.refresh_sections(cx);
-            self.refresh_updates(cx);
-        }
         Ok(())
     }
 
     pub(super) fn split_frame_ready(
-        &self,
+        &mut self,
         spec: &Frame,
-        right: Uuid,
+        right: FileLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<bool> {
         let split = Split::resolve(&self.nav, &self.machine.id, spec.tab, spec.file, right)?;
         self.verify_layout_selection(spec, &split.primary, 2)?;
+        let area = self.floats.area;
+        if split.floating && !split.position_ready(self.frame_layout_mut(&split.primary)?, area)? {
+            cx.notify();
+            return Ok(false);
+        }
         let layout = self
             .layout()
             .context("Missing the selected worktree layout.")?;
@@ -63,6 +71,13 @@ impl Desk {
             return Ok(true);
         }
         self.frame_pane_focus(spec, window, cx)
+    }
+
+    fn frame_layout_mut(&mut self, target: &Destination) -> Result<&mut Layout> {
+        self.state
+            .layouts
+            .get_mut(&target.workspace)
+            .context("Missing the selected worktree layout.")
     }
 
     pub(super) fn frame_pane_focus(
@@ -151,8 +166,9 @@ impl Split {
         machine: &str,
         tab: Option<Uuid>,
         file: Option<Uuid>,
-        right: Uuid,
+        requested: FileLayout,
     ) -> Result<Self> {
+        let right = requested.pane();
         ensure!(
             tab != Some(right) && file != Some(right),
             "Choose one distinct primary chat or file tab."
@@ -163,17 +179,36 @@ impl Split {
             primary.workspace == right.workspace && !primary.pane.eq_ignore_ascii_case(&right.pane),
             "Choose distinct local panes in the same workspace."
         );
-        Ok(Self { primary, right })
+        Ok(Self {
+            primary,
+            right,
+            floating: matches!(requested, FileLayout::Float(_)),
+        })
     }
 
-    fn install(&self, layout: &mut Layout) -> Result<()> {
+    fn install(&self, layout: &mut Layout, viewport: Size) -> Result<()> {
         ensure!(
             separate_tab(layout, &self.primary.pane) && separate_tab(layout, &self.right.pane),
             "The requested split needs two existing tabs."
         );
         layout.group(&self.right.pane, &self.primary.pane, Direction::Right);
+        if self.floating {
+            ensure!(layout.float(&self.right.pane), "Could not float the file.");
+            layout.place(&self.right.pane, CardFrame::initial(0, viewport));
+        }
         layout.select(&self.primary.pane);
         self.verify_layout(layout)
+    }
+
+    fn position_ready(&self, layout: &mut Layout, area: Size) -> Result<bool> {
+        if area == Size::default() {
+            return Ok(false);
+        }
+        ensure!(
+            area.fits(),
+            "The workspace is too small for a floating file."
+        );
+        Ok(!layout.place(&self.right.pane, CardFrame::initial(0, area)))
     }
 
     fn verify_layout(&self, layout: &Layout) -> Result<()> {
@@ -181,12 +216,17 @@ impl Split {
             layout.focus == self.primary.pane,
             "The primary split pane is no longer selected."
         );
-        verify_pair(
-            layout,
-            &self.primary.pane,
-            &self.right.pane,
-            Direction::Right,
-        )
+        let primary = self.primary.pane.as_str();
+        let right = self.right.pane.as_str();
+        if !self.floating {
+            return verify_pair(layout, primary, right, Direction::Right);
+        }
+        ensure!(
+            one(layout.cards()).is_some_and(|card| card.pane == right && card.frame.is_some())
+                && matches!(layout.docked().as_deref(), Some(Tree::Leaf(id)) if id == primary),
+            "The floating file or its background changed."
+        );
+        verify_tree(layout, primary, right, Direction::Right)
     }
 
     fn ready(
@@ -214,6 +254,11 @@ pub(super) fn verify_pair(
     other: &str,
     expected: Direction,
 ) -> Result<()> {
+    ensure!(layout.cards().next().is_none(), "A split pane was floated.");
+    verify_tree(layout, primary, other, expected)
+}
+
+fn verify_tree(layout: &Layout, primary: &str, other: &str, expected: Direction) -> Result<()> {
     let Some(Tree::Split {
         direction,
         ratio,
@@ -224,8 +269,7 @@ pub(super) fn verify_pair(
         anyhow::bail!("The requested split is not visible.");
     };
     ensure!(
-        layout.cards().next().is_none()
-            && *direction == expected
+        *direction == expected
             && *ratio == 0.5
             && matches!(first.as_ref(), Tree::Leaf(id) if id == primary)
             && matches!(second.as_ref(), Tree::Leaf(id) if id == other),

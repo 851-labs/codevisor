@@ -18,15 +18,15 @@ namespace codevisor
 @derive(Copy, Eq) enum Discovery { Offline, Idle, Loading, Ready, Failed }
 
 fn check_models(mut s: State) {
-    if (s.menu != .Models && s.model_hint is .None) || s.bots || s.workspace is .Some { return }
-    if s.discovery == .Offline || s.discovery == .Ready || !s.reader.wanted.is_empty() { return }
+    if (s.menu != .Models && s.model_hint is .None) || s.bots || (s.workspace is .Some && side_index(s) is .None) { return }
+    if s.discovery == .Offline || s.discovery == .Ready || !s.reader.target().is_empty() { return }
     s.discovery = .Loading
-    s.reader.wanted = "@models"
+    s.reader.set_target("@models")
     s.reader.reply = .None
 }
 
 fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    if s.reader.wanted != "@models" { return }
+    if s.reader.target() != "@models" { return }
     let .Some(reply) = s.reader.reply else { return }
     if !reply.ok || reply.route != "@models" {
         s.discovery = .Failed
@@ -37,7 +37,7 @@ fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
         s.discovery = .Ready
         highlight_model(mut s, .None)
     }
-    s.reader.wanted = ""
+    s.reader.set_target("")
     s.reader.reply = .None
 }
 
@@ -149,7 +149,7 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
                 }
             }
         }
-        if s.navigation.has_harnesses { harness_footer(s, rows.choices.len(), mut v) }
+        if picker_has_footer(s) { harness_footer(s, rows.choices.len(), mut v) }
     }
 }
 

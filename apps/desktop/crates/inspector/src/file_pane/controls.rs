@@ -6,12 +6,20 @@ use gpui_component::{
 };
 
 impl FilePane {
+    pub fn preview_control(&self, cx: &App) -> Option<AnyElement> {
+        let Content::File(source) = &self.content else {
+            return None;
+        };
+        let toggle = source.read(cx).preview_action(cx)?;
+        Some(toggle.button(source, cx).into_any_element())
+    }
+
     pub fn controls(&self, cx: &Context<Self>) -> Option<AnyElement> {
         if matches!(self.content, Content::Directory(_)) {
             return None;
         }
         let weak = cx.weak_entity();
-        let mut bar = row()
+        let bar = row()
             .id("file-controls")
             .map(desktop_ui::titlebar_control)
             .h(px(38.))
@@ -20,12 +28,8 @@ impl FilePane {
             .relative()
             .pl(px(4.5))
             .pr(px(2.5))
-            .child(material::toolbar_plate(cx.theme().background, cx).left(px(1.5)));
-        if let Content::File(source) = &self.content
-            && let Some(toggle) = source.read(cx).preview_action(cx)
-        {
-            bar = bar.child(toggle.button(source, cx));
-        }
+            .child(material::toolbar_plate(cx.theme().background, cx).left(px(1.5)))
+            .children(self.preview_control(cx));
         Some(
             bar.child(
                 Button::new("file-actions")

@@ -22,7 +22,7 @@ fn selected_working(s: State) -> bool {
 
 fn exit_choice(s: State, source: ExitSource) -> ExitChoice {
     if source == .Hide { return .None }
-    if unsaved_sources(s, "") { return .Unsaved }
+    if unsaved_sources(s, "") || unsent_sides(s) { return .Unsaved }
     if source == .Application && s.settings.prefs.ask_quit { return .Quit }
     if source == .Window && s.settings.prefs.ask_working && selected_working(s) { return .Working }
     .Confirmed
@@ -38,7 +38,7 @@ fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, 
     }
     if choice == .Confirmed { return true }
     if std.os.macos() {
-        let prompt: u64 = if choice == .Unsaved { 2 } else if choice == .Working { 1 } else { 0 }
+        let prompt: u64 = if choice == .Unsaved && unsent_sides(s) { 3 } else if choice == .Unsaved { 2 } else if choice == .Working { 1 } else { 0 }
         return SettingsHost.confirm(prompt) == 1
     }
     s.settings.prompt = choice
@@ -49,7 +49,7 @@ fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, 
 fn exit_sheet(s: State, mut v: ui.View<Msg>) {
     let working = s.settings.prompt == .Working
     let unsaved = s.settings.prompt == .Unsaved
-    let title = if unsaved { "Discard unsaved file changes?" } else if working { "Close this working chat?" } else { "Quit Codevisor Blood?" }
+    let title = if unsaved && unsent_sides(s) { "Discard unsaved changes?" } else if unsaved { "Discard unsaved file changes?" } else if working { "Close this working chat?" } else { "Quit Codevisor Blood?" }
     let label = if unsaved { "Discard and Quit" } else if working { "Close Window" } else { "Quit" }
     let backdrop = alert_backdrop(s.colors, mut v)
     let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }

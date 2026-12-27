@@ -20,39 +20,15 @@ import { acceptsBoot, worktreeRecord } from "./records.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { serverPreferences } from "./server-preferences.mjs"
+import { sideTargets } from "./side-targets.mjs"
 import { watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { projectUpdates } from "./updates.mjs"
 import { workspacePins } from "./workspace-pins.mjs"
 import { projectNavigation } from "./workspaces.mjs"
+import { read, readJson, worktreeWriter } from "./worktree-http.mjs"
 
 export { projectCatalog, projectNavigation }
-
-async function read(port, route, limit = 16 * 1024 * 1024, signal = AbortSignal.timeout(5000)) {
-  const response = await fetch("http://127.0.0.1:" + port + "/v1/" + route, {
-    redirect: "error",
-    signal
-  })
-  const setup = /^projects\/[a-z0-9_-]+\/worktree-setups\/[a-z0-9_-]+$/i.test(route)
-  if (!response.ok || (setup && response.status !== 200)) {
-    await response.body?.cancel()
-    const error = new Error("Worktree request failed")
-    if (setup) error.status = response.status
-    throw error
-  }
-  return readJson(response, limit)
-}
-
-async function readJson(response, limit) {
-  const chunks = []
-  let bytes = 0
-  for await (const chunk of response.body) {
-    bytes += chunk.byteLength
-    if (bytes > limit) throw new Error("Worktree response too large")
-    chunks.push(chunk)
-  }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8"))
-}
 
 async function verify(record) {
   process.kill(record.pid, 0)
@@ -147,6 +123,10 @@ export async function worktree(
   })
   view.workspaces = groupedWorkspaces(view.workspaces, sections)
   const inspector = new Inspector(view.workspaces, routes)
+  const sides = sideTargets(after.id, checkedRead)
+  if (!frame || frame["new-tab"] || frame["side-chat"]) {
+    for (const row of view.workspaces) sides.register(row, navigation)
+  }
   async function checkMachine() {
     const observed = worktreeRecord(repo)
     if (
@@ -205,31 +185,7 @@ export async function worktree(
         verifyTab,
         get: checkedRead
       })
-  async function write(method, path, body) {
-    if (!live) throw new Error("Read-only worktree")
-    stop.signal.throwIfAborted()
-    await checkMachine()
-    const request = {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30000)]),
-      redirect: "error"
-    }
-    const response = await fetch("http://127.0.0.1:" + record.port + "/v1/" + path, request)
-    const prompt = path.startsWith("sessions/") && path.endsWith("/prompt")
-    let allowed = [200, 201]
-    if (method === "PATCH" || path === "sessions/wait" || path.endsWith("/archive")) allowed = [200]
-    else if (prompt || /^projects\/[a-z0-9_-]+\/worktree-setups$/i.test(path)) allowed = [202]
-    if (!allowed.includes(response.status)) {
-      await response.body?.cancel()
-      throw Object.assign(new Error("No worktree confirmation"), { status: response.status })
-    }
-    const data = await readJson(response, prompt ? 64 * 1024 : 1024 * 1024)
-    await checkMachine()
-    stop.signal.throwIfAborted()
-    return data
-  }
+  const write = worktreeWriter(record, live, stop, checkMachine)
   const rename =
     live || frame
       ? workspaceRename({
@@ -275,6 +231,7 @@ export async function worktree(
     })
   }
   const settings = modelScope({
+    sides,
     info: after,
     navigation,
     projects: view.projects,
@@ -285,6 +242,7 @@ export async function worktree(
   if (live) {
     const { liveActions } = await import("./live.mjs")
     actions = liveActions({
+      sides,
       info: after,
       files,
       navigation,

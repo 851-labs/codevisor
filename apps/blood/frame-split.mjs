@@ -6,13 +6,14 @@ import { unique } from "./workspaces.mjs"
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
 
 export function validateNewTab(values, tokens) {
-  const modes = values["new-tab"]
+  const key = values["side-chat"] !== undefined ? "side-chat" : "new-tab"
+  const modes = values[key]
   if (modes === undefined) return
-  validateTabFlags(values, tokens, "new-tab")
+  validateTabFlags(values, tokens, key)
 
   const singleMode =
     Array.isArray(modes) && modes.length === 1 && ["tab", "right", "below"].includes(modes[0])
-  if (!singleMode) throw new Error("Use --new-tab once with tab, right or below.")
+  if (!singleMode) throw new Error(`Use --${key} once with tab, right or below.`)
 }
 
 export function validateSplit(values, tokens) {
@@ -28,12 +29,15 @@ export function validateSplit(values, tokens) {
 }
 
 export async function newTabFrame(values, frame, open) {
-  const tab = workspaceTab(values, frame.navigation, "--new-tab")
-  if (!localWorkspace(frame.navigation.workspaces, tab))
+  const side = values["side-chat"] !== undefined
+  const key = side ? "side-chat" : "new-tab"
+  const tab = workspaceTab(values, frame.navigation, "--" + key)
+  const workspace = localWorkspace(frame.navigation.workspaces, tab)
+  if (!workspace || (side && (!workspace.side_project || workspace.home?.folder !== tab.folder)))
     throw new Error("Choose a tab in an active local workspace and checkout.")
 
-  const page = await activePage(tab, open, "--new-tab")
-  const result = { ...frame, page, new_tab: values["new-tab"][0] }
+  const page = await activePage(tab, open, "--" + key)
+  const result = { ...frame, page, new_tab: values[key][0], ...(side && { side_chat: true }) }
   return withInspector(result, values, tab, open)
 }
 

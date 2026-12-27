@@ -1,0 +1,75 @@
+namespace codevisor
+
+fn finish_side(mut s: State, reply: Reply) -> bool {
+    let .Some(o) = s.opening else { return false }
+    let .Some(index) = o.target else { return false }
+    let .Some(side) = reply.side else { return false }
+    if o.stage != .Sending || o.request.run_location != "sideChat" || reply.key != o.request.workspace ||
+       reply.workspace is .Some || side.kind != "chat" || side.harness != o.request.harness ||
+       side.id.is_empty() || side.id.contains(":") || side.unsupported || side.temporary ||
+       index >= s.drafts.len() || !unclaimed(s, "", side.id) { return false }
+    let draft = s.drafts[index]
+    if !draft.route.starts_with("side-draft:") || draft.workspace != reply.key || draft.delivery is .Some { return false }
+    let i = for n in 0..s.navigation.workspaces.len() {
+        if s.navigation.workspaces[n].id == reply.key { break n }
+    } else { return false }
+    let w = s.navigation.workspaces[i]
+    if !side_available(w, side.folder) || w.side_project != o.request.project { return false }
+    let .Some(stop) = split_index(w, draft.route) else { return false }
+    let .Some(j) = stop.tab else { return false }
+    if w.tabs[j].kind != "side" || w.tabs[j].folder != side.folder { return false }
+    let old = draft.route.clone()
+    let active = s.workspace == .Some(i) && s.tab == .Some(j) && s.reader.wanted == old && !s.bots
+    let progress = if reply.delivery == "accepted" { Progress.Accepted } else if reply.delivery == "blocked" { Progress.Blocked } else { Progress.Unknown }
+    let send = Submission {
+        session: side.id.clone()
+        ticket: o.request.ticket.clone()
+        text: o.request.text.clone()
+        files: o.request.files.clone()
+        retry: false
+    }
+    s.drafts[index].delivery = .Some(Outgoing { request: move send, progress })
+    s.drafts[index].route = side.id.clone()
+    s.drafts[index].side_model = .None
+    s.navigation.workspaces[i].tabs[j] = side.clone()
+    s.navigation.launch = reply.next.clone()
+    s.opening = .None
+    promote_side(mut s, i, reply.key, old, side.id)
+    if active {
+        let split = std.mem.replace(mut s.split, .None)
+        request(mut s)
+        if split is .Some(pair) && pair.selected == side.id {
+            s.split = .Some(move pair)
+        }
+        s.focus_launch = .Some(s.generation)
+    }
+    true
+}
+
+priv fn promote_side(mut s: State, i: u64, workspace: str, old: str, route: str) {
+    for j in 0..s.navigation.workspaces[i].tabs.len() {
+        if s.navigation.workspaces[i].tabs[j].return_to == old {
+            s.navigation.workspaces[i].tabs[j].return_to = route.clone()
+        }
+    }
+    for j in 0..s.visits.items.len() {
+        let entry = s.visits.items[j]
+        if entry.workspace == workspace && entry.tab is .Some(tab) && tab == old {
+            s.visits.items[j].tab = .Some(route.clone())
+        }
+    }
+    for j in 0..s.layouts.len() {
+        if s.layouts[j].workspace != workspace { continue }
+        if s.layouts[j].anchor == old { s.layouts[j].anchor = route.clone() }
+        if s.layouts[j].companion == old { s.layouts[j].companion = route.clone() }
+        if s.layouts[j].selected == old { s.layouts[j].selected = route.clone() }
+    }
+    if std.mem.replace(mut s.split, .None) is .Some(pair) {
+        if pair.workspace == workspace {
+            if pair.anchor == old { pair.anchor = route.clone() }
+            if pair.selected == old { pair.selected = route.clone() }
+            if pair.peer.wanted == old { pair.peer = Reader { wanted: route.clone() } }
+        }
+        s.split = .Some(move pair)
+    }
+}

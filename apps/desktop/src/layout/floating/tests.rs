@@ -159,6 +159,63 @@ fn default_cascade_drag_limits_edge_snapping_and_small_windows_match_the_host() 
 }
 
 #[test]
+fn resize_grips_leave_the_header_and_content_clear_between_the_corners() {
+    let grips = Frame {
+        x: 130.,
+        y: 75.,
+        width: 320.,
+        height: 200.,
+    }
+    .resize_grips();
+    let hits = |x: f32, y: f32| {
+        grips
+            .iter()
+            .filter(|(_, zone)| {
+                x >= zone.x && x < zone.x + zone.width && y >= zone.y && y < zone.y + zone.height
+            })
+            .map(|(handle, _)| *handle)
+            .collect::<Vec<_>>()
+    };
+    for (x, y, handle) in [
+        (13.5, 13.5, Handle(-1, -1)),
+        (306., 5., Handle(1, -1)),
+        (5., 186., Handle(-1, 1)),
+        (306., 186., Handle(1, 1)),
+        (14., 5.5, Handle(0, -1)),
+        (305.5, 194., Handle(0, 1)),
+        (5.5, 14., Handle(-1, 0)),
+        (314., 185.5, Handle(1, 0)),
+    ] {
+        assert_eq!(hits(x, y), [handle], "at ({x}, {y})");
+    }
+    for (x, y) in [(14., 6.), (306., 14.), (6., 80.), (305.5, 193.5)] {
+        assert!(hits(x, y).is_empty(), "at ({x}, {y})");
+    }
+}
+
+#[test]
+fn moves_translate_the_pressed_frame_before_clamping_to_a_smaller_workspace() {
+    let start = Frame {
+        x: 520.,
+        y: 210.,
+        width: 400.,
+        height: 480.,
+    };
+    let smaller = Size {
+        width: 800.,
+        height: 620.,
+    };
+    assert_eq!(
+        start.drag(Handle::MOVE, -25., -36., smaller),
+        Frame {
+            x: 388.,
+            y: 128.,
+            ..start
+        }
+    );
+}
+
+#[test]
 fn resizing_from_any_edge_keeps_the_opposite_edge_fixed_and_respects_minimum_size() {
     for hx in -1..=1 {
         for hy in -1..=1 {

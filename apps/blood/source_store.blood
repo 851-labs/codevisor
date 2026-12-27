@@ -4,7 +4,6 @@ struct SourceShelf {
     docs: Vec<SourceFile> = []
     serial: u64 = 0
     interaction: SourceInteraction = SourceInteraction {}
-    closing: Option<SourceClose> = .None
     save: Option<SourceSave> = .None
 }
 

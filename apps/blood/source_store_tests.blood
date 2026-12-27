@@ -41,13 +41,13 @@ test "aliases share a draft within its verified workspace and closing the last a
     assert source_text(s, "draft") == "my draft" && s.sources.docs.len() == 1
     let cmds = ui.Cmds.new<Msg>()
     close_document(mut s, "w", "file:notes", mut cmds)
-    assert s.sources.closing is .None && s.tab == .Some(0)
+    assert s.closing is .None && s.tab == .Some(0)
     close_document(mut s, "w", "preview:9", mut cmds)
-    assert s.sources.closing is .Some && s.navigation.workspaces[0].tabs.len() == 1
-    resolve_source_close(mut s, false, mut cmds)
-    assert s.sources.closing is .None && source_text(s, "draft") == "my draft"
+    assert s.closing is .Some && s.navigation.workspaces[0].tabs.len() == 1
+    resolve_close(mut s, false, mut cmds)
+    assert s.closing is .None && source_text(s, "draft") == "my draft"
     close_document(mut s, "w", "preview:9", mut cmds)
-    resolve_source_close(mut s, true, mut cmds)
+    resolve_close(mut s, true, mut cmds)
     assert s.navigation.workspaces[0].tabs.is_empty() && s.sources.docs.is_empty()
 }
 
@@ -64,7 +64,7 @@ test "new content replaces a clean buffer but flags a disagreement with local ed
     assert s.sources.docs[0].conflict && s.sources.docs[0].unsaved()
     let cmds = ui.Cmds.new<Msg>()
     confirm_revert(mut s, 0, mut cmds)
-    resolve_source_close(mut s, true, mut cmds)
+    resolve_close(mut s, true, mut cmds)
     assert source_text(s, "") == "tomorrow" && !s.sources.docs[0].conflict
     assert !unsaved_sources(s, "w") && s.sources.docs[0].buffer.doc.undo_len() == 0
 }
@@ -116,14 +116,14 @@ test "cancel is focused by default and an obsolete discard confirmation cannot d
     let app = editing_app("start")
     app.input(.Commit { text: "more " })
     app.command('w')
-    assert app.s.sources.closing is .Some && app.scene.focused() == source_cancel()
+    assert app.s.closing is .Some && app.scene.focused() == discard_cancel()
     app.input(.Key { key: .Escape })
-    assert app.s.sources.closing is .None
+    assert app.s.closing is .None
     assert app.scene.focused() == app.field && app.value() == "more start"
     app.command('w')
     assert app.s.sources.docs[0].buffer.replace("next ")
     let cmds = ui.Cmds.new<Msg>()
-    resolve_source_close(mut app.s, true, mut cmds)
+    resolve_close(mut app.s, true, mut cmds)
     assert app.value() == "more next start"
     assert app.s.navigation.workspaces[0].tabs.len() == 1
 }

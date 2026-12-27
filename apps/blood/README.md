@@ -71,7 +71,9 @@ To launch directly into an open file, use `node apps/blood/dev.mjs run --worktre
 
 Use ⌘T to open New Tab in the current workspace. In an eligible chat or kept file, ⌘D opens the picker on the right and ⇧⌘D opens it below. Filter by typing, move with the arrows and press Return to choose. Escape clears the search or goes back one level. ⌘W closes the picker.
 
-Choose **File** to browse the current checkout or **Side Chat** to switch to another existing chat. A standalone picker also lists existing browser and terminal summaries when available. These choices work locally and leave server tabs unchanged.
+Choose **Side Chat** to start a separate draft in the workspace’s verified checkout. Switching panes keeps its text, files, model and reasoning level. ⌘W asks before discarding unsent work. Drafts live in this window. **Open Chat** lists existing chats, and **File** browses the checkout. The standalone picker can also show existing browser and terminal summaries.
+
+Side Chat is draft-only in read-only mode. With `--live`, the first Send creates a deferred session in the existing workspace and queues the prompt. It keeps the main chat and uses the current checkout, including a registered managed worktree. Retry first checks for an existing session. Blood checks ownership before each write, but the server can still change between the check and the write.
 
 To read two tabs together, open ⌘K in a local chat or file and choose **Split Right with** or **Split Below with**. The command lists other open files in the same workspace and checkout. Keep a temporary file open first. Drag the divider or use its accessibility controls to resize. Click a pane or press ⌥⌘[ or ⌥⌘] to move focus. The pane actions menu offers swap, rotation and separation.
 
@@ -174,7 +176,7 @@ node apps/blood/dev.mjs frame --output tmp/evidence/new.png
 node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply.png
 ```
 
-Add `--new-tab tab`, `--new-tab right` or `--new-tab below` to a worktree chat or file frame to capture the focused picker. These options use the window’s local layout.
+Add `--new-tab tab`, `--new-tab right` or `--new-tab below` to a worktree chat or file frame to capture the focused picker. Use `--side-chat tab`, `--side-chat right` or `--side-chat below` instead to show an empty draft in a verified workspace. These frames use a local layout and never start a session.
 
 To capture a chat beside a file, use `node apps/blood/dev.mjs frame --worktree --tab "$SESSION_ID" --split-with "file:$PANE_ID" --output tmp/evidence/split-blood.png`. For two files, replace the session ID with `file:$LEFT_PANE_ID`. Choose distinct tabs in the same checkout. The left pane starts focused. You can combine this with `--inspector`, `--hide-sidebar` and `--variant`.
 

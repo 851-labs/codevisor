@@ -6,6 +6,7 @@ import { priorEcho, promptEcho, recordedPrompt, validReceipt } from "./delivery-
 import { checkoutIdentity, destination } from "./delivery-rules.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
+import { MissingAttachment } from "./upload-rules.mjs"
 
 export { echoed } from "./delivery-echo.mjs"
 export { plainPrompt } from "./prompt-input.mjs"
@@ -53,6 +54,28 @@ export class Delivery {
     if (this.#latest.has(route.id)) throw new Error("Chat already open")
     this.#latest.set(route.id, { route, ticket, checkout, verify })
     return this.submit({ session: route.id, ticket, text, files, retry: false })
+  }
+
+  async retainOpening(route, ticket) {
+    const entry = this.#latest.get(route.id)
+    if (
+      entry?.route !== route ||
+      entry.ticket !== ticket ||
+      entry.working ||
+      entry.body ||
+      !entry.verify
+    )
+      return false
+    try {
+      const { navigation, page, queue } = await this.#read(route)
+      entry.verify(navigation, page, queue)
+      if (!isDeepStrictEqual(entry.checkout, checkoutIdentity(route.root)))
+        throw new Error("Checkout replaced")
+      return this.#latest.get(route.id) === entry
+    } catch {
+      if (this.#latest.get(route.id) === entry) this.#latest.delete(route.id)
+      return false
+    }
   }
 
   async reconcile(route, page, older) {
@@ -153,7 +176,14 @@ export class Delivery {
     try {
       entry.accepted = await this.#deliver(entry)
       return entry.accepted ? "accepted" : "unknown"
-    } catch {
+    } catch (error) {
+      if (error instanceof MissingAttachment && !entry.bot && !retry && entry.body?.attachments) {
+        const index = entry.body.attachments.findIndex((ref) => ref.fileId === error.fileId)
+        if (index >= 0) {
+          this.#files.forgetUpload(input.files[index], error.fileId)
+          entry.body = undefined
+        }
+      }
       return entry.body ? "unknown" : "blocked"
     } finally {
       if (!entry.body) entry.input = undefined

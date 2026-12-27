@@ -1,0 +1,46 @@
+namespace codevisor
+
+priv fn side_busy(s: State, i: u64) -> bool {
+    preparing_files(s, .Some(i)) || (s.opening is .Some(o) && o.target == .Some(i))
+}
+
+fn unsent_sides(s: State) -> bool {
+    for i in 0..s.drafts.len() {
+        let d = s.drafts[i]
+        if d.route.starts_with("side-draft:") && (side_busy(s, i) || d.field.doc.len() > 0 || !d.field.files.is_empty()) {
+            return true
+        }
+    }
+    false
+}
+
+fn keep_side(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !route.starts_with("side-draft:") { return true }
+    for i in 0..s.drafts.len() {
+        let d = s.drafts[i]
+        if d.route != route || d.workspace != workspace { continue }
+        if side_busy(s, i) { return true }
+        if d.field.doc.len() == 0 && d.field.files.is_empty() {
+            s.drafts[i] = ChatDraft { route: "" }
+            return false
+        }
+        s.closing = .Some(PendingClose {
+            workspace: workspace.clone(), route: route.clone(), name: "New Chat"
+            origin: s.commands.origin, generation: s.generation
+            target: .Side { draft: i, revision: d.field.doc.rev(), files: d.field.files.clone() }
+        })
+        cmds.focus(discard_cancel())
+        return true
+    }
+    false
+}
+
+fn discard_side(mut s: State, workspace: str, route: str, i: u64, revision: u64, files: Vec<str>) -> bool {
+    if i >= s.drafts.len() || !route.starts_with("side-draft:") || side_busy(s, i) { return false }
+    let d = s.drafts[i]
+    if d.route != route || d.workspace != workspace || d.field.doc.rev() != revision || d.field.files.len() != files.len() { return false }
+    for k in 0..files.len() { if d.field.files[k] != files[k] { return false } }
+    for id in files { free_attachment(mut s.attachments, id) }
+    s.drafts[i].field = Prompt {}
+    true
+}

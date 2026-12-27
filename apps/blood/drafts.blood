@@ -6,6 +6,7 @@ struct ChatDraft {
     bot_scope: str = ""
     field: Prompt = Prompt.new("")
     delivery: Option<Outgoing> = .None
+    side_model: Option<DraftModel> = .None
 }
 
 priv fn bot_scope(s: State) -> str {
@@ -17,6 +18,7 @@ priv fn bot_scope(s: State) -> str {
 }
 
 fn switch_draft(mut s: State) {
+    defer switch_side_scope(mut s)
     s.active_draft = .None
     if is_archive(s) || s.reader.wanted.is_empty() || viewing_file(s) || choosing_tab(s) { return }
     let scope = bot_scope(s)
@@ -35,6 +37,9 @@ fn switch_draft(mut s: State) {
 fn editable(s: State, target: Option<u64>, revision: Option<u64>) -> bool {
     if is_archive(s) || s.active_draft != target || (s.bots && target is .None) { return false }
     if target is .Some(i) {
+        if side_index(s) == target {
+            return revision is .None || revision == .Some(s.drafts[i].field.doc.rev())
+        }
         let .Some(reply) = s.reader.reply else { return false }
         if i >= s.drafts.len() || !reply.ok || reply.route != s.reader.wanted || reply.route != s.drafts[i].route { return false }
         if s.bots {
@@ -55,15 +60,21 @@ fn edit_draft(mut s: State, target: Option<u64>, change: ui.FieldChange) {
     }
 }
 
+fn dock_padding(s: State, target: Option<u64>, extra: f32) -> ui.Insets {
+    let strip = minimum_strip(s, launch_field(s, target), target)
+    ui.Insets { bottom: std.num.clamp(extra - strip, 0.0, 15.0) }
+}
+
 fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
     let draft = pane_draft(s, reply.route)
     let .Some(i) = draft else { return }
     let passive = s.active_draft != draft
-    let pad = ui.Insets { bottom: 15.0 }
+    let link: f32 = if passive || s.link_target.is_empty() { 0.0 } else { 32.0 }
+    let extra = pane_room(s, v.height(), passive) - 90.0 - link
+    let pad = dock_padding(s, draft, extra)
     v.col("draft-${i}", ui.Box { w: .Fixed(width + 2.0), h: .Hug, pad }) { mut v =>
-        let link: f32 = if passive || s.link_target.is_empty() { 0.0 } else { 32.0 }
-        let room = pane_room(s, v.height(), passive) - 90.0 - pad.bottom - 10.0 - link
-        let layout = attached_layout(s, mut v, s.drafts[i].field, width + 2.0, room)
+        let layout = attached_layout(s, mut v, draft, width + 2.0, extra - pad.bottom - 10.0)
+        layout.trim = std.num.clamp(layout.extra - extra, 0.0, 14.0)
         composer(s, s.drafts[i].field, layout, mut v, passive)
     }
 }

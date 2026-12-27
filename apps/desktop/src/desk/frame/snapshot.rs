@@ -42,16 +42,20 @@ impl Desk {
         if let Some(id) = spec.archive {
             return self.open_archive_frame(id, window, cx);
         }
-        if let Some(right) = spec.split_with {
-            return self.open_split_frame(spec, right, window, cx);
+        if let Some(right) = spec.file_layout() {
+            self.open_split_frame(spec, right, window, cx)?;
+        } else if let Some(tab) = spec.tab_layout() {
+            self.open_new_tab_frame(spec, tab, window, cx)?;
+        } else {
+            self.select_destination(None, window, cx);
+            if spec.sidebar_drawer {
+                self.panel_visibility(Side::Sidebar, true, window, cx);
+            }
+            return Ok(());
         }
-        if let Some(placement) = spec.new_tab {
-            return self.open_new_tab_frame(spec, placement, window, cx);
-        }
-
-        self.select_destination(None, window, cx);
-        if spec.sidebar_drawer {
-            self.panel_visibility(Side::Sidebar, true, window, cx);
+        if spec.sidebar {
+            self.refresh_sections(cx);
+            self.refresh_updates(cx);
         }
         Ok(())
     }

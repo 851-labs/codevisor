@@ -50,10 +50,10 @@ impl Desk {
         }
         let ready = if let Some(id) = spec.archive {
             self.archive_frame_ready(spec, id, window, cx)?
-        } else if let Some(right) = spec.split_with {
+        } else if let Some(right) = spec.file_layout() {
             self.split_frame_ready(spec, right, window, cx)?
-        } else if let Some(placement) = spec.new_tab {
-            self.new_tab_frame_ready(spec, placement, window, cx)?
+        } else if let Some(tab) = spec.tab_layout() {
+            self.new_tab_frame_ready(spec, tab, window, cx)?
         } else if spec.bots {
             self.bots_frame_ready(spec, window, cx)? && self.bot_draft_ready(draft, window, cx)?
         } else {

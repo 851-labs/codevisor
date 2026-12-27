@@ -9,6 +9,30 @@ import { frameInput, frameOptions } from "../dev-frame.mjs"
 const local = { origin: "http://127.0.0.1:48923", pid: 27, bootId: "this-run" }
 const session = "aa7a394c-fe11-49c9-85c2-02d426d269fe"
 const file = "7267A7F6-83CF-485B-B134-E5C41B88DA77"
+const placements = [
+  ["--new-tab", "newTab"],
+  ["--side-chat", "sideChat"]
+]
+
+for (const [mode, field] of placements) {
+  test(`${mode} keeps its placement and original chat or file on the base frame`, (t) => {
+    checkPlacements(t, mode, field)
+  })
+  test(`${mode} shares one worktree and inspector request across display variants`, (t) => {
+    checkVariants(t, mode, field)
+  })
+  test(`${mode} requires one worktree, one chat or file UUID and one placement`, () => {
+    checkTarget(mode)
+  })
+  test(`${mode} rejects competing actions before looking up the worktree or reading input`, () => {
+    checkConflicts(mode)
+  })
+}
+
+test("a Side Chat and the New Tab picker cannot both be selected", () => {
+  const args = ["--worktree", "--tab", session, "--side-chat=tab", "--new-tab=right"]
+  assert.throws(() => frameOptions(args, assert.fail), /--new-tab .*--side-chat/)
+})
 
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), "new-tab-frame-"))
@@ -18,32 +42,33 @@ function fixture(t) {
   return { directory, output, options }
 }
 
-test("a New Tab placement and its original chat or file travel with the base frame", (t) => {
+function checkPlacements(t, mode, field) {
   const { options } = fixture(t)
   for (const placement of ["tab", "right", "below"]) {
-    const chat = options("--tab", session, `--new-tab=${placement}`)
-    const source = options("--new-tab", placement, `--tab=file:${file}`)
+    const chat = options("--tab", session, `${mode}=${placement}`)
+    const source = options(mode, placement, `--tab=file:${file}`)
     for (const [frame, tabId, fileId] of [
       [chat, session, undefined],
       [source, undefined, file]
     ]) {
       const request = JSON.parse(frameInput(frame, {}, -1))
-      assert.equal(request.newTab, placement)
+      assert.equal(request[field], placement)
       assert.equal(request.tab, tabId)
       assert.equal(request.file, fileId)
       assert.equal(request.splitWith, undefined)
+      assert.equal(request.floatWith, undefined)
       assert.equal(request.sidebar, true)
       assert.equal(request.inspector, false)
     }
   }
-})
+}
 
-test("New Tab shares one worktree and inspector request across display variants", (t) => {
+function checkVariants(t, mode, field) {
   const { directory, output, options } = fixture(t)
   const frame = options(
     "--tab",
     `file:${file}`,
-    "--new-tab",
+    mode,
     "below",
     "--hide-sidebar",
     "--inspector",
@@ -62,7 +87,7 @@ test("New Tab shares one worktree and inspector request across display variants"
     pid: 27,
     bootId: "this-run",
     file,
-    newTab: "below",
+    [field]: "below",
     sidebar: false,
     inspector: true,
     tools: false,
@@ -91,33 +116,36 @@ test("New Tab shares one worktree and inspector request across display variants"
       }
     ]
   })
-})
+}
 
 function worktreeOptions(...flags) {
   return frameOptions(["--worktree", ...flags], local)
 }
 
-test("New Tab requires one worktree, one chat or file UUID and one placement", () => {
-  const chat = ["--tab", session, "--new-tab", "tab"]
+function checkTarget(mode) {
+  const chat = ["--tab", session, mode, "tab"]
   assert.throws(() => frameOptions(chat, local), /--worktree/)
   assert.throws(() => frameOptions(["--worktree", ...chat], undefined), /--worktree/)
-  assert.throws(() => worktreeOptions("--new-tab=right"), /--new-tab requires one --tab/)
+  assert.throws(() => worktreeOptions(`${mode}=right`), new RegExp(`${mode} requires one --tab`))
   assert.throws(() => worktreeOptions(...chat, "--worktree"), /--worktree once/)
   assert.throws(() => worktreeOptions(...chat, `--tab=file:${file}`), /one --tab/)
-  assert.throws(() => worktreeOptions(...chat, "--new-tab=below"), /--new-tab once/)
-  assert.throws(() => worktreeOptions("--tab", session, "--new-tab"), /--new-tab/)
-  assert.throws(() => worktreeOptions("--tab", `archive:${file}`, "--new-tab=right"), /--new-tab/)
+  assert.throws(() => worktreeOptions(...chat, `${mode}=below`), new RegExp(`${mode} once`))
+  assert.throws(() => worktreeOptions("--tab", session, mode), new RegExp(mode))
+  assert.throws(() => worktreeOptions("--tab", `archive:${file}`, mode, "right"), new RegExp(mode))
   for (const value of ["", "left", "down", "RIGHT", "below ", `file:${file}`]) {
-    assert.throws(() => worktreeOptions("--tab", session, `--new-tab=${value}`), /--new-tab/)
+    const args = ["--worktree", "--tab", session, `${mode}=${value}`]
+    assert.throws(() => frameOptions(args, assert.fail), new RegExp(mode))
   }
   for (const tab of ["", "file:", "file:note.rs", `chat:${session}`, session.replaceAll("-", "")]) {
-    assert.throws(() => worktreeOptions("--tab", tab, "--new-tab=tab"), /UUID for --tab/)
+    const args = ["--worktree", "--tab", tab, `${mode}=tab`]
+    assert.throws(() => frameOptions(args, assert.fail), /UUID for --tab/)
   }
-})
+}
 
-test("New Tab rejects competing actions before looking up the worktree or reading input", () => {
+function checkConflicts(mode) {
   for (const [flag, ...args] of [
     ["--split-with", `file:${file}`],
+    ["--float-with", `file:${file}`],
     ["--preview"],
     ["--go-to-line"],
     ["--find-stdin"],
@@ -147,11 +175,11 @@ test("New Tab rejects competing actions before looking up the worktree or readin
   ]) {
     const fileOnly = flag === "--preview" || flag === "--go-to-line"
     const target = fileOnly ? `file:${file}` : session
-    const request = ["--worktree", "--new-tab=right", "--tab", target, flag, ...args]
-    assert.throws(() => frameOptions(request, assert.fail), new RegExp(`--new-tab .*${flag}`))
+    const request = ["--worktree", `${mode}=right`, "--tab", target, flag, ...args]
+    assert.throws(() => frameOptions(request, assert.fail), new RegExp(`${mode} .*${flag}`))
   }
   assert.throws(
-    () => frameOptions(["--settings", "--new-tab=tab"], assert.fail),
-    /--settings .*--new-tab/
+    () => frameOptions(["--settings", `${mode}=tab`], assert.fail),
+    new RegExp(`--settings .*${mode}`)
   )
-})
+}

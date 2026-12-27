@@ -33,7 +33,9 @@ fn composer_tools(s: State, field: Prompt, width: f32, inset: f32, send: str, mu
     }
     v.row("tools", ui.Box { h: .Fixed(TOOL_BUTTON), align: .Center }) { mut v =>
         pick_control(s, mut v)
-        if passive && s.split is .Some(pair) && pair.peer.reply is .Some(other) {
+        if passive && s.split is .Some(side) && side.peer.wanted.starts_with("side-draft:") {
+            passive_side_model(s, tools, mut v)
+        } else if passive && s.split is .Some(pair) && pair.peer.reply is .Some(other) {
             session_options(s, other, tools, mut v)
         } else if s.active_draft is .Some && s.reader.reply is .Some(reply) {
             session_options(s, reply, tools, mut v)

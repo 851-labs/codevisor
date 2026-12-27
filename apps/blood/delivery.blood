@@ -32,6 +32,10 @@ fn ready_prompt(s: State, i: u64) -> bool {
 }
 
 fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
+    if side_index(s) == .Some(i) {
+        start_side(mut s, i, revision, ticket, mut cmds)
+        return
+    }
     if !ready_prompt(s, i) || s.drafts[i].field.doc.rev() != revision { return }
     if !(s.reader.reply is .Some(page) && page.ticket == ticket) { return }
     let request = Submission {

@@ -25,7 +25,7 @@ fn split_index(w: Workspace, route: str) -> Option<Stop> {
         let tab = w.tabs[i]
         if tab.id != route { continue }
         if found is .Some || tab.temporary || tab.unsupported || tab.folder.is_empty() ||
-            (tab.kind != "file" && tab.kind != "chat" && tab.kind != "new-tab") { return .None }
+            (tab.kind != "file" && tab.kind != "chat" && tab.kind != "new-tab" && tab.kind != "side") { return .None }
         found = .Some(Stop { tab: .Some(i) })
     }
     found
@@ -64,11 +64,12 @@ fn split_peer(s: State) -> Option<Stop> {
 priv fn resting(s: State) -> bool {
     !s.peer_load.pending && !s.activity.read.pending && !s.reader.superseded &&
         s.reader.earlier.is_empty() && s.flight is .None && s.sources.save is .None &&
-        s.sources.closing is .None && s.sources.interaction.marked.is_empty() && !showing_picture(s)
+        s.closing is .None && s.sources.interaction.marked.is_empty() && !showing_picture(s)
 }
 
 fn can_split(s: State) -> bool {
     if !resting(s) || s.split is .Some || stable_pane(s) is .None { return false }
+    if side_index(s) is .Some { return true }
     let .Some(page) = s.reader.reply else { return false }
     page.ok && page.route == s.reader.wanted && !page.archived && page.bot_scope.is_empty() &&
         (!viewing_file(s) || source_index(s) is .Some)
@@ -117,7 +118,7 @@ fn focus_other(mut s: State, refresh: bool) -> bool {
     s.reader = std.mem.replace(mut pair.peer, move previous)
     s.activity = std.mem.replace(mut pair.activity, move activity)
     s.reader.scheduled = false
-    if refresh && !viewing_file(s) { s.reader.refresh = true }
+    if refresh && !viewing_file(s) && side_index(s) is .None { s.reader.refresh = true }
     pair.second = !pair.second
     pair.selected = s.reader.wanted.clone()
     s.split = .Some(move pair)

@@ -132,7 +132,7 @@ fn pane_at(s: State, i: u64, step: Step) -> Option<Stop> {
 fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
     if !s.peer_load.pending {
         let .Some(pair) = s.split else { return false }
-        if pair.peer.blank is .Some || pair.peer.reply is .Some || split_peer(s) is .None || !resting_pair(s) { return false }
+        if pair.peer.wanted.starts_with("side-draft:") || pair.peer.blank is .Some || pair.peer.reply is .Some || split_peer(s) is .None || !resting_pair(s) { return false }
         s.peer_load = Reader { wanted: pair.peer.wanted.clone() }
     }
     pump(mut s.peer_load, requests, replies, tick, mut cmds)
@@ -161,5 +161,5 @@ priv fn resting_pair(s: State) -> bool {
 }
 
 fn ready_pane(r: Reader) -> bool {
-    r.blank is .Some || (r.reply is .Some(page) && page.ok && page.route == r.wanted && !page.archived && page.bot_scope.is_empty())
+    r.wanted.starts_with("side-draft:") || r.blank is .Some || (r.reply is .Some(page) && page.ok && page.route == r.wanted && !page.archived && page.bot_scope.is_empty())
 }

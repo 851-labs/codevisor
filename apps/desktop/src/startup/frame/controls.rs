@@ -7,20 +7,16 @@ use serde::{Deserialize, Deserializer};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NewTab {
-    Tab,
-    Right,
-    Below,
+pub(crate) enum FileLayout {
+    Split(uuid::Uuid),
+    Float(uuid::Uuid),
 }
 
-pub(super) fn new_tab<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NewTab>, D::Error> {
-    match String::deserialize(input)?.as_str() {
-        "tab" => Ok(Some(NewTab::Tab)),
-        "right" => Ok(Some(NewTab::Right)),
-        "below" => Ok(Some(NewTab::Below)),
-        _ => Err(serde::de::Error::custom(
-            "Choose --new-tab tab, right or below.",
-        )),
+impl FileLayout {
+    pub(crate) fn pane(self) -> uuid::Uuid {
+        match self {
+            Self::Split(pane) | Self::Float(pane) => pane,
+        }
     }
 }
 
@@ -98,7 +94,21 @@ impl Frame {
     }
 
     pub(super) fn changes_layout(&self) -> bool {
-        self.split_with.is_some() || self.new_tab.is_some()
+        self.file_layout().is_some() || self.tab_layout().is_some()
+    }
+
+    pub(crate) fn file_layout(&self) -> Option<FileLayout> {
+        self.split_with
+            .map(FileLayout::Split)
+            .or_else(|| self.float_with.map(FileLayout::Float))
+    }
+
+    pub(crate) fn sidebar_visible(&self) -> bool {
+        self.sidebar && (self.width >= Desk::SIDEBAR_DOCK_WIDTH || self.sidebar_drawer)
+    }
+
+    pub(crate) fn has_draft(&self) -> bool {
+        self.draft.is_some() || self.attachment.is_some()
     }
 
     pub(crate) fn wants_overlay(&self) -> bool {
@@ -196,22 +206,27 @@ impl Frame {
     }
 
     fn validate_layout(&self) -> Result<()> {
-        ensure!(
-            self.new_tab.is_none() || self.split_with.is_none(),
-            "--new-tab cannot be used with --split-with."
-        );
-        let mode = if self.new_tab.is_some() {
-            "--new-tab"
-        } else {
-            "--split-with"
+        let mode = match (
+            self.split_with,
+            self.float_with,
+            self.new_tab,
+            self.side_chat,
+        ) {
+            (Some(_), None, None, None) => "--split-with",
+            (None, Some(_), None, None) => "--float-with",
+            (None, None, Some(_), None) => "--new-tab",
+            (None, None, None, Some(_)) => "--side-chat",
+            _ => anyhow::bail!(
+                "Choose only one of --split-with, --float-with, --new-tab or --side-chat."
+            ),
         };
         let primary = self
             .tab
             .xor(self.file)
             .with_context(|| format!("{mode} requires one chat or file tab."))?;
         ensure!(
-            Some(primary) != self.split_with,
-            "Choose distinct IDs for --tab and --split-with."
+            Some(primary) != self.file_layout().map(FileLayout::pane),
+            "Choose distinct IDs for --tab and {mode}."
         );
         ensure!(
             self.plain_content()
