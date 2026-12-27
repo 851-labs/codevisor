@@ -5,6 +5,7 @@ import { discoverModels } from "./discovery.mjs"
 import { documentRoute, documentTab, documentRequest } from "./documents.mjs"
 import { harnessPanel } from "./harness-panel.mjs"
 import { chatCheckout, Inspector } from "./inspector.mjs"
+import { frameCapabilities } from "./launch-config.mjs"
 import { chatPictures } from "./picture-sources.mjs"
 import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
@@ -267,7 +268,8 @@ export function hasSandboxChoices(listing) {
   })
 }
 
-export async function worktree(repo, { live = false, manageHarnesses = false } = {}) {
+export async function worktree(repo, { live = false, manageHarnesses = false, frame } = {}) {
+  if (frame && (live || manageHarnesses)) throw new Error("Frames require a read-only worktree")
   const record = worktreeRecord(repo)
   const before = await verify(record)
   const [navigation, sections, profiles] = await Promise.all([
@@ -322,6 +324,16 @@ export async function worktree(repo, { live = false, manageHarnesses = false } =
     stop.signal.throwIfAborted()
     return data
   }
+  async function checkedRead(path) {
+    stop.signal.throwIfAborted()
+    await checkMachine()
+    const ms = path.startsWith("capabilities") ? 45000 : 7000
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(ms)])
+    const data = await read(record.port, path, 16 * 1024 * 1024, signal)
+    await checkMachine()
+    stop.signal.throwIfAborted()
+    return data
+  }
   let catalog
   let actions
   if (live) {
@@ -337,16 +349,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false } =
       projectNavigation,
       verifyTab,
       catalog: () => catalog,
-      async get(path) {
-        stop.signal.throwIfAborted()
-        await checkMachine()
-        const ms = path.startsWith("capabilities") ? 45000 : 7000
-        const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(ms)])
-        const data = await read(record.port, path, 16 * 1024 * 1024, signal)
-        await checkMachine()
-        stop.signal.throwIfAborted()
-        return data
-      },
+      get: checkedRead,
       async post(path, body) {
         stop.signal.throwIfAborted()
         await checkMachine()
@@ -368,16 +371,12 @@ export async function worktree(repo, { live = false, manageHarnesses = false } =
     })
   }
   const delivery = actions?.delivery
-  const models = discoverModels(async () => {
-    await checkMachine()
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(45000)])
-    const capabilities = await read(record.port, "capabilities", 16 * 1024 * 1024, signal)
-    await checkMachine()
-    return projectCatalog(capabilities)
-  })
+  const models = frame
+    ? undefined
+    : discoverModels(async () => projectCatalog(await checkedRead("capabilities")))
   function refresh() {
     catalog = undefined
-    models.refresh()
+    models?.refresh()
   }
   async function saveHarness(path, body) {
     if (!manageHarnesses || path !== "sync/harnesses") throw new Error("Read-only worktree")
@@ -412,6 +411,10 @@ export async function worktree(repo, { live = false, manageHarnesses = false } =
   })
   async function open(id) {
     if (id === "@harnesses" || id === "@harness-refresh") return harnesses.list(id)
+    if (id === "@models" && frame) {
+      const result = await frameCapabilities(checkedRead, frame)
+      return { route: id, ok: true, catalog: projectCatalog(result) }
+    }
     if (id === "@models") {
       const reply = models()
       if (!reply.waiting && reply.ok) {

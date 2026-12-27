@@ -31,7 +31,8 @@ impl Desk {
             if target.is_none() {
                 let routes = worktree_routes(&self.client, &self.machine)?;
                 self.set_routes(routes, &[], window, cx);
-                self.home.update(cx, |home, cx| home.reload(cx));
+                self.home
+                    .update(cx, |home, cx| home.load_frame_models(spec, cx));
             }
             self.visible = true;
             self.state.sidebar = spec.sidebar;

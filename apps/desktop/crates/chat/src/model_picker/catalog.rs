@@ -78,12 +78,19 @@ impl Catalog {
             || !self.current()
             || cap.inspection_failed
             || !cap.harness.available()
+            || !cap.harness.unambiguous_account()
         {
             return None;
         }
         let mut fields = cap.config_options.iter().filter(|field| field.model());
         let field = fields.next()?;
         if fields.next().is_some()
+            || cap
+                .config_options
+                .iter()
+                .filter(|option| option.id == field.id)
+                .count()
+                != 1
             || field
                 .options
                 .iter()

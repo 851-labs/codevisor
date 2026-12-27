@@ -25,10 +25,10 @@ impl Launcher {
         self.request_models(query, false, cx);
     }
 
-    fn request_models(
+    pub(in crate::launch) fn request_models(
         &mut self,
         query: impl Future<Output = anyhow::Result<Catalog>> + Send + 'static,
-        preferred: bool,
+        retry_full: bool,
         cx: &mut Context<Self>,
     ) {
         let ready = ModelPreferences::ready(cx);
@@ -45,7 +45,7 @@ impl Launcher {
                     return;
                 }
                 match result {
-                    Err(_) if preferred => this.load_directory(cx),
+                    Err(_) if retry_full => this.load_directory(cx),
                     Err(e) => this.error = Some(format!("{e:#}")),
                     Ok(catalog) if !catalog.current() => this.catalog.invalidate(),
                     Ok(catalog) => {

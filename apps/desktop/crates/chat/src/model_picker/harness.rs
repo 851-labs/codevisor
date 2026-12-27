@@ -43,6 +43,19 @@ impl Harness {
             && self.desired_enabled.unwrap_or(self.readiness.is_some())
     }
 
+    #[cfg(feature = "ui-frames")]
+    pub(super) fn unambiguous_account(&self) -> bool {
+        let Some(auth) = &self.auth else { return true };
+        let mut active = auth.accounts.iter().filter(|account| account.is_active);
+        let selected = active.next().map(|account| account.id.as_str());
+        let pinned = auth.active_account_id.as_deref();
+        active.next().is_none()
+            && selected.zip(pinned).is_none_or(|(a, b)| a == b)
+            && selected.or(pinned).is_none_or(|id| {
+                !id.is_empty() && id.trim() == id && !id.chars().any(char::is_control)
+            })
+    }
+
     pub fn same_account(&self, other: &Self) -> bool {
         self.active_id() == other.active_id()
     }

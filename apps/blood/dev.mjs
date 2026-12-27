@@ -112,6 +112,7 @@ if (["check", "test", "lint"].includes(command)) {
     if (values.worktree) {
       const { worktree } = await import("./worktree.mjs")
       client = await worktree(repo, {
+        frame: command === "frame" ? values : undefined,
         live: command === "run" && values.live === true,
         manageHarnesses: command === "run" && values["manage-harnesses"] === true
       })

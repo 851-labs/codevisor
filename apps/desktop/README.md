@@ -76,7 +76,7 @@ Pass `--timings` to `frame` to print elapsed milliseconds for connection, initia
 
 For matching New Chat frames in both clients, pass `--harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the worktree server. A missing or ambiguous choice fails the render. Omit all three flags to keep the initial selection.
 
-Add `--models` to open the model picker on a New Chat frame. The renderer waits for discovery and checks that the selected option or first available row is visible. You can combine it with a draft or a model choice.
+If the frame specifies a model, the renderer can inspect only its harness. Add `--models` to open the picker and discover all available harnesses. The renderer checks that the selected option or first available row is visible. You can combine it with a draft or a model choice.
 
 In the app, starred models appear first. Other models keep their provider order. Type `is:recent` in the search field to find recently selected models, optionally followed by a model name.
 
