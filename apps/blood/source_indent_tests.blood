@@ -1,0 +1,96 @@
+namespace codevisor
+
+test "source Tab inserts two spaces at the caret and committed tabs stay literal" {
+    let app = editing_app("雪山")
+    app.input(.Key { key: .Right })
+    app.input(.Key { key: .Tab })
+    assert app.value() == "雪  山"
+    let selection = app.s.sources.docs[0].buffer.selection
+    assert selection.empty() && selection.caret == 5
+
+    app.command('a')
+    app.input(.Commit { text: "\t" })
+    assert app.value() == "\t"
+    app.command('z')
+    assert app.value() == "雪  山"
+}
+
+test "source Tab and Shift-Tab retain a backward block through blank lines up to the next line start" {
+    let app = editing_app("αx\n\nb\nnext")
+    app.input(.Key { key: .Down, mods: ui.Mods { cmd: true } })
+    app.input(.Key { key: .Home })
+    app.input(.Key { key: .Up, mods: ui.Mods { cmd: true, shift: true } })
+    app.input(.Key { key: .Right, mods: ui.Mods { shift: true } })
+    assert app.s.sources.docs[0].buffer.selected() == "x\n\nb\n"
+
+    app.input(.Key { key: .Tab })
+    assert app.value() == "  αx\n  \n  b\nnext" && unsaved_sources(app.s, "w")
+    let indented = app.s.sources.docs[0].buffer.selection
+    assert indented.anchor == 13 && indented.caret == 0
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.scene.focused() == app.field
+    assert app.value() == "αx\n\nb\nnext" && !unsaved_sources(app.s, "w")
+    let restored = app.s.sources.docs[0].buffer.selection
+    assert restored.anchor == 7 && restored.caret == 0
+
+    app.command('z')
+    assert app.value() == "  αx\n  \n  b\nnext"
+    app.command('z')
+    assert app.value() == "αx\n\nb\nnext"
+    app.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true, shift: true } })
+    assert app.value() == "  αx\n  \n  b\nnext"
+    app.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true, shift: true } })
+    assert app.value() == "αx\n\nb\nnext"
+}
+
+test "source Shift-Tab removes one tab or up to two spaces while preserving original breaks" {
+    let b = SourceBuffer.new("head\r\n\t  🐚\r\n \tx\n  y\n z\n   w\nplain")
+    b.select(7, std.u64.MAX)
+    assert b.try_tab(true)
+    assert b.value() == "head\r\n  🐚\r\n\tx\ny\nz\n w\nplain"
+    assert b.selection.anchor == 6 && b.selection.caret == b.doc.len()
+}
+
+test "source Shift-Tab selects the caret line even when there is nothing left to remove" {
+    let app = editing_app("  abc\nnext")
+    app.input(.Key { key: .End })
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.value() == "abc\nnext"
+    assert app.s.sources.docs[0].buffer.selected() == "abc\n"
+
+    app.input(.Commit { text: "new" })
+    app.command('z')
+    app.input(.Key { key: .Tab, mods: ui.Mods { shift: true } })
+    assert app.s.sources.docs[0].buffer.selected() == "next"
+    assert !app.s.sources.docs[0].limited
+    app.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true, shift: true } })
+    assert app.value() == "newnext"
+}
+
+test "source block indentation at the line limit leaves the trailing empty line untouched" {
+    let b = SourceBuffer.new(std.text.repeat("\n", 1_999))
+    let _ = b.key(.SelectAll)
+    assert b.try_tab(false)
+    assert b.value() == std.text.repeat("  \n", 1_999)
+    assert b.doc.line_count() == 2_000
+    assert b.selection.anchor == 0 && b.selection.caret == b.doc.len()
+}
+
+test "source Tab rejects the whole block when only one line can fit" {
+    let text = "a\nb\n"
+    text.push(std.text.repeat("x", 131_066))
+    let s = source_fixture(text)
+    let stamp = s.sources.docs[0].stamp(s.generation)
+    s.sources.docs[0].buffer.select(4, 1)
+    let _ = on(mut s, .Source { stamp, action: .Tab { outdent: false } }, ui.Cmds.new<Msg>())
+    assert s.sources.docs[0].limited && !unsaved_sources(s, "w")
+    assert s.sources.docs[0].buffer.value() == text
+    let selection = s.sources.docs[0].buffer.selection
+    assert selection.anchor == 4 && selection.caret == 1
+    assert s.sources.docs[0].buffer.doc.rev() == 0 && s.sources.docs[0].buffer.doc.undo_len() == 0
+
+    s.sources.docs[0].buffer.select(1, 0)
+    let _ = on(mut s, .Source { stamp, action: .Tab { outdent: false } }, ui.Cmds.new<Msg>())
+    assert !s.sources.docs[0].limited && s.sources.docs[0].buffer.doc.len() == 131_072
+    assert s.sources.docs[0].buffer.selected() == "  a\n"
+}

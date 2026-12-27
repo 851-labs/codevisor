@@ -239,3 +239,24 @@ test("Find rejects other views and controls before loading their inputs", (t) =>
   }
   assert.throws(() => options("--tab", session, "--follow", "guide.md"), /--find-stdin/)
 })
+
+test("Go to Line opens only on a single plain file tab, without reading stdin", (t) => {
+  const { args } = fixture(t)
+  const line = (...flags) => frameOptions([...args, "--go-to-line", ...flags], local)
+  const frame = line("--tab", file, "--scale", "2", "--dark")
+  assert.equal(frame.spec.goToLine, true)
+  assert.equal(frame.spec.file.toLowerCase(), pane.toLowerCase())
+  assert.equal(frame.findStdin, undefined)
+  for (const flags of [
+    [],
+    ["--tab", session],
+    ["--tab", file, "--tab", file],
+    ...["--go-to-line", "--find-stdin", "--rename", "--preview", "--inspector"].map((flag) => [
+      "--tab",
+      file,
+      flag
+    ])
+  ]) {
+    assert.throws(() => line(...flags))
+  }
+})

@@ -253,3 +253,35 @@ function renderHeader(_program, [, path], { input }) {
   writeFileSync(path, header, { flag: "wx" })
   return { status: 0 }
 }
+
+test("Go to Line opens one local file without consuming or saving input", async () => {
+  const requested = (...extra) => flags("--worktree", "--go-to-line", "--tab", file.id, ...extra)
+  const page = { ok: true, route: file.id, document: "first\nsecond" }
+  const reads = []
+  const data = await frameData(
+    requested("--dark"),
+    navigation,
+    (id) => {
+      reads.push(id)
+      return page
+    },
+    unread
+  )
+  assert.deepEqual(reads, [file.id])
+  assert.equal(data.go_to_line, true)
+  assert.deepEqual(data.page, page)
+  const wrong = flags("--worktree", "--go-to-line", "--tab", chat.id)
+  for (const values of [
+    wrong,
+    requested("--go-to-line"),
+    requested("--find-stdin"),
+    requested("--preview"),
+    requested("--inspector"),
+    requested("--rename")
+  ]) {
+    await assert.rejects(
+      () => frameData(values, navigation, () => assert.fail("No file reads"), unread),
+      /go-to-line/
+    )
+  }
+})

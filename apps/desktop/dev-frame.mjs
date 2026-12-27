@@ -51,6 +51,7 @@ const frameFlags = {
   effort: { type: "string", multiple: true },
   "draft-stdin": { type: "boolean", multiple: true },
   "find-stdin": { type: "boolean" },
+  "go-to-line": { type: "boolean" },
   preview: { type: "boolean" },
   worked: { type: "string" },
   tools: { type: "boolean" },
@@ -79,6 +80,8 @@ function worktreeFrame(flags, tokens, record) {
   const { tab: tabs, models, "find-stdin": find } = flags
   const values = { ...flags, tab: tabs?.at(-1) }
   if (find) validateSingleTab(flags, tokens, "--find-stdin", findFlags)
+  const line = flags["go-to-line"]
+  if (line) validateSingleTab(flags, tokens, "--go-to-line", lineFlags)
   validateNewChatFlags(flags, tokens)
   if (tabs?.some((tab) => tab.startsWith("archive:"))) {
     validateSingleTab(flags, tokens, "--tab archive:<pane UUID>", archiveFlags)
@@ -122,6 +125,7 @@ function worktreeFrame(flags, tokens, record) {
   }
   if (values.inspector && !values.tab) throw new Error("--inspector needs --tab.")
   if (values.preview && !file) throw new Error("Preview needs a Markdown file tab.")
+  if (line && !file) throw new Error("--go-to-line requires a file tab.")
   if ((!values.tab || file) && (values.worked || values["above-bottom"] !== undefined)) {
     throw new Error("Chat reading controls need a chat tab.")
   }
@@ -159,6 +163,7 @@ function worktreeFrame(flags, tokens, record) {
       ...(bots ? { bots } : {}),
       ...(palette ? { palette } : {}),
       ...(values.rename ? { rename: true } : {}),
+      ...(line ? { goToLine: true } : {}),
       ...(thread ? { thread } : {}),
       ...target,
       ...(values.opening ? { opening: true } : {}),
@@ -248,6 +253,7 @@ const projectPickerFlags = new Set([...newChatFlags, "projects"])
 const locationPickerFlags = new Set([...newChatFlags, "locations"])
 const archiveFlags = new Set(overlayFlags)
 const findFlags = new Set([...overlayFlags, "find-stdin"])
+const lineFlags = new Set([...overlayFlags, "go-to-line"])
 const renameFlags = new Set([...overlayFlags, "rename"])
 const paletteFlags = new Set([...overlayFlags, "palette", "bots", ...choiceFlags])
 const toolResultFlags = new Set([

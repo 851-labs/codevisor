@@ -140,3 +140,29 @@ fn find_requires_a_single_worktree_tab_and_rejects_competing_controls_before_use
         assert!(read(&bad).is_err(), "{key}");
     }
 }
+
+#[test]
+fn line_sheet_requires_a_single_file_without_conflicting_actions() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = uuid::Uuid::from_u128(3);
+    let mut input = request(&dir);
+    input["goToLine"] = json!(true);
+    assert!(read(&input).is_err());
+    input["file"] = json!(id);
+    let file = read(&input).unwrap();
+    assert!(file.go_to_line && file.opens_desk_overlay() && !file.wants_find());
+    for (flag, value) in [
+        ("tab", json!(id)),
+        ("preview", json!(true)),
+        ("inspector", json!(true)),
+        ("find", json!("query")),
+        ("rename", json!(true)),
+        ("palette", json!(true)),
+        ("bots", json!(true)),
+        ("sidebarDrawer", json!(true)),
+    ] {
+        let mut request = input.clone();
+        request[flag] = value;
+        assert!(read(&request).is_err(), "{flag}");
+    }
+}

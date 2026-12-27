@@ -1,0 +1,30 @@
+namespace codevisor
+
+test "file Find draws only one ring around the active entry and repositions it on Tab" {
+    for width in [420.0f32, 1280.0] {
+        let app = editing_app("alpha\nbeta", true, width)
+        app.command('f', true)
+        app.input(.Focus { id: find_field(true) })
+        assert !follow_find_ring(mut app.s, mut app.scene)
+        let first = app.s.find.ring.at
+        assert app.s.find.ring.field == find_field(true)
+        assert first.w > 0.0 && first.h == 24.0
+        app.input(.Key { key: .Tab })
+        assert app.s.find.ring.field == replacement_field()
+        let next = app.s.find.ring.at
+        assert next.x < first.x && next.y == first.y + 32.0 && next.h == first.h
+        app.input(.Focus { id: app.field })
+        assert app.s.find.ring.field.is_none()
+        assert !follow_find_ring(mut app.s, mut app.scene)
+    }
+}
+
+test "a line alert temporarily removes the Find halo and Escape restores it" {
+    let app = editing_app("a\nb")
+    app.command('f')
+    assert app.s.find.ring.field == find_field(true)
+    app.input(.Key { key: .Char { ch: 'g' }, mods: ui.Mods { ctrl: true } })
+    assert app.s.find.ring.field.is_none() && app.s.menu == .GoToLine
+    app.input(.Key { key: .Escape })
+    assert app.s.find.ring.field == find_field(true)
+}

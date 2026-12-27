@@ -1,11 +1,12 @@
 mod activate;
+pub mod alert;
 mod dimensions;
 pub use dimensions::{Dimensions, dimensions};
 pub mod browser_sign_in;
 pub mod choices;
 #[cfg(feature = "clipboard")]
 pub mod clipboard;
-pub use activate::{ActionButton, Activate, Toggle};
+pub use activate::{ActionButton, Activate, Toggle, focus_ring, keyboard_button};
 mod local_network;
 pub mod material;
 pub use local_network::{LocalNetwork, ServerStatus as LocalNetworkStatus};

@@ -11,7 +11,7 @@ import {
 import { frameVariants } from "../desktop/dev-variants.mjs"
 import { frameActions, sharedFlags, showsUpdates } from "./frame-actions.mjs"
 import { frameActivity, validateToolResult } from "./frame-activity.mjs"
-import { findFrame, validateFindCommand } from "./frame-find.mjs"
+import { editorFrame, validateEditorCommand } from "./frame-find.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { selectModel } from "./model-selection.mjs"
 import { imagePacket } from "./picture-wire.mjs"
@@ -44,6 +44,7 @@ export const frameOptions = {
   effort: { type: "string" },
   "draft-stdin": { type: "boolean" },
   "find-stdin": { type: "boolean", multiple: true },
+  "go-to-line": { type: "boolean", multiple: true },
   preview: { type: "boolean" },
   follow: { type: "string" },
   worked: { type: "string" },
@@ -64,7 +65,7 @@ export function frameWorktree(values, tokens) {
     const { options } = framePlan(values)
     return { frame: options, reportUpdates: false }
   }
-  if (values["find-stdin"]) validateFindCommand(values)
+  if (values["find-stdin"] || values["go-to-line"]) validateEditorCommand(values)
   if (!values.variant) {
     const frame = { size: defaultSize, ...values }
     return { frame, reportUpdates: showsUpdates(frame) }
@@ -208,7 +209,8 @@ export async function frameData(values, navigation, open, input) {
     return { navigation: blank, ...display, settings: true, sidebar: false }
   }
   const frame = { navigation, ...frameDisplay(values), sidebar: !values["hide-sidebar"] }
-  if (values["find-stdin"]) return findFrame(values, frame, open, input ?? process.stdin)
+  if (values["find-stdin"] || values["go-to-line"])
+    return editorFrame(values, frame, open, input ?? process.stdin)
 
   await frameActions(values, frame, open)
   if (
@@ -399,7 +401,7 @@ async function publishStaged(staged, verify) {
 function renderPlan(values, client) {
   validateToolResult(values)
   if (values.settings) return framePlan(values)
-  if (values["find-stdin"]) validateFindCommand(values)
+  if (values["find-stdin"] || values["go-to-line"]) validateEditorCommand(values)
   if (values.palette || values.rename || values.archive || values.updates) {
     const tabs = process.argv.slice(2).filter((arg) => /^--tab(?:=|$)/.test(arg))
     if (tabs.length > 1) throw new Error("Choose one --tab for this dialog.")

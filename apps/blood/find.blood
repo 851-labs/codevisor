@@ -1,5 +1,7 @@
 namespace codevisor
 
+priv const FILE_FIND_SEED_BYTES: u64 = 512
+
 enum FindAction {
     Open { replace: bool }
     ToggleReplace
@@ -20,6 +22,7 @@ enum FindAction {
 }
 
 struct FindPanel {
+    ring: FocusRing = FocusRing {}
     route: str = ""
     source: bool = false
     open: bool = false
@@ -69,6 +72,9 @@ fn find_shortcuts(s: State, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'f' }, command, .Find { generation, action: .Open { replace: false } })
     if viewing_file(s) {
         v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Find { generation, action: .Open { replace: true } })
+        if editor_can_dismiss_find(s) {
+            v.key(.Escape, ui.Mods {}, .Find { generation, action: .Dismiss })
+        }
     }
     v.key(.Char { ch: 'g' }, command, .Find { generation, action: .Step { next: true } })
     v.key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, .Find { generation, action: .Step { next: false } })
@@ -102,14 +108,20 @@ fn switch_find(mut s: State) {
 fn open_find(mut s: State, replace: bool, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !can_find(s) { return }
     let source = viewing_file(s)
-    if previewing(s) {
+    if source && find_composing(s) { return }
+
+    let preview = previewing(s)
+    if preview {
         let id = s.reader.wanted.clone()
         toggle_preview(mut s, id)
     }
     if s.find.route != s.reader.wanted || s.find.source != source {
         s.find = FindPanel { route: s.reader.wanted.clone(), source, first: s.find.first }
     }
-    if !s.find.open { s.find.origin = origin }
+    if !s.find.open {
+        s.find.origin = origin
+        if source && !preview { seed_file_find(mut s) }
+    }
     s.focus_launch = .None
     s.find.open = true
     if source && replace { s.find.replace = true }
@@ -128,6 +140,8 @@ fn find_action(mut s: State, generation: u64, move action: FindAction, mut cmds:
         if action is .Step { open_find(mut s, false, s.commands.origin, mut cmds) }
         return
     }
+    if !(action is .Edit) && find_composing(s) { return }
+
     match move action {
         .Open { .. } => {}
         .Dismiss => {
@@ -135,6 +149,7 @@ fn find_action(mut s: State, generation: u64, move action: FindAction, mut cmds:
             s.find.reveal = false
             s.find.hits.clear()
             s.find.current = .None
+            if s.find.source && s.sources.interaction.focused { return }
             restore_command_focus(s, s.find.origin, true, mut cmds)
         }
         .Edit { replacement, change } => {
@@ -147,21 +162,45 @@ fn find_action(mut s: State, generation: u64, move action: FindAction, mut cmds:
             }
         }
         .SwitchField { replacement } => {
-            if s.find.source && s.find.replace && s.find.query.marked_line.is_empty() && s.find.replacement.marked_line.is_empty() {
-                cmds.focus(if replacement { replacement_field() } else { find_field(true) })
-            }
+            if s.find.source && s.find.replace { cmds.focus(file_find_field(replacement)) }
         }
         .Replace => replace_source(mut s, mut cmds)
         .ToggleReplace => {
             if !s.find.source { return }
             s.find.replace = !s.find.replace
-            cmds.focus(find_field(true))
+            cmds.focus(file_find_field(s.find.replace))
         }
         .Step { next } => {
-            if !s.find.query.marked_line.is_empty() || !s.find.replacement.marked_line.is_empty() { return }
             if s.find.dirty { refresh_find(mut s, false) }
             select_match(mut s, next)
             cmds.focus(find_field(s.find.source))
         }
     }
+}
+
+priv fn seed_file_find(mut s: State) {
+    let .Some(i) = source_index(s) else { return }
+    let buffer = s.sources.docs[i].buffer
+    let selection = buffer.selection
+    if selection.empty() || selection.end() > buffer.doc.len() { return }
+    if selection.end() - selection.start() > FILE_FIND_SEED_BYTES { return }
+
+    let text = buffer.selected()
+    if std.text.trim(text).is_empty() || ui.field_single_line(text) != text { return }
+    if text != s.find.query.value { s.find.query.set(text) }
+}
+
+fn find_composing(s: State) -> bool {
+    !s.find.query.marked_line.is_empty() || !s.find.replacement.marked_line.is_empty() ||
+        !s.sources.interaction.marked.is_empty()
+}
+
+priv fn editor_can_dismiss_find(s: State) -> bool {
+    if !s.sources.interaction.focused || find_composing(s) { return false }
+    if s.sources.closing is .Some || s.settings.prompt != .None { return false }
+    find_open(s) && source_index(s) is .Some
+}
+
+priv fn file_find_field(replacement: bool) -> ui.Id {
+    if replacement { replacement_field() } else { find_field(true) }
 }

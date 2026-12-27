@@ -73,7 +73,7 @@ impl Frame {
     }
 
     pub(super) fn opens_desk_overlay(&self) -> bool {
-        self.palette || self.rename || self.wants_find()
+        self.palette || self.rename || self.wants_find() || self.go_to_line
     }
 
     pub(crate) fn wants_find(&self) -> bool {
@@ -104,6 +104,21 @@ impl Frame {
     pub(super) fn validate_controls(&self) -> Result<()> {
         if let Some(query) = &self.find {
             self.validate_find(query)?;
+        }
+        if self.go_to_line {
+            ensure!(
+                self.file.is_some()
+                    && self.tab.is_none()
+                    && self.plain_view()
+                    && self.find.is_none()
+                    && !self.palette
+                    && !self.rename
+                    && !self.bots
+                    && self.project.is_none()
+                    && self.launch.is_none()
+                    && self.archive.is_none(),
+                "--go-to-line requires one plain local file tab."
+            );
         }
         self.validate_new_chat()?;
         if self.projects {

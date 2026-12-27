@@ -29,6 +29,7 @@ fn dialog_allows(menu: Menu, m: Msg) -> bool {
         .Commands => command_allows(m)
         .Archive => archive_allows(m)
         .Rename => rename_allows(m)
+        .GoToLine => m is .GoToLine || (!(m is .Commands) && command_allows(m))
         .ProjectOverview => m is .FilterProjects || (!(m is .Commands) && command_allows(m))
         .Updates => m is .RefreshUpdates || (!(m is .Commands) && command_allows(m))
         _ => true
@@ -135,6 +136,7 @@ priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: 
         .Inspector => toggle_files(mut s)
         .Panel { section } => show_section(mut s, section)
         .Find => open_find(mut s, false, origin, mut cmds)
+        .GoToLine => prompt_line(mut s, origin, mut cmds)
         .Preview => toggle_preview(mut s, item.route)
         .Close => close_document(mut s, item.owner, item.route, mut cmds)
         .Keep => keep_document(mut s, item.owner, item.route)

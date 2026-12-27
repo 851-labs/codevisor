@@ -343,6 +343,7 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
 
 fn composition_blocks(m: Msg) -> bool {
     if m is .Find { action, .. } { return !(action is .Edit) }
+    if m is .GoToLine { action, .. } { return !(action is .Edit) }
     m is .Send || m is .Start || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||
     command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }

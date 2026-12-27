@@ -1,0 +1,42 @@
+namespace codevisor
+
+priv const SOURCE_INDENT: str = "  "
+
+fn SourceBuffer.try_tab(mut b: SourceBuffer, outdent: bool) -> bool {
+    let selection = b.selection
+    if selection.empty() && !outdent { return b.splice(selection, SOURCE_INDENT.clone()) }
+
+    let range = b.selected_lines()
+    let start = range.start()
+    let text = indent_lines(b.value()[start..range.end()], outdent)
+    let end = start + text.len()
+    if end != range.end() && !b.splice(range, move text) { return false }
+
+    if selection.anchor > selection.caret { b.place(end, start) }
+    else { b.place(start, end) }
+    true
+}
+
+priv fn indent_lines(text: str, outdent: bool) -> str {
+    let result = ""
+    let start = 0u64
+    while start < text.len() {
+        let lf = std.text.find_from(text, "\n", start) ?? text.len()
+        let next = if lf < text.len() { lf + 1 } else { lf }
+        let line = text[start..next]
+        if outdent {
+            result.push(line[outdent_width(line)..line.len()])
+        } else {
+            result.push(SOURCE_INDENT)
+            result.push(line)
+        }
+        start = next
+    }
+    move result
+}
+
+priv fn outdent_width(line: str) -> u64 {
+    if line.starts_with(SOURCE_INDENT) { return SOURCE_INDENT.len() }
+    if line.starts_with("\t") || line.starts_with(" ") { return 1 }
+    0
+}

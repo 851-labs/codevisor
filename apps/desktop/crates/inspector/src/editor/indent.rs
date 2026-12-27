@@ -107,7 +107,7 @@ impl Source {
         let editor = self.editor.read(cx);
         if !self.editor.focus_handle(cx).is_focused(window)
             || self.preview
-            || self.show_line
+            || self.line_dialog.is_some()
             || window.has_active_prompt()
             || editor.completion_menu_state().open
             || editor.code_action_menu_state().open

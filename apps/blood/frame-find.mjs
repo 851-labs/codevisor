@@ -4,11 +4,13 @@ import { sharedFlags } from "./frame-actions.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 
 const maxFindBytes = 512
-const allowed = new Set([...sharedFlags, "no-build", "variant", "tab", "find-stdin"])
+const editorFlags = [...sharedFlags, "no-build", "variant", "tab"]
+const findFlags = new Set([...editorFlags, "find-stdin"])
+const lineFlags = new Set([...editorFlags, "go-to-line"])
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
 
-export function validateFindCommand(values) {
-  validateFindOptions(values)
+export function validateEditorCommand(values) {
+  const { allowed, option } = editorOptions(values)
   const [command, ...args] = process.argv.slice(2)
   if (command !== "frame") return
 
@@ -17,33 +19,36 @@ export function validateFindCommand(values) {
     const name = /^--([^=]+)/.exec(arg)?.[1]
     if (!allowed.has(name)) continue
     if (name === "variant") continue
-    if (seen.has(name)) throw new Error(`Choose one --${name} for --find-stdin.`)
+    if (seen.has(name)) throw new Error(`Choose one --${name} for --${option}.`)
     seen.add(name)
   }
 }
 
-export async function findFrame(values, frame, open, input) {
-  const kind = validateFindOptions(values)
+export async function editorFrame(values, frame, open, input) {
+  const { kind, option } = editorOptions(values)
   const tab = selectedTab(values, frame.navigation)
   if ((tab.kind ?? "chat") !== kind)
-    throw new Error("--find-stdin requires an active chat or file tab.")
+    throw new Error(`--${option} requires an active chat or file tab.`)
+  if (option === "go-to-line") return { ...frame, page: await openTab(tab, open), go_to_line: true }
 
   const find = await readFind(input)
   const page = await openTab(tab, open)
   return { ...frame, page, find }
 }
 
-function validateFindOptions(values) {
-  if (!singleFlag(values["find-stdin"])) throw new Error("Use --find-stdin once.")
-  if (!singleFlag(values.worktree)) throw new Error("Use --worktree once with --find-stdin.")
-
+function editorOptions(values) {
+  const option = values["go-to-line"] ? "go-to-line" : "find-stdin"
+  const allowed = option === "go-to-line" ? lineFlags : findFlags
+  if (!singleFlag(values[option])) throw new Error(`Use --${option} once.`)
+  if (!singleFlag(values.worktree)) throw new Error(`Use --worktree once with --${option}.`)
   const kind = targetKind(values.tab)
+  if (option === "go-to-line" && kind !== "file")
+    throw new Error("--go-to-line requires one --tab file:<pane UUID>.")
   if (!kind)
     throw new Error("--find-stdin requires one --tab with a session UUID or file:<pane UUID>.")
-
   const conflict = Object.keys(values).find((key) => !allowed.has(key) && values[key] != null)
-  if (conflict) throw new Error(`--find-stdin cannot be used with --${conflict}.`)
-  return kind
+  if (conflict) throw new Error(`--${option} cannot be used with --${conflict}.`)
+  return { kind, allowed, option }
 }
 
 function singleFlag(value) {

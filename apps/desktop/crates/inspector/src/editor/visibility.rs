@@ -27,6 +27,9 @@ impl Source {
     }
 
     pub(crate) fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if !visible {
+            self.retire_line(cx);
+        }
         let doc = self.document.read(cx);
         let refresh =
             self.visibility

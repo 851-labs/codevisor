@@ -12,6 +12,7 @@ namespace codevisor
     Panel { section: Section }
     Preview
     Find
+    GoToLine
     Keep
     Close
     Mode { bots: bool }
@@ -69,6 +70,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
     panel_commands(s, mut items)
     tab_commands(s, mut items)
     find_command(s, mut items)
+    line_command(s, mut items)
     navigation_commands(s, mut items)
     if s.bots && s.directory.phase == .Ready && s.navigation.bot_access {
         for i in 0..s.directory.rows.len() {

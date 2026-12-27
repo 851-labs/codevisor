@@ -1,0 +1,106 @@
+namespace codevisor
+
+enum LineAction { Open, Edit { change: ui.FieldChange }, Go }
+
+struct LinePrompt {
+    input: ui.TextField = ui.TextField {}
+    origin: ui.Id = ui.Id.none()
+    generation: u64 = 0
+    route: str = ""
+    stamp: Option<SourceStamp> = .None
+}
+
+fn line_field() -> ui.Id {
+    ui.key("root").child("line").child("place").child("sheet").child("entry").child("number")
+}
+
+fn can_prompt_line(s: State) -> bool {
+    s.drawer == .Closed && !showing_picture(s) && !s.reader.pending && can_find(s) && viewing_file(s)
+}
+
+fn line_command(s: State, mut items: Vec<CommandChoice>) {
+    if !can_prompt_line(s) { return }
+    items.push(CommandChoice {
+        group: "Find", title: "Go to Line…", glyph: "number", keys: "⌃G"
+        target: .GoToLine, route: s.reader.wanted.clone()
+    })
+}
+
+fn line_shortcut(s: State, mut v: ui.View<Msg>) {
+    if s.menu != .Closed || !can_prompt_line(s) { return }
+    v.key(.Char { ch: 'g' }, ui.Mods { ctrl: true }, .GoToLine { generation: s.generation, action: .Open })
+}
+
+priv fn line_stamp(s: State) -> Option<SourceStamp> {
+    let .Some(i) = source_index(s) else { return .None }
+    .Some(s.sources.docs[i].stamp(s.generation))
+}
+
+priv fn same_line_source(s: State) -> bool {
+    can_prompt_line(s) && s.line_prompt.generation == s.generation &&
+        s.reader.wanted == s.line_prompt.route && line_stamp(s) == s.line_prompt.stamp
+}
+
+fn prompt_line(mut s: State, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if (s.menu != .Closed && s.menu != .File) || !can_prompt_line(s) { return }
+    if find_composing(s) { return }
+    let input = ui.TextField {}
+    if same_line_source(s) {
+        input.set(s.line_prompt.input.value)
+        input.select_all()
+    }
+    s.line_prompt = LinePrompt {
+        generation: s.generation, route: s.reader.wanted.clone(), stamp: line_stamp(s)
+        origin, input: move input
+    }
+    s.menu = .GoToLine
+    cmds.focus(line_field())
+}
+
+fn dismiss_line(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.menu = .Closed
+    restore_command_focus(s, s.line_prompt.origin, same_line_source(s), mut cmds)
+}
+
+fn requested_line(value: str, count: u64) -> u64 {
+    let number = std.num.parse_i64(value) ?? 1i64
+    if number <= 1 { return 1 }
+    if number.to_u64() > count { count } else { number.to_u64() }
+}
+
+priv fn jump_line(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !s.line_prompt.input.marked_line.is_empty() { return }
+    if !same_line_source(s) { dismiss_line(mut s, mut cmds); return }
+    s.menu = .Closed
+    if previewing(s) { toggle_preview(mut s, s.reader.wanted.clone()) }
+    if source_index(s) is .Some(i) {
+        let line = requested_line(s.line_prompt.input.value, s.sources.docs[i].buffer.doc.line_count())
+        if reveal_source_line(mut s, line) { cmds.focus(source_editor_id(s).child("input")) }
+    } else if s.reader.reply is .Some(reply) && reply.document is .Some(source) {
+        s.reader.line = requested_line(s.line_prompt.input.value, source.split("\n").len())
+        s.find.current = .None
+        s.find.anchor = .None
+        s.find.reveal = false
+        cmds.focus(ui.Id.none())
+    }
+}
+
+fn line_action(mut s: State, generation: u64, move action: LineAction, mut cmds: ui.Cmds<Msg>) {
+    if generation != s.generation || (!(action is .Open) && s.menu != .GoToLine) { return }
+    match move action {
+        .Open => prompt_line(mut s, s.commands.origin, mut cmds)
+        .Edit { change } => { let _ = s.line_prompt.input.apply_change(change) }
+        .Go => jump_line(mut s, mut cmds)
+    }
+}
+
+fn line_dialog(s: State, mut v: ui.View<Msg>) {
+    let generation = s.generation
+    let dialog = InputAlert {
+        key: "line", title: "Go to Line", field: "number", prompt: "Line number", confirm: "Go"
+        enabled: same_line_source(s) && s.line_prompt.input.marked_line.is_empty()
+    }
+    input_alert(s.colors, dialog, s.line_prompt.input, mut v,
+        |move change| .GoToLine { generation, action: .Edit { change: move change } },
+        || .GoToLine { generation, action: .Go })
+}

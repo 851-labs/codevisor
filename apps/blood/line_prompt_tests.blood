@@ -1,0 +1,91 @@
+namespace codevisor
+
+priv fn show_line_dialog(mut app: EditorApp) {
+    app.input(.Key { key: .Char { ch: 'g' }, mods: ui.Mods { ctrl: true } })
+    assert app.s.menu == .GoToLine
+    assert app.scene.focused() == line_field()
+}
+
+test "Go to Line centers a field and moves the insertion point across Unicode without editing" {
+    let app = editing_app("αβ\n🧭\nthird\n")
+    show_line_dialog(mut app)
+    let sheet = ui.key("root").child("line").child("place").child("sheet")
+    let .Some(rect) = app.scene.rect_of(sheet) else { assert false; return }
+    assert rect.x == 270.0 && rect.y == 112.0 && rect.w == 260.0 && rect.h == 136.0
+    let .Some(input) = app.scene.rect_of(line_field()) else { assert false; return }
+    assert input.x == rect.x + 28.0 && input.y == rect.y + 52.0 && input.w == 204.0 && input.h == 24.0
+    app.input(.Commit { text: "3" })
+    app.input(.Key { key: .Enter })
+    assert app.s.menu == .Closed && app.scene.focused() == app.field
+    assert app.s.reader.line == 3 && app.s.sources.docs[0].buffer.selection.caret == 10
+    assert app.value() == "αβ\n🧭\nthird\n" && !unsaved_sources(app.s, "")
+    show_line_dialog(mut app)
+    assert app.s.line_prompt.input.value == "3"
+    app.input(.Commit { text: "5" })
+    assert app.s.line_prompt.input.value == "5"
+    app.input(.Activate { id: sheet.child("actions").child("line") })
+    assert app.s.reader.line == 4 && app.s.sources.docs[0].buffer.selection.caret == app.value().len()
+}
+
+test "cancelling a line jump returns to the replace field without losing a pending search" {
+    let app = editing_app("rose\nleaf\nrose")
+    app.command('f', true)
+    app.input(.Commit { text: "rose" })
+    app.input(.Focus { id: replacement_field() })
+    app.input(.Commit { text: "violet" })
+    show_line_dialog(mut app)
+    app.input(.Commit { text: "3" })
+    app.input(.Key { key: .Escape })
+    assert app.s.menu == .Closed && find_open(app.s) && app.s.find.replace
+    assert app.s.find.query.value == "rose" && app.s.find.replacement.value == "violet"
+    assert app.s.find.hits.len() == 2 && app.scene.focused() == replacement_field()
+    show_line_dialog(mut app)
+    app.input(.Key { key: .Enter })
+    assert find_open(app.s) && app.s.find.replace && app.s.find.current is .None
+    assert app.s.reader.line == 3 && app.scene.focused() == app.field
+}
+
+test "line navigation dismisses a rendered preview only when confirmed and supports read-only sources" {
+    let app = editing_app("one\ntwo\nthree", false)
+    app.s.navigation.workspaces[0].tabs[0].format = "md"
+    toggle_preview(mut app.s, "file:notes")
+    app.step()
+    assert previewing(app.s)
+    show_line_dialog(mut app)
+    app.input(.Key { key: .Escape })
+    assert previewing(app.s)
+    show_line_dialog(mut app)
+    app.input(.Commit { text: "2" })
+    app.input(.Key { key: .Enter })
+    assert !previewing(app.s) && app.s.sources.docs[0].buffer.selection.caret == 4
+    app.input(.Commit { text: "ignored" })
+    assert app.value() == "one\ntwo\nthree"
+}
+
+test "line shortcuts respect marked text and stale dialog confirmations cannot jump a replacement file" {
+    let app = editing_app("first\nsecond")
+    app.input(.Preedit { text: "語", cursor_end: 3 })
+    app.input(.Key { key: .Char { ch: 'g' }, mods: ui.Mods { ctrl: true } })
+    assert app.s.menu == .Closed && app.s.sources.interaction.marked == "語"
+    app.input(.Commit { text: "a" })
+    show_line_dialog(mut app)
+    app.input(.Commit { text: "2" })
+    app.s.sources.docs[0].serial += 1
+    let cmds = ui.Cmds.new<Msg>()
+    line_action(mut app.s, app.s.generation, .Go, mut cmds)
+    assert app.s.reader.line == 0 && app.s.menu == .Closed
+    assert app.s.sources.docs[0].buffer.selection.caret == 1
+}
+
+test "Swift line defaults and the last addressable line apply to simple previews too" {
+    for text in ["", "0", "-4", "1.5", "word", "123456789123456789123456789"] {
+        assert requested_line(text, 4) == 1
+    }
+    assert requested_line("7", 4) == 4
+    let s = find_file_fixture("one\ntwo\n")
+    let cmds = ui.Cmds.new<Msg>()
+    prompt_line(mut s, ui.Id.none(), mut cmds)
+    s.line_prompt.input.set("8")
+    line_action(mut s, s.generation, .Go, mut cmds)
+    assert s.reader.line == 3 && s.menu == .Closed
+}

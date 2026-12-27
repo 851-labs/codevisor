@@ -1,12 +1,17 @@
 namespace codevisor
 
-fn find_capture(s: State, frame: Frame, query: str) -> bool {
+fn editor_capture(s: State, frame: Frame) -> bool {
     if !can_find(s) || s.bots || is_archive(s) || frame.bots is .Some || frame.page is .None { return false }
     if frame.archive is .Some || frame.harnesses is .Some || frame.models || frame.palette || frame.rename || frame.updates ||
        frame.opening || !frame.draft.is_empty() || !frame.assets.is_empty() || !frame.lightbox.is_empty() ||
        frame.preview || !frame.follow.is_empty() || frame.activity is .Some || frame.tools || frame.file is .Some ||
        frame.info is .Some || frame.folder is .Some || frame.above_bottom != 0 || frame.sidebar_drawer ||
        !frame.thread.is_empty() || frame.thread_page is .Some || !frame.effort.is_empty() { return false }
+    true
+}
+
+fn find_capture(s: State, frame: Frame, query: str) -> bool {
+    if !editor_capture(s, frame) { return false }
     if query.len() > 512 || std.text.trim(query).is_empty() { return false }
     for i in 0..query.len() {
         let b = query.byte(i)

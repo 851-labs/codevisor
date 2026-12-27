@@ -59,6 +59,8 @@ pub(crate) struct Frame {
     pub palette: bool,
     #[serde(default)]
     pub rename: bool,
+    #[serde(default)]
+    pub go_to_line: bool,
     #[serde(default, deserialize_with = "target_uuid")]
     pub thread: Option<uuid::Uuid>,
     #[serde(skip)]

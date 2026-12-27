@@ -45,7 +45,7 @@ impl Navigation {
 
 impl Source {
     pub(in crate::editor) fn interrupt_find(&mut self, window: &Window, cx: &App) {
-        if self.show_line {
+        if self.line_dialog.is_some() {
             return;
         }
         if let Some(search) = self.search.as_mut().filter(|s| s.settings.open) {

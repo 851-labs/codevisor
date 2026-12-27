@@ -57,13 +57,13 @@ impl Source {
         self.refresh_find(cx);
     }
 
-    pub(super) fn can_open_find(&self, window: &mut Window, cx: &mut App) -> bool {
+    pub(in crate::editor) fn can_open_find(&self, window: &mut Window, cx: &mut App) -> bool {
         self.can_find(cx)
             && self.current_page(cx)
             && !window.has_active_prompt()
             && !window.has_active_dialog(cx)
             && !self.editor.read(cx).is_composing()
-            && !(self.show_line && self.line.read(cx).is_composing())
+            && self.line_dialog.is_none()
             && self.search.as_ref().is_none_or(|search| !search.busy(cx))
     }
 }

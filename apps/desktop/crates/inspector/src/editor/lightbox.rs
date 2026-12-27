@@ -188,7 +188,7 @@ impl Source {
                 page.editing = false;
                 self.cancel_find_navigation();
                 self.flush(cx);
-                self.show_line = false;
+                self.retire_line(cx);
                 self.reviewing = None;
                 self.preview = self.can_preview();
                 self.update_media(window, cx);

@@ -8,12 +8,9 @@ mod frame;
 use super::{Desk, Overlay, Pane, workspace::is_primary};
 use crate::overlay::alert;
 use desktop_core::{Client, ConnectionId, navigation::Session, segment};
-use desktop_ui::{column, row, run_in};
-use gpui::{Context, Entity, EventEmitter, Focusable, Window, prelude::*, px};
-use gpui_component::{
-    ActiveTheme,
-    input::{Input, InputEvent, InputState},
-};
+use desktop_ui::run_in;
+use gpui::{Context, Entity, EventEmitter, Window, prelude::*};
+use gpui_component::input::{InputEvent, InputState};
 use serde_json::{Value, json};
 
 const WORKSPACE_TITLE: &str = "Rename Workspace";
@@ -66,7 +63,7 @@ impl Rename {
     }
 
     fn overlay(dialog: Entity<Self>) -> Overlay {
-        Overlay::alert(dialog, 136.)
+        Overlay::alert(dialog, alert::INPUT_HEIGHT)
     }
 
     fn submit(&self, cx: &mut Context<Self>) {
@@ -81,54 +78,23 @@ impl Render for Rename {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = self.input.read(cx);
         let enabled = changed_name(&self.original, &input.value()).is_some();
-        let focused = input.focus_handle(cx).is_focused(window);
         let action = if enabled {
             alert::Action::Default
         } else {
             alert::Action::Disabled
         };
-        column()
-            .size_full()
-            .px(px(alert::INSET))
-            .pt(px(19.))
-            .pb(px(alert::INSET))
-            .gap(px(12.))
-            .child(alert::title(self.title))
-            .child(
-                row()
-                    .h(px(alert::HEIGHT))
-                    .px(px(11.))
-                    .flex_none()
-                    .rounded(px(9.))
-                    .bg(cx.theme().background)
-                    .border_2()
-                    .border_color(if focused {
-                        cx.theme().primary
-                    } else {
-                        cx.theme().border
-                    })
-                    .child(
-                        Input::new(&self.input)
-                            .aria_label("Name")
-                            .appearance(false)
-                            .h(px(24.))
-                            .p_0()
-                            .text_size(px(13.)),
-                    ),
-            )
-            .child(
-                alert::actions()
-                    .child(
-                        alert::button("cancel", "Cancel", alert::Action::Cancel, cx)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Decision::Cancel))),
-                    )
-                    .child(
-                        alert::button("save", self.submit_label, action, cx)
-                            .when(enabled, |button| {
-                                button.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
-                            }),
-                    ),
-            )
+        alert::input(self.title, "Name", &self.input, window, cx).child(
+            alert::actions()
+                .child(
+                    alert::button("cancel", "Cancel", alert::Action::Cancel, cx)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(Decision::Cancel))),
+                )
+                .child(
+                    alert::button("save", self.submit_label, action, cx).when(enabled, |button| {
+                        button.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
+                    }),
+                ),
+        )
     }
 }
 
