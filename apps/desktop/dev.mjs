@@ -14,7 +14,7 @@ const repo = resolve(cwd, "../..")
 const [command = "run", ...args] = process.argv.slice(2)
 if (command === "run" || command === "run-ui") await launch()
 else if (command === "frame") {
-  renderFrame(args, developmentServer(), cwd, binaryPath(false), buildUi)
+  renderFrame(args, developmentServer, cwd, binaryPath(false), buildUi)
 } else if (command === "test-ui") run("cargo", uiTestArgs(args), buildEnvironment(process.env))
 else if (command === "bundle") await bundle()
 else if (command === "run-package") {

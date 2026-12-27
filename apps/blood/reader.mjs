@@ -50,9 +50,27 @@ export async function runReader(
   cwd,
   input,
   open,
-  { submit, start, favorite, pin, star, rename, archive, toggle, files, picture, original, close }
+  {
+    submit,
+    start,
+    favorite,
+    pin,
+    star,
+    rename,
+    archive,
+    toggle,
+    files,
+    picture,
+    original,
+    close,
+    preferences,
+    offline
+  }
 ) {
-  const child = spawn(program, ["--reader"], { cwd, stdio: ["pipe", "pipe", "inherit"] })
+  const child = spawn(program, [offline ? "--snapshot" : "--reader"], {
+    cwd,
+    stdio: ["pipe", "pipe", "inherit"]
+  })
   const done = once(child, "close").then(async (result) => {
     await close?.()
     return result
@@ -64,6 +82,16 @@ export async function runReader(
   child.stdin.write(input + "\n")
   async function read() {
     for await (const route of ids) {
+      if (route.startsWith("@preferences:")) {
+        const reply = preferences?.(route) ?? { route: "@preferences", ok: false }
+        if (child.stdin.destroyed) break
+        child.stdin.write(JSON.stringify(reply) + "\n")
+        continue
+      }
+      if (offline) {
+        child.stdin.end()
+        break
+      }
       if (route.startsWith("@save-picture:")) {
         const reply = await savePicture(route, files, original)
         if (child.stdin.destroyed) break

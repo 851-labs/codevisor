@@ -64,15 +64,17 @@ fn change_pin(mut s: State, id: str, pinned: bool) {
 }
 
 fn profile_queued(s: State) -> bool {
-    s.project_star is .Some || s.favorite is .Some || s.pin is .Some || rename_queued(s) || archive_queued(s) || updates_queued(s)
+    s.settings.write is .Some || s.project_star is .Some || s.favorite is .Some || s.pin is .Some || rename_queued(s) || archive_queued(s) || updates_queued(s)
 }
 
 fn profile_pending(s: State) -> bool {
-    (s.project_star is .Some(w) && w.pending) || s.updates.pending || s.archive.pending || s.rename.phase == .Saving || (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
+    s.settings.pending || (s.project_star is .Some(w) && w.pending) || s.updates.pending || s.archive.pending || s.rename.phase == .Saving || (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
 }
 
 fn profile_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
-    if s.project_star is .Some(star) && (star.pending || !profile_pending(s)) {
+    if s.settings.pending || (s.settings.write is .Some && !profile_pending(s)) {
+        preferences_tick(mut s.settings, requests, replies, tick, mut cmds)
+    } else if s.project_star is .Some(star) && (star.pending || !profile_pending(s)) {
         project_star_tick(mut s, requests, replies, tick, mut cmds)
     } else if s.updates.pending || (updates_queued(s) && !profile_pending(s)) {
         updates_tick(mut s, requests, replies, tick, mut cmds)

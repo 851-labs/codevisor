@@ -3,6 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 mod choices;
 mod delivery;
+mod layout;
+mod permissions;
 mod sharing;
 use choices::Choices;
 pub use choices::OfflineChoices;
@@ -129,67 +131,76 @@ impl SettingsPane {
 
 impl Screen for General {
     fn body(&self, ui: &Ui) -> Div {
-        let mut view = ui.stack().child(preferences::section(&ui.local()));
+        let local = ui.local();
+        let mut general = preferences::switches(&local);
+        let mut device = device_rows(&local);
+        let development =
+            cfg!(debug_assertions) || std::env::var_os("CODEVISOR_DESKTOP_WORKTREE").is_some();
+        let login_group = if development {
+            &mut device
+        } else {
+            &mut general
+        };
+        login_group.insert(0, div().child(login::OpenAtLogin));
+
+        let view =
+            layout::form(ui).child(layout::section(ui, "General", general, confirmation_note()));
+        let view = sharing::sections(view, ui, self.0.as_ref())
+            .child(data(ui))
+            .child(layout::section(ui, "This Device", device, ""));
+
         #[cfg(any(target_os = "linux", windows))]
         if let Some(registration) = desktop_ui::browser_sign_in::setting(ui.cx) {
-            view = view.child(ui.section("Sign-In Links", vec![div().child(registration)]));
+            return view.child(layout::section(
+                ui,
+                "Sign-In Links",
+                vec![div().child(registration)],
+                "",
+            ));
         }
-        view = sharing::sections(view, ui, self.0.as_ref());
-        let delete = Action::event(SettingsEvent::DeleteAppData).confirm(
-            "Delete Rust Alpha’s local app data?",
-            "This clears the current Rust Alpha profile and signs you out. Your projects and chats stay on their machines. This can’t be undone.",
-            "Delete App Data",
-        );
-        view.child(ui.section("Data",vec![
-            saved_previews::row(&ui.local()),
-            ui.line("Delete app data","Removes local caches, sign-in, and settings. Projects and chats on your machines aren’t changed.")
-                .child(ui.button("delete-local","Delete…",delete).danger())
-        ]))
+        view
     }
 }
 
-fn permissions(ui: &Ui) -> Div {
-    use desktop_ui::permissions::{ACCESSIBILITY, FULL_DISK, MICROPHONE, SCREEN_RECORDING};
-
-    let ui = ui.local();
-    let links: &[_] = if cfg!(target_os = "macos") {
-        &[
-            (
-                FULL_DISK,
-                "Lets Codevisor access protected folders on this Mac.",
-            ),
-            (
-                SCREEN_RECORDING,
-                "Lets Computer Use see app windows. Restart the host app after granting access.",
-            ),
-            (
-                ACCESSIBILITY,
-                "Lets Computer Use read and interact with controls.",
-            ),
-        ]
-    } else if cfg!(target_os = "windows") {
-        &[(MICROPHONE, "Lets you use your microphone for calls.")]
+fn confirmation_note() -> String {
+    let quit_action = if cfg!(target_os = "macos") {
+        "press ⌘Q"
     } else {
-        &[]
+        "quit"
     };
-    let mut rows = links
-        .iter()
-        .map(|&(link, detail)| {
-            ui.line(link.title, detail).child(
-                ui.button(
-                    link.title,
-                    "Open Settings…",
-                    Action::new(move |_, cx| link.open(cx)),
-                )
-                .accessibility_label(format!("Open {} settings", link.title)),
-            )
-        })
-        .collect::<Vec<_>>();
-    if cfg!(target_os = "macos") {
-        rows.push(ui.note("These links open settings on this Mac. For Computer Use, grant access to the Codevisor app on the Mac running your chat."));
-    }
-    rows.push(notifications::permission_row(&ui));
-    ui.section("Permissions", rows)
+    format!(
+        "Shows a confirmation when you {quit_action}, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on."
+    )
+}
+
+fn data(ui: &Ui) -> Div {
+    let delete = Action::event(SettingsEvent::DeleteAppData).confirm(
+        "Delete Rust Alpha’s local app data?",
+        "This clears the current Rust Alpha profile and signs you out. Your projects and chats stay on their machines. This can’t be undone.",
+        "Delete App Data",
+    );
+    let labels = layout::labels(
+        ui,
+        "Delete app data",
+        "Removes local caches, sign-in, and settings. Projects and chats on your machines aren’t changed.",
+    );
+    let deletion = row()
+        .gap(px(16.))
+        .child(labels.gap(px(3.)))
+        .child(ui.button("delete-local", "Delete…", delete).danger());
+    layout::section(ui, "Data", vec![deletion], "")
+}
+
+fn device_rows(ui: &Ui) -> Vec<Div> {
+    vec![
+        preferences::appearance_row(ui),
+        saved_previews::row(ui),
+        ui.line("Machine setup", "").child(ui.button(
+            "show-setup",
+            "Show Setup…",
+            Action::event(SettingsEvent::Setup),
+        )),
+    ]
 }
 
 #[cfg(test)]

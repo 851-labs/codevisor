@@ -1,0 +1,241 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum SettingsTab {
+    Account
+    Machines
+    Projects
+    Sandboxes
+    General
+    Updates
+    Notifications
+    Shortcuts
+    Harnesses
+    Plugins
+    Skills
+    Developer
+}
+
+struct SettingsHistory {
+    current: SettingsTab = .General
+    back: Vec<SettingsTab> = []
+    forward: Vec<SettingsTab> = []
+}
+
+priv const SETTINGS_HISTORY_LIMIT: u64 = 50
+priv const SETTINGS_SIDEBAR_WIDTH: f32 = 185.0
+priv const SETTINGS_HEADER_HEIGHT: f32 = 52.0
+priv const SETTINGS_INSET: f32 = 8.0
+priv const SETTINGS_TILE_SIZE: f32 = 20.0
+priv const SETTINGS_ARROW_SIZE: f32 = 36.0
+
+fn settings_available(s: State, tab: SettingsTab) -> bool {
+    match tab {
+        .Updates => s.navigation.has_updates
+        .Harnesses => s.navigation.has_harnesses
+        _ => settings_supported(tab)
+    }
+}
+
+fn settings_navigate(mut history: SettingsHistory, tab: SettingsTab) {
+    if tab == history.current || !settings_supported(tab) { return }
+    remember_settings_tab(mut history.back, history.current)
+    history.current = tab
+    history.forward.clear()
+}
+
+fn settings_step(mut history: SettingsHistory, next: bool) {
+    if next {
+        move_settings_tab(mut history.current, mut history.forward, mut history.back)
+    } else {
+        move_settings_tab(mut history.current, mut history.back, mut history.forward)
+    }
+}
+
+fn settings_layout(s: State, mut v: ui.View<Msg>) {
+    let width = v.width() - SETTINGS_SIDEBAR_WIDTH
+    v.row("layout", ui.Box.fill()) { mut v =>
+        settings_sidebar(s, mut v)
+        v.col("detail", ui.Box { h: .Fill }) { mut v =>
+            settings_toolbar(s, mut v)
+            v.col("content", ui.Box.fill()) { mut v =>
+                settings_content(s, width, mut v)
+            }
+        }
+    }
+}
+
+priv fn settings_supported(tab: SettingsTab) -> bool {
+    match tab {
+        .Account | .Sandboxes | .Plugins | .Skills => false
+        .Machines | .Projects | .General | .Updates | .Notifications | .Shortcuts | .Harnesses | .Developer => true
+    }
+}
+
+priv fn remember_settings_tab(mut entries: Vec<SettingsTab>, tab: SettingsTab) {
+    if !settings_supported(tab) { return }
+    if entries.len() == SETTINGS_HISTORY_LIMIT {
+        let _ = entries.remove(0) ?? SettingsTab.General
+    }
+    entries.push(tab)
+}
+
+priv fn move_settings_tab(mut current: SettingsTab, mut source: Vec<SettingsTab>, mut target: Vec<SettingsTab>) {
+    let tab = source.pop() catch { NotFound {} => return }
+    remember_settings_tab(mut target, current)
+    current = tab
+}
+
+priv fn settings_sidebar(s: State, mut v: ui.View<Msg>) {
+    let style = panel_surface(s.colors, false, mut v)
+    let rule = v.style(ui.Style { bg: .Some(ink(s.colors.rule)) })
+    v.stack("sidebar", ui.Box { w: .Fixed(SETTINGS_SIDEBAR_WIDTH), h: .Fill, style }) { mut v =>
+        v.row("edge", ui.Box { h: .Fill, justify: .End }) { mut v =>
+            v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule })
+            v.decorative()
+        }
+        v.col("body", ui.Box.fill()) { mut v =>
+            v.spacer("titlebar", .Fill, .Fixed(SETTINGS_HEADER_HEIGHT))
+            settings_sidebar_tabs(s, mut v)
+        }
+    }
+}
+
+priv fn settings_sidebar_tabs(s: State, mut v: ui.View<Msg>) {
+    let pad = ui.Insets.all(SETTINGS_INSET)
+    v.scroll("tabs", ui.Box { h: .Fill, pad, gap: 14.0 }) { mut v =>
+        settings_sidebar_group(s, "account", [SettingsTab.Account, .Machines, .Projects, .Sandboxes], mut v)
+        settings_sidebar_group(s, "general", [SettingsTab.General, .Updates, .Notifications, .Shortcuts], mut v)
+        settings_sidebar_group(s, "extensions", [SettingsTab.Harnesses, .Plugins, .Skills], mut v)
+        settings_sidebar_row(s, .Developer, mut v)
+    }
+}
+
+priv fn settings_sidebar_group(s: State, key: str, tabs: [SettingsTab], mut v: ui.View<Msg>) {
+    v.col(key, ui.Box { gap: 2.0 }) { mut v =>
+        for tab in tabs { settings_sidebar_row(s, tab, mut v) }
+    }
+}
+
+priv fn settings_sidebar_row(s: State, tab: SettingsTab, mut v: ui.View<Msg>) {
+    let section = settings_section(tab, s.colors)
+    let enabled = settings_available(s, tab)
+    let selected = tab == s.settings.history.current
+    let style = settings_row_style(s.colors, selected, enabled, mut v)
+    let pad = ui.Insets.xy(SETTINGS_INSET, 6.0)
+    let flags = selection_flags(selected)
+    v.row(section.title, ui.Box { h: .Fixed(32.0), pad, gap: 8.0, align: .Center, style }) { mut v =>
+        v.on_click(.Settings { action: .Tab { tab } })
+        v.describe(if enabled { flags } else { flags | ui.DISABLED }, "")
+        v.describe_click_label(section.title)
+        settings_icon_tile(section, mut v)
+        label(mut v, "name", section.title, 13.0, ui.FACE_REGULAR, s.colors.label)
+        if tab == .Updates && enabled && s.navigation.updates is .Some(report) && report.count > 0 {
+            settings_updates_badge(s.colors, report.count, mut v)
+        }
+    }
+}
+
+priv fn settings_row_style(colors: Palette, selected: bool, enabled: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    let bg = if selected { ink(colors.selected) } else { ui.Color.clear() }
+    let hover = if enabled && !selected { ink(colors.hover) } else { bg }
+    v.style(ui.Style {
+        radius: 8.5, bg: .Some(bg), hover_bg: .Some(hover), clip_children: true
+        opacity: if enabled { 1.0 } else { 0.5 }
+    })
+}
+
+priv fn settings_updates_badge(colors: Palette, count: u64, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { radius: 8.0, bg: .Some(ink(colors.hover)) })
+    let pad = ui.Insets.xy(6.0, 1.0)
+    v.space()
+    v.row("badge", ui.Box { w: .Hug, h: .Fixed(16.0), pad, align: .Center, style }) { mut v =>
+        label(mut v, "count", "${count}", 11.0, ui.FACE_REGULAR, colors.label)
+    }
+}
+
+priv struct SettingsSection {
+    title: str
+    glyph: str
+    tint: u32
+    scale: f32 = 1.0
+}
+
+priv fn settings_section(tab: SettingsTab, colors: Palette) -> SettingsSection {
+    let dark = colors.dark
+    match tab {
+        .Account => SettingsSection { title: "Account", glyph: "person.crop.circle.fill", tint: colors.action, scale: 1.15 }
+        .Machines => SettingsSection { title: "Machines", glyph: "desktopcomputer", tint: if dark { 0x5e5ce6 } else { 0x5856d6 } }
+        .Projects => SettingsSection { title: "Projects", glyph: "folder.fill", tint: if dark { 0x64d2ff } else { 0x32ade6 } }
+        .Sandboxes => SettingsSection { title: "Sandboxes", glyph: "shippingbox.fill", tint: if dark { 0xff9f0a } else { 0xff9500 } }
+        .General => SettingsSection { title: "General", glyph: "gearshape.fill", tint: 0x8e8e93, scale: 1.15 }
+        .Updates => SettingsSection { title: "Updates", glyph: "arrow.down.circle.fill", tint: if dark { 0x30d158 } else { 0x34c759 }, scale: 1.15 }
+        .Notifications => SettingsSection { title: "Notifications", glyph: "bell.badge.fill", tint: colors.destructive }
+        .Shortcuts => SettingsSection { title: "Shortcuts", glyph: "keyboard.fill", tint: 0x8e8e93 }
+        .Harnesses => SettingsSection { title: "Harnesses", glyph: "brain.fill", tint: if dark { 0xff375f } else { 0xff2d55 } }
+        .Plugins => SettingsSection { title: "Plugins", glyph: "puzzlepiece.fill", tint: if dark { 0xbf5af2 } else { 0xaf52de } }
+        .Skills => SettingsSection { title: "Skills", glyph: "book.closed.fill", tint: if dark { 0xac8e68 } else { 0xa2845e } }
+        .Developer => SettingsSection { title: "Developer", glyph: "hammer.fill", tint: 0x525252 }
+    }
+}
+
+priv fn settings_icon_tile(section: SettingsSection, mut v: ui.View<Msg>) {
+    let size = SETTINGS_TILE_SIZE
+    let tint = ink(section.tint)
+    let gradient = ui.Gradient {
+        from: tint.over_srgb(ink(0xffffff), 0.18)
+        to: tint.over_srgb(ink(0), 0.08)
+        vertical: true
+    }
+    let style = v.style(ui.Style { radius: size * 0.26, gradient: .Some(gradient) })
+    v.row("tile", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style }) { mut v =>
+        weighted_symbol(mut v, "glyph", section.glyph, size * 0.55 * section.scale, size, 2, 0xffffff)
+        v.decorative()
+    }
+}
+
+priv fn settings_toolbar(s: State, mut v: ui.View<Msg>) {
+    let pad = ui.Insets.xy(SETTINGS_INSET, 0.0)
+    let section = settings_section(s.settings.history.current, s.colors)
+    v.row("toolbar", ui.Box { h: .Fixed(SETTINGS_HEADER_HEIGHT), pad, gap: 11.0, align: .Center }) { mut v =>
+        settings_history_group(s, mut v)
+        label(mut v, "title", section.title, 15.0, ui.FACE_SEMIBOLD, s.colors.primary)
+        v.describe_heading()
+    }
+}
+
+priv fn settings_history_group(s: State, mut v: ui.View<Msg>) {
+    let side = SETTINGS_ARROW_SIZE
+    let pill = toolbar_surface(s.colors, side / 2.0)
+    let rule = v.style(ui.Style { bg: pill.border })
+    let surface = v.style(pill)
+    v.stack("history", ui.Box { w: .Fixed(side * 2.0), h: .Fixed(side) }) { mut v =>
+        v.rect("surface", ui.Box { w: .Fill, h: .Fill, style: surface })
+        v.decorative()
+        v.row("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fixed(16.0), style: rule })
+            v.decorative()
+        }
+        v.row("buttons", ui.Box.fill()) { mut v =>
+            settings_history_button(s, s.settings.history.back, false, mut v)
+            settings_history_button(s, s.settings.history.forward, true, mut v)
+        }
+    }
+}
+
+priv fn settings_history_button(s: State, entries: Vec<SettingsTab>, next: bool, mut v: ui.View<Msg>) {
+    let enabled = !entries.is_empty() && settings_available(s, entries[entries.len() - 1])
+    let key = if next { "forward" } else { "back" }
+    let action = SettingsAction.Step { next }
+    if enabled {
+        let ch: u32 = if next { ']' } else { '[' }
+        v.key(.Char { ch }, ui.Mods { cmd: true }, .Settings { action })
+    }
+    let button = IconButton {
+        title: if next { "Forward" } else { "Back" }
+        glyph: if next { "chevron.right" } else { "chevron.left" }
+        size: SETTINGS_ARROW_SIZE, face: 15.0, side: 20.0, weight: 1
+        color: if enabled { s.colors.label } else { s.colors.inactive }
+        enabled
+    }
+    icon_button(mut v, key, button, .Settings { action })
+}

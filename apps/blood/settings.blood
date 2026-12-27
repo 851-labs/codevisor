@@ -1,0 +1,181 @@
+namespace codevisor
+
+@derive(std.Json) struct GeneralPreferences {
+    menu_bar: bool = false
+    ask_quit: bool = true
+    ask_working: bool = true
+    appearance: str = "system"
+}
+
+@derive(std.Json) struct PreferenceWrite { key: str, value: str }
+
+@derive(Copy, Eq) enum PreferenceKey { MenuBar, Quit, Working, System, Light, Dark }
+@derive(Copy, Eq) enum ExitChoice { None, Working, Quit, Confirmed }
+
+@derive(Copy, Eq) enum SettingsAction {
+    Open
+    Close
+    Tab { tab: SettingsTab }
+    Step { next: bool }
+    Scroll { kind: SettingsScroll }
+    Set { key: PreferenceKey }
+    Permission { index: u64 }
+    ConfirmExit { confirmed: bool }
+    ManageHarnesses
+}
+
+struct SettingsState {
+    history: SettingsHistory = SettingsHistory {}
+    prefs: GeneralPreferences = GeneralPreferences {}
+    persist: bool = false
+    locked: bool = false
+    error: str = ""
+    override: Option<bool> = .None
+    write: Option<PreferenceWrite> = .None
+    pending: bool = false
+    requested: bool = false
+    scroll: Option<SettingsScroll> = .None
+    dismiss: bool = false
+    close_main: bool = false
+    prompt: ExitChoice = .None
+    permission: u64 = 0
+    revision: u64 = 0
+    manage_harnesses: bool = false
+}
+
+fn initial_settings(prefs: Option<GeneralPreferences>, failed: bool, appearance: Option<bool>) -> SettingsState {
+    let result = SettingsState { override: appearance, locked: failed }
+    if prefs is .Some(value) {
+        result.persist = true
+        if !failed && valid_appearance(value.appearance) { result.prefs = value.clone() }
+        else { result.locked = true }
+    }
+    if result.locked { result.error = "Couldn’t read local settings. Your saved choices haven’t been changed." }
+    move result
+}
+
+fn follows_system(settings: SettingsState) -> bool {
+    settings.override is .None && settings.prefs.appearance == "system"
+}
+
+fn settings_appearance(settings: SettingsState, system: bool) -> bool {
+    if settings.override is .Some(value) { return value }
+    if follows_system(settings) { system } else { settings.prefs.appearance == "dark" }
+}
+
+priv fn valid_appearance(value: str) -> bool {
+    value == "system" || value == "light" || value == "dark"
+}
+
+priv fn toggle_setting(key: str, value: bool) -> PreferenceWrite {
+    PreferenceWrite { key: key.clone(), value: if value { "false" } else { "true" } }
+}
+
+priv fn preference_change(p: GeneralPreferences, key: PreferenceKey) -> PreferenceWrite {
+    match key {
+        .MenuBar => toggle_setting("menu_bar", p.menu_bar)
+        .Quit => toggle_setting("ask_quit", p.ask_quit)
+        .Working => toggle_setting("ask_working", p.ask_working)
+        .System => PreferenceWrite { key: "appearance", value: "system" }
+        .Light => PreferenceWrite { key: "appearance", value: "light" }
+        .Dark => PreferenceWrite { key: "appearance", value: "dark" }
+    }
+}
+
+priv fn value_matches(p: GeneralPreferences, change: PreferenceWrite) -> bool {
+    let value = change.value
+    if change.key == "appearance" { return valid_appearance(value) && p.appearance == value }
+    if value != "true" && value != "false" { return false }
+    let enabled = value == "true"
+    if change.key == "menu_bar" { return p.menu_bar == enabled }
+    if change.key == "ask_quit" { return p.ask_quit == enabled }
+    change.key == "ask_working" && p.ask_working == enabled
+}
+
+fn set_preference(mut settings: SettingsState, key: PreferenceKey) {
+    if settings.locked || settings.write is .Some || (key == .MenuBar && !std.os.macos()) { return }
+    let write = preference_change(settings.prefs, key)
+    if settings.override is .Some && write.key == "appearance" { return }
+    if value_matches(settings.prefs, write) { return }
+    settings.error = ""
+    if settings.persist {
+        settings.write = .Some(move write)
+    } else {
+        match key {
+            .MenuBar => settings.prefs.menu_bar = !settings.prefs.menu_bar
+            .Quit => settings.prefs.ask_quit = !settings.prefs.ask_quit
+            .Working => settings.prefs.ask_working = !settings.prefs.ask_working
+            _ => settings.prefs.appearance = move write.value
+        }
+    }
+    settings.revision += 1
+}
+
+fn preferences_tick(mut settings: SettingsState, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(change) = settings.write else { return }
+    if !settings.pending {
+        let json = std.json.encode<PreferenceWrite>(change)
+        if requests.try_send("@preferences:${json}") is .Ok {
+            settings.pending = true
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+    } else {
+        if !tick { return }
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        if reply.ok && reply.route == "@preferences" && reply.key == change.key &&
+            reply.preferences is .Some(p) && valid_appearance(p.appearance) && value_matches(p, change) {
+            settings.prefs = p.clone()
+            settings.pending = false
+            settings.write = .None
+            settings.revision += 1
+            return
+        }
+    }
+    settings.error = "Couldn’t save that setting. Try again."
+    settings.write = .None
+    settings.pending = false
+    settings.revision += 1
+}
+
+fn settings_main(mut s: State, action: SettingsAction) {
+    if action is .ConfirmExit { confirmed } {
+        if s.settings.prompt == .Working || s.settings.prompt == .Quit {
+            s.settings.prompt = if confirmed { .Confirmed } else { .None }
+        }
+        return
+    }
+    if action is .Open && s.menu == .Closed && !showing_picture(s) && s.settings.prompt == .None {
+        s.settings.requested = true
+    }
+}
+
+fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let .Settings { action } = msg else { return move cmds }
+    match action {
+        .Close => s.settings.dismiss = true
+        .Tab { tab } => if settings_available(s, tab) { settings_navigate(mut s.settings.history, tab) }
+        .Step { next } => settings_step(mut s.settings.history, next)
+        .Scroll { kind } => s.settings.scroll = .Some(kind)
+        .Set { key } => {
+            if s.settings.history.current == .General { set_preference(mut s.settings, key) }
+        }
+        .Permission { index } => {
+            if std.os.macos() && index >= 1 && index <= 4 &&
+                (s.settings.history.current == .General || (s.settings.history.current == .Notifications && index == 4)) {
+                s.settings.permission = index
+            }
+        }
+        .ManageHarnesses => {
+            if s.settings.history.current == .Harnesses && can_manage_settings(s) {
+                s.settings.manage_harnesses = true
+                s.settings.dismiss = true
+            }
+        }
+        _ => {}
+    }
+    move cmds
+}

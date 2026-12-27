@@ -160,3 +160,7 @@ priv fn updates_text(mut v: ui.View<Msg>, key: str, text: str, size: f32, color:
     let style = v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_REGULAR), color: .Some(ink(color)) })
     v.text_box(key, text, .Fill, .Hug, style)
 }
+
+fn settings_updates(s: State, width: f32, mut v: ui.View<Msg>) {
+    updates_content(s, width, mut v)
+}

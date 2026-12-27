@@ -6,13 +6,13 @@ Package {
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["codevisor_dark_appearance", "codevisor_reduce_motion", "codevisor_backing_scale", "codevisor_folder_icon", "codevisor_symbol_icon", "codevisor_gestures_begin", "codevisor_gestures_next", "codevisor_gestures_stop"]
+        symbols: ["codevisor_dark_appearance", "codevisor_reduce_motion", "codevisor_backing_scale", "codevisor_folder_icon", "codevisor_symbol_icon", "codevisor_gestures_begin", "codevisor_gestures_next", "codevisor_gestures_stop", "codevisor_configure_menu", "codevisor_menu_bar", "codevisor_settings_intent", "codevisor_release_menu", "codevisor_open_permission", "codevisor_confirm_exit", "codevisor_focus_after_settings"]
         macos: Link {
-            c_sources: ["appearance.m", "gestures.m"]
+            c_sources: ["appearance.m", "gestures.m", "settings_host.m"]
             c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit", "UniformTypeIdentifiers"]
         }
-        linux: Link { c_sources: ["appearance.c", "gestures.c"] }
-        windows: Link { c_sources: ["appearance.c", "gestures.c"], libs: ["advapi32"] }
+        linux: Link { c_sources: ["appearance.c", "gestures.c", "settings_host.c"] }
+        windows: Link { c_sources: ["appearance.c", "gestures.c", "settings_host.c"], libs: ["advapi32"] }
     } }
 }

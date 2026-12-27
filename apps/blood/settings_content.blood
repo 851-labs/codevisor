@@ -1,0 +1,120 @@
+namespace codevisor
+
+fn settings_content(s: State, width: f32, mut v: ui.View<Msg>) {
+    let tab = s.settings.history.current
+    let inner = width - 40.0
+    let pad = ui.Insets.all(20.0)
+    if tab == .Projects || tab == .Updates {
+        v.col("catalog", ui.Box { h: .Fill, pad, gap: 12.0 }) { mut v =>
+            if tab == .Projects { settings_projects(s, mut v) }
+            else { settings_updates(s, inner, mut v) }
+        }
+        return
+    }
+    v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
+        v.col("form", ui.Box { pad, gap: 30.0 }) { mut v =>
+            if !s.settings.error.is_empty() {
+                label(mut v, "error", s.settings.error, 13.0, ui.FACE_MEDIUM, s.colors.failure)
+                v.describe_live_polite()
+            }
+            match tab {
+                .General => settings_general(s, inner, mut v)
+                .Shortcuts => settings_shortcuts(s, mut v)
+                .Notifications => settings_notifications(s, inner, mut v)
+                .Machines => settings_machine(s, inner, mut v)
+                .Harnesses => settings_harnesses(s, inner, mut v)
+                .Developer => settings_developer(s, inner, mut v)
+                _ => {}
+            }
+        }
+    }
+}
+
+priv fn settings_machine(s: State, width: f32, mut v: ui.View<Msg>) {
+    v.col("machine", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(s.colors, "Machines", mut v)
+        if s.navigation.machine.is_empty() {
+            form_note(s.colors, "No machine connected. Open Blood with --worktree to connect to the local development server.", width, mut v)
+            return
+        }
+        let card = form_box(s.colors, mut v)
+        v.row("row", card) { mut v =>
+            symbol(mut v, "machine", s.navigation.symbol, 16.0, 20.0, s.colors.title)
+            truncated(mut v, "name", s.navigation.machine, 13.0, ui.FACE_MEDIUM, width - 220.0, s.colors.primary)
+            v.space()
+            label(mut v, "host", if std.os.macos() { "This Mac" } else { "This computer" }, 12.0, ui.FACE_REGULAR, s.colors.muted)
+        }
+    }
+}
+
+priv fn settings_shortcuts(s: State, mut v: ui.View<Msg>) {
+    v.col("keys", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(s.colors, "Keyboard Shortcuts", mut v)
+        let entries = command_catalog(s)
+        let card = form_box(s.colors, mut v)
+        v.col("list", card) { mut v =>
+            let count = 0u64
+            for i in 0..entries.len() {
+                let entry = entries[i]
+                if entry.keys.is_empty() { continue }
+                if count > 0 { form_divider(s.colors, "rule-${i}", mut v) }
+                count += 1
+                v.row("shortcut-${i}", ui.Box { align: .Center, h: .Fixed(18.0) }) { mut v =>
+                    label(mut v, "title", entry.title, 13.0, ui.FACE_REGULAR, s.colors.primary)
+                    v.space()
+                    label(mut v, "key", entry.keys, 13.0, ui.FACE_MEDIUM, s.colors.muted)
+                }
+            }
+        }
+    }
+}
+
+priv fn settings_harnesses(s: State, width: f32, mut v: ui.View<Msg>) {
+    v.col("harnesses", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(s.colors, "Harnesses", mut v)
+        let card = form_box(s.colors, mut v)
+        v.col("list", card) { mut v =>
+            for i in 0..s.navigation.catalog.len() {
+                let provider = s.navigation.catalog[i]
+                let total = provider.models.len()
+                let noun = if total == 1 { "model" } else { "models" }
+                v.row("provider-${i}", ui.Box { align: .Center }) { mut v =>
+                    truncated(mut v, "title", provider.name, 13.0, ui.FACE_MEDIUM, width - 168.0, s.colors.primary)
+                    v.space()
+                    label(mut v, "count", "${total} ${noun}", 12.0, ui.FACE_REGULAR, s.colors.muted)
+                }
+                form_divider(s.colors, "rule-${i}", mut v)
+            }
+            v.row("manage", ui.Box { align: .Center }) { mut v =>
+                label(mut v, "title", "Harness preferences and status", 13.0, ui.FACE_REGULAR, s.colors.primary)
+                v.space()
+                form_button(s.colors, "button", "Manage Harnesses…", 144.0, .ManageHarnesses, mut v)
+                if !can_manage_settings(s) { v.describe(ui.DISABLED, "") }
+            }
+        }
+        if !can_manage_settings(s) {
+            form_note(s.colors, "Open New Chat to manage harnesses on this machine.", width, mut v)
+        }
+    }
+}
+
+fn can_manage_settings(s: State) -> bool {
+    s.navigation.has_harnesses && s.workspace is .None && !s.bots && s.menu == .Closed && s.opening is .None
+}
+
+priv fn settings_developer(s: State, width: f32, mut v: ui.View<Msg>) {
+    v.col("developer", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(s.colors, "Development", mut v)
+        let card = form_box(s.colors, mut v)
+        v.col("context", card) { mut v =>
+            label(mut v, "name", "Codevisor Blood", 13.0, ui.FACE_MEDIUM, s.colors.primary)
+            form_divider(s.colors, "rule", mut v)
+            let origin = if s.navigation.machine.is_empty() { "Offline" } else { "Local worktree" }
+            label(mut v, "session", origin, 13.0, ui.FACE_REGULAR, s.colors.primary)
+            if !s.navigation.checkout.is_empty() {
+                truncated(mut v, "worktree", s.navigation.checkout, 13.0, ui.FACE_REGULAR, width - 36.0, s.colors.muted)
+            }
+        }
+        form_note(s.colors, "This development client stores local preferences separately from Codevisor.", width, mut v)
+    }
+}

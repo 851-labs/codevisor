@@ -106,6 +106,7 @@ impl<'a, 'b> Ui<'a, 'b> {
             self.cx
                 .listener(move |pane, _, _, cx| action.invoke(pane, cx)),
         )
+        .wide()
         .disabled(self.busy())
     }
 
@@ -126,10 +127,38 @@ impl<'a, 'b> Ui<'a, 'b> {
         label: impl Into<SharedString>,
         items: Vec<(String, bool, Action)>,
     ) -> AnyElement {
-        let entity = self.cx.weak_entity();
-        Button::new(id.into())
+        self.picker_menu(
+            Button::new(id.into()).small().compact(),
+            title,
+            label,
+            items,
+        )
+    }
+
+    pub fn form_menu(
+        &self,
+        id: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        items: Vec<(String, bool, Action)>,
+    ) -> AnyElement {
+        let button = Button::new(id.into())
             .small()
-            .compact()
+            .h(px(24.))
+            .min_w(px(129.))
+            .text_size(px(13.));
+        self.picker_menu(button, title, label, items)
+    }
+
+    fn picker_menu(
+        &self,
+        button: Button,
+        title: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        items: Vec<(String, bool, Action)>,
+    ) -> AnyElement {
+        let entity = self.cx.weak_entity();
+        button
             .label(title)
             .accessibility_label(label)
             .dropdown_caret(true)

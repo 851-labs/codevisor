@@ -117,12 +117,21 @@ impl Shell {
             }
         })
         .detach();
-        let dimensions = size(px(780.), px(560.));
-        let bounds = Bounds::centered(None, dimensions, cx);
+        let display_id = w.display(cx).map(|display| display.id());
+        let mut bounds = Bounds::centered(display_id, size(px(900.), px(612.)), cx);
+        bounds.origin.x = bounds.origin.x.floor();
+        bounds.origin.y = bounds.origin.y.floor();
         let opened = cx.open_window(
             WindowOptions {
+                display_id,
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(dimensions),
+                window_min_size: Some(size(px(780.), px(560.))),
+                #[cfg(target_os = "macos")]
+                titlebar: Some(gpui::TitlebarOptions {
+                    title: Some("Settings".into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(crate::startup::traffic_light_position()),
+                }),
                 app_id: Some("dev.codevisor.desktop.alpha".into()),
                 ..Default::default()
             },

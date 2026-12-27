@@ -100,7 +100,7 @@ impl Action {
     }
 }
 
-pub(super) fn section(ui: &Ui) -> Div {
+pub(super) fn switches(ui: &Ui) -> Vec<Div> {
     let preferences = &ui.pane.preferences;
     let quit_title = "Ask before quitting";
     let quit = ui.toggle(
@@ -118,27 +118,11 @@ pub(super) fn section(ui: &Ui) -> Div {
             p.confirm_before_closing_working_chat = !p.confirm_before_closing_working_chat
         }),
     );
-    let quit_action = if cfg!(target_os = "macos") {
-        "press ⌘Q"
-    } else {
-        "quit"
-    };
-    let rows = vec![
-        div().child(login::OpenAtLogin),
+    vec![
         tray(ui, preferences.menu_bar_mode),
-        appearance_row(ui),
         ui.line(quit_title, "").child(quit),
         ui.line(close_title, "").child(close),
-        ui.line("Machine setup", "").child(ui.button(
-            "show-setup",
-            "Show Setup…",
-            Action::event(SettingsEvent::Setup),
-        )),
-    ];
-    let explanation = format!(
-        "Shows a confirmation when you {quit_action}, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on."
-    );
-    ui.section("General", rows).child(ui.note(explanation))
+    ]
 }
 
 fn tray(ui: &Ui, enabled: bool) -> Div {
@@ -173,7 +157,7 @@ fn tray(ui: &Ui, enabled: bool) -> Div {
         .child(ui.toggle("menu-bar-mode", title, enabled, action))
 }
 
-fn appearance_row(ui: &Ui) -> Div {
+pub(super) fn appearance_row(ui: &Ui) -> Div {
     let (selected, title) = appearance(&ui.pane.preferences.theme);
     let items = APPEARANCES
         .into_iter()
@@ -186,8 +170,12 @@ fn appearance_row(ui: &Ui) -> Div {
             (label.into(), id == selected, choose)
         })
         .collect();
-    ui.line("Appearance", "")
-        .child(ui.menu("theme", title, items))
+    ui.line("Appearance", "").child(ui.named_menu(
+        "theme",
+        title,
+        format!("Appearance, {title}"),
+        items,
+    ))
 }
 
 #[cfg(test)]

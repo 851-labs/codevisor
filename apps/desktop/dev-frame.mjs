@@ -13,8 +13,14 @@ import {
 } from "node:fs"
 import { basename, dirname, extname, join, resolve } from "node:path"
 import { isatty } from "node:tty"
-import { parseArgs } from "node:util"
 
+import {
+  frameEnvironment,
+  parseFrameArgs,
+  settingsOptions,
+  settingsTargets,
+  validateFlags
+} from "./dev-settings.mjs"
 import { sameExecutable } from "./dev-stage.mjs"
 import { frameVariants } from "./dev-variants.mjs"
 
@@ -23,69 +29,53 @@ const maxDraftBytes = 16 * 1024
 const maxFindBytes = 512
 const sidebarDockWidth = 720
 
-function parseFrameArgs(args) {
-  return parseArgs({
-    args,
-    tokens: true,
-    options: {
-      worktree: { type: "boolean", multiple: true },
-      bots: { type: "boolean", multiple: true },
-      palette: { type: "boolean", multiple: true },
-      rename: { type: "boolean" },
-      thread: { type: "string", multiple: true },
-      tab: { type: "string", multiple: true },
-      opening: { type: "boolean", multiple: true },
-      attachment: { type: "string", multiple: true },
-      lightbox: { type: "boolean", multiple: true },
-      models: { type: "boolean", multiple: true },
-      parameters: { type: "boolean" },
-      projects: { type: "boolean" },
-      project: { type: "string" },
-      locations: { type: "boolean" },
-      harness: { type: "string", multiple: true },
-      model: { type: "string", multiple: true },
-      effort: { type: "string", multiple: true },
-      "draft-stdin": { type: "boolean", multiple: true },
-      "find-stdin": { type: "boolean" },
-      preview: { type: "boolean" },
-      worked: { type: "string" },
-      tools: { type: "boolean" },
-      "above-bottom": { type: "string" },
-      "hide-sidebar": { type: "boolean" },
-      "sidebar-drawer": { type: "boolean", multiple: true },
-      inspector: { type: "boolean" },
-      info: { type: "boolean", multiple: true },
-      dark: { type: "boolean" },
-      timings: { type: "boolean" },
-      size: { type: "string", default: "1280x820" },
-      scale: { type: "string", default: "1" },
-      variant: { type: "string", multiple: true },
-      layout: { type: "string" },
-      output: { type: "string" },
-      "no-build": { type: "boolean" }
-    }
-  })
+const frameFlags = {
+  ...settingsOptions,
+  worktree: { type: "boolean", multiple: true },
+  bots: { type: "boolean", multiple: true },
+  palette: { type: "boolean", multiple: true },
+  rename: { type: "boolean" },
+  thread: { type: "string", multiple: true },
+  tab: { type: "string", multiple: true },
+  opening: { type: "boolean", multiple: true },
+  attachment: { type: "string", multiple: true },
+  lightbox: { type: "boolean", multiple: true },
+  models: { type: "boolean", multiple: true },
+  parameters: { type: "boolean" },
+  projects: { type: "boolean" },
+  project: { type: "string" },
+  locations: { type: "boolean" },
+  harness: { type: "string", multiple: true },
+  model: { type: "string", multiple: true },
+  effort: { type: "string", multiple: true },
+  "draft-stdin": { type: "boolean", multiple: true },
+  "find-stdin": { type: "boolean" },
+  preview: { type: "boolean" },
+  worked: { type: "string" },
+  tools: { type: "boolean" },
+  "above-bottom": { type: "string" },
+  "hide-sidebar": { type: "boolean" },
+  "sidebar-drawer": { type: "boolean", multiple: true },
+  inspector: { type: "boolean" },
+  info: { type: "boolean", multiple: true },
+  layout: { type: "string" }
 }
 
-function frameFlags(args) {
-  const find = args.some((arg) => arg.startsWith("--find"))
-  const privateInput = find || args.some((arg) => arg.startsWith("--draft"))
-  if (!privateInput) return parseFrameArgs(args)
-  try {
-    return parseFrameArgs(args)
-  } catch {
-    if (find) throw new Error("Invalid frame arguments. Pass the query only through --find-stdin.")
-    throw new Error("Invalid frame arguments. Pass draft text only through --draft-stdin.")
-  }
-}
+export function frameOptions(args, server) {
+  const { values, tokens } = parseFrameArgs({ args, options: frameFlags })
+  if (values.settings) return settingsFrame(values)
 
-export function frameOptions(args, record) {
-  const { values: flags, tokens } = frameFlags(args)
-  const { tab: tabs, models, "find-stdin": find } = flags
-  const values = { ...flags, tab: tabs?.at(-1) }
+  let record = server
+  if (values.worktree && typeof server === "function") record = server()
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
+  return worktreeFrame(values, tokens, record)
+}
+
+function worktreeFrame(flags, tokens, record) {
+  const { tab: tabs, models, "find-stdin": find } = flags
+  const values = { ...flags, tab: tabs?.at(-1) }
   if (find) validateSingleTab(flags, tokens, "--find-stdin", findFlags)
   validateNewChatFlags(flags, tokens)
   if (tabs?.some((tab) => tab.startsWith("archive:"))) {
@@ -137,7 +127,7 @@ export function frameOptions(args, record) {
   if (!/^\d{1,4}$/.test(offset) || Number(offset) > 4096) {
     throw new Error("Choose --above-bottom between 0 and 4096 points.")
   }
-  const size = /^(\d{3,4})x(\d{3,4})$/.exec(values.size)
+  const size = /^(\d{3,4})x(\d{3,4})$/.exec(values.size ?? "1280x820")
   const width = Number(size?.[1])
   const height = Number(size?.[2])
   if (!size || width < 420 || height < 320 || width > 2560 || height > 1600) {
@@ -199,6 +189,26 @@ export function frameOptions(args, record) {
   return options
 }
 
+function settingsFrame(values) {
+  const [base, ...variants] = settingsTargets(values)
+  return {
+    build: !values["no-build"],
+    spec: {
+      settings: true,
+      port: 0,
+      pid: 0,
+      bootId: "",
+      sidebar: false,
+      inspector: false,
+      tools: false,
+      aboveBottom: 0,
+      ...base,
+      ...(values.timings ? { timings: true } : {}),
+      ...(variants.length ? { variants } : {})
+    }
+  }
+}
+
 function frameTarget(tab) {
   if (tab?.startsWith("archive:")) return { archive: tab.slice("archive:".length) }
   if (tab?.startsWith("file:")) return { file: tab.slice("file:".length) }
@@ -253,17 +263,6 @@ function validateNewChatFlags(flags, tokens) {
 function validateSingleTab(flags, tokens, mode, allowed) {
   if (flags.tab?.length !== 1) throw new Error(`${mode} requires one --tab.`)
   validateFlags(tokens, mode, allowed)
-}
-
-function validateFlags(tokens, mode, allowed) {
-  const seen = new Set()
-  for (const { kind, name } of tokens) {
-    if (kind !== "option") continue
-    if (!allowed.has(name)) throw new Error(`${mode} cannot be used with --${name}.`)
-    if (name === "variant") continue
-    if (seen.has(name)) throw new Error(`Use --${name} once.`)
-    seen.add(name)
-  }
 }
 
 function paletteRequested(flags) {
@@ -352,31 +351,31 @@ export function frameInput({ spec, draftStdin, findStdin }, dimensions, stdin) {
   return JSON.stringify(request)
 }
 
-export function renderFrame(args, record, cwd, binary, compile) {
+export function renderFrame(args, server, cwd, binary, compile) {
   if (!["darwin", "linux"].includes(process.platform))
     throw new Error("Frames need macOS or Linux.")
-  const options = frameOptions(args, record)
+  const options = frameOptions(args, server)
   const { build, spec, layout = join(cwd, "dimensions.json") } = options
   const info = lstatSync(layout)
   if (!info.isFile() || info.size > 4096) throw new Error("Expected a small layout JSON file.")
   const dimensions = JSON.parse(readFileSync(layout, "utf8"))
   const input = frameInput(options, dimensions, 0)
   const renderer = frameBinary(binary, build ? compile : undefined)
+  const env = frameEnvironment()
+  if (!spec.settings)
+    env.CODEVISOR_DESKTOP_WORKTREE = basename(resolve(cwd, "../..")) || "Development"
   const result = spawnSync(renderer, ["--render-frame"], {
     cwd,
-    env: {
-      PATH: process.env.PATH,
-      HOME: process.env.HOME,
-      TMPDIR: process.env.TMPDIR,
-      CODEVISOR_DESKTOP_WORKTREE: basename(resolve(cwd, "../..")) || "Development",
-      LANG: process.env.LANG
-    },
+    env,
     input,
     stdio: ["pipe", spec.variants ? "ignore" : "inherit", "inherit"],
     timeout: 90000
   })
   if (result.error) throw result.error
-  if (result.status !== 0) throw new Error("Could not render the worktree frame.")
+  if (result.status !== 0) {
+    const view = spec.settings ? "settings" : "worktree"
+    throw new Error(`Could not render the ${view} frame.`)
+  }
   console.log(spec.output)
   for (const { output } of spec.variants ?? []) console.log(output)
 }

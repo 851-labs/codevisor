@@ -1,13 +1,16 @@
 mod local;
+mod section;
+mod sidebar;
+mod toolbar;
 mod window;
 pub use local::LocalNavigation;
 pub use window::WindowNavigation;
 
 use super::*;
-use desktop_ui::Activate;
-use gpui::{FontWeight, KeyDownEvent, rgb};
-use gpui_component::{IconName, button::Button};
-use gpui_kit_assets::IconName as Glyph;
+use gpui::{KeyDownEvent, Pixels, Stateful};
+
+const CONTENT_INSET: Pixels = px(20.);
+const SIDEBAR_WIDTH: Pixels = px(185.);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -53,26 +56,6 @@ impl SettingsPane {
     }
 }
 
-impl SettingsTab {
-    fn info(self) -> (&'static str, Glyph, u32) {
-        match self {
-            Account => ("Account", Glyph::CircleUser, 0x007aff),
-            Machines => ("Machines", Glyph::Monitor, 0x5856d6),
-            Projects => ("Projects", Glyph::Folder, 0x30b0c7),
-            Sandboxes => ("Sandboxes", Glyph::Package, 0xff9500),
-            General => ("General", Glyph::Settings, 0x8e8e93),
-            Updates => ("Updates", Glyph::CircleArrowDown, 0x34c759),
-            Notifications => ("Notifications", Glyph::Bell, 0xff3b30),
-            Shortcuts => ("Shortcuts", Glyph::Keyboard, 0x8e8e93),
-            Harnesses => ("Harnesses", Glyph::Brain, 0xff2d55),
-            Plugins => ("Plugins", Glyph::Puzzle, 0xaf52de),
-            Skills => ("Skills", Glyph::Book, 0xa2845e),
-            Voice => ("Voice", Glyph::AudioLines, 0x30b0c7),
-            Developer => ("Developer", Glyph::Hammer, 0x525252),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Page {
     Tab(SettingsTab),
@@ -108,7 +91,7 @@ impl Page {
 
     fn title(&self) -> &str {
         match self {
-            Self::Tab(tab) => tab.info().0,
+            Self::Tab(tab) => tab.section().title,
             Self::Project(_) => "Project",
             Self::Harness(_) => "Harness",
             Self::HarnessAccounts(_) => "Accounts",
@@ -229,6 +212,7 @@ impl SettingsPane {
             match key.key.as_str() {
                 "[" => self.back(cx),
                 "]" => self.forward(cx),
+                "r" if !event.is_held => self.refresh(cx),
                 "enter" => self.submit(cx),
                 _ => return,
             }
@@ -236,161 +220,6 @@ impl SettingsPane {
             return;
         }
         cx.stop_propagation();
-    }
-
-    fn sidebar(&self, cx: &Context<Self>) -> impl IntoElement {
-        let groups: &[&[SettingsTab]] = &[
-            &[Account, Machines, Projects, Sandboxes],
-            &[General, Updates, Notifications, Shortcuts],
-            &[Harnesses, Plugins, Skills, Voice],
-            &[Developer],
-        ];
-        let theme = cx.theme();
-        let locked = self.busy();
-        let voice = self.features(cx).is_some_and(FeatureFlags::voice);
-        column()
-            .id("settings-sidebar")
-            .role(gpui::Role::ListBox)
-            .aria_label("Settings")
-            .w(px(205.))
-            .flex_none()
-            .h_full()
-            .overflow_y_scroll()
-            .p(px(8.))
-            .gap(px(14.))
-            .bg(theme.sidebar)
-            .border_r_1()
-            .border_color(theme.sidebar_border)
-            .text_color(theme.sidebar_foreground)
-            .children(groups.iter().map(|group| {
-                column().gap(px(2.)).flex_none().children(
-                    group
-                        .iter()
-                        .copied()
-                        .filter(|tab| *tab != Voice || voice)
-                        .map(|tab| {
-                            let (title, glyph, color) = tab.info();
-                            let selected = tab == self.history.current.tab();
-                            row()
-                                .id(title)
-                                .role(gpui::Role::ListBoxOption)
-                                .aria_label(title)
-                                .aria_selected(selected)
-                                .rounded(px(7.))
-                                .gap(px(8.))
-                                .px(px(8.))
-                                .h(px(32.))
-                                .flex_none()
-                                .when(selected, |r| {
-                                    r.bg(theme.sidebar_accent)
-                                        .text_color(theme.sidebar_accent_foreground)
-                                })
-                                .when(!locked, |r| {
-                                    r.focusable()
-                                        .tab_index(0)
-                                        .focus_visible(|s| s.bg(theme.sidebar_accent))
-                                        .cursor_pointer()
-                                        .hover(|s| s.bg(theme.sidebar_accent))
-                                        .on_activate(
-                                            cx.listener(move |pane, _, _, cx| pane.show(tab, cx)),
-                                        )
-                                })
-                                .child(
-                                    row()
-                                        .justify_center()
-                                        .size(px(20.))
-                                        .rounded(px(5.))
-                                        .bg(rgb(color))
-                                        .child(icon(glyph, 13.).text_color(rgb(0xffffff))),
-                                )
-                                .child(title)
-                                .when(tab == Updates && self.updates != 0, |r| {
-                                    r.child(div().flex_1()).child(
-                                        div()
-                                            .rounded_full()
-                                            .bg(theme.muted)
-                                            .text_size(px(11.))
-                                            .px(px(6.))
-                                            .child(self.updates.to_string()),
-                                    )
-                                })
-                        }),
-                )
-            }))
-    }
-
-    fn toolbar(&self, cx: &Context<Self>) -> Div {
-        let locked = self.has_dialog();
-        let close = if locked { "Cancel" } else { "Close" };
-        let (back, forward) = self.history_buttons();
-        let title = if self.confirmation.is_some() {
-            "Confirm"
-        } else if let Some(form) = &self.form {
-            &form.title
-        } else {
-            self.screen
-                .as_ref()
-                .and_then(|s| s.title())
-                .unwrap_or_else(|| self.history.current.title())
-        };
-        row()
-            .gap(px(4.))
-            .px(px(14.))
-            .h(px(48.))
-            .flex_none()
-            .when(!locked, |bar| {
-                bar.child(
-                    Button::new("back")
-                        .ghost()
-                        .small()
-                        .icon(IconName::ChevronLeft)
-                        .accessibility_label("Back")
-                        .tooltip("Back")
-                        .disabled(!back)
-                        .on_click(cx.listener(|pane, _, _, cx| pane.back(cx))),
-                )
-                .child(
-                    Button::new("forward")
-                        .ghost()
-                        .small()
-                        .icon(IconName::ChevronRight)
-                        .accessibility_label("Forward")
-                        .tooltip("Forward")
-                        .disabled(!forward)
-                        .on_click(cx.listener(|pane, _, _, cx| pane.forward(cx))),
-                )
-            })
-            .child(
-                div()
-                    .ml(px(5.))
-                    .truncate()
-                    .flex_1()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(15.))
-                    .child(title.to_owned()),
-            )
-            .when(!locked && !self.machine_page.active(), |bar| {
-                bar.child(
-                    Button::new("reload")
-                        .ghost()
-                        .small()
-                        .icon(IconName::RefreshCw)
-                        .accessibility_label("Refresh")
-                        .tooltip("Refresh")
-                        .loading(self.loading.is_some() || self.saving)
-                        .on_click(cx.listener(|pane, _, _, cx| pane.refresh(cx))),
-                )
-            })
-            .child(
-                Button::new("close")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Close)
-                    .accessibility_label(close)
-                    .tooltip(close)
-                    .disabled(self.saving())
-                    .on_click(cx.listener(|pane, _, _, cx| pane.dismiss(cx))),
-            )
     }
 
     fn content(&self, ui: &Ui) -> Div {
@@ -411,8 +240,7 @@ impl SettingsPane {
             .flex_1()
             .min_h_0()
             .child(
-                column()
-                    .id("settings-content")
+                content_scroll(self.current_tab(), self.has_dialog())
                     .when_some(self.confirmation.as_ref(), |content, confirm| {
                         content
                             .role(gpui::Role::AlertDialog)
@@ -427,14 +255,7 @@ impl SettingsPane {
                                 .aria_label(form.title.clone())
                         },
                     )
-                    .size_full()
                     .track_scroll(self.visible_scroll())
-                    .overflow_y_scroll()
-                    .flex_1()
-                    .min_h_0()
-                    .px(px(20.))
-                    .pt(px(6.))
-                    .pb(px(20.))
                     .child(body),
             )
             .child(gpui_component::scroll::Scrollbar::vertical(
@@ -491,5 +312,31 @@ impl SettingsPane {
     }
 }
 
+fn header() -> Div {
+    row()
+        .w_full()
+        .h(px(52.))
+        .flex_none()
+        .when(cfg!(target_os = "macos"), desktop_ui::titlebar)
+}
+
+fn content_scroll(tab: SettingsTab, dialog: bool) -> Stateful<Div> {
+    let top = match (tab, dialog) {
+        (General, false) => CONTENT_INSET,
+        _ => px(6.),
+    };
+    column()
+        .id("settings-content")
+        .size_full()
+        .overflow_y_scroll()
+        .flex_1()
+        .min_h_0()
+        .px(CONTENT_INSET)
+        .pt(top)
+        .pb(CONTENT_INSET)
+}
+
+#[cfg(test)]
+mod geometry_tests;
 #[cfg(test)]
 mod tests;

@@ -21,7 +21,8 @@ const libraries = [
   "desktop-browser",
   "desktop-transcript",
   "desktop-inspector",
-  "desktop-projects"
+  "desktop-projects",
+  "desktop-settings"
 ]
 
 test("the default UI command retains the desktop and library suites and extra Cargo arguments", () => {

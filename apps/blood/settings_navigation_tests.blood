@@ -1,0 +1,169 @@
+namespace codevisor
+
+test "Settings ignores reselection and unavailable tabs without losing Forward, then branches on a new tab" {
+    let history = SettingsHistory {}
+    assert history.current == .General
+    settings_navigate(mut history, .Machines)
+    settings_navigate(mut history, .Projects)
+    settings_step(mut history, false)
+    assert history.current == .Machines
+
+    for tab in [SettingsTab.Machines, SettingsTab.Account, SettingsTab.Sandboxes, SettingsTab.Plugins, SettingsTab.Skills] {
+        settings_navigate(mut history, tab)
+        assert history.current == .Machines
+    }
+    settings_step(mut history, true)
+    assert history.current == .Projects
+    settings_step(mut history, false)
+    settings_navigate(mut history, .Shortcuts)
+    settings_step(mut history, true)
+    assert history.current == .Shortcuts
+    settings_step(mut history, false)
+    assert history.current == .Machines
+    settings_step(mut history, false)
+    assert history.current == .General
+}
+
+test "Settings keeps the most recent fifty transitions and stops at both ends" {
+    let history = SettingsHistory {}
+    settings_navigate(mut history, .Notifications)
+    for i in 0..50 {
+        settings_navigate(mut history, if i % 2 == 0 { SettingsTab.Machines } else { SettingsTab.Developer })
+    }
+    for _ in 0..49 { settings_step(mut history, false) }
+    assert history.current == .Machines
+    settings_step(mut history, false)
+    assert history.current == .Notifications
+    settings_step(mut history, false)
+    assert history.current == .Notifications
+
+    for _ in 0..50 { settings_step(mut history, true) }
+    assert history.current == .Developer
+    settings_step(mut history, true)
+    assert history.current == .Developer
+}
+
+priv fn settings_nav_render(s: State, mut scene: ui.Scene<Msg>) {
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, settings_draw)
+}
+
+priv fn settings_nav_input(mut s: State, mut scene: ui.Scene<Msg>, event: ui.Input) {
+    scene.input_with(mut s, event, settings_draw, settings_on)
+    settings_nav_render(s, mut scene)
+}
+
+priv fn settings_nav_button(scene: ui.Scene<Msg>, title: str, bounds: ui.Rect, enabled: bool) -> ui.Id {
+    for id in scene.slab.v.decl.id {
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        if node.role != .Button || scene.rect_of(id) != .Some(bounds) { continue }
+        assert scene.a11y.speak(id).contains(title)
+        assert (node.flags & ui.DISABLED == 0) == enabled
+        return id
+    }
+    assert false
+    ui.Id.none()
+}
+
+priv fn expect_settings_row(scene: ui.Scene<Msg>, title: str, y: f32, enabled: bool, selected: bool) {
+    let id = settings_nav_button(scene, title, ui.Rect.new(8.0, y, 169.0, 32.0), enabled)
+    let .Some(node) = scene.a11y.node(id) else { assert false; return }
+    assert node.flags & ui.SELECTABLE != 0
+    assert (node.flags & ui.SELECTED != 0) == selected
+    assert scene.rect_of(id.child("tile")) == .Some(ui.Rect.new(16.0, y + 6.0, 20.0, 20.0))
+    assert scene.a11y.node(id.child("tile").child("glyph")) is .None
+}
+
+priv fn expect_settings_toolbar(scene: ui.Scene<Msg>, title: str, back: bool, forward: bool) {
+    let _ = settings_nav_button(scene, "Back", ui.Rect.new(193.0, 8.0, 36.0, 36.0), back)
+    let _ = settings_nav_button(scene, "Forward", ui.Rect.new(229.0, 8.0, 36.0, 36.0), forward)
+    let heading = ui.key("settings").child("layout").child("detail").child("toolbar").child("title")
+    assert declared_text(scene, heading) == title
+    assert scene.rect_of(heading) is .Some(rect) && rect.x > 265.0 && rect.bottom() <= 52.0
+}
+
+test "Settings preserves the Swift sidebar and toolbar frames at the launch and minimum window sizes" {
+    for size in [ui.Size { w: 900.0, h: 612.0 }, ui.Size { w: 780.0, h: 560.0 }] {
+        let s = State {}
+        let scene = ui.Scene.new<Msg>(size.w, size.h)
+        settings_nav_render(s, mut scene)
+        let layout = ui.key("settings").child("layout")
+        let sidebar = layout.child("sidebar")
+        let detail = layout.child("detail")
+        let toolbar = detail.child("toolbar")
+        let width = size.w - 185.0
+        assert scene.rect_of(sidebar) == .Some(ui.Rect.new(0.0, 0.0, 185.0, size.h))
+        assert appearance_node(scene, sidebar).bg == .Some(ink(s.colors.panel))
+        assert scene.rect_of(sidebar.child("edge").child("divider")) == .Some(ui.Rect.new(184.0, 0.0, 1.0, size.h))
+        assert scene.rect_of(toolbar) == .Some(ui.Rect.new(185.0, 0.0, width, 52.0))
+        let divider = toolbar.child("history").child("center").child("divider")
+        assert scene.rect_of(divider) == .Some(ui.Rect.new(228.5, 18.0, 1.0, 16.0))
+        assert scene.rect_of(detail.child("content")) == .Some(ui.Rect.new(185.0, 52.0, width, size.h - 52.0))
+        expect_settings_toolbar(scene, "General", false, false)
+
+        expect_settings_row(scene, "Account", 60.0, false, false)
+        expect_settings_row(scene, "Machines", 94.0, true, false)
+        expect_settings_row(scene, "Projects", 128.0, true, false)
+        expect_settings_row(scene, "Sandboxes", 162.0, false, false)
+        expect_settings_row(scene, "General", 208.0, true, true)
+        expect_settings_row(scene, "Updates", 242.0, false, false)
+        expect_settings_row(scene, "Notifications", 276.0, true, false)
+        expect_settings_row(scene, "Shortcuts", 310.0, true, false)
+        expect_settings_row(scene, "Harnesses", 356.0, false, false)
+        expect_settings_row(scene, "Plugins", 390.0, false, false)
+        expect_settings_row(scene, "Skills", 424.0, false, false)
+        expect_settings_row(scene, "Developer", 470.0, true, false)
+    }
+}
+
+test "Settings row clicks, accessible toolbar actions and Command brackets share one selection" {
+    let s = State {}
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    settings_nav_render(s, mut scene)
+    settings_nav_input(mut s, mut scene, .Down { x: 173.0, y: 110.0 })
+    settings_nav_input(mut s, mut scene, .Up { x: 173.0, y: 110.0 })
+    assert s.settings.history.current == .Machines
+    expect_settings_row(scene, "General", 208.0, true, false)
+    expect_settings_row(scene, "Machines", 94.0, true, true)
+    expect_settings_toolbar(scene, "Machines", true, false)
+
+    let back = settings_nav_button(scene, "Back", ui.Rect.new(193.0, 8.0, 36.0, 36.0), true)
+    settings_nav_input(mut s, mut scene, .Activate { id: back })
+    expect_settings_toolbar(scene, "General", false, true)
+    let forward = settings_nav_button(scene, "Forward", ui.Rect.new(229.0, 8.0, 36.0, 36.0), true)
+    settings_nav_input(mut s, mut scene, .Activate { id: forward })
+    assert s.settings.history.current == .Machines
+
+    settings_nav_input(mut s, mut scene, .Key { key: .Char { ch: '[' } })
+    assert s.settings.history.current == .Machines
+    let cmd = ui.Mods { cmd: true }
+    settings_nav_input(mut s, mut scene, .Key { key: .Char { ch: '[' }, mods: cmd })
+    assert s.settings.history.current == .General
+    expect_settings_row(scene, "General", 208.0, true, true)
+    settings_nav_input(mut s, mut scene, .Key { key: .Char { ch: ']' }, mods: cmd })
+    assert s.settings.history.current == .Machines
+    expect_settings_toolbar(scene, "Machines", true, false)
+}
+
+test "Updates and Harnesses independently gate activation and history even when a report exists" {
+    for updates in [false, true] {
+        let nav = Navigation { has_updates: updates, has_harnesses: !updates, updates: .Some(UpdateReport { count: 3 }) }
+        let s = State { navigation: move nav }
+        let scene = ui.Scene.new<Msg>(780.0, 560.0)
+        settings_nav_render(s, mut scene)
+        let report = settings_nav_button(scene, "Updates", ui.Rect.new(8.0, 242.0, 169.0, 32.0), updates)
+        let harnesses = settings_nav_button(scene, "Harnesses", ui.Rect.new(8.0, 356.0, 169.0, 32.0), !updates)
+        let badge = report.child("badge").child("count")
+        if updates { assert declared_text(scene, badge) == "3" } else { assert scene.rect_of(badge) is .None }
+
+        let disabled = if updates { harnesses } else { report }
+        let enabled = if updates { report } else { harnesses }
+        let tab = if updates { SettingsTab.Updates } else { SettingsTab.Harnesses }
+        settings_nav_input(mut s, mut scene, .Activate { id: disabled })
+        assert s.settings.history.current == .General
+        settings_nav_input(mut s, mut scene, .Activate { id: enabled })
+        assert s.settings.history.current == tab
+        settings_nav_input(mut s, mut scene, .Key { key: .Char { ch: '[' }, mods: ui.Mods { cmd: true } })
+        assert s.settings.history.current == .General
+    }
+}

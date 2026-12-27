@@ -1,60 +1,18 @@
-use super::{Action, Choices, Div, Live, SettingsPane, Ui, choices::Retention, permissions};
-use gpui::ParentElement;
+use super::{
+    Action, Choices, Div, Live, SettingsPane, Ui, choices::Retention, layout, permissions,
+};
+use desktop_ui::row;
+use gpui::{ParentElement, Styled, px};
 
-pub(super) fn sections(mut view: Div, ui: &Ui, live: Option<&Live>) -> Div {
+pub(super) fn sections(view: Div, ui: &Ui, live: Option<&Live>) -> Div {
     if live.is_none() && ui.pane.loading.is_some() {
         return view
             .child(ui.empty("Loading privacy and chat retention…"))
-            .child(permissions(ui));
+            .child(permissions::section(ui));
     }
-    let local = ui.pane.preferences.offline_choices;
-    let current = local.visible(live.map(|source| source.choices));
-    let pending = local.pending;
-    let mut rows = Vec::new();
-    match live {
-        Some(source) if !pending.empty() => {
-            let machine = ui
-                .pane
-                .machine
-                .as_ref()
-                .map(|m| m.name.trim())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("this machine");
-            let review = review(source, pending, machine);
-            rows.push(
-                ui.line(
-                    "Review offline changes",
-                    format!("Review your saved choices before syncing through {machine}."),
-                )
-                .child(ui.button("review-offline", "Review…", review)),
-            );
-        }
-        None if ui.pane.client().is_some() => {
-            rows.push(
-                ui.line(
-                    "Couldn’t load shared settings",
-                    "Changes made here are saved locally for review.",
-                )
-                .child(ui.button(
-                    "retry-sync",
-                    "Retry",
-                    Action::new(SettingsPane::refresh),
-                )),
-            );
-        }
-        None => {
-            let detail = if local.last_seen.is_some() {
-                "Showing the last known settings with your local changes. Connect to review and sync."
-            } else {
-                "Showing defaults with your local changes. Connect to review and sync."
-            };
-            rows.push(ui.connect(detail));
-        }
-        Some(_) => {}
-    }
-    if !rows.is_empty() {
-        view = view.child(ui.section("Privacy and Chat Retention", rows));
-    }
+    let offline = ui.pane.preferences.offline_choices;
+    let current = offline.visible(live.map(|source| source.choices));
+    let pending = offline.pending;
     let local = live.is_none() || !pending.empty();
     let edit = |change: Choices| {
         if let Some(live) = live.filter(|_| !local) {
@@ -66,24 +24,61 @@ pub(super) fn sections(mut view: Div, ui: &Ui, live: Option<&Live>) -> Div {
             })
         }
     };
-    let view = view
-        .child(retention(
-            ui,
-            current.archived_chat_retention.unwrap_or_default(),
-            &edit,
-            local,
-        ))
-        .child(permissions(ui))
-        .child(privacy(ui, current, &edit, local));
-    if pending.empty() {
-        view
-    } else {
-        view.child(ui.actions().child(ui.button(
+    view.child(retention(
+        ui,
+        current.archived_chat_retention.unwrap_or_default(),
+        &edit,
+        local,
+    ))
+    .child(permissions::section(ui))
+    .child(privacy(ui, current, &edit, local))
+    .children(sync_notice(ui, live))
+}
+
+fn sync_notice(ui: &Ui, live: Option<&Live>) -> Option<Div> {
+    let local = ui.pane.preferences.offline_choices;
+    let pending = local.pending;
+    let notice = match live {
+        Some(source) if !pending.empty() => {
+            let machine = ui
+                .pane
+                .machine
+                .as_ref()
+                .map(|m| m.name.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("this machine");
+            let review = review(source, pending, machine);
+            ui.line(
+                "Review offline changes",
+                format!("Review your saved choices before syncing through {machine}."),
+            )
+            .child(ui.button("review-offline", "Review…", review))
+        }
+        Some(_) => return None,
+        None if ui.pane.client().is_some() => ui
+            .line(
+                "Couldn’t load shared settings",
+                "Changes made here are saved locally for review.",
+            )
+            .child(ui.button("retry-sync", "Retry", Action::new(SettingsPane::refresh))),
+        None => {
+            let detail = if local.last_seen.is_some() {
+                "Showing the last known settings with your local changes. Connect to review and sync."
+            } else {
+                "Showing defaults with your local changes. Connect to review and sync."
+            };
+            ui.connect(detail)
+        }
+    };
+    let mut rows = vec![notice];
+    if !pending.empty() {
+        rows.push(ui.actions().child(ui.button(
             "discard-offline",
             "Discard Offline Changes…",
             discard(pending),
-        )))
+        )));
     }
+    Some(layout::section(ui, "Privacy and Chat Retention", rows, ""))
 }
 
 fn discard(pending: Choices) -> Action {
@@ -135,15 +130,16 @@ fn retention(ui: &Ui, selected: Retention, edit: &impl Fn(Choices) -> Action, lo
     } else {
         "Archived chats and their attachments are deleted on all your machines after this long. So are images left in a draft."
     };
-    ui.section(
-        "Archived Chats",
-        vec![ui.line("Delete archived chats", "").child(ui.menu(
-            "retention",
-            selected.label(),
-            items,
-        ))],
-    )
-    .child(ui.note(note))
+    let title = "Delete archived chats";
+    let picker = ui.form_menu(
+        "retention",
+        selected.label(),
+        format!("{title}, {}", selected.label()),
+        items,
+    );
+    let control = row().flex_none().h(px(18.)).child(picker);
+    let retention = ui.line(title, "").child(control);
+    layout::section(ui, "Archived Chats", vec![retention], note)
 }
 
 fn privacy(ui: &Ui, current: Choices, edit: &impl Fn(Choices) -> Action, local: bool) -> Div {
@@ -181,5 +177,5 @@ fn privacy(ui: &Ui, current: Choices, edit: &impl Fn(Choices) -> Action, local: 
     } else {
         "Anonymous, and applies to every computer on your account. Prompts, responses, code, file paths, browser content, and terminal commands are never included."
     };
-    ui.section("Privacy", rows).child(ui.note(note))
+    layout::section(ui, "Privacy", rows, note)
 }

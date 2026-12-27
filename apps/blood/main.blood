@@ -2,6 +2,7 @@ namespace codevisor
 
 enum Msg {
     CloseWindow
+    Settings { action: SettingsAction }
     CloseDocument { workspace: str, route: str }
     KeepDocument { workspace: str, route: str }
     Picture { action: PictureAction }
@@ -79,6 +80,7 @@ enum Msg {
 }
 
 struct State {
+    settings: SettingsState = SettingsState {}
     find: FindPanel = FindPanel {}
     find_icons: FindIcons = FindIcons {}
     recent_finds: Vec<FindPanel> = []
@@ -151,14 +153,22 @@ struct State {
     inspection: ParameterInspection = ParameterInspection {}
 }
 
-fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    if !dialog_allows(s.menu, msg) { return move cmds }
-    if !(msg is .ResizePanels) {
-        if showing_picture(s) && !gallery_allows(msg) { return move cmds }
-        if s.menu == .Harnesses && !harness_action(msg) && !(msg is .ClearFenceCopy) { return move cmds }
+fn main_allows(s: State, msg: Msg) -> bool {
+    if s.settings.prompt != .None {
+        if msg is .Settings { action } { return action is .ConfirmExit }
+        return msg is .Poll
     }
+    if !dialog_allows(s.menu, msg) { return false }
+    if msg is .ResizePanels { return true }
+    if showing_picture(s) && !gallery_allows(msg) { return false }
+    s.menu != .Harnesses || harness_action(msg) || msg is .ClearFenceCopy
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if !main_allows(s, msg) { return move cmds }
     match move msg {
-        .CloseWindow => cmds.quit()
+        .CloseWindow => s.settings.close_main = true
+        .Settings { action } => settings_main(mut s, action)
         .CloseDocument { workspace, route } => close_document(mut s, workspace, route, mut cmds)
         .KeepDocument { workspace, route } => keep_document(mut s, workspace, route)
         .Picture { action } => picture_action(mut s, move action, mut cmds)
@@ -349,6 +359,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu == .Updates { updates_dialog(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }
         if showing_picture(s) { lightbox(s, mut v) }
+        if s.settings.prompt != .None { exit_sheet(s, mut v) }
     }
 }
 
@@ -404,43 +415,11 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     if !s.bots && !showing_picture(s) { document_close_key(s, mut v) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
     if s.menu == .Closed { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle }) }
+    if s.menu == .Closed && !showing_picture(s) { v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Settings { action: .Open }) }
     find_shortcuts(s, mut v)
     archive_shortcut(s, mut v)
     if s.drawer == .Closed { navigation_keys(s, visible, mut v) }
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
-}
-
-fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discovery, dark: bool, scale: f32) -> State needs { ui.WindowHost, SystemAppearance } {
-    let icons = load_icons(mut window, navigation.artwork, [], dark, [])
-    let files = load_icons(mut window, navigation.files, navigation.dark_files, dark, [])
-    let pages = load_icons(mut window, navigation.pages, [], dark, [])
-    let folder = folder_icon(mut window, scale, ui.ImageId.none())
-    State {
-        colors: palette(dark)
-        typefaces: typefaces(mut window)
-        navigation: move navigation
-        icons: move icons
-        files: move files
-        pages: move pages
-        folder
-        density: if scale > 0.0 { scale } else { 1.0 }
-        discovery
-    }
-}
-
-fn launch_input() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
-    packet(1048576 + 10 * 478000)?
-}
-
-@derive(std.Json) struct Launch {
-    assets: Vec<SelectedFile> = []
-    dark: Option<bool> = .None
-    navigation: Navigation = Navigation {}
-    page: Option<Reply> = .None
-    harness: str = ""
-    model: str = ""
-    effort: str = ""
-    metal: str = ""
 }
 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
@@ -458,9 +437,10 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             (std.json.decode<Launch>(input)?, args[0] == "--reader")
         } else { (Launch {}, false) }
     }
-    provide { ui.WindowHost, GestureHost, SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+    provide { ui.WindowHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
         let mode = ui.SurfaceMode.Standard { unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 320.0 }
-        let dark = if launch.dark is .Some(value) { value } else { SystemAppearance.dark() == 1 }
+        let settings = initial_settings(launch.preferences, launch.preferences_error, launch.dark)
+        let dark = settings_appearance(settings, SystemAppearance.dark() == 1)
         let window = ui.Window.open(1280.0, 820.0, "Codevisor Blood", if dark { .Dark } else { .Light }, mode)
         if !window.is_open() { return 2u8 }
         defer window.close()
@@ -470,7 +450,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         let state = initial(mut window, move launch.navigation, discovery, dark, scale)
         state.attachments.enabled = live
         state.inspection.enabled = live
-        state.automatic_appearance = launch.dark is .None
+        state.automatic_appearance = follows_system(settings)
+        state.settings = move settings
         if !preset(mut state, launch.harness, launch.model, launch.effort) { return 3u8 }
         if launch.page is .Some(page) && (!live || !place_page(mut state, page)) { return 3u8 }
         for file in launch.assets {
@@ -480,7 +461,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         let scene = ui.Scene.new<Msg>(1280.0, 820.0)
         let _ = scene.eph.focus_to(draft_id(state.active_draft))
         provide { std.tasks.PoolTasks, std.sys.Host } {
-            serve(mut window, mut scene, mut state, live)
+            serve(mut window, mut scene, mut state, live, launch.metal)
         }
         0u8
     }

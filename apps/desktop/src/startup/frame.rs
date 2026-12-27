@@ -1,5 +1,6 @@
 mod controls;
 mod find;
+mod settings;
 mod settle;
 mod variants;
 
@@ -49,6 +50,8 @@ pub(crate) struct Frame {
     port: u16,
     pid: u32,
     boot_id: String,
+    #[serde(default)]
+    settings: bool,
     #[serde(default)]
     pub bots: bool,
     #[serde(default)]
@@ -151,6 +154,9 @@ fn target_uuid<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<uuid
 pub fn render() -> Result<()> {
     let start = Instant::now();
     let mut spec = Frame::read(io::stdin().lock())?;
+    if spec.settings {
+        return spec.render_settings(start);
+    }
     let runtime = spec.runtime()?;
     let connection = runtime.block_on(spec.connection())?;
     let client = connection.client.clone();
@@ -297,6 +303,9 @@ impl Frame {
             "Invalid frame dimensions."
         );
         ensure!(self.dimensions.valid(), "Invalid desktop dimensions.");
+        if self.settings {
+            return self.validate_settings();
+        }
         self.validate_controls()?;
         ensure!(
             !self.preview || self.file.is_some(),
@@ -401,15 +410,7 @@ impl Frame {
         desktop_ui::material::settle_scrollbars(cx);
     }
 
-    fn render(
-        &self,
-        profile: Profile,
-        connection: Connection,
-        navigation: Option<Navigation>,
-        project: Option<impl gpui::Global>,
-        runtime: &Runtime,
-    ) -> Result<Vec<variants::Image>> {
-        let start = Instant::now();
+    fn headless(&self) -> HeadlessAppContext {
         let mut app = HeadlessAppContext::with_platform(
             gpui_platform::current_platform(true).text_system(),
             Arc::new(gpui_kit_assets::AllAssets),
@@ -419,6 +420,21 @@ impl Frame {
         app.update(|cx| {
             gpui_component::init(cx);
             cx.set_global(self.dimensions);
+        });
+        app
+    }
+
+    fn render(
+        &self,
+        profile: Profile,
+        connection: Connection,
+        navigation: Option<Navigation>,
+        project: Option<impl gpui::Global>,
+        runtime: &Runtime,
+    ) -> Result<Vec<variants::Image>> {
+        let start = Instant::now();
+        let mut app = self.headless();
+        app.update(|cx| {
             cx.set_global(profile.preferences.project_choices.clone());
             if let Some(project) = project {
                 cx.set_global(project);
@@ -468,7 +484,11 @@ impl Frame {
             window.simulate_mouse_move(gpui::point(px(-1.), px(-1.)), cx);
         })?;
         self.timing("initialize", start);
-        self.capture(&mut app, window, &mut desk, runtime)
+        self.capture(
+            &mut app,
+            window,
+            variants::Surface::Worktree(&mut desk, runtime),
+        )
     }
 }
 

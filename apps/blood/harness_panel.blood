@@ -61,6 +61,10 @@ fn replace_catalog(mut s: State, catalog: Vec<Provider>) {
 
 fn manage_harnesses(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu != .Models || !s.navigation.has_harnesses || s.workspace is .Some || s.bots || s.opening is .Some { return }
+    open_harness_panel(mut s, mut cmds)
+}
+
+fn open_harness_panel(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.menu = .Harnesses
     s.picker = Picker {}
     s.management = HarnessPanel { phase: .Loading }
