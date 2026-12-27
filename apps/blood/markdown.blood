@@ -15,8 +15,12 @@ namespace codevisor
     link: ui.StyleId
 }
 
+fn source_font() -> ui.Font {
+    ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_MONO) }
+}
+
 fn source_styles(colors: Palette, faces: Typefaces, mut v: ui.View<Msg>) -> SourceStyles {
-    let font = ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_MONO) }
+    let font = source_font()
     let plain = v.style(ui.Style { font, color: .Some(ink(colors.primary)) })
     let heading = ui.Font { face: faces.mono_bold, ..font }
     let title = v.style(ui.Style { font: heading, color: .Some(ink(colors.number)) })

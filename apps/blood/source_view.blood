@@ -14,15 +14,17 @@ struct SourceLayout {
     origin: f32
     advance: f32
     width: f32
+    pan: SourcePan = SourcePan {}
 }
 
 fn SourceLayout.hit(layout: SourceLayout, x: f32, y: f32, clicks: u32, extend: bool) -> SourcePoint {
     let index = std.num.max(y / SOURCE_PITCH, 0.0).to_u64()
     let row = layout.rows[std.num.min(index, layout.rows.len() - 1)]
-    let pos = if index >= layout.rows.len() { layout.width } else if y < 0.0 { 0.0 } else { x - layout.origin }
+    let pos = if index >= layout.rows.len() { layout.width + layout.pan.limit } else if y < 0.0 { 0.0 }
+        else { x - layout.origin + layout.pan.offset }
     SourcePoint {
         start: row.start, end: row.end, x: pos, advance: layout.advance
-        clicks, extend, gutter: x < layout.origin - 10.0 && index < layout.rows.len()
+        clicks, extend, gutter: layout.origin > 0.0 && x < layout.origin - 10.0 && index < layout.rows.len()
     }
 }
 
@@ -38,11 +40,22 @@ fn SourceLayout.jump(layout: SourceLayout, at: u64, direction: SourceDirection) 
     .None
 }
 
-priv fn source_layout(lines: Vec<str>, width: f32, gutter: f32, font: ui.Font, mut v: ui.View<Msg>) -> SourceLayout {
-    let layout = SourceLayout { origin: gutter + 19.0, advance: v.measure_text("0", font), width }
+priv fn source_layout(doc: SourceFile, input: SourceInteraction, lines: Vec<str>, width: f32, gutter: f32, font: ui.Font, mut v: ui.View<Msg>) -> SourceLayout {
+    let layout = SourceLayout { origin: if doc.numbers { gutter + 19.0 } else { 0.0 }, advance: v.measure_text("0", font), width }
     let offset = 0u64
     for i in 0..lines.len() {
         let text = lines[i]
+        if !doc.wrap {
+            let row = SourceRow { start: offset, end: offset + text.len(), line: i, last: true }
+            layout.rows.push(row)
+            let extent = source_width(mut v, text, font)
+            if !input.marked.is_empty() && row.contains(doc.buffer.selection.caret) {
+                extent += source_width(mut v, input.marked, font)
+            }
+            layout.pan.limit = std.num.max(layout.pan.limit, extent + SOURCE_TRAILING - width)
+            offset += text.len() + 1
+            continue
+        }
         let runs = source_runs(mut v, text, font, width)
         for run in runs {
             layout.rows.push(SourceRow {
@@ -51,11 +64,12 @@ priv fn source_layout(lines: Vec<str>, width: f32, gutter: f32, font: ui.Font, m
         }
         offset += text.len() + 1
     }
+    layout.pan.offset = std.num.clamp(doc.scroll_x, 0.0, layout.pan.limit)
     move layout
 }
 
 fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gutter: ui.StyleId, width: f32, body: f32, styles: SourceStyles, active: ui.StyleId, mut v: ui.View<Msg>) {
-    let layout = source_layout(lines, body, width, styles.font, mut v)
+    let layout = source_layout(doc, s.sources.interaction, lines, body, width, styles.font, mut v)
     if layout.rows.is_empty() { return }
     let height = layout.rows.len().to_f32() * SOURCE_PITCH
     let find: f32 = if !find_open(s) { 0.0 } else if s.find.replace { 76.0 } else { 44.0 }
@@ -73,8 +87,10 @@ fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gut
                 let style = if s.reader.line == i + 1 { active } else { ui.StyleId.none() }
                 let h = (row - start).to_f32() * SOURCE_PITCH
                 v.row_ix(i, ui.Box { h: .Fixed(h), gap: 19.0, style }) { mut v =>
-                    let number = i + 1
-                    v.text_box("number", "${number}", .Fixed(width), .Fixed(SOURCE_PITCH), gutter)
+                    if doc.numbers {
+                        let number = i + 1
+                        v.text_box("number", "${number}", .Fixed(width), .Fixed(SOURCE_PITCH), gutter)
+                    }
                     editable_line(s, doc, layout, offset, start, row, highlight, styles, mut v)
                 }
                 offset += line.len() + 1
@@ -106,7 +122,8 @@ priv fn editable_line(s: State, doc: SourceFile, layout: SourceLayout, offset: u
     let match_at: Option<FindHit> = if s.find.source && find_open(s) && s.find.current is .Some(i) && i < s.find.hits.len() {
         .Some(s.find.hits[i])
     } else { .None }
-    v.col("marked", ui.Box { h: .Fill }) { mut v =>
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("marked", ui.Box { h: .Fill, style: clip }) { mut v =>
         for j in start..end {
             let row = layout.rows[j]
             let current = match_at is .Some(hit) && hit.row == row.line && row.contains(offset + hit.span.start)
@@ -114,14 +131,16 @@ priv fn editable_line(s: State, doc: SourceFile, layout: SourceLayout, offset: u
             let group = if current { v.open_col("current", box) } else { v.open_col_ix(j - start, box) }
             let selected = sel.start() != sel.end()
             if selected {
-                selection_fill(s.colors, source, row, styles.font, sel.start(), sel.end(), input.focused, mut v)
+                selection_fill(s.colors, source, row, styles.font, layout.pan.offset, sel.start(), sel.end(), input.focused, mut v)
             } else if match_at is .Some(hit) && hit.row == row.line {
-                selection_fill(s.colors, source, row, styles.font, offset + hit.span.start, offset + hit.span.end, true, mut v)
+                selection_fill(s.colors, source, row, styles.font, layout.pan.offset, offset + hit.span.start, offset + hit.span.end, true, mut v)
             }
             let text = source[row.start..row.end]
             let caret = input.focused && row.contains(sel.caret)
             if caret && !input.marked.is_empty() {
-                compose_line(s.colors, input, source, row, sel, styles, mut v)
+                compose_line(s.colors, input, source, row, sel, styles, layout, mut v)
+            } else if !doc.wrap && layout.pan.limit > 0.0 {
+                paint_source_line(s, mut v, text, markdown, layout)
             } else {
                 if !text.is_empty() { source_line(mut v, text, markdown && end == start + 1, layout.width, styles) }
             }
@@ -135,10 +154,10 @@ fn SourceRow.contains(row: SourceRow, pos: u64) -> bool {
 }
 
 priv fn selection_fill(colors: Palette, source: str, row: SourceRow, font: ui.Font,
-                       lo: u64, hi: u64, active: bool, mut v: ui.View<Msg>) {
+                       pan: f32, lo: u64, hi: u64, active: bool, mut v: ui.View<Msg>) {
     if lo > row.end || hi <= row.start || (!row.last && lo == row.end) { return }
-    let x = v.measure_text(source[row.start..std.num.max(lo, row.start)], font)
-    let right = v.measure_text(source[row.start..std.num.min(hi, row.end)], font)
+    let x = source_width(mut v, source[row.start..std.num.max(lo, row.start)], font) - pan
+    let right = source_width(mut v, source[row.start..std.num.min(hi, row.end)], font) - pan
     if row.last && hi > row.end { right += v.measure_text(" ", font) }
     let at = ui.Rect { x, y: 0.0, w: std.num.max(1.0, right - x), h: SOURCE_PITCH }
     let fill = if active { ui.Color.from_rgb(colors.action, if colors.dark { 0.46 } else { 0.28 }) }
@@ -147,13 +166,14 @@ priv fn selection_fill(colors: Palette, source: str, row: SourceRow, font: ui.Fo
 }
 
 priv fn compose_line(colors: Palette, input: SourceInteraction, source: str, row: SourceRow,
-                     selection: ui.FieldSelection, styles: SourceStyles, mut v: ui.View<Msg>) {
+                     selection: ui.FieldSelection, styles: SourceStyles, layout: SourceLayout, mut v: ui.View<Msg>) {
     let left = source[row.start..std.num.max(row.start, selection.start())]
     let right = source[std.num.min(row.end, selection.end())..row.end]
-    let x = v.measure_text(left, styles.font)
-    let w = v.measure_text(input.marked, styles.font)
+    let x = source_width(mut v, left, styles.font) - layout.pan.offset
+    let w = source_width(mut v, input.marked, styles.font)
     let at = ui.Rect { x, y: SOURCE_PITCH - 1.0, w, h: 1.0 }
     let _ = v.paint_rect(ui.PaintRect { at, fill: ink(colors.primary) })
     let marked = input.marked
-    v.text("composing", "${left}${marked}${right}", styles.plain)
+    let value = "${left}${marked}${right}"
+    let _ = paint_source_run(mut v, value, styles.font, colors.primary, -layout.pan.offset, layout.width)
 }

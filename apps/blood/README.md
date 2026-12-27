@@ -73,7 +73,9 @@ Press ⌘F in a chat to search the assistant replies loaded in that tab, includi
 
 In a file, press ⌃G or choose Go to Line… from File Actions or the command palette. Enter a one-based line number. Go returns to source. Cancel preserves the preview or search field.
 
-Use the eye button to switch a Markdown file between numbered source and a formatted preview. Short source lines highlight heading text and inline links outside code fences. Longer lines wrap as plain text. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text.
+Source files open with line numbers visible and wrapping off. Scroll horizontally or use Shift with the mouse wheel to see the rest of a line. The gutter stays fixed. Choose Wrap Lines or Show Line Numbers from File Actions or ⌘K. Blood remembers these choices for each open file.
+
+Use the eye button to switch a Markdown file between source and a formatted preview. Short source lines highlight heading text and inline links outside code fences. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text.
 
 For verified writable files, Blood edits a local copy in memory. Typing keeps a temporary tab open. Tab inserts two spaces or indents the selected lines. Shift-Tab removes one indentation level. Use ⌘Z to undo and ⇧⌘Z to redo. Source and Markdown preview share the draft. You can keep up to 24 edited files open. Reopening a file checks the original version and flags changes while preserving your edits.
 

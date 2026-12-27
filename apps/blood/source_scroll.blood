@@ -11,11 +11,12 @@ fn source_cursor(s: State, b: SourceBuffer, layout: SourceLayout, font: ui.Font,
         let row = layout.rows[i]
         if !row.contains(pos) { continue }
         let end = if input.marked.is_empty() { pos } else { std.num.max(row.start, b.selection.start()) }
-        let prefix = v.measure_text(b.value()[row.start..end], font)
-        let compose = v.measure_text(input.marked[0..std.num.min(input.marked_caret, input.marked.len())], font)
-        let offset = std.num.min(layout.width - 1.0, prefix + compose)
+        let prefix = source_width(mut v, b.value()[row.start..end], font)
+        let compose = source_width(mut v, input.marked[0..std.num.min(input.marked_caret, input.marked.len())], font)
+        let x = prefix + compose - layout.pan.offset
+        let offset = std.num.clamp(x, 0.0, layout.width - 1.0)
         let pad = ui.Insets { top: i.to_f32() * SOURCE_PITCH, left: layout.origin + offset }
-        let inked = b.selection.empty() || !input.marked.is_empty()
+        let inked = (b.selection.empty() || !input.marked.is_empty()) && x >= 0.0 && x <= layout.width
         let color = if inked { ink(s.colors.primary) } else { ui.Color.clear() }
         let style = v.style(ui.Style { bg: .Some(color) })
         v.col("cursor", ui.Box { h: .Fill, pad }) { mut v =>
@@ -42,6 +43,10 @@ fn follow_editor(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
             s.sources.interaction.marked = ""
         }
         scene.invalidate()
+    }
+    if !preview && follow_source_column(mut s, i, editor, mut scene) {
+        scene.invalidate()
+        change = true
     }
     if !preview && find_open(s) && s.find.reveal { return change }
     let scroll = scene.scroll_of(port)
@@ -112,6 +117,7 @@ fn reveal_source_line(mut s: State, line: u64) -> bool {
     }
     s.sources.docs[i].buffer.select(caret, caret)
     s.reader.line = line
+    s.sources.docs[i].scroll_x = 0.0
     s.sources.interaction.anchor = .Some(line - 1)
     s.sources.interaction.reveal = false
     if s.find.source {

@@ -1,0 +1,56 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum SourceSetting { Wrap, Numbers }
+
+struct SourceToggle {
+    setting: SourceSetting
+    stamp: SourceStamp
+    title: str
+    glyph: str
+    alias: str
+    checked: bool
+}
+
+fn SourceSetting.action(setting: SourceSetting) -> SourceAction {
+    match setting {
+        .Wrap => .ToggleWrap
+        .Numbers => .ToggleNumbers
+    }
+}
+
+fn source_toggles(s: State, index: Option<u64>) -> Vec<SourceToggle> {
+    let .Some(i) = index else { return [] }
+    if previewing(s) || !s.sources.interaction.marked.is_empty() { return [] }
+    let doc = s.sources.docs[i]
+    let stamp = doc.stamp(s.generation)
+    if input_document(s, stamp) is .None { return [] }
+
+    [
+        SourceToggle {
+            setting: .Wrap, stamp, title: "Wrap Lines", glyph: "arrow.turn.down.left"
+            checked: doc.wrap, alias: "Toggle Word Wrap"
+        },
+        SourceToggle {
+            setting: .Numbers, stamp, title: "Show Line Numbers", glyph: "list.number"
+            checked: doc.numbers, alias: "Toggle Line Numbers"
+        }
+    ]
+}
+
+fn source_toggle_item(colors: Palette, toggle: SourceToggle, row: ui.Box, mut v: ui.View<Msg>) {
+    let clear = ui.Color.clear()
+    let hit = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true })
+    v.stack(toggle.title, ui.Box { h: row.h }) { mut v =>
+        v.row("face", row) { mut v =>
+            file_item_label(colors, mut v, toggle.title, toggle.glyph)
+            if toggle.checked {
+                v.space()
+                symbol(mut v, "check", "checkmark", 12.0, 14.0, colors.primary)
+            }
+        }
+        v.decorative()
+        let msg = Msg.Source { stamp: toggle.stamp, action: toggle.setting.action() }
+        v.button_box("button", toggle.title, .Fill, .Fill, hit, move msg)
+        v.describe_switch(toggle.checked)
+    }
+}

@@ -24,6 +24,9 @@ struct SourceFile {
     saved: Option<str> = .None
     failure: bool = false
     limited: bool = false
+    wrap: bool = false
+    numbers: bool = true
+    scroll_x: f32 = 0.0
     scroll: f32 = 0.0
     preview_scroll: f32 = 0.0
 }

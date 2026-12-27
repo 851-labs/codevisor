@@ -1,0 +1,118 @@
+namespace codevisor
+
+const SOURCE_TRAILING: f32 = 21.0
+
+@derive(Copy) struct SourcePan {
+    limit: f32 = 0.0
+    offset: f32 = 0.0
+}
+
+fn SourcePan.wheel(pan: SourcePan, dx: f32, dy: f32, mods: ui.Mods) -> Option<f32> {
+    if mods.ctrl || mods.cmd || pan.limit <= 0.0 { return .None }
+    if !std.f32.is_finite(dx) || !std.f32.is_finite(dy) { return .None }
+    if !mods.shift && std.f32.abs(dy) > std.f32.abs(dx) { return .None }
+    let delta = if dx == 0.0 && mods.shift { dy } else { dx }
+    if delta == 0.0 { return .None }
+    .Some(std.num.clamp(pan.offset + delta, 0.0, pan.limit))
+}
+
+fn follow_source_column(mut s: State, index: u64, editor: ui.Id, mut scene: ui.Scene<Msg>) -> bool {
+    if s.sources.docs[index].wrap { return false }
+    let .Some(area) = scene.rect_of(editor.child("lines").index(0).child("marked")) else { return false }
+    if area.w <= 0.0 { return false }
+    let last = s.sources.interaction.width
+    s.sources.interaction.width = area.w
+    let resized = last > 0.0 && last != area.w
+    let find = s.find.source && find_open(s) && s.find.current is .Some && !s.find.dirty
+    let input = s.sources.interaction
+    let requested = (find && s.find.reveal) || input.reveal
+    if !requested && (!resized || (!input.focused && !find)) { return false }
+    let sel = s.sources.docs[index].buffer.selection
+    let text = s.sources.docs[index].buffer.value()
+    let start = if input.marked.is_empty() { sel.caret } else { sel.start() }
+    let end = start
+    if find && s.find.current is .Some(i) && i < s.find.hits.len() {
+        let hit = s.find.hits[i]
+        start = hit.offset
+        end = start + hit.span.end - hit.span.start
+    }
+    if start > end || end > text.len() { return false }
+    let font = source_font()
+    let first = buffer_line_start(text, start)
+    let left = source_width(mut scene.slab.v, text[first..start], font)
+    if !input.marked.is_empty() {
+        let caret = std.num.min(input.marked_caret, input.marked.len())
+        left += source_width(mut scene.slab.v, input.marked[0..caret], font)
+    }
+    let right = left + source_width(mut scene.slab.v, text[start..end], font)
+    let before = s.sources.docs[index].scroll_x
+    if !requested && (right < before || right > before + last) { return false }
+    let pad = std.num.min(SOURCE_TRAILING, area.w * 0.1)
+    let after = before
+    if left < before || right - left >= area.w - pad {
+        after = std.num.max(0.0, left - pad)
+    } else if right > before + area.w - pad {
+        after = std.num.max(0.0, right - area.w + pad)
+    } else if resized && area.w > last && before > 0.0 {
+        after = std.num.max(0.0, before - (area.w - last))
+    }
+    if before == after { return false }
+    s.sources.docs[index].scroll_x = after
+    true
+}
+
+priv fn source_chunk_end(text: str, first: u64) -> u64 {
+    if text.len() - first <= 4096 { return text.len() }
+    let end = first
+    while end < first + 2048 {
+        end = std.text.cluster_in(text, end, text.len()).end
+    }
+    end
+}
+
+fn source_width(mut v: ui.View<Msg>, text: str, font: ui.Font) -> f32 {
+    if text.len() <= 4096 { return v.measure_text(text, font) }
+    let x = 0.0f32
+    let first = 0u64
+    while first < text.len() {
+        let end = source_chunk_end(text, first)
+        x += v.measure_text(text[first..end], font)
+        first = end
+    }
+    x
+}
+
+fn paint_source_run(mut v: ui.View<Msg>, text: str, font: ui.Font, color: u32, x: f32, width: f32) -> f32 {
+    let at = x
+    let first = 0u64
+    while first < text.len() && at < width {
+        let end = source_chunk_end(text, first)
+        let span = text[first..end]
+        let w = v.measure_text(span, font)
+        if at + w > 0.0 {
+            let rect = ui.Rect { x: at, y: 0.0, w: w + 2.0, h: SOURCE_PITCH }
+            let _ = v.paint_text(span, ui.PaintText { at: rect, color: ink(color), font })
+        }
+        at += w
+        first = end
+    }
+    at
+}
+
+fn paint_source_line(s: State, mut v: ui.View<Msg>, text: str, markdown: bool, layout: SourceLayout) {
+    let font = source_font()
+    let x = -layout.pan.offset
+    let pos = 0u64
+    if markdown {
+        let title = ui.Font { face: s.typefaces.mono_bold, ..font }
+        for span in accents(text) {
+            x = paint_source_run(mut v, text[pos..span.start], font, s.colors.primary, x, layout.width)
+            let heading = span.tone is .Heading
+            let face = if heading { title } else { font }
+            let color = if heading { s.colors.number } else { s.colors.link }
+            x = paint_source_run(mut v, text[span.start..span.end], face, color, x, layout.width)
+            pos = span.end
+        }
+    }
+    let _ = paint_source_run(mut v, text[pos..text.len()], font, s.colors.primary, x, layout.width)
+}
