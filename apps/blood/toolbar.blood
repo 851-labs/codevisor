@@ -55,15 +55,16 @@ fn ToolbarPlate.button(plate: ToolbarPlate, mut v: ui.View<Msg>, width: f32, hei
 }
 
 struct ToolbarIcons {
+    attach: TemplateImage = TemplateImage {}
     sidebar: TemplateImage = TemplateImage {}
     inspector: TemplateImage = TemplateImage {}
     preview: TemplateImage = TemplateImage {}
     actions: TemplateImage = TemplateImage {}
 }
 
-fn toolbar_symbol(side: u64, density: f32) -> SymbolStyle {
+fn toolbar_symbol(side: u64, density: f32, points: f32 = 16.5, weight: u8 = 0u8) -> SymbolStyle {
     let scale = if density > 1.0 { 2u64 } else { 1u64 }
-    SymbolStyle { scale: 1, side: side * scale, points: 16.5 * scale.to_f32(), weight: 0u8 }
+    SymbolStyle { scale: 1, side: side * scale, points: points * scale.to_f32(), weight }
 }
 
 fn prepare_toolbar_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
@@ -71,6 +72,8 @@ fn prepare_toolbar_icons(mut s: State, mut window: ui.Window) -> bool needs { ui
     let panel = s.colors.panel
     let changed = s.toolbar_icons.sidebar.prepare(mut window, "sidebar.leading", button, panel, s.colors.label)
     changed = s.toolbar_icons.inspector.prepare(mut window, "sidebar.trailing", button, panel, s.colors.label) || changed
+    let attach = toolbar_symbol(16, s.density, 14.0, 1u8)
+    changed = s.toolbar_icons.attach.prepare(mut window, "plus", attach, s.colors.surface, s.colors.inactive) || changed
     if viewing_file(s) {
         let tint = s.colors.primary
         let bg = s.colors.surface

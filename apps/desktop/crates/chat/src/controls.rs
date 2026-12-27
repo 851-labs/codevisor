@@ -17,6 +17,7 @@ pub fn surface(cx: &App) -> Div {
 pub fn attach_icon(cx: &App) -> desktop_ui::SystemIcon {
     system_icon("plus", IconName::Plus, 16)
         .points(14)
+        .physical_size()
         .weight(FontWeight::MEDIUM)
         .color(material::secondary(cx))
 }

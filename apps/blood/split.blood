@@ -148,7 +148,7 @@ fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg
     }
     if action == .Switch {
         if !focus_other(mut s, true) { return }
-        if source_index(s) is .Some { cmds.focus(source_editor_id(s).child("input")) }
+        focus_opened(mut s, mut cmds)
         cmds.after(std.time.millis(0), .Poll)
         return
     }

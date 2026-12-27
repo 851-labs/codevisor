@@ -76,6 +76,7 @@ fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Ms
             leave_split(mut s)
             forget_split(mut s.layouts, workspace, route)
             if !ready { show_workspace(mut s, i, peer.tab) }
+            else if s.active_draft is .Some { focus_opened(mut s, mut cmds) }
             cmds.after(std.time.millis(0), .Poll)
         } else if peer.tab == .Some(j) { leave_split(mut s) }
     }

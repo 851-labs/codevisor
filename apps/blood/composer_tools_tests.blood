@@ -1,0 +1,224 @@
+namespace codevisor
+
+priv const SAMPLE_MODEL: str = "muse-reasoning-pro"
+priv const SAMPLE_EFFORT: str = "Extended thinking"
+
+priv struct ComposerSample {
+    state: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn split_composer(effort: str = "High", ticket: str = "ready") -> State {
+    let home = Tab { id: "chat", title: "Chat", folder: "tree:0" }
+    let file = Tab { id: "file:notes", title: "Notes", kind: "file", folder: "tree:0" }
+    let workspace = Workspace { id: "w", name: "Work", project: "Tests", home: .Some(move home), tabs: [move file] }
+    let nav = Navigation { workspaces: [move workspace], harnesses: ["muse"] }
+    let s = State { navigation: move nav, icons: [ui.ImageId { raw: 1u32 }] }
+    let page = Reply {
+        route: "chat", ok: true, harness: "muse", model: SAMPLE_MODEL
+        effort: effort.clone(), ticket: ticket.clone(), lines: [Line { user: true, text: "Hello" }]
+    }
+    assert place_page(mut s, page)
+    let frame = Frame { navigation: Navigation {}, page: .Some(move page) }
+    assert install_frame_split(mut s, frame, versioned_reply("Notes"))
+    s.attachments.enabled = true
+    s.drafts[0].field.insert("Keep this")
+    move s
+}
+
+priv fn launcher_composer() -> State {
+    let s = picker_sample()
+    s.navigation.harnesses = ["a"]
+    s.icons = [ui.ImageId { raw: 1u32 }]
+    s.navigation.catalog[0].models[0].name = SAMPLE_MODEL
+    s.navigation.catalog[0].efforts = [OptionItem { id: "extended", name: SAMPLE_EFFORT }]
+    s.navigation.catalog[0].effort = "extended"
+    select_model(mut s, Choice { provider: 0, model: 0 })
+    move s
+}
+
+priv fn render_composer(move state: State, width: f32 = 420.0) -> ComposerSample {
+    let app = ComposerSample { state: move state, scene: ui.Scene.new<Msg>(width, 320.0) }
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    move app
+}
+
+priv fn ComposerSample.input(mut app: ComposerSample, event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn ComposerSample.rect(app: ComposerSample, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    assert rect.w > 0.0 && rect.h > 0.0
+    rect
+}
+
+priv fn ComposerSample.click(mut app: ComposerSample, id: ui.Id) {
+    let rect = app.rect(id)
+    let x = rect.x + rect.w * 0.5
+    let y = rect.y + rect.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+priv fn chat_tools() -> ui.Id {
+    center_id().child("draft-0").child("card").child("content").child("tools")
+}
+
+priv fn ComposerSample.expect_row(app: ComposerSample, tools: ui.Id, keys: Vec<str>) {
+    let row = app.rect(tools)
+    let attach = app.rect(tools.child("attach"))
+    let send = app.rect(tools.child("send"))
+    assert attach.x == row.x && attach.w == 26.0 && attach.h == 26.0
+    assert send.w == 26.0 && send.h == 26.0 && std.f32.abs(send.right() - row.right()) < 0.01
+    let edge = attach.right()
+    for key in keys {
+        let control = app.rect(tools.child(key))
+        assert control.x >= edge - 0.01 && control.y >= row.y && control.bottom() <= row.bottom()
+        edge = control.right()
+    }
+    assert edge <= send.x + 0.01
+}
+
+priv fn ComposerSample.expect_high(app: ComposerSample, tools: ui.Id) {
+    let model = tools.child("model")
+    let harness = model.child("harness")
+    let settings = tools.child("reasoning")
+    let effort = settings.child("effort")
+    assert app.scene.rect_of(model.child("label")) is .None
+    assert app.rect(harness).w == 16.0 && app.rect(harness.child("glyph")).w == 15.0
+    assert app.rect(harness).right() <= app.rect(model).right()
+    assert declared_text(app.scene, effort) == "High"
+    assert app.rect(effort).w >= 25.0 && app.rect(effort).right() <= app.rect(settings).right()
+    assert app.scene.a11y.speak(model).contains(SAMPLE_MODEL)
+    assert app.scene.a11y.speak(settings).contains("High")
+}
+
+test "a minimum split keeps the provider and High intact between working Attach and Send buttons" {
+    let tools = chat_tools()
+    for width in [420.0f32, 421.0f32] {
+        let app = render_composer(split_composer(), width)
+        let card = center_id().child("draft-0").child("card")
+        assert app.rect(card).w == if width == 420.0 { 163.5 } else { 164.0 }
+        assert app.rect(tools).w == if width == 420.0 { 137.5 } else { 138.0 }
+        app.expect_row(tools, ["model", "reasoning"])
+        app.expect_high(tools)
+        assert app.scene.a11y.node(tools.child("model")) is .Some(model) && model.role == .Group
+
+        app.click(tools.child("attach"))
+        assert app.state.menu == .Attach && app.state.picker.anchor == .Some(app.rect(tools.child("attach")))
+        app.input(.Key { key: .Escape })
+        app.click(tools.child("send"))
+        let .Some(out) = app.state.drafts[0].delivery else { assert false; return }
+        assert out.request.text == "Keep this" && out.request.ticket == "ready"
+    }
+}
+
+test "a long file warning remains dismissible and restores the unsendable draft in a narrow split" {
+    let s = split_composer("High", "")
+    let warning = "Could not attach a file. Check its size and permissions."
+    s.attachments.owner = .Some(0)
+    s.attachments.warning = warning.clone()
+    let app = render_composer(move s)
+    let tools = chat_tools()
+    app.expect_row(tools, ["model", "reasoning", "warning"])
+    app.expect_high(tools)
+    assert app.scene.a11y.speak(tools.child("warning")).contains(warning)
+    app.click(tools.child("warning"))
+    assert app.state.attachments.warning.is_empty()
+
+    app.expect_row(tools, ["model", "reasoning", "notice"])
+    app.expect_high(tools)
+    assert app.scene.a11y.speak(tools.child("notice")).contains("Draft only")
+    let send = tools.child("send").child("button")
+    assert app.scene.a11y.node(send) is .Some(button) && button.flags & ui.DISABLED != 0
+    app.click(send)
+    assert app.state.drafts[0].delivery is .None && app.state.drafts[0].field.value() == "Keep this"
+}
+
+test "a passive split shows the peer settings and clicking its send button only switches panes" {
+    let s = split_composer()
+    assert focus_other(mut s, false)
+    let app = render_composer(move s)
+    let tools = peer_id().child("chat").child("draft-0").child("card").child("content").child("tools")
+    app.expect_row(tools, ["model", "reasoning"])
+    app.expect_high(tools)
+    assert app.scene.rect_of(tools.child("notice")) is .None
+    app.click(tools.child("send"))
+    assert app.state.active_draft == .Some(0) && app.state.drafts[0].delivery is .None
+    assert app.state.drafts[0].field.value() == "Keep this"
+}
+
+priv fn ComposerSample.expect_truncation(app: ComposerSample, tools: ui.Id) {
+    let model = tools.child("model")
+    let settings = tools.child("reasoning")
+    let label = model.child("label")
+    let effort = settings.child("effort")
+    let title = declared_text(app.scene, label)
+    let summary = declared_text(app.scene, effort)
+    assert title.starts_with("m") && title.ends_with("…")
+    assert summary.starts_with("E") && summary.ends_with("…")
+    assert app.rect(label).h <= 16.0 && app.rect(label).right() <= app.rect(model).right()
+    assert app.rect(effort).h <= 16.0 && app.rect(effort).right() <= app.rect(settings).right()
+    assert app.scene.a11y.speak(model).contains(SAMPLE_MODEL)
+    assert app.scene.a11y.speak(settings).contains(SAMPLE_EFFORT)
+}
+
+test "a widening split restores a whole ellipsis before showing prefixes of both session labels" {
+    let tools = chat_tools()
+    let label = tools.child("model").child("label")
+    let small = render_composer(split_composer(), 433.0)
+    assert small.scene.rect_of(label) is .None
+    let wider = render_composer(split_composer(), 441.0)
+    assert declared_text(wider.scene, label) == "…" && wider.rect(label).w >= 12.0
+    let medium = render_composer(split_composer(SAMPLE_EFFORT), 560.0)
+    medium.expect_row(tools, ["model", "reasoning"])
+    medium.expect_truncation(tools)
+}
+
+test "a missing provider image gives its space to the model and an absent effort leaves no gap" {
+    let tools = chat_tools()
+    let model = tools.child("model")
+    let s = split_composer()
+    s.icons.clear()
+    let text = render_composer(move s)
+    text.expect_row(tools, ["model", "reasoning"])
+    assert text.scene.rect_of(model.child("harness")) is .None
+    assert declared_text(text.scene, model.child("label")).ends_with("…")
+    let alone = render_composer(split_composer(""))
+    alone.expect_row(tools, ["model"])
+    assert alone.scene.rect_of(tools.child("reasoning")) is .None
+    assert declared_text(alone.scene, model.child("label")).starts_with("muse")
+}
+
+test "truncated launcher chips still open the anchored menus and preserve the draft" {
+    let app = render_composer(launcher_composer())
+    let tools = center_id().child("form").child("card").child("content").child("tools")
+    app.expect_row(tools, ["model", "reasoning", "notice"])
+    app.expect_truncation(tools)
+    for menu in [Menu.Models, .Parameters] {
+        let id = picker_anchor(menu)
+        let anchor = app.rect(id)
+        app.click(id)
+        assert app.state.menu == menu && app.state.picker.anchor == .Some(anchor)
+        app.input(.Key { key: .Escape })
+        assert app.state.menu == .Closed && app.state.draft.value() == "Keep this"
+    }
+    let roomy = render_composer(launcher_composer(), 1280.0)
+    assert declared_text(roomy.scene, picker_anchor(.Models).child("label")) == SAMPLE_MODEL
+    assert declared_text(roomy.scene, picker_anchor(.Parameters).child("effort")) == SAMPLE_EFFORT
+}
+
+test "retrying parameter discovery replaces the button with a spinner without covering the notice" {
+    let s = launcher_composer()
+    s.inspection = ParameterInspection { enabled: true, status: .Failed }
+    let app = render_composer(move s)
+    let tools = center_id().child("form").child("card").child("content").child("tools")
+    app.expect_row(tools, ["model", "retry", "notice"])
+    app.click(tools.child("retry"))
+    assert app.state.inspection.status == .Queued && app.scene.rect_of(tools.child("retry")) is .None
+    app.expect_row(tools, ["model", "loading-parameters", "notice"])
+    assert app.state.draft.value() == "Keep this"
+}

@@ -34,8 +34,9 @@ fn pick_control(s: State, mut v: ui.View<Msg>) {
     let button = IconButton {
         title: "Attach files"
         glyph: "plus"
+        image: s.toolbar_icons.attach.image
         face: 14.0
-        side: 26.0
+        side: 16.0
         weight: 1
         color: s.colors.inactive
         enabled: can_pick(s, target)

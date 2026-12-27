@@ -278,3 +278,37 @@ test "switching workspaces drops the peer when the original folder is gone" {
     assert s.split is .None && tab_seats(s, 0, true).len() == 4
     assert !focus_other(mut s, true) && s.reader.wanted == "file:alpha"
 }
+
+test "returning to a loaded split chat accepts typing before the refresh and never sends stale text" {
+    let s = twin_state(true)
+    let i = s.active_draft ?? 99u64
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let _ = scene.eph.focus_to(draft_id(.Some(i)))
+    let mods = ui.Mods { cmd: true, opt: true }
+    scene.input_with(mut s, .Key { key: .Char { ch: ']' }, mods }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.focused() == source_editor_id(s).child("input") && s.focus_launch is .None
+    scene.input_with(mut s, .Key { key: .Char { ch: '[' }, mods }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.reader.refresh && scene.focused() == draft_id(.Some(i)) && s.focus_launch is .None
+    scene.input_with(mut s, .Commit { text: "Typing before refresh" }, draw, on)
+    assert s.drafts[i].field.value() == "Typing before refresh"
+    scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods {} }, draw, on)
+    assert s.flight is .None && s.drafts[i].delivery is .None && !ready_prompt(s, i)
+}
+
+test "closing the file in a split restores its chat composer without waiting on the reader" {
+    let s = twin_state(true)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let _ = scene.eph.focus_to(draft_id(s.active_draft))
+    scene.input_with(mut s, .Key { key: .Char { ch: ']' }, mods: ui.Mods { cmd: true, opt: true } }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.split is .None && !viewing_file(s) && s.reader.refresh
+    assert s.focus_launch is .None && scene.focused() == draft_id(.Some(0))
+}
