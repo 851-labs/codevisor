@@ -1,11 +1,22 @@
+#[cfg(all(
+    debug_assertions,
+    feature = "ui-frames",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod frame;
+
 use super::{Desk, Overlay, Pane, workspace::is_primary};
-use crate::controls::{keyboard_button, pill};
+use crate::overlay::alert;
 use desktop_core::{Client, ConnectionId, navigation::Session, segment};
 use desktop_ui::{column, row, run_in};
-use gpui::{Context, Entity, EventEmitter, Window, prelude::*};
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui::{Context, Entity, EventEmitter, Focusable, Window, prelude::*, px};
+use gpui_component::{
+    ActiveTheme,
+    input::{Input, InputEvent, InputState},
+};
 use serde_json::{Value, json};
 
+const WORKSPACE_TITLE: &str = "Rename Workspace";
 const REOPEN_RENAME: &str = "This workspace changed. Reopen Rename to see its current name.";
 
 struct Rename {
@@ -54,6 +65,10 @@ impl Rename {
         }
     }
 
+    fn overlay(dialog: Entity<Self>) -> Overlay {
+        Overlay::alert(dialog, 136.)
+    }
+
     fn submit(&self, cx: &mut Context<Self>) {
         let value = self.input.read(cx).value();
         if let Some(name) = changed_name(&self.original, &value) {
@@ -63,30 +78,54 @@ impl Rename {
 }
 
 impl Render for Rename {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let enabled = changed_name(&self.original, &self.input.read(cx).value()).is_some();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let input = self.input.read(cx);
+        let enabled = changed_name(&self.original, &input.value()).is_some();
+        let focused = input.focus_handle(cx).is_focused(window);
+        let action = if enabled {
+            alert::Action::Default
+        } else {
+            alert::Action::Disabled
+        };
         column()
-            .p_4()
-            .gap_3()
-            .child(self.title)
-            .child(Input::new(&self.input))
+            .size_full()
+            .px(px(alert::INSET))
+            .pt(px(19.))
+            .pb(px(alert::INSET))
+            .gap(px(12.))
+            .child(alert::title(self.title))
             .child(
                 row()
-                    .justify_end()
-                    .gap_2()
+                    .h(px(alert::HEIGHT))
+                    .px(px(11.))
+                    .flex_none()
+                    .rounded(px(9.))
+                    .bg(cx.theme().background)
+                    .border_2()
+                    .border_color(if focused {
+                        cx.theme().primary
+                    } else {
+                        cx.theme().border
+                    })
                     .child(
-                        pill("cancel", "Cancel", cx)
-                            .map(|d| keyboard_button(d, cx))
-                            .child("Cancel")
+                        Input::new(&self.input)
+                            .aria_label("Name")
+                            .appearance(false)
+                            .h(px(24.))
+                            .p_0()
+                            .text_size(px(13.)),
+                    ),
+            )
+            .child(
+                alert::actions()
+                    .child(
+                        alert::button("cancel", "Cancel", alert::Action::Cancel, cx)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(Decision::Cancel))),
                     )
                     .child(
-                        pill("save", self.submit_label, cx)
-                            .child(self.submit_label)
-                            .when(!enabled, |button| button.opacity(0.45).cursor_default())
+                        alert::button("save", self.submit_label, action, cx)
                             .when(enabled, |button| {
-                                keyboard_button(button, cx)
-                                    .on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
+                                button.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
                             }),
                     ),
             )
@@ -148,7 +187,7 @@ impl Desk {
             .then(|| (host.machine.clone(), session.clone()));
         let title = session.title;
         self.name_dialog(
-            "Rename chat",
+            "Rename Chat",
             "Rename",
             title.clone(),
             window,
@@ -229,7 +268,7 @@ impl Desk {
         }
         let title = edit.workspace.name.clone();
         self.name_dialog(
-            "Rename workspace",
+            WORKSPACE_TITLE,
             "Rename",
             title,
             window,
@@ -284,7 +323,7 @@ impl Desk {
             },
         )
         .detach();
-        self.overlay = Some(Overlay::new(dialog, 380., 152.));
+        self.overlay = Some(Rename::overlay(dialog));
         cx.notify();
     }
 }

@@ -3,6 +3,7 @@ namespace codevisor
 @derive(Copy, Eq) enum CommandTarget {
     NewChat
     Pin { pinned: bool }
+    Rename
     Sidebar
     Inspector
     Panel { section: Section }
@@ -33,6 +34,7 @@ struct CommandChoice {
 fn command_catalog(s: State) -> Vec<CommandChoice> {
     let items = Vec.new<CommandChoice>()
     pin_command(s, mut items)
+    rename_command(s, mut items)
     items.push(CommandChoice {
         group: "General", title: "New Chat", glyph: "square.and.pencil"
         keys: "⌘N", target: .NewChat

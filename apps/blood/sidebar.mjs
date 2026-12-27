@@ -61,6 +61,8 @@ function identities(navigation, workspaces, routes, server) {
         root === undefined
           ? undefined
           : JSON.stringify([w.mainSessionId, main?.id, main?.createdAt, row.home?.id, root]),
+      name: row.name,
+      mainId: w.mainSessionId,
       hasChat: Boolean(main),
       terminals,
       chats
@@ -83,6 +85,10 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
   function register(row, listing) {
     const record = identities(listing, [row], routes, info.id).get(row.id)
     if (record) known.set(row.id, record)
+    refresh()
+  }
+  function refresh(renamed) {
+    if (known.has(renamed)) known.get(renamed).name = undefined
     generation++
     result = undefined
     reload = true
@@ -138,7 +144,12 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
         entry.working_since_ms = row.working_since_ms
         entry.home = row.home?.mark
       }
-      if (tabs.length || entry.status || entry.mark || entry.home) sidebar.push(entry)
+      if (old.name !== current.name && old.mainId === current.mainId) {
+        entry.name = current.name
+        if (matches && row.home && current.mainId === row.home.id)
+          entry.main_session_id = row.home.id
+      }
+      if (tabs.length || entry.status || entry.mark || entry.home || entry.name) sidebar.push(entry)
     }
     return sidebar
   }
@@ -169,8 +180,13 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
       )
     }
     const reply = result
-    if (!reply.waiting) result = undefined
+    if (!reply.waiting) {
+      for (const row of reply.sidebar ?? []) {
+        if (row.name) known.get(row.id).name = row.name
+      }
+      result = undefined
+    }
     return reply
   }
-  return { poll, register }
+  return { poll, register, refresh }
 }

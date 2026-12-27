@@ -18,6 +18,7 @@ export const frameOptions = {
   model: { type: "string" },
   models: { type: "boolean" },
   palette: { type: "boolean", multiple: true },
+  rename: { type: "boolean", multiple: true },
   bots: { type: "boolean", multiple: true },
   thread: { type: "string", multiple: true },
   harnesses: { type: "boolean", multiple: true },
@@ -119,6 +120,14 @@ function singleFlag(value) {
   return value.length === 1 && value[0] === true
 }
 
+function validateRename(values) {
+  if (!singleFlag(values.rename) || !singleFlag(values.worktree) || !values.tab)
+    throw new Error("Use --rename once with --worktree and --tab.")
+  const allowed = new Set([...sharedFlags, "no-build", "tab", "rename"])
+  const conflict = Object.keys(values).find((flag) => !allowed.has(flag) && values[flag] != null)
+  if (conflict) throw new Error(`--rename cannot be used with --${conflict}.`)
+}
+
 function validatePalette(values) {
   if (!singleFlag(values.palette)) throw new Error("Use --palette once.")
   if (!singleFlag(values.worktree)) throw new Error("Use --worktree once with --palette.")
@@ -216,6 +225,17 @@ export async function frameData(values, navigation, open, input = process.stdin)
     height: h,
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
+  }
+  if (values.rename) {
+    validateRename(values)
+    const tab = selectedTab(values, navigation)
+    if (
+      !navigation.workspaces.some(
+        (row) => row.rename && (row.home === tab || row.tabs.includes(tab))
+      )
+    )
+      throw new Error("This workspace cannot be renamed.")
+    frame.rename = true
   }
   if (values.palette) {
     validatePalette(values)
@@ -398,9 +418,9 @@ export async function publishFrame(output, verify, render) {
 }
 
 export async function renderFrame(binary, cwd, values, navigation, { open, metal, verify }) {
-  if (values.palette) {
+  if (values.palette || values.rename) {
     const tabs = process.argv.slice(2).filter((arg) => /^--tab(?:=|$)/.test(arg))
-    if (tabs.length > 1) throw new Error("Choose one --tab for --palette.")
+    if (tabs.length > 1) throw new Error("Choose one --tab for this dialog.")
   }
   if (values.worktree && !verify) throw new Error("The worktree must be verified before saving.")
   if (!values.output?.endsWith(".png") || lstatSync(values.output, { throwIfNoEntry: false }))

@@ -24,6 +24,7 @@ namespace codevisor
     mark: str = ""
     working_since_ms: i64 = 0
     pinnable: bool = false
+    rename: bool = false
     heading: str = ""
     section: str = ""
     home: Option<Tab> = .None

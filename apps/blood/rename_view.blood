@@ -1,0 +1,55 @@
+namespace codevisor
+
+priv fn name_hint(s: State) -> str {
+    if !rename_current(s) { return "This workspace changed. Reopen Rename to try again." }
+    if s.rename.phase == .Failed { return "Couldn’t confirm the new name. Please try again." }
+    let value = std.text.trim(s.rename.input.value)
+    if !value.is_empty() && !valid_name(value) { return "Use a single line with at most 256 characters." }
+    ""
+}
+
+fn rename_dialog(s: State, mut v: ui.View<Msg>) {
+    let hint = name_hint(s)
+    let height: f32 = if hint.is_empty() { 136.0 } else { 182.0 }
+    let backdrop = alert_backdrop(s.colors, mut v)
+    v.stack("rename", ui.Box { w: .Fill, h: .Fill, style: backdrop }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        v.rect("outside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.Dismiss)
+        v.decorative()
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let panel = alert_panel(s.colors, height, mut v)
+            v.col("sheet", panel) { mut v =>
+                alert_title(s.colors, "Rename Workspace", mut v)
+                let border = if rename_queued(s) { s.colors.border } else { s.colors.action }
+                let style = v.style(ui.Style {
+                    radius: 9.0, bg: .Some(ink(s.colors.surface)), border_w: 2.0
+                    border: .Some(ink(border))
+                })
+                let spec = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), pad: ui.Insets.zero()
+                    font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+                    color: .Some(ink(s.colors.body)), caret_ink: .Some(ink(s.colors.action))
+                })
+                let enabled = can_rename(s)
+                v.row("entry", ui.Box { h: .Fixed(30.0), pad: ui.Insets.xy(13.0, 3.0), align: .Center, style }) { mut v =>
+                    let field = ui.FieldSpec { h: .Fixed(24.0), style: spec }
+                    v.text_field("name", "Name", s.rename.input, field, |move change| .Rename { action: .Edit { change: move change } })
+                    if enabled { v.on_key(.Enter, ui.Mods {}, .Rename { action: .Save }) }
+                }
+                if !hint.is_empty() {
+                    let error = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(ink(s.colors.failure)) })
+                    v.text_box("hint", hint, .Fill, .Fixed(34.0), error)
+                }
+                v.row("actions", ui.Box { h: .Fixed(ALERT_ACTION_HEIGHT), gap: 6.0, align: .Center }) { mut v =>
+                    let cancel = if rename_queued(s) { AlertAction.Disabled } else { AlertAction.Cancel }
+                    alert_button(s.colors, "cancel", "Cancel", cancel, .Dismiss, mut v)
+                    let title = if rename_queued(s) { "Renaming…" } else { "Rename" }
+                    let role = if enabled { AlertAction.Default } else { AlertAction.Disabled }
+                    alert_button(s.colors, "rename", title, role, .Rename { action: .Save }, mut v)
+                }
+            }
+        }
+    }
+}

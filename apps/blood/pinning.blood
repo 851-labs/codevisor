@@ -64,15 +64,17 @@ fn change_pin(mut s: State, id: str, pinned: bool) {
 }
 
 fn profile_queued(s: State) -> bool {
-    s.favorite is .Some || s.pin is .Some
+    s.favorite is .Some || s.pin is .Some || rename_queued(s)
 }
 
 fn profile_pending(s: State) -> bool {
-    (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
+    s.rename.phase == .Saving || (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
 }
 
 fn profile_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
-    if s.pin is .Some(write) && (write.pending || s.favorite is .None) {
+    if s.rename.phase == .Saving || (rename_queued(s) && s.pin is .None && s.favorite is .None) {
+        rename_tick(mut s, requests, replies, tick, mut cmds)
+    } else if s.pin is .Some(write) && (write.pending || s.favorite is .None) {
         pin_tick(mut s, requests, replies, tick, mut cmds)
     } else {
         favorite_tick(mut s, requests, replies, tick, mut cmds)

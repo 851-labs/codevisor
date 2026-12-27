@@ -12,6 +12,7 @@ enum Msg {
     HideFileWarning
     HidePinWarning
     Commands { action: CommandAction }
+    Rename { action: RenameAction }
     ToggleSidebar
     ResizePanels { width: f32 }
     ToggleFiles
@@ -115,6 +116,7 @@ struct State {
     picker: Picker = Picker {}
     favorite: Option<FavoriteWrite> = .None
     pin: Option<PinWrite> = .None
+    rename: RenameEditor = RenameEditor {}
     management: HarnessPanel = HarnessPanel {}
     model_hint: Option<ModelHint> = .None
     discovery: Discovery = .Offline
@@ -124,6 +126,7 @@ struct State {
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if s.menu == .Rename && !rename_allows(msg) { return move cmds }
     if s.menu == .Commands && !command_allows(msg) { return move cmds }
     if !(msg is .ResizePanels) {
         if showing_picture(s) && !gallery_allows(msg) { return move cmds }
@@ -160,6 +163,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .EntireFile { route } => {
             if viewing_file(s) && s.reader.wanted == route { s.reader.line = 0 }
         }
+        .Rename { action } => rename_action(mut s, move action)
         .Commands { action } => command_action(mut s, move action, mut cmds)
         .ToggleSidebar => toggle_sidebar(mut s)
         .ToggleFiles => toggle_files(mut s)
@@ -293,6 +297,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         content(s, mut v)
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .Commands { command_panel(s, mut v) }
+        if s.menu == .Rename { rename_dialog(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }
         if showing_picture(s) { lightbox(s, mut v) }
     }

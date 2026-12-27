@@ -35,6 +35,10 @@ fn dismiss_commands(mut s: State, mut cmds: ui.Cmds<Msg>) {
     let same = s.generation == s.commands.generation
     s.commands = CommandMenu { version: s.commands.version + 1 }
     s.menu = .Closed
+    restore_command_focus(s, origin, same, mut cmds)
+}
+
+fn restore_command_focus(s: State, origin: ui.Id, same: bool, mut cmds: ui.Cmds<Msg>) {
     if same && !origin.is_none() { cmds.focus(origin) }
     else if s.drawer == .Closed && editable(s, s.active_draft, .None) { cmds.focus(draft_id(s.active_draft)) }
     else { cmds.focus(ui.Id.none()) }
@@ -59,7 +63,8 @@ fn command_action(mut s: State, move action: CommandAction, mut cmds: ui.Cmds<Ms
         .Filter { query } => s.commands.filter(move query)
         .Move { next } => {
             let i = s.commands.cursor
-            if next && i + 1 < s.commands.visible.len() { s.commands.cursor += 1 }
+            if next && i >= s.commands.visible.len() { s.commands.cursor = 0 }
+            else if next && i + 1 < s.commands.visible.len() { s.commands.cursor += 1 }
             else if !next && i > 0 { s.commands.cursor -= 1 }
             s.commands.reveal = true
         }
@@ -73,8 +78,9 @@ fn command_action(mut s: State, move action: CommandAction, mut cmds: ui.Cmds<Ms
             if version != s.commands.version || index >= s.commands.visible.len() { return }
             let choice = s.commands.choices[s.commands.visible[index]]
             let candidate = current_command(s, choice)
+            let origin = s.commands.origin
             dismiss_commands(mut s, mut cmds)
-            if candidate is .Some(item) { run_command(mut s, item, mut cmds) }
+            if candidate is .Some(item) { run_command(mut s, item, origin, mut cmds) }
         }
         .Toggle => {}
     }
@@ -106,8 +112,9 @@ priv fn current_command(s: State, choice: CommandChoice) -> Option<CommandChoice
     move result
 }
 
-priv fn run_command(mut s: State, item: CommandChoice, mut cmds: ui.Cmds<Msg>) {
+priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
     match item.target {
+        .Rename => begin_rename(mut s, item.owner, origin, mut cmds)
         .Pin { pinned } => change_pin(mut s, item.owner, pinned)
         .NewChat => show_composer(mut s, mut cmds)
         .Sidebar => toggle_sidebar(mut s)
@@ -149,4 +156,24 @@ priv fn command_workspace(mut s: State, item: CommandChoice) {
     if !s.bots && s.workspace == stop.workspace && (workspace || s.tab == stop.tab) { return }
     s.bots = false
     show_workspace(mut s, i, stop.tab)
+}
+
+fn refresh_commands(mut s: State) {
+    if s.menu != .Commands || s.commands.generation != s.generation { return }
+    let picked: Option<CommandChoice> = if s.commands.cursor < s.commands.visible.len() {
+        .Some(s.commands.choices[s.commands.visible[s.commands.cursor]].clone())
+    } else { .None }
+    let query = s.commands.query.clone()
+    s.commands.choices = command_catalog(s)
+    s.commands.filter(move query)
+    if picked is .Some(old) {
+        for i in 0..s.commands.visible.len() {
+            let item = s.commands.choices[s.commands.visible[i]]
+            if item.target == old.target && item.owner == old.owner && item.route == old.route {
+                s.commands.cursor = i
+                return
+            }
+        }
+        s.commands.cursor = s.commands.visible.len()
+    }
 }

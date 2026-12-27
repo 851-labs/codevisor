@@ -1,0 +1,56 @@
+namespace codevisor
+
+const ALERT_WIDTH: f32 = 260.0
+const ALERT_INSET: f32 = 15.0
+const ALERT_ACTION_HEIGHT: f32 = 30.0
+
+@derive(Copy, Eq) enum AlertAction { Cancel, Default, Disabled }
+
+fn alert_backdrop(colors: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
+    let opacity = black_opacity(ink(colors.surface), 42.0 / 255.0)
+    v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.from_rgb(0, opacity)) })
+}
+
+priv fn alert_fill(colors: Palette) -> ui.Color {
+    ink(if colors.dark { 0x333333 } else { 0xf7f7f7 })
+}
+
+fn alert_panel(colors: Palette, height: f32, mut v: ui.View<Msg>) -> ui.Box {
+    let style = v.style(ui.Style {
+        overlay: true, blocks_input: true, clip_children: true
+        shadow_alpha: soft_shadow(ink(colors.surface), 0.18), shadow_blur: 46.0, shadow_dy: 12.0
+        bg: .Some(alert_fill(colors))
+        border_w: 1.0, border: .Some(ui.Color.from_rgb(colors.label, 0.12))
+        radius: 23.0
+    })
+    let pad = ui.Insets { top: 19.0, left: ALERT_INSET, right: ALERT_INSET, bottom: ALERT_INSET }
+    ui.Box { w: .Fixed(ALERT_WIDTH), h: .Fixed(height), pad, gap: 12.0, style }
+}
+
+fn alert_title(colors: Palette, title: str, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center)
+        color: .Some(ink(colors.body))
+    })
+    v.row("heading", ui.Box { h: .Fixed(18.0), pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+        v.text_box("title", title, .Fill, .Fixed(18.0), style)
+    }
+}
+
+fn alert_button(colors: Palette, key: str, title: str, action: AlertAction, move msg: Msg, mut v: ui.View<Msg>) {
+    let enabled = action != .Disabled
+    let primary = action == .Default
+    let color = if primary { 0xffffff } else { colors.body }
+    let amount: f32 = if colors.dark { 0.14 } else { 0.08 }
+    let alpha: f32 = if enabled { 1.0 } else { 0.45 }
+    let fill = alert_fill(colors)
+    let style = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center)
+        color: .Some(fill.over_srgb(ink(color), alpha))
+        bg: .Some(if primary { ink(colors.action) } else { fill.over_srgb(ink(colors.label), amount * alpha) })
+        radius: ALERT_ACTION_HEIGHT / 2.0, pad: ui.Insets { left: 6.0, top: 5.0, right: 6.0, bottom: 7.0 }
+        hover_bg: if enabled { .Some(ink(if primary { colors.accent } else { colors.hover })) } else { .None }
+    })
+    v.button_box(key, title, .Fill, .Fixed(ALERT_ACTION_HEIGHT), style, move msg)
+    if !enabled { v.describe(ui.DISABLED, "") }
+}

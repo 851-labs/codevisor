@@ -14,6 +14,7 @@ export function liveActions({
   verifyTab,
   sidebar,
   pins,
+  rename,
   catalog,
   files,
   get,
@@ -73,6 +74,7 @@ export function liveActions({
       listed.add(workspace.id)
       sidebar?.register(entry, listing)
       pins?.register(entry, listing)
+      rename?.register(entry, listing)
       return { route, workspace: entry, before: order[index + 1]?.id }
     }
   })

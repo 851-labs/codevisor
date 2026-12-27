@@ -1,0 +1,151 @@
+namespace codevisor
+
+enum RenameAction {
+    Edit { change: ui.FieldChange }
+    Save
+}
+
+@derive(std.Json) struct RenameRequest {
+    id: str
+    before: str
+    name: str
+}
+
+@derive(Copy, Eq) enum NamePhase { Editing, Queued, Saving, Failed }
+
+struct RenameEditor {
+    id: str = ""
+    before: str = ""
+    input: ui.TextField = ui.TextField {}
+    origin: ui.Id = ui.Id.none()
+    generation: u64 = 0
+    phase: NamePhase = .Editing
+}
+
+fn rename_field() -> ui.Id {
+    ui.key("root").child("rename").child("place").child("sheet").child("entry").child("name")
+}
+
+fn rename_queued(s: State) -> bool {
+    s.rename.phase == .Queued || s.rename.phase == .Saving
+}
+
+fn rename_allows(m: Msg) -> bool {
+    m is .Rename || (!(m is .Commands) && command_allows(m))
+}
+
+fn rename_command(s: State, mut items: Vec<CommandChoice>) {
+    let .Some(i) = s.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    if s.bots || !w.rename || w.id.is_empty() || w.name.is_empty() { return }
+    items.push(CommandChoice {
+        group: w.name.clone(), title: "Rename Workspace…", glyph: "pencil"
+        target: .Rename, owner: w.id.clone(), alias: "Edit name"
+    })
+}
+
+fn begin_rename(mut s: State, owner: str, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.bots || owner.is_empty() || rename_queued(s) { return }
+    let .Some(i) = s.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    if !w.rename || w.id != owner || w.name.is_empty() { return }
+    let input = ui.TextField {}
+    input.set(w.name)
+    input.select_all()
+    s.rename = RenameEditor {
+        id: owner.clone(), before: w.name.clone(), origin, input: move input
+        generation: s.generation
+    }
+    s.menu = .Rename
+    cmds.focus(rename_field())
+}
+
+fn dismiss_rename(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Rename || rename_queued(s) { return }
+    let origin = s.rename.origin
+    let same = s.generation == s.rename.generation
+    s.rename = RenameEditor {}
+    s.menu = .Closed
+    restore_command_focus(s, origin, same, mut cmds)
+}
+
+fn rename_current(s: State) -> bool {
+    if s.menu != .Rename || s.bots || s.generation != s.rename.generation { return false }
+    let .Some(i) = s.workspace else { return false }
+    let row = s.navigation.workspaces[i]
+    row.rename && row.id == s.rename.id && row.name == s.rename.before
+}
+
+fn valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 768 { return false }
+    let units = 0u64
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b < 32u8 || b == 127u8 || (b == 194u8 && name.byte(i + 1) < 160u8) { return false }
+        if b < 128u8 || b >= 192u8 { units += if b >= 240u8 { 2u64 } else { 1u64 } }
+    }
+    units <= 256
+}
+
+fn can_rename(s: State) -> bool {
+    if !rename_current(s) || rename_queued(s) || !s.rename.input.marked_line.is_empty() { return false }
+    let value = std.text.trim(s.rename.input.value)
+    value != s.rename.before && valid_name(value)
+}
+
+fn rename_action(mut s: State, move action: RenameAction) {
+    if s.menu != .Rename || rename_queued(s) { return }
+    match move action {
+        .Edit { change } => {
+            let _ = s.rename.input.apply_change(change)
+            s.rename.phase = .Editing
+        }
+        .Save => {
+            if !can_rename(s) { return }
+            s.rename.phase = .Queued
+            s.rename.input.read_only = true
+        }
+    }
+}
+
+fn rename_projection(mut row: Workspace, name: str, main: str) -> bool {
+    if name.is_empty() || name == row.name { return false }
+    row.name = name.clone()
+    if !main.is_empty() && row.home is .Some(home) && home.id == main {
+        let next = home.clone()
+        next.title = name.clone()
+        row.home = .Some(move next)
+    }
+    true
+}
+
+fn rename_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let name = std.text.trim(s.rename.input.value)
+    if s.rename.phase == .Queued {
+        if rename_current(s) {
+            let request = RenameRequest { id: s.rename.id.clone(), before: s.rename.before.clone(), name: name.clone() }
+            let payload = std.json.encode<RenameRequest>(request)
+            if requests.try_send("@rename:${payload}") is .Ok {
+                s.rename.phase = .Saving
+                cmds.after(std.time.millis(32), .Poll)
+                return
+            }
+        }
+    } else if s.rename.phase == .Saving && tick {
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        s.pulse.due = 0
+        if reply.ok && reply.route == "@rename" && reply.key == s.rename.id && reply.name == name &&
+            rename_current(s) && s.workspace is .Some(i) {
+            let _ = rename_projection(mut s.navigation.workspaces[i], name, reply.main_session_id)
+            s.rename.phase = .Editing
+            dismiss_rename(mut s, mut cmds)
+            return
+        }
+    } else { return }
+    s.rename.phase = .Failed
+    s.rename.input.read_only = false
+    cmds.focus(rename_field())
+}
