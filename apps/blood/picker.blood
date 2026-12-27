@@ -194,14 +194,5 @@ fn follow_model(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     let provider = s.navigation.catalog[choice.provider]
     let port = picker_id().child("models").child("results:${s.query}")
     let key = "${provider.id}:${provider.models[choice.model].id}"
-    let .Some(frame) = scene.rect_of(port) else { return false }
-    let .Some(row) = scene.rect_of(port.child(key)) else { return false }
-    let .Some(bounds) = scene.scroll_range(frame.x + frame.w * 0.5, frame.y + frame.h * 0.5) else { return false }
-    if bounds.key != port.bits { return false }
-    let top = row.y - frame.y
-    let bottom = top + row.h - frame.h
-    let dy = if i == 0 { -bounds.most } else if top < 0.0 { top } else if bottom > 0.0 { bottom } else { return false }
-    if !scene.eph.scroll_by(port, dy, bounds.most, 0u64) { return false }
-    scene.invalidate()
-    true
+    reveal_row(port, key, 0.0, i == 0, mut scene) ?? false
 }

@@ -19,6 +19,11 @@ struct FilesPanel {
     failed: bool = false
     truncated: bool = false
     rows: Vec<FileRow> = []
+    selection: FileSelection = FileSelection {}
+    focus: str = ""
+    reveal: bool = false
+    prefix: str = ""
+    typed_at: u64 = 0
     read: Reader = Reader {}
 }
 
@@ -39,9 +44,14 @@ priv fn want(mut p: FilesPanel, route: str) {
 
 fn sync_files(mut s: State) {
     let next = selected_root(s)
-    if next == s.files_panel.root { return }
-    let pending = s.files_panel.read.pending
-    s.files_panel = FilesPanel { root: move next, read: Reader { pending, superseded: pending } }
+    if next != s.files_panel.root {
+        let pending = s.files_panel.read.pending
+        s.files_panel = FilesPanel { root: move next, read: Reader { pending, superseded: pending } }
+    }
+    if viewing_file(s) && !s.files_panel.root.is_empty() {
+        select_file(mut s.files_panel.selection, s.reader.wanted)
+        s.files_panel.reveal = true
+    }
 }
 
 fn reload_files(mut p: FilesPanel) {
@@ -58,6 +68,7 @@ fn reload_files(mut p: FilesPanel) {
 fn select_section(mut p: FilesPanel, section: Section) {
     if !p.visible { return }
     p.section = section
+    clear_tree_focus(mut p)
     p.gallery = []
     p.more = false
     if p.section == .Files && p.loaded {
@@ -71,6 +82,7 @@ fn toggle_files(mut s: State) {
     if s.files_panel.root.is_empty() { return }
     s.files_panel.visible = !s.files_panel.visible
     if !s.files_panel.visible {
+        clear_tree_focus(mut s.files_panel)
         want(mut s.files_panel, "")
     } else {
         let section = s.files_panel.section
@@ -82,6 +94,8 @@ fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
     if s.workspace is .None || !s.files_panel.visible || s.files_panel.section != .Files || index >= s.files_panel.rows.len() { return }
     let row = s.files_panel.rows[index]
     if row.tab.id != id { return }
+    select_file(mut s.files_panel.selection, id)
+    s.files_panel.focus = id.clone()
     if row.tab.kind == "folder" {
         if row.expanded {
             let end = index + 1
@@ -94,6 +108,7 @@ fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
             }
             folded[index].expanded = false
             s.files_panel.rows = move folded
+            retain_files(mut s.files_panel.selection, s.files_panel.rows)
         } else {
             want(mut s.files_panel, id)
         }
@@ -101,27 +116,7 @@ fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
     }
     let tab = row.tab.clone()
     tab.folder = s.files_panel.root.clone()
-    if !open_document(mut s, move tab, compact) { s.files_panel.truncated = true }
-}
-
-fn open_document(mut s: State, move tab: Tab, compact: bool) -> bool {
-    let .Some(i) = s.workspace else { return false }
-    if s.bots || tab.kind != "file" || tab.id.is_empty() || tab.folder != s.files_panel.root { return false }
-    let count = s.navigation.workspaces[i].tabs.len()
-    let j = for k in 0..count {
-        if s.navigation.workspaces[i].tabs[k].id == tab.id { break k }
-    } else { count }
-    if j == count {
-        if count >= 128 { return false }
-        s.navigation.workspaces[i].tabs.push(move tab)
-    } else {
-        let open = s.navigation.workspaces[i].tabs[j]
-        if open.kind != "file" || open.folder != tab.folder { return false }
-    }
-    s.tab = .Some(j)
-    if compact && s.files_panel.visible { toggle_files(mut s) }
-    request(mut s)
-    true
+    if !open_document(mut s, move tab, .Preview, compact) { s.files_panel.truncated = true }
 }
 
 fn finish_files(mut p: FilesPanel) {
@@ -133,6 +128,7 @@ fn finish_files(mut p: FilesPanel) {
             p.more = reply.truncated
         } else if reply.ok && p.section == .Files {
             install_files(mut p.rows, mut p.truncated, reply, p.root)
+            retain_files(mut p.selection, p.rows)
             p.loaded = true
         } else { p.failed = true }
     }

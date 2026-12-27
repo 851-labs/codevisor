@@ -1,0 +1,107 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum DocumentMode { Preview, Keep }
+
+fn file_read_failed(s: State) -> bool {
+    s.reader.reply is .Some(page) && !page.ok
+}
+
+fn open_document(mut s: State, move tab: Tab, mode: DocumentMode, compact: bool) -> bool {
+    let .Some(i) = s.workspace else { return false }
+    if s.bots || tab.kind != "file" || tab.id.is_empty() || tab.folder.is_empty() || tab.folder != s.files_panel.root { return false }
+    let .Some(j) = install_document(mut s.navigation.workspaces[i], move tab, mode == .Preview) else { return false }
+    if compact && s.files_panel.visible { toggle_files(mut s) }
+    if s.tab != .Some(j) || s.reader.wanted != s.navigation.workspaces[i].tabs[j].id || file_read_failed(s) {
+        s.tab = .Some(j)
+        request(mut s)
+    }
+    true
+}
+
+priv fn install_document(mut w: Workspace, move tab: Tab, temporary: bool) -> Option<u64> {
+    let slot: Option<u64> = .None
+    for j in 0..w.tabs.len() {
+        let open = w.tabs[j]
+        if open.id == tab.id {
+            if open.kind != "file" || open.folder != tab.folder { return .None }
+            if !temporary { w.tabs[j].temporary = false }
+            return .Some(j)
+        }
+        if open.kind == "file" && open.temporary && open.id.starts_with("preview:") { slot = .Some(j) }
+    }
+    tab.temporary = temporary && tab.id.starts_with("preview:")
+    if tab.temporary && slot is .Some(j) {
+        w.tabs[j] = move tab
+        return .Some(j)
+    }
+    let count = w.tabs.len()
+    if count >= 128 { return .None }
+    w.tabs.push(move tab)
+    .Some(count)
+}
+
+fn keep_document(mut s: State, workspace: str, route: str) {
+    if s.menu != .Closed || !viewing_file(s) || route != s.reader.wanted { return }
+    let .Some(i) = s.workspace else { return }
+    let .Some(j) = s.tab else { return }
+    if s.navigation.workspaces[i].id != workspace || s.navigation.workspaces[i].tabs[j].id != route { return }
+    s.navigation.workspaces[i].tabs[j].temporary = false
+}
+
+fn document_close_key(s: State, mut v: ui.View<Msg>) {
+    let key = ui.KeyIn.Char { ch: 'w' }
+    let command = ui.Mods { cmd: true }
+    if s.menu == .File {
+        v.key(key, command, .Dismiss)
+    } else if viewing_file(s) && s.workspace is .Some(i) {
+        v.key(key, command, .CloseDocument { workspace: s.navigation.workspaces[i].id.clone(), route: s.reader.wanted.clone() })
+    } else {
+        v.key(key, command, .CloseWindow)
+    }
+}
+
+fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Msg>) {
+    if s.bots || s.menu != .Closed || route.is_empty() || showing_picture(s) { return }
+    let i = for index in 0..s.navigation.workspaces.len() {
+        if s.navigation.workspaces[index].id == workspace { break index }
+    } else { return }
+    let j = for index in 0..s.navigation.workspaces[i].tabs.len() {
+        let tab = s.navigation.workspaces[i].tabs[index]
+        if tab.id == route && tab.kind == "file" { break index }
+    } else { return }
+    let _ = s.navigation.workspaces[i].tabs.remove(j) ?? Tab { id: "", title: "" }
+    if s.workspace != .Some(i) { return }
+    let .Some(current) = s.tab else { return }
+    if current != j {
+        if current > j { s.tab = .Some(current - 1) }
+        return
+    }
+    let tree_had_focus = s.files_panel.focus == route
+    if j > 0 {
+        show_workspace(mut s, i, .Some(j - 1))
+    } else if s.navigation.workspaces[i].home is .Some {
+        show_workspace(mut s, i, .None)
+    } else if !s.navigation.workspaces[i].tabs.is_empty() {
+        show_workspace(mut s, i, .Some(0))
+    } else {
+        show_composer(mut s, mut cmds)
+    }
+    if tree_had_focus && viewing_file(s) && s.files_panel.visible && s.files_panel.section == .Files {
+        let port = tree_port(s.files_panel.root, s.compact_inspector)
+        for row in s.files_panel.rows {
+            if row.tab.id == s.reader.wanted {
+                focus_file(mut s.files_panel, port, mut cmds)
+                return
+            }
+        }
+        clear_tree_focus(mut s.files_panel)
+        cmds.focus(ui.Id.none())
+    }
+}
+
+fn keep_on_double_click(move event: ui.InputEvent, workspace: str, route: str) -> ui.Reply<Msg> {
+    if event.kind is .Down { button: .Left, clicks: 2 } && !event.mods.cmd && !event.mods.shift && !event.mods.ctrl && !event.mods.opt {
+        return .Send(.KeepDocument { workspace: workspace.clone(), route: route.clone() })
+    }
+    .Pass
+}

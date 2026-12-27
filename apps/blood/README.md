@@ -43,6 +43,10 @@ At narrow widths, Command-B opens the sidebar in a drawer below 720 points. The 
 
 Press Command-Option-B in a chat or file with a verified local checkout to open the inspector. Files follows the selected tab's checkout. Select a folder to expand it or a file to reuse an open tab or start a temporary preview. Hiding the panel keeps expanded folders for this checkout. Click the active Files tab again to reload the root. The panel skips hidden names and links and shows up to 256 entries per folder and 1,024 rows in total.
 
+Files reuses one temporary preview per workspace. Double-click a file or its selected sidebar tab to keep it open. Use Command-W or the sidebar close button to close a file. Opening, keeping and closing these read-only tabs changes the current Blood window only. Restarting reloads the server’s tabs.
+
+Use Up and Down to move the selection, Left and Right to navigate folders, Space to preview, and Command-O or Command-Down to keep a file open. Type a filename prefix to jump to it. Case folding applies to ASCII letters. Shift extends the selection and Command-click toggles individual files. Command-A selects all visible entries. Clicking below the list clears the selection.
+
 Media and Links show the first 60 items at most. They display file metadata and link origins without fetching attachments or visiting websites. Use the arrow to reach Info, Harness and Machine for summaries of the workspace, active model and local machine.
 
 Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.

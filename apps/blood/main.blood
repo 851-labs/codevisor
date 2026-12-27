@@ -2,6 +2,8 @@ namespace codevisor
 
 enum Msg {
     CloseWindow
+    CloseDocument { workspace: str, route: str }
+    KeepDocument { workspace: str, route: str }
     Picture { action: PictureAction }
     MoveAttachment { next: bool }
     PageFiles { target: Option<u64>, next: bool }
@@ -12,7 +14,7 @@ enum Msg {
     ToggleFiles
     Inspect { section: Section }
     ScrollSections
-    FileEntry { index: u64, id: str, compact: bool }
+    Tree { row: TreeRow, action: TreeAction }
     ReloadFiles
     Mode { bots: bool }
     Compose
@@ -111,6 +113,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if s.menu == .Harnesses && !harness_action(msg) && !(msg is .ClearFenceCopy) { return move cmds }
     match move msg {
         .CloseWindow => cmds.quit()
+        .CloseDocument { workspace, route } => close_document(mut s, workspace, route, mut cmds)
+        .KeepDocument { workspace, route } => keep_document(mut s, workspace, route)
         .Picture { action } => picture_action(mut s, move action, mut cmds)
         .ToggleWorked { key } => toggle_activity(mut s, key)
         .ToggleTools { key, index } => toggle_tools(mut s.activity, key, index)
@@ -150,7 +154,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Inspect { section } => select_section(mut s.files_panel, section)
         .ScrollSections => s.files_panel.leading = !s.files_panel.leading
-        .FileEntry { index, id, compact } => pick_entry(mut s, index, id, compact)
+        .Tree { row, action } => tree_action(mut s, row, move action, mut cmds)
         .ReloadFiles => reload_files(mut s.files_panel)
         .Mode { bots } => {
             s.bots = bots
@@ -311,7 +315,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     if !s.files_panel.root.is_empty() {
         v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles)
     }
-    if !showing_picture(s) { v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .CloseWindow) }
+    if !showing_picture(s) { document_close_key(s, mut v) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
     if !s.sidebar_drawer && !drawer { navigation_keys(s, visible, mut v) }
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }

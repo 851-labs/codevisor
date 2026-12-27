@@ -113,17 +113,34 @@ fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> b
         if s.tab is .Some(j) { w.tabs[j].id } else { w.id }
     } else { "new" }
     if reading.sidebar == key { return false }
-    let .Some(frame) = scene.rect_of(port) else { return false }
-    let .Some(row) = scene.rect_of(port.child(key)) else { return false }
-    let .Some(bounds) = scene.scroll_range(frame.x + frame.w * 0.5, frame.y + frame.h * 0.5) else { return false }
-    if bounds.key != port.bits { return false }
+    let .Some(changed) = reveal_row(port, key, 8.0, false, mut scene) else { return false }
     reading.sidebar = key.clone()
-    let top = row.y - frame.y - 8.0
-    let bottom = row.y + row.h - frame.y - frame.h + 8.0
-    let dy = if top < 0.0 { top } else if bottom > 0.0 { bottom } else { return false }
-    if !scene.eph.scroll_by(port, dy, bounds.most, 0u64) { return false }
+    changed
+}
+
+fn reveal_row(port: ui.Id, key: str, inset: f32, first: bool, mut scene: ui.Scene<Msg>) -> Option<bool> {
+    let .Some(frame) = scene.rect_of(port) else { return .None }
+    let .Some(row) = scene.rect_of(port.child(key)) else { return .None }
+    let .Some(bounds) = scene.scroll_range(frame.x + frame.w * 0.5, frame.y + frame.h * 0.5) else { return .None }
+    if bounds.key != port.bits { return .None }
+    let top = row.y - frame.y - inset
+    let bottom = row.y + row.h - frame.y - frame.h + inset
+    let dy = if first { -bounds.most } else if top < 0.0 { top } else if bottom > 0.0 { bottom } else { return .Some(false) }
+    if !scene.eph.scroll_by(port, dy, bounds.most, 0u64) { return .Some(false) }
     scene.invalidate()
-    true
+    .Some(true)
+}
+
+fn follow_tree(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let p = s.files_panel
+    if !p.visible || p.section != .Files || !p.reveal || !p.loaded || p.selection.cursor.is_empty() { return false }
+    let port = tree_port(p.root, s.compact_inspector)
+    let .Some(changed) = reveal_row(port, p.selection.cursor, 5.0, false, mut scene) else { return false }
+    if changed && p.focus == p.selection.cursor && scene.focused().is_none() {
+        let _ = scene.eph.focus_to(port.child(p.focus))
+    }
+    s.files_panel.reveal = false
+    changed
 }
 
 fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
@@ -134,8 +151,9 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
         if !s.compact_sidebar { s.sidebar_drawer = false }
     }
     let sidebar = follow_sidebar(mut reading, s, mut scene)
+    let files = follow_tree(mut s, mut scene)
     let anchored = place_picker(mut s, mut scene)
-    if follow_history(mut reading, mut s, mut scene) || sidebar || anchored {
+    if follow_history(mut reading, mut s, mut scene) || sidebar || files || anchored {
         kind = scene.step_host_with(s, mut window, draw)
     }
     if follow_model(mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }

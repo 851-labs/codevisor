@@ -1,0 +1,181 @@
+namespace codevisor
+
+@derive(Copy) struct TreeRow {
+    port: ui.Id
+    key: ui.Id
+    index: Option<u64>
+    compact: bool
+}
+
+enum TreeAction {
+    Clear
+    Focus
+    Blur
+    Toggle
+    Extend
+    SelectAll
+    Cursor { step: FileStep, extend: bool }
+    Parent
+    Left
+    Right
+    Open
+    Preview
+    Type { text: str, time: u64 }
+}
+
+fn tree_port(root: str, compact: bool) -> ui.Id {
+    let parent = if compact { ui.key("root").child("drawer").child("place") } else { content_id() }
+    parent.child("inspector").child(root)
+}
+
+fn clear_tree_focus(mut p: FilesPanel) {
+    p.focus = ""
+    p.prefix = ""
+    p.typed_at = 0
+}
+
+fn tree_input(move ev: ui.InputEvent, row: TreeRow, directory: bool) -> ui.Reply<Msg> {
+    let mods = ev.mods
+    let action: TreeAction = match ev.kind {
+        .Down { button: .Left, clicks } => {
+            if row.index is .None { return .Pass }
+            if mods.cmd || mods.ctrl { .Toggle }
+            else if mods.shift { .Extend }
+            else if clicks == 2 && !mods.opt && !directory { .Open }
+            else { return .Pass }
+        }
+        .Key { key, repeat } => {
+            let .Some(action) = tree_key(key, mods) else { return .Pass }
+            if repeat && (action is .Open || action is .Preview) { return .Take }
+            move action
+        }
+        .Text { text } => {
+            if mods.cmd || mods.ctrl || mods.opt || text.is_empty() { return .Pass }
+            .Type { text: text.clone(), time: ev.time_ns }
+        }
+        .Focus => .Focus
+        .Blur => .Blur
+        _ => return .Pass
+    }
+    .Send(.Tree { row, action: move action })
+}
+
+priv fn tree_key(key: ui.KeyIn, mods: ui.Mods) -> Option<TreeAction> {
+    if mods.opt { return .None }
+    if mods.cmd || mods.ctrl {
+        if mods.shift { return .None }
+        return match key {
+            .Down | .Char { ch: 'o' } => .Some(.Open)
+            .Up => .Some(.Parent)
+            .Char { ch: 'a' } => .Some(.SelectAll)
+            _ => .None
+        }
+    }
+    match key {
+        .Up => .Some(.Cursor { step: .Up, extend: mods.shift })
+        .Down => .Some(.Cursor { step: .Down, extend: mods.shift })
+        .Left => .Some(.Left)
+        .Right => .Some(.Right)
+        .Space => .Some(.Preview)
+        .Enter => .Some(.Open)
+        _ => .None
+    }
+}
+
+fn tree_action(mut s: State, row: TreeRow, move action: TreeAction, mut cmds: ui.Cmds<Msg>) {
+    if !s.files_panel.visible || s.files_panel.section != .Files || s.bots ||
+       row.port != tree_port(s.files_panel.root, row.compact) { return }
+    let .Some(i) = row.index else {
+        if row.key != row.port.child("blank") || s.menu != .Closed { return }
+        if action is .Clear {
+            s.files_panel.selection = FileSelection {}
+            clear_tree_focus(mut s.files_panel)
+            cmds.focus(row.key)
+        } else if move_in_tree(mut s.files_panel, .None, move action) {
+            focus_file(mut s.files_panel, row.port, mut cmds)
+        }
+        return
+    }
+    if i >= s.files_panel.rows.len() { return }
+    let id = s.files_panel.rows[i].tab.id.clone()
+    if row.key != row.port.child(id) { return }
+    if action is .Blur {
+        if s.files_panel.focus == id { clear_tree_focus(mut s.files_panel) }
+        return
+    }
+    if s.menu != .Closed { return }
+    s.files_panel.focus = id.clone()
+    if action is .Focus { return }
+    let folder = s.files_panel.rows[i].tab.kind == "folder"
+    let expanded = s.files_panel.rows[i].expanded
+    if action is .Preview || action is .Open {
+        if folder || action is .Preview {
+            pick_entry(mut s, i, id, row.compact)
+        } else {
+            let tab = s.files_panel.rows[i].tab.clone()
+            tab.folder = s.files_panel.root.clone()
+            if !open_document(mut s, move tab, .Keep, row.compact) { s.files_panel.truncated = true }
+            else { select_file(mut s.files_panel.selection, id) }
+        }
+        if s.files_panel.visible { cmds.focus(row.key) }
+        return
+    }
+    if folder && ((action is .Right && !expanded) || (action is .Left && expanded)) {
+        pick_entry(mut s, i, id, false)
+        return
+    }
+    if move_in_tree(mut s.files_panel, .Some(i), move action) { focus_file(mut s.files_panel, row.port, mut cmds) }
+}
+
+fn focus_file(mut p: FilesPanel, port: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if p.selection.cursor.is_empty() { return }
+    p.focus = p.selection.cursor.clone()
+    p.reveal = true
+    cmds.focus(port.child(p.focus))
+}
+
+priv fn move_in_tree(mut p: FilesPanel, index: Option<u64>, move action: TreeAction) -> bool {
+    if action is .Type { text, time } { return type_select(mut p, text, time) }
+    if action is .SelectAll { select_all_files(mut p.selection, p.rows); return true }
+    if action is .Cursor { step, extend } {
+        if index is .Some(i) && p.selection.cursor != p.rows[i].tab.id { select_file(mut p.selection, p.rows[i].tab.id) }
+        return move_file_selection(mut p.selection, p.rows, step, extend)
+    }
+    let .Some(i) = index else { return false }
+    let id = p.rows[i].tab.id
+    match move action {
+        .Toggle => toggle_file(mut p.selection, id)
+        .Extend => extend_files(mut p.selection, p.rows, id)
+        .Right => {
+            if i + 1 >= p.rows.len() || p.rows[i + 1].depth <= p.rows[i].depth { return false }
+            select_file(mut p.selection, p.rows[i + 1].tab.id)
+        }
+        .Left | .Parent => {
+            let j = i
+            while j > 0 && p.rows[j].depth >= p.rows[i].depth { j -= 1 }
+            if p.rows[j].depth >= p.rows[i].depth { return false }
+            select_file(mut p.selection, p.rows[j].tab.id)
+        }
+        _ => return false
+    }
+    true
+}
+
+priv fn type_select(mut p: FilesPanel, text: str, time: u64) -> bool {
+    if time < p.typed_at || time - p.typed_at >= 1000000000 { p.prefix = "" }
+    if text.len() > 1024 || p.prefix.len() + text.len() > 1024 { return false }
+    p.typed_at = time
+    p.prefix.push(text)
+    for row in p.rows {
+        let title = row.tab.title
+        if p.prefix.len() > title.len() { continue }
+        let found = for i in 0..p.prefix.len() {
+            if std.text.ascii_lower(title.byte(i)) != std.text.ascii_lower(p.prefix.byte(i)) { break false }
+        } else { true }
+        if found {
+            select_file(mut p.selection, row.tab.id)
+            return true
+        }
+    }
+    false
+}

@@ -1,0 +1,233 @@
+namespace codevisor
+
+priv fn tree_session() -> State {
+    let home = Tab { id: "chat", title: "Chat", folder: "tree:1" }
+    let ws = Workspace { id: "w", name: "Work", project: "Garden", home: .Some(move home) }
+    let s = State { navigation: Navigation { workspaces: [move ws] }, workspace: .Some(0) }
+    request(mut s)
+    toggle_files(mut s)
+    let entries: Vec<Tab> = [
+        Tab { id: "tree:2", kind: "folder", title: "Sources" },
+        Tab { id: "preview:3", kind: "file", title: "Apple.md" },
+        Tab { id: "preview:4", kind: "file", title: "Berry.rs" },
+        Tab { id: "preview:5", kind: "file", title: "Boat.txt" }
+    ]
+    s.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true, entries: move entries })
+    finish_files(mut s.files_panel)
+    move s
+}
+
+priv fn tree_click(mut s: State, mut scene: ui.Scene<Msg>, id: ui.Id, time: u64, mods: ui.Mods) {
+    let .Some(row) = scene.rect_of(id) else { assert false; return }
+    let x = row.x + row.w * 0.52
+    let y = row.y + row.h * 0.5
+    let button = ui.engine.HostEvent {
+        kind: ui.engine.EV_DOWN, mods: ui.engine.mac_mod_bits(mods)
+        a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: time
+    }
+    assert ui.engine.dispatch_host_event_with(button, mut scene, mut s, draw, on)
+    let up = ui.engine.HostEvent { kind: ui.engine.EV_UP, t_ns: time + 10000000, ..button }
+    assert ui.engine.dispatch_host_event_with(up, mut scene, mut s, draw, on)
+}
+
+test "pointer previews replace only the temporary tab and double-click keeps a file" {
+    let s = tree_session()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let port = tree_port("tree:1", false)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    tree_click(mut s, mut scene, port.child("preview:3"), 1000000000, ui.Mods {})
+    assert s.reader.wanted == "preview:3" && s.navigation.workspaces[0].tabs[0].temporary
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    tree_click(mut s, mut scene, port.child("preview:4"), 1500000000, ui.Mods {})
+    assert s.reader.wanted == "preview:4" && s.navigation.workspaces[0].tabs.len() == 1
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    tree_click(mut s, mut scene, port.child("preview:4"), 1650000000, ui.Mods {})
+    assert !s.navigation.workspaces[0].tabs[0].temporary
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    tree_click(mut s, mut scene, port.child("preview:5"), 2000000000, ui.Mods {})
+    assert s.reader.wanted == "preview:5" && s.navigation.workspaces[0].tabs.len() == 2
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let tab = workspace_list_id(s).child("preview:5")
+    tree_click(mut s, mut scene, tab, 2200000000, ui.Mods {})
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    tree_click(mut s, mut scene, tab, 2300000000, ui.Mods {})
+    assert !s.navigation.workspaces[0].tabs[1].temporary
+}
+
+test "modifier clicks extend and toggle without opening files" {
+    let s = tree_session()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let port = tree_port("tree:1", false)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    tree_click(mut s, mut scene, port.child("preview:3"), 1000000000, ui.Mods { cmd: true })
+    assert s.reader.wanted == "chat" && file_selected(s.files_panel.selection, "preview:3")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    tree_click(mut s, mut scene, port.child("preview:5"), 1300000000, ui.Mods { shift: true })
+    assert s.files_panel.selection.selected.len() == 3
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    tree_click(mut s, mut scene, port.child("preview:4"), 1500000000, ui.Mods { cmd: true })
+    assert s.files_panel.selection.selected.len() == 2 && !file_selected(s.files_panel.selection, "preview:4")
+    assert s.reader.wanted == "chat" && s.navigation.workspaces[0].tabs.is_empty()
+}
+
+test "arrows change selection and focus, Space previews, and Command O keeps" {
+    let s = tree_session()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let port = tree_port("tree:1", false)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: port.child("tree:2") }, draw, on)
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.selection.cursor == "preview:3"
+    assert scene.focused() == port.child("preview:3") && s.reader.wanted == "chat"
+    scene.input_with(mut s, .Key { key: .Down, mods: ui.Mods { shift: true } }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.selection.selected.len() == 2 && s.reader.wanted == "chat"
+    scene.input_with(mut s, .Key { key: .Space }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.reader.wanted == "preview:4" && s.navigation.workspaces[0].tabs[0].temporary
+    assert scene.focused() == port.child("preview:4")
+    scene.input_with(mut s, .Key { key: .Char { ch: 'o' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert !s.navigation.workspaces[0].tabs[0].temporary
+}
+
+test "committed typing searches by filename only when the tree has focus" {
+    let s = tree_session()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let port = tree_port("tree:1", false)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: port.child("preview:3") }, draw, on)
+    scene.input_with(mut s, .Commit { text: "b" }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.focused() == port.child("preview:4")
+    scene.input_with(mut s, .Commit { text: "o" }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.focused() == port.child("preview:5")
+    assert s.reader.wanted == "chat" && s.files_panel.selection.cursor == "preview:5"
+}
+
+test "the keyboard selection scrolls into view once and manual scrolling stays independent" {
+    let s = tree_session()
+    for i in 6..46 {
+        let tab = Tab { id: "preview:${i}", title: "Source ${i}", kind: "file" }
+        s.files_panel.rows.push(FileRow { tab: move tab, depth: 0 })
+    }
+    let scene = ui.Scene.new<Msg>(1280.0, 480.0)
+    let host = ui.FakeShell {}
+    let port = tree_port("tree:1", false)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: port.child("preview:3") }, draw, on)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true } }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.selection.selected.len() == 44 && s.reader.wanted == "chat"
+    assert s.files_panel.selection.cursor == "preview:45"
+    assert s.files_panel.focus == "preview:45"
+    assert follow_tree(mut s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.focused() == port.child("preview:45")
+    let .Some(frame) = scene.rect_of(port) else { assert false; return }
+    let .Some(row) = scene.rect_of(scene.focused()) else { assert false; return }
+    assert row.y >= frame.y && row.y + row.h <= frame.y + frame.h
+    assert scene.scroll_of(port) > 0.0
+    let .Some(bounds) = scene.scroll_range(frame.x + 10.0, frame.y + 10.0) else { assert false; return }
+    assert scene.scroll_of(port) == bounds.most
+    assert scene.eph.scroll_by(port, -2000.0, 2000.0, 0u64)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert !follow_tree(mut s, mut scene) && scene.scroll_of(port) == 0.0
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let _ = follow_tree(mut s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.scroll_of(port) > 0.0 && scene.focused() == port.child("preview:44")
+    assert s.files_panel.selection.selected.len() == 1
+}
+
+test "Right opens a directory and descends, Command Up returns to its parent and Left collapses" {
+    let s = tree_session()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let port = tree_port("tree:1", false)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: port.child("tree:2") }, draw, on)
+    scene.input_with(mut s, .Key { key: .Right }, draw, on)
+    assert s.files_panel.read.wanted == "tree:2" && s.reader.wanted == "chat"
+    let entries: Vec<Tab> = [Tab { id: "preview:6", title: "Nested.txt", kind: "file" }]
+    s.files_panel.read.reply = .Some(Reply { route: "tree:2", ok: true, entries: move entries })
+    finish_files(mut s.files_panel)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Right }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.selection.cursor == "preview:6"
+    scene.input_with(mut s, .Key { key: .Up, mods: ui.Mods { cmd: true } }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.focused() == port.child("tree:2")
+    scene.input_with(mut s, .Key { key: .Left }, draw, on)
+    assert !s.files_panel.rows[0].expanded && s.files_panel.rows.len() == 4
+    assert s.files_panel.selection.cursor == "tree:2" && s.reader.wanted == "chat"
+}
+
+test "clicking below the last item clears selection, keeps the document and lets arrows start anew" {
+    let s = tree_session()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let port = tree_port("tree:1", false)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    tree_click(mut s, mut scene, port.child("preview:4"), 1000000000, ui.Mods {})
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.focus == "preview:4"
+    let .Some(frame) = scene.rect_of(port) else { assert false; return }
+    let x = frame.x + 22.0
+    let y = frame.y + frame.h - 24.0
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.selection.selected.len() == 0
+    assert s.reader.wanted == "preview:4"
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.selection.cursor == "tree:2" && s.files_panel.focus == "tree:2"
+    assert scene.focused() == port.child("tree:2")
+    scene.input_with(mut s, .Focus { id: workspace_list_id(s).child("preview:4") }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.focus.is_empty() && s.files_panel.selection.cursor == "tree:2"
+}
+
+test "accessibility activation gives Files the same keyboard focus as a pointer preview" {
+    let s = tree_session()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let port = tree_port("tree:1", false)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Activate { id: port.child("preview:4") }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.reader.wanted == "preview:4"
+    assert scene.focused() == port.child("preview:4")
+    scene.input_with(mut s, .Key { key: .Up, mods: ui.Mods { shift: true } }, draw, on)
+    assert s.files_panel.selection.cursor == "preview:3" && s.files_panel.selection.selected.len() == 2
+    assert s.reader.wanted == "preview:4"
+}
+
+test "closing from Files leaves subsequent key presses on the surviving file" {
+    let s = tree_session()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let port = tree_port("tree:1", false)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Activate { id: port.child("preview:3") }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'o' }, mods: ui.Mods { cmd: true } }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Activate { id: port.child("preview:5") }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.focused() == port.child("preview:5") && s.reader.wanted == "preview:5"
+    scene.input_with(mut s, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.reader.wanted == "preview:3" && scene.focused() == port.child("preview:3")
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.files_panel.selection.cursor == "preview:4" && s.reader.wanted == "preview:3"
+}

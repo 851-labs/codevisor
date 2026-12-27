@@ -1,0 +1,119 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum FileStep { Up, Down }
+
+struct FileSelection {
+    selected: std.Set<str> = std.Set.new()
+    cursor: str = ""
+    anchor: str = ""
+}
+
+priv const FILE_SELECTION_LIMIT: u64 = 1024
+
+fn file_selected(sel: FileSelection, id: str) -> bool {
+    sel.selected.contains_str(id)
+}
+
+fn select_file(mut sel: FileSelection, id: str) {
+    sel = FileSelection { cursor: id.clone(), anchor: id.clone() }
+    let _ = sel.selected.insert_str_view(id)
+}
+
+fn toggle_file(mut sel: FileSelection, id: str) {
+    if file_selected(sel, id) {
+        let _ = sel.selected.remove(id.clone())
+    } else {
+        if sel.selected.len() >= FILE_SELECTION_LIMIT { return }
+        let _ = sel.selected.insert_str_view(id)
+    }
+    sel.cursor = id.clone()
+    sel.anchor = id.clone()
+}
+
+fn extend_files(mut sel: FileSelection, rows: Vec<FileRow>, id: str) {
+    let .Some(end) = file_row_index(rows, id) else {
+        select_file(mut sel, id)
+        return
+    }
+    extend_to_file_row(mut sel, rows, end)
+}
+
+fn select_all_files(mut sel: FileSelection, rows: Vec<FileRow>) {
+    let count = file_row_count(rows)
+    if count == 0 {
+        sel = FileSelection {}
+        return
+    }
+    sel.anchor = rows[0].tab.id.clone()
+    select_file_range(mut sel, rows, 0, count - 1)
+}
+
+fn retain_files(mut sel: FileSelection, rows: Vec<FileRow>) {
+    let retained = FileSelection {}
+    for i in 0..file_row_count(rows) {
+        let id = rows[i].tab.id
+        if file_selected(sel, id) { let _ = retained.selected.insert_str_view(id) }
+        if sel.cursor == id { retained.cursor = id.clone() }
+        if sel.anchor == id { retained.anchor = id.clone() }
+    }
+    sel = move retained
+}
+
+fn move_file_selection(mut sel: FileSelection, rows: Vec<FileRow>, step: FileStep, extend: bool) -> bool {
+    let .Some(i) = file_neighbor(rows, sel.cursor, step == .Down) else { return false }
+    if extend {
+        extend_to_file_row(mut sel, rows, i)
+    } else {
+        select_file(mut sel, rows[i].tab.id)
+    }
+    true
+}
+
+priv fn file_row_count(rows: Vec<FileRow>) -> u64 {
+    std.num.min(rows.len(), FILE_SELECTION_LIMIT)
+}
+
+priv fn file_row_index(rows: Vec<FileRow>, id: str) -> Option<u64> {
+    if id.is_empty() { return .None }
+    for i in 0..file_row_count(rows) {
+        if rows[i].tab.id == id { return .Some(i) }
+    }
+    .None
+}
+
+priv fn extend_to_file_row(mut sel: FileSelection, rows: Vec<FileRow>, end: u64) {
+    let origin: Option<u64> = if sel.anchor.is_empty() {
+        .Some(end)
+    } else {
+        file_row_index(rows, sel.anchor)
+    }
+    let .Some(start) = origin else {
+        select_file(mut sel, rows[end].tab.id)
+        return
+    }
+    select_file_range(mut sel, rows, start, end)
+}
+
+priv fn select_file_range(mut sel: FileSelection, rows: Vec<FileRow>, start: u64, end: u64) {
+    let first = std.num.min(start, end)
+    let last = std.num.max(start, end)
+    sel.selected = std.Set.new<str>()
+    for i in first..(last + 1) {
+        let _ = sel.selected.insert_str_view(rows[i].tab.id)
+    }
+    sel.cursor = rows[end].tab.id.clone()
+}
+
+priv fn file_neighbor(rows: Vec<FileRow>, cursor: str, next: bool) -> Option<u64> {
+    let count = file_row_count(rows)
+    if count == 0 { return .None }
+    let .Some(i) = file_row_index(rows, cursor) else {
+        return .Some(if next { 0u64 } else { count - 1 })
+    }
+    if next {
+        if i + 1 == count { return .None }
+        return .Some(i + 1)
+    }
+    if i == 0 { return .None }
+    .Some(i - 1)
+}

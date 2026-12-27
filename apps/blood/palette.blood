@@ -22,6 +22,7 @@ struct Palette {
     panel: u32 = 0xecedee
     selected: u32 = 0xd0d1d2
     list_selection: u32 = 0xdcdcdc
+    focused_file: u32 = 0x0064e1
     hover: u32 = 0xdedfe0
     segmented: u32 = 0xf5f6f6
     segment: u32 = 0xddddde
@@ -100,6 +101,7 @@ fn palette(dark: bool) -> Palette {
         panel: 0x23263a
         selected: 0x3e4152
         list_selection: 0x464646
+        focused_file: 0x0059d1
         hover: 0x343749
         segmented: 0x222536
         segment: 0x373a4c

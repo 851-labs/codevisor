@@ -11,6 +11,7 @@ namespace codevisor
     format: str = ""
     folder: str = ""
     preview: bool = false
+    temporary: bool = false
 }
 @derive(std.Json) struct Workspace {
     id: str
@@ -54,6 +55,7 @@ fn select_destination(mut s: State, id: str, tab: Option<str>) {
         } else { return }
         selected = .Some(j)
     }
+    if s.workspace == .Some(i) && s.tab == selected && viewing_file(s) && !file_read_failed(s) { return }
     show_workspace(mut s, i, selected)
 }
 
@@ -138,16 +140,7 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                 }
             }
             for j in 0..s.navigation.workspaces[i].tabs.len() {
-                if !rows.shows(j) { continue }
-                let active = selection(s.colors, mut v, s.workspace == .Some(i) && s.tab == .Some(j))
-                v.row(s.navigation.workspaces[i].tabs[j].id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
-                    v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(s.navigation.workspaces[i].tabs[j].id.clone()) })
-                    v.describe_click_label(s.navigation.workspaces[i].tabs[j].title)
-                    v.row("tab", ui.Box { h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
-                        tab_icon(s.navigation.workspaces[i].tabs[j], s, mut v)
-                        compact(mut v, "title", s.navigation.workspaces[i].tabs[j].title, 13.0, ui.FACE_REGULAR, 197.0, s.colors.label)
-                    }
-                }
+                if rows.shows(j) { sidebar_tab(s, i, j, mut v) }
             }
         }
     }
@@ -183,5 +176,36 @@ fn project_menu(s: State, height: f32, mut v: ui.View<Msg>) {
             if s.navigation.projects[i].unavailable { continue }
             project_item(s.colors, mut v, s.navigation.projects[i].id, s.navigation.projects[i].name, .Some(i), s.project == .Some(i))
         }
+    }
+}
+
+priv fn sidebar_tab(s: State, i: u64, j: u64, mut v: ui.View<Msg>) {
+    let tab = s.navigation.workspaces[i].tabs[j]
+    let current = s.workspace == .Some(i) && s.tab == .Some(j)
+    let active = selection(s.colors, mut v, current)
+    let close = tab.kind == "file" && v.hover_within(v.scope_id().child(tab.id))
+    v.row(tab.id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
+        v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(tab.id.clone()) })
+        v.describe(if current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.describe_click_label(tab.title)
+        v.row("tab", ui.Box { h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
+            tab_icon(tab, s, mut v)
+            if close {
+                single_line(mut v, "title", tab.title, 13.0, 174.0, s.colors.label)
+                let button = IconButton {
+                    title: "Close ${tab.title}"
+                    glyph: "xmark"
+                    size: 16.0, face: 12.0, side: 14.0, color: s.colors.subtitle
+                }
+                icon_button(mut v, "close", button, .CloseDocument { workspace: s.navigation.workspaces[i].id.clone(), route: tab.id.clone() })
+            } else {
+                compact(mut v, "title", tab.title, 13.0, ui.FACE_REGULAR, 197.0, s.colors.label)
+            }
+        }
+    }
+    if tab.temporary && current {
+        let workspace = s.navigation.workspaces[i].id.clone()
+        let route = tab.id.clone()
+        v.on_input(|move event| keep_on_double_click(move event, workspace, route))
     }
 }

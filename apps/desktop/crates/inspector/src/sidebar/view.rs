@@ -162,7 +162,6 @@ impl Render for Inspector {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
             .child(self.tab_bar(window, cx))
             .child(div().relative().w_full().min_h_0().flex_1().child(body))

@@ -38,7 +38,7 @@ fn follow(mut s: State, route: str, href: str) {
         if dest.tab.kind != "file" || dest.tab.folder.is_empty() || dest.tab.folder != s.files_panel.root { return }
         let line = dest.line
         let file = dest.tab.clone()
-        if open_document(mut s, move file, false) {
+        if open_document(mut s, move file, .Keep, false) {
             s.reader.line = line
             if line > 0 && s.workspace is .Some(i) && s.tab is .Some(j) {
                 s.navigation.workspaces[i].tabs[j].preview = false
