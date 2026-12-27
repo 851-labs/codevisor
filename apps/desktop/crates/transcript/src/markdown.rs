@@ -239,7 +239,11 @@ impl Document {
         let metrics = desktop_ui::dimensions(cx).transcript;
         fence::style(style, cx)
             .with_paragraph_gap(rems(metrics.paragraph_gap / f32::from(theme.font_size)))
-            .with_heading(move |_| StyleRefinement::default().pb(px(metrics.heading_gap)))
+            .with_heading(move |level| {
+                desktop_ui::typography::heading(level)
+                    .text_color(text)
+                    .pb(px(metrics.heading_gap))
+            })
             .with_list_style(
                 StyleRefinement::default()
                     .min_h(px(metrics.line_height))
@@ -346,11 +350,12 @@ impl TranscriptPane {
             .scrollable(false)
             .motion(stream_motion(r.turn.item.is_generating))
             .style(doc.style(user, cx))
-            .code_block_actions(move |block, window, cx| {
+            .code_block_actions(move |block, _, cx| {
                 if user {
                     copy_button(block.code(), cx).into_any_element()
                 } else {
-                    fence::header(block, window, cx).into_any_element()
+                    desktop_media::document::code::Header::new(block.code(), block.lang())
+                        .into_any_element()
                 }
             })
             .table_actions(|table, _, cx| copy_button(table.markdown.clone().into(), cx))

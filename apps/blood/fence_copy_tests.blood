@@ -1,0 +1,118 @@
+namespace codevisor
+
+priv fn copy_input(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .CopyFence {
+        assert copy_text(msg) == "  🌿\nend  "
+        copy_result(mut s.copies, msg, true, mut cmds)
+    }
+    on(mut s, move msg, move cmds)
+}
+
+priv fn copy_node(scene: ui.Scene<Msg>, id: ui.Id) -> str {
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(id) else { assert false; return "" }
+    let at = decl.text_at[node.to_u64()].to_u64()
+    let len = decl.text_len[node.to_u64()].to_u64()
+    std.bytes.to_str(decl.bytes[at..(at + len)]) ?? ""
+}
+
+priv fn copy_button_id(body: ui.Id, index: u64) -> ui.Id {
+    body.index(index).child("code").child("header").child("copy")
+}
+
+priv fn check_copy_button(scene: ui.Scene<Msg>, button: ui.Id, title: str, glyph: str) {
+    assert copy_node(scene, button.child("caption").child("action")) == title
+    assert copy_node(scene, button.child("symbol").child("icon")) == glyph
+}
+
+test "keyboard copy confirms only the chosen reply fence and restarts its own deadline" {
+    let ws = Workspace { id: "w", name: "Work", project: "Garden", home: .Some(Tab { id: "chat", title: "Notes" }) }
+    let s = State { sidebar: false, navigation: Navigation { workspaces: [move ws] } }
+    let code = "~~~\n  🌿\nend  \n~~~"
+    let lines: Vec<Line> = [
+        Line { user: false, message: "a", text: "${code}\n${code}" },
+        Line { user: false, message: "b", text: "${code}\n${code}" }
+    ]
+    assert place_page(mut s, Reply { ok: true, route: "chat", lines: move lines })
+    let scene = ui.Scene.new<Msg>(860.0, 720.0)
+    let host = ui.FakeShell {}
+    let body = history_id("chat").index(0).child("answer").child("body")
+    let first = copy_button_id(body, 0)
+    let second = copy_button_id(body, 1)
+    let other = copy_button_id(history_id("chat").index(1).child("answer").child("body"), 1)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Tick { now_ns: 100000000 }, draw, copy_input)
+    scene.input_with(mut s, .Focus { id: second }, draw, copy_input)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, copy_input)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, first, "Copy", "doc.on.doc")
+    check_copy_button(scene, second, "Copied", "checkmark")
+    check_copy_button(scene, other, "Copy", "doc.on.doc")
+    assert scene.focused() == second
+
+    let replacement = Line { user: false, message: "new", text: "${code}\n${code}" }
+    s.reader.reply = .Some(Reply { ok: true, route: "chat", lines: [move replacement] })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, second, "Copy", "doc.on.doc")
+
+    scene.input_with(mut s, .Focus { id: second }, draw, copy_input)
+    scene.input_with(mut s, .Key { key: .Space }, draw, copy_input)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, second, "Copied", "checkmark")
+    scene.input_with(mut s, .Activate { id: first }, draw, copy_input)
+    scene.input_with(mut s, .Tick { now_ns: 600000000 }, draw, copy_input)
+    scene.input_with(mut s, .Activate { id: second }, draw, copy_input)
+    scene.input_with(mut s, .Tick { now_ns: 1599999999 }, draw, copy_input)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, first, "Copied", "checkmark")
+    scene.input_with(mut s, .Tick { now_ns: 1600000000 }, draw, copy_input)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, first, "Copy", "doc.on.doc")
+    check_copy_button(scene, second, "Copied", "checkmark")
+    scene.input_with(mut s, .Tick { now_ns: 2100000000 }, draw, copy_input)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, second, "Copy", "doc.on.doc")
+    assert scene.next_deadline_ns() is .None
+    assert s.copies.active.is_empty()
+}
+
+test "preview feedback requires clipboard success and expires even under a modal" {
+    let tab = Tab { id: "file:a", kind: "file", title: "A.md", format: "md", preview: true }
+    let ws = Workspace { id: "w", name: "Docs", project: "Garden", tabs: [move tab] }
+    let s = State { navigation: Navigation { workspaces: [move ws] } }
+    let source = "~~~\n  🌿\nend  \n~~~"
+    assert place_page(mut s, Reply { ok: true, route: "file:a", document: .Some(move source) })
+    let scene = ui.Scene.new<Msg>(980.0, 620.0)
+    let host = ui.FakeShell {}
+    let body = content_id().child("main").child("document").child("preview-file:a").child("body")
+    let button = copy_button_id(body, 0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Activate { id: button }, draw, |mut state, move msg, move cmds| {
+        assert copy_text(msg) == "  🌿\nend  "
+        copy_result(mut state.copies, msg, false, mut cmds)
+        on(mut state, move msg, move cmds)
+    })
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, button, "Copy", "doc.on.doc")
+    assert scene.next_deadline_ns() is .None
+    scene.input_with(mut s, .Activate { id: button }, draw, copy_input)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, button, "Copied", "checkmark")
+    let .Some(deadline) = scene.next_deadline_ns() else { assert false; return }
+    s.menu = .Harnesses
+    scene.input_with(mut s, .Tick { now_ns: deadline }, draw, copy_input)
+    s.menu = .Closed
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    check_copy_button(scene, button, "Copy", "doc.on.doc")
+}
+
+test "ordinary copy actions preserve the payload without scheduling fence feedback" {
+    let copies = FenceCopies {}
+    let cmds = ui.Cmds.new<Msg>()
+    let msg = Msg.CopyCode { text: "  selected text\n" }
+    assert copy_text(msg) == "  selected text\n"
+    copy_result(mut copies, msg, true, mut cmds)
+    assert copies.active.is_empty() && cmds.is_empty()
+}

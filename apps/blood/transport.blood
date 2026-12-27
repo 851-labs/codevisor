@@ -178,6 +178,7 @@ fn request(mut s: State) {
     let pending = s.activity.read.pending
     s.activity = Activity { read: Reader { pending, superseded: pending } }
     s.link_target = ""
+    s.copies.active.clear()
     s.highlight = .None
     s.jump_visible = false
     s.jump_requested = false
@@ -256,8 +257,10 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         let marked = scene.eph.preedit_text().len() > 0
         let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
             if marked && (m is .Send { .. } || m is .Start { .. }) { return move cmds }
-            if m is .CopyCode { text } && !text.is_empty() {
-                let _ = ui.engine.host_clipboard_write(host, text)
+            let payload = copy_text(m)
+            if !payload.is_empty() {
+                let written = ui.engine.host_clipboard_write(host, payload)
+                copy_result(mut s.copies, m, written, mut cmds)
             }
             if m is .PasteDraft { line } && active_line(s, line) {
                 if ui.engine.host_clipboard_read(host) is .Some(text) {

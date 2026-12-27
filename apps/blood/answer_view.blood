@@ -1,6 +1,6 @@
 namespace codevisor
 
-fn answer(colors: Palette, mut v: ui.View<Msg>, source: str, width: f32, route: str) {
+fn answer(s: State, mut v: ui.View<Msg>, source: str, width: f32, route: str, owner: ui.Id) {
     let blocks = answer_blocks(source)
     v.col("body", ui.Box {}) { mut v =>
         let list_index = 0u64
@@ -10,15 +10,19 @@ fn answer(colors: Palette, mut v: ui.View<Msg>, source: str, width: f32, route: 
             } else if blocks[i].kind is .Heading { 1.0 } else { 0.0 }
             list_index = if blocks[i].kind is .List { list_index + 1 } else { 0 }
             v.col_ix(i, ui.Box { pad: ui.Insets { top } }) { mut v =>
-                answer_block(colors, mut v, blocks[i], width, route)
+                answer_block(s, mut v, blocks[i], width, route, owner, i)
             }
         }
     }
 }
 
-fn answer_block(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, route: str) {
+fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, route: str, owner: ui.Id, index: u64) {
+    let colors = s.colors
     match block.kind {
-        .Fence => code_panel(colors, mut v, block, width)
+        .Fence => {
+            let target = FenceTarget { owner, block: owner.index(index).child(block.text) }
+            code_panel(colors, mut v, block, width, target, copied_index(s.copies, target) is .Some)
+        }
         .Rule => hairline(colors, mut v)
         .List => {
             let marker = ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center)
@@ -45,7 +49,7 @@ fn hairline(colors: Palette, mut v: ui.View<Msg>) {
     v.rect("divider", ui.Box { h: .Fixed(1.0), style })
 }
 
-fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f32) {
+fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, target: FenceTarget, copied: bool) {
     let panel = v.style(ui.Style { bg: .Some(ink(colors.code)), radius: 8.0, clip_children: true })
     v.col("code", ui.Box { style: panel }) { mut v =>
         let pad = ui.Insets.xy(12.0, 0.0)
@@ -54,12 +58,7 @@ fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f
             compact(mut v, "language", block.label, 10.0, ui.FACE_SEMIBOLD, room, colors.code_button)
             v.spacer("space", .Fill, .Fill)
             if !block.text.is_empty() {
-                v.row("copy", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
-                    v.on_click(.CopyCode { text: block.text.clone() })
-                    v.describe_click_label("Copy code")
-                    weighted_symbol(mut v, "icon", "doc.on.doc", 12.0, 16.0, 1, colors.code_button)
-                    label(mut v, "action", "Copy", 10.0, ui.FACE_SEMIBOLD, colors.code_button)
-                }
+                fence_button(mut v, block.text, target, copied, colors.code_button)
             }
         }
         hairline(colors, mut v)
@@ -72,6 +71,22 @@ fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f
                     styled_line(colors, mut v, lines[i], spans, width - 20.0, .Fence, 0, "")
                 }
             }
+        }
+    }
+}
+
+priv fn fence_button(mut v: ui.View<Msg>, text: str, target: FenceTarget, copied: bool, color: u32) {
+    v.row("copy", ui.Box { w: .Hug, h: .Fill, gap: 2.0, align: .Center }) { mut v =>
+        v.on_click(.CopyFence { target, text: text.clone() })
+        v.describe_click_label("Copy code")
+        let glyph = if copied { "checkmark" } else { "doc.on.doc" }
+        let spec = ui.IconSpec { pt_size: 12.0, weight: 1, tint: .Color { color: ink(color) } }
+        v.row("symbol", ui.Box { w: .Fixed(16.0), h: .Fill, pad: ui.Insets { top: 2.0 }, align: .Center, justify: .Center }) { mut v =>
+            v.icon("icon", glyph, ui.Size { w: 15.0, h: 15.0 }, spec)
+        }
+        v.col("caption", ui.Box { w: .Hug, pad: ui.Insets { bottom: 2.0 } }) { mut v =>
+            label(mut v, "action", if copied { "Copied" } else { "Copy" }, 10.0, ui.FACE_MEDIUM, color)
+            if copied { v.describe_live_polite() }
         }
     }
 }

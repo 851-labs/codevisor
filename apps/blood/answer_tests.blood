@@ -84,3 +84,13 @@ test "list spacing keeps the cumulative body rhythm through a long run of rows" 
     for i in 1..101 { pitch += 20.0 + list_gap(i) }
     assert pitch == 2340.0
 }
+
+test "Markdown preview and chat headings share title and subheadline typography" {
+    let sizes = [22.0f32, 17.0f32, 15.0f32, 13.0f32, 11.0f32, 11.0f32]
+    for i in 0..6 {
+        let font = run_font(.Heading, i + 1, .Plain)
+        assert font.size_pt == sizes[i]
+        assert font.face == if i == 0 || i == 1 || i == 3 { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD }
+    }
+    assert run_font(.Heading, 3, .Strong).face == ui.FACE_BOLD
+}

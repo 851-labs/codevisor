@@ -41,7 +41,8 @@ fn document_view(s: State, tab: Tab, available: f32, mut v: ui.View<Msg>) {
                 let width = std.num.min(860.0, available - 56.0)
                 let inset = (available - width) * 0.5
                 v.scroll("preview-${reply.route}", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 28.0) }) { mut v =>
-                    answer(s.colors, mut v, source, width, reply.route)
+                    let owner = ui.key("preview").child(reply.route)
+                    answer(s, mut v, source, width, reply.route, owner)
                 }
             } else {
                 source_view(s.colors, reply.route, source, markdown_file(tab), s.reader.line, available, mut v)
