@@ -1,4 +1,4 @@
-use super::{Content, Desk, Destination};
+use super::{Content, Desk, Destination, panels::Side};
 use crate::{shell::Routes, startup::frame::Frame};
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::FrameDraft;
@@ -31,12 +31,16 @@ impl Desk {
             if target.is_none() {
                 let routes = worktree_routes(&self.client, &self.machine)?;
                 self.set_routes(routes, &[], window, cx);
+                self.home.update(cx, |home, cx| home.reload(cx));
             }
             self.visible = true;
             self.state.sidebar = spec.sidebar;
             self.state.inspector = spec.inspector;
             self.state.inspector_tab = desktop_inspector::InspectorTab::Files;
             self.select_destination(target, window, cx);
+            if spec.inspector && !self.panels.visible(Side::Inspector, &self.state) {
+                self.panel_visibility(Side::Inspector, true, window, cx);
+            }
             return Ok(false);
         }
         let Some(target) = target else {
@@ -52,10 +56,7 @@ impl Desk {
             self.destination().as_ref() == Some(&target),
             "The selected tab changed during rendering."
         );
-        let loading_files = self
-            .inspector
-            .as_ref()
-            .is_some_and(|d| d.view.read(cx).loading_files(cx));
+        let files_ready = self.frame_files_ready(spec.inspector, window, cx)?;
         let ready = match self.views.get(&target.pane) {
             Some(Content::Chat(_, view)) if spec.tab.is_some() => view.update(cx, |view, cx| {
                 if let Some(draft) = draft {
@@ -75,23 +76,40 @@ impl Desk {
                     self.nav.panes.iter().any(|current| current == pane),
                     "The file tab changed during rendering."
                 );
-                let loaded = view.read(cx).can_find(cx);
-                if spec.preview && loaded {
-                    let path =
-                        Path::new(pane.resource_id.as_deref().context("Missing file path.")?);
+                if spec.preview {
+                    let path = pane.resource_id.as_deref().context("Missing file path.")?;
                     ensure!(
-                        path.extension().is_some_and(|ext| ["md", "markdown", "mdx"]
-                            .iter()
-                            .any(|name| ext.eq_ignore_ascii_case(name))),
+                        Path::new(path)
+                            .extension()
+                            .is_some_and(|ext| ["md", "markdown", "mdx"]
+                                .iter()
+                                .any(|name| ext.eq_ignore_ascii_case(name))),
                         "Preview needs a Markdown file."
                     );
-                    view.update(cx, |file, cx| file.reveal(None, true, window, cx));
+                    view.update(cx, |file, cx| file.prepare_markdown_frame(path, window, cx))?
+                } else {
+                    view.read(cx).can_find(cx)
                 }
-                loaded
             }
             _ => anyhow::bail!("The selected tab is unavailable."),
         };
-        Ok(!loading_files && ready)
+        Ok(files_ready && ready)
+    }
+
+    fn frame_files_ready(
+        &self,
+        requested: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Result<bool> {
+        let inspector = self.inspector.as_ref().map(|details| details.view.read(cx));
+        if !requested {
+            return Ok(!inspector.is_some_and(|view| view.loading_files(cx)));
+        }
+        inspector
+            .filter(|_| self.panels.visible(Side::Inspector, &self.state))
+            .context("The Files inspector is not visible.")?
+            .files_frame_ready(window, cx)
     }
 }
 

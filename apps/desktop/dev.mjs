@@ -6,17 +6,15 @@ import { parseArgs } from "node:util"
 
 import { alpha, defaultProfile, developmentBundle } from "./dev-bundle.mjs"
 import { buildEnvironment, developmentCloud, softwareRendering } from "./dev-config.mjs"
+import { frameBinary, renderFrame } from "./dev-frame.mjs"
 import { localBuild, localEnvironment, validateLocalOptions } from "./dev-local.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
 const repo = resolve(cwd, "../..")
 const [command = "run", ...args] = process.argv.slice(2)
-if (command === "run") await launch()
+if (command === "run" || command === "run-ui") await launch()
 else if (command === "frame") {
-  const { renderFrame } = await import("./dev-frame.mjs")
-  renderFrame(args, developmentServer(), cwd, binaryPath(false), () =>
-    build(false, "ui-frames,relay,screen,voice")
-  )
+  renderFrame(args, developmentServer(), cwd, binaryPath(false), buildUi)
 } else if (command === "test-ui") {
   const packages = [
     "codevisor-desktop",
@@ -76,6 +74,11 @@ async function launch() {
     }
   })
   validateLocalOptions(values)
+  if (command === "run-ui") {
+    if (values.release || values.features !== undefined)
+      throw new Error("run-ui shares the debug features of frame. Choose run for custom builds.")
+    values["live-layout"] = true
+  }
   if (values["live-layout"] && values.release)
     throw new Error("--live-layout requires a debug build.")
   if (values.welcome && (values.server || values.connect)) {
@@ -130,7 +133,13 @@ async function prepareLocalServer() {
     run(process.execPath, [join(repo, "scripts/build-windows-helpers.mjs")], process.env, repo)
 }
 
+function buildUi() {
+  return build(false, "ui-frames,relay,screen,voice")
+}
+
 function developmentBinary(values) {
+  if (command === "run-ui")
+    return frameBinary(binaryPath(false), values["no-build"] ? undefined : buildUi)
   if (values["no-build"] && values.features) {
     throw new Error("Build your selected features first, then relaunch with --no-build alone.")
   }

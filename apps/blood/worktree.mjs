@@ -400,6 +400,7 @@ export async function worktree(repo, { live = false } = {}) {
   }
   return {
     snapshot: view,
+    verify: checkMachine,
     open,
     favicon,
     submit: delivery?.submit.bind(delivery),

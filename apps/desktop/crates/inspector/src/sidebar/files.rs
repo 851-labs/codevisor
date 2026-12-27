@@ -1,4 +1,5 @@
 use super::{FileRoute, Inspector, InspectorEvent, Scope, Tab, Tree, TreeCallbacks, TreeKey};
+use anyhow::Context as _;
 use gpui::{App, Context, Entity, Window};
 use std::rc::Rc;
 
@@ -14,6 +15,15 @@ impl InspectorFiles {
 }
 
 impl Inspector {
+    pub fn files_frame_ready(&self, window: &Window, cx: &App) -> anyhow::Result<bool> {
+        let tree = self
+            .tree
+            .as_ref()
+            .filter(|_| self.tab == Tab::Files)
+            .context("The inspector is not showing the Files tree.")?;
+        tree.read(cx).frame_ready(window)
+    }
+
     pub fn observe_files_while(mut self, live: impl Fn(&App) -> bool + 'static) -> Self {
         self.file_observation = Rc::new(live);
         self

@@ -1,6 +1,24 @@
 use super::*;
 
 #[test]
+fn files_frames_wait_for_a_successful_listing_even_when_the_folder_is_empty() {
+    assert!(Model::default().root_ready(false, None).is_err());
+    let mut model = Model::new("/repo".into());
+    assert!(!model.root_ready(true, None).unwrap());
+    assert!(model.root_ready(false, None).is_err());
+
+    model.list("/repo".into(), listing(r#"{"path":"/repo","entries":[]}"#));
+    assert!(model.root_ready(false, None).unwrap());
+    model.prepare_refresh();
+    assert!(!model.root_ready(true, None).unwrap());
+    assert!(model.root_ready(false, Some("unavailable")).is_err());
+
+    model.failed("/repo");
+    assert!(model.root_ready(false, None).is_err());
+    assert!(tree().root_ready(false, None).unwrap());
+}
+
+#[test]
 fn only_the_root_and_expanded_directories_in_view_are_checked() {
     let mut model = tree();
     assert_eq!(model.visible_folders(0..3), ["/repo", "/repo/src"]);

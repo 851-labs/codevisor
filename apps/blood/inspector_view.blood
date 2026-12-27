@@ -1,10 +1,9 @@
 namespace codevisor
 
 fn files_panel(s: State, width: f32, mut v: ui.View<Msg>) {
-    let side = v.style(ui.Style { bg: .Some(ink(0xecedee)), clip_children: true })
+    let side = panel_surface(width > 260.0, mut v)
     v.col("inspector", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
-            if width > 260.0 { v.spacer("traffic", .Fixed(88.0), .Fill) }
             panel_button(mut v, true)
         }
         sections(s.files_panel, width, mut v)

@@ -34,6 +34,7 @@ function parseFrameArgs(args) {
       "hide-sidebar": { type: "boolean" },
       inspector: { type: "boolean" },
       dark: { type: "boolean" },
+      timings: { type: "boolean" },
       size: { type: "string", default: "1280x820" },
       scale: { type: "string", default: "1" },
       layout: { type: "string" },
@@ -118,6 +119,7 @@ export function frameOptions(args, record) {
       sidebar: !values["hide-sidebar"],
       inspector: !!values.inspector,
       dark: !!values.dark,
+      ...(values.timings ? { timings: true } : {}),
       width,
       height,
       scale: Number(values.scale),
@@ -141,20 +143,7 @@ export function renderFrame(args, record, cwd, binary, compile) {
   if (!info.isFile() || info.size > 4096) throw new Error("Expected a small layout JSON file.")
   const dimensions = JSON.parse(readFileSync(layout, "utf8"))
   const input = frameInput(options, dimensions, 0)
-  const renderer = binary + "-frame"
-  if (build) {
-    compile()
-    const pending = renderer + "-" + process.pid
-    linkSync(binary, pending)
-    try {
-      renameSync(pending, renderer)
-    } finally {
-      rmSync(pending, { force: true })
-    }
-  }
-  if (!lstatSync(renderer, { throwIfNoEntry: false })?.isFile()) {
-    throw new Error("Run frame without --no-build to prepare the renderer.")
-  }
+  const renderer = frameBinary(binary, build ? compile : undefined)
   const result = spawnSync(renderer, ["--render-frame"], {
     cwd,
     env: {
@@ -171,6 +160,27 @@ export function renderFrame(args, record, cwd, binary, compile) {
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error("Could not render the worktree frame.")
   console.log(spec.output)
+}
+
+export function frameBinary(binary, compile) {
+  if (!["darwin", "linux"].includes(process.platform))
+    throw new Error("The shared frame build needs macOS or Linux.")
+  const renderer = binary + "-frame"
+  if (compile) {
+    compile()
+    if (!lstatSync(binary).isFile()) throw new Error("Expected a regular desktop executable.")
+    const pending = renderer + "-" + process.pid
+    linkSync(binary, pending)
+    try {
+      renameSync(pending, renderer)
+    } finally {
+      rmSync(pending, { force: true })
+    }
+  }
+  if (!lstatSync(renderer, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error("Run frame or run-ui without --no-build to prepare the renderer.")
+  }
+  return renderer
 }
 
 function readDraft(stdin) {

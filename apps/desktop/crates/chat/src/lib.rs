@@ -360,7 +360,11 @@ impl ChatPane {
         above_bottom: u16,
         cx: &mut gpui::App,
     ) -> anyhow::Result<bool> {
-        if self.detail.is_none() {
+        anyhow::ensure!(
+            self.load_error.is_none(),
+            "The selected chat could not be loaded."
+        );
+        if self.detail.is_none() || self.loading_model_chip() {
             return Ok(false);
         }
         self.transcript.update(cx, |view, cx| {

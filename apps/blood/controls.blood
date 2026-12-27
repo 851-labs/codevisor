@@ -153,8 +153,8 @@ priv fn mode_option(mut v: ui.View<Msg>, title: str, bots: bool, selected: bool)
     }
 }
 
-fn sidebar(s: State, mut v: ui.View<Msg>) {
-    let side = v.style(ui.Style { bg: .Some(ink(0xecedee)) })
+fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
+    let side = panel_surface(drawer, mut v)
     v.col("sidebar", ui.Box { w: .Fixed(270.0), h: .Fill, style: side }) { mut v =>
         v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
             let mode = v.style(ui.Style { bg: .Some(ink(0xf2f3f4)), radius: 19.0, border_w: 1.0, border: .Some(ink(0xc9caca)) })

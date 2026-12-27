@@ -78,8 +78,9 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
 }
 
 fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
-    let port = content_id().child("sidebar").child("workspaces")
-    if !(s.workspace is .Some) || s.bots || !s.sidebar {
+    let parent = if s.sidebar_drawer { ui.key("root").child("drawer").child("place") } else { content_id() }
+    let port = parent.child("sidebar").child("workspaces")
+    if !(s.workspace is .Some) || s.bots || (!s.sidebar_drawer && (!s.sidebar || s.compact_sidebar)) {
         reading.sidebar = ""
         return false
     }
@@ -102,6 +103,11 @@ fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> b
 
 fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
     let kind = scene.step_host_with(s, mut window, draw)
+    if scene.rect_of(content_id()) is .Some(bounds) {
+        s.compact_inspector = inspector_collapsed(s, bounds.w)
+        s.compact_sidebar = sidebar_collapsed(s, bounds.w)
+        if !s.compact_sidebar { s.sidebar_drawer = false }
+    }
     let sidebar = follow_sidebar(mut reading, s, mut scene)
     let anchored = place_picker(mut s, mut scene)
     if follow_history(mut reading, mut s, mut scene) || sidebar || anchored {

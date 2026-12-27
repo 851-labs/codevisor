@@ -119,3 +119,19 @@ test "browser and terminal tabs reject late chat replies and preserve the main d
     assert s.active_draft == .Some(0)
     assert s.drafts[0].field.value() == "unsent"
 }
+
+test "compact sidebar overlays the page without changing the docked preference" {
+    let s = State { compact_sidebar: true, sidebar: false }
+    let scene = ui.Scene.new<Msg>(620.0, 510.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let toggle = content_id().child("main").child("header").child("toggle").child("button")
+    scene.input_with(mut s, .Activate { id: toggle }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let drawer = ui.key("root").child("drawer")
+    let .Some(box) = scene.rect_of(drawer.child("place").child("sidebar")) else { assert false; return }
+    assert box.x == 8.0 && box.w == 270.0 && box.h == 494.0
+    scene.input_with(mut s, .Activate { id: drawer.child("dismiss") }, draw, on)
+    assert !s.sidebar_drawer && !s.sidebar
+    assert sidebar_collapsed(s, 760.0) && !sidebar_collapsed(s, 761.0)
+}
