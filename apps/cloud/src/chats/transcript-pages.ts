@@ -19,7 +19,7 @@ const tables = [
   schema.cloudChatReceipt
 ]
 
-const pageBytes = 4 * 1024 * 1024
+const pageBytes = 1024 * 1024
 const code = new TextEncoder()
 const page = z.object({ table: z.string(), keys: z.array(z.string()), count: z.number().int() })
 export const transcriptIndex = z.object({

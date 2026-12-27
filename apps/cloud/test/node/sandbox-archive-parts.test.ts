@@ -130,7 +130,7 @@ it("backs up existing managed transcripts, retries a failed write and restores m
     entryKey: "entry",
     field: "output",
     position: 0,
-    sealed: "tool payload"
+    sealed: "tool payload".repeat(150_000)
   }
   await db.insert(cloudChatBodyChunk).values(body)
   await backups.savePending()
@@ -139,8 +139,10 @@ it("backs up existing managed transcripts, retries a failed write and restores m
   const original = await current()
   expect(original.backupKey).toBeTruthy()
   expect(data.size).toBeGreaterThan(1)
-  for (const bytes of data.values())
+  for (const bytes of data.values()) {
+    expect(bytes.byteLength).toBeLessThan(1.5 * 1024 * 1024)
     expect(new TextDecoder().decode(bytes)).not.toContain("tool payload")
+  }
   const count = data.size
   await backups.saveWorkspace(userId, workspaceId, deviceId)
   expect(data.size).toBe(count)
