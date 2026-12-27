@@ -82,7 +82,7 @@ priv fn Section.title(tab: Section) -> str {
     }
 }
 
-priv fn Section.symbol(tab: Section) -> str {
+fn Section.symbol(tab: Section) -> str {
     match tab {
         .Info => "info.circle"
         .Harness => "sparkle"
@@ -111,12 +111,15 @@ fn section_strip(mut v: ui.View<Msg>, active: Section, harness: bool, width: f32
     let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
     let current = 0u64
     let x = 10.0f32
-    for section in [Section.Info, Section.Harness, Section.Machine, Section.Media, Section.Links, Section.Files] {
+    for section in SECTIONS {
         if section == .Harness && !harness { continue }
         if section == active { current = tabs.len() }
         let title = section.title()
-        let icon: f32 = if section == .Links { 14.0 } else { 15.0 }
-        let w = v.measure_text(title, font) + icon + 4.0 + 20.0
+        let icon = section.symbol_size(section == active).to_f32()
+        let measured = v.measure_text(title, font)
+        let text = measured.to_u64().to_f32()
+        let advance = if measured > text { text + 1.0 } else { text }
+        let w = advance + section.symbol_size(false).to_f32() + 4.0 + 20.0
         tabs.push(SectionFrame { section, frame: Segment { x, w }, key: rail.child(title), icon })
         x += w
     }
@@ -170,7 +173,8 @@ priv fn section_button(s: State, strip: SectionStrip, i: u64, mut v: ui.View<Msg
     let active = strip.current == i
     let title = tab.section.title()
     let color: u32 = if active { s.colors.label } else { s.colors.secondary_label }
-    let row = ui.Box { w: .Fixed(tab.frame.w), h: .Fixed(27.0), gap: 4.0, align: .Center, justify: .Center }
+    let bearing = if !active && s.density > 1.0 { 11.0f32 } else { 10.0f32 }
+    let row = ui.Box { w: .Fixed(tab.frame.w), h: .Fixed(27.0), gap: 4.0, align: .Center, pad: ui.Insets { left: bearing } }
     v.row(title, row) { mut v =>
         v.on_click(pick(tab, strip.view, .Activate))
         v.on_drag(|ev| strip_drag(ev, strip, i, s.files_panel.press))
@@ -180,6 +184,12 @@ priv fn section_button(s: State, strip: SectionStrip, i: u64, mut v: ui.View<Msg
         if i + 1 < strip.tabs.len() { v.on_key(.Right, ui.Mods {}, pick(strip.tabs[i + 1], strip.view, .Arrow)) }
         if tab.section == .Harness && inspector_chat(s) is .Some(name) && harness_index(s, name) is .Some(index) {
             v.image("icon", ui.Size { w: tab.icon, h: tab.icon }, s.icons[index])
+        } else if s.section_icons.lookup(tab.section, active) is .Some(image) {
+            let inset = (27.0 - tab.icon) / 2.0
+            let top = (inset * s.density + 0.5).to_u64().to_f32() / s.density
+            v.col("slot", ui.Box { w: .Fixed(tab.icon), h: .Fill, pad: ui.Insets { top } }) { mut v =>
+                v.image("icon", ui.Size { w: tab.icon, h: tab.icon }, image)
+            }
         } else {
             weighted_symbol(mut v, "icon", tab.section.symbol(), 10.0, tab.icon, if active { 2 } else { 0 }, color)
         }
@@ -206,7 +216,8 @@ fn sections(s: State, width: f32, mut v: ui.View<Msg>) {
             }
         }
         for trailing in [false, true] {
-            strip_edge(mut v, s.colors, strip.view, trailing, pan(position.target.page(trailing), false))
+            let image = if trailing { s.section_icons.next } else { s.section_icons.previous }
+            strip_edge(mut v, s.colors, strip.view, trailing, image, pan(position.target.page(trailing), false))
         }
     }
 }

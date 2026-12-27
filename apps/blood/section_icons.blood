@@ -1,0 +1,67 @@
+namespace codevisor
+
+const SECTIONS: [Section; 6] = [Section.Info, Section.Harness, Section.Machine, Section.Media, Section.Links, Section.Files]
+
+fn Section.symbol_size(section: Section, active: bool) -> u64 {
+    let extra = if active { 1u64 } else { 0u64 }
+    match section {
+        .Info => 12 + extra
+        .Harness => 12
+        .Machine => 14 + extra
+        .Media => 15
+        .Links => 13 + extra
+        .Files => 14
+    }
+}
+
+@derive(Copy) struct SectionImage {
+    section: Section
+    regular: ui.ImageId
+    selected: ui.ImageId
+}
+
+struct SectionIcons {
+    scale: u64 = 0
+    dark: bool = false
+    tabs: Vec<SectionImage> = []
+    next: ui.ImageId = ui.ImageId.none()
+    previous: ui.ImageId = ui.ImageId.none()
+}
+
+fn SectionIcons.lookup(icons: SectionIcons, section: Section, active: bool) -> Option<ui.ImageId> {
+    for tab in icons.tabs {
+        if tab.section != section { continue }
+        let image = if active { tab.selected } else { tab.regular }
+        if !image.is_none() { return .Some(image) }
+    }
+    .None
+}
+
+fn SectionIcons.current(icons: SectionIcons, scale: u64, dark: bool) -> bool {
+    icons.scale == scale && icons.dark == dark
+}
+
+fn prepare_section_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    if !s.files_panel.visible { return false }
+    let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
+    if s.section_icons.current(scale, s.colors.dark) { return false }
+    let result = SectionIcons { scale, dark: s.colors.dark }
+    let panel = ink(s.colors.panel)
+    let foreground = template_coverage(panel, ink(s.colors.label))
+    let secondary = template_coverage(panel, ink(s.colors.secondary_label))
+    for section in SECTIONS {
+        let name = section.symbol()
+        let plain = SymbolStyle { scale, side: section.symbol_size(false), points: 10.0, weight: 0u8 }
+        let bold = SymbolStyle { scale, side: section.symbol_size(true), points: 10.0, weight: 2u8 }
+        let normal_slot = s.section_icons.lookup(section, false) ?? ui.ImageId.none()
+        let active_slot = s.section_icons.lookup(section, true) ?? ui.ImageId.none()
+        let regular = template_image(mut window, name, plain, s.colors.secondary_label, secondary, normal_slot)
+        let selected = template_image(mut window, name, bold, s.colors.label, foreground, active_slot)
+        result.tabs.push(SectionImage { section, regular, selected })
+    }
+    let arrow = SymbolStyle { points: 11.0, weight: 2u8, side: 14, scale }
+    result.previous = template_image(mut window, "chevron.left", arrow, s.colors.label, foreground, s.section_icons.previous)
+    result.next = template_image(mut window, "chevron.right", arrow, s.colors.label, foreground, s.section_icons.next)
+    s.section_icons = move result
+    true
+}

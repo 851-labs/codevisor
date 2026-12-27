@@ -80,7 +80,7 @@ priv fn fade(mut v: ui.View<Msg>, background: u32, from: f32, to: f32, key: str)
     v.decorative()
 }
 
-fn strip_edge(mut v: ui.View<Msg>, colors: Palette, view: StripViewport, trailing: bool, move action: Msg) {
+fn strip_edge(mut v: ui.View<Msg>, colors: Palette, view: StripViewport, trailing: bool, image: ui.ImageId, move action: Msg) {
     let visible = view.overflow(trailing)
     let key = if trailing { "next" } else { "previous" }
     let opacity = v.spring(key, if visible { 1.0 } else { 0.0 }, motion.SWIFT)
@@ -99,7 +99,8 @@ fn strip_edge(mut v: ui.View<Msg>, colors: Palette, view: StripViewport, trailin
                     let arrow = IconButton {
                         title: if trailing { "Scroll Tabs Right" } else { "Scroll Tabs Left" }
                         glyph: if trailing { "chevron.right" } else { "chevron.left" }
-                        width: 20.0, size: 26.0, face: 11.0, side: 14.0, weight: 3
+                        image
+                        width: 20.0, size: 26.0, face: 11.0, side: 14.0, weight: 2
                         color: colors.label
                     }
                     icon_button(mut v, "scroll", arrow, move action)

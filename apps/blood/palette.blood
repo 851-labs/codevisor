@@ -157,7 +157,7 @@ fn palette(dark: bool) -> Palette {
     }
 }
 
-priv fn luminance(color: ui.Color) -> f32 {
+fn luminance(color: ui.Color) -> f32 {
     0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b
 }
 

@@ -292,6 +292,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             next_appearance = ui.WindowHost.now_ns() + 500000000u64
             apply_appearance(mut state, mut scene, mut window, SystemAppearance.dark() == 1)
         }
+        if prepare_section_icons(mut state, mut window) { scene.invalidate() }
         let kind = draw_page(mut reading, mut state, mut scene, mut window)
         let active = scene.wants_frame()
         if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {

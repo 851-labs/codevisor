@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <math.h>
 
 extern void *blood_mac_nswindow(uint64_t host);
 
@@ -19,6 +20,55 @@ uint64_t codevisor_dark_appearance(void) {
     }
 }
 
+static BOOL DrawImage(NSImage *icon, NSRect rect, uint8_t *pixels, size_t side, CGFloat scale) {
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!rgb) return 0;
+    CGContextRef target = CGBitmapContextCreate(pixels, side, side, 8, side * 4, rgb,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(rgb);
+    if (!target) return 0;
+    CGContextScaleCTM(target, scale, scale);
+    NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithCGContext:target flipped:NO];
+    if (!context) {
+        CGContextRelease(target);
+        return 0;
+    }
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext.currentContext = context;
+    [icon drawInRect:rect fromRect:NSZeroRect
+           operation:NSCompositingOperationCopy fraction:1];
+    [NSGraphicsContext restoreGraphicsState];
+    CGContextRelease(target);
+    return YES;
+}
+
+uint64_t codevisor_symbol_icon(const uint8_t *name, uint64_t count, float points, uint64_t weight,
+                               uint64_t size, uint64_t scale, uint8_t *rgba, uint64_t length) {
+    if (!NSThread.isMainThread || !name || !count || count > 128 || !rgba ||
+        !size || size > 64 || (scale != 1 && scale != 2) ||
+        !isfinite(points) || points <= 0 || points > size || weight > 3) return 0;
+    size_t side = size * scale;
+    if (length != side * side * 4) return 0;
+    if (@available(macOS 11.0, *)) {
+        @autoreleasepool {
+            NSString *key = [[NSString alloc] initWithBytes:name length:count encoding:NSUTF8StringEncoding];
+            if (!key) return 0;
+            NSImage *base = [NSImage imageWithSystemSymbolName:key accessibilityDescription:nil];
+            if (!base) return 0;
+            NSFontWeight weights[] = { NSFontWeightRegular, NSFontWeightMedium, NSFontWeightSemibold, NSFontWeightBold };
+            NSImageSymbolConfiguration *config =
+                [NSImageSymbolConfiguration configurationWithPointSize:points weight:weights[weight]];
+            NSImage *icon = [base imageWithSymbolConfiguration:config];
+            NSSize natural = icon.size;
+            if (!(natural.width > 0 && natural.height > 0)) return 0;
+            NSRect rect = NSMakeRect((size - natural.width) / 2, (size - natural.height) / 2,
+                                     natural.width, natural.height);
+            return DrawImage(icon, rect, rgba, side, scale);
+        }
+    }
+    return 0;
+}
+
 uint64_t codevisor_folder_icon(uint8_t *pixels, uint64_t length) {
     const size_t side = length == 15 * 15 * 4 ? 15 : 30;
     if (!pixels || length != side * side * 4 || !NSThread.isMainThread) return 0;
@@ -26,20 +76,7 @@ uint64_t codevisor_folder_icon(uint8_t *pixels, uint64_t length) {
         @autoreleasepool {
             NSImage *icon = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
             if (!icon.isValid) return 0;
-            CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-            if (!rgb) return 0;
-            CGContextRef target = CGBitmapContextCreate(pixels, side, side, 8, side * 4, rgb,
-                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-            CGColorSpaceRelease(rgb);
-            if (!target) return 0;
-            CGContextScaleCTM(target, side / 15.0, side / 15.0);
-            [NSGraphicsContext saveGraphicsState];
-            NSGraphicsContext.currentContext =
-                [NSGraphicsContext graphicsContextWithCGContext:target flipped:NO];
-            [icon drawInRect:NSMakeRect(0, 0, 15, 15) fromRect:NSZeroRect
-                   operation:NSCompositingOperationCopy fraction:1];
-            [NSGraphicsContext restoreGraphicsState];
-            CGContextRelease(target);
+            if (!DrawImage(icon, NSMakeRect(0, 0, 15, 15), pixels, side, side / 15.0)) return 0;
             for (size_t i = 0; i < length; i += 4) {
                 unsigned alpha = pixels[i + 3];
                 if (!alpha || alpha == 255) continue;
