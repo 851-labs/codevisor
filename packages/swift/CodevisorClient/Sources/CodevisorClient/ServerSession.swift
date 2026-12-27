@@ -203,6 +203,7 @@ public struct ServerSession: Codable, Equatable, Sendable {
   public var updatedAt: String?
   public var sidebarState: SessionSidebarState? = nil
   public var sidebarStateChangedAt: String? = nil
+  public var workingStartedAt: String? = nil
   public var usage: ServerSessionUsage?
   public var latestAttentionSequence: Int? = nil
   public var lastSeenAttentionSequence: Int? = nil
@@ -246,12 +247,8 @@ public struct ServerSession: Codable, Equatable, Sendable {
       createdAt: try ServerDateCoding.date(from: createdAt),
       updatedAt: try updatedAt.map(ServerDateCoding.date),
       sidebarState: sidebarState ?? .idle,
-      sidebarStateChangedAt: sidebarStateChangedAt.flatMap {
-        try? ServerDateCoding.date(from: $0)
-      }
-        ?? updatedAt.flatMap {
-          try? ServerDateCoding.date(from: $0)
-        },
+      sidebarStateChangedAt: (sidebarStateChangedAt ?? updatedAt).flatMap(ServerTimestamp.date(from:)),
+      workingStartedAt: workingStartedAt.flatMap(ServerTimestamp.date(from:)),
       latestAttentionSequence: latestAttentionSequence ?? 0,
       lastSeenAttentionSequence: lastSeenAttentionSequence ?? 0,
       unreadCount: unreadCount ?? 0,
@@ -288,6 +285,7 @@ public struct ServerSession: Codable, Equatable, Sendable {
     updatedAt: String? = nil,
     sidebarState: SessionSidebarState? = nil,
     sidebarStateChangedAt: String? = nil,
+    workingStartedAt: String? = nil,
     usage: ServerSessionUsage? = nil,
     latestAttentionSequence: Int? = nil,
     lastSeenAttentionSequence: Int? = nil,
@@ -324,6 +322,7 @@ public struct ServerSession: Codable, Equatable, Sendable {
     self.updatedAt = updatedAt
     self.sidebarState = sidebarState
     self.sidebarStateChangedAt = sidebarStateChangedAt
+    self.workingStartedAt = workingStartedAt
     self.usage = usage
     self.latestAttentionSequence = latestAttentionSequence
     self.lastSeenAttentionSequence = lastSeenAttentionSequence

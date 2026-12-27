@@ -1,4 +1,4 @@
-import { EventEnvelope } from "@codevisor/api"
+import { EventEnvelope, TranscriptPage } from "@codevisor/api"
 import { toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import { cloudChat, runnerWorkspace, sandboxRecord } from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
@@ -49,8 +49,14 @@ it("lists only chats attached to the current runner workspace with its durable i
   ])
   await call("prompt", { text: "Hello" })
   await nextCommand(machine)
+  const page = Schema.decodeUnknownSync(TranscriptPage)(await call("transcript"))
+  const start = page.items.at(-1)?.startedAt
+  expect(start).toEqual(expect.any(String))
+  expect(await navigation.call("navigation")).toMatchObject([{ id, workingStartedAt: start }])
   await finishTurn(machine, id)
-  expect(await navigation.call("navigation")).toMatchObject([{ id, agentSessionId: id }])
+  const finished = await navigation.call("navigation")
+  expect(finished).toMatchObject([{ id, agentSessionId: id }])
+  expect(finished).not.toHaveProperty("0.workingStartedAt")
   expect(await sessionClient(other, project.id).call("navigation")).toEqual([])
   expect(await sessionClient(machine).call("navigation")).toEqual([])
   expect(

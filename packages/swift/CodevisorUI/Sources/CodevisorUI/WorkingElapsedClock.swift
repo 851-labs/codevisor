@@ -3,8 +3,8 @@ import Observation
 
 @MainActor
 @Observable
-public final class SidebarElapsedClock {
-  public static let shared = SidebarElapsedClock()
+public final class WorkingElapsedClock {
+  public static let shared = WorkingElapsedClock()
 
   public private(set) var now = Date()
   @ObservationIgnored private var watchers = 0
@@ -18,6 +18,7 @@ public final class SidebarElapsedClock {
     ticker = Task { [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled else { return }
         self?.now = Date()
       }
     }

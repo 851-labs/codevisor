@@ -30,7 +30,7 @@ public struct SidebarChatActivity: Equatable, Sendable {
     self.init(
       request: Self.request(of: session), isSettingUp: sandboxPower == nil && isSettingUp,
       isWorking: sandboxPower == nil && isWorking,
-      workingSince: sandboxPower == nil && session.sidebarState == .inProgress ? session.sidebarStateChangedAt : nil,
+      workingSince: sandboxPower == nil && session.sidebarState == .inProgress ? session.workingStartedAt : nil,
       failure: session.lastTurnFailure)
   }
 

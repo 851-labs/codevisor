@@ -61,10 +61,8 @@ pub use plugin::{AppAttribution, PluginAppRequest, PluginPlacement, PluginTab};
 pub use quote::QuotedPrompt;
 pub use retry::RetryTurn;
 use rows::{Disclosure, Kind, Line, Row};
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
+pub use rows::{next_working_tick, worked_duration};
+use std::collections::{HashMap, HashSet};
 pub use subagent::OpenSubagent;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,12 +378,17 @@ impl TranscriptPane {
         {
             self.ticker = None;
         } else if self.ticker.is_none() {
+            let mut delay = self.history.next_working_tick();
             self.ticker = Some(cx.spawn(async move |weak, cx| {
                 loop {
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
-                    if weak.update(cx, |_, cx| cx.notify()).is_err() {
+                    cx.background_executor().timer(delay).await;
+                    let Ok(next) = weak.update(cx, |pane, cx| {
+                        cx.notify();
+                        pane.history.next_working_tick()
+                    }) else {
                         break;
-                    }
+                    };
+                    delay = next;
                 }
             }));
         }

@@ -30,6 +30,7 @@ export interface SessionRow {
   readonly updated_at: string | null
   readonly sidebar_state: SessionSidebarState
   readonly sidebar_state_changed_at: string
+  readonly working_started_at: string | null
   readonly usage_used: number | null
   readonly usage_size: number | null
   readonly input_tokens: number | null
@@ -109,6 +110,7 @@ export const sessionRows = rowReader<SessionRow>({
   updated_at: nullable(text),
   sidebar_state: Schema.is(SessionSidebarState),
   sidebar_state_changed_at: text,
+  working_started_at: nullable(text),
   usage_used: nullable(integer),
   usage_size: nullable(integer),
   input_tokens: nullable(integer),

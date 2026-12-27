@@ -105,8 +105,15 @@ const projectUserOrSystemConversation = (
       }))
     if (steeredItem !== undefined) {
       yield* continueTurnInNewSection(rows, event, steeredItem)
-    } else if (conversation.role === "user" && payload.startsTurn === true) {
-      yield* ensureAssistantChatItem(rows, event.created_at)
+    } else if (
+      existingUser === undefined &&
+      conversation.role === "user" &&
+      payload.startsTurn === true
+    ) {
+      const assistant = yield* ensureAssistantChatItem(rows, event.created_at)
+      yield* touchItem(rows, assistant, (item) => ({
+        startedAt: item.startedAt ?? event.created_at
+      }))
     }
     return itemId
   })

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import TranscriptKit
 
 public enum SidebarRowStatus: Equatable, Sendable {
   case input
@@ -79,10 +80,6 @@ public enum SidebarRowStatus: Equatable, Sendable {
   }
 
   public static func elapsed(from start: Date, to now: Date) -> String {
-    let seconds = max(0, Int(now.timeIntervalSince(start)))
-    if seconds < 60 { return "\(seconds)s" }
-    let minutes = seconds / 60
-    if minutes < 60 { return "\(minutes)m" }
-    return "\(minutes / 60)h \(minutes % 60)m"
+    AssistantTurn.formatWorkedDuration(now.timeIntervalSince(start))
   }
 }

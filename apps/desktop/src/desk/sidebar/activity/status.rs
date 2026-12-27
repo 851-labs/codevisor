@@ -237,7 +237,8 @@ mod tests {
     #[test]
     fn requests_override_setup_then_work_then_waiting_and_final_failure() {
         let mut parent = chat("parent", "host", "abc", "inProgress");
-        parent.sidebar_state_changed_at = Some("1970-01-01T01:00:12.005+01:00".into());
+        parent.sidebar_state_changed_at = Some("1970-01-01T00:00:00Z".into());
+        parent.working_started_at = Some("1970-01-01T01:00:12.005+01:00".into());
         parent.last_turn_failure = Some(TurnFailure::UsageLimit);
         let mut status = StatusIndex::default();
         status.setup.insert(("host", key("PARENT")));
@@ -259,7 +260,7 @@ mod tests {
     #[test]
     fn sleeping_sandboxes_hide_clocks_and_setup_but_keep_requests_and_failures() {
         let mut row = child();
-        row.sidebar_state_changed_at = Some("2026-10-27T12:00:00Z".into());
+        row.working_started_at = Some("2026-10-27T12:00:00Z".into());
         row.sandbox_suspended = true;
         let mut statuses = StatusIndex::default();
         statuses.setup.insert(("remote", key("child")));
@@ -279,7 +280,7 @@ mod tests {
         let mut row = child();
         let statuses = StatusIndex::default();
         assert_eq!(statuses.chat(&row), Some(Status::Working(None)));
-        row.sidebar_state_changed_at = Some("running".into());
+        row.working_started_at = Some("running".into());
         assert_eq!(statuses.chat(&row), Some(Status::Working(None)));
         assert_eq!(
             statuses.resolve(WorkspaceActivity::WorkingTerminal),

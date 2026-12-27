@@ -106,7 +106,7 @@ impl Session {
         if self.display_state() != "inProgress" {
             return None;
         }
-        chrono::DateTime::parse_from_rfc3339(self.sidebar_state_changed_at.as_deref()?)
+        chrono::DateTime::parse_from_rfc3339(self.working_started_at.as_deref()?)
             .ok()
             .map(|d| d.timestamp_millis())
     }

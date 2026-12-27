@@ -109,7 +109,22 @@ export const postgresChatRows = (
     record.revision,
     decodeAttention(record.attention)
   )
-  const flush = () => flushChatUnit(tx, cipher, chatId, unit)
+  const flush = async () => {
+    const id = unit.state.currentItemId
+    if (id !== null && unit.dirtyItems.has(id)) {
+      const item = unit.items.get(id)
+      const start =
+        item?.status === "streaming"
+          ? (item.planResumedAt ?? item.planProposedAt ?? item.startedAt)
+          : null
+      const current = await values()
+      if (current.values.workingStartedAt !== start) {
+        unit.values = { ...current, values: { ...current.values, workingStartedAt: start } }
+        unit.valuesDirty = true
+      }
+    }
+    await flushChatUnit(tx, cipher, chatId, unit)
+  }
 
   const values = async (): Promise<ChatValues> => {
     if (unit.values !== undefined) return unit.values

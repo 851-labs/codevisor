@@ -29,19 +29,10 @@ impl Clock {
             return Cow::Borrowed(status.title());
         };
         let millis = self.now.saturating_sub(start).max(0);
-        let seconds = millis / 1_000;
-        let minutes = seconds / 60;
-        let (text, delay) = if seconds < 60 {
-            (format!("{seconds}s"), 1_000)
-        } else {
-            let time = if minutes < 60 {
-                format!("{minutes}m")
-            } else {
-                format!("{}h {}m", minutes / 60, minutes % 60)
-            };
-            (time, 60_000 - millis % 60_000)
-        };
-        let due = self.now.saturating_add(delay);
+        let text = desktop_transcript::worked_duration(millis / 1_000);
+        let due = self
+            .now
+            .saturating_add(desktop_transcript::next_working_tick(millis) as i64);
         self.next = Some(self.next.map_or(due, |next| next.min(due)));
         Cow::Owned(format!("{} {text}", status.title()))
     }
@@ -82,14 +73,14 @@ mod tests {
     }
 
     #[test]
-    fn elapsed_uses_the_sidebar_transition_time_and_matches_swift_boundaries() {
+    fn elapsed_shows_seconds_across_minute_and_hour_boundaries() {
         for (now, expected) in [
             (-700, "0s"),
             (59_999, "59s"),
-            (60_000, "1m"),
-            (3_599_999, "59m"),
-            (3_600_000, "1h 0m"),
-            (3_940_000, "1h 5m"),
+            (60_000, "1m 0s"),
+            (3_599_999, "59m 59s"),
+            (3_600_000, "60m 0s"),
+            (3_940_000, "65m 40s"),
         ] {
             let mut clock = clock(now);
             let since = 0;
@@ -113,10 +104,10 @@ mod tests {
             assert_eq!(clock.next, None);
         }
         clock.label(Status::Working(Some(0)));
-        assert_eq!(clock.next, Some(3_720_000));
-        clock.label(Status::Working(Some(3_660_000)));
-        assert_eq!(clock.next, Some(3_663_300));
+        assert_eq!(clock.next, Some(3_663_000));
+        clock.label(Status::Working(Some(3_660_500)));
+        assert_eq!(clock.next, Some(3_662_500));
         clock.label(Status::Working(Some(0)));
-        assert_eq!(clock.next, Some(3_663_300));
+        assert_eq!(clock.next, Some(3_662_500));
     }
 }

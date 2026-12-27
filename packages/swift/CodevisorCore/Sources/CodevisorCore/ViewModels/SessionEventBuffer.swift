@@ -1,11 +1,14 @@
 import ACPKit
+import Foundation
 import Synchronization
 
 struct SessionPendingStreamEvent: Equatable, Sendable {
   var event: ServerSessionStreamEvent
   var cursor: Int?
+  var createdAt: Date?
 
-  init(_ event: ServerSessionStreamEvent, cursor: Int? = nil) {
+  init(_ event: ServerSessionStreamEvent, cursor: Int? = nil, createdAt: Date? = nil) {
+    self.createdAt = createdAt
     self.event = event
     self.cursor = cursor
   }
@@ -34,8 +37,10 @@ final class SessionEventBuffer: Sendable {
   }
 
   @discardableResult
-  func append(_ event: ServerSessionStreamEvent, cursor: Int? = nil, generation: UInt64, byteCount: Int = 1024) -> Bool
-  {
+  func append(
+    _ event: ServerSessionStreamEvent, cursor: Int? = nil, createdAt: Date? = nil,
+    generation: UInt64, byteCount: Int = 1024
+  ) -> Bool {
     state.withLock { state in
       guard state.acceptsEvents, state.generation == generation else { return false }
       guard !state.overflowed else { return false }
@@ -46,7 +51,7 @@ final class SessionEventBuffer: Sendable {
         return false
       }
       let needsWakeup = state.events.isEmpty
-      state.events.append(SessionPendingStreamEvent(event, cursor: cursor))
+      state.events.append(SessionPendingStreamEvent(event, cursor: cursor, createdAt: createdAt))
       state.bytes += byteCount
       return needsWakeup
     }
