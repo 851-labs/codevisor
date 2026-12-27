@@ -109,7 +109,7 @@ const startChild = async (
   return loadSession(tx, child, "update")
 }
 
-const childStatus = async (tx: CloudQueries, child: Loaded) => {
+export const runnerAgentStatus = async (tx: CloudQueries, child: Loaded) => {
   const { chat, cipher, session } = child
   const status = await Effect.runPromise(agentStatus(cloudAgentHost(tx, cipher, chat), chat.chatId))
   const response = { ...status, title: session.title }
@@ -165,7 +165,7 @@ export const runnerAgents = async (
     if (!isChild(parent, child)) throw new SandboxFailure(404, "No such Claude agent for this chat")
     const agentId = child.chat.chatId
     const title = child.session.title
-    if (input.action === "status") return { response: await childStatus(tx, child) }
+    if (input.action === "status") return { response: await runnerAgentStatus(tx, child) }
     const promptId = crypto.randomUUID()
     const sent = await Effect.runPromise(
       sendChatPrompt(tx, access.cipher, child.chat, promptId, { text: input.prompt })

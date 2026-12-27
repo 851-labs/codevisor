@@ -1,0 +1,207 @@
+import { GATEWAY_CHANNEL_TYPE, type Project } from "@codevisor/api"
+import type { ChannelPeer, IncomingChannel } from "@codevisor/cloud-client"
+import { HttpFailure } from "@codevisor/machine-routes"
+import { Schema } from "effect"
+import { expect, it } from "vitest"
+
+import { runnerGateway } from "./runner-gateway.js"
+
+const project: Project = {
+  id: crypto.randomUUID(),
+  name: "Game",
+  createdAt: "now",
+  origin: "codevisor",
+  locations: []
+}
+const id = crypto.randomUUID()
+const agent = {
+  id,
+  title: "Main",
+  projectId: project.id,
+  harnessId: "codex",
+  serverId: "runner",
+  origin: "codevisor",
+  createdAt: "now",
+  sidebarState: "inProgress",
+  labels: { purpose: "testing" }
+}
+const peer: ChannelPeer = { kind: "machine", publicKey: "key", deviceId: "device" }
+const presence = {
+  deviceId: "device",
+  publicKey: "key",
+  serverId: "server",
+  name: "Mac",
+  online: true,
+  lastSeenAt: "now"
+}
+const read = Schema.decodeUnknownSync(
+  Schema.Struct({
+    kind: Schema.String,
+    data: Schema.optional(Schema.String),
+    status: Schema.optional(Schema.Number)
+  })
+)
+const setup = () => {
+  const calls: unknown[] = []
+  const handle = runnerGateway(
+    async (chat, action, query, body) => {
+      calls.push({ chat, action, query, body })
+      if (action === "navigation") return [agent]
+      if (chat !== id) throw new HttpFailure(404, "Missing chat")
+      if (action === "agent") return { agentId: id, state: "working", lastReply: "hello" }
+      if (action === "queue" && Object(body).action === "edit")
+        return { id: "q", sessionId: id, text: "changed", createdAt: "now", updatedAt: "now" }
+      if (action === "queue" && Object(body).action === "reorder") return []
+      if (action === "queue" && !body)
+        return [{ id: "q", sessionId: id, text: "queued", createdAt: "now", updatedAt: "now" }]
+      if (action === "prompt" || action === "queue")
+        return { accepted: true, sessionId: id, delivered: "steered" }
+      if (action === "transcript")
+        return {
+          items: [
+            {
+              id: "row",
+              sessionId: id,
+              role: "user",
+              text: "hello",
+              createdAt: "now",
+              sequence: 1,
+              updatedAt: "now",
+              revision: 1,
+              isGenerating: false,
+              hasDetails: false
+            }
+          ],
+          eventCursor: 2,
+          hasMore: true,
+          nextBefore: "earlier",
+          hasNewer: false,
+          stateUpdates: [],
+          setupActivities: []
+        }
+      return { queued: true }
+    },
+    project,
+    () => [presence],
+    () => undefined
+  )
+  const call = async (tool: string, args: unknown = {}, from = peer, machineId = "server") => {
+    const answer = Promise.withResolvers<{ status: number; result: unknown }>()
+    let body = ""
+    const channel: IncomingChannel = {
+      channelId: "ch",
+      peerId: "peer",
+      peer: from,
+      channelType: GATEWAY_CHANNEL_TYPE,
+      params: undefined,
+      flowControlRequested: false,
+      send: (value) => {
+        const frame = read(value)
+        if (frame.kind === "chunk") body += frame.data
+        if (frame.kind === "end")
+          answer.resolve({ status: frame.status!, result: JSON.parse(body) })
+      },
+      sendBytes: () => undefined,
+      deferInboundCredit: () => undefined,
+      grantCredit: () => undefined,
+      queuedOutboundBytes: () => 0,
+      close: (reason) => answer.reject(new Error(reason)),
+      onData: null,
+      onBytes: null,
+      onCredit: null,
+      onOutboundDrain: null,
+      onClosed: null
+    }
+    handle(channel)
+    channel.onData!(
+      {
+        kind: "chunk",
+        data: JSON.stringify({
+          path: "codevisor." + tool,
+          args,
+          origin: { machineId, sessionId: "source", machineName: "Mac" }
+        })
+      },
+      0
+    )
+    channel.onData!({ kind: "end" }, 0)
+    return answer.promise
+  }
+  return { calls, call }
+}
+
+it("binds remote agent calls to the authenticated machine and rejects arbitrary routes", async () => {
+  const { calls, call } = setup()
+  const args = { agentId: id }
+  for (const from of [
+    { ...peer, publicKey: "fake" },
+    { ...peer, kind: "connected-agent" as const },
+    { ...peer, deviceId: "unknown" }
+  ])
+    expect((await call("agents.status", args, from)).status).toBe(403)
+  expect((await call("agents.status", args, peer, "other")).status).toBe(403)
+  expect((await call("agents.status", { agentId: "../secrets" })).status).toBe(400)
+  expect((await call("machine.exec", args)).status).toBe(404)
+  expect(calls).toEqual([])
+  expect((await call("agents.status", { agentId: crypto.randomUUID() })).status).toBe(404)
+})
+it("exposes agent summaries, current state, transcript pages and queue over the gateway", async () => {
+  const { call, calls } = setup()
+  const args = { agentId: id }
+  expect(await call("agents.list", { state: "working", label: "purpose=testing" })).toMatchObject({
+    status: 200,
+    result: { result: { items: [{ agentId: id, state: "working", harness: "codex" }] } }
+  })
+  expect(await call("agents.list", { project: "Elsewhere" })).toMatchObject({
+    result: { result: { items: [] } }
+  })
+  expect(await call("agents.status", args)).toMatchObject({
+    result: { result: { agentId: id, lastReply: "hello" } }
+  })
+  expect(await call("agents.debug.queue", args)).toMatchObject({
+    result: { result: { items: [{ queueId: "q", agentId: id }] } }
+  })
+  expect(await call("agents.debug.transcript", { ...args, next: "a/b", limit: 10 })).toMatchObject({
+    result: { result: { items: [{ itemId: "row", agentId: id }], next: "earlier" } }
+  })
+  expect(calls.at(-1)).toMatchObject({ query: "?before=a%2Fb&limit=10" })
+})
+it("uses verified sender identity and normal prompt and queue operations", async () => {
+  const { calls, call } = setup()
+  const args = { agentId: id }
+  expect(
+    await call("agents.message", {
+      ...args,
+      text: "do this",
+      delivery: "steer",
+      sentByAgentId: "spoof"
+    })
+  ).toMatchObject({ result: { result: { agentId: id, delivered: "steered" } } })
+  expect(calls.at(-1)).toMatchObject({
+    chat: id,
+    action: "prompt",
+    body: {
+      text: "do this",
+      delivery: "steer",
+      sentByAgentId: "source",
+      sentByAgentMachineId: "server"
+    }
+  })
+  await call("agents.debug.queue_send_now", { ...args, queueId: "queued" })
+  expect(calls.at(-1)).toMatchObject({ body: { action: "send-now", id: "queued" } })
+  expect(
+    await call("agents.debug.queue_update", {
+      ...args,
+      queueId: "q",
+      text: "changed",
+      action: "delete"
+    })
+  ).toMatchObject({ result: { result: { text: "changed", queueId: "q" } } })
+  expect(calls.at(-1)).toMatchObject({ body: { action: "edit", id: "q" } })
+  await call("agents.debug.queue_reorder", { ...args, queueItemIds: ["q"] })
+  expect(calls.at(-1)).toMatchObject({ body: { action: "reorder", queueItemIds: ["q"] } })
+  await call("agents.debug.queue_delete", { ...args, queueId: "q" })
+  expect(calls.at(-1)).toMatchObject({ body: { action: "delete", id: "q" } })
+  await call("agents.cancel", args)
+  expect(calls.at(-1)).toMatchObject({ action: "cancel" })
+})

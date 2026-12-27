@@ -186,7 +186,7 @@ export const transferChat = async (tx: CloudQueries, cipher: ChatCipher, move: T
     if (resume) state.livePromptId = null
     await applyRuntimeEvent(
       {
-        store: cloudChatStore(tx, rows, state, chat.deviceId),
+        store: cloudChatStore(tx, rows, state, chat.deviceId, cipher),
         serverId: chat.deviceId,
         sessionId: chatId,
         platform: noPlatformWork

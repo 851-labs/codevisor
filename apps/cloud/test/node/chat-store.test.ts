@@ -281,7 +281,7 @@ describe("the cloud's encrypted chat rows", () => {
         const events = seqs.map((seq, index) => ({ seq, ...conformanceScript[index]! }))
         const state = { turnLive: false, livePromptId: null }
         const context = {
-          store: cloudChatStore(tx, rows, state, "sandbox"),
+          store: cloudChatStore(tx, rows, state, "sandbox", cipher),
           serverId: "sandbox",
           sessionId: chatId,
           platform: noPlatformWork

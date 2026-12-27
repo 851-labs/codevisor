@@ -1,0 +1,64 @@
+import type { AgentRuntimeService } from "@codevisor/agent-runtime"
+import { Effect } from "effect"
+
+import { idleRuntime } from "../test-support.js"
+
+export const recordingRuntime = () => {
+  const calls: Array<string> = []
+  const loaded = new Set<string>()
+  const turns: Array<() => void> = []
+  const runtime: AgentRuntimeService = {
+    ...idleRuntime(),
+    createAgentSession: (harnessId, cwd) =>
+      Effect.sync(() => {
+        calls.push(`create ${harnessId} ${cwd}`)
+        loaded.add("agent-1")
+        return "agent-1"
+      }),
+    loadAgentSession: (_harnessId, agentSessionId) =>
+      Effect.sync(() => {
+        calls.push(`load ${agentSessionId}`)
+        loaded.add(agentSessionId)
+        return { sessionId: agentSessionId, configOptions: [] }
+      }),
+    loadedAgentSessionIds: () => [...loaded],
+    prompt: (sessionId, input) =>
+      Effect.promise(
+        () =>
+          new Promise((resolve) => {
+            calls.push(`prompt ${sessionId} ${typeof input === "string" ? input : input.text}`)
+            turns.push(() => resolve({ stopReason: "end_turn" }))
+          })
+      ),
+    steer: (sessionId, input, steerId) =>
+      Effect.sync(() => {
+        calls.push(
+          `steer ${sessionId} ${typeof input === "string" ? input : input.text} ${String(steerId)}`
+        )
+        return true
+      }),
+    setConfigOption: (id, key, value) =>
+      Effect.sync(() => {
+        calls.push(`config ${id} ${key} ${value}`)
+        return []
+      }),
+    cancel: (sessionId) =>
+      Effect.sync(() => {
+        calls.push(`cancel ${sessionId}`)
+        return { runtimeState: "reusable" as const }
+      }),
+    answerQuestion: (sessionId, questionId, answer) =>
+      Effect.sync(() => {
+        calls.push(`answer ${sessionId} ${questionId} ${answer.outcome}`)
+      }),
+    setMode: (sessionId, modeId) =>
+      Effect.sync(() => {
+        calls.push(`mode ${sessionId} ${modeId}`)
+      }),
+    closeAgentSession: (sessionId) =>
+      Effect.sync(() => {
+        calls.push(`close ${sessionId}`)
+      })
+  }
+  return { runtime, calls, finishTurn: () => turns.shift()?.() }
+}

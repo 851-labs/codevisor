@@ -14,71 +14,12 @@ import { describe, expect, it, onTestFinished } from "vitest"
 import { idleRuntime } from "../test-support.js"
 import { openChatBindings } from "./chat-bindings.js"
 import { makeChatCommands, type ChatCommandsOptions } from "./chat-commands.js"
+import { recordingRuntime } from "./recording-runtime.test-support.js"
 
 const dataDir = () => {
   const directory = mkdtempSync(join(tmpdir(), "runner-chats-"))
   onTestFinished(() => rmSync(directory, { recursive: true, force: true }))
   return directory
-}
-
-const recordingRuntime = () => {
-  const calls: Array<string> = []
-  const loaded = new Set<string>()
-  const turns: Array<() => void> = []
-  const runtime: AgentRuntimeService = {
-    ...idleRuntime(),
-    createAgentSession: (harnessId, cwd) =>
-      Effect.sync(() => {
-        calls.push(`create ${harnessId} ${cwd}`)
-        loaded.add("agent-1")
-        return "agent-1"
-      }),
-    loadAgentSession: (_harnessId, agentSessionId) =>
-      Effect.sync(() => {
-        calls.push(`load ${agentSessionId}`)
-        loaded.add(agentSessionId)
-        return { sessionId: agentSessionId, configOptions: [] }
-      }),
-    loadedAgentSessionIds: () => [...loaded],
-    prompt: (sessionId, input) =>
-      Effect.promise(
-        () =>
-          new Promise((resolve) => {
-            calls.push(`prompt ${sessionId} ${typeof input === "string" ? input : input.text}`)
-            turns.push(() => resolve({ stopReason: "end_turn" }))
-          })
-      ),
-    steer: (sessionId, input, steerId) =>
-      Effect.sync(() => {
-        calls.push(
-          `steer ${sessionId} ${typeof input === "string" ? input : input.text} ${String(steerId)}`
-        )
-        return true
-      }),
-    setConfigOption: (id, key, value) =>
-      Effect.sync(() => {
-        calls.push(`config ${id} ${key} ${value}`)
-        return []
-      }),
-    cancel: (sessionId) =>
-      Effect.sync(() => {
-        calls.push(`cancel ${sessionId}`)
-        return { runtimeState: "reusable" as const }
-      }),
-    answerQuestion: (sessionId, questionId, answer) =>
-      Effect.sync(() => {
-        calls.push(`answer ${sessionId} ${questionId} ${answer.outcome}`)
-      }),
-    setMode: (sessionId, modeId) =>
-      Effect.sync(() => {
-        calls.push(`mode ${sessionId} ${modeId}`)
-      }),
-    closeAgentSession: (sessionId) =>
-      Effect.sync(() => {
-        calls.push(`close ${sessionId}`)
-      })
-  }
-  return { runtime, calls, finishTurn: () => turns.shift()?.() }
 }
 
 const commandsFor = (
@@ -443,4 +384,103 @@ it("resolves file references before starting an attachment-only prompt and stops
   })
   expect(prompts).toEqual([{ text: "", attachments: [resolved] }])
   finishTurn()
+})
+
+it("steers the bound turn with files and journals the acceptance before an overlapping turn end", async () => {
+  const agent = recordingRuntime()
+  let sink: RuntimeEventSink | undefined
+  const file = { kind: "image", mimeType: "image/png", name: "pic.png", sizeBytes: 45 } as const
+  const item = {
+    id: "edit",
+    sessionId: "chat",
+    createdAt: "now",
+    updatedAt: "now",
+    text: "see this",
+    attachments: [{ ...file, fileId: "picture" }]
+  }
+  const runtime: AgentRuntimeService = {
+    ...agent.runtime,
+    createAgentSession: (...args) => {
+      sink = args[2]
+      return agent.runtime.createAgentSession(...args)
+    },
+    steer: (id, input) =>
+      Effect.promise(async () => {
+        expect(id).toBe("agent-1")
+        expect(input).toEqual({ text: item.text, attachments: [{ ...file, path: "/picture.png" }] })
+        await sink?.({
+          kind: "session.updated",
+          subjectId: id,
+          payload: { turnState: "ended", stopReason: "end_turn" }
+        })
+        return true
+      })
+  }
+  const { commands, events } = commandsFor(dataDir(), runtime, undefined, async () => [
+    { ...file, path: "/picture.png" }
+  ])
+  await commands.run("chat", { ...start, harnessId: "codex" })
+  await commands.run("chat", { type: "prompt", promptId: "running", text: "work" })
+  const response = await commands.deliver("chat", async (turn) => {
+    expect(turn).toBe("running")
+    return { steer: { steerId: "lease", item } }
+  })
+  expect(response).toMatchObject({ delivered: "steered", queueItemId: "edit" })
+  expect(events.map((e) => e[1].payload)).toMatchObject([
+    { sessionUpdate: "steer_settled", steerId: "lease", outcome: "absorbed", startsTurn: false },
+    { turnState: "ended" }
+  ])
+  agent.finishTurn()
+})
+
+it("reports a declined steer to Cloud and never injects a stale offer into another turn", async () => {
+  const agent = recordingRuntime()
+  const { commands, events } = commandsFor(dataDir(), {
+    ...agent.runtime,
+    steer: () => Effect.succeed(false)
+  })
+  await commands.run("chat", { ...start, harnessId: "codex" })
+  await commands.run("chat", { type: "prompt", promptId: "active", text: "first" })
+  const offered = {
+    steer: {
+      steerId: "one",
+      item: { sessionId: "chat", id: "user", text: "change", createdAt: "now", updatedAt: "now" }
+    }
+  }
+  expect(await commands.deliver("chat", async () => offered)).toMatchObject({
+    delivered: "queued",
+    steerDeclined: true
+  })
+  expect(events[0]?.[1].payload).toMatchObject({ outcome: "dropped", steerId: "one" })
+  agent.finishTurn()
+  await commands.idle()
+  expect(await commands.deliver("chat", async (turn) => ({ idle: !turn }))).toEqual({ idle: true })
+})
+
+it("interrupts or withdraws a pending Claude step without injecting the prompt again", async () => {
+  const agent = recordingRuntime()
+  const { commands, events } = commandsFor(dataDir(), {
+    ...agent.runtime,
+    interruptStep: () => Effect.succeed(true),
+    withdrawSteer: (_, id) => Effect.succeed(id === "claim")
+  })
+  await commands.run("chat", { ...start, harnessId: "claude-code" })
+  await commands.run("chat", { type: "prompt", promptId: "active", text: "first" })
+  const step = { steerId: "claim", queueItemId: "item" }
+  const item = { sessionId: "chat", id: "item", text: "change", createdAt: "now", updatedAt: "now" }
+  await commands.deliver("chat", async () => ({ steer: { steerId: "claim", item } }))
+  expect(events).toEqual([])
+  expect(
+    await commands.deliver("chat", async () => ({ step: { ...step, action: "send-now" } }))
+  ).toMatchObject({ delivered: "steered" })
+  expect(
+    await commands.deliver(
+      "chat",
+      async (_, withdrawn) => withdrawn ?? { step: { ...step, action: "delete" } }
+    )
+  ).toBe("claim")
+  expect(agent.calls.filter((call) => call.startsWith("steer"))).toEqual([
+    "steer agent-1 change claim"
+  ])
+  agent.finishTurn()
 })

@@ -25,7 +25,11 @@ const event = (id: number) => ({
   payload: { text: String(id) }
 })
 
-const serve = async (answer: (url: URL) => unknown, managed?: ProjectRoutes) => {
+const serve = async (
+  answer: (url: URL) => unknown,
+  managed?: ProjectRoutes,
+  deliver?: Parameters<typeof sessionRoutes>[3]
+) => {
   const cipher = await chatCipher(key)
   const calls: Request[] = []
   const routes = sessionRoutes(
@@ -56,7 +60,8 @@ const serve = async (answer: (url: URL) => unknown, managed?: ProjectRoutes) => 
       await save()
       return { configId }
     },
-    managed
+    managed,
+    deliver
   )
   const server = await serveMachineRoutes(
     {
@@ -313,4 +318,33 @@ it("forwards Codex settings to Cloud and invalidates the session", async () => {
   expect(await response.json()).toMatchObject({ configId: "effort" })
   expect(new URL(calls[0]!.url).pathname).toBe(machine + "/config")
   expect(await calls[0]!.json()).toEqual(config)
+})
+
+it("offers only live delivery actions to the current agent, ignoring caller-supplied turns", async () => {
+  const { url, calls } = await serve(
+    () => ({}),
+    undefined,
+    (id, submit) => {
+      expect(id).toBe(chatId)
+      return submit("live/turn")
+    }
+  )
+  for (const [path, body] of [
+    ["open", {}],
+    ["prompt", { text: "first", delivery: "queue" }],
+    ["prompt", { text: "second", delivery: "steer" }],
+    ["queue/first/send-now", {}]
+  ] as const) {
+    const res = await fetch(url + "/" + path + "?steerTurn=wrong", {
+      method: "POST",
+      body: JSON.stringify(body)
+    })
+    expect(res.ok).toBe(true)
+  }
+  expect(calls.map((c) => new URL(c.url).search)).toEqual([
+    "?supportsSteering=1",
+    "",
+    "?steerTurn=live%2Fturn",
+    "?steerTurn=live%2Fturn"
+  ])
 })

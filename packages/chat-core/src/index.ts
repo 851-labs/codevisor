@@ -38,3 +38,4 @@ export {
   type ChatBatchOutcome
 } from "./chat-batch.js"
 export { rowsChatStore, sessionUsageOf, type RowsStoreHooks } from "./rows-store.js"
+export { toolImageCandidates, replaceImages, type InlineImage } from "./tool-images.js"

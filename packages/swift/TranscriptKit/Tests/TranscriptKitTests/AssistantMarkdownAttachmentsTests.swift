@@ -3,6 +3,15 @@ import Testing
 
 @Suite("Assistant Markdown attachments")
 struct AssistantMarkdownAttachmentsTests {
+  @Test("Older sandbox replies open files on the machine, restricted to the sandbox output folder")
+  func sandboxOutputLinks() {
+    #expect(markdownLocalFilePath("sandbox:/mnt/data/Six%20Ready.png") == "/mnt/data/Six Ready.png")
+    #expect(markdownLocalFilePath("sandbox:/mnt/data/game/shots.zip") == "/mnt/data/game/shots.zip")
+    #expect(markdownLocalFilePath("sandbox:/mnt/data/%2e%2e%2fsecrets.txt") == nil)
+    #expect(markdownLocalFilePath("sandbox://example.com/mnt/data/file.png") == nil)
+    #expect(markdownLocalFilePath("sandbox:/etc/other.txt") == nil)
+  }
+
   @Test("Preserved View links stay clickable without adding a duplicate preview")
   func namedAttachmentLink() {
     let target = "https://attachments.codevisor.invalid/file-1?name=screen%20recording.mp4"

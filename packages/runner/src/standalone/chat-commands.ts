@@ -17,8 +17,10 @@ import { Effect } from "effect"
 
 import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
 import { chatHandoff } from "./chat-handoff.js"
+import { liveDelivery, type LiveDelivery } from "./live-delivery.js"
 
 export interface ChatCommandsOptions {
+  readonly saved?: () => Promise<void>
   readonly attachments?:
     | ((refs: ReadonlyArray<AttachmentRef>) => Promise<ReadonlyArray<PromptAttachmentInput>>)
     | undefined
@@ -38,6 +40,7 @@ export interface ChatCommandsOptions {
 type Selections = Readonly<Record<string, string>>
 
 export interface ChatCommands {
+  readonly deliver: LiveDelivery
   readonly configure: (
     chatId: string,
     configId: string,
@@ -60,6 +63,7 @@ type Prompt = Extract<RunnerChatCommand, { type: "prompt" }>
 
 export const makeChatCommands = ({
   account,
+  saved = async () => undefined,
   attachments,
   tools,
   forget,
@@ -70,7 +74,16 @@ export const makeChatCommands = ({
   activity,
   log
 }: ChatCommandsOptions): ChatCommands => {
-  const handoff = chatHandoff(bindings, runtime, sink, activity)
+  const live = liveDelivery(
+    bindings,
+    runtime,
+    sink,
+    attachments,
+    (id) => handoff.paused(id),
+    saved,
+    log
+  )
+  const handoff = chatHandoff(bindings, runtime, live.sink, activity)
   const turns = new Set<Promise<void>>()
   const chatTails = new Map<string, Promise<void>>()
 
@@ -262,6 +275,7 @@ export const makeChatCommands = ({
     return tail
   }
   return {
+    deliver: (id, submit) => serialize(id, () => live.deliver(id, submit)),
     configure: (chatId, configId, save) =>
       serialize(chatId, async () => {
         const configSelections = await save()

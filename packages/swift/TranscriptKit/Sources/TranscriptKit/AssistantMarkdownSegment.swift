@@ -191,6 +191,13 @@ private func markdownCodeRanges(_ markdown: String) -> [NSRange] {
 public func markdownLocalFilePath(_ target: String) -> String? {
   guard !target.hasPrefix("#") else { return nil }
   guard !target.hasPrefix("//") else { return nil }
+  if target.hasPrefix("sandbox:/mnt/data/") {
+    guard let path = target.dropFirst("sandbox:".count).removingPercentEncoding,
+      !path.contains("\0"), !path.contains("\\"), !path.contains("//"),
+      !path.hasSuffix("/"), !path.split(separator: "/").contains(where: { $0.hasPrefix(".") })
+    else { return nil }
+    return path
+  }
   if target.hasPrefix("file://") { return target }
   let decoded = target.removingPercentEncoding ?? target
   guard !decoded.hasPrefix("//"), !decoded.hasPrefix("\\\\") else { return nil }

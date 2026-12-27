@@ -31,7 +31,11 @@ Use a glibc Linux image. Install the chosen agent CLI separately. Start `bin/cod
 
 With the network archive installed, the Swift client can open a session, send text, stream and replay events, page through history, mark messages read, cancel and answer questions. Open a new session with a project whose folder is already on the sandbox. The first prompt launches the agent. Cloud stores the session metadata and transcript encrypted with the chat key.
 
-This path is experimental. The managed runner starts new chats with Codex in one project. Managed installs and updates include the media archive. The runner uploads encrypted attachment bytes and previews separately. Transcript pages carry file references. Opening a preview fetches only the thumbnail and the native client caches it. The runner downloads originals for agent prompts and explicit file requests. Full app navigation still needs the server. A steering request queues the message if a turn is active.
+The managed runner starts new chats with Codex in one project. A live steering request or Send Now targets the active turn. Cloud keeps the message until the agent accepts it. If the agent declines, the turn changes, or the runner disconnects before delivery, the message remains queued. Older runners without steering support still use the queue.
+
+Managed installs and updates include the media archive. The runner saves generated images, inline tool images, and supported files linked from the checkout, `/mnt/data`, or `/tmp`. It uploads encrypted originals and previews separately. Transcript pages contain file references. The native client loads and caches previews on demand. Agent prompts and explicit file requests can retrieve the originals. Older `sandbox:/mnt/data/` links need the source file on the machine.
+
+Other paired machines can list agents, check status, read transcripts and queues, send messages, manage queued prompts, answer questions and cancel a turn. The gateway checks the calling machine against account presence and only accepts the supported chat operations. Desktop automation and general remote command execution still require the full server.
 
 ## Claude Code subagents
 

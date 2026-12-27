@@ -47,12 +47,16 @@ const steeredMessageOwner = (
     return yield* steeredMessageOwner(rows, earlier, messageId)
   })
 
-const assistantItemForMessage = (rows: ChatRows, createdAt: string, messageId: unknown) =>
+export const assistantMessageOwner = (rows: ChatRows, current: string, messageId: unknown) =>
   Effect.gen(function* () {
-    const current = yield* ensureAssistantChatItem(rows, createdAt)
     if (typeof messageId !== "string") return current
     return (yield* steeredMessageOwner(rows, current, messageId)) ?? current
   })
+
+const assistantItemForMessage = (rows: ChatRows, createdAt: string, messageId: unknown) =>
+  Effect.flatMap(ensureAssistantChatItem(rows, createdAt), (current) =>
+    assistantMessageOwner(rows, current, messageId)
+  )
 
 const finalizeAssistantMessage = (
   rows: ChatRows,

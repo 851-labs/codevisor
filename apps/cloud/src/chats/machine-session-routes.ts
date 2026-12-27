@@ -1,5 +1,8 @@
 import {
   CHAT_KEY_HEADER,
+  SessionDetail,
+  sentByAgentFields,
+  sentByAgentOf,
   MarkSessionReadRequest,
   OpenSessionRequest,
   PromptRequest,
@@ -10,6 +13,7 @@ import {
   type PromptAcceptedResponse,
   type RunnerChatCommand
 } from "@codevisor/api"
+import { pendingQuestionFromRaw } from "@codevisor/chat-store"
 import { chatAddress, chatCipher, ChatKeyRejected } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import { cloudChat, cloudChatItem, cloudChatPrompt } from "@codevisor/cloud-db/schema"
@@ -40,7 +44,7 @@ import {
   type SessionAccess
 } from "./machine-session.js"
 import { promptAttachments } from "./prompt-attachments.js"
-import { runnerAgents, claudeToken } from "./runner-agents.js"
+import { runnerAgents, claudeToken, runnerAgentStatus } from "./runner-agents.js"
 
 type SessionContext = Context<MachineEnv>
 const sessionPath = "/api/machine/sessions/:chatId"
@@ -103,6 +107,35 @@ machineSessionRoutes.get(`${sessionPath}/navigation`, (c) =>
   respond(c, (access) => c.env.DB.transaction((tx) => machineNavigation(tx, access)))
 )
 
+machineSessionRoutes.get(`${sessionPath}/agent`, (c) =>
+  respond(c, (access) =>
+    c.env.DB.transaction(async (tx) => {
+      const loaded = await loadSession(tx, access, "share")
+      return runnerAgentStatus(tx, loaded)
+    })
+  )
+)
+
+machineSessionRoutes.get(`${sessionPath}/detail`, (c) =>
+  respond(c, (access) =>
+    c.env.DB.transaction(async (tx) => {
+      const loaded = await loadSession(tx, access, "share")
+      const session = sessionSummary(loaded)
+      const page = await sessionTranscript(tx, loaded, undefined, c.req.query("limit"))
+      return Schema.decodeUnknownSync(SessionDetail)({
+        session,
+        conversation: page.items,
+        promptQueue: await promptQueue(tx, access.cipher, access.chatId),
+        eventCursor: page.eventCursor,
+        hasMore: page.hasMore,
+        nextBefore: page.nextBefore,
+        pendingPlanApproval: session.pendingPlanApproval,
+        pendingQuestion: pendingQuestionFromRaw(loaded.values.values.pendingQuestion ?? null)
+      })
+    })
+  )
+)
+
 machineSessionRoutes.get(`${sessionPath}/queue`, (c) =>
   respond(c, (access) =>
     c.env.DB.transaction(async (tx) => {
@@ -116,7 +149,7 @@ machineSessionRoutes.post(`${sessionPath}/queue`, (c) =>
   respond(c, async (access) => {
     const input: unknown = await c.req.json().catch(() => undefined)
     const { revision, command, response } = await c.env.DB.transaction((tx) =>
-      changeQueue(tx, access, input)
+      changeQueue(tx, access, input, c.req.query("steerTurn"))
     )
     await afterCommit(c.env, c.req.raw, access, access.cipher, revision, command)
     return response
@@ -141,7 +174,13 @@ machineSessionRoutes.post(`${sessionPath}/open`, (c) =>
         ),
         runtime: {
           sessionId: loaded.session.agentSessionId ?? loaded.session.id,
-          configOptions: []
+          configOptions: [],
+          ...(c.req.query("supportsSteering") === "1"
+            ? {
+                supportsSteering: true,
+                ...(loaded.session.harnessId === "claude-code" ? { steersAtNextStep: true } : {})
+              }
+            : {})
         }
       }
       return { response, moved }
@@ -261,7 +300,7 @@ const previousDelivery = async (
     .select({ state: prompt.state })
     .from(prompt)
     .where(and(eq(prompt.chatId, chatId), eq(prompt.promptId, promptId)))
-  if (pending) return pending.state === "pending" ? "queued" : "sent"
+  if (pending) return pending.state === "sent" ? "sent" : "queued"
   const item = cloudChatItem
   const [sent] = await tx
     .select({ id: item.itemId })
@@ -291,13 +330,21 @@ machineSessionRoutes.post(`${sessionPath}/prompt`, (c) =>
       const previous = await previousDelivery(tx, chatId, promptId)
       if (previous) return { delivered: previous }
       const sent = await Effect.runPromise(
-        sendChatPrompt(tx, cipher, chat, promptId, {
-          text: body.text,
-          ...(refs.data.length ? { attachments: refs.data } : {})
-        })
+        sendChatPrompt(
+          tx,
+          cipher,
+          chat,
+          promptId,
+          {
+            text: body.text,
+            ...sentByAgentFields(sentByAgentOf(body)),
+            ...(refs.data.length ? { attachments: refs.data } : {})
+          },
+          body.delivery === "steer" ? c.req.query("steerTurn") : undefined
+        )
       )
       const delivered: "sent" | "queued" = sent.command?.promptId === promptId ? "sent" : "queued"
-      return { delivered, sent }
+      return { delivered, sent, steer: sent.steer }
     })
     if (result.sent)
       await afterCommit(c.env, c.req.raw, access, cipher, result.sent.revision, result.sent.command)
@@ -306,7 +353,10 @@ machineSessionRoutes.post(`${sessionPath}/prompt`, (c) =>
       sessionId: chatId,
       delivered: result.delivered,
       ...(result.delivered === "queued" ? { queueItemId: promptId } : {}),
-      ...(body.delivery === "steer" ? { steerDeclined: true } : {})
+      ...(result.steer ? { steer: result.steer } : {}),
+      ...(body.delivery === "steer" && result.delivered === "queued" && !result.steer
+        ? { steerDeclined: true }
+        : {})
     }
   })
 )
