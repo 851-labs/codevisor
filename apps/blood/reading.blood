@@ -1,0 +1,76 @@
+namespace codevisor
+
+struct Place {
+    route: str
+    offset: f32 = 0.0
+    bottom: f32 = 0.0
+}
+
+struct Reading {
+    pages: Vec<Place> = []
+    visible: bool = false
+    revealed: u64 = 0
+}
+
+fn history_id(route: str) -> ui.Id {
+    ui.key("root").child("main").child("history-${route}")
+}
+
+fn position(mut r: Reading, route: str, y: f32, bottom: f32) -> f32 {
+    let n = r.pages.len()
+    let new_route = n == 0 || r.pages[n - 1].route != route
+    if new_route {
+        let index = 0u64
+        while index < n && r.pages[index].route != route { index += 1 }
+        if index < n {
+            let page = r.pages.remove(index) ?? Place { route: route.clone() }
+            r.pages.push(move page)
+        } else {
+            if n >= 16 { r.pages.drop_front(1) }
+            r.pages.push(Place { route: route.clone() })
+        }
+    }
+    let last = r.pages.len() - 1
+    let previous = r.pages[last].bottom
+    let stored = r.pages[last].offset
+    let restored = new_route || !r.visible
+    let current = if restored { stored } else { y }
+    let follows = current >= previous - 1.0 && (restored || previous != bottom)
+    let next = if follows { bottom } else { std.num.clamp(current, 0.0, bottom) }
+    r.pages[last].bottom = bottom
+    r.pages[last].offset = next
+    r.visible = true
+    next
+}
+
+fn follow_history(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if !(s.reader.reply is .Some(reply) && reply.ok && !reply.route.is_empty() && reply.route == s.reader.wanted && !reply.lines.is_empty()) {
+        reading.visible = false
+        return false
+    }
+    let id = history_id(s.reader.wanted)
+    let .Some(port) = scene.rect_of(id) else { reading.visible = false; return false }
+    let .Some(limits) = scene.scroll_range(port.x + port.w * 0.5, port.y + port.h * 0.5) else { return false }
+    if limits.key != id.bits { return false }
+    let y = scene.scroll_of(id)
+    let target = position(mut reading, s.reader.wanted, y, limits.most)
+    if reading.revealed != s.reveal_generation && s.highlight is .Some(h) &&
+       h.route == s.reader.wanted && s.reader.reply is .Some(page) &&
+       quote_target(page.lines, h.source) is .Some(i) && scene.rect_of(id.index(i)) is .Some(row) {
+        let top = row.y - port.y + turn_gap(page.lines, i)
+        if top < 0.0 || row.y + row.h > port.y + port.h {
+            target = std.num.clamp(y + top - 24.0, 0.0, limits.most)
+        } else { target = y }
+        reading.pages[reading.pages.len() - 1].offset = target
+        reading.revealed = s.reveal_generation
+    }
+    if target == y || !scene.eph.scroll_by(id, target - y, limits.most, 0u64) { return false }
+    scene.invalidate()
+    true
+}
+
+fn draw_page(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
+    let kind = scene.step_host_with(s, mut window, draw)
+    if follow_history(mut reading, s, mut scene) { return scene.step_host_with(s, mut window, draw) }
+    kind
+}

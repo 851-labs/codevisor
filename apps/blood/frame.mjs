@@ -9,6 +9,7 @@ export const frameOptions = {
   tab: { type: "string" },
   follow: { type: "string" },
   worked: { type: "string" },
+  tools: { type: "boolean" },
   size: { type: "string", default: "1280x820" },
   scale: { type: "string", default: "1" },
   "hide-sidebar": { type: "boolean" },
@@ -29,6 +30,8 @@ export async function frameData(values, navigation, open) {
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
   }
+  if (values.tools && !values.worked)
+    throw new Error("Choose an activity with --worked before expanding its tools.")
   if (values.tab == null && !values.inspector && values.follow == null && values.worked == null)
     return frame
   if (values.worked != null && values.follow != null)
@@ -52,6 +55,11 @@ export async function frameData(values, navigation, open) {
     frame.activity = await open(hits[0].detail)
     if (!frame.activity.ok || frame.activity.route !== hits[0].detail)
       throw new Error("The requested activity is unavailable.")
+    if (values.tools) {
+      if (!frame.activity.steps?.some((step) => step.labels?.length))
+        throw new Error("This activity has no grouped tools.")
+      frame.tools = true
+    }
   }
   if (values.follow != null) {
     const links = frame.page.links?.filter((link) => link.href === values.follow)

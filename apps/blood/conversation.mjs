@@ -30,21 +30,60 @@ function readable(item) {
   )
 }
 
-function prompt(text) {
-  return text.replace(
-    /<codevisor-quote (?:role="(?:assistant|user)" )?message="[\da-f-]{36}">([^<>]+)<\/codevisor-quote>/gi,
-    (_, body) => {
-      const snippet = Array.from(
-        body
-          .replaceAll("&lt;", "<")
-          .replaceAll("&gt;", ">")
-          .replaceAll("&amp;", "&")
-          .trim()
-          .replace(/\s+/gu, " ")
+const messageId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
+
+function prompt(source) {
+  const tags =
+    /<codevisor-quote (?:role="(assistant|user)" )?message="([\da-f-]{36})">([^<>]+)<\/codevisor-quote>/gi
+  const quotes = []
+  let text = ""
+  let cursor = 0
+  for (const match of source.matchAll(tags)) {
+    const [tag, role, id, body] = match
+    if (!messageId.test(id)) continue
+    const snippet = Array.from(
+      body
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&amp;", "&")
+        .trim()
+        .replace(/\s+/gu, " ")
+    )
+    if (!snippet.length) continue
+    const excerpt = snippet.slice(0, 80).join("") + (snippet.length > 80 ? "…" : "")
+    text += source.slice(cursor, match.index)
+    const start = Buffer.byteLength(text)
+    text += "“" + excerpt + "”"
+    quotes.push({
+      start,
+      end: Buffer.byteLength(text),
+      label: excerpt,
+      source: id.toLowerCase(),
+      role: role?.toLowerCase()
+    })
+    cursor = match.index + tag.length
+  }
+  return { text: text + source.slice(cursor), quotes }
+}
+
+function bindQuotes(lines) {
+  const targets = new Map()
+  for (const [index, line] of lines.entries()) {
+    if (!line.message) continue
+    targets.set(line.message, targets.has(line.message) ? null : index)
+  }
+  for (const [index, line] of lines.entries()) {
+    for (const quote of line.quotes ?? []) {
+      const target = targets.get(quote.source)
+      if (
+        target == null ||
+        target >= index ||
+        (quote.role && (quote.role === "user") !== lines[target].user)
       )
-      return "“" + snippet.slice(0, 80).join("") + (snippet.length > 80 ? "…" : "") + "”"
+        delete quote.source
+      delete quote.role
     }
-  )
+  }
 }
 
 function elapsed(item) {
@@ -56,6 +95,21 @@ function elapsed(item) {
 function label(value) {
   if (typeof value !== "string" || value.length > 256 || /\p{Cc}/u.test(value)) return ""
   return value.trim().toWellFormed()
+}
+
+function pluginLabels(item) {
+  if (item.role !== "assistant" || !Array.isArray(item.apps)) return []
+  const result = []
+  for (const app of item.apps.slice(0, 16)) {
+    const view = label(app?.viewId)
+    const provider = label(app?.serverId)
+    const title = label(app?.serverName)
+    if (!view || !provider || !title || !/^ui:\/\/\S/.test(label(app?.resourceUri))) continue
+    if (app?.machineId != null && !label(app.machineId)) continue
+    if (result.some((entry) => entry.view === view)) continue
+    result.push({ view, title, tool: label(app.toolName) })
+  }
+  return result
 }
 
 function sessionOptions(session, updates) {
@@ -100,12 +154,18 @@ export function conversation(expected, page) {
     budget -= Buffer.byteLength(item.text)
     if (budget < 0) break
     const user = item.role === "user"
-    const text = user ? prompt(item.text) : item.text
-    if (text.includes("<codevisor-quote")) continue
-    const line = { user, text: text.toWellFormed(), seconds: elapsed(item) }
+    const raw = item.text.toWellFormed()
+    const { text, quotes } = user ? prompt(raw) : { text: raw }
+    if (/<\/?codevisor-quote/i.test(text)) continue
+    const line = { user, text, seconds: elapsed(item) }
+    if (typeof item.id === "string" && messageId.test(item.id)) line.message = item.id.toLowerCase()
+    if (quotes?.length) line.quotes = quotes
+    const apps = pluginLabels(item)
+    if (apps.length) line.apps = apps.map(({ title, tool }) => ({ title, tool }))
     const detail = detailKey(item)
     if (detail) line.detail = detail
     lines.unshift(line)
   }
+  bindQuotes(lines)
   return { route: session.id, ok: true, lines, ...sessionOptions(session, page.stateUpdates) }
 }

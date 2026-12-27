@@ -26,6 +26,8 @@ enum Msg {
     EntireFile { route: str }
     ToggleWorked { key: str }
     ToggleTools { key: str, index: u64 }
+    RevealQuote { route: str, row: u64, source: str }
+    ClearHighlight { generation: u64 }
 }
 
 struct State {
@@ -43,6 +45,8 @@ struct State {
     tab: Option<u64> = .None
     reader: Reader = Reader {}
     activity: Activity = Activity {}
+    highlight: Option<Highlight> = .None
+    reveal_generation: u64 = 0
     link_target: str = ""
     project: Option<u64> = .None
     menu: Menu = .Closed
@@ -56,6 +60,14 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .ToggleWorked { key } => toggle_activity(mut s, key)
         .ToggleTools { key, index } => toggle_tools(mut s.activity, key, index)
+        .RevealQuote { route, row, source } => {
+            if reveal_quote(mut s, route, row, source) {
+                cmds.after(std.time.millis(1600), .ClearHighlight { generation: s.reveal_generation })
+            }
+        }
+        .ClearHighlight { generation } => {
+            if s.reveal_generation == generation { s.highlight = .None }
+        }
         .CopyCode { .. } => ()
         .Follow { route, href } => follow(mut s, route, href)
         .DismissLink => s.link_target = ""

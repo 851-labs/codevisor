@@ -3,6 +3,7 @@ namespace codevisor
 @derive(std.Json) struct ToolLabel {
     text: str
     failed: bool = false
+    icon: str = ""
 }
 
 @derive(std.Json) struct WorkStep {
@@ -175,19 +176,38 @@ priv fn timeline(mut v: ui.View<Msg>, part: WorkSection) {
                         v.rect("after", ui.Box { w: .Fixed(1.5), h: .Fill, style: rail })
                     }
                 }
-                v.col("step", ui.Box { pad: ui.Insets.xy(0.0, 6.0), gap: 8.0 }) { mut v =>
+                v.col("step", ui.Box { pad: ui.Insets.xy(0.0, 6.0), gap: 0.0 }) { mut v =>
                     let color = if note { 0x272727u32 } else if step.failed { 0xb83832u32 } else { 0x737373u32 }
                     let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(color)) })
                     v.text_box("label", step.text, .Fill, .Hug, text)
                     if step.expanded {
                         for k in 0..step.labels.len() {
                             let call = step.labels[k]
-                            let child = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(if call.failed { 0xb83832 } else { 0x737373 })) })
-                            v.text_box("call-${k}", call.text, .Fill, .Hug, child)
+                            v.row("call-${k}", ui.Box { min_h: 24.0, gap: 8.0, align: .Center }) { mut v =>
+                                if !call.icon.is_empty() { symbol(mut v, "icon", call.icon, 14.0, 18.0, 0x808080) }
+                                let child = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(if call.failed { 0xb83832 } else { 0x808080 })) })
+                                v.text_box("title", call.text, .Fill, .Hug, child)
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@derive(std.Json) struct PluginLabel {
+    title: str
+    tool: str = ""
+}
+
+fn plugin_label(mut v: ui.View<Msg>, app: PluginLabel, i: u64, width: f32) {
+    let style = v.style(ui.Style {
+        bg: .Some(ink(0xefefef)), radius: 8.0, border_w: 1.0, border: .Some(ink(0xd8d8d8))
+    })
+    v.col("plugin-${i}", ui.Box { h: .Fixed(80.0), gap: 4.0, pad: ui.Insets.all(12.0), style }) { mut v =>
+        let detail = if app.tool.is_empty() { "Interactive plugin" } else { "Interactive plugin · ${app.tool}" }
+        compact(mut v, "title", app.title, 14.0, ui.FACE_BOLD, width - 24.0, 0x000000)
+        compact(mut v, "detail", detail, 12.0, ui.FACE_REGULAR, width - 24.0, 0x494949)
     }
 }

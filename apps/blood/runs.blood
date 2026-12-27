@@ -5,6 +5,7 @@ namespace codevisor
     Strong
     InlineCode
     Link { lo: u64, hi: u64 }
+    Badge { index: u64 }
     Keyword
     StringLiteral
     Callable

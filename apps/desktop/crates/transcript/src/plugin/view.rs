@@ -32,7 +32,7 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<BrowserPane>> {
-        if self.plugins.covered || self.plugin_obscured() {
+        if self.client.is_worktree_preview() || self.plugins.covered || self.plugin_obscured() {
             return None;
         }
         let app = self.plugins.registry.pip()?.app.clone();
@@ -64,6 +64,9 @@ impl TranscriptPane {
                 card.max_w(px(600.)).pr(px(40.))
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        if self.client.is_worktree_preview() {
+            return card.child(preview_label(app, cx)).into_any_element();
+        }
         let Some(entry) = self.plugins.registry.card(app, index).cloned() else {
             return card.child(app_label(app, cx)).into_any_element();
         };
@@ -153,6 +156,38 @@ impl TranscriptPane {
             }
         }))
     }
+}
+
+fn preview_label(app: &PluginApp, cx: &gpui::App) -> Div {
+    let label = if app.tool_name.is_empty() {
+        "Interactive plugin".to_owned()
+    } else {
+        format!("Interactive plugin · {}", app.tool_name)
+    };
+    column()
+        .w_full()
+        .h(px(80.))
+        .p(px(12.))
+        .gap(px(4.))
+        .rounded(px(8.))
+        .bg(cx.theme().foreground.opacity(0.08))
+        .border_1()
+        .border_color(cx.theme().border)
+        .text_color(desktop_ui::material::label(cx))
+        .child(
+            div()
+                .truncate()
+                .text_size(px(14.))
+                .font_weight(gpui::FontWeight::BOLD)
+                .child(app.server_name.clone()),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(cx.theme().muted_foreground)
+                .child(label),
+        )
 }
 
 fn app_label(app: &PluginApp, cx: &gpui::App) -> Div {

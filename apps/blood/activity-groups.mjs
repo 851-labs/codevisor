@@ -34,9 +34,15 @@ function integration(payload, title, failed) {
   if (operation === "skills") {
     const name = clean(payload.rawInput?.name ?? payload.meta?.codevisorSkill?.name)
     const error = failed || payload.meta?.codevisorSkill?.ok === false
-    if (!name) return { text: error ? "Couldn’t list skills" : "Listed skills", standalone: true }
+    if (!name)
+      return {
+        text: error ? "Couldn’t list skills" : "Listed skills",
+        standalone: true,
+        icon: "book"
+      }
     return {
       text: (error ? "Couldn’t read the " : "Read the ") + name + " skill",
+      icon: "book",
       standalone: true
     }
   }
@@ -86,7 +92,11 @@ function group(calls) {
   const labels =
     one && calls[0].text === text
       ? []
-      : calls.map((call) => ({ text: call.text, failed: call.failed }))
+      : calls.map((call) => ({
+          text: call.text,
+          failed: call.failed,
+          ...(call.integration ? { icon: call.icon ?? "puzzlepiece.extension" } : {})
+        }))
   return { kind, text, failed: calls.some((call) => call.failed), labels }
 }
 

@@ -158,11 +158,13 @@ impl Client {
     }
 
     pub fn request(&self, method: Method, path: &str) -> Result<RequestBuilder> {
+        let url = self.0.endpoint.url(path)?;
         anyhow::ensure!(
-            !self.0.read_only || matches!(method, Method::GET | Method::HEAD),
+            !self.is_worktree_preview()
+                || (matches!(method, Method::GET | Method::HEAD)
+                    && !matches!(url.path().split('/').nth(2), Some("mcps" | "plugins"))),
             "The worktree preview connection is read-only."
         );
-        let url = self.0.endpoint.url(path)?;
         let request = self.0.http.request(method, url);
         Ok(match &self.0.authorization {
             Some(token) => request.header(AUTHORIZATION, token.clone()),
