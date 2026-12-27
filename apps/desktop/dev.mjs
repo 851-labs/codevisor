@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
 import { alpha, defaultProfile, developmentBundle } from "./dev-bundle.mjs"
-import { buildEnvironment, developmentCloud, softwareRendering } from "./dev-config.mjs"
+import { buildEnvironment, developmentCloud, softwareRendering, uiTestArgs } from "./dev-config.mjs"
 import { frameBinary, renderFrame } from "./dev-frame.mjs"
 import { localBuild, localEnvironment, validateLocalOptions } from "./dev-local.mjs"
 
@@ -15,29 +15,8 @@ const [command = "run", ...args] = process.argv.slice(2)
 if (command === "run" || command === "run-ui") await launch()
 else if (command === "frame") {
   renderFrame(args, developmentServer(), cwd, binaryPath(false), buildUi)
-} else if (command === "test-ui") {
-  const packages = [
-    "codevisor-desktop",
-    "desktop-ui",
-    "desktop-chat",
-    "desktop-browser",
-    "desktop-transcript",
-    "desktop-inspector"
-  ]
-  run(
-    "cargo",
-    [
-      "test",
-      "--locked",
-      "--all-features",
-      "--bins",
-      "--lib",
-      ...packages.flatMap((name) => ["-p", name]),
-      ...args
-    ],
-    buildEnvironment(process.env)
-  )
-} else if (command === "bundle") await bundle()
+} else if (command === "test-ui") run("cargo", uiTestArgs(args), buildEnvironment(process.env))
+else if (command === "bundle") await bundle()
 else if (command === "run-package") {
   const { packageLaunch } = await import("./dev-package.mjs")
   const { executable, env } = packageLaunch(args)
