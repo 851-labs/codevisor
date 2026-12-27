@@ -1,6 +1,8 @@
 import { isUtf8 } from "node:buffer"
 import { spawnSync } from "node:child_process"
 import {
+  constants,
+  copyFileSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -13,6 +15,7 @@ import { basename, dirname, extname, join, resolve } from "node:path"
 import { isatty } from "node:tty"
 import { parseArgs } from "node:util"
 
+import { sameExecutable } from "./dev-stage.mjs"
 import { frameVariants } from "./dev-variants.mjs"
 
 const maxChoiceLength = 512
@@ -384,9 +387,17 @@ export function frameBinary(binary, compile) {
   const renderer = binary + "-frame"
   if (compile) {
     compile()
-    if (!lstatSync(binary).isFile()) throw new Error("Expected a regular desktop executable.")
+    const current = lstatSync(binary, { bigint: true })
+    if (!current.isFile()) throw new Error("Expected a regular desktop executable.")
+    const previous = lstatSync(renderer, { bigint: true, throwIfNoEntry: false })
+    if (previous?.isFile()) {
+      if (current.dev === previous.dev && current.ino === previous.ino) return renderer
+      if (process.platform === "darwin" && sameExecutable(binary, renderer)) return renderer
+    }
     const pending = renderer + "-" + process.pid
-    linkSync(binary, pending)
+    if (process.platform === "darwin") {
+      copyFileSync(binary, pending, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+    } else linkSync(binary, pending)
     try {
       renameSync(pending, renderer)
     } finally {

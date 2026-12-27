@@ -100,7 +100,7 @@ function sameFile(path, size, matches) {
   }
 }
 
-function sameExecutable(binary, executable) {
+export function sameExecutable(binary, executable) {
   const source = openSync(binary, "r")
   try {
     const { size, mode } = fstatSync(source)
