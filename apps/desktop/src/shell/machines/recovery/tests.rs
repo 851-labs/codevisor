@@ -9,6 +9,7 @@ fn machine() -> Machine {
         machine_id: Some("instance".into()),
         platform: "linux".into(),
         version: "1".into(),
+        icon: None,
         features: vec![],
     }
 }

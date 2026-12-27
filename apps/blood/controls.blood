@@ -148,7 +148,7 @@ priv fn mode_option(colors: Palette, mut v: ui.View<Msg>, title: str, bots: bool
     let style = v.style(ui.Style { bg: .Some(bg), radius: 15.0 })
     v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(.Mode { bots })
-        let weight = if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+        let weight = if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
         label(mut v, "name", title, 13.0, weight, colors.label)
     }
 }

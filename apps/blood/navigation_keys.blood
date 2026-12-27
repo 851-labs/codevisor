@@ -1,0 +1,141 @@
+namespace codevisor
+
+@derive(Copy) enum Step {
+    Sidebar { next: bool }
+    Relative { next: bool }
+    Number { index: u64 }
+}
+
+@derive(Copy) struct WorkspaceRows {
+    expanded: bool
+    visible: bool
+    selected: Option<u64>
+}
+
+fn WorkspaceRows.shows(rows: WorkspaceRows, j: u64) -> bool {
+    rows.expanded || rows.selected == .Some(j)
+}
+
+fn workspace_rows(s: State, i: u64) -> WorkspaceRows {
+    let key = s.navigation.workspaces[i].section
+    let expanded = for item in s.collapsed {
+        if item == key { break false }
+    } else { true }
+    let current = s.workspace == .Some(i)
+    WorkspaceRows { expanded, visible: expanded || current, selected: if current { s.tab } else { .None } }
+}
+
+fn toggle_section(mut s: State, key: str) {
+    if key.is_empty() || s.menu != .Closed || s.bots { return }
+    for i in 0..s.collapsed.len() {
+        if s.collapsed[i] == key {
+            let _ = s.collapsed.remove(i) ?? ""
+            return
+        }
+    }
+    for w in s.navigation.workspaces {
+        if w.section == key && !w.heading.is_empty() {
+            s.collapsed.push(key.clone())
+            return
+        }
+    }
+}
+
+fn section_header(s: State, i: u64, expanded: bool, mut v: ui.View<Msg>) {
+    let w = s.navigation.workspaces[i]
+    let hover = !w.section.is_empty() && v.hover_within(workspace_list_id(s).index(i))
+    let pad = ui.Insets { left: 12.0, right: 12.0, top: 11.0, bottom: 5.0 }
+    v.row_ix(i, ui.Box { h: .Fixed(31.0), align: .Center, pad }) { mut v =>
+        if !w.section.is_empty() {
+            v.on_click(.ToggleSection { key: w.section.clone() })
+            v.describe_click_label(if expanded { "Collapse ${w.heading}" } else { "Expand ${w.heading}" })
+        }
+        compact(mut v, "name", w.heading, 11.0, ui.FACE_SEMIBOLD, 204.0, s.colors.panel_heading)
+        if hover {
+            v.spacer("gap", .Fill, .Fill)
+            weighted_symbol(mut v, "chevron", if expanded { "chevron.down" } else { "chevron.right" }, 11.0, 16.0, 2, s.colors.subtitle)
+        }
+    }
+}
+
+fn navigation_keys(s: State, visible: bool, mut v: ui.View<Msg>) {
+    if s.bots || s.menu != .Closed { return }
+    let command = ui.Mods { cmd: true }
+    let arrows = ui.Mods { cmd: true, opt: true }
+    let brackets = ui.Mods { cmd: true, shift: true }
+    v.key(.Up, arrows, .Navigate { step: .Sidebar { next: false } })
+    v.key(.Down, arrows, .Navigate { step: .Sidebar { next: true } })
+    let list = visible || s.workspace is .None
+    v.key(.Char { ch: '[' }, brackets, .Navigate { step: if list { .Sidebar { next: false } } else { .Relative { next: false } } })
+    v.key(.Char { ch: ']' }, brackets, .Navigate { step: if list { .Sidebar { next: true } } else { .Relative { next: true } } })
+    if s.workspace is .Some {
+        let digits: [u32; 9] = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+        for index in 0..digits.len() {
+            v.key(.Char { ch: digits[index] }, command, .Navigate { step: .Number { index } })
+        }
+    }
+}
+
+@derive(Copy) struct Stop {
+    workspace: Option<u64> = .None
+    tab: Option<u64> = .None
+}
+
+priv fn sidebar_step(s: State, next: bool) -> Stop {
+    let current = Stop { workspace: s.workspace, tab: s.tab }
+    let last = Stop {}
+    let found = s.workspace is .None
+    for i in 0..s.navigation.workspaces.len() {
+        let rows = workspace_rows(s, i)
+        if !rows.visible { continue }
+        for n in 0..(s.navigation.workspaces[i].tabs.len() + 1) {
+            if n > 0 && !rows.shows(n - 1) { continue }
+            let tab: Option<u64> = if n == 0 { .None } else { .Some(n - 1) }
+            if next && found { return Stop { workspace: .Some(i), tab } }
+            if current.workspace == .Some(i) && current.tab == tab {
+                if !next { return last }
+                found = true
+            }
+            last = Stop { workspace: .Some(i), tab }
+        }
+    }
+    if next { Stop {} } else { last }
+}
+
+priv fn target(s: State, step: Step) -> Option<Stop> {
+    if step is .Sidebar { next } { return .Some(sidebar_step(s, next)) }
+    let .Some(i) = s.workspace else { return .None }
+    let w = s.navigation.workspaces[i]
+    let first: u64 = if w.home is .Some { 1 } else { 0 }
+    let count = first + w.tabs.len()
+    if count == 0 { return .None }
+    let n = 0u64
+    if step is .Number { index } {
+        if index >= count { return .None }
+        n = index
+    } else if step is .Relative { next } {
+        let here = if s.tab is .Some(j) { first + j } else { 0u64 }
+        n = if next { (here + 1) % count } else { (here + count - 1) % count }
+    }
+    .Some(Stop { workspace: s.workspace, tab: if n < first { .None } else { .Some(n - first) } })
+}
+
+fn navigate(mut s: State, step: Step, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.bots { return }
+    let .Some(to) = target(s, step) else { return }
+    if s.workspace == to.workspace && s.tab == to.tab { return }
+    if to.workspace is .Some(i) {
+        s.sidebar_drawer = false
+        show_workspace(mut s, i, to.tab)
+    } else { show_composer(mut s, mut cmds) }
+}
+
+fn show_composer(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.sidebar_drawer = false
+    s.bots = false
+    s.workspace = .None
+    s.tab = .None
+    request(mut s)
+    s.menu = .Closed
+    cmds.focus(draft_id(.None))
+}

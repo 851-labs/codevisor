@@ -74,7 +74,10 @@ impl Desk {
         if self.checking_close || crate::confirm::active(cx) {
             return;
         }
-        if panes.iter().any(|pane| self.opening_tabs.writing(&pane.id)) {
+        if panes
+            .iter()
+            .any(|pane| self.opening_tabs.reserved(&pane.id))
+        {
             return;
         }
         let Some(ws) = panes
@@ -85,7 +88,13 @@ impl Desk {
             return;
         };
         let all_local = panes.iter().all(|pane| self.local_pane(pane));
-        if panes.len() == self.nav.panes_for(&ws.id).count() && !all_local {
+        if panes.len()
+            == self
+                .nav
+                .panes_for(&ws.id)
+                .filter(|pane| crate::desk::reconcile::supported(pane))
+                .count()
+        {
             crate::confirm::ask(
                 crate::confirm::Question::CloseWindow,
                 window,
@@ -176,7 +185,7 @@ impl Desk {
             .into_iter()
             .map(|target| {
                 let pane = self.nav.pane(&target.pane.id)?;
-                if self.opening_tabs.writing(&pane.id) {
+                if self.opening_tabs.reserved(&pane.id) {
                     return None;
                 }
                 let ws = self.nav.workspace(&pane.workspace_id)?;

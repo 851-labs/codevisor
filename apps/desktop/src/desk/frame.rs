@@ -43,6 +43,9 @@ impl Desk {
             }
             return Ok(false);
         }
+        if spec.sidebar && self.sections.awaiting_order() {
+            return Ok(false);
+        }
         let Some(target) = target else {
             ensure!(
                 self.state.selected.is_none() && (self.selected_launch().is_none() || spec.opening),

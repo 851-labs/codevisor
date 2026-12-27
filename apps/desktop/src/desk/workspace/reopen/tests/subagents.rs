@@ -27,17 +27,14 @@ impl Viewer {
             terminal("sibling", "w"),
             terminal("last", "w"),
         ];
-        let tab = LocalTab {
-            id: VIEWER.into(),
-            workspace: "w".into(),
-            subagent: Some(Subagent {
-                server: server.map(str::to_owned),
-                parent: "side".into(),
-                tool_call_id: "call".into(),
-                task_id: Some("task".into()),
-                title: "Investigate".into(),
-            }),
-        };
+        let mut tab = LocalTab::with_id("w", VIEWER.into());
+        tab.subagent = Some(Subagent {
+            server: server.map(str::to_owned),
+            parent: "side".into(),
+            tool_call_id: "call".into(),
+            task_id: Some("task".into()),
+            title: "Investigate".into(),
+        });
         let mut state = ServerState::default();
         state.local_tabs.push(tab);
         LocalTab::project(&mut state.local_tabs, &mut nav);

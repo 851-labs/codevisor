@@ -37,6 +37,8 @@ Click a relative Markdown link in a chat to preview a text file in the same veri
 
 On macOS the launcher uses Blood's shader reload API to tune glyph coverage for the native font. It checks the two Metal source files in the pinned UI package before loading them, leaving the package unchanged. Other package versions, unavailable sources and large initial snapshots use the standard Blood renderer.
 
+Press Command-Option-Up or Command-Option-Down to step through New Chat, workspaces and visible tabs. With the sidebar visible, Command-Shift-[ and Command-Shift-] follow the same order. With it hidden, they cycle through tabs in the current workspace. Command-1 through Command-9 select tabs directly, starting with the main chat. Click a section heading to collapse or expand it. The active workspace and selected tab stay visible.
+
 At narrow widths, Command-B opens the sidebar in a drawer below 720 points. The inspector uses a trailing drawer below 960 points. Press Escape or click outside a drawer to dismiss it.
 
 Press Command-Option-B in a chat or file with a verified local checkout to open the inspector. Files follows the selected tab's checkout. Select a folder to expand it or a file to reuse an open tab or start a temporary preview. Hiding the panel keeps expanded folders for this checkout. Click the active Files tab again to reload the root. The panel skips hidden names and links and shows up to 256 entries per folder and 1,024 rows in total.

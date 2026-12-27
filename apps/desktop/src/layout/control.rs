@@ -245,11 +245,7 @@ mod tests {
         let mut layout = layout();
         layout.group("b", "a", Direction::Right);
         layout.reconcile(["b", "c", "d"]);
-        let tab = LocalTab {
-            workspace: "ws".into(),
-            id: "a".into(),
-            subagent: None,
-        };
+        let tab = LocalTab::with_id("ws", "a".into());
         layout.add_local(&tab, None, false).unwrap();
         let id = layout.tab_id(layout.tabs.last().unwrap()).to_owned();
         assert_ne!(id, "a");

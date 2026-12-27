@@ -23,6 +23,7 @@ fn machine() -> Machine {
         name: "Remote".into(),
         platform: "windows".into(),
         version: "1".into(),
+        icon: None,
         features: vec!["computer-use-stream-v1".into()],
     }
 }

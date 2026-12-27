@@ -12,6 +12,7 @@ fn endpoint(name: &str, device: &str) -> Endpoint {
             name: name.into(),
             platform: "linux".into(),
             version: "1".into(),
+            icon: None,
             features: vec![],
         },
         Client::new(&format!("https://{name}.example.test"), None).unwrap(),

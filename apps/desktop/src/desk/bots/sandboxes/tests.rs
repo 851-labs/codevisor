@@ -12,6 +12,7 @@ fn route(id: &str, device: &str) -> Route {
             machine_id: Some(format!("instance-{device}")),
             name: id.into(),
             version: "1".into(),
+            icon: None,
             features: vec![],
             platform: "linux".into(),
         },

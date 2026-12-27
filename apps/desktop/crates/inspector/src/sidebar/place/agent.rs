@@ -82,6 +82,7 @@ mod tests {
             machine_id: None,
             platform: "linux".into(),
             version: String::new(),
+            icon: None,
             features: Vec::new(),
         };
         let mut nav: Navigation = serde_json::from_value(json!({

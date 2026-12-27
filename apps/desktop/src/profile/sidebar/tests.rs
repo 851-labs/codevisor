@@ -205,6 +205,7 @@ fn a_server_id_without_matching_installation_and_device_cannot_restore_another_m
         name: String::new(),
         platform: String::new(),
         version: String::new(),
+        icon: None,
         features: vec![],
     };
 

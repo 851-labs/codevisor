@@ -296,6 +296,7 @@ mod tests {
             name: "Studio".into(),
             platform: "linux".into(),
             version: "1".into(),
+            icon: None,
             features: vec![],
         };
         (machine, Client::new(url, None).unwrap())

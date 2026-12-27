@@ -146,7 +146,7 @@ impl Layout {
         changes
     }
 
-    fn replace_leaf(&mut self, old: &str, new: &str) {
+    pub(crate) fn replace_leaf(&mut self, old: &str, new: &str) {
         for tree in &mut self.tabs {
             if tree.replace_leaf(old, new) {
                 break;

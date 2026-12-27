@@ -297,11 +297,7 @@ mod tests {
     fn converting_a_blank_and_retargeting_the_picker_preserves_its_split() {
         let mut nav = snapshot();
         let mut tabs = RunnerTabs::default();
-        let mut local = vec![LocalTab {
-            id: FIRST.into(),
-            workspace: "ws".into(),
-            subagent: None,
-        }];
+        let mut local = vec![LocalTab::with_id("ws", FIRST.into())];
         LocalTab::project(&mut local, &mut nav);
         let mut layout = Layout::default();
         layout.reconcile(["chat"]);
@@ -465,17 +461,15 @@ mod tests {
     #[test]
     fn subagents_and_foreign_or_archived_workspaces_cannot_be_converted() {
         let mut nav = snapshot();
-        let mut local = vec![LocalTab {
-            id: FIRST.into(),
-            workspace: "ws".into(),
-            subagent: Some(Subagent {
-                parent: "chat".into(),
-                server: None,
-                tool_call_id: "tool".into(),
-                task_id: None,
-                title: "Details".into(),
-            }),
-        }];
+        let mut tab = LocalTab::with_id("ws", FIRST.into());
+        tab.subagent = Some(Subagent {
+            parent: "chat".into(),
+            server: None,
+            tool_call_id: "tool".into(),
+            task_id: None,
+            title: "Details".into(),
+        });
+        let mut local = vec![tab];
         LocalTab::project(&mut local, &mut nav);
         let mut tabs = RunnerTabs::default();
         assert!(

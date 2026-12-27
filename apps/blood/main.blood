@@ -15,6 +15,8 @@ enum Msg {
     Mode { bots: bool }
     Compose
     Workspace { id: str, tab: Option<str> }
+    Navigate { step: Step }
+    ToggleSection { key: str }
     Poll
     CheckChat { generation: u64 }
     Start { revision: u64, ticket: str }
@@ -63,6 +65,7 @@ struct State {
     compact_sidebar: bool = false
     sidebar_drawer: bool = false
     sidebar: bool = true
+    collapsed: Vec<str> = []
     bots: bool = false
     draft: Prompt = Prompt.new("")
     drafts: Vec<ChatDraft> = []
@@ -185,6 +188,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.project = index
             dismiss_menu(mut s, mut cmds)
         }
+        .Navigate { step } => navigate(mut s, step, mut cmds)
+        .ToggleSection { key } => toggle_section(mut s, key)
         .Workspace { id, tab } => {
             s.sidebar_drawer = false
             select_destination(mut s, id, tab)
@@ -222,15 +227,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .CheckModels => {
             if s.discovery == .Loading { check_models(mut s) }
         }
-        .Compose => {
-            s.sidebar_drawer = false
-            s.bots = false
-            s.workspace = .None
-            s.tab = .None
-            request(mut s)
-            s.menu = .Closed
-            cmds.focus(draft_id(.None))
-        }
+        .Compose => show_composer(mut s, mut cmds)
         .Edit { target, change } => {
             if change.operation is .Select && editable(s, target, change.basis) {
                 cmds.focus(draft_id(target))
@@ -306,6 +303,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles)
     }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
+    if !s.sidebar_drawer && !drawer { navigation_keys(s, visible, mut v) }
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
 }
 

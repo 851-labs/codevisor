@@ -20,6 +20,7 @@ fn panel_drawer(s: State, width: f32, trailing: bool, mut v: ui.View<Msg>) {
     let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, 0.12)) })
     v.stack("drawer", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
         v.key(.Escape, ui.Mods {}, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
+        if !trailing { navigation_keys(s, true, mut v) }
         v.rect("dismiss", ui.Box { w: .Fill, h: .Fill, style: shade })
         v.on_click(if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
         v.decorative()

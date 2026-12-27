@@ -42,6 +42,12 @@ pub(in crate::desk) struct SectionState {
     pub(super) drop_target: Option<(Target, bool)>,
 }
 
+impl SectionState {
+    pub(in crate::desk) fn awaiting_order(&self) -> bool {
+        self.read.is_some() && !self.ready
+    }
+}
+
 impl Default for SectionState {
     fn default() -> Self {
         Self {
@@ -431,6 +437,18 @@ mod tests {
                 {"entries": [{"key": "member:also-archived", "deleted": true, "value": null}]}
             ])
         );
+    }
+
+    #[test]
+    fn reveal_waits_only_for_the_first_section_order() {
+        let mut state = SectionState {
+            read: Some(Task::ready(())),
+            ..Default::default()
+        };
+        assert!(state.awaiting_order());
+        assert!(!SectionState::default().awaiting_order());
+        state.ready = true;
+        assert!(!state.awaiting_order());
     }
 
     #[test]

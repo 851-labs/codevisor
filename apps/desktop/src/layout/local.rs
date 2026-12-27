@@ -1,4 +1,4 @@
-use desktop_core::navigation::{Navigation, Pane};
+use desktop_core::navigation::{Navigation, Pane, Workspace};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -11,6 +11,14 @@ pub struct LocalTab {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<Subagent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    placeholder: Option<Placeholder>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Placeholder {
+    project: String,
+    created_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,11 +55,41 @@ impl Subagent {
 
 impl LocalTab {
     pub fn new(workspace: &str) -> Self {
+        Self::with_id(workspace, Uuid::new_v4().to_string())
+    }
+
+    pub(crate) fn with_id(workspace: &str, id: String) -> Self {
         Self {
-            id: Uuid::new_v4().to_string(),
+            id,
             workspace: workspace.into(),
             subagent: None,
+            placeholder: None,
         }
+    }
+
+    pub(crate) fn placeholder(ws: &Workspace) -> Self {
+        Self {
+            placeholder: Some(Placeholder {
+                project: ws.project_id.clone(),
+                created_at: ws.created_at.clone(),
+            }),
+            ..Self::new(&ws.id)
+        }
+    }
+
+    pub(crate) fn is_placeholder(&self) -> bool {
+        self.placeholder.is_some()
+    }
+
+    pub(crate) fn make_explicit(&mut self) {
+        self.placeholder = None;
+    }
+
+    pub(crate) fn belongs_to(&self, ws: &Workspace) -> bool {
+        self.workspace == ws.id
+            && self.placeholder.as_ref().is_none_or(|owner| {
+                owner.project == ws.project_id && owner.created_at == ws.created_at
+            })
     }
 
     pub fn matches(pane: &Pane) -> bool {
@@ -77,7 +115,7 @@ impl LocalTab {
             .then_some(owner)
     }
 
-    fn pane(&self) -> Pane {
+    pub(crate) fn pane(&self) -> Pane {
         let agent = self.subagent.as_ref();
         Pane {
             id: self.id.clone(),
@@ -111,6 +149,7 @@ impl LocalTab {
         let workspaces = nav
             .workspaces
             .iter()
+            .filter(|w| !w.is_archived)
             .map(|w| w.id.as_str())
             .collect::<HashSet<_>>();
         let mut known: HashSet<Uuid> = nav.panes.iter().filter_map(|p| p.id.parse().ok()).collect();

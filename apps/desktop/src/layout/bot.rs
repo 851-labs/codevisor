@@ -144,11 +144,7 @@ mod tests {
         layout.reconcile_bot(["remote", "chat", "remote", ""], Some("chat"));
         assert_eq!(panes(&layout), ["chat", "remote"]);
         assert_eq!(layout.focus, "chat");
-        let local = LocalTab {
-            workspace: "ws".into(),
-            id: "local".into(),
-            subagent: None,
-        };
+        let local = LocalTab::with_id("ws", "local".into());
         layout.add_local(&local, None, true).unwrap();
         layout.reconcile_bot(["chat", "remote", "local"], Some("chat"));
         assert_eq!(layout.focus, "local");
