@@ -1,3 +1,5 @@
+import { detailKey } from "./activity.mjs"
+
 function readable(item) {
   if (
     (item.role !== "user" && item.role !== "assistant") ||
@@ -100,7 +102,10 @@ export function conversation(expected, page) {
     const user = item.role === "user"
     const text = user ? prompt(item.text) : item.text
     if (text.includes("<codevisor-quote")) continue
-    lines.unshift({ user, text: text.toWellFormed(), seconds: elapsed(item) })
+    const line = { user, text: text.toWellFormed(), seconds: elapsed(item) }
+    const detail = detailKey(item)
+    if (detail) line.detail = detail
+    lines.unshift(line)
   }
   return { route: session.id, ok: true, lines, ...sessionOptions(session, page.stateUpdates) }
 }

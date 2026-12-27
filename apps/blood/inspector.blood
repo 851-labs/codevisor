@@ -79,8 +79,7 @@ fn toggle_files(mut s: State) {
 }
 
 fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
-    let .Some(i) = s.workspace else { return }
-    if !s.files_panel.visible || s.files_panel.section != .Files || index >= s.files_panel.rows.len() { return }
+    if s.workspace is .None || !s.files_panel.visible || s.files_panel.section != .Files || index >= s.files_panel.rows.len() { return }
     let row = s.files_panel.rows[index]
     if row.tab.id != id { return }
     if row.tab.kind == "folder" {
@@ -100,19 +99,29 @@ fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
         }
         return
     }
+    let tab = row.tab.clone()
+    tab.folder = s.files_panel.root.clone()
+    if !open_document(mut s, move tab, compact) { s.files_panel.truncated = true }
+}
+
+fn open_document(mut s: State, move tab: Tab, compact: bool) -> bool {
+    let .Some(i) = s.workspace else { return false }
+    if s.bots || tab.kind != "file" || tab.id.is_empty() || tab.folder != s.files_panel.root { return false }
     let count = s.navigation.workspaces[i].tabs.len()
     let j = for k in 0..count {
-        if s.navigation.workspaces[i].tabs[k].id == id { break k }
+        if s.navigation.workspaces[i].tabs[k].id == tab.id { break k }
     } else { count }
     if j == count {
-        if count >= 128 { s.files_panel.truncated = true; return }
-        let tab = row.tab.clone()
-        tab.folder = s.files_panel.root.clone()
+        if count >= 128 { return false }
         s.navigation.workspaces[i].tabs.push(move tab)
+    } else {
+        let open = s.navigation.workspaces[i].tabs[j]
+        if open.kind != "file" || open.folder != tab.folder { return false }
     }
     s.tab = .Some(j)
-    if compact { toggle_files(mut s) }
+    if compact && s.files_panel.visible { toggle_files(mut s) }
     request(mut s)
+    true
 }
 
 fn finish_files(mut p: FilesPanel) {

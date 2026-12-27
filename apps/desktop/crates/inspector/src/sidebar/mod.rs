@@ -225,6 +225,14 @@ impl Inspector {
         self.tab
     }
 
+    pub fn loading_files(&self, cx: &App) -> bool {
+        self.tab == InspectorTab::Files
+            && self
+                .tree
+                .as_ref()
+                .is_some_and(|tree| tree.read(cx).loading_root())
+    }
+
     pub fn on_file_route(
         mut self,
         handler: impl Fn(&FileRoute, &mut Window, &mut App) + 'static,

@@ -1,3 +1,4 @@
+import { activityTarget, readActivity } from "./activity.mjs"
 import { conversation } from "./conversation.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRoute, documentTab, documentRequest, documentReply } from "./documents.mjs"
@@ -275,6 +276,8 @@ export async function worktree(repo) {
       await checkMachine()
       return inspector.reply(id, result)
     }
+    const detail = id.startsWith("work:") ? id : null
+    if (detail) id = activityTarget(detail).chat
     const expected = routes.get(id)
     if (!expected) throw new Error("Unknown workspace tab")
     await checkMachine()
@@ -287,7 +290,15 @@ export async function worktree(repo) {
     }
     const page = await read(record.port, "sessions/" + id)
     await checkMachine()
-    return conversation(expected, page)
+    const reply = conversation(expected, page)
+    if (detail) {
+      const result = await readActivity(detail, reply, (path) =>
+        read(record.port, path, 4 * 1024 * 1024)
+      )
+      await checkMachine()
+      return result
+    }
+    return { ...reply, links: inspector.links(expected, reply.lines) }
   }
   async function favicon(reference) {
     if (!/^[0-9a-f]{64}$/.test(reference)) throw new Error("Invalid favicon reference")

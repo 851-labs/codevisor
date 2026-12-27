@@ -71,7 +71,28 @@ impl Boot {
     }
 }
 
+pub(super) fn event_subscription(path: &str) -> bool {
+    let Some((resource, cursor)) = path.split_once("/events/socket?since=") else {
+        return false;
+    };
+    let session = resource
+        .strip_prefix("/v1/sessions/")
+        .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok());
+    (resource == "/v1" || session)
+        && cursor
+            .strip_suffix("&sync=1")
+            .is_some_and(|value| value.parse::<u64>().is_ok())
+}
+
 impl Client {
+    pub fn read_only_worktree(port: u16, pid: u32, boot_id: String) -> Result<Self> {
+        let mut client = Self::worktree(port, pid, boot_id)?;
+        std::sync::Arc::get_mut(&mut client.0)
+            .context("Worktree client already shared")?
+            .read_only = true;
+        Ok(client)
+    }
+
     pub fn worktree(port: u16, pid: u32, boot_id: String) -> Result<Self> {
         Self::local_server(port, pid, boot_id, None)
     }
@@ -148,6 +169,35 @@ impl Client {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn preview_clone_refuses_writes_and_non_event_sockets() {
+        use reqwest::Method;
+        let preview = Client::read_only_worktree(1375, 145, "first".into()).unwrap();
+        let client = preview.clone();
+        for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+            assert!(client.request(method, "/v1/sessions/id/read").is_err());
+        }
+        assert!(client.request(Method::GET, "/v1/navigation").is_ok());
+        assert!(client.request(Method::HEAD, "/v1/health").is_ok());
+        assert!(event_subscription("/v1/events/socket?since=10&sync=1"));
+        assert!(event_subscription(
+            "/v1/sessions/00000000-0000-0000-0000-000000000001/events/socket?since=10&sync=1"
+        ));
+        assert!(!event_subscription("/v1/terminals/key/socket"));
+        assert!(!event_subscription(
+            "/v1/sessions/../events/socket?since=3&sync=1"
+        ));
+        assert!(!event_subscription(
+            "/v1/events/socket?since=3&other=1&sync=1"
+        ));
+        let regular = Client::worktree(1375, 145, "first".into()).unwrap();
+        assert!(
+            regular
+                .request(Method::POST, "/v1/sessions/id/read")
+                .is_ok()
+        );
+    }
 
     #[test]
     fn worktree_connections_keep_their_own_boot_even_on_the_same_port() {

@@ -1,6 +1,16 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum StyleRun { Plain, Strong, InlineCode, Keyword, StringLiteral, Callable, Number, Comment }
+@derive(Copy, Eq) enum StyleRun {
+    Plain
+    Strong
+    InlineCode
+    Link { lo: u64, hi: u64 }
+    Keyword
+    StringLiteral
+    Callable
+    Number
+    Comment
+}
 
 @derive(Copy) struct Run {
     start: u64
@@ -29,6 +39,13 @@ fn inline_runs(text: str) -> Vec<Run> {
         let ch = text.byte(i)
         if ch == 92u8 && i + 1 < n {
             i += 2
+            continue
+        }
+        if ch == '[' && named_link(text, i) is .Some(span) && span.style is .Link { hi, .. } {
+            segment(mut spans, start, i, .Plain)
+            spans.push(span)
+            i = hi + 1
+            start = i
             continue
         }
         if ch != 96u8 && ch != '*' && ch != '_' {

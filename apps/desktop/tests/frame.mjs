@@ -1,0 +1,122 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { test } from "node:test"
+
+import { frameOptions, renderFrame } from "../dev-frame.mjs"
+
+const local = { origin: "http://127.0.0.1:48923", pid: 27, bootId: "this-run" }
+const tab = "aa7a394c-fe11-49c9-85c2-02d426d269fe"
+
+function paths(t) {
+  const path = mkdtempSync(join(tmpdir(), "ui-frame-"))
+  t.after(() => rmSync(path, { force: true, recursive: true }))
+  return [path, join(path, "out.png")]
+}
+
+test("frames default to a fresh worktree New Chat with bounded dimensions", (t) => {
+  const [, out] = paths(t)
+  const args = ["--worktree", "--output", out]
+  assert.deepEqual(frameOptions(args, local), {
+    build: true,
+    layout: undefined,
+    spec: {
+      port: 48923,
+      pid: 27,
+      bootId: "this-run",
+      tab: undefined,
+      sidebar: true,
+      inspector: false,
+      dark: false,
+      width: 1280,
+      height: 820,
+      scale: 1,
+      output: out
+    }
+  })
+  const tweaked = frameOptions(
+    [
+      ...args,
+      "--tab",
+      tab,
+      "--inspector",
+      "--dark",
+      "--hide-sidebar",
+      "--no-build",
+      "--scale",
+      "2",
+      "--layout",
+      out + ".json",
+      "--size",
+      "980x670"
+    ],
+    local
+  )
+  assert.deepEqual(tweaked, {
+    build: false,
+    layout: out + ".json",
+    spec: {
+      port: 48923,
+      pid: 27,
+      bootId: "this-run",
+      tab,
+      sidebar: false,
+      inspector: true,
+      dark: true,
+      width: 980,
+      height: 670,
+      scale: 2,
+      output: out
+    }
+  })
+})
+
+test("custom frame layouts reject directories and oversized inputs before building", (t) => {
+  const [dir, out] = paths(t)
+  const large = join(dir, "large.json")
+  writeFileSync(large, " ".repeat(4097))
+  for (const layout of [dir, large]) {
+    const args = ["--worktree", "--output", out, "--layout", layout]
+    assert.throws(() => renderFrame(args, local, dir, "client", assert.fail), /small layout/)
+  }
+})
+
+test("frames require explicit use of this checkout and never overwrite existing files", (t) => {
+  const [, out] = paths(t)
+  const args = ["--worktree", "--output", out]
+  assert.throws(() => frameOptions(args, undefined))
+  assert.throws(() => frameOptions(args.slice(1), local))
+  for (const bad of [
+    ["--server", "https://example.invalid"],
+    ["--profile", "default"],
+    ["--tab", "../x"],
+    ["--inspector"],
+    ["--size", "13000x100"],
+    ["--size", "419x315"],
+    ["--scale", "1.5"],
+    ["--output", out + ".jpg"]
+  ]) {
+    assert.throws(() => frameOptions([...args, ...bad], local))
+  }
+  writeFileSync(out, "original")
+  assert.throws(() => frameOptions(args, local))
+})
+
+test(
+  "no-build cannot launch an ordinary GUI binary",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const [cwd, out] = paths(t)
+    writeFileSync(join(cwd, "dimensions.json"), "{}")
+    const binary = join(cwd, "client")
+    writeFileSync(binary, "unprepared")
+    assert.throws(
+      () =>
+        renderFrame(["--worktree", "--no-build", "--output", out], local, cwd, binary, () =>
+          assert.fail("unexpected build")
+        ),
+      /prepare the renderer/
+    )
+  }
+)

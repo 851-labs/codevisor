@@ -139,9 +139,12 @@ impl TranscriptPane {
         self.history.setups.iter().any(|s| s.running())
     }
 
+    pub fn has_snapshot(&self) -> bool {
+        self.ready && self.connection.is_none()
+    }
+
     pub fn can_release(&self) -> bool {
-        self.ready
-            && self.connection.is_none()
+        self.has_snapshot()
             && self.pending.is_empty()
             && self.ticker.is_none()
             && self.history.active_agents.is_empty()

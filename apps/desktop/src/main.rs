@@ -17,6 +17,20 @@ mod startup;
 use anyhow::Result;
 
 fn main() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--render-frame")) {
+        #[cfg(all(
+            debug_assertions,
+            feature = "ui-frames",
+            any(target_os = "macos", target_os = "linux")
+        ))]
+        return startup::frame::render();
+        #[cfg(not(all(
+            debug_assertions,
+            feature = "ui-frames",
+            any(target_os = "macos", target_os = "linux")
+        )))]
+        anyhow::bail!("Frame rendering requires a debug build with ui-frames on macOS or Linux.");
+    }
     #[cfg(any(target_os = "linux", windows))]
     if let Some(result) = desktop_inspector::preview::run_pdf_worker() {
         return result;

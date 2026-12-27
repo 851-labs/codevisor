@@ -3,7 +3,11 @@ namespace codevisor
 fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 
 fn symbol(mut v: ui.View<Msg>, key: str, name: str, pt: f32, side: f32, color: u32) {
-    let spec = ui.IconSpec { pt_size: pt, tint: .Color { color: ink(color) } }
+    weighted_symbol(mut v, key, name, pt, side, 0, color)
+}
+
+fn weighted_symbol(mut v: ui.View<Msg>, key: str, name: str, pt: f32, side: f32, weight: u8, color: u32) {
+    let spec = ui.IconSpec { pt_size: pt, weight, tint: .Color { color: ink(color) } }
     v.icon(key, name, ui.Size { w: side, h: side }, spec)
 }
 

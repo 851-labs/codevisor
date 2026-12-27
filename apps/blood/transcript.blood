@@ -13,35 +13,50 @@ fn worked(seconds: i64) -> str {
     "Worked for ${minutes}m ${extra}s"
 }
 
-fn message_row(mut v: ui.View<Msg>, line: Line, width: f32) {
+fn message_row(mut v: ui.View<Msg>, line: Line, width: f32, route: str, activity: Activity) {
     if !line.user {
         v.col("answer", ui.Box { gap: 14.0 }) { mut v =>
-            if line.seconds >= 0 {
-                let header = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(0x808080)) })
-                v.text_box("worked", worked(line.seconds), .Fill, .Fixed(12.0), header)
-            }
-            v.memo2("formatted", line.text, width, answer)
+            if line.seconds >= 0 || !line.detail.is_empty() { worked_section(mut v, line, activity) }
+            v.memo3("formatted", line.text, width, route, answer)
         }
         return
     }
+    v.memo2("prompt", line.text, width, user_bubble)
+}
+
+fn user_bubble(mut v: ui.View<Msg>, prompt: str, width: f32) {
     let font = ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_REGULAR) }
     let text = v.style(ui.Style { font, color: .Some(ink(0x242424)) })
     let max_width = std.num.max(1.0, width - 64.0)
-    let measured = v.measure_text(line.text, font)
+    let parts = prompt.split("\n")
+    let measured: f32 = 0.0
+    for i in 0..parts.len() {
+        measured = std.num.max(measured, v.measure_text(parts[i], font))
+    }
     let bubble = v.style(ui.Style { bg: .Some(ink(0xeeeeee)), radius: 16.0, squircle: true })
-    let content = std.num.min(max_width, measured)
-    v.row("bubble", ui.Box { w: .Fixed(content + 24.0), pad: ui.Insets.xy(12.0, 8.0), style: bubble }) { mut v =>
-        v.text_box("body", line.text, .Fill, .Hug, text)
+    let content = std.num.min(max_width, std.num.max(1.0, measured))
+    v.col("bubble", ui.Box { w: .Fixed(content + 24.0), pad: ui.Insets.xy(12.0, 8.0), style: bubble }) { mut v =>
+        for i in 0..parts.len() {
+            let rows = prompt_rows(mut v, parts[i], font, content)
+            for j in 0..rows.len() {
+                let body = parts[i][rows[j].start..rows[j].end]
+                if body.is_empty() {
+                    v.spacer("blank-${i}", .Fill, .Fixed(16.0))
+                } else {
+                    v.text_box("body-${i}-${j}", body, .Fill, .Hug, text)
+                }
+            }
+        }
     }
 }
 
-fn history(mut v: ui.View<Msg>, reply: Reply, width: f32) {
+fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, activity: Activity) {
     let padding = ui.Insets { top: 28.0, bottom: 52.0 }
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(width), h: .Fill, gap: 23.5, pad: padding }) { mut v =>
         for i in 0..reply.lines.len() {
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
             v.row_ix(i, ui.Box { w: .Fixed(width), justify: align }) { mut v =>
-                message_row(mut v, reply.lines[i], width)
+                message_row(mut v, reply.lines[i], width, reply.route, activity)
             }
         }
     }
@@ -50,7 +65,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, width: f32) {
 fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
     let width = transcript_width(available)
     if s.reader.reply is .Some(reply) && reply.ok && !reply.lines.is_empty() {
-        history(mut v, reply, width)
+        history(mut v, reply, width, s.activity)
     } else {
         let status = if s.reader.reply is .Some(result) {
             if result.ok { "No text to preview" } else { "Chat unavailable" }
@@ -58,6 +73,7 @@ fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
         reader_status(status, mut v)
     }
     if s.reader.reply is .Some(reply) && reply.ok {
+        if !s.link_target.is_empty() { link_actions(mut v, s.link_target, width) }
         chat_dock(s, reply, width, mut v)
     }
 }

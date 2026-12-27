@@ -70,6 +70,34 @@ fn visible_text(text: str, spans: Vec<Run>) -> str {
     std.text.join(parts, "")
 }
 
+fn prompt_rows(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> Vec<Run> {
+    let n = text.len()
+    if n == 0 || v.measure_text(text, font) <= width { return [Run { start: 0, end: n }] }
+    let rows = Vec.new<Run>()
+    let start = 0u64
+    let end = 0u64
+    let i = 0u64
+    let used: f32 = 0.0
+    while i < n {
+        while i < n && text.byte(i) == ' ' { i += 1 }
+        if i == n { break }
+        let word = i
+        while i < n && text.byte(i) != ' ' { i += 1 }
+        let gap = v.measure_text(text[end..word], font)
+        let advance = v.measure_text(text[word..i], font)
+        if end > start && used + gap + advance > width {
+            rows.push(Run { start, end })
+            start = word
+            used = advance
+        } else {
+            used += gap + advance
+        }
+        end = i
+    }
+    rows.push(Run { start, end: n })
+    move rows
+}
+
 fn list_gap(index: u64) -> f32 {
     if index == 0 { return 0.0 }
     let body = 13u64

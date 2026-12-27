@@ -12,7 +12,12 @@ const cwd = fileURLToPath(new URL(".", import.meta.url))
 const repo = resolve(cwd, "../..")
 const [command = "run", ...args] = process.argv.slice(2)
 if (command === "run") await launch()
-else if (command === "test-ui") {
+else if (command === "frame") {
+  const { renderFrame } = await import("./dev-frame.mjs")
+  renderFrame(args, developmentServer(), cwd, binaryPath(false), () =>
+    build(false, "ui-frames,relay,screen,voice")
+  )
+} else if (command === "test-ui") {
   const packages = [
     "codevisor-desktop",
     "desktop-ui",

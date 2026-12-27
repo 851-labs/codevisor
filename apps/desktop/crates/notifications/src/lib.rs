@@ -70,6 +70,13 @@ pub struct ChatNotificationManager {
 }
 
 impl ChatNotificationManager {
+    pub fn disabled(directory: &Path) -> Self {
+        Self {
+            profile: Profile::new(directory).id,
+            commands: mpsc::unbounded_channel().0,
+        }
+    }
+
     pub fn for_profile(directory: &Path) -> (Self, mpsc::UnboundedReceiver<Activation>) {
         let profile = Profile::new(directory);
         let (commands, queue) = mpsc::unbounded_channel();

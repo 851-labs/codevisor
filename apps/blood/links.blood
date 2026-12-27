@@ -1,0 +1,60 @@
+namespace codevisor
+
+@derive(std.Json) struct FileLink {
+    href: str
+    tab: Tab
+    line: u64 = 0
+}
+
+fn named_link(text: str, at: u64) -> Option<Run> {
+    if at > 0 && text.byte(at - 1) == '!' { return .None }
+    let limit = std.num.min(text.len(), at + 1536)
+    let end = at + 1
+    while end < limit && text.byte(end) != ']' {
+        let ch = text.byte(end)
+        if ch == '[' || ch == 92u8 || ch == 10u8 || ch == 96u8 { return .None }
+        end += 1
+    }
+    if end == at + 1 || end + 2 >= limit || text.byte(end + 1) != '(' { return .None }
+    let lo = end + 2
+    let hi = lo
+    while hi < limit && text.byte(hi) != ')' {
+        let ch = text.byte(hi)
+        if ch <= 32u8 || ch == '(' || ch == '<' || ch == '>' || ch == 92u8 { return .None }
+        hi += 1
+    }
+    if hi == limit || hi == lo || hi - lo > 1024 { return .None }
+    .Some(Run { start: at + 1, end, style: .Link { lo, hi } })
+}
+
+fn follow(mut s: State, route: str, href: str) {
+    if s.reader.wanted != route || s.reader.superseded || s.reader.pending || s.bots { return }
+    let .Some(reply) = s.reader.reply else { return }
+    if !reply.ok || reply.route != route || reply.document is .Some(_) { return }
+    for i in 0..reply.links.len() {
+        let dest = reply.links[i]
+        if dest.href != href { continue }
+        if dest.tab.kind != "file" || dest.tab.folder.is_empty() || dest.tab.folder != s.files_panel.root { return }
+        let line = dest.line
+        let file = dest.tab.clone()
+        if open_document(mut s, move file, false) {
+            s.reader.line = line
+        }
+        return
+    }
+    s.link_target = href.clone()
+}
+
+fn link_actions(mut v: ui.View<Msg>, target: str, width: f32) {
+    v.row("link", ui.Box { w: .Fixed(width), h: .Fixed(32.0), align: .Center, gap: 12.0 }) { mut v =>
+        symbol(mut v, "icon", "link", 12.0, 14.0, 0x777777)
+        single_line(mut v, "destination", target, 12.0, width - 152.0, 0x777777)
+        v.spacer("space", .Fill, .Fill)
+        label(mut v, "copy", "Copy link", 12.0, ui.FACE_MEDIUM, 0x007aff)
+        v.on_click(.CopyCode { text: target.clone() })
+        v.describe_click_label("Copy link")
+        symbol(mut v, "dismiss", "xmark", 10.0, 16.0, 0x767676)
+        v.on_click(.DismissLink)
+        v.describe_click_label("Dismiss link")
+    }
+}

@@ -4,6 +4,7 @@ namespace codevisor
     user: bool
     seconds: i64 = -1
     text: str
+    detail: str = ""
 }
 
 @derive(std.Json) struct Reply {
@@ -17,6 +18,8 @@ namespace codevisor
     catalog: Vec<Provider> = []
     waiting: bool = false
     entries: Vec<Tab> = []
+    links: Vec<FileLink> = []
+    steps: Vec<WorkStep> = []
     truncated: bool = false
 }
 
@@ -69,6 +72,11 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.activity.read.pending {
+        pump(mut s.activity.read, requests, replies, tick, mut cmds)
+        finish_activity(mut s.activity)
+        if s.activity.read.pending { return }
+    }
     if s.files_panel.read.pending {
         pump(mut s.files_panel.read, requests, replies, tick, mut cmds)
         finish_files(mut s.files_panel)
@@ -77,12 +85,19 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     pump(mut s.reader, requests, replies, tick, mut cmds)
     finish_catalog(mut s, mut cmds)
     if !s.reader.pending {
+        next_activity(mut s.activity)
+        if !s.activity.read.wanted.is_empty() {
+            pump(mut s.activity.read, requests, replies, false, mut cmds)
+            finish_activity(mut s.activity)
+            if s.activity.read.pending { return }
+        }
         pump(mut s.files_panel.read, requests, replies, false, mut cmds)
         finish_files(mut s.files_panel)
     }
 }
 
 struct Reader {
+    line: u64 = 0
     wanted: str = ""
     pending: bool = false
     superseded: bool = false
@@ -90,6 +105,10 @@ struct Reader {
 }
 
 fn request(mut s: State) {
+    let pending = s.activity.read.pending
+    s.activity = Activity { read: Reader { pending, superseded: pending } }
+    s.link_target = ""
+    s.reader.line = 0
     s.reader.superseded = s.reader.pending
     s.reader.wanted = ""
     s.reader.reply = .None

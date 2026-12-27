@@ -12,6 +12,12 @@ use tokio::sync::mpsc;
 
 #[cfg(target_os = "macos")]
 mod activation;
+#[cfg(all(
+    debug_assertions,
+    feature = "ui-frames",
+    any(target_os = "macos", target_os = "linux")
+))]
+pub(crate) mod frame;
 mod previews;
 
 pub(crate) fn traffic_light_position() -> gpui::Point<gpui::Pixels> {
