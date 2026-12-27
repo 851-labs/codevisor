@@ -7,11 +7,42 @@ use desktop_core::{
     navigation::{Machine, Navigation, Workspace},
 };
 use gpui::{Context, Window};
+use gpui_component::WindowExt;
 use std::path::{Component, Path};
 use uuid::Uuid;
 
 impl Desk {
+    pub(crate) const SIDEBAR_DOCK_WIDTH: u16 = Side::Sidebar.threshold();
+
     pub(crate) fn frame_ready(
+        &mut self,
+        spec: &Frame,
+        draft: Option<&mut FrameDraft<'_>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        let ready = self.frame_content_ready(spec, draft, window, cx)?;
+        if !ready || !spec.sidebar_drawer {
+            return Ok(ready);
+        }
+        ensure!(
+            self.can_use_sidebar(cx)
+                && !window.has_active_prompt()
+                && !window.has_active_dialog(cx),
+            "The sidebar drawer is blocked."
+        );
+        let was_visible = self.panels.visible(Side::Sidebar, &self.state);
+        if !was_visible {
+            self.panel_visibility(Side::Sidebar, true, window, cx);
+        }
+        ensure!(
+            self.panels.drawer == Some(Side::Sidebar),
+            "The sidebar drawer is not visible."
+        );
+        Ok(was_visible)
+    }
+
+    fn frame_content_ready(
         &mut self,
         spec: &Frame,
         draft: Option<&mut FrameDraft<'_>>,

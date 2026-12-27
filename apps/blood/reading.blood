@@ -98,13 +98,13 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
 }
 
 fn workspace_list_id(s: State) -> ui.Id {
-    let parent = if s.sidebar_drawer { ui.key("root").child("drawer").child("place") } else { content_id() }
+    let parent = if s.drawer == .Sidebar { ui.key("root").child("drawer").child("place") } else { content_id() }
     parent.child("sidebar").child("workspaces")
 }
 
 fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
     let port = workspace_list_id(s)
-    if s.bots || (!s.sidebar_drawer && (!s.sidebar || s.compact_sidebar)) {
+    if s.bots || (s.drawer != .Sidebar && (!s.sidebar || s.compact_sidebar)) {
         reading.sidebar = ""
         return false
     }
@@ -146,9 +146,10 @@ fn follow_tree(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
 fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
     let kind = scene.step_host_with(s, mut window, draw)
     if scene.rect_of(content_id()) is .Some(bounds) {
-        s.compact_inspector = inspector_collapsed(s, bounds.w)
-        s.compact_sidebar = sidebar_collapsed(s, bounds.w)
-        if !s.compact_sidebar { s.sidebar_drawer = false }
+        if bounds.w > 0.0 && (inspector_collapsed(s, bounds.w) != s.compact_inspector || sidebar_collapsed(s, bounds.w) != s.compact_sidebar) {
+            ui.dispatch_with(mut scene, mut s, .ResizePanels { width: bounds.w }, draw, on)
+            kind = scene.step_host_with(s, mut window, draw)
+        }
     }
     let sidebar = follow_sidebar(mut reading, s, mut scene)
     let files = follow_tree(mut s, mut scene)

@@ -14,7 +14,7 @@ fn lightbox_id() -> ui.Id {
 fn lightbox(s: State, mut v: ui.View<Msg>) {
     let width = std.num.min(1500.0, std.num.max(1.0, v.width() - 128.0))
     let height = std.num.max(48.0, v.height() - 72.0)
-    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, if s.colors.dark { 0.65 } else { 0.786 })), overlay: true, blocks_input: true })
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, black_opacity(ink(s.colors.surface), 0.5))), overlay: true, blocks_input: true })
     let pages = s.lightbox.items.len() > 1
     v.stack("lightbox", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
         if !s.lightbox.more { v.key(.Escape, ui.Mods {}, .Picture { action: .Close }) }

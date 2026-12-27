@@ -29,6 +29,7 @@ export const frameOptions = {
   size: { type: "string", default: "1280x820" },
   scale: { type: "string", default: "1" },
   "hide-sidebar": { type: "boolean" },
+  "sidebar-drawer": { type: "boolean", multiple: true },
   inspector: { type: "boolean" },
   output: { type: "string" }
 }
@@ -108,6 +109,21 @@ export async function frameData(values, navigation, open, input = process.stdin)
     height: h,
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
+  }
+  if (values["sidebar-drawer"]) {
+    if (
+      values["sidebar-drawer"].length !== 1 ||
+      w >= 720 ||
+      !frame.sidebar ||
+      values.inspector ||
+      values.models ||
+      values.harnesses ||
+      values.lightbox
+    )
+      throw new Error(
+        "Use --sidebar-drawer once below 720 points without another overlay or --hide-sidebar."
+      )
+    frame.sidebar_drawer = true
   }
   if (values["draft-stdin"]) {
     if (values.preview || values.follow != null)

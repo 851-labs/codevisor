@@ -46,7 +46,11 @@ fn sync_files(mut s: State) {
     let next = selected_root(s)
     if next != s.files_panel.root {
         let pending = s.files_panel.read.pending
-        s.files_panel = FilesPanel { root: move next, read: Reader { pending, superseded: pending } }
+        let section = s.files_panel.section
+        let leading = s.files_panel.leading
+        s.files_panel = FilesPanel { root: move next, section, leading, read: Reader { pending, superseded: pending } }
+        if s.drawer == .Inspector { s.drawer = .Closed }
+        sync_inspector(mut s)
     }
     if viewing_file(s) && !s.files_panel.root.is_empty() {
         select_file(mut s.files_panel.selection, s.reader.wanted)
@@ -78,10 +82,12 @@ fn select_section(mut p: FilesPanel, section: Section) {
     }
 }
 
-fn toggle_files(mut s: State) {
-    if s.files_panel.root.is_empty() { return }
-    s.files_panel.visible = !s.files_panel.visible
-    if !s.files_panel.visible {
+fn sync_inspector(mut s: State) {
+    let shown = if s.compact_inspector { s.drawer == .Inspector } else { s.inspector_open }
+    let visible = shown && !s.bots && !s.files_panel.root.is_empty()
+    if visible == s.files_panel.visible { return }
+    s.files_panel.visible = visible
+    if !visible {
         clear_tree_focus(mut s.files_panel)
         want(mut s.files_panel, "")
     } else {

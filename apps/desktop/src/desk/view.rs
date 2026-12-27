@@ -1,7 +1,7 @@
 #[cfg(feature = "voice")]
 mod calls;
 
-use super::{Desk, commands::Command, panels::Side, sidebar::SidebarButton};
+use super::{Desk, commands::Command, panels::Side};
 use crate::controls::{keyboard_button, panel_toggle, tool};
 use desktop_ui::{column, row};
 use gpui::{
@@ -33,7 +33,7 @@ impl Desk {
     pub(super) fn sidebar_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
         panel_toggle(
             "sidebar-toggle",
-            "Toggle sidebar",
+            Side::Sidebar.action_title(self.panels.visible(Side::Sidebar, &self.state)),
             "sidebar.leading",
             IconName::PanelLeft,
             cx,
@@ -44,7 +44,7 @@ impl Desk {
     fn inspector_toggle(&self, cx: &Context<Self>) -> impl IntoElement {
         panel_toggle(
             "inspector",
-            "Toggle inspector",
+            Side::Inspector.action_title(self.panels.visible(Side::Inspector, &self.state)),
             "sidebar.trailing",
             IconName::PanelRight,
             cx,
@@ -70,20 +70,9 @@ impl Desk {
             .child(div().flex_1().h_full().map(desktop_ui::titlebar))
             .when(files, |bar| {
                 bar.child(
-                    tool(
-                        "find-files",
-                        "Search files and show file actions",
-                        IconName::Search,
-                        cx,
-                    )
-                    .opacity(0.)
-                    .map(|d| keyboard_button(d, cx))
-                    .group_hover("inspector-header", |style| style.opacity(1.))
-                    .on_sidebar_action(cx, |desk, _, window, cx| {
-                        if let Some(i) = &desk.inspector {
-                            i.view.update(cx, |v, cx| v.search_files(window, cx));
-                        }
-                    }),
+                    self.file_search_button(cx)
+                        .opacity(0.)
+                        .group_hover("inspector-header", |style| style.opacity(1.)),
                 )
             })
     }

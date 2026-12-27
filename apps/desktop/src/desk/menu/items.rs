@@ -2,6 +2,7 @@ use super::{
     context::{Pane, State, Surface},
     *,
 };
+use crate::desk::panels::Side;
 use desktop_browser::BrowserCommand as Page;
 use desktop_inspector::Document;
 use desktop_settings::SettingsTab;
@@ -161,16 +162,8 @@ impl State {
     }
 
     fn view(&self) -> Menu {
-        let sidebar = if self.sidebar {
-            "Hide Sidebar"
-        } else {
-            "Show Sidebar"
-        };
-        let inspector = if self.inspector {
-            "Hide Inspector"
-        } else {
-            "Show Inspector"
-        };
+        let sidebar = Side::Sidebar.action_title(self.sidebar);
+        let inspector = Side::Inspector.action_title(self.inspector);
         Menu::new("View").items([
             self.item("Command Palette…", Palette),
             Item::separator(),

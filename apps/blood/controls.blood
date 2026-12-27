@@ -125,13 +125,18 @@ fn truncated(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, widt
     v.text_box(key, "${prefix}…", .Fixed(width), .Fixed(height), style)
 }
 
-fn panel_toggle(colors: Palette, mut v: ui.View<Msg>) {
-    panel_button(colors, mut v, false)
-}
+@derive(Copy, Eq) enum PanelControl { ShowInspector, HideInspector, ShowSidebar, HideSidebar }
 
-fn panel_button(colors: Palette, mut v: ui.View<Msg>, trailing: bool) {
+fn panel_button(colors: Palette, mut v: ui.View<Msg>, control: PanelControl) {
+    let trailing = control == .ShowInspector || control == .HideInspector
+    let title = match control {
+        .ShowInspector => "Show Inspector"
+        .HideInspector => "Hide Inspector"
+        .ShowSidebar => "Show Sidebar"
+        .HideSidebar => "Hide Sidebar"
+    }
     let button = IconButton {
-        title: if trailing { "Toggle inspector" } else { "Toggle sidebar" }
+        title
         glyph: if trailing { "sidebar.trailing" } else { "sidebar.leading" }
         size: 38.0
         face: 22.0
@@ -145,9 +150,11 @@ fn panel_button(colors: Palette, mut v: ui.View<Msg>, trailing: bool) {
 
 priv fn mode_option(colors: Palette, mut v: ui.View<Msg>, title: str, bots: bool, selected: bool) {
     let bg = if selected { ink(colors.segment) } else { ui.Color.clear() }
-    let style = v.style(ui.Style { bg: .Some(bg), radius: 15.0 })
+    let style = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { bg } else { ink(colors.hover) }), radius: 15.0 })
     v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(.Mode { bots })
+        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.describe_click_label(title)
         let weight = if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
         label(mut v, "name", title, 13.0, weight, colors.label)
     }
@@ -156,13 +163,18 @@ priv fn mode_option(colors: Palette, mut v: ui.View<Msg>, title: str, bots: bool
 fn sidebar(s: State, drawer: bool, mut v: ui.View<Msg>) {
     let side = panel_surface(s.colors, drawer, mut v)
     v.col("sidebar", ui.Box { w: .Fixed(270.0), h: .Fill, style: side }) { mut v =>
-        v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
+        let bar = if drawer {
+            ui.Box { h: .Fixed(48.0), align: .Center, justify: .Center, pad: ui.Insets { top: 10.0 } }
+        } else {
+            ui.Box { h: .Fixed(52.0), align: .Center, justify: .End, gap: 6.0, pad: ui.Insets.xy(7.0, 0.0) }
+        }
+        v.row("header", bar) { mut v =>
             let mode = v.style(ui.Style { bg: .Some(ink(s.colors.segmented)), radius: 19.0, border_w: 1.0, border: .Some(ink(s.colors.segment_rim)) })
             v.row("mode", ui.Box { w: .Fixed(114.0), h: .Fixed(38.0), pad: ui.Insets.all(5.0), gap: 6.0, style: mode }) { mut v =>
                 mode_option(s.colors, mut v, "Bots", true, s.bots)
                 mode_option(s.colors, mut v, "Code", false, !s.bots)
             }
-            panel_toggle(s.colors, mut v)
+            if !drawer { panel_button(s.colors, mut v, .HideSidebar) }
         }
         if !s.bots { workspace_list(s, mut v) }
     }
@@ -172,12 +184,12 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
     let file = viewing_file(s)
     let left: f32 = if visible && file { 20.0 } else { 12.0 }
     let gap: f32 = if file { 6.0 } else { 11.0 }
-    let inspector = !s.files_panel.root.is_empty() && !s.files_panel.visible
+    let inspector = !s.files_panel.root.is_empty() && (!s.files_panel.visible || s.drawer == .Inspector)
     let bottom: f32 = if file { 0.0 } else { 1.0 }
     v.row("header", ui.Box { h: .Fixed(52.0), pad: ui.Insets { left, right: 7.0, bottom }, gap, align: .Center }) { mut v =>
         if !visible {
             v.spacer("traffic", .Fixed(83.0 - gap), .Fill)
-            panel_toggle(s.colors, mut v)
+            panel_button(s.colors, mut v, .ShowSidebar)
             if file { v.spacer("indent", .Fixed(19.0 - 2.0 * gap), .Fill) }
         }
         let title = destination_title(s)
@@ -192,7 +204,7 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
         }
         if inspector || file { v.space() }
         if file { file_controls(s, mut v) }
-        if inspector { v.row("inspector", ui.Box.hug()) { mut v => panel_button(s.colors, mut v, true) } }
+        if inspector { v.row("inspector", ui.Box.hug()) { mut v => panel_button(s.colors, mut v, .ShowInspector) } }
     }
 }
 

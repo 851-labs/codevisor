@@ -58,10 +58,23 @@ fn section_header(s: State, i: u64, expanded: bool, mut v: ui.View<Msg>) {
     }
 }
 
+fn mode_keys(mut v: ui.View<Msg>, field: bool) {
+    let arrows = ui.Mods { cmd: true, opt: true }
+    if field {
+        v.on_key(.Left, arrows, .Mode { bots: true })
+        v.on_key(.Right, arrows, .Mode { bots: false })
+    } else {
+        v.key(.Left, arrows, .Mode { bots: true })
+        v.key(.Right, arrows, .Mode { bots: false })
+    }
+}
+
 fn navigation_keys(s: State, visible: bool, mut v: ui.View<Msg>) {
-    if s.bots || s.menu != .Closed { return }
+    if s.menu != .Closed { return }
     let command = ui.Mods { cmd: true }
     let arrows = ui.Mods { cmd: true, opt: true }
+    mode_keys(mut v, false)
+    if s.bots { return }
     let brackets = ui.Mods { cmd: true, shift: true }
     v.key(.Up, arrows, .Navigate { step: .Sidebar { next: false } })
     v.key(.Down, arrows, .Navigate { step: .Sidebar { next: true } })
@@ -125,13 +138,13 @@ fn navigate(mut s: State, step: Step, mut cmds: ui.Cmds<Msg>) {
     let .Some(to) = target(s, step) else { return }
     if s.workspace == to.workspace && s.tab == to.tab { return }
     if to.workspace is .Some(i) {
-        s.sidebar_drawer = false
+        dismiss_drawer(mut s)
         show_workspace(mut s, i, to.tab)
     } else { show_composer(mut s, mut cmds) }
 }
 
 fn show_composer(mut s: State, mut cmds: ui.Cmds<Msg>) {
-    s.sidebar_drawer = false
+    dismiss_drawer(mut s)
     s.bots = false
     s.workspace = .None
     s.tab = .None

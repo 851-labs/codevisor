@@ -127,3 +127,18 @@ test "first send reveals progress once and respects reading earlier lines" {
     assert earlier < end && !follow_history(mut reading, mut s, mut scene)
     assert scene.scroll_of(id) == earlier
 }
+
+test "a requested sidebar drawer exercises the same state as a compact window" {
+    let frame = Frame { navigation: Navigation {}, width: 719, sidebar_drawer: true }
+    let s = State {}
+    assert prepare_frame(mut s, frame)
+    assert s.compact_sidebar && s.drawer == .Sidebar && !s.files_panel.visible
+    let hidden = State {}
+    frame.sidebar = false
+    assert !prepare_frame(mut hidden, frame)
+    let wide = State {}
+    frame.sidebar = true
+    frame.width = 720
+    assert !prepare_frame(mut wide, frame)
+    assert !wide.compact_sidebar && wide.drawer == .Closed
+}

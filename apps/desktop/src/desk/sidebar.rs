@@ -25,7 +25,11 @@ use groups::{Id, Listing};
 pub(super) use keyboard::SidebarButton;
 pub(super) use sections::SectionState;
 
-use super::{Desk, commands::Command};
+use super::{
+    Desk,
+    commands::Command,
+    panels::{Header, Side},
+};
 use crate::{
     appearance,
     controls::{keyboard_button, tool},
@@ -44,28 +48,22 @@ impl Desk {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let menu = Menu::new(cx);
-        if let Some(b) = &self.bots {
-            return column()
-                .w(px(width))
-                .h_full()
-                .flex_none()
-                .bg(appearance::sidebar(cx))
-                .child(self.sidebar_header(cx))
-                .child(b.sidebar.clone())
-                .children(self.footer(cx));
-        }
-        let worktree = std::env::var("CODEVISOR_DESKTOP_WORKTREE").ok();
-        let new_chat_index = usize::from(worktree.is_some());
-        let mut keyboard = self.sections.keyboard.borrow_mut();
-        let mut clock = elapsed::Clock::now();
-        let mut frame = keyboard.frame(window, new_chat_index);
         let sidebar = column()
             .flex_none()
             .w(px(width))
             .h_full()
             .bg(appearance::sidebar(cx))
-            .child(self.sidebar_header(cx))
+            .children(self.sidebar_header(cx));
+        if let Some(b) = &self.bots {
+            return sidebar.child(b.sidebar.clone()).children(self.footer(cx));
+        }
+        let menu = Menu::new(cx);
+        let worktree = std::env::var("CODEVISOR_DESKTOP_WORKTREE").ok();
+        let new_chat_index = usize::from(worktree.is_some());
+        let mut keyboard = self.sections.keyboard.borrow_mut();
+        let mut clock = elapsed::Clock::now();
+        let mut frame = keyboard.frame(window, new_chat_index);
+        let sidebar = sidebar
             .child(
                 column()
                     .id("sidebar")
@@ -114,57 +112,64 @@ impl Desk {
         sidebar
     }
 
-    fn sidebar_header(&self, cx: &Context<Self>) -> Div {
+    fn sidebar_header(&self, cx: &Context<Self>) -> Option<Div> {
+        let header = self.panels.header(Side::Sidebar, &self.state)?;
+        let bar = row().flex_none().w_full();
+        let picker = self.mode_picker(cx);
+        Some(match header {
+            Header::DrawerModePicker => bar.justify_center().pt(px(10.)).child(picker),
+            Header::Titlebar => bar
+                .h(px(appearance::TITLEBAR_HEIGHT))
+                .gap(px(6.))
+                .pl(px(8.))
+                .pr(px(7.))
+                .map(desktop_ui::titlebar)
+                .child(div().flex_1())
+                .child(picker.map(desktop_ui::titlebar_control))
+                .child(self.sidebar_toggle(cx)),
+        })
+    }
+
+    fn mode_picker(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {
+        let dimensions = desktop_ui::dimensions(cx);
         let dark = cx.theme().is_dark();
         let muted = cx
             .theme()
             .foreground
             .opacity(if dark { 0.105 } else { 0.12 });
         row()
-            .flex_none()
-            .w_full()
-            .h(px(crate::appearance::TITLEBAR_HEIGHT))
+            .id("sidebar-mode")
+            .role(Role::Group)
+            .aria_label("Sidebar Mode")
+            .w(px(dimensions.mode_width))
+            .h(px(dimensions.panel_button))
+            .rounded_full()
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().background.opacity(if dark { 0.32 } else { 0.5 }))
+            .p(px(4.))
             .gap(px(6.))
-            .pl(px(8.))
-            .pr(px(7.))
-            .map(desktop_ui::titlebar)
-            .child(div().flex_1())
-            .child(
+            .children([("Bots", true), ("Code", false)].map(|(label, bots)| {
+                let selected = self.bots.is_some() == bots;
                 row()
-                    .w(px(desktop_ui::dimensions(cx).mode_width))
-                    .map(desktop_ui::titlebar_control)
-                    .h(px(desktop_ui::dimensions(cx).panel_button))
+                    .id(label)
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .aria_selected(selected)
+                    .map(|button| keyboard_button(button, cx))
+                    .flex_1()
+                    .h_full()
+                    .justify_center()
+                    .pt(px(1.))
+                    .text_color(desktop_ui::material::label(cx))
+                    .cursor_pointer()
                     .rounded_full()
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(cx.theme().background.opacity(if dark { 0.32 } else { 0.5 }))
-                    .p(px(4.))
-                    .gap(px(6.))
-                    .children([("Bots", true), ("Code", false)].into_iter().map(
-                        |(label, bots)| {
-                            row()
-                                .id(label)
-                                .role(Role::Button)
-                                .aria_label(label)
-                                .map(|button| keyboard_button(button, cx))
-                                .flex_1()
-                                .h_full()
-                                .justify_center()
-                                .pt(px(1.))
-                                .text_color(desktop_ui::material::label(cx))
-                                .cursor_pointer()
-                                .rounded_full()
-                                .when(self.bots.is_some() == bots, |d| {
-                                    d.bg(muted).font_weight(FontWeight::MEDIUM)
-                                })
-                                .on_sidebar_action(cx, move |this, _, window, cx| {
-                                    this.switch_mode(bots, window, cx)
-                                })
-                                .child(label)
-                        },
-                    )),
-            )
-            .child(self.sidebar_toggle(cx))
+                    .when(selected, |d| d.bg(muted).font_weight(FontWeight::MEDIUM))
+                    .on_sidebar_action(cx, move |this, _, window, cx| {
+                        this.switch_mode(bots, window, cx)
+                    })
+                    .child(label)
+            }))
     }
 
     fn new_chat(&self, cx: &Context<Self>) -> gpui::Stateful<Div> {

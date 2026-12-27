@@ -59,6 +59,8 @@ pub(crate) struct Frame {
     pub tools: bool,
     pub above_bottom: u16,
     pub sidebar: bool,
+    #[serde(default)]
+    pub sidebar_drawer: bool,
     pub inspector: bool,
     dark: bool,
     #[serde(default)]
@@ -130,6 +132,21 @@ impl Frame {
             "Invalid frame dimensions."
         );
         ensure!(self.dimensions.valid(), "Invalid desktop dimensions.");
+        if self.sidebar_drawer {
+            ensure!(
+                self.width < Desk::SIDEBAR_DOCK_WIDTH,
+                "The sidebar drawer needs a width below {} points.",
+                Desk::SIDEBAR_DOCK_WIDTH
+            );
+            ensure!(
+                self.sidebar && !self.inspector,
+                "The sidebar drawer requires the sidebar enabled and the inspector closed."
+            );
+            ensure!(
+                !self.models && !self.lightbox,
+                "The sidebar drawer cannot open with the model chooser or lightbox."
+            );
+        }
         ensure!(
             !self.preview || self.file.is_some(),
             "Preview needs a file."
