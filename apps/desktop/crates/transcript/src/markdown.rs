@@ -196,6 +196,7 @@ impl Document {
                 highlights.push(RangeHighlight::new(range, style.selection(cx.theme())));
             }
         }
+        self.links.mark_badges(style, &highlights);
         self.state.update(cx, |state, cx| {
             if highlights.is_empty() {
                 state.clear_range_highlights(cx);
@@ -249,7 +250,7 @@ impl MessageStyle {
                     .pr(px(metrics.list_indent * 0.5)),
             )
             .with_strong(gpui::HighlightStyle {
-                font_weight: Some(gpui::FontWeight::SEMIBOLD),
+                font_weight: Some(gpui::FontWeight::BOLD),
                 ..Default::default()
             })
     }

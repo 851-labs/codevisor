@@ -13,7 +13,7 @@ fn literal_prompt_and_quote_badges_do_not_interpret_user_markdown() {
         r#"**literal** <codevisor-quote message="m" role="assistant">[x](url)</codevisor-quote>"#;
     assert_eq!(
         prompt(text),
-        r#"\*\*literal\*\* [![](codevisor-quote-open)\[x\]\(url\)![](codevisor-quote-close)](codevisor-quote:0)"#
+        r#"\*\*literal\*\* [![\[x\]\(url\)](codevisor-quote-badge)](codevisor-quote:0)"#
     );
     assert_eq!(readable(text), "**literal** “[x](url)”");
 }
@@ -31,8 +31,7 @@ fn sent_links_and_composer_tokens_recover_distinct_full_quotes_with_the_same_sni
             .count(),
         2
     );
-    assert_eq!(markdown.matches(badge::LEADING).count(), 2);
-    assert_eq!(markdown.matches(badge::TRAILING).count(), 2);
+    assert_eq!(markdown.matches(badge::BADGE).count(), 2);
     for (index, token) in [first, second].into_iter().enumerate() {
         let link = format!("{PREFIX}{index}");
         assert!(markdown.contains(&format!("]({link})")));
@@ -133,4 +132,16 @@ fn folded_whitespace_and_cross_row_quotes_map_back_to_each_rendered_substring() 
     assert_eq!(hits[1].row, "two");
     assert_eq!(&next[hits[1].range.clone()], "second  line 🦐");
     assert!(document.locate("second  line").is_empty());
+}
+
+#[test]
+fn quote_titles_end_at_whole_graphemes_and_drop_space_before_the_ellipsis() {
+    let title = "👩🏽‍💻".repeat(79);
+    let tag = quote("assistant", "a", &format!("{title} e\u{301}x"));
+    assert_eq!(QuotedPrompt::displayed(tag.trim()), format!("“{title}…”"));
+    let tag = quote("assistant", "a", &format!("{title}e\u{301}x"));
+    assert_eq!(
+        QuotedPrompt::displayed(tag.trim()),
+        format!("“{title}e\u{301}…”")
+    );
 }

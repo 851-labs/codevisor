@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { conversation } from "./conversation.mjs"
+import { archivedConversation, conversation } from "./conversation.mjs"
 
 const session = {
   id: "main",
@@ -17,6 +17,10 @@ const message = {
   text: "Hello",
   isGenerating: false
 }
+const answerId = "79e4d51c-ffc4-499e-aa84-7c76a899d81e"
+const promptId = "21acc3e0-2d04-4d40-b245-b0900ccd3ada"
+const sent = 'sent="2026-10-26T07:33:20Z"'
+const archive = { ...session, isArchived: true, archivedAt: "later", agentSessionId: "agent" }
 
 test("a response cannot switch identity or mix conversations", () => {
   for (const field of Object.keys(session)) {
@@ -80,8 +84,50 @@ function quotesFor(items) {
   return conversation(session, { session, items }).lines.find((x) => x.quotes)?.quotes
 }
 
+function userMessage(text) {
+  return { ...message, role: "user", text }
+}
+
+function tag(attributes, body = "private") {
+  return "<codevisor-quote " + attributes + ">" + body + "</codevisor-quote>"
+}
+
+test("Swift quotes with a sent time and literal comparisons keep their UTF-8 ranges", () => {
+  const original = { ...message, id: answerId, text: "a < b\n\t&& c > d <T>" }
+  const reply = userMessage(
+    '🌿 <codevisor-quote role="assistant" message="79E4D51C-FFC4-499E-AA84-7C76A899D81E" ' +
+      sent +
+      ">a < b\n\t&& c > d <T></codevisor-quote> please"
+  )
+  const page = conversation(session, { session, items: [original, reply] })
+  assert.deepEqual(page.lines[1], {
+    user: true,
+    seconds: -1,
+    text: "🌿 “a < b && c > d <T>” please",
+    quotes: [{ start: 5, end: 29, label: "a < b && c > d <T>", source: answerId }]
+  })
+})
+
+test("legacy blocks join with a space before a quote and one newline before prose", () => {
+  const reply = userMessage(
+    '<codevisor-quote message="A1" role="assistant">\nfirst\n</codevisor-quote>\n\n' +
+      '<codevisor-quote role="user" message="bot-7">\ntwo\n  words\n</codevisor-quote>\n\nWhy?'
+  )
+  assert.deepEqual(conversation(session, { session, items: [reply] }).lines, [
+    {
+      user: true,
+      seconds: -1,
+      text: "“first” “two words”\nWhy?",
+      quotes: [
+        { start: 0, end: 11, label: "first" },
+        { start: 12, end: 27, label: "two words" }
+      ]
+    }
+  ])
+})
+
 test("quote targets bind only to a unique earlier visible message with the same role", () => {
-  const id = "79e4d51c-ffc4-499e-aa84-7c76a899d81e"
+  const id = answerId
   const original = { ...message, id, text: "A & B" }
   const quote =
     '<codevisor-quote role="assistant" message="' +
@@ -112,6 +158,150 @@ test("quote targets bind only to a unique earlier visible message with the same 
   }
 })
 
+test("equal truncated titles resolve by role even beside identical plain text", () => {
+  const prefix = "e\u0301".repeat(79) + "👩🏽‍💻"
+  const label = prefix + "…"
+  const literal = "“" + label + "” "
+  const user = { ...userMessage("question"), id: promptId, messageId: answerId }
+  const assistant = { ...message, id: answerId }
+  const shared = 'message="' + answerId.toUpperCase() + '"'
+  const one = tag(sent + " " + shared + ' role="user"', prefix + " private one")
+  const two = tag(shared + ' role="assistant"', prefix + " private two")
+  const reply = userMessage(literal + one + " 再 " + two)
+
+  const { lines } = conversation(session, { session, items: [user, assistant, reply] })
+  const start = Buffer.byteLength(literal)
+  const width = Buffer.byteLength("“" + label + "”")
+  const next = start + width + Buffer.byteLength(" 再 ")
+  assert.deepEqual(lines[2], {
+    user: true,
+    seconds: -1,
+    text: literal + "“" + label + "” 再 “" + label + "”",
+    quotes: [
+      { start, end: start + width, label, source: promptId },
+      { start: next, end: next + width, label, source: answerId }
+    ]
+  })
+})
+
+test("an escaped user message alias binds only to a unique earlier revealable row", () => {
+  const user = { ...userMessage("mine"), id: promptId, messageId: 'out&">7' }
+  const reply = userMessage(
+    '<codevisor-quote role="user" message="OUT&amp;&quot;>7">mine</codevisor-quote>'
+  )
+  const mark = { start: 0, end: 10, label: "mine" }
+  const { lines } = conversation(session, { session, items: [user, reply] })
+  assert.deepEqual(lines[1].quotes, [{ ...mark, source: promptId }])
+  assert.equal(JSON.stringify(lines).includes("out&"), false)
+
+  for (const items of [
+    [reply, user],
+    [{ ...reply, id: promptId, messageId: user.messageId }],
+    [{ ...user, role: "assistant" }, reply],
+    [{ ...user, id: "unverified" }, reply],
+    [{ ...user, isGenerating: true }, reply],
+    [user, { ...user, id: answerId }, reply],
+    [user, reply, { ...message, id: promptId }]
+  ]) {
+    assert.deepEqual(quotesFor(items), [mark])
+  }
+})
+
+test("a title trims the last collapsed space only when more than 80 graphemes remain", () => {
+  const stem = "a".repeat(79)
+  const header = 'role="assistant" message="A1"'
+  const text = tag(header, stem + "🇨🇦") + tag(header, stem + "\u0085 next")
+  const [line] = conversation(session, { session, items: [userMessage(text)] }).lines
+  assert.equal(line.text, "“" + stem + "🇨🇦”“" + stem + "…”")
+  assert.deepEqual(
+    line.quotes.map((mark) => mark.label),
+    [stem + "🇨🇦", stem + "…"]
+  )
+})
+
+test("archive projection removes destinations before measuring an inert quote", () => {
+  const original = { ...message, id: answerId, text: "A < B" }
+  const header = 'role="assistant" message="' + answerId + '" ' + sent
+  const hidden = tag(header, "hidden")
+  const visible = tag(header, "[A](private) < B")
+  const reply = userMessage("[🌿](private" + hidden + ") [" + visible + "](private) [why](private)")
+  const lines = archivedConversation(archive, { session: archive, items: [original, reply] })
+  assert.deepEqual(lines[1], {
+    user: true,
+    seconds: -1,
+    text: "🌿 “A < B” why",
+    quotes: [{ start: 5, end: 16, label: "A < B" }]
+  })
+
+  const disguised = tag(header, "[<code](private)visor-event>private")
+  const items = [userMessage(disguised)]
+  assert.deepEqual(archivedConversation(archive, { session: archive, items }), [])
+})
+
+test("malformed or nested markup hides the whole row, including any valid prefix", () => {
+  const role = 'role="assistant"'
+  const source = 'message="' + answerId + '"'
+  const header = role + " " + source
+  const valid = tag(header)
+  const malformed = [
+    source,
+    role,
+    'role="system" ' + source,
+    'role="Assistant" ' + source,
+    role + ' message=" "',
+    role + ' message="id\nprivate"',
+    role + source,
+    header + " " + role,
+    header + " " + source,
+    header + " " + sent + " " + sent,
+    header + ' sent=""',
+    header + ' sent="a\tb"',
+    header + ' sent="unfinished',
+    header + ' extra="private"'
+  ]
+  const broken = [
+    ...malformed.map((attributes) => tag(attributes)),
+    tag(header, "nul\u0000value"),
+    tag(header, valid),
+    tag(header, "visible".repeat(12) + "<codevisor-quote private"),
+    tag(header, "&lt;codevisor-quote " + header + "&gt;private"),
+    tag(header, "visible".repeat(12) + "&lt;/CODEVISOR-event&gt;"),
+    tag(header, "<CODEVISOR-event>private"),
+    tag(header, "<codevisor-skills>private</codevisor-skills>"),
+    "</codevisor-quote>",
+    "<Codevisor-Quote " + header + ">private</Codevisor-Quote>",
+    "<codevisor-quote " + header + ">unfinished"
+  ]
+  for (const text of broken) {
+    const items = [userMessage("see " + valid + " then " + text)]
+    assert.deepEqual(conversation(session, { session, items }).lines, [], text)
+    assert.deepEqual(archivedConversation(archive, { session: archive, items }), [], text)
+  }
+  const assistant = { ...message, text: valid }
+  assert.deepEqual(conversation(session, { session, items: [assistant] }).lines, [])
+})
+
+test("the 16th quote fits and excess or unterminated tags hide the whole row", () => {
+  const header = 'role="user" message="' + promptId + '"'
+  const opening = "<codevisor-quote " + header + ">"
+  const quote = tag(header, "ok")
+  const items = [
+    userMessage(quote.repeat(16)),
+    userMessage(quote.repeat(17)),
+    userMessage(opening.repeat(80)),
+    userMessage(opening + "<".repeat(7900)),
+    userMessage(tag(header, "x".repeat(8192))),
+    message
+  ]
+  const { lines } = conversation(session, { session, items })
+  assert.deepEqual(
+    lines.map((line) => line.text),
+    ["“ok”".repeat(16), "Hello"]
+  )
+  assert.equal(lines[0].quotes.length, 16)
+  assert.deepEqual(lines[0].quotes.at(-1), { start: 120, end: 128, label: "ok" })
+})
+
 test("keep the newest page in order within the text budget", () => {
   const items = Array.from({ length: 64 }, (_, i) => ({
     ...message,
@@ -137,6 +327,8 @@ test("plugin previews expose only unique public display labels", () => {
     app,
     { ...app, viewId: "b", resourceUri: "file:/path" },
     { ...app, viewId: "c", serverName: "bad\nlabel" },
+    { ...app, viewId: "d", serverName: '<codevisor-quote message="private">' },
+    { ...app, viewId: "e", serverName: "Review", toolName: "&lt;codevisor-event private" },
     null
   ]
   const page = conversation(session, {
@@ -146,7 +338,10 @@ test("plugin previews expose only unique public display labels", () => {
       { ...message, role: "user", apps }
     ]
   })
-  assert.deepEqual(page.lines[0].apps, [{ title: "Events", tool: "show_events" }])
+  assert.deepEqual(page.lines[0].apps, [
+    { title: "Events", tool: "show_events" },
+    { title: "Review", tool: "" }
+  ])
   assert.equal(page.lines[1].apps, undefined)
   assert.equal(JSON.stringify(page).includes("private/hidden"), false)
 })
@@ -216,11 +411,16 @@ test("file-only messages carry safe display names and never expose storage locat
   const [line] = lines([image])
   assert.deepEqual(line.files, [{ id: image.fileId, name: image.name, image: true }])
   assert.equal(JSON.stringify(line).includes("private"), false)
+  const quote = tag('role="user" message="A1" ' + sent, "x < y")
+  const [quoted] = lines([image], quote)
+  assert.deepEqual(quoted.files, [{ id: image.fileId, name: image.name, image: true }])
+  assert.equal(quoted.text, "“x < y”")
   for (const bad of [
     [image, image],
     [{ ...image, fileId: "../a" }],
     [{ ...image, name: "a\u202e.png" }],
     [{ ...image, name: "a\nb.png" }],
+    [{ ...image, name: '<codevisor-quote message="private">' }],
     [{ ...image, name: "ü".repeat(128) }],
     [null]
   ]) {

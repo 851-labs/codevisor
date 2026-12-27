@@ -3,6 +3,8 @@ namespace codevisor
 @derive(Copy, Eq) enum StyleRun {
     Plain
     Strong
+    Italic
+    Strikethrough
     InlineCode
     Link { lo: u64, hi: u64 }
     Badge { index: u64 }
@@ -32,40 +34,20 @@ fn segment(mut spans: Vec<Run>, start: u64, end: u64, style: StyleRun) {
 }
 
 fn inline_runs(text: str) -> Vec<Run> {
+    if text.is_empty() { return [] }
+    if text.len() > INLINE_BYTES { return [Run { start: 0, end: text.len() }] }
+
     let spans = Vec.new<Run>()
-    let i = 0u64
     let start = 0u64
-    let n = text.len()
-    while i < n && spans.len() < 128 {
-        let ch = text.byte(i)
-        if ch == 92u8 && i + 1 < n {
-            i += 2
-            continue
-        }
-        if ch == '[' && named_link(text, i) is .Some(span) && span.style is .Link { hi, .. } {
-            segment(mut spans, start, i, .Plain)
-            spans.push(span)
-            i = hi + 1
-            start = i
-            continue
-        }
-        if ch != 96u8 && ch != '*' && ch != '_' {
-            i += 1
-            continue
-        }
-        let marker = i
-        while i < n && text.byte(i) == ch { i += 1 }
-        if ch != 96u8 && i - marker != 2 { continue }
-        if i == n || (ch != 96u8 && std.text.is_ascii_space(text.byte(i))) { continue }
-        let close = std.text.find_from(text, text[marker..i], i) ?? n
-        if close == n || close == i { continue }
-        if ch != 96u8 && std.text.is_ascii_space(text.byte(close - 1)) { continue }
-        segment(mut spans, start, marker, .Plain)
-        segment(mut spans, i, close, if ch == 96u8 { .InlineCode } else { .Strong })
-        start = close + (i - marker)
-        i = start
+    let style = StyleRun.Plain
+    for token in inline_tokens(text) {
+        if token.kind is .Literal { continue }
+        segment(mut spans, start, token.start, style)
+        if token.kind is .Content { span } { spans.push(span) }
+        if token.kind is .Change { next } { style = next }
+        start = token.end
     }
-    segment(mut spans, start, n, .Plain)
+    segment(mut spans, start, text.len(), style)
     move spans
 }
 

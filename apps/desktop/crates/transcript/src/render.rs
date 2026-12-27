@@ -40,14 +40,11 @@ fn message_gap(row: &Row, cx: &gpui::App) -> f32 {
 }
 
 pub(crate) fn bottom_clearance(last: Option<&Kind>, conversation: bool, dock: Option<f32>) -> f32 {
-    let spacing = if !conversation && matches!(last, Some(Kind::Fragment(..))) {
-        let response_spacing = 14.;
-        let epilogue_height = 1.;
-        let footer_spacing = 20.;
-        let reading_margin = 24.;
-        response_spacing + epilogue_height + footer_spacing + reading_margin
-    } else {
-        28.
+    let reading_margin = 24.;
+    let spacing = match last {
+        Some(Kind::Fragment(..)) if !conversation => crate::rows::RESPONSE_GAP + reading_margin,
+        Some(Kind::User) if !conversation => crate::rows::TURN_GAP + reading_margin,
+        _ => 28.,
     };
     spacing + dock.unwrap_or_default()
 }

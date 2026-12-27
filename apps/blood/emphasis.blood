@@ -1,0 +1,158 @@
+namespace codevisor
+
+priv const INLINE_BYTES: u64 = 16_384
+priv const INLINE_RUNS: u64 = 128
+
+@derive(Copy) priv enum InlineKind {
+    Literal
+    Change { next: StyleRun }
+    Content { span: Run }
+}
+
+@derive(Copy) priv struct InlineToken {
+    start: u64
+    end: u64
+    kind: InlineKind = .Literal
+}
+
+priv struct InlineScan {
+    tokens: Vec<InlineToken> = []
+    opener: Option<u64> = .None
+    remaining: u64
+}
+
+priv fn inline_tokens(text: str) -> Vec<InlineToken> {
+    let scan = InlineScan { remaining: INLINE_RUNS - 1 }
+    let at = 0u64
+    while at < text.len() && scan.remaining > 0 {
+        let ch = text.byte(at)
+        let next = std.text.cluster_in(text, at, text.len()).end
+        if ch == 10u8 || ch == 13u8 { scan.opener = .None }
+        if next != at + 1 { at = next; continue }
+        if ch == 92u8 {
+            at = escaped_end(text, next)
+            continue
+        }
+        if ch == '[' && named_link(text, at) is .Some(span) && span.style is .Link { hi, .. } {
+            if scan.remaining < 2 { break }
+            at = scan.link(text, at, span, hi + 1)
+            continue
+        }
+        if !inline_marker(ch) { at = next; continue }
+
+        let end = at + leading(text[at..text.len()], ch)
+        let after = std.text.cluster_in(text, end - 1, text.len()).end
+        if after != end { at = after; continue }
+        if ch == 96u8 {
+            if scan.remaining < 2 { break }
+            at = scan.code(text, at, end)
+            continue
+        }
+        scan.delimiter(text, at, end)
+        at = end
+    }
+    move scan.tokens
+}
+
+priv fn inline_marker(ch: u8) -> bool {
+    ch == '*' || ch == '_' || ch == '~' || ch == 96u8
+}
+
+priv fn escaped_end(text: str, at: u64) -> u64 {
+    if at == text.len() { return at }
+    let ch = text.byte(at)
+    if !inline_marker(ch) { return std.text.cluster_in(text, at, text.len()).end }
+    let end = at + leading(text[at..text.len()], ch)
+    std.text.cluster_in(text, end - 1, text.len()).end
+}
+
+priv fn InlineScan.content(mut scan: InlineScan, start: u64, end: u64, span: Run) {
+    scan.tokens.push(InlineToken { start, end, kind: .Content { span } })
+    scan.remaining -= 2
+}
+
+priv fn InlineScan.link(mut scan: InlineScan, text: str, at: u64, span: Run, end: u64) -> u64 {
+    let edge = span.start
+    while edge < span.end { edge = std.text.cluster_in(text, edge, text.len()).end }
+    let after = std.text.cluster_in(text, end - 1, text.len()).end
+    if edge == span.end && after == end { scan.content(at, end, span) }
+    after
+}
+
+priv fn InlineScan.code(mut scan: InlineScan, text: str, start: u64, body: u64) -> u64 {
+    let at = body
+    while at < text.len() {
+        if text.byte(at) != 96u8 {
+            at = std.text.cluster_in(text, at, text.len()).end
+            continue
+        }
+        let count = leading(text[at..text.len()], 96u8)
+        let end = at + count
+        let after = std.text.cluster_in(text, end - 1, text.len()).end
+        if after == end && count == body - start {
+            scan.content(start, end, Run { start: body, end: at, style: .InlineCode })
+            return end
+        }
+        at = after
+    }
+    text.len()
+}
+
+priv fn InlineScan.delimiter(mut scan: InlineScan, text: str, start: u64, end: u64) {
+    let ch = text.byte(start)
+    let width = end - start
+    if width > 2 {
+        scan.opener = .None
+        return
+    }
+    if ch == '~' && width == 1 { return }
+
+    let before = if start == 0 { text.len() } else { std.text.char_start_before(text, start) }
+    let left = inline_neighbor(text, before)
+    let right = inline_neighbor(text, end)
+    let intraword = ch == '*' && width == 2
+    let closes = !(left is .Space) && (intraword || !(right is .Word))
+    if closes && scan.close_pair(text, start, end) { return }
+
+    if right is .Space || (!intraword && left is .Word) { return }
+    if ch == '*' && (text.byte(end) == '/' || file_suffix(text, end)) { return }
+    scan.opener = .Some(scan.tokens.len())
+    scan.tokens.push(InlineToken { start, end })
+    scan.remaining -= 1
+}
+
+priv fn InlineScan.close_pair(mut scan: InlineScan, text: str, start: u64, end: u64) -> bool {
+    let .Some(i) = scan.opener else { return false }
+    let open = scan.tokens[i]
+    scan.opener = .None
+    let ch = text.byte(start)
+    if text.byte(open.start) != ch { return false }
+    if open.end - open.start != end - start { return false }
+    if ch == '_' && file_suffix(text, end) { return false }
+
+    scan.tokens[i].kind = .Change { next: emphasis_style(ch, end - start) }
+    scan.tokens.push(InlineToken { start, end, kind: .Change { next: .Plain } })
+    scan.remaining -= 1
+    true
+}
+
+@derive(Copy) priv enum InlineNeighbor { Space, Word, Punctuation }
+
+priv fn inline_neighbor(text: str, at: u64) -> InlineNeighbor {
+    if at == text.len() { return .Space }
+    let c = std.text.decode_char(text, at).c
+    if std.text.is_whitespace(c) { return .Space }
+    if c < 128 && !std.text.is_ascii_alnum(text.byte(at)) { return .Punctuation }
+    if c >= 0x2000 && c <= 0x206f { return .Punctuation }
+    .Word
+}
+
+priv fn file_suffix(text: str, at: u64) -> bool {
+    at + 1 < text.len() && text.byte(at) == '.' && inline_neighbor(text, at + 1) is .Word
+}
+
+priv fn emphasis_style(ch: u8, width: u64) -> StyleRun {
+    if ch == '~' { return .Strikethrough }
+    if width == 2 { return .Strong }
+    .Italic
+}

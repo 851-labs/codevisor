@@ -1,17 +1,19 @@
 use crate::render::MessageStyle;
-use gpui::{App, IntoElement, Window, prelude::*, px};
+use gpui::{App, FontWeight, IntoElement, Window, div, prelude::*, px};
 use gpui_base::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node,
 };
+use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
 use std::sync::LazyLock;
 
 #[cfg(all(test, feature = "ui-frames"))]
 mod tests;
 
-pub(super) const LEADING: &str = "![](codevisor-quote-open)";
-pub(super) const TRAILING: &str = "![](codevisor-quote-close)";
-struct QuoteIcon(MessageStyle);
+pub(super) const BADGE: &str = "codevisor-quote-badge";
+const BADGE_HEIGHT: f32 = 16.;
+const TITLE_LIMIT: f32 = 12. * 13.;
+struct QuoteBadge(MessageStyle);
 
 pub(crate) fn enabled(row: &crate::rows::Row) -> bool {
     matches!(row.kind, crate::rows::Kind::User)
@@ -26,9 +28,9 @@ pub(crate) fn extensions() -> MarkdownExtensions {
 
 pub(crate) fn for_message(style: MessageStyle) -> MarkdownExtensions {
     static STANDARD: LazyLock<MarkdownExtensions> =
-        LazyLock::new(|| MarkdownExtensions::default().plugin(QuoteIcon(MessageStyle::Prompt)));
+        LazyLock::new(|| MarkdownExtensions::default().plugin(QuoteBadge(MessageStyle::Prompt)));
     static OUTGOING: LazyLock<MarkdownExtensions> = LazyLock::new(|| {
-        MarkdownExtensions::default().plugin(QuoteIcon(MessageStyle::BotOutgoing))
+        MarkdownExtensions::default().plugin(QuoteBadge(MessageStyle::BotOutgoing))
     });
     if style == MessageStyle::BotOutgoing {
         OUTGOING.clone()
@@ -37,34 +39,46 @@ pub(crate) fn for_message(style: MessageStyle) -> MarkdownExtensions {
     }
 }
 
-impl MarkdownPlugin for QuoteIcon {
+impl MarkdownPlugin for QuoteBadge {
     fn name(&self) -> &'static str {
-        "codevisor-quote-icon"
+        BADGE
     }
 
-    fn parse(&self, node: &Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
-        if !matches!(node, Node::Image(_)) {
+    fn parse(&self, node: &Node, _: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
+        let Node::Image(image) = node else {
+            return None;
+        };
+        if image.url != BADGE || image.title.is_some() || image.alt.is_empty() {
             return None;
         }
-        match cx.node_source(node)? {
-            LEADING => Some(MarkdownNode::new(self.name(), true).text("“")),
-            TRAILING => Some(MarkdownNode::new(self.name(), false).text("”")),
-            _ => None,
-        }
+        let label = &image.alt;
+        Some(MarkdownNode::new(self.name(), label.clone()).text(format!("“{label}”")))
     }
 
     fn render(&self, node: &MarkdownNode, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let leading = node.data::<bool>() == Some(&true);
+        let label = node.data::<String>().cloned().unwrap_or_default();
+        let ink = self.0.ink(desktop_ui::material::label(cx));
         desktop_ui::row()
-            .w(px(if leading { 21. } else { 5. }))
-            .h(px(16.))
-            .justify_center()
-            .when(leading, |box_| {
-                box_.child(
-                    desktop_ui::system_icon("text.quote", IconName::Quote, 14)
-                        .points(11)
-                        .color(self.0.ink(desktop_ui::material::label(cx)).opacity(0.6)),
-                )
-            })
+            .h(px(BADGE_HEIGHT))
+            .px(px(6.))
+            .gap(px(4.))
+            .rounded(px(5.))
+            .bg(ink.opacity(0.12))
+            .child(
+                desktop_ui::system_icon("text.quote", IconName::Quote, 14)
+                    .points(10)
+                    .weight(FontWeight::SEMIBOLD)
+                    .color(ink.opacity(0.6)),
+            )
+            .child(
+                div()
+                    .max_w(px(TITLE_LIMIT))
+                    .text_size(px(12.))
+                    .line_height(px(BADGE_HEIGHT))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(self.0.foreground(cx.theme()))
+                    .truncate()
+                    .child(label),
+            )
     }
 }

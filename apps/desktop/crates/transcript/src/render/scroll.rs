@@ -75,14 +75,21 @@ impl TranscriptPane {
         }
         if jump {
             controls = controls.child(
-                scroll_button("jump-to-latest", "Scroll to bottom", cx)
-                    .size(px(26.))
-                    .text_color(desktop_ui::material::label(cx).opacity(0.55))
-                    .bg(cx.theme().background.opacity(0.95))
-                    .child(
-                        desktop_ui::system_icon("arrow.down", IconName::ArrowDown, 16).points(13),
-                    )
-                    .on_click(cx.listener(|pane, _, _, cx| pane.follow_latest(cx))),
+                desktop_ui::material::toolbar_surface(
+                    scroll_button("jump-to-latest", "Scroll to bottom", cx),
+                    None,
+                    cx,
+                )
+                .size(px(26.))
+                .text_color(desktop_ui::material::label(cx).opacity(0.55))
+                .border_color(desktop_ui::material::toolbar_rim(cx))
+                .bg(cx.theme().background.opacity(0.94))
+                .child(
+                    desktop_ui::system_icon("arrow.down", IconName::ArrowDown, 16)
+                        .points(12)
+                        .weight(FontWeight::SEMIBOLD),
+                )
+                .on_click(cx.listener(|pane, _, _, cx| pane.follow_latest(cx))),
             );
         }
         area.child(controls)

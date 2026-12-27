@@ -21,6 +21,8 @@ use std::{
 };
 
 const MAX_CHILD_DEPTH: usize = 8;
+pub(super) const TURN_GAP: f32 = 20.;
+pub(super) const RESPONSE_GAP: f32 = 14. + 1. + TURN_GAP;
 
 fn section_name(implementation: bool) -> &'static str {
     if implementation {
@@ -256,9 +258,9 @@ impl Builder<'_> {
                     .last()
                     .is_some_and(|row| row.turn.item.role == "assistant")
             {
-                34.
+                RESPONSE_GAP
             } else {
-                20.
+                TURN_GAP
             },
         });
         self.first = false;

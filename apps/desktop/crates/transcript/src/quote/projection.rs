@@ -1,6 +1,7 @@
 use super::{PREFIX, QuotedPrompt, tags};
 use gpui_component::text::RenderedText;
 use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
 
 struct Label<'a> {
     range: Range<usize>,
@@ -28,9 +29,11 @@ pub(super) fn markdown<'a>(
         let title = snippet(tag.text);
         output.push('[');
         let start = output.len();
-        output.push_str(super::badge::LEADING);
+        output.push_str("![");
         escape(&mut output, &title);
-        output.push_str(super::badge::TRAILING);
+        output.push_str("](");
+        output.push_str(super::badge::BADGE);
+        output.push(')');
         link(
             start..output.len(),
             &source[tag.range],
@@ -128,12 +131,13 @@ fn covers(outer: &Range<usize>, inner: &Range<usize>) -> bool {
 }
 
 fn snippet(text: &str) -> String {
-    let mut chars = text
+    let mut graphemes = text
         .split_whitespace()
-        .flat_map(|word| std::iter::once(' ').chain(word.chars()))
+        .flat_map(|word| std::iter::once(" ").chain(word.graphemes(true)))
         .skip(1);
-    let mut label: String = chars.by_ref().take(80).collect();
-    if chars.next().is_some() {
+    let mut label: String = graphemes.by_ref().take(80).collect();
+    if graphemes.next().is_some() {
+        label.truncate(label.trim_end().len());
         label.push('…');
     }
     label

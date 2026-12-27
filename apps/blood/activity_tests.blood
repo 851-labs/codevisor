@@ -1,7 +1,7 @@
 namespace codevisor
 
 priv fn active_work() -> State {
-    let home = Tab { id: "garden", title: "Plants" }
+    let home = Tab { id: "garden", title: "Plants", folder: "tree:1" }
     let ws = Workspace { id: "ws", name: "Home", project: "Project", home: .Some(move home) }
     let s = State { navigation: Navigation { workspaces: [move ws] } }
     let assistant = Line { user: false, text: "Answer", seconds: 5, detail: "work:garden:turn:5" }
@@ -9,12 +9,61 @@ priv fn active_work() -> State {
     move s
 }
 
+priv fn loaded_work(move steps: Vec<WorkStep>) -> State {
+    let s = active_work()
+    s.activity.sections.push(WorkSection { key: "work:garden:turn:5", loaded: true, steps: move steps })
+    move s
+}
+
+priv fn work_answer() -> ui.Id {
+    history_id("garden").index(0).child("answer")
+}
+
+priv fn work_rect(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Rect {
+    let .Some(rect) = scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+priv fn work_style(scene: ui.Scene<Msg>, id: ui.Id) -> ui.Style {
+    let .Some(index) = scene.slab.v.decl.find(id) else { assert false; return ui.Style {} }
+    scene.slab.v.decl.style_of(index.to_u64())
+}
+
+priv fn expect_work_icon(scene: ui.Scene<Msg>, id: ui.Id, name: str, points: f32, weight: u8, tint: u32) {
+    assert declared_text(scene, id) == name
+    let decl = scene.slab.v.decl
+    let .Some(node) = decl.find(id) else { assert false; return }
+    for icon in decl.icons {
+        if icon.node != node { continue }
+        assert icon.spec.kind == .Symbol && icon.spec.pt_size == points && icon.spec.weight == weight
+        assert icon.spec.tint is .Color { color } && color == ink(tint)
+        return
+    }
+    assert false
+}
+
+priv fn expect_call_layout(scene: ui.Scene<Msg>, row: ui.Id) {
+    let bounds = work_rect(scene, row)
+    let step = row.child("step")
+    let title = work_rect(scene, step.child("label"))
+    let first = work_rect(scene, step.child("call-0").child("title"))
+    let second = work_rect(scene, step.child("call-1").child("title"))
+    assert title.x == 320.0 && title.h == 18.0 && title.y == bounds.y + 6.0
+    let font = work_style(scene, step.child("label")).font
+    assert font.size_pt == 13.0 && font.face == ui.FACE_REGULAR
+    assert first.x == 346.0 && first.h == 16.0 && first.y == title.bottom() + 2.0
+    assert second.x == 346.0 && second.y == first.bottom() + 8.0
+    assert second.bottom() + 12.0 == bounds.bottom()
+    let chevron = work_rect(scene, row.child("marks").child("icon"))
+    assert chevron == ui.Rect.new(bounds.x + 4.0, bounds.y + 9.0, 10.0, 10.0)
+}
+
 test "activity loads on first expansion only and never replaces the final answer" {
     let s = active_work()
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let section = content_id().child("main").child("messages").child("history-garden").index(0).child("answer")
+    let section = work_answer()
     let header = section.child("worked")
     next_activity(mut s.activity)
     assert s.activity.read.wanted.is_empty() && scene.rect_of(header) is .Some
@@ -39,9 +88,152 @@ test "activity loads on first expansion only and never replaces the final answer
     assert s.reader.reply is .Some(page) && page.lines[0].text == "Answer"
     scene.input_with(mut s, .Activate { id: header }, draw, on)
     assert !s.activity.sections[0].expanded
-    toggle_activity(mut s, key)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(timeline) is .None
+    assert declared_text(scene, header.child("disclosure")) == "chevron.right"
+    scene.input_with(mut s, .Activate { id: header }, draw, on)
     next_activity(mut s.activity)
     assert s.activity.read.wanted.is_empty() && s.activity.sections[0].expanded
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.a11y.node(header) is .Some(open) && open.flags & ui.EXPANDED != 0
+    assert declared_text(scene, call.child("title")) == "plants.txt"
+}
+
+test "commands and mixed integrations align at the same two insets with the inspector open" {
+    for dark in [false, true] {
+        let commands = WorkStep { kind: "execute", text: "Ran 2 commands", failed: true, expanded: true, labels: [
+            ToolLabel { text: "Ran pwd" }, ToolLabel { text: "Ran ls", failed: true }
+        ] }
+        let note = WorkStep { kind: "commentary", text: "Checking the garden." }
+        let mixed = WorkStep { kind: "integration", text: "Used 2 integration tools", expanded: true, labels: [
+            ToolLabel { text: "Read the garden skill", icon: "book" },
+            ToolLabel { text: "List plants", icon: "puzzlepiece.extension" }
+        ] }
+        let s = loaded_work([move commands, move note, move mixed])
+        s.colors = palette(dark)
+        toggle_files(mut s)
+        let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let timeline = work_answer().child("timeline")
+        let header = work_answer().child("worked")
+        assert work_rect(scene, header).h == 18.0
+        assert work_rect(scene, timeline).y == work_rect(scene, header).bottom() + 12.0
+        let font = work_style(scene, header.child("title")).font
+        assert font.size_pt == 12.0 && font.face == ui.FACE_REGULAR
+        expect_work_icon(scene, header.child("disclosure"), "chevron.down", 10.0, 2, s.colors.disclosure)
+        for i in [0u64, 2u64] {
+            let row = timeline.index(i)
+            expect_call_layout(scene, row)
+            expect_work_icon(scene, row.child("marks").child("icon"), "chevron.down", 10.0, 2, s.colors.disclosure)
+        }
+        let marks = timeline.index(1).child("marks")
+        assert work_rect(scene, marks.child("before")).h == 9.0
+        assert work_style(scene, marks.child("after")).bg == .Some(ink(s.colors.rail))
+        assert work_style(scene, marks.child("dot")).bg == .Some(ink(s.colors.detail))
+        let calls = timeline.index(0).child("step")
+        let tools = timeline.index(2).child("step")
+        expect_work_icon(scene, calls.child("call-0").child("icon"), "terminal", 13.0, 0, s.colors.detail)
+        expect_work_icon(scene, tools.child("call-0").child("icon"), "book", 13.0, 0, s.colors.detail)
+        expect_work_icon(scene, tools.child("call-1").child("icon"), "puzzlepiece.extension", 13.0, 0, s.colors.detail)
+        assert work_style(scene, calls.child("label")).color == .Some(ink(s.colors.failure))
+        assert work_style(scene, calls.child("call-1").child("title")).color == .Some(ink(s.colors.failure))
+        let normal = work_style(scene, calls.child("call-0").child("title"))
+        assert normal.color == .Some(ink(s.colors.detail)) && normal.font.face == ui.FACE_REGULAR
+        assert scene.rect_of(timeline.index(2).child("marks").child("after")) is .None
+    }
+}
+
+test "the rail clears the marks and spans a narrow wrapped group up to the next step" {
+    let note = WorkStep { kind: "commentary", text: "Looking for the configuration that selects the garden." }
+    let command = "Ran ./tools/inspect-garden --workspace=greenhouse_north_wing_annual_planting_schedule_maintainers"
+    let group = WorkStep { kind: "execute", text: "Read a file, searched code, and ran 2 commands", expanded: true, labels: [
+        ToolLabel { text: command.clone() }, ToolLabel { text: "Ran pwd" }
+    ] }
+    let last = WorkStep { kind: "integration", text: "Listed skills" }
+    let s = loaded_work([move note, move group, move last])
+    for dark in [false, true] {
+        s.colors = palette(dark)
+        let scene = ui.Scene.new<Msg>(320.0, 820.0)
+        let host = ui.FakeShell {}
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        expect_wrapped_work(scene, command)
+    }
+}
+
+priv fn expect_wrapped_work(scene: ui.Scene<Msg>, command: str) {
+    let timeline = work_answer().child("timeline")
+    let start = work_rect(scene, timeline.index(0))
+    let marks = timeline.index(0).child("marks")
+    assert scene.rect_of(marks.child("before")) is .None
+    assert work_rect(scene, marks.child("dot")) == ui.Rect.new(start.x + 6.5, start.y + 11.5, 5.0, 5.0)
+    assert start.h > 28.0 && work_rect(scene, marks.child("after")).y == start.y + 19.0
+
+    let row = work_rect(scene, timeline.index(1))
+    let step = timeline.index(1).child("step")
+    let label = work_rect(scene, step.child("label"))
+    let first = step.child("call-0")
+    let title = work_rect(scene, first.child("title"))
+    let icon = work_rect(scene, first.child("icon"))
+    assert label.h > 18.0 && title.h > 32.0 && title.y == label.bottom() + 2.0
+    assert declared_text(scene, first.child("title")) == command
+    assert title.x == row.x + 52.0 && title.right() == row.right()
+    assert icon.x + icon.w / 2.0 == label.x + 9.0 && icon.y + icon.h / 2.0 == title.y + 8.0
+    assert work_rect(scene, step.child("call-1").child("title")).y == title.bottom() + 8.0
+
+    let rail = timeline.index(1).child("marks")
+    let x = row.x + 8.25
+    assert work_rect(scene, marks.child("after")).bottom() == row.y
+    assert work_rect(scene, rail.child("before")) == ui.Rect.new(x, row.y, 1.5, 4.5)
+    assert work_rect(scene, rail.child("after")) == ui.Rect.new(x, row.y + 23.5, 1.5, row.h - 23.5)
+    let end = timeline.index(2).child("marks")
+    assert work_rect(scene, end.child("before")) == ui.Rect.new(x, row.bottom(), 1.5, 4.5)
+    assert scene.rect_of(end.child("after")) is .None
+}
+
+test "hover previews the group disclosure, clicking opens it and Enter closes it" {
+    let standalone = WorkStep { kind: "integration", text: "Listed skills" }
+    let tools = WorkStep { kind: "integration", text: "Used 2 integration tools", labels: [
+        ToolLabel { text: "List plants", icon: "puzzlepiece.extension" },
+        ToolLabel { text: "Read the garden skill", icon: "book" }
+    ] }
+    let s = loaded_work([move standalone, move tools])
+    let scene = ui.Scene.new<Msg>(860.0, 600.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let timeline = work_answer().child("timeline")
+    let single = timeline.index(0)
+    let group = timeline.index(1)
+    let mark = group.child("marks").child("icon")
+    let child = group.child("step").child("call-0")
+    let first = work_rect(scene, single)
+    scene.input_with(mut s, .Move { x: first.x + 9.0, y: first.y + 14.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert declared_text(scene, single.child("marks").child("icon")) == "puzzlepiece.extension"
+    assert scene.a11y.node(single) is .Some(plain) && plain.role == .Group
+    assert declared_text(scene, mark) == "book" && scene.rect_of(child) is .None
+
+    let row = work_rect(scene, group)
+    let x = row.x + 9.0
+    let y = row.y + 14.0
+    scene.input_with(mut s, .Move { x, y }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert declared_text(scene, mark) == "chevron.right"
+    assert work_rect(scene, group) == row && scene.rect_of(child) is .None
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert declared_text(scene, mark) == "chevron.down"
+    assert scene.a11y.node(group) is .Some(open) && open.role == .Button && open.flags & ui.EXPANDED != 0
+    assert declared_text(scene, child.child("title")) == "List plants"
+    assert scene.a11y.node(child) is .Some(call) && call.role == .Group
+
+    scene.input_with(mut s, .Focus { id: group }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.focused() == group && scene.rect_of(child) is .None
+    assert scene.a11y.node(group) is .Some(closed) && closed.flags & ui.EXPANDED == 0
+    assert !s.activity.sections[0].steps[0].expanded && s.activity.sections[0].expanded
 }
 
 test "a plugin summary only displays the supplied name and tool" {
@@ -93,4 +285,24 @@ test "navigation retires a late reply without consuming the new chat request" {
     assert s.activity.sections.is_empty() && s.activity.read.reply is .None
     assert requests.try_recv() is .Ok(chat) && chat == "garden"
     assert s.reader.reply is .None && s.reader.pending
+}
+
+test "a taller Worked disclosure leaves space for the prompt and reply without moving the next turn" {
+    let s = active_work()
+    let lines: Vec<Line> = [
+        Line { user: true, text: "First question" },
+        Line { user: false, text: "Answer", seconds: 8 },
+        Line { user: true, text: "Next question" }
+    ]
+    s.reader.reply = .Some(Reply { route: "garden", ok: true, lines: move lines })
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let history = history_id("garden")
+    let answer = history.index(1).child("answer")
+    let header = work_rect(scene, answer.child("worked"))
+    let body = work_rect(scene, answer.child("body"))
+    assert header.y == work_rect(scene, history.index(0)).bottom() + 20.0
+    assert body.y == header.bottom() + 10.0
+    assert work_rect(scene, history.index(2)).y == body.bottom()
 }
