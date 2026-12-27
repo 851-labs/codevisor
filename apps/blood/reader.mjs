@@ -2,7 +2,28 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { createInterface } from "node:readline"
 
-export async function runReader(program, cwd, input, open) {
+import { validId } from "./records.mjs"
+
+export async function submission(line, submit) {
+  const failed = { route: "@send", ok: false }
+  if (!submit || !line.startsWith("@send:") || line.length > 65536) return failed
+  try {
+    const request = JSON.parse(line.slice(6))
+    if (
+      !validId(request?.session) ||
+      !validId(request.ticket) ||
+      typeof request.retry !== "boolean"
+    )
+      return failed
+    const delivery = await submit(request)
+    if (!["accepted", "unknown", "blocked", "pending"].includes(delivery)) return failed
+    return { route: "@send", ok: true, ticket: request.ticket, delivery }
+  } catch {
+    return failed
+  }
+}
+
+export async function runReader(program, cwd, input, open, submit) {
   const child = spawn(program, ["--reader"], { cwd, stdio: ["pipe", "pipe", "inherit"] })
   const done = once(child, "close")
   const ids = createInterface({ input: child.stdout, crlfDelay: Infinity })
@@ -12,6 +33,12 @@ export async function runReader(program, cwd, input, open) {
   child.stdin.write(input + "\n")
   async function read() {
     for await (const route of ids) {
+      if (route.startsWith("@send:")) {
+        const receipt = await submission(route, submit)
+        if (child.stdin.destroyed) break
+        child.stdin.write(JSON.stringify(receipt) + "\n")
+        continue
+      }
       if (
         route !== "@models" &&
         !/^work:[a-z0-9_-]{1,128}:[a-z0-9_-]{1,128}:\d{1,16}$/i.test(route) &&

@@ -71,3 +71,26 @@ test "replacement respects graphemes and never consumes the selection for a reje
     p.remove(false)
     assert p.value() == "12"
 }
+
+test "the draft grows into available space and keeps the caret row visible" {
+    let v = ui.View.new<Msg>(32, 480.0, 360.0)
+    let p = Prompt {}
+    p.insert("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15")
+    let chat = draft_layout(mut v, p, 434.0, 193.0)
+    assert chat.count == 13 && chat.first == 2 && chat.extra == 192.0
+    let home = draft_layout(mut v, p, 448.0, 134.0)
+    assert home.count == 9 && home.first == 6 && home.extra == 128.0
+    let tall = draft_layout(mut v, p, 720.0, 800.0)
+    assert tall.count == 14 && tall.active == 14 && tall.first == 1
+    let tiny = draft_layout(mut v, p, 420.0, -12.0)
+    assert tiny.count == 1 && tiny.first == tiny.active
+}
+
+test "vertical movement counts whole graphemes even beside composed emoji" {
+    let line = "👩🏽‍💻éz"
+    let text = "${line}\nabc"
+    let dest = Run { start: line.len() + 1, end: text.len() }
+    assert adjacent_caret(text, 0, "👩🏽‍💻".len(), dest) == dest.start + 1
+    assert adjacent_caret(text, dest.start, dest.start + 2, Run { start: 0, end: line.len() }) == line.len() - 1
+    assert adjacent_caret(text, 0, line.len(), Run { start: dest.start, end: dest.start }) == dest.start
+}

@@ -21,7 +21,10 @@ const launch = command === "run" || command === "frame"
 const flags = {}
 if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { type: "boolean" } })
 if (command === "frame") Object.assign(flags, frameOptions)
+if (command === "run") Object.assign(flags, { live: { type: "boolean" }, tab: { type: "string" } })
 const { values } = parseArgs({ args: options, options: flags })
+if (command === "run" && (values.live || values.tab !== undefined) && !values.worktree)
+  throw new Error("Use --worktree to open a chat or enable live sends.")
 const repo = resolve(cwd, "../..")
 
 async function harnessArt() {
@@ -88,7 +91,8 @@ if (["check", "test", "lint"].includes(command)) {
     throw new Error("Build the Blood client first with node apps/blood/dev.mjs build")
   if (launch) {
     let client
-    if (values.worktree) client = await worktree(repo)
+    if (values.worktree)
+      client = await worktree(repo, { live: command === "run" && values.live === true })
     try {
       const snapshot = client?.snapshot ?? { workspaces: [] }
       const [icons, palette, pages] = await Promise.all([
@@ -113,8 +117,19 @@ if (["check", "test", "lint"].includes(command)) {
       if (command === "frame") {
         await renderFrame(binary, cwd, values, navigation, open, metal)
       } else {
-        const input = launchPacket({ navigation }, metal)
-        if (client) await runReader(binary, cwd, input, open)
+        let page
+        if (values.tab !== undefined) {
+          const tabs = navigation.workspaces.flatMap((w) => [w.home, ...w.tabs])
+          const matches = tabs.filter(
+            (t) => t && t.id === values.tab && (t.kind ?? "chat") === "chat"
+          )
+          if (matches.length !== 1) throw new Error("Choose an open worktree chat.")
+          page = await open(values.tab)
+          if (!page.ok || page.route !== values.tab)
+            throw new Error("The selected chat is unavailable.")
+        }
+        const input = launchPacket({ navigation, page }, metal)
+        if (client) await runReader(binary, cwd, input, open, client.submit)
         else run(binary, ["--snapshot"], input)
       }
     } finally {

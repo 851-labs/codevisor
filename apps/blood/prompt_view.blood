@@ -8,7 +8,7 @@ struct DraftLayout {
     extra: f32
 }
 
-fn draft_layout(mut v: ui.View<Msg>, p: Prompt, width: f32) -> DraftLayout {
+fn draft_layout(mut v: ui.View<Msg>, p: Prompt, width: f32, room: f32) -> DraftLayout {
     let full = p.doc.to_str()
     let lines = full.split("\n")
     let start = 0u64
@@ -25,23 +25,33 @@ fn draft_layout(mut v: ui.View<Msg>, p: Prompt, width: f32) -> DraftLayout {
         start += lines[i].len() + 1
     }
     if rows.is_empty() { rows.push(Run { start: 0, end: 0 }) }
-    let max_rows: u64 = if v.height() < 450.0 { 3 } else { 7 }
+    let max_rows = std.num.min(14u64, (std.num.max(0.0, room) / 16.0).to_u64() + 1)
     let count = std.num.min(max_rows, rows.len())
-    let first = std.num.min(rows.len() - count, if active > 2 { active - 2 } else { 0 })
-    let extra = std.num.max(0.0, count.to_f32() * 17.0 - 30.0)
+    let context = std.num.min(2u64, count - 1)
+    let first = std.num.min(rows.len() - count, if active > context { active - context } else { 0 })
+    let extra = (count - 1).to_f32() * 16.0
     DraftLayout { rows: move rows, active, first, count, extra }
 }
 
+fn adjacent_caret(text: str, source: u64, caret: u64, dest: Run) -> u64 {
+    let from = source
+    let at = dest.start
+    while from < caret && at < dest.end {
+        from = std.text.next_grapheme(text, from)
+        at = std.text.next_grapheme(text, at)
+    }
+    at
+}
+
 priv fn vertical(mut v: ui.View<Msg>, source: DraftLine, p: Prompt, dest: Run, key: ui.KeyIn) {
-    let advance = p.selection.caret - source.start
-    let at = ui.doc.boundary(p.value(), std.num.min(dest.end, dest.start + advance), .Before)
+    let at = adjacent_caret(p.value(), source.start, p.selection.caret, dest)
     v.on_key(key, ui.Mods {}, .DraftKey { line: source, key: .Move { at, extend: false } })
     v.on_key(key, ui.Mods { shift: true }, .DraftKey { line: source, key: .Move { at, extend: true } })
 }
 
-fn prompt_view(mut v: ui.View<Msg>, target: Option<u64>, p: Prompt, layout: DraftLayout, style: ui.StyleId) {
+fn prompt_view(mut v: ui.View<Msg>, target: Option<u64>, p: Prompt, layout: DraftLayout, style: ui.StyleId, send: str) {
     let selection = p.selection
-    let height: f32 = if layout.count == 1 { 30.0 } else { 17.0 }
+    v.spacer("top-inset", .Fill, .Fixed(7.0))
     for i in layout.first..layout.first + layout.count {
         let span = layout.rows[i]
         let start = span.start
@@ -55,11 +65,16 @@ fn prompt_view(mut v: ui.View<Msg>, target: Option<u64>, p: Prompt, layout: Draf
         let input = ui.TextField { value: p.value()[start..end].clone(), selection: projected, rev: line.revision }
         let title = if p.doc.len() == 0 { "Do something" } else { "" }
         let id = if active { "input" } else { "draft-line-${i}" }
-        v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(height), style }, |move c| projected_change(line, selection, move c))
+        v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(16.0), style }, |move c| projected_change(line, selection, move c))
         if active {
             bind_editor_keys(mut v, p, line)
+            if !send.is_empty() && target is .Some(index) {
+                v.on_key(.Enter, ui.Mods {}, .Send { index, revision: line.revision, ticket: send.clone() })
+                v.on_key(.Enter, ui.Mods { cmd: true }, .Send { index, revision: line.revision, ticket: send.clone() })
+            }
             if i > 0 { vertical(mut v, line, p, layout.rows[i - 1], .Up) }
             if i + 1 < layout.rows.len() { vertical(mut v, line, p, layout.rows[i + 1], .Down) }
         }
     }
+    v.spacer("bottom-inset", .Fill, .Fixed(7.0))
 }

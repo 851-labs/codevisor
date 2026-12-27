@@ -85,25 +85,32 @@ fn select_model(mut s: State, choice: Choice) {
     }
 }
 
+fn model_label(s: State, harness: str, name: str, mut v: ui.View<Msg>) {
+    if harness_index(s, harness) is .Some(i) {
+        v.image("harness", ui.Size { w: 16.0, h: 16.0 }, s.icons[i])
+    }
+    compact(mut v, "label", name, 12.0, ui.FACE_REGULAR, 148.0, 0x000000)
+}
+
+fn model_box() -> ui.Box {
+    ui.Box { h: .Fill, w: .Hug, gap: 6.0, pad: ui.Insets { right: 3.0 }, align: .Center }
+}
+
 fn model_controls(s: State, mut v: ui.View<Msg>) {
-    let row = ui.Box { h: .Fill, w: .Hug, gap: 5.0, align: .Center }
-    v.row("model", row) { mut v =>
+    v.row("model", model_box()) { mut v =>
         if s.discovery != .Offline || !s.navigation.catalog.is_empty() { v.on_click(.Open { menu: .Models }) }
         if s.model is .Some(current) {
-            if harness_index(s, s.navigation.catalog[current.provider].id) is .Some(i) {
-                v.image("harness", ui.Size { w: 16.0, h: 16.0 }, s.icons[i])
-            }
-            let m = s.navigation.catalog[current.provider].models[current.model].name.clone()
-            compact(mut v, "label", m, 12.0, ui.FACE_MEDIUM, 148.0, 0x000000)
+            let provider = s.navigation.catalog[current.provider]
+            model_label(s, provider.id, provider.models[current.model].name, mut v)
         } else {
             label(mut v, "label", "Select a model", 12.0, ui.FACE_MEDIUM, 0x242424)
         }
     }
     if s.model is .Some(choice) && !s.navigation.catalog[choice.provider].efforts.is_empty() {
-        v.row("reasoning", row) { mut v =>
+        v.row("reasoning", model_box()) { mut v =>
             v.on_click(.Open { menu: .Effort })
             if s.effort is .Some(i) {
-                compact(mut v, "effort", s.navigation.catalog[choice.provider].efforts[i].name, 12.0, ui.FACE_REGULAR, 70.0, 0x888888)
+                compact(mut v, "effort", s.navigation.catalog[choice.provider].efforts[i].name, 12.0, ui.FACE_REGULAR, 70.0, 0x989898)
             } else {
                 label(mut v, "effort", "Reasoning", 12.0, ui.FACE_REGULAR, 0x888888)
             }

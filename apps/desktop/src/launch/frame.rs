@@ -1,8 +1,8 @@
 use super::{Catalog, Launcher, ModelSelection};
 use crate::startup::frame::LaunchChoice;
 use anyhow::{Context as _, Result, ensure};
-use desktop_chat::{Setting, model_picker::PickerEvent};
-use gpui::Context;
+use desktop_chat::{FrameDraft, Setting, model_picker::PickerEvent};
+use gpui::{Context, Window};
 
 #[derive(Debug, PartialEq)]
 enum FrameStep {
@@ -15,6 +15,8 @@ impl Launcher {
     pub(crate) fn prepare_frame(
         &mut self,
         choice: Option<&LaunchChoice>,
+        draft: Option<&mut FrameDraft<'_>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<bool> {
         self.load_pending_machines(cx);
@@ -27,14 +29,29 @@ impl Launcher {
                     && machine.connection_id == Some(self.client.connection_id())),
             "The worktree launch machine is unavailable."
         );
-        if choice.is_some() {
+        if choice.is_some() || draft.is_some() {
             ensure!(
                 self.error.is_none() && !self.configuration_locked() && self.routed(),
                 "Could not load the requested New Chat model settings."
             );
         }
         match self.selection.frame_step(&self.catalog, choice)? {
-            FrameStep::Ready => return Ok(true),
+            FrameStep::Ready => {
+                let Some(draft) = draft else {
+                    return Ok(true);
+                };
+                ensure!(
+                    self.client.is_worktree_preview()
+                        && self.draft.target.pane().is_none()
+                        && self.draft.slot.is_none()
+                        && !self.following_active(),
+                    "Expected a worktree New Chat composer."
+                );
+                if self.selection.pending() || self.loading_skills() {
+                    return Ok(false);
+                }
+                return draft.prepare(&self.editor, window, cx);
+            }
             FrameStep::Wait => {}
             FrameStep::Pick(PickerEvent::Model(model)) => self.resolve_model(model, true, cx),
             FrameStep::Pick(setting) => self.configure(&setting, cx),

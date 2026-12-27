@@ -7,18 +7,18 @@ fn file_controls(s: State, mut v: ui.View<Msg>) {
     v.row("actions", ui.Box { w: .Fixed(width), h: .Fixed(38.0), align: .Center, justify: .End, style }) { mut v =>
         if preview {
             let rendered = previewing(s)
-            v.row("preview", ui.Box { w: .Fixed(40.0), h: .Fixed(34.0), align: .Center, justify: .Center }) { mut v =>
-                v.on_click(.PreviewFile { route: s.reader.wanted.clone() })
-                v.describe_click_label(if rendered { "Show Source" } else { "Show Preview" })
-                let name = if rendered { "chevron.left.forwardslash.chevron.right" } else { "eye" }
-                symbol(mut v, "icon", name, 22.0, 28.0, 0x272727)
+            let button = IconButton {
+                title: if rendered { "Show Source" } else { "Show Preview" }
+                glyph: if rendered { "chevron.left.forwardslash.chevron.right" } else { "eye" }
+                size: 34.0
+                width: 40.0
+                face: 22.0
+                side: 28.0
             }
+            icon_button(mut v, "preview", button, .PreviewFile { route: s.reader.wanted.clone() })
         }
-        v.row("more", ui.Box { w: .Fixed(40.0), h: .Fixed(34.0), align: .Center, justify: .Center }) { mut v =>
-            v.on_click(.Open { menu: .File })
-            v.describe_click_label("File Actions")
-            weighted_symbol(mut v, "icon", "ellipsis.circle", 17.0, 22.0, 1, 0x272727)
-        }
+        let more = IconButton { title: "File Actions", glyph: "ellipsis.circle", size: 34.0, width: 40.0, face: 17.0, side: 22.0, weight: 1 }
+        icon_button(mut v, "more", more, .Open { menu: .File })
     }
 }
 

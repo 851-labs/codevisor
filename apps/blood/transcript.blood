@@ -67,18 +67,25 @@ fn turn_gap(lines: Vec<Line>, i: u64) -> f32 {
     23.5
 }
 
-fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, activity: Activity, highlight: Option<Highlight>) {
-    let padding = ui.Insets { top: 28.0, bottom: if reply.lines[reply.lines.len() - 1].user { 52.0 } else { 78.0 } }
+fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, s: State) {
+    let pending = s.active_draft is .Some(i) && s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
+    let padding = ui.Insets { top: 28.0, bottom: if pending || reply.lines[reply.lines.len() - 1].user { 52.0 } else { 78.0 } }
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(width), h: .Fill, pad: padding }) { mut v =>
         for i in 0..reply.lines.len() {
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
             let pad = ui.Insets { top: turn_gap(reply.lines, i) }
-            let style = if highlight is .Some(h) && h.route == reply.route && h.source == reply.lines[i].message {
+            let style = if s.highlight is .Some(h) && h.route == reply.route && h.source == reply.lines[i].message {
                 v.style(ui.Style { bg: .Some(ink(0xfff2b7)), radius: 8.0 })
             } else { ui.StyleId.none() }
             v.row_ix(i, ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
-                message_row(mut v, reply.lines[i], width, reply.route, activity, i)
+                message_row(mut v, reply.lines[i], width, reply.route, s.activity, i)
             }
+        }
+        if pending && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
+            outgoing_row(mut v, out, i, s.drafts[i].field.doc.len() == 0, width)
+        } else if reply.following {
+            v.spacer("before-working", .Fill, .Fixed(19.0))
+            label(mut v, "working", "Working…", 12.0, ui.FACE_REGULAR, 0x808080)
         }
     }
 }
@@ -86,11 +93,8 @@ fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, activity: Activity, hi
 fn latest_button(mut v: ui.View<Msg>, route: str) {
     v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
         let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xf7f7f7, 0.95)), ..toolbar_surface(13.0) })
-        v.row("latest", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style }) { mut v =>
-            v.on_click(.Latest { route: route.clone() })
-            v.describe_click_label("Scroll to bottom")
-            symbol(mut v, "arrow", "arrow.down", 13.0, 16.0, 0x757575)
-        }
+        let button = IconButton { title: "Scroll to bottom", glyph: "arrow.down", face: 13.0, side: 16.0, color: 0x757575, surface: style }
+        icon_button(mut v, "latest", button, .Latest { route: route.clone() })
     }
 }
 
@@ -98,7 +102,7 @@ fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
     let width = transcript_width(available)
     if s.reader.reply is .Some(reply) && reply.ok && !reply.lines.is_empty() {
         v.stack("messages", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
-            history(mut v, reply, width, s.activity, s.highlight)
+            history(mut v, reply, width, s)
             if s.jump_visible { latest_button(mut v, reply.route) }
         }
     } else {

@@ -316,11 +316,7 @@ impl ChatPane {
         cx: &mut Context<Self>,
     ) {
         self.recall_task = None;
-        self.editor.update(cx, |editor, cx| {
-            editor.set_value(content, window, cx);
-            let caret = if start { 0 } else { editor.text().len() };
-            editor.set_selected_range(caret..caret, cx);
-        });
+        crate::composer::set_editor_content(&self.editor, content, start, window, cx);
         self.sync_slash(cx);
         cx.notify();
     }

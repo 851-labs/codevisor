@@ -5,7 +5,7 @@ test "sidebar visibility follows the toolbar and command B" {
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    scene.input_with(mut state, .Activate { id: ui.key("root").child("sidebar").child("header").child("toggle") }, draw, on)
+    scene.input_with(mut state, .Activate { id: ui.key("root").child("sidebar").child("header").child("toggle").child("button") }, draw, on)
     assert !state.sidebar
     scene.input_with(mut state, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } }, draw, on)
     assert state.sidebar

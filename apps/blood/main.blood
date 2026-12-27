@@ -12,6 +12,9 @@ enum Msg {
     Workspace { index: u64 }
     PickTab { workspace: u64, index: u64 }
     Poll
+    CheckChat { generation: u64 }
+    Send { index: u64, revision: u64, ticket: str }
+    Recover { index: u64, ticket: str }
     CheckModels
     Open { menu: Menu }
     SelectModel { choice: Choice }
@@ -40,6 +43,8 @@ struct State {
     draft: Prompt = Prompt.new("")
     drafts: Vec<ChatDraft> = []
     active_draft: Option<u64> = .None
+    flight: Option<Flight> = .None
+    generation: u64 = 0
     navigation: Navigation = Navigation {}
     icons: Vec<ui.ImageId> = []
     files: Vec<ui.ImageId> = []
@@ -133,6 +138,15 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
         }
         .Poll => {}
+        .CheckChat { generation } => {
+            if generation == s.generation && s.reader.scheduled {
+                s.reader.scheduled = false
+                s.reader.refresh = true
+                s.reader.rechecks += 1
+            }
+        }
+        .Send { index, revision, ticket } => send_draft(mut s, index, revision, ticket, mut cmds)
+        .Recover { index, ticket } => recover_draft(mut s, index, ticket, mut cmds)
         .CheckModels => {
             if s.discovery == .Loading { check_models(mut s) }
         }
@@ -214,6 +228,7 @@ fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discov
 
 @derive(std.Json) struct Launch {
     navigation: Navigation = Navigation {}
+    page: Option<Reply> = .None
     metal: str = ""
 }
 
@@ -239,7 +254,9 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         if !launch.metal.is_empty() { let _ = window.reload_shaders(launch.metal) }
         let discovery = if live { Discovery.Idle } else { Discovery.Offline }
         let state = initial(mut window, move launch.navigation, discovery)
+        if launch.page is .Some(page) && (!live || !place_page(mut state, page)) { return 3u8 }
         let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+        let _ = scene.eph.focus_to(draft_id(state.active_draft))
         if live {
             provide { std.tasks.PoolTasks, std.sys.Host } {
                 serve(mut window, mut scene, mut state)

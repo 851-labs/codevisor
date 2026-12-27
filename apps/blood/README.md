@@ -23,7 +23,7 @@ Add `--no-build` to reuse an existing client binary when only the worktree serve
 
 The launcher reads the checkout's server port record and verifies the local process, boot, health and machine identity. It requests navigation and workspace sections and starts model discovery in the background. You can navigate while the picker loads or type a search before the models arrive. Reopen the picker to retry a failed lookup.
 
-Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It omits live generation, raw tool output, attachments and attributed messages. It makes no server writes.
+Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It omits live generation, raw tool output, attachments and attributed messages. The default worktree connection is read-only.
 
 Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold text, inline code and fenced code. Use Copy in a code block to copy its contents without the fences. Syntax coloring covers common keywords, strings and comments in a subset of languages.
 
@@ -45,11 +45,19 @@ Use the eye button to switch a Markdown file between numbered source and a forma
 
 Use Command-B for the sidebar and Command-N to return to your draft. Choose a project and a model, type to filter models, then press Return to accept the first filtered match. Each loaded chat has an independent local draft, selection and undo history. The composer displays that session's current model and reasoning level. Drafts and selections last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list or catalog.
 
-Use Option-Return or Shift-Return to insert a line break. The composer wraps text and grows to show up to seven lines. Command-A selects the entire draft. Copy, cut, paste, undo and redo work across lines. The draft limit is 64 KiB of UTF-8 text.
+Use Option-Return or Shift-Return to insert a line break. The composer wraps text and grows to show up to fourteen lines. Command-A selects the entire draft. Copy, cut, paste, undo and redo work across lines. The draft limit is 64 KiB of UTF-8 text.
 
 Browser and terminal tabs show a snapshot from launch. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
-Editing, sending, attachments, full Markdown and tool rendering, interactive bot pages, web browsing, terminal input, live synchronization and settings are still missing. The app currently uses a light theme.
+Editing files, starting conversations, attachments, full Markdown and tool rendering, interactive bot pages, web browsing, terminal input, continuous synchronization and settings are still missing. The app currently uses a light theme.
+
+## Send in an existing development chat
+
+Run `node apps/blood/dev.mjs run --worktree --live` to permit sending text to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
+
+Choose an idle local chat with an established session and a completed response. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, busy, requires approval or cannot be verified. New Chat, bot conversations, remote machines, slash commands and attachments cannot send through this path.
+
+The composer stays editable while the response is pending. The active conversation refreshes until the reply settles or polling reaches its limit. If delivery is uncertain, Retry checks for the original message and keeps the original identifiers. It can resubmit the message when the chat is unchanged. A blocked submission can be restored to an empty draft. Unsent drafts and retry information last only until you close the app.
 
 ## Verify a change
 

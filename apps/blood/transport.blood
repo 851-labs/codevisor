@@ -6,6 +6,7 @@ namespace codevisor
     text: str
     detail: str = ""
     message: str = ""
+    outgoing: str = ""
     quotes: Vec<QuoteMark> = []
     apps: Vec<PluginLabel> = []
 }
@@ -13,6 +14,11 @@ namespace codevisor
 @derive(std.Json) struct Reply {
     route: str
     ok: bool
+    ticket: str = ""
+    confirmed: str = ""
+    delivery: str = ""
+    following: bool = false
+    cursor: u64 = 0
     harness: str = ""
     model: str = ""
     effort: str = ""
@@ -46,7 +52,8 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
     loop {
         let route = requests.recv() ?? ""
         if route.is_empty() { break }
-        let reply = query(route) ?? Reply { route: route.clone(), ok: false }
+        let fallback = if route.starts_with("@send:") { "@send" } else { route.clone() }
+        let reply = query(route) ?? Reply { route: move fallback, ok: false }
         let _ = replies.send(move reply)
     }
 }
@@ -69,7 +76,9 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
                 let _ = window.present(mut scene, kind, active)
             }
             let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
+            let marked = scene.eph.preedit_text().len() > 0
             let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
+                if marked && m is .Send { .. } { return move cmds }
                 if m is .CopyCode { text } && !text.is_empty() {
                     let _ = ui.engine.host_clipboard_write(host, text)
                 }
@@ -100,6 +109,10 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.flight is .Some && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
+        delivery_tick(mut s, requests, replies, tick, mut cmds)
+        if s.flight is .Some { return }
+    }
     if s.activity.read.pending {
         pump(mut s.activity.read, requests, replies, tick, mut cmds)
         finish_activity(mut s.activity)
@@ -113,6 +126,11 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     pump(mut s.reader, requests, replies, tick, mut cmds)
     finish_catalog(mut s, mut cmds)
     if !s.reader.pending {
+        if s.flight is .Some {
+            delivery_tick(mut s, requests, replies, false, mut cmds)
+            return
+        }
+        follow_chat(mut s, mut cmds)
         next_activity(mut s.activity)
         if !s.activity.read.wanted.is_empty() {
             pump(mut s.activity.read, requests, replies, false, mut cmds)
@@ -129,6 +147,9 @@ struct Reader {
     wanted: str = ""
     pending: bool = false
     superseded: bool = false
+    refresh: bool = false
+    scheduled: bool = false
+    rechecks: u64 = 0
     reply: Option<Reply> = .None
 }
 
@@ -141,6 +162,10 @@ fn request(mut s: State) {
     s.jump_visible = false
     s.jump_requested = false
     s.reader.line = 0
+    s.generation += 1
+    s.reader.scheduled = false
+    s.reader.refresh = false
+    s.reader.rechecks = 0
     s.reader.superseded = s.reader.pending
     s.reader.wanted = ""
     s.reader.reply = .None
@@ -164,15 +189,18 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
         if replies.try_recv() is .Ok(reply) {
             r.pending = false
             if !r.superseded {
-                if reply.route == r.wanted {
+                let keep = r.reply is .Some(old) && old.ok && old.route == r.wanted &&
+                    (!reply.ok || reply.route != r.wanted || old.cursor > reply.cursor)
+                if !keep && reply.route == r.wanted {
                     r.reply = .Some(move reply)
-                } else {
+                } else if !keep {
                     r.reply = .Some(Reply { route: r.wanted.clone(), ok: false })
                 }
             }
         }
     }
-    if !r.pending && !r.wanted.is_empty() && r.reply is .None {
+    if !r.pending && !r.wanted.is_empty() && (r.reply is .None || r.refresh) {
+        r.refresh = false
         r.pending = requests.try_send(r.wanted.clone()) is .Ok
         r.superseded = false
         if !r.pending { r.reply = .Some(Reply { route: r.wanted.clone(), ok: false }) }

@@ -159,6 +159,8 @@ export function conversation(expected, page) {
     if (/<\/?codevisor-quote/i.test(text)) continue
     const line = { user, text, seconds: elapsed(item) }
     if (typeof item.id === "string" && messageId.test(item.id)) line.message = item.id.toLowerCase()
+    if (user && typeof item.messageId === "string" && messageId.test(item.messageId))
+      line.outgoing = item.messageId.toLowerCase()
     if (quotes?.length) line.quotes = quotes
     const apps = pluginLabels(item)
     if (apps.length) line.apps = apps.map(({ title, tool }) => ({ title, tool }))

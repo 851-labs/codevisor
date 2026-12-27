@@ -44,7 +44,7 @@ use draft::ActiveDraft;
 pub use draft::LaunchDraft;
 pub(crate) use files::discard_staged;
 pub(crate) use fleet::Route;
-use gpui::{Context, Entity, EventEmitter, FocusHandle, Focusable, Task, Window, prelude::*};
+use gpui::{Context, Entity, EventEmitter, FocusHandle, Focusable, Task, Window};
 use gpui_component::input::{InputEvent, TextareaState};
 use menus::Menu;
 pub(crate) use pending::{Origin, PendingSnapshot};
@@ -145,18 +145,10 @@ impl Launcher {
             source,
             cx.try_global::<ProjectPreferences>(),
         );
-        let editor = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(1, 13)
-                .submit_on_enter(true)
-                .placeholder("Do something")
-        });
+        let editor = composer::new_editor(window, cx);
         if !text.is_empty() {
-            editor.update(cx, |input, cx| {
-                input.set_value(draft.quote_links.restore(text), window, cx);
-                let end = input.text().len();
-                input.set_selected_range(end..end, cx);
-            });
+            let content = draft.quote_links.restore(text);
+            composer::set_editor_content(&editor, content, false, window, cx);
         }
         cx.subscribe_in(
             &editor,

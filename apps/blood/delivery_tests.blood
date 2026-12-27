@@ -1,0 +1,143 @@
+namespace codevisor
+
+priv fn live_chat() -> State {
+    let chat = Tab { id: "home", title: "Main" }
+    let side = Tab { id: "other", title: "Second" }
+    let workspace = Workspace { name: "Workspace", project: "Project", id: "w", home: .Some(move chat), tabs: [move side] }
+    let s = State { sidebar: false, workspace: .Some(0), navigation: Navigation { workspaces: [move workspace] } }
+    let page = Reply { route: "home", ok: true, ticket: "ticket", cursor: 88, lines: [Line { user: false, text: "Ready" }] }
+    assert place_page(mut s, page)
+    s.drafts[0].field.insert("a\nhello 🌿")
+    move s
+}
+
+priv fn send_current(mut s: State) {
+    let rev = s.drafts[0].field.doc.rev()
+    let _ = on(mut s, .Send { index: 0, revision: rev, ticket: "ticket" }, ui.Cmds.new<Msg>())
+}
+
+test "duplicate Return enqueues one message and a late receipt cannot erase the next draft" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = live_chat()
+    let scene = ui.Scene.new<Msg>(820.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let id = draft_id(.Some(0))
+    assert scene.rect_of(id) is .Some
+    scene.input_with(mut s, .Focus { id }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.flight is .Some
+    assert s.drafts[0].field.value().is_empty()
+    assert s.drafts[0].delivery is .Some(out) && out.request.text == "a\nhello 🌿"
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(encoded) && encoded.starts_with("@send:") && !encoded.contains("\n")
+    s.drafts[0].field.insert("Unfinished second message")
+    send_current(mut s)
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    assert replies.try_send(Reply { route: "@send", ok: true, ticket: "ticket", delivery: "accepted" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.drafts[0].delivery is .Some(out) && out.progress == .Accepted
+    assert requests.try_recv() is .Ok(refresh) && refresh == "home"
+    assert s.drafts[0].field.value() == "Unfinished second message"
+    let first = Line { user: true, message: "item-id", outgoing: "ticket", text: "a\nhello 🌿" }
+    assert replies.try_send(Reply { route: "home", ok: true, lines: [move first], cursor: 89, following: true }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.drafts[0].delivery is .None
+    assert s.reader.scheduled
+    assert !ready_prompt(s, 0)
+    assert s.drafts[0].field.value() == "Unfinished second message"
+}
+
+test "a pending response belongs only to the original chat even after switching" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = live_chat()
+    let cmds = ui.Cmds.new<Msg>()
+    send_current(mut s)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    s.tab = .Some(0)
+    request(mut s)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    assert replies.try_send(Reply { route: "@send", ok: true, ticket: "ticket", delivery: "accepted" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.active_draft == .Some(1)
+    assert s.drafts[0].delivery is .Some(out) && out.progress == .Accepted
+    assert s.drafts[1].delivery is .None
+    assert requests.try_recv() is .Ok(tab) && tab == "other"
+    assert s.reader.reply is .None
+}
+
+test "draft-only sessions, slash commands, stale actions and edited text cannot start a send" {
+    let s = live_chat()
+    let old = s.drafts[0].field.doc.rev()
+    s.drafts[0].field.insert(" change")
+    let _ = on(mut s, .Send { index: 0, revision: old, ticket: "ticket" }, ui.Cmds.new<Msg>())
+    assert s.flight is .None
+    s.drafts[0].field = Prompt.new(" /plan")
+    send_current(mut s)
+    assert s.flight is .None
+    s.drafts[0].field = Prompt.new("  \n")
+    send_current(mut s)
+    assert s.flight is .None
+    s.drafts[0].field = Prompt.new("this")
+    s.reader.reply = .Some(Reply { route: "home", ok: true })
+    send_current(mut s)
+    assert s.flight is .None
+    assert s.drafts[0].field.value() == "this"
+}
+
+test "unconfirmed delivery has no automatic retry and manual retry keeps the same ticket and text" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = live_chat()
+    let cmds = ui.Cmds.new<Msg>()
+    send_current(mut s)
+    delivery_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    assert replies.try_send(Reply { route: "@send", ok: true, ticket: "other", delivery: "accepted" }) is .Ok
+    delivery_tick(mut s, requests, replies, true, mut cmds)
+    assert s.drafts[0].delivery is .Some(out) && out.progress == .Unknown
+    assert s.flight is .None
+    assert !(requests.try_recv() is .Ok)
+    s.drafts[0].field.insert("new")
+    recover_draft(mut s, 0, "stale", mut cmds)
+    assert s.flight is .None
+    recover_draft(mut s, 0, "ticket", mut cmds)
+    assert s.flight is .Some
+    assert s.drafts[0].delivery is .Some(out) && out.request.retry && out.request.text == "a\nhello 🌿" && out.request.ticket == "ticket"
+    assert s.drafts[0].field.value() == "new"
+}
+
+test "stale polling cannot change the current chat and older pages cannot obscure an echo" {
+    let s = live_chat()
+    s.reader.scheduled = true
+    let generation = s.generation
+    s.tab = .Some(0)
+    request(mut s)
+    let _ = on(mut s, .CheckChat { generation }, ui.Cmds.new<Msg>())
+    assert !s.reader.refresh
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    s.reader.reply = .Some(Reply { route: "other", ok: true, cursor: 77 })
+    s.reader.refresh = true
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(tab) && tab == "other"
+    assert replies.try_send(Reply { route: "other", ok: true, cursor: 12 }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(page) && page.cursor == 77
+}

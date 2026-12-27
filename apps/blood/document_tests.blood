@@ -29,7 +29,7 @@ test "a file-only workspace never automatically requests a document" {
     assert marker.x == number.x + number.w + 18.0
     assert title.x == marker.x + marker.w
     assert last.y == number.y + 48.0
-    let preview = main.child("header").child("actions").child("preview")
+    let preview = main.child("header").child("actions").child("preview").child("button")
     scene.input_with(mut state, .Activate { id: preview }, draw, on)
     assert previewing(state)
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
@@ -38,7 +38,7 @@ test "a file-only workspace never automatically requests a document" {
     assert !previewing(state)
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
     assert scene.rect_of(line.child("number")) is .Some
-    scene.input_with(mut state, .Activate { id: main.child("header").child("actions").child("more") }, draw, on)
+    scene.input_with(mut state, .Activate { id: main.child("header").child("actions").child("more").child("button") }, draw, on)
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
     let menu = main.child("document").child("popover").child("file-menu")
     assert scene.rect_of(menu.child("Copy Contents")) is .Some

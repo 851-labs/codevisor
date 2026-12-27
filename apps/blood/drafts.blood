@@ -3,6 +3,7 @@ namespace codevisor
 struct ChatDraft {
     route: str
     field: Prompt = Prompt.new("")
+    delivery: Option<Outgoing> = .None
 }
 
 fn switch_draft(mut s: State) {
@@ -42,18 +43,17 @@ fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
     if s.drafts[i].route != reply.route { return }
     let pad = ui.Insets { bottom: 15.0 }
     v.col("draft-${i}", ui.Box { w: .Fixed(width + 2.0), h: .Hug, pad }) { mut v =>
-        let layout = draft_layout(mut v, s.drafts[i].field, width + 2.0)
+        let link: f32 = if s.link_target.is_empty() { 0.0 } else { 32.0 }
+        let room = v.height() - 52.0 - 90.0 - pad.bottom - 10.0 - link
+        let layout = draft_layout(mut v, s.drafts[i].field, width + 2.0, room)
         composer(s, s.drafts[i].field, layout, mut v)
     }
 }
 
 fn session_options(s: State, reply: Reply, mut v: ui.View<Msg>) {
     if reply.model.is_empty() { return }
-    v.row("model", ui.Box { h: .Fill, w: .Hug, gap: 6.0, pad: ui.Insets { right: 3.0 }, align: .Center }) { mut v =>
-        if harness_index(s, reply.harness) is .Some(i) {
-            v.image("harness", ui.Size { w: 16.0, h: 16.0 }, s.icons[i])
-        }
-        compact(mut v, "label", reply.model, 12.0, ui.FACE_REGULAR, 148.0, 0x000000)
+    v.row("model", model_box()) { mut v =>
+        model_label(s, reply.harness, reply.model, mut v)
     }
     if !reply.effort.is_empty() {
         compact(mut v, "effort", reply.effort, 12.0, ui.FACE_REGULAR, 70.0, 0x989898)

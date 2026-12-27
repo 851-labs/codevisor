@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { frameOptions, renderFrame } from "../dev-frame.mjs"
+import { frameInput, frameOptions, renderFrame } from "../dev-frame.mjs"
 
 const local = { origin: "http://127.0.0.1:48923", pid: 27, bootId: "this-run" }
 const tab = "aa7a394c-fe11-49c9-85c2-02d426d269fe"
@@ -15,9 +15,26 @@ function paths(t) {
   return [path, join(path, "out.png")]
 }
 
+function draftRequest(t) {
+  const [dir, out] = paths(t)
+  const input = join(dir, "stdin")
+  return (bytes, ...flags) => {
+    const options = frameOptions(["--worktree", "--output", out, "--draft-stdin", ...flags], local)
+    writeFileSync(input, bytes)
+    const fd = openSync(input, "r")
+    try {
+      return JSON.parse(frameInput(options, {}, fd))
+    } finally {
+      closeSync(fd)
+    }
+  }
+}
+
 test("frames default to a fresh worktree New Chat with bounded dimensions", (t) => {
   const [, out] = paths(t)
   const args = ["--worktree", "--output", out]
+  const ordinary = frameOptions(args, local)
+  assert.equal(Object.hasOwn(JSON.parse(frameInput(ordinary, {}, -1)), "draft"), false)
   const file = frameOptions([...args, "--tab", "file:" + tab, "--inspector"], local)
   assert.equal(file.spec.file, tab)
   assert.equal(file.spec.tab, undefined)
@@ -26,7 +43,7 @@ test("frames default to a fresh worktree New Chat with bounded dimensions", (t) 
     frameOptions([...args, "--tab", "file:" + tab, "--preview"], local).spec.preview,
     true
   )
-  assert.deepEqual(frameOptions(args, local), {
+  assert.deepEqual(ordinary, {
     build: true,
     layout: undefined,
     spec: {
@@ -89,6 +106,68 @@ test("frames default to a fresh worktree New Chat with bounded dimensions", (t) 
       output: out
     }
   })
+})
+
+test("draft stdin preserves multiline text with New Chat choices or chat controls", (t) => {
+  const read = draftRequest(t)
+  const draft = '\uFEFF  🐚\tfirst\r\n\n/plan "two"  \n'
+  const launch = read(draft, "--harness", "studio", "--model", "spark", "--effort", "max")
+  assert.equal(launch.draft, draft)
+  assert.deepEqual(launch.launch, { harness: "studio", model: "spark", effort: "max" })
+
+  const chat = read(draft, "--tab", tab, "--inspector", "--above-bottom", "140")
+  assert.equal(chat.tab, tab)
+  assert.equal(chat.inspector, true)
+  assert.equal(chat.aboveBottom, 140)
+  assert.equal(chat.draft, draft)
+})
+
+test("draft stdin enforces byte limits and rejects malformed text without echoing it", (t) => {
+  const read = draftRequest(t)
+  const full = "🐚".repeat(4096)
+  assert.equal(read(full).draft, full)
+  assert.throws(() => read(full + "a"), /16384 bytes/)
+  assert.throws(() => read(""), /1 to 16384 bytes/)
+  for (const tail of [[0], [0xc0, 0x80], [0xed, 0xa0, 0x80], [0xf0, 0x9f]]) {
+    const bytes = Buffer.concat([Buffer.from("private"), Buffer.from(tail)])
+    assert.throws(
+      () => read(bytes),
+      (error) => {
+        assert.match(error.message, /UTF-8/)
+        assert.doesNotMatch(error.message, /private/)
+        return true
+      }
+    )
+  }
+})
+
+test("draft input rejects inline text, duplicates, files and conflicting targets", (t) => {
+  const [, out] = paths(t)
+  const options = (...flags) => frameOptions(["--worktree", "--output", out, ...flags], local)
+  for (const flags of [
+    ["--draft-stdin=private"],
+    ["--draft-stdin", "private"],
+    ["--draft", "private"],
+    ["--draft-stdin", "--draft-stdin"],
+    ["--draft-stdin", "--tab", "file:" + tab],
+    ["--draft-stdin", "--tab", "file:" + tab, "--tab", tab],
+    ["--draft-stdin", "--preview"]
+  ]) {
+    assert.throws(
+      () => options(...flags),
+      (error) => {
+        assert.match(error.message, /--draft-stdin/)
+        assert.doesNotMatch(error.message, /private/)
+        return true
+      }
+    )
+  }
+  assert.throws(() => options("--draft-stdin", "--inspector"), /needs --tab/)
+  assert.throws(() => options("--draft-stdin", "--worked", tab), /chat tab/)
+  assert.throws(
+    () => options("--draft-stdin", "--tab", tab, "--harness", "studio", "--model", "spark"),
+    /New Chat/
+  )
 })
 
 test("New Chat forwards exact discovery IDs and only requests effort when supplied", (t) => {

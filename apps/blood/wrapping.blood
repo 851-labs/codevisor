@@ -92,6 +92,7 @@ priv fn wrap_prompt_line(mut v: ui.View<Msg>, mut layout: PromptLayout, text: st
     let row = RowRuns {}
     let start = line.start
     let cursor = start
+    let pending: f32 = 0.0
     while cursor < line.end {
         let word = if prompt_separator(text, line, cursor) { cursor + 1 } else { cursor }
         let index = layout.quote
@@ -100,12 +101,17 @@ priv fn wrap_prompt_line(mut v: ui.View<Msg>, mut layout: PromptLayout, text: st
         let end = if badge { word } else { prompt_word_end(text, word, limit) }
         let size: f32 = if badge { badge_size(mut v, quotes[index].label, layout.width) } else { 0.0 }
 
-        let advance = v.measure_text(text[start..end], layout.font)
+        let advance = v.measure_text(text[cursor..end], layout.font)
         let occupied = start < cursor || !row.spans.is_empty()
-        if occupied && row.width + advance + size > layout.width {
+        let available = layout.width - row.width - size
+        let fits = if pending + advance >= available - 1.0 && pending + advance <= available + 1.0 {
+            v.measure_text(text[start..end], layout.font) <= available
+        } else { pending + advance <= available }
+        if occupied && !fits {
             finish_prompt_text(mut v, mut row, layout, text, start, cursor)
             layout.rows.push(move row)
             row = RowRuns {}
+            pending = 0.0
             start = word
             advance = v.measure_text(text[start..end], layout.font)
         }
@@ -116,13 +122,15 @@ priv fn wrap_prompt_line(mut v: ui.View<Msg>, mut layout: PromptLayout, text: st
             row.spans.push(Run { start: word, end: cursor, style: .Badge { index } })
             row.width += size
             layout.quote += 1
+            pending = 0.0
             start = cursor
             continue
         }
 
         if advance > layout.width {
             start = split_prompt_word(mut v, mut layout, text, Run { start: word, end })
-        }
+            pending = v.measure_text(text[start..end], layout.font)
+        } else { pending += advance }
         cursor = end
     }
     finish_prompt_text(mut v, mut row, layout, text, start, cursor)

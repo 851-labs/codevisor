@@ -4,6 +4,7 @@ use crate::{
     shell::frame_machine,
 };
 use anyhow::{Context as _, Result, ensure};
+use desktop_chat::FrameDraft;
 use desktop_core::Client;
 use desktop_notifications::ChatNotificationManager;
 use gpui::{AppContext as _, Entity, HeadlessAppContext, WindowHandle, px, size};
@@ -15,6 +16,10 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+const MAX_FRAME_BYTES: usize = 8 * 1024;
+const MAX_DRAFT_BYTES: usize = 16 * 1024;
+const MAX_REQUEST_BYTES: usize = MAX_FRAME_BYTES + 6 * MAX_DRAFT_BYTES;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +38,8 @@ pub(crate) struct Frame {
     pub tab: Option<uuid::Uuid>,
     pub file: Option<uuid::Uuid>,
     pub launch: Option<LaunchChoice>,
+    #[serde(default, deserialize_with = "draft_text")]
+    draft: Option<String>,
     #[serde(default)]
     pub preview: bool,
     pub worked: Option<uuid::Uuid>,
@@ -48,9 +55,12 @@ pub(crate) struct Frame {
     dimensions: desktop_ui::Dimensions,
 }
 
+fn draft_text<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
+}
+
 pub fn render() -> Result<()> {
-    let spec: Frame = serde_json::from_reader(io::stdin().lock().take(8192))?;
-    spec.validate()?;
+    let spec = Frame::read(io::stdin().lock())?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -67,6 +77,22 @@ pub fn render() -> Result<()> {
 }
 
 impl Frame {
+    fn read(input: impl Read) -> Result<Self> {
+        let mut bytes = Vec::new();
+        input
+            .take((MAX_REQUEST_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= MAX_REQUEST_BYTES, "Frame request too large.");
+        let frame: Self = serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow::anyhow!("Invalid frame request."))?;
+        ensure!(
+            frame.draft.is_some() || bytes.len() <= MAX_FRAME_BYTES,
+            "Frame request too large."
+        );
+        frame.validate()?;
+        Ok(frame)
+    }
+
     fn validate(&self) -> Result<()> {
         ensure!(
             (420..=2560).contains(&self.width)
@@ -80,6 +106,16 @@ impl Frame {
             "Preview needs a file."
         );
         ensure!(self.tab.is_none() || self.file.is_none(), "Choose one tab.");
+        if let Some(draft) = &self.draft {
+            ensure!(
+                self.file.is_none() && !self.preview,
+                "Drafts require New Chat or a chat tab."
+            );
+            ensure!(
+                (1..=MAX_DRAFT_BYTES).contains(&draft.len()) && !draft.contains('\0'),
+                "Expected 1 to {MAX_DRAFT_BYTES} bytes of UTF-8 draft text without NUL."
+            );
+        }
         if let Some(choice) = &self.launch {
             ensure!(
                 self.tab.is_none() && self.file.is_none(),
@@ -202,11 +238,14 @@ impl Frame {
         desk: Entity<Desk>,
     ) -> Result<()> {
         let started = Instant::now();
+        let mut draft = self.draft.as_deref().map(FrameDraft::new);
         let mut settled = 0;
         loop {
             app.run_until_parked();
             let ready = app.update_window(handle.into(), |_, window, cx| {
-                let ready = desk.update(cx, |desk, cx| desk.frame_ready(self, window, cx))?;
+                let ready = desk.update(cx, |desk, cx| {
+                    desk.frame_ready(self, draft.as_mut(), window, cx)
+                })?;
                 window.simulate_next_frame(cx);
                 window.refresh();
                 window.draw(cx).clear(cx);
@@ -236,27 +275,32 @@ mod tests {
     use super::*;
     use serde_json::{Value, json};
 
-    #[test]
-    fn renderer_accepts_complete_new_chat_choices_only_without_a_tab() {
-        let dir = tempfile::tempdir().unwrap();
-        let input = json!({
+    fn request(dir: &tempfile::TempDir) -> Value {
+        json!({
             "port":1375, "pid":27, "bootId":"boot", "sidebar":false, "inspector":false,
             "tools":false, "aboveBottom":0, "dark":false, "width":980, "height":670, "scale":1,
             "output":dir.path().join("frame.png"),
             "dimensions":serde_json::from_str::<Value>(include_str!("../../dimensions.json")).unwrap()
-        });
-        let validate =
-            |input: Value| -> Result<()> { serde_json::from_value::<Frame>(input)?.validate() };
-        validate(input.clone()).unwrap();
-        let mut request = input;
+        })
+    }
+
+    fn read(input: &Value) -> Result<Frame> {
+        Frame::read(serde_json::to_vec(input)?.as_slice())
+    }
+
+    #[test]
+    fn renderer_accepts_complete_new_chat_choices_only_without_a_tab() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut request = request(&dir);
+        assert!(read(&request).unwrap().draft.is_none());
         request["launch"] = json!({"harness":"studio","model":"small"});
-        validate(request.clone()).unwrap();
+        read(&request).unwrap();
         request["launch"]["effort"] = json!("max");
-        validate(request.clone()).unwrap();
+        read(&request).unwrap();
         for tab in ["tab", "file"] {
             let mut conflict = request.clone();
             conflict[tab] = json!(uuid::Uuid::nil());
-            assert!(validate(conflict).is_err());
+            assert!(read(&conflict).is_err());
         }
         for choice in [
             json!({"model":"small"}),
@@ -267,7 +311,65 @@ mod tests {
             json!({"harness":"studio","model":"small","setting":"max"}),
         ] {
             request["launch"] = choice;
-            assert!(validate(request.clone()).is_err());
+            assert!(read(&request).is_err());
         }
+    }
+
+    #[test]
+    fn drafts_are_bounded_after_json_unescaping_for_new_chat_and_open_chats() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut input = request(&dir);
+        let text = "\t🌿\r\n\"".repeat(2048);
+        input["draft"] = json!(text);
+        input["launch"] = json!({"harness":"studio","model":"small","effort":"max"});
+        assert_eq!(read(&input).unwrap().draft.as_ref(), Some(&text));
+
+        input["tab"] = json!(uuid::Uuid::nil());
+        assert!(read(&input).is_err());
+        input.as_object_mut().unwrap().remove("launch");
+        assert_eq!(read(&input).unwrap().draft.as_ref(), Some(&text));
+        for invalid in [
+            json!(""),
+            json!(text + "a"),
+            json!("a\0b"),
+            json!(42),
+            Value::Null,
+        ] {
+            input["draft"] = invalid;
+            assert!(read(&input).is_err());
+        }
+    }
+
+    #[test]
+    fn file_frames_cannot_accept_drafts_even_when_previewing_markdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut input = request(&dir);
+        input["file"] = json!(uuid::Uuid::nil());
+        for preview in [false, true] {
+            input["preview"] = json!(preview);
+            read(&input).unwrap();
+            let mut conflict = input.clone();
+            conflict["draft"] = json!("draft");
+            assert!(read(&conflict).is_err());
+        }
+    }
+
+    #[test]
+    fn renderer_rejects_invalid_utf8_and_oversized_streams_without_echoing_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut input = request(&dir);
+        input["draft"] = json!("private!");
+        let mut bytes = serde_json::to_vec(&input).unwrap();
+        let last = bytes.iter().position(|byte| *byte == b'!').unwrap();
+        bytes[last] = 0xff;
+        let error = Frame::read(bytes.as_slice()).err().unwrap();
+        assert!(!format!("{error:#}").contains("private"));
+
+        let mut bytes = serde_json::to_vec(&input).unwrap();
+        bytes.resize(MAX_REQUEST_BYTES + 2, b' ');
+        let mut stream = bytes.as_slice();
+        let error = Frame::read(&mut stream).err().unwrap();
+        assert!(!format!("{error:#}").contains("private"));
+        assert_eq!(stream.len(), 1);
     }
 }
