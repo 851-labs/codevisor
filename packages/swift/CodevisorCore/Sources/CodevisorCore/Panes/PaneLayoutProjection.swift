@@ -1,6 +1,22 @@
 import Foundation
 
 public enum PaneLayoutProjection {
+  @MainActor
+  public static func closePane(
+    _ id: UUID, in state: inout PaneGroupState, workspace: Workspace?, sessions: ProjectListModel
+  ) -> Bool {
+    let selected = state.selectedPaneId == id
+    guard state.closePane(id: id) != nil else { return false }
+    guard selected, let workspace else { return true }
+
+    let agentChats = AgentChatTabs(in: workspace, sessions: sessions)
+    let surviving = Set(state.panes.map(\.id))
+    if let next = agentChats.replacementPaneId(for: id, in: workspace, surviving: surviving) {
+      state.selectPane(id: next)
+    }
+    return true
+  }
+
   public static func flatten(_ workspace: Workspace) -> PaneGroupState {
     let candidates = workspace.centerTabs.flatMap { tab in
       tab.root.allGroups.flatMap(\.state.panes)

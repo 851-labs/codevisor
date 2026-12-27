@@ -66,7 +66,11 @@ extension WorkspaceScreen {
       guard replacement != nil else { return }
     } else {
       replacement = nil
-      guard state.closePane(id: pane.id) != nil else { return }
+      guard
+        PaneLayoutProjection.closePane(
+          pane.id, in: &state, workspace: resolvedWorkspace, sessions: environment.projectList
+        )
+      else { return }
     }
     withAnimation(Motion.listReflow(reduceMotion: accessibilityReduceMotion)) {
       paneBinding.wrappedValue = state

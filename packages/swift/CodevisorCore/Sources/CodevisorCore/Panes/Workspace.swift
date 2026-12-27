@@ -203,8 +203,9 @@ public struct Workspace: Sendable, Equatable, Identifiable {
     allPanes.contains { !$0.kind.isDeviceLocal }
   }
 
-  public mutating func pruneClosedCenterTab(_ tabId: UUID) {
+  public mutating func pruneClosedCenterTab(_ tabId: UUID, agentChats: AgentChatTabs = .none) {
     guard let index = centerTabs.firstIndex(where: { $0.id == tabId }) else { return }
+    let previous = self
     let oldLeaves = centerTabs[index].root.allGroups.map(\.id)
     let oldActiveLeaf = centerTabs[index].activeLeafId
     if let root = centerTabs[index].root.prunedEmptyGroups {
@@ -217,31 +218,18 @@ public struct Workspace: Sendable, Equatable, Identifiable {
     } else {
       centerTabs.remove(at: index)
     }
-    if centerTabs.isEmpty {
-      let replacement = WorkspaceTab.placeholder()
-      centerTabs = [replacement]
-      selectedCenterTabId = replacement.id
-    } else if !centerTabs.contains(where: { $0.id == selectedCenterTabId }) {
-      selectedCenterTabId = Self.replacementTab(afterRemovingAt: index, from: centerTabs).id
+    restoreTabSelection(from: previous, agentChats: agentChats)
+  }
+
+  mutating func restoreTabSelection(from previous: Workspace, agentChats: @autoclosure () -> AgentChatTabs) {
+    if centerTabs.contains(where: { $0.id == previous.selectedCenterTabId }) {
+      selectedCenterTabId = previous.selectedCenterTabId
+      return
     }
-  }
 
-  mutating func selectReplacementForClosedTab(_ closedTabId: UUID, previousTabs: [WorkspaceTab]) {
-    guard !centerTabs.isEmpty, !centerTabs.contains(where: { $0.id == closedTabId }),
-      let oldIndex = previousTabs.firstIndex(where: { $0.id == closedTabId })
-    else { return }
-    let tabs = centerTabs
-    let index =
-      previousTabs[(oldIndex + 1)...].lazy
-      .compactMap { next in tabs.firstIndex(where: { $0.id == next.id }) }
-      .first ?? tabs.count
-    selectedCenterTabId = Self.replacementTab(afterRemovingAt: index, from: tabs).id
-  }
-
-  static func replacementTab(
-    afterRemovingAt index: Int, from tabs: [WorkspaceTab]
-  ) -> WorkspaceTab {
-    index > 0 ? tabs[index - 1] : tabs[0]
+    if centerTabs.isEmpty { centerTabs = [.placeholder()] }
+    let surviving = Set(centerTabs.map(\.id))
+    selectedCenterTabId = agentChats().replacementTabId(in: previous, surviving: surviving) ?? mainTab.id
   }
 
   public func selectionRoute(

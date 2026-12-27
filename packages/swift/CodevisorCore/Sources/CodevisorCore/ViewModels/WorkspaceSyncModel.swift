@@ -86,12 +86,25 @@ public final class WorkspaceSyncModel {
     {
       return .keep
     }
-    if let replacement = active.first { return .selectSession(replacement.id) }
+    if let replacement = replacementChat(in: workspace, active: active) {
+      return .selectSession(replacement)
+    }
     if hasAnchor, workspace.hasOpenNonChatContent,
       repository.workspaceId(forSession: anchorSessionId) == workspaceId
     {
       return .keep
     }
     return .dismiss
+  }
+
+  private func replacementChat(in workspace: Workspace, active: [ChatSession]) -> UUID? {
+    guard !active.isEmpty else { return nil }
+    let ids = Set(active.map(\.id))
+    if let focused = workspace.focusedPane?.chatSessionId, ids.contains(focused) { return focused }
+
+    let tabs = AgentChatTabs(sessions: active)
+    let visible = tabs.listedTabs(of: workspace, openTabId: workspace.selectedCenterTabId)
+    return visible.lazy.flatMap { $0.root.allGroups }.flatMap(\.state.panes)
+      .compactMap(\.chatSessionId).first(where: ids.contains)
   }
 }

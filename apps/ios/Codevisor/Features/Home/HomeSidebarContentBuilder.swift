@@ -238,11 +238,9 @@ struct HomeSidebarContentBuilder {
         )
       )
     }
-    let mainTabId = workspace.mainTab.id
     let openTabId = workspace.id == openWorkspaceId ? workspace.selectedCenterTabId : nil
-    let sessions = environment.projectList
-    for tab in workspace.centerTabs
-    where tab.id == mainTabId || AgentChatTabs.isListed(tab, in: workspace, openTabId: openTabId, sessions: sessions) {
+    let agentChats = AgentChatTabs(in: workspace, sessions: environment.projectList)
+    for tab in agentChats.listedTabs(of: workspace, openTabId: openTabId) {
       for group in tab.root.allGroups {
         for pane in group.state.panes {
           append(pane, owner: tab)

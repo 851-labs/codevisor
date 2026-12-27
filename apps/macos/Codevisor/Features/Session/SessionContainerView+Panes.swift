@@ -164,7 +164,8 @@ extension SessionContainerView {
       })
     else { return }
     let previousActiveLeaf = activeLeafId ?? workspace.selectedCenterTab?.activeLeafId
-    workspace.pruneClosedCenterTab(workspace.centerTabs[tabIndex].id)
+    let agentChats = AgentChatTabs(in: workspace, sessions: environment.projectList)
+    workspace.pruneClosedCenterTab(workspace.centerTabs[tabIndex].id, agentChats: agentChats)
     environment.workspaces.save(workspace)
     store.evictCenterLeaf(workspaceId: workspace.id, leafId: leafId)
     liveCenterTree = workspace.centerTree

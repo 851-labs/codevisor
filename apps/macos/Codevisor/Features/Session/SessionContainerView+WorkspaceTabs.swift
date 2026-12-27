@@ -78,7 +78,7 @@ extension SessionContainerView {
     closingCenterTabId = nil
 
     workspace = selectedWorkspace
-    workspace.pruneClosedCenterTab(tabId)
+    workspace.pruneClosedCenterTab(tabId, agentChats: AgentChatTabs(in: workspace, sessions: environment.projectList))
     for leaf in closing.root.allGroups
     where workspace.centerTabs.allSatisfy({ $0.root.group(id: leaf.id) == nil }) {
       store.evictCenterLeaf(workspaceId: workspace.id, leafId: leaf.id)
