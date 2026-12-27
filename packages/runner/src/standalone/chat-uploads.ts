@@ -86,6 +86,7 @@ export const uploadChatEvents = (options: ChatUploadsOptions): ChatUploads => {
   const idleWaiters: Array<() => void> = []
   let read = journal.confirmed()
   let closed = false
+  const caughtUp = () => pending.size === 0 && journal.appended() <= journal.confirmed()
 
   const queueFor = (chatId: string): ChatQueue => {
     let queue = chats.get(chatId)
@@ -112,8 +113,8 @@ export const uploadChatEvents = (options: ChatUploadsOptions): ChatUploads => {
       pending.delete(seq)
     }
     if (through !== undefined) journal.confirm(through)
-    if (pending.size === 0) for (const resolve of idleWaiters.splice(0)) resolve()
     pump()
+    if (caughtUp()) for (const resolve of idleWaiters.splice(0)) resolve()
   }
 
   const arm = (queue: ChatQueue, delayMs: number): void => {
@@ -214,9 +215,7 @@ export const uploadChatEvents = (options: ChatUploadsOptions): ChatUploads => {
   return {
     outstanding: () => pending.size,
     uploaded: () =>
-      pending.size === 0 && journal.appended() <= journal.confirmed()
-        ? Promise.resolve()
-        : new Promise((resolve) => idleWaiters.push(resolve)),
+      caughtUp() ? Promise.resolve() : new Promise((resolve) => idleWaiters.push(resolve)),
     close: () => {
       closed = true
       for (const queue of chats.values()) queue.timer?.()

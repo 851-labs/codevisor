@@ -191,6 +191,31 @@ describe("chat uploads", () => {
     ])
   })
 
+  it("waits for the whole journal before archiving even when only one event fits in the queue", async () => {
+    const journal = testJournal()
+    const { sent, post } = cloud()
+    await say(journal, "a", "first")
+    await say(journal, "a", "last")
+    await journal.saved()
+    const uploads = uploadChatEvents({
+      journal,
+      post,
+      log: () => undefined,
+      windowMs: 1,
+      maxOutstanding: 1
+    })
+    onTestFinished(uploads.close)
+    const finished = vi.fn()
+    const archived = uploads.uploaded().then(finished)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    sent[0]!.answer({ kind: "committed", through: 1 })
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    expect(finished).not.toHaveBeenCalled()
+    sent[1]!.answer({ kind: "committed", through: 2 })
+    await archived
+    expect(journal.confirmed()).toBe(2)
+  })
+
   it("splits a backlog into bounded batches", async () => {
     const journal = testJournal()
     const { sent, post } = cloud()

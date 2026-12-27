@@ -27,7 +27,7 @@ import { installRunner, runnerPlan, selectRunner } from "./runner-setup.js"
 import { sandboxReach } from "./sandbox-reach.js"
 import { SETUP_HEARTBEAT_MS } from "./setup-lease.js"
 import { stepper } from "./setup-steps.js"
-import { cleanFailedProvision } from "./teardown.js"
+import { cleanFailedProvision, savePackage } from "./teardown.js"
 import { workspaceFor } from "./workspace-recovery.js"
 import { startRequestedAgent } from "./workspace.js"
 
@@ -232,6 +232,13 @@ const finishSetup = async (
     await record.replace({ ...withAgent, ...started })
   }
   const restoring = record.current()
+  if (
+    restoring.runner &&
+    restoring.workspaceId &&
+    (restoring.restoreFrom || restoring.replacingDevice)
+  ) {
+    await deps.services.transcripts?.restoreWorkspace(deps.userId, restoring.workspaceId)
+  }
   if (restoring.restoreFrom !== undefined && !(restoring.runner && restoring.cloudRecovery)) {
     if (restoring.setupAction !== "restored") {
       await restoreFromPackage(
@@ -250,6 +257,11 @@ const finishSetup = async (
       if (restoring.deviceId)
         await deps.services.store.releaseArchive(deps.userId, restoring.id, restoring.deviceId)
     } else if (!restoring.runner) {
+      if (deps.services.runtime.archiveObjects && restoring.hasSavedChats) {
+        const checkpointAt = deps.services.runtime.clock.now()
+        await savePackage(deps, record.current(), reach, true)
+        await record.update({ checkpointAt })
+      }
       await deps.services.store.removeArchive(deps.userId, restoring.restoreFrom)
       await deps.records.remove(restoring.restoreFrom)
     }

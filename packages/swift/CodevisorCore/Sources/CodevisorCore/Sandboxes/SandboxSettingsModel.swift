@@ -17,6 +17,7 @@ public final class SandboxSettingsModel {
   public private(set) var vendors = ServerSandboxVendors()
   public private(set) var providers: [ServerSandboxProvider] = []
   public private(set) var profiles: [ServerSandboxProfile] = []
+  public private(set) var backupFailures: [ServerSandbox] = []
   public private(set) var hosts: [SandboxHost] = []
   public private(set) var hasLoaded = false
   public private(set) var consent: CloudSandboxConsent?
@@ -31,6 +32,7 @@ public final class SandboxSettingsModel {
   public init() {}
 
   public func load(from client: any SandboxClienting, machines: [SandboxMachine]) async {
+    async let sandboxes = try? client.sandboxes()
     async let vendors = try? client.sandboxVendors()
     async let providers = try? client.sandboxProviders()
     async let profiles = try? client.sandboxProfiles()
@@ -39,6 +41,7 @@ public final class SandboxSettingsModel {
     self.providers = await providers ?? self.providers
     self.profiles = await profiles ?? self.profiles
     self.consent = await consent ?? self.consent
+    if let loaded = await sandboxes { backupFailures = loaded.filter { $0.backupError != nil } }
     guard !Task.isCancelled else { return }
     hasLoaded = true
     await loadHosts(on: machines)

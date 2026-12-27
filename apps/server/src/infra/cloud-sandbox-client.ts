@@ -46,6 +46,7 @@ export interface CloudSandboxClient {
     body?: unknown
   ) => Promise<{ readonly status: number; readonly body: unknown }>
   readonly putText: (path: string, text: string) => Promise<void>
+  readonly getBytes: (path: string) => Promise<Uint8Array>
   readonly putBytes: (path: string, bytes: Uint8Array) => Promise<void>
 }
 
@@ -114,6 +115,10 @@ export const makeCloudSandboxClient = (options: {
     exchange,
     putText: async (path, text) => {
       await send("PUT", path, text, "text/plain", uploadTimeoutMs)
+    },
+    getBytes: async (path) => {
+      const response = await send("GET", path, undefined, undefined, uploadTimeoutMs)
+      return new Uint8Array(await response.arrayBuffer().catch(connectionFailure))
     },
     putBytes: async (path, bytes) => {
       const body = new Blob([Uint8Array.from(bytes)])

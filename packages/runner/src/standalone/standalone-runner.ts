@@ -23,7 +23,7 @@ import { openChatBindings } from "./chat-bindings.js"
 import { makeChatCommands } from "./chat-commands.js"
 import { chatInbox, runnerKeys } from "./chat-inbox.js"
 import { chatRecoveryClient } from "./chat-recovery.js"
-import { uploadChatEvents } from "./chat-uploads.js"
+import { uploadChatEvents, type ChatUploads } from "./chat-uploads.js"
 import { claudeInstaller } from "./claude-install.js"
 import { managedProject } from "./managed-project.js"
 import { sessionRoutes, sessionRequest } from "./session-routes.js"
@@ -98,8 +98,18 @@ export const startStandaloneRunner = async (
     sink: delivery.sinkFor,
     log
   })
-  const sessions = sessionRoutes(cloud, commands.configure, managed)
-  const uploads = uploadChatEvents({
+  const sessions = sessionRoutes(
+    cloud,
+    commands.configure,
+    managed && {
+      ...managed,
+      prepareArchive: async () => {
+        await managed.prepareArchive()
+        await uploads.uploaded()
+      }
+    }
+  )
+  const uploads: ChatUploads = uploadChatEvents({
     journal,
     post: sessions.post,
     log

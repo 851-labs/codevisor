@@ -25,6 +25,15 @@ export const realtimeConfig = (
 ): Record<string, unknown> =>
   onlyFor(target, {
     ...base,
+    r2_buckets: [
+      {
+        binding: "SANDBOX_ARCHIVES",
+        bucket_name:
+          target.host === PRODUCTION.host
+            ? "codevisor-sandbox-archives"
+            : "codevisor-sandbox-archives-rehearsal"
+      }
+    ],
     name: target.script,
     routes: customDomains(base, target).map((pattern) => ({ pattern, custom_domain: true })),
     workers_dev: false,

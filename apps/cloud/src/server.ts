@@ -3,6 +3,7 @@ import { serve, type Http2Bindings, type HttpBindings } from "@hono/node-server"
 
 import { cloudApp } from "./app.js"
 import type { CloudEnv } from "./env.js"
+import { archiveObjects } from "./node/archive-objects.js"
 import { backgroundWork } from "./node/background.js"
 import type { NodeServerConfig } from "./node/config.js"
 import { withTrustedEdgeHeaders } from "./node/edge-headers.js"
@@ -51,7 +52,10 @@ const nodeCloudEnv = (
     realtimeSigner,
     realtime: realtimeClient(config.bindings, realtimeSigner, (request) => fetch(request)),
     rateLimitStorage: postgresRateLimitStorage(db),
-    sandboxRuntime: nodeSandboxRuntime(detach)
+    sandboxRuntime: {
+      ...nodeSandboxRuntime(detach),
+      archiveObjects: archiveObjects(config, realtimeSigner)
+    }
   }
 }
 

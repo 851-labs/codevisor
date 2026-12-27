@@ -6,6 +6,7 @@ import { bodyLimit } from "hono/body-limit"
 
 import type { CloudEnv } from "../env.js"
 import { SandboxFailure } from "./errors.js"
+import { restoreInlineBody } from "./inline-archive.js"
 import {
   openSandboxRequest,
   requireConsent,
@@ -54,7 +55,15 @@ sandboxArchiveRoutes.get("/api/sandbox-archives/:sandboxId", (c) =>
     const { caller, services } = await withoutConnectedAgents(c)
     const stored = await services.store.archive(caller.userId, c.req.param("sandboxId"))
     if (stored === undefined) throw new SandboxFailure(404, "No saved package for that sandbox")
-    return c.json({ sealed: stored.sealed })
+    return c.json({
+      sealed: await restoreInlineBody(
+        c.env.DB,
+        services.runtime.archiveObjects,
+        caller.userId,
+        c.req.param("sandboxId"),
+        stored
+      )
+    })
   })
 )
 

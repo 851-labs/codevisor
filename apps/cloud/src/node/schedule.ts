@@ -6,12 +6,14 @@ import type { CloudEnv } from "../env.js"
 import { notifyPluginReports } from "../plugin-reports.js"
 import { forgetEndedWindows } from "../postgres-rate-limit.js"
 import { accountRealtime } from "../realtime.js"
+import { collectArchiveParts } from "../sandboxes/archive-parts.js"
 import {
   SANDBOX_TEND_INTERVAL_MS,
   tendAllSandboxes,
   RUNNER_RECOVERY_INTERVAL_MS,
   recoverDisconnectedRunners
 } from "../sandboxes/schedule.js"
+import { sandboxServices } from "../sandboxes/services.js"
 
 export interface Schedule {
   readonly stop: () => Promise<void>
@@ -39,6 +41,23 @@ export const startSchedule = (env: CloudEnv, intervalMs = REPORT_INTERVAL_MS): S
   }
   const sandboxTimer = setInterval(tend, SANDBOX_TEND_INTERVAL_MS)
   sandboxTimer.unref()
+  let backingUp: Promise<void> | undefined
+  const backups =
+    env.SANDBOX_SECRETS_KEY && env.sandboxRuntime?.archiveObjects
+      ? sandboxServices(env).transcripts
+      : undefined
+  const backUp = () => {
+    if (backups)
+      backingUp ??= backups
+        .savePending()
+        .catch(logFailure)
+        .finally(() => {
+          backingUp = undefined
+        })
+  }
+  const backupTimer = setInterval(backUp, 30_000)
+  backupTimer.unref()
+  backUp()
   let recovering: Promise<void> | undefined
   const recoveryTimer = setInterval(() => {
     recovering ??= recoverDisconnectedRunners(env)
@@ -53,7 +72,8 @@ export const startSchedule = (env: CloudEnv, intervalMs = REPORT_INTERVAL_MS): S
       clearInterval(recoveryTimer)
       clearInterval(timer)
       clearInterval(sandboxTimer)
-      await Promise.all([running, tending, recovering])
+      clearInterval(backupTimer)
+      await Promise.all([running, tending, recovering, backingUp])
     }
   }
 }
@@ -65,6 +85,8 @@ export const runOnce = async (env: CloudEnv): Promise<void> => {
     await notifyPluginReports(env, tx)
     await forgetEndedWindows(tx, Date.now())
   })
+  const objects = env.sandboxRuntime?.archiveObjects
+  if (objects) await collectArchiveParts(env.DB, objects, Date.now())
 }
 
 const scheduleLockId = 4_518_001

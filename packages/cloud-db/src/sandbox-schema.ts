@@ -1,4 +1,13 @@
-import { bigint, index, integer, pgTable, primaryKey, text, uniqueIndex } from "drizzle-orm/pg-core"
+import {
+  bigint,
+  boolean,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  uniqueIndex
+} from "drizzle-orm/pg-core"
 
 import { user } from "./schema.js"
 
@@ -55,12 +64,33 @@ export const sandboxArchive = pgTable(
     userId: owner(),
     sandboxId: text("sandbox_id").notNull(),
     sealed: text("sealed").notNull(),
+    partCount: integer("part_count"),
+    receivedBy: text("received_by").array().notNull().default([]),
     bytes: integer("bytes").notNull(),
     createdAt: epochMilliseconds("created_at").notNull(),
     claimedBy: text("claimed_by"),
     claimedAt: epochMilliseconds("claimed_at")
   },
   (table) => [primaryKey({ columns: [table.userId, table.sandboxId] })]
+)
+
+export const sandboxArchivePart = pgTable(
+  "sandbox_archive_part",
+  {
+    key: text("key").primaryKey(),
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    sandboxId: text("sandbox_id"),
+    chatId: text("chat_id"),
+    digest: text("digest").notNull(),
+    ready: boolean("ready").notNull().default(false),
+    createdAt: epochMilliseconds("created_at").notNull(),
+    archiveAt: epochMilliseconds("archive_at")
+  },
+  (table) => [
+    uniqueIndex("sandbox_archive_part_owner").on(table.userId, table.sandboxId, table.digest),
+    uniqueIndex("sandbox_archive_part_chat").on(table.userId, table.chatId, table.digest),
+    index("sandbox_archive_part_created").on(table.createdAt)
+  ]
 )
 
 export const sandboxDevice = pgTable(

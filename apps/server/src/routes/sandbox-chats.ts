@@ -1,3 +1,4 @@
+import { open } from "node:fs/promises"
 import { homedir } from "node:os"
 
 import {
@@ -141,7 +142,8 @@ const savedChat = async (
   const files: Array<FileMetadata> = []
   for (const fileId of await run(services.db.listChatFileIds(session.id))) {
     const file = await run(services.db.getFileMetadata(fileId))
-    if (file !== undefined) files.push(file)
+    if (file === undefined) throw new HttpFailure(404, `Missing chat attachment: ${fileId}`)
+    files.push(file)
   }
   const resume = await savedResumeOf({ auth: services.auth, home: homedir() }, session)
   return {
@@ -171,8 +173,17 @@ const fileChunk = async (
   const file = await run(services.db.getFileMetadata(action.fileId))
   if (file === undefined) throw new HttpFailure(404, `File not found: ${action.fileId}`)
 
-  const bytes = await services.attachments.read(file)
-  return { data: bytes.subarray(action.offset, action.offset + action.length).toString("base64") }
+  if (action.offset === 0 && !(await services.attachments.verify(file))) {
+    throw new HttpFailure(409, `Missing or damaged chat attachment: ${file.name}`)
+  }
+  const handle = await open(services.attachments.objectPath(file.sha256), "r")
+  try {
+    const length = Math.min(action.length, Math.max(0, file.sizeBytes - action.offset))
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, action.offset)
+    return { data: buffer.subarray(0, bytesRead).toString("base64") }
+  } finally {
+    await handle.close()
+  }
 }
 
 const restoreChat = async (

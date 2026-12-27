@@ -38,20 +38,3 @@ export const ensureAgentCheckout = async (root: string, chatId: string, cwd: str
   const args = refs.includes(local) ? [cwd, branch] : ["-b", branch, cwd, base]
   await runGit("agent-worktree", ["worktree", "add", ...args], root)
 }
-
-export const checkAgentWorktrees = async (root: string) => {
-  const canonical = await realpath(root)
-  for (const path of await worktrees(root)) {
-    if (!path.startsWith(canonical + "-worktrees/")) continue
-    const changes = await runGit(
-      "agent-changes",
-      ["status", "--porcelain", "--untracked-files=normal"],
-      path
-    )
-    if (changes)
-      throw new HttpFailure(
-        409,
-        "Please commit and push changes in the agent worktree before archiving this sandbox."
-      )
-  }
-}

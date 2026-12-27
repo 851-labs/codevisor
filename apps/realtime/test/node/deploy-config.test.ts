@@ -20,6 +20,7 @@ describe("Worker configs for a deploy", () => {
     expect(base.routes[0]).toEqual({ pattern: "cloud.codevisor.dev", custom_domain: true })
     expect(realtimeConfig(base, PRODUCTION, vars)).toMatchObject({
       name: "codevisor-cloud",
+      r2_buckets: [{ binding: "SANDBOX_ARCHIVES", bucket_name: "codevisor-sandbox-archives" }],
       routes: base.routes,
       workers_dev: false,
       vars: {
@@ -42,6 +43,9 @@ describe("Worker configs for a deploy", () => {
       expect(text).toContain("realtime-rehearsal.codevisor.dev")
     }
     expect(realtimeConfig(base, REHEARSAL, vars)).toMatchObject({
+      r2_buckets: [
+        { binding: "SANDBOX_ARCHIVES", bucket_name: "codevisor-sandbox-archives-rehearsal" }
+      ],
       vars: { FORWARD_MCP_TO: "https://codevisor-mcp-rehearsal.fly.dev" }
     })
     expect(() =>

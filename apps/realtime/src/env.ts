@@ -6,6 +6,7 @@ export interface CloudFetcher {
 }
 
 export interface RealtimeBindings {
+  readonly SANDBOX_ARCHIVES?: R2Bucket
   readonly USER_HUB: DurableObjectNamespace<UserHub>
   readonly REALTIME_DIRECTORY: DurableObjectNamespace<RealtimeDirectory>
   readonly CLOUD?: CloudFetcher

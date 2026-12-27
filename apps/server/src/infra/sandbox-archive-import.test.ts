@@ -44,7 +44,7 @@ const sealed = (payload: SandboxArchivePayload) =>
     )
   )
 
-const machine = async (packaged: string, projects = ["project-1"]) => {
+const machine = async (packaged: string, projects = ["project-1"], canRetainChats = false) => {
   const dataDir = await mkdtemp(join(tmpdir(), "archive-import-"))
   onTestFinished(() => rm(dataDir, { recursive: true, force: true }))
   const calls: string[] = []
@@ -52,6 +52,9 @@ const machine = async (packaged: string, projects = ["project-1"]) => {
   const kept: ArchivedWorkspace[] = []
   const deps = {
     cloud: {
+      getBytes: async () => {
+        throw new Error("Unexpected part")
+      },
       identity: async () => ({
         serverUrl: "https://cloud.test",
         deviceId: "mac",
@@ -62,7 +65,12 @@ const machine = async (packaged: string, projects = ["project-1"]) => {
       request: async (method: string, path: string) => {
         calls.push(`${method} ${path}`)
         if (path === "/api/sandboxes") return [archived]
-        if (path.endsWith("/claim")) return { sealed: packaged, bytes: packaged.length }
+        if (path.endsWith("/claim?format=2&intent=import"))
+          return {
+            sealed: packaged,
+            bytes: packaged.length,
+            ...(canRetainChats ? { canRetainChats, createdAt: 42 } : {})
+          }
         return undefined
       }
     },
@@ -85,6 +93,23 @@ const machine = async (packaged: string, projects = ["project-1"]) => {
 }
 
 describe("turning a destroyed sandbox's sealed package into an archived workspace", () => {
+  it("retains old chat packages after import and keeps Git bundles off object storage", async () => {
+    const payload = {
+      format: 1 as const,
+      sandboxId: archived.id,
+      workspaceId: "workspace-1",
+      chatFiles: [{ path: "manifest.json", data: "e30=" }]
+    }
+    const chats = await machine(sealed({ ...payload, work: { branch: "main" } }), undefined, true)
+    expect(await importSandboxArchives(chats.deps)).toBe(1)
+    expect(chats.calls.at(-1)).toBe(
+      "POST /api/machine/sandbox-archives/sandbox-1/received?version=42&legacy=chats"
+    )
+    const bundle = await machine(sealed({ ...payload, work }), undefined, true)
+    expect(await importSandboxArchives(bundle.deps)).toBe(1)
+    expect(bundle.calls.at(-1)).toBe("DELETE /api/machine/sandbox-archives/sandbox-1?version=42")
+  })
+
   it("leaves checkpoints that Cloud can recover alone", async () => {
     const mac = await machine("")
     const request = mac.deps.cloud.request

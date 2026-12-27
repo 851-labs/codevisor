@@ -159,6 +159,29 @@ Tart and Apple containers over its realtime connection.
   can read legacy archives with a device handoff. Cloud rejects new runner
   archive uploads. Full-server background saves include only chat data.
   Transcripts and tool output can contain code.
+- **Sandbox chat backups.** The realtime Worker binds the private R2 bucket
+  `codevisor-sandbox-archives` as `SANDBOX_ARCHIVES`. Rehearsal uses the
+  separate `codevisor-sandbox-archives-rehearsal` bucket. Keep public access
+  and automatic object expiry off. Cloud uses its internal realtime token
+  and forwarding secret. Local Wrangler uses local storage.
+  Managed chats stay available in Postgres. Scheduled cloud work saves
+  existing and changed runner transcripts to R2 in encrypted pages, including
+  prompts, messages, tool bodies and session state. Keep earlier versions
+  of `SANDBOX_SECRETS_KEY` available when rotating keys. Before releasing a
+  runner, Cloud waits for pending saves. On restore, Cloud can recover missing
+  transcript rows before reconnecting the chats.
+  Updated full servers encrypt files in 4 MiB pieces and reuse uploaded
+  pieces. The device-sealed package in Postgres contains the file index,
+  decryption keys and pushed branch name. A Mac acknowledges the version it
+  imported and leaves the backup available to other authorized devices.
+  An updated Mac can also migrate a single-request package after decrypting
+  it and confirming that it contains only chat files and optional branch
+  metadata. Cloud splits the original ciphertext and preserves all original
+  recipients. Legacy Git bundles stay on the existing device handoff path.
+  Both paths publish only complete uploads. Failed saves preserve the
+  last published copy. Cleanup removes retired objects and uploads abandoned
+  for a day. No repository checkout, unpushed commits or working tree is
+  included in a new backup.
 - **Recovery** waits for the provider to report the sandbox gone and the
   previous device to go offline. Maintenance replaces a live workspace.
   Idle workspaces wait for wake. A fresh machine clones the repository,
