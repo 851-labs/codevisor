@@ -35,6 +35,18 @@ impl Desk {
             catalog.section(title, entries);
         }
 
+        if self.bots.is_none()
+            && let Some(ws) = self.workspace().filter(|ws| ws.is_archived)
+            && let Some(edit) = self.restore_target(&ws.id, cx)
+        {
+            catalog.section(
+                workspace_title(ws),
+                [(
+                    Choice::new("Restore Workspace", I::ArchiveRestore),
+                    Target::Restore(Box::new(edit)),
+                )],
+            );
+        }
         self.pane_commands(&mut catalog, window, cx);
         catalog.section("Chat", self.rename_chat_command(cx));
         if self.layout().is_some() {

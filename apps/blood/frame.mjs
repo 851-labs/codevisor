@@ -226,6 +226,14 @@ export async function frameData(values, navigation, open, input = process.stdin)
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
   }
+  if (values.tab?.startsWith("archive:")) {
+    const allowed = new Set([...sharedFlags, "no-build", "tab"])
+    if (
+      !singleFlag(values.worktree) ||
+      Object.keys(values).some((flag) => !allowed.has(flag) && values[flag] != null)
+    )
+      throw new Error("Open a read-only archived tab with --worktree and --tab alone.")
+  }
   if (values.rename) {
     validateRename(values)
     const tab = selectedTab(values, navigation)

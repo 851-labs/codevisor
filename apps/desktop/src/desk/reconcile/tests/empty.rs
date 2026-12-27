@@ -85,6 +85,35 @@ fn selecting_after_sync_ignores_unsupported_records_without_mutating_them() {
 }
 
 #[test]
+fn an_archived_empty_tab_can_be_selected_beside_a_chat_without_creating_a_picker() {
+    let mut nav = workspace("code", false);
+    let mut state = selected();
+    let side = &mut nav.panes[1];
+    side.pane_type = "new-tab".into();
+    side.resource_kind = None;
+    side.resource_id = None;
+    nav.workspaces[0].is_archived = true;
+    sync(&mut state, &mut nav);
+    let layout = state.layouts.get_mut("code").unwrap();
+    assert_eq!(layout.focus, "primary");
+    layout.select("side");
+    assert_eq!(layout.focus, "side");
+    sync(&mut state, &mut nav);
+    assert_eq!(state.layouts["code"].active().unwrap().first(), "side");
+    assert!(state.local_tabs.is_empty());
+
+    nav.workspaces[0].is_archived = false;
+    sync(&mut state, &mut nav);
+    assert!(
+        !state.layouts["code"]
+            .tabs
+            .iter()
+            .any(|tab| tab.contains("side"))
+    );
+    assert!(state.local_tabs.is_empty());
+}
+
+#[test]
 fn last_real_pane_removed_gets_a_fresh_picker_but_deletion_drops_the_workspace() {
     let mut nav = workspace("code", false);
     nav.panes.truncate(1);

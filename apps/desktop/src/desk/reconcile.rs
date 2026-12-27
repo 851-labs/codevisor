@@ -207,6 +207,13 @@ pub(super) fn supported(pane: &Pane) -> bool {
     }
 }
 
+fn archived_empty_tab(ws: &Workspace, pane: &Pane) -> bool {
+    ws.is_archived
+        && pane.provider_id == "codevisor"
+        && pane.pane_type == "new-tab"
+        && !pane.id.trim().is_empty()
+}
+
 #[derive(Default)]
 struct Tabs<'a> {
     panes: Vec<&'a Pane>,
@@ -233,7 +240,7 @@ fn reconcile_layouts(
         let Some(ws) = workspaces.get(pane.workspace_id.as_str()) else {
             continue;
         };
-        if !supported(pane) {
+        if !supported(pane) && !archived_empty_tab(ws, pane) {
             continue;
         }
         let tabs = panes.entry(&pane.workspace_id).or_default();

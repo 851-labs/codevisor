@@ -155,7 +155,7 @@ fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
         } else { "Loading conversation…" }
         reader_status(s.colors, status, mut v)
     }
-    if s.reader.reply is .Some(reply) && reply.ok {
+    if !is_archive(s) && s.reader.reply is .Some(reply) && reply.ok {
         if !s.link_target.is_empty() { link_actions(s.colors, mut v, s.link_target, width) }
         chat_dock(s, reply, width, mut v)
     }

@@ -1,6 +1,12 @@
 pub(super) mod activity;
 mod drag;
 mod elapsed;
+#[cfg(all(
+    debug_assertions,
+    feature = "ui-frames",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod frame;
 mod git;
 mod groups;
 mod headings;

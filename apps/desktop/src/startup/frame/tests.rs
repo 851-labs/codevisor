@@ -1,3 +1,4 @@
+mod archive;
 mod info;
 mod palette;
 mod rename;

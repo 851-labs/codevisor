@@ -9,15 +9,22 @@ namespace codevisor
 
 @derive(Copy) struct WorkspaceRows {
     expanded: bool
+    archived: bool = false
     visible: bool
     selected: Option<u64>
 }
 
 fn WorkspaceRows.shows(rows: WorkspaceRows, j: u64) -> bool {
-    rows.expanded || rows.selected == .Some(j)
+    !rows.archived && (rows.expanded || rows.selected == .Some(j))
 }
 
 fn workspace_rows(s: State, i: u64) -> WorkspaceRows {
+    let w = s.navigation.workspaces[i]
+    if w.archived {
+        let expanded = s.archive_limit > 0
+        let visible = s.workspace == .Some(i) || (expanded && w.archive_rank <= s.archive_limit)
+        return WorkspaceRows { expanded, archived: true, visible, selected: .None }
+    }
     let key = workspace_section(s.navigation, i)
     let expanded = for item in s.collapsed {
         if item == key { break false }
@@ -28,6 +35,10 @@ fn workspace_rows(s: State, i: u64) -> WorkspaceRows {
 
 fn toggle_section(mut s: State, key: str) {
     if key.is_empty() || s.menu != .Closed || s.bots { return }
+    if key == "archived" {
+        s.archive_limit = if s.archive_limit == 0 { ARCHIVE_PAGE } else { 0 }
+        return
+    }
     for i in 0..s.collapsed.len() {
         if s.collapsed[i] == key {
             let _ = s.collapsed.remove(i) ?? ""
@@ -108,7 +119,7 @@ fn navigation_keys(s: State, visible: bool, mut v: ui.View<Msg>) {
 }
 
 priv fn sidebar_step(s: State, next: bool) -> Stop {
-    let current = Stop { workspace: s.workspace, tab: s.tab }
+    let current = Stop { workspace: s.workspace, tab: if is_archive(s) { .None } else { s.tab } }
     let last = Stop {}
     let found = s.workspace is .None
     for i in workspace_order(s.navigation) {

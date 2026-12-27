@@ -27,6 +27,10 @@ The launcher reads the checkout's server port record and verifies the local proc
 
 Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It shows attachments on user messages and omits live generation, raw tool output and attributed messages. Opening a delivered image requests its contents after rechecking the chat, message and attachment. The default worktree connection is read-only.
 
+Expand **Archived** to browse local project archives, ten at a time. The list includes up to 128 recent workspaces and 64 tabs per workspace. Select a row for its main tab, then use Command-1 through Command-9 or search for a tab in Command-K. Chat history is read-only even with `--live`. Terminals stay stopped and other files remain closed. Blood rechecks the archive and machine when opening a tab.
+
+Use `node apps/blood/dev.mjs frame --worktree --tab "archive:$PANE_ID" --output tmp/evidence/archive-blood.png` to capture an archived tab. The identifier is the original pane UUID. Use `run` in place of `frame` and omit the output flag to open it interactively.
+
 Select Bots to browse this worktree’s local conversations. Use ⌘⌥↑ or ⌘⌥↓ to change conversations and ⌘R to reload the list and selected conversation. The preview includes up to 32 delivered messages, with quoted text and filenames. Select a thread summary to read the exchange, then use Back or Escape to return. Load earlier messages at the top of a thread. Blood keeps up to 512 messages within its 1 MiB limit for the current thread. Each active home keeps its own Message draft and staged files until you quit. Threads and archived bots are read-only. Switching back to Code restores your previous workspace and draft.
 
 Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold text, inline code and fenced code. Use Copy in a code block to copy its contents without the fences. Syntax coloring covers common keywords, strings and comments in a subset of languages.

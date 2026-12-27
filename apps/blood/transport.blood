@@ -258,6 +258,10 @@ fn request(mut s: State) {
         return
     }
     let .Some(i) = s.workspace else { return }
+    if s.navigation.workspaces[i].archived {
+        if archived_tab(s.navigation.workspaces[i], s.tab) is .Some(tab) { s.reader.wanted = tab.id.clone() }
+        return
+    }
     if s.tab is .Some(j) {
         let tab = s.navigation.workspaces[i].tabs[j]
         if tab.kind == "file" || tab.kind == "chat" {

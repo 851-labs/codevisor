@@ -1,6 +1,107 @@
 import { detailKey } from "./activity.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
+const messageId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
+const messageLimit = 32
+const textBudget = 65536
+const sessionFields = ["id", "serverId", "projectId", "workspaceId", "createdAt"]
+const archiveFields = ["archivedAt", "agentSessionId", "harnessId", "harnessAccountId", "origin"]
+
+export function conversation(expected, page) {
+  const session = verifiedSession(expected, page)
+  if (session.archivedAt || session.isArchived) throw new Error("Chat identity changed")
+
+  const lines = conversationLines(page.items, liveLine)
+  bindQuotes(lines)
+  return { route: session.id, ok: true, lines, ...sessionOptions(session, page.stateUpdates) }
+}
+
+export function archivedConversation(expected, page) {
+  const session = verifiedSession(expected, page)
+  if (!sameArchive(expected, session)) throw new Error("Archived chat identity changed")
+  return conversationLines(page.items, archivedLine)
+}
+
+function verifiedSession(expected, page) {
+  const session = page?.session
+  if (!session || sessionFields.some((key) => session[key] !== expected[key]))
+    throw new Error("Chat identity changed")
+  if (!Array.isArray(page.items) || page.items.some((item) => item?.sessionId !== session.id))
+    throw new Error("Chat identity changed")
+  return session
+}
+
+function sameArchive(expected, session) {
+  return (
+    expected.isArchived === true &&
+    session.isArchived === true &&
+    typeof expected.archivedAt === "string" &&
+    expected.archivedAt.length > 0 &&
+    typeof expected.agentSessionId === "string" &&
+    expected.agentSessionId.trim() !== "" &&
+    archiveFields.every((key) => session[key] === expected[key])
+  )
+}
+
+function conversationLines(items, project) {
+  const lines = []
+  let budget = textBudget
+  for (const item of items.slice(-messageLimit).toReversed()) {
+    const files = userFiles(item)
+    if (!readable(item, files)) continue
+    budget -= Buffer.byteLength(item.text)
+    if (budget < 0) break
+
+    const line = project(item, files)
+    if (line) lines.unshift(line)
+  }
+  return lines
+}
+
+function liveLine(item, files) {
+  const line = messageLine(item, item.text.toWellFormed())
+  if (!line) return undefined
+
+  if (files.length) line.files = files
+  if (typeof item.id === "string" && messageId.test(item.id)) line.message = item.id.toLowerCase()
+  if (line.user && typeof item.messageId === "string" && messageId.test(item.messageId))
+    line.outgoing = item.messageId.toLowerCase()
+  const detail = detailKey(item)
+  if (detail) line.detail = detail
+  return line
+}
+
+function archivedLine(item, files) {
+  const line = messageLine(item, archivedText(item.text))
+  if (!line) return undefined
+
+  if (files.length) line.files = files.map(({ name }) => ({ id: "", name, image: false }))
+  if (line.quotes) {
+    line.quotes = line.quotes.map(({ start, end, label: text }) => ({ start, end, label: text }))
+  }
+  return line
+}
+
+function archivedText(text) {
+  const link = /!?\[([^[\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/gu
+  return text
+    .toWellFormed()
+    .replace(link, (_, title) => title || "Link")
+    .replaceAll("](", "] (")
+}
+
+function messageLine(item, raw) {
+  const user = item.role === "user"
+  const { text, quotes } = user ? prompt(raw) : { text: raw }
+  if (/<\/?codevisor-quote/i.test(text)) return undefined
+
+  const line = { user, text, seconds: elapsed(item) }
+  if (quotes?.length) line.quotes = quotes
+  const apps = pluginLabels(item)
+  if (apps.length) line.apps = apps.map(({ title, tool }) => ({ title, tool }))
+  return line
+}
+
 function userFiles(item) {
   if (
     item.role !== "user" ||
@@ -47,8 +148,6 @@ function readable(item, files) {
     )
   )
 }
-
-const messageId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 
 function prompt(source) {
   const tags =
@@ -150,44 +249,4 @@ function sessionOptions(session, updates) {
     model: current("model"),
     effort: current("thought_level")
   }
-}
-
-export function conversation(expected, page) {
-  const session = page.session
-  if (
-    !session ||
-    session.archivedAt ||
-    session.isArchived ||
-    ["id", "serverId", "projectId", "workspaceId", "createdAt"].some(
-      (k) => session[k] !== expected[k]
-    ) ||
-    !Array.isArray(page.items) ||
-    page.items.some((item) => item.sessionId !== session.id)
-  )
-    throw new Error("Chat identity changed")
-  const lines = []
-  let budget = 65536
-  for (const item of page.items.slice(-32).toReversed()) {
-    const files = userFiles(item)
-    if (!readable(item, files)) continue
-    budget -= Buffer.byteLength(item.text)
-    if (budget < 0) break
-    const user = item.role === "user"
-    const raw = item.text.toWellFormed()
-    const { text, quotes } = user ? prompt(raw) : { text: raw }
-    if (/<\/?codevisor-quote/i.test(text)) continue
-    const line = { user, text, seconds: elapsed(item) }
-    if (files.length) line.files = files
-    if (typeof item.id === "string" && messageId.test(item.id)) line.message = item.id.toLowerCase()
-    if (user && typeof item.messageId === "string" && messageId.test(item.messageId))
-      line.outgoing = item.messageId.toLowerCase()
-    if (quotes?.length) line.quotes = quotes
-    const apps = pluginLabels(item)
-    if (apps.length) line.apps = apps.map(({ title, tool }) => ({ title, tool }))
-    const detail = detailKey(item)
-    if (detail) line.detail = detail
-    lines.unshift(line)
-  }
-  bindQuotes(lines)
-  return { route: session.id, ok: true, lines, ...sessionOptions(session, page.stateUpdates) }
 }

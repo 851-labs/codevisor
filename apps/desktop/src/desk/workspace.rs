@@ -4,7 +4,7 @@ mod edit;
 mod focus;
 pub(super) use focus::{FocusRequest, OpenFocus};
 mod missing;
-pub(super) use edit::Archives;
+pub(super) use edit::{Archives, WorkspaceEdit};
 pub(super) use missing::Reset;
 mod review;
 pub(super) use checkout::Checkout;

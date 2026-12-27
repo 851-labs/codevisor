@@ -36,7 +36,7 @@ priv fn work_index(a: Activity, key: str) -> Option<u64> {
 }
 
 fn toggle_activity(mut s: State, key: str) {
-    if key.is_empty() { return }
+    if is_archive(s) || key.is_empty() { return }
     let .Some(page) = s.reader.reply else { return }
     if page.route != s.reader.wanted || !page.ok { return }
     let found = false

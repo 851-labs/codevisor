@@ -1,4 +1,5 @@
 import { activityTarget, readActivity } from "./activity.mjs"
+import { archiveViews, readArchive } from "./archives.mjs"
 import { botDirectory } from "./bots.mjs"
 import { conversation } from "./conversation.mjs"
 import { following } from "./delivery.mjs"
@@ -255,6 +256,8 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
       post: (path, body) => write("POST", path, body)
     })
   }
+  const archives = archiveViews(after, navigation)
+  const archived = archives.workspaces.map((row, index) => ({ ...row, archive_rank: index + 1 }))
   const delivery = actions?.delivery
   const models = frame
     ? undefined
@@ -297,6 +300,11 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     return read(record.port, "sessions/" + expected.id)
   })
   async function open(id) {
+    if (id.startsWith("archive:")) {
+      const expected = archives.routes.get(id)
+      if (!expected) throw new Error("Archived tab unavailable")
+      return readArchive(expected, after, checkedRead)
+    }
     if (id === "@bots") return bots.load()
     if (id.startsWith("bot:")) return bots.open(id)
     if (/^(?:info|media|links):bot:/.test(id)) return bots.panel(id)
@@ -370,7 +378,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     return read(record.port, "browser/state/favicons/" + reference, 192 * 1024)
   }
   return {
-    snapshot: view,
+    snapshot: { ...view, workspaces: [...view.workspaces, ...archived] },
     files,
     verify: checkMachine,
     picture: pictures.load,

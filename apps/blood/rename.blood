@@ -37,7 +37,7 @@ fn rename_allows(m: Msg) -> bool {
 fn rename_command(s: State, mut items: Vec<CommandChoice>) {
     let .Some(i) = s.workspace else { return }
     let w = s.navigation.workspaces[i]
-    if s.bots || !w.rename || w.id.is_empty() || w.name.is_empty() { return }
+    if s.bots || w.archived || !w.rename || w.id.is_empty() || w.name.is_empty() { return }
     items.push(CommandChoice {
         group: w.name.clone(), title: "Rename Workspace…", glyph: "pencil"
         target: .Rename, owner: w.id.clone(), alias: "Edit name"
@@ -48,7 +48,7 @@ fn begin_rename(mut s: State, owner: str, origin: ui.Id, mut cmds: ui.Cmds<Msg>)
     if s.menu != .Closed || s.bots || owner.is_empty() || rename_queued(s) { return }
     let .Some(i) = s.workspace else { return }
     let w = s.navigation.workspaces[i]
-    if !w.rename || w.id != owner || w.name.is_empty() { return }
+    if w.archived || !w.rename || w.id != owner || w.name.is_empty() { return }
     let input = ui.TextField {}
     input.set(w.name)
     input.select_all()
