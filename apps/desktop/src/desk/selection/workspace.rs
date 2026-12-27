@@ -49,13 +49,7 @@ impl Desk {
             self.selection.workspace_notice = None;
         }
         self.workspace_offers = offers;
-        if let Some(picker) = self
-            .overlay
-            .as_ref()
-            .and_then(crate::overlay::Overlay::palette_picker)
-        {
-            picker.update(cx, |_, cx| cx.emit(crate::picker::RefreshWorkspaces));
-        }
+        self.refresh_palette_workspaces(cx);
         cx.notify();
     }
 

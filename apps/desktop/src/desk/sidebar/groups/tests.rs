@@ -202,15 +202,56 @@ fn a_collapsed_list_keeps_the_selected_child_in_its_place_without_exposing_other
     assert_eq!(rows.next().unwrap().depth, 0);
 }
 
-#[test]
-fn quiet_children_hide_forks_attach_to_shown_ancestor_and_detaching_removes_the_link() {
-    let (mut nav, mut state, _, _) = fixture(5);
+fn forks_of_quiet_child(count: usize) -> (Navigation, ServerState, Sections, Machine) {
+    let (mut nav, state, sections, machine) = fixture(2 + count);
     nav.sessions[1].created_by_agent_id = Some("s0".into());
     nav.sessions[1].created_by_agent_machine_id = Some("host".into());
-    for session in &mut nav.sessions[2..5] {
+    for session in &mut nav.sessions[2..] {
         session.forked_from_agent_id = Some("s1".into());
         session.forked_from_agent_machine_id = Some("host".into());
     }
+    (nav, state, sections, machine)
+}
+
+#[test]
+fn a_pinned_user_fork_ignores_a_stale_pin_on_its_quiet_parent() {
+    let (nav, mut state, sections, machine) = forks_of_quiet_child(1);
+    state.pinned = ["1".into(), "2".into()].into();
+
+    for (selected, main) in [(None, vec!["0"]), (Some("1"), vec!["0", "1"])] {
+        state.selected = selected.map(str::to_owned);
+        let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+
+        assert_eq!(list.groups[0].id, Id::Pinned);
+        assert_eq!(ids(&list.groups[0]), ["2"]);
+        assert_eq!(list.active_sections(), [vec!["2"], main]);
+        assert!(!list.tree.can_pin("host", "1"));
+    }
+}
+
+#[test]
+fn a_detached_pinned_parent_keeps_its_pinned_fork_nested_until_archived() {
+    let (mut nav, mut state, sections, machine) = forks_of_quiet_child(1);
+    state.pinned = ["1".into(), "2".into()].into();
+    nav.sessions[1].is_detached = true;
+
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    assert_eq!(list.groups[0].id, Id::Pinned);
+    assert_eq!(ids(&list.groups[0]), ["1"]);
+    assert_eq!(list.active_sections(), [vec!["1", "2"], vec!["0"]]);
+
+    nav.workspaces[1].is_archived = true;
+    let list = Listing::new(&nav, &state, &sections, &machine, PAGE);
+    assert_eq!(list.groups[0].id, Id::Pinned);
+    assert_eq!(ids(&list.groups[0]), ["2"]);
+    let archive = list.groups.last().unwrap();
+    assert_eq!(archive.id, Id::Archive);
+    assert_eq!(ids(archive), ["1"]);
+}
+
+#[test]
+fn quiet_children_hide_forks_attach_to_shown_ancestor_and_detaching_removes_the_link() {
+    let (mut nav, mut state, _, _) = forks_of_quiet_child(3);
     nav.sessions[3].is_detached = true;
     nav.sessions[4].forked_from_agent_machine_id = Some("wrong".into());
     let rows = |state: &ServerState| {

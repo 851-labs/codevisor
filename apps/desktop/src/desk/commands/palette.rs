@@ -13,6 +13,7 @@ mod refresh;
 
 pub(super) enum Target {
     Command(Command),
+    Pin(crate::desk::sidebar::WorkspacePin),
     Rename(String),
     RenameChat(String),
     Inspector(InspectorTab),
@@ -38,7 +39,8 @@ impl Target {
             Self::Command(command) => command.supported_on_runner(),
             Self::Rename(_) | Self::Pane(..) => false,
             Self::Inspector(tab) => tab.supported_on_runner(),
-            Self::RenameChat(_)
+            Self::Pin(_)
+            | Self::RenameChat(_)
             | Self::Document(_)
             | Self::Workspace(_)
             | Self::Reconnect(_)
@@ -210,6 +212,11 @@ impl Desk {
                     self.perform(*command, window, cx);
                 }
             }
+            Target::Pin(pin) => {
+                if self.menu_state(cx).allows(Command::Pin) {
+                    pin.activate(self, window, cx);
+                }
+            }
             Target::RenameChat(id) => self.rename_chat(id, window, cx),
             Target::Rename(id) => {
                 if self.nav.workspace(id).is_some_and(|ws| !ws.is_archived) {
@@ -297,7 +304,9 @@ mod tests {
             "Workspace",
             [
                 item(Target::Rename("ws".into())),
-                item(Target::Command(Command::Pin)),
+                item(Target::Pin(crate::desk::sidebar::WorkspacePin::sample(
+                    false,
+                ))),
                 item(Target::Command(Command::Archive)),
             ],
         );
@@ -338,7 +347,8 @@ mod tests {
         let pick = |index| Target::selected(&catalog.targets, &Pick::Selected(index), true);
         assert!(matches!(pick(0), Some(Target::RenameChat(id)) if id=="chat"));
         assert!(Target::selected(&catalog.targets, &Pick::Selected(0), false).is_none());
-        assert!(matches!(pick(1), Some(Target::Command(Command::Pin))));
+        assert!(matches!(pick(1), Some(Target::Pin(pin)) if !pin.was_pinned));
+        assert!(Target::selected(&catalog.targets, &Pick::Selected(1), false).is_none());
         assert!(matches!(pick(2), Some(Target::Command(Command::Archive))));
         assert!(matches!(pick(3), Some(Target::Command(Command::NewChat))));
         assert!(matches!(pick(4), Some(Target::Command(Command::Settings))));

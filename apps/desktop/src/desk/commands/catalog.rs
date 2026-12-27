@@ -1,11 +1,11 @@
 use super::{
     Command::*,
     Desk, Direction,
-    destinations::{quiet, workspace_title},
+    destinations::workspace_title,
     palette::{Catalog, Entry, Target, command},
 };
 use crate::{
-    desk::panels::Side,
+    desk::{panels::Side, sidebar::WorkspacePin},
     picker::{Choice, Glyph},
 };
 use desktop_inspector::InspectorTab;
@@ -26,8 +26,7 @@ impl Desk {
         let state = self.menu_state(cx);
         let workspace = self.workspace().filter(|ws| !ws.is_archived);
         let active = workspace.filter(|_| self.bots.is_none()).map(|ws| {
-            let pin =
-                (!quiet(self.nav.main_session(ws))).then(|| self.state.pinned.contains(&ws.id));
+            let pin = WorkspacePin::active(self, ws, cx);
             (workspace_title(ws), workspace_commands(&ws.id, pin, cx))
         });
         let sidebar = self.panels.visible(Side::Sidebar, &self.state);
@@ -121,15 +120,19 @@ fn panel_toggle(side: Side, visible: bool, cx: &App) -> Entry {
     (item.alias(alias), target)
 }
 
-fn workspace_commands(id: &str, pin: Option<bool>, cx: &App) -> Vec<Entry> {
+pub(super) fn pin_choice(pinned: bool, cx: &App) -> Choice {
+    let (title, icon) = if pinned {
+        ("Unpin Workspace", I::PinOff)
+    } else {
+        ("Pin Workspace", I::Pin)
+    };
+    super::palette::choice(&Pin, title, icon, cx)
+}
+
+fn workspace_commands(id: &str, pin: Option<WorkspacePin>, cx: &App) -> Vec<Entry> {
     let mut entries = Vec::new();
-    if let Some(pinned) = pin {
-        let (title, icon) = if pinned {
-            ("Unpin Workspace", I::PinOff)
-        } else {
-            ("Pin Workspace", I::Pin)
-        };
-        entries.push(command(Pin, title, icon, cx));
+    if let Some(pin) = pin {
+        entries.push((pin_choice(pin.was_pinned, cx), Target::Pin(pin)));
     }
     entries.push((
         Choice::new("Rename Workspace…", I::Pencil),
@@ -270,7 +273,8 @@ mod tests {
     #[test]
     fn file_palette_opens_with_the_named_workspace_general_view_and_inspector() {
         gpui::TestAppContext::single().update(|cx| {
-            let active = ("Prawn", workspace_commands("ws", Some(false), cx));
+            let pin = WorkspacePin::sample(false);
+            let active = ("Prawn", workspace_commands("ws", Some(pin), cx));
             let inspector = InspectorCommands {
                 visible: false,
                 harness: None,
@@ -289,7 +293,7 @@ mod tests {
             assert!(matches!(
                 targets.as_slice(),
                 [
-                    Target::Command(Pin),
+                    Target::Pin(WorkspacePin { was_pinned: false, .. }),
                     Target::Rename(id),
                     Target::Command(Archive),
                     Target::Command(NewChat),

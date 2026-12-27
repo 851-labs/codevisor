@@ -1,7 +1,7 @@
 use super::{
     Action, Desk, Row,
     activity::{LeadingIcon, Status, WorkspaceActivity},
-    keyboard::{Controls, RowControls, SidebarButton, Slot},
+    keyboard::{Controls, Reveal, RowControls, SidebarButton, Slot},
     rows::{LEADING, Label, Trailing, action_button},
 };
 use desktop_core::navigation::{Pane, PullRequest, Workspace};
@@ -23,6 +23,11 @@ enum Button {
     Restore,
 }
 
+pub(super) fn pin_menu_item(pinned: bool) -> (&'static str, IconName) {
+    let (_, label, _, icon) = Button::Pin(pinned).appearance();
+    (label, icon)
+}
+
 impl Button {
     fn appearance(self) -> (Slot, &'static str, &'static str, IconName) {
         match self {
@@ -37,6 +42,11 @@ impl Button {
                 IconName::ArchiveRestore,
             ),
         }
+    }
+
+    fn clip(self, reveal: Reveal) -> Option<Div> {
+        let keyboard_only = self == Self::Rename && reveal == Reveal::Pointer;
+        keyboard_only.then(|| div().absolute().w(px(0.)).overflow_hidden())
     }
 
     fn control(
@@ -96,6 +106,25 @@ impl Lifecycle {
         }
         .into_iter()
         .flatten()
+    }
+
+    fn add_actions(
+        self,
+        trailing: &mut Trailing,
+        requested: Reveal,
+        mut render: impl FnMut(Button) -> Stateful<Div>,
+    ) -> Reveal {
+        let mut reveal = Reveal::Idle;
+        for button in self.buttons() {
+            let control = render(button);
+            if let Some(clip) = button.clip(requested) {
+                trailing.action(clip.child(control));
+            } else {
+                trailing.action(control);
+                reveal = requested;
+            }
+        }
+        reveal
     }
 }
 
@@ -218,16 +247,16 @@ impl WorkspaceRow<'_> {
             trailing.property(desk.machine_detail(&ws.id, cx));
         }
 
-        for button in lifecycle.buttons() {
+        let reveal = lifecycle.add_actions(&mut trailing, controls.reveal, |button| {
             let target = match (button, primary) {
                 (Button::Rename, Some(pane)) => Row::new(self.target.at.connection, ws, Some(pane)),
                 _ => self.target.clone(),
             };
-            trailing.action(button.control(self.title(), target, controls.keys, cx));
-        }
+            button.control(self.title(), target, controls.keys, cx)
+        });
         controls
             .primary(line, cx)
-            .children(trailing.layout(controls.reveal, ws.is_archived))
+            .children(trailing.layout(reveal, ws.is_archived))
     }
 }
 

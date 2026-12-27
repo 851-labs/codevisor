@@ -106,7 +106,7 @@ priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v
     let hint = if active { 0xffffff } else { s.colors.inactive }
     let key = "row-${index}"
     let version = s.commands.version
-    let accent = if s.colors.dark { s.colors.action } else { 0x0278fc }
+    let accent = command_accent(s.colors)
     let style = v.style(ui.Style {
         bg: .Some(if active { ink(accent) } else { ui.Color.clear() })
         radius: 5.0, clip_children: true
@@ -116,7 +116,7 @@ priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v
         v.on_click(.Commands { action: .Run { index, version } })
         let name = if item.detail.is_empty() { item.title.clone() } else { "${item.title}, ${item.detail}" }
         describe_choice(mut v, name, active)
-        command_glyph(s, item, hint, mut v)
+        command_glyph(s, item, active, hint, mut v)
         v.spacer("gap", .Fixed(7.0), .Fill)
         let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
         let room = width - 47.0
@@ -140,7 +140,7 @@ priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v
     })
 }
 
-priv fn command_glyph(s: State, item: CommandChoice, tint: u32, mut v: ui.View<Msg>) {
+priv fn command_glyph(s: State, item: CommandChoice, active: bool, tint: u32, mut v: ui.View<Msg>) {
     if item.icon is .Some(i) {
         if item.target == .Workspace && i < s.navigation.workspaces.len() && s.navigation.workspaces[i].id == item.owner {
             workspace_icon(s, i, mut v)
@@ -154,5 +154,8 @@ priv fn command_glyph(s: State, item: CommandChoice, tint: u32, mut v: ui.View<M
     if item.target is .Panel { section } && section == .Harness && inspector_chat(s) is .Some(harness) {
         if harness_index(s, harness) is .Some(i) && tab_art(i + 1, s.icons, 15.0, mut v) { return }
     }
-    symbol(mut v, "icon", item.glyph, 13.0, 18.0, tint)
+    if s.command_icons.lookup(item.glyph, active) is .Some(image) {
+        v.image("icon", ui.Size { w: 18.0, h: 18.0 }, image)
+        v.decorative()
+    } else { symbol(mut v, "icon", item.glyph, 13.0, 18.0, tint) }
 }

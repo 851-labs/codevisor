@@ -274,8 +274,11 @@ impl Desk {
                 }
             }
             Pin => {
-                if let Some(id) = self.state.selected.clone() {
-                    self.pin(id, cx);
+                if let Some(pin) = self
+                    .workspace()
+                    .and_then(|ws| super::sidebar::WorkspacePin::active(self, ws, cx))
+                {
+                    pin.activate(self, window, cx);
                 }
             }
             Settings => self.settings(window, cx),

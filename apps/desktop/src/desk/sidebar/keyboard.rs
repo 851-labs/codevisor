@@ -47,6 +47,18 @@ pub(super) enum Key {
     More,
 }
 
+impl Key {
+    fn show_keyboard_actions(
+        &self,
+        focused: bool,
+        keyboard_input: bool,
+        was_showing: bool,
+    ) -> bool {
+        let retain_actions = was_showing && matches!(self, Self::Workspace(..));
+        focused && (keyboard_input || retain_actions)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Keyboard {
     rows: Vec<(Key, Controls)>,
@@ -225,7 +237,11 @@ impl Frame<'_> {
         if row.primary.tab_stop != stop {
             row.primary = row.primary.tab_stop(stop);
         }
-        row.show_action = focused && self.window.last_input_was_keyboard();
+        row.show_action = key.show_keyboard_actions(
+            focused,
+            self.window.last_input_was_keyboard(),
+            row.show_action,
+        );
         row.visible = 0;
         self.keys.rows.push((key, row));
         &mut self.keys.rows.last_mut().unwrap().1
@@ -343,4 +359,21 @@ impl Desk {
         window.prevent_default();
         cx.stop_propagation();
     }
+}
+
+#[test]
+fn moving_the_pointer_over_a_keyboard_focused_workspace_keeps_its_actions_until_blur() {
+    let connection = super::groups::tests::connection();
+    let workspace = Key::Workspace(connection, "ws".into());
+    let keyboard = workspace.show_keyboard_actions(true, true, false);
+    let hovered = workspace.show_keyboard_actions(true, false, keyboard);
+    assert_eq!(Reveal::for_row(true, true, hovered), Reveal::Keyboard);
+    assert_eq!(Reveal::for_row(false, true, hovered), Reveal::Idle);
+
+    let blurred = workspace.show_keyboard_actions(false, false, hovered);
+    assert_eq!(Reveal::for_row(true, true, blurred), Reveal::Pointer);
+    assert!(!workspace.show_keyboard_actions(true, false, blurred));
+
+    let tab = Key::Tab(connection, "ws".into(), "tab".into());
+    assert!(!tab.show_keyboard_actions(true, false, keyboard));
 }

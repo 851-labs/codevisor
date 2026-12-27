@@ -95,6 +95,7 @@ struct State {
     folder: ui.ImageId = ui.ImageId.none()
     section_icons: SectionIcons = SectionIcons {}
     machine_icon: MachineImage = MachineImage {}
+    command_icons: CommandImages = CommandImages {}
     density: f32 = 1.0
     pages: Vec<ui.ImageId> = []
     files_panel: FilesPanel = FilesPanel {}

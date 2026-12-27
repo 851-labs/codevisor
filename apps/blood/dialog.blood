@@ -17,11 +17,21 @@ fn chooser_keys(mut v: ui.View<Msg>, commands: bool) {
 }
 
 fn chooser_search(s: State, query: str, source: SearchSource, mut v: ui.View<Msg>) {
-    let field = v.style(ui.Style { radius: 14.0, bg: .Some(ink(s.colors.search)) })
     let commands = source is .Commands
-    let inset: f32 = if commands { 11.0 } else { 8.0 }
-    v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(inset, 0.0), style: field }) { mut v =>
-        symbol(mut v, "icon", "magnifyingglass", 17.0, 15.0, s.colors.search_icon)
+    let field = if commands && !s.colors.dark {
+        let gradient = ui.Gradient { from: ink(0xe0e0e0), to: ink(0xe6e6e6), vertical: true }
+        v.style(ui.Style { radius: 14.0, gradient: .Some(gradient) })
+    } else { v.style(ui.Style { radius: 14.0, bg: .Some(ink(s.colors.search)) }) }
+    let inset: f32 = if commands { 10.0 } else { 8.0 }
+    let gap: f32 = if commands { 6.0 } else { 8.0 }
+    let side: f32 = if commands { 18.0 } else { 15.0 }
+    v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap, pad: ui.Insets.xy(inset, 0.0), style: field }) { mut v =>
+        if commands && !s.command_icons.search.is_none() {
+            v.col("prefix", ui.Box { w: .Fixed(side), h: .Fixed(side + 2.0) }) { mut v =>
+                v.image("icon", ui.Size { w: side, h: side }, s.command_icons.search)
+                v.decorative()
+            }
+        } else { symbol(mut v, "icon", "magnifyingglass", 17.0, side, s.colors.search_icon) }
         let search = v.style(ui.Style {
             bg: .Some(ui.Color.clear())
             color: .Some(ink(if query.is_empty() { s.colors.search_hint } else { s.colors.search_text }))

@@ -29,10 +29,26 @@ impl Render for Palette {
                 div().w_full().flex_none().h(px(INPUT_HEIGHT)).child(
                     choices::search_field(&self.input, LABEL, cx)
                         .size_full()
-                        .pl(px(9.))
+                        .prefix(
+                            desktop_ui::system_icon("magnifyingglass", IconName::Search, 15)
+                                .points(12)
+                                .natural_size()
+                                .color(material::label(cx).opacity(0.58)),
+                        )
+                        .pl(px(11.))
+                        .gap(px(8.))
                         .pb(px(1.))
                         .border_color(material::label(cx).opacity(0.04))
-                        .bg(material::label(cx).opacity(0.11)),
+                        .bg(material::label(cx).opacity(0.11))
+                        .when(!cx.theme().is_dark(), |input| {
+                            input.border_color(material::label(cx).opacity(0.012)).bg(
+                                gpui::linear_gradient(
+                                    180.,
+                                    gpui::linear_color_stop(gpui::rgb(0xe0e0e0), 0.22),
+                                    gpui::linear_color_stop(gpui::rgb(0xe5e5e5), 0.62),
+                                ),
+                            )
+                        }),
                 ),
             )
             .child(self.list(cx))
@@ -135,7 +151,7 @@ impl Palette {
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if revision == this.revision {
-                            cx.emit(Pick::Selected(index));
+                            this.select(index, cx);
                         }
                     }));
                 div()
