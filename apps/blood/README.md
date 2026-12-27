@@ -19,9 +19,13 @@ For a comparison against Swift, start `bun run dev` in the checkout. In another 
 node apps/blood/dev.mjs run --worktree
 ```
 
+Add `--no-build` to reuse an existing client binary when only the worktree server or the JavaScript reader has changed.
+
 The launcher reads the checkout's server port record and verifies the local process, boot, health and machine identity. It requests navigation and workspace sections and starts model discovery in the background. You can navigate while the picker loads or type a search before the models arrive. Reopen the picker to retry a failed lookup.
 
 Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It omits live generation, raw tool output, attachments and attributed messages. It makes no server writes.
+
+Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold text, inline code and fenced code. Use Copy in a code block to copy its contents without the fences. Syntax coloring covers common keywords, strings and comments in a subset of languages.
 
 Press Command-Option-B in a chat or file with a verified local checkout to open the inspector. Files follows the selected tab's checkout. Select a folder to expand it or a file to reuse an open tab or start a temporary preview. Hiding the panel keeps expanded folders for this checkout. Click the active Files tab again to reload the root. The panel skips hidden names and links and shows up to 256 entries per folder and 1,024 rows in total.
 
@@ -44,4 +48,16 @@ node apps/blood/dev.mjs test
 node --test apps/blood/*.test.mjs
 ```
 
-For comparisons, use the [desktop screenshot tool](../desktop/README.md#compare-with-swift). Match the machine, sidebar state, project, model, reasoning selection and display scale before comparing windows.
+## Render a frame
+
+Use the same Blood layout and native renderer in an offscreen surface. This opens no visible window and needs no desktop recording permission. The PNG contains only client content. Native title bar buttons, mouse hover and text cursor state can differ from a live window.
+
+```sh
+mkdir -p tmp/evidence
+node apps/blood/dev.mjs frame --output tmp/evidence/new.png
+node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply.png
+```
+
+Omit `--tab` for New Chat. For real data use `--worktree` with an active local session ID or `file:<pane-id>`. Add `--inspector` for that tab's Files panel. Rendering reads the selected development data and writes it to the specified new file. Keep private captures outside version control.
+
+The default is `--size 1280x820 --scale 1`. Use `--scale 2` for a Retina reference. For comparisons, use the [desktop screenshot tool](../desktop/README.md#compare-with-swift). Match the machine, sidebar state, project, model, reasoning selection and display scale before comparing windows.

@@ -1,0 +1,116 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum Role { Paragraph, Heading, List, Quote, Rule, Fence }
+
+struct AnswerBlock {
+    kind: Role = .Paragraph
+    text: str = ""
+    level: u64 = 0
+    label: str = ""
+}
+
+fn block_gap(previous: Role, next: AnswerBlock, list_index: u64) -> f32 {
+    if next.kind is .Heading {
+        if next.level <= 3 { return 19.5 }
+        return 13.0
+    }
+    if previous is .Heading { return 3.0 }
+    if next.kind is .Fence { return 16.0 }
+    if previous is .Paragraph && next.kind is .List { return 6.5 }
+    if previous is .List && next.kind is .List { return list_gap(list_index) }
+    13.0
+}
+
+fn leading(line: str, marker: u8) -> u64 {
+    let i = 0u64
+    while i < line.len() && line.byte(i) == marker { i += 1 }
+    i
+}
+
+fn fence_width(line: str) -> u64 {
+    if !(line.starts_with("```") || line.starts_with("~~~")) { return 0 }
+    leading(line, line.byte(0))
+}
+
+fn fence_label(info: str) -> str {
+    let name = std.text.trim(info)
+    let end = 0u64
+    while end < name.len() && !std.text.is_ascii_space(name.byte(end)) {
+        if name.byte(end) < 32u8 || name.byte(end) == 127u8 { return "CODE" }
+        end += 1
+    }
+    if end == 0 || end > 48 { return "CODE" }
+    let label = name[0..end].clone()
+    std.text.ascii_upper_str(label).clone()
+}
+
+fn list_mark(line: str) -> u64 {
+    if line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ") { return 1 }
+    let i = 0u64
+    while i < line.len() && std.text.is_ascii_digit(line.byte(i)) { i += 1 }
+    if i > 0 && i <= 9 && i + 1 < line.len() && line.byte(i + 1) == ' ' {
+        if line.byte(i) == '.' || line.byte(i) == ')' { return i + 1 }
+    }
+    0
+}
+
+fn prose(line: str) -> AnswerBlock {
+    let hashes = leading(line, '#')
+    if hashes > 0 && hashes <= 6 && hashes < line.len() && line.byte(hashes) == ' ' {
+        return AnswerBlock { kind: .Heading, level: hashes, text: std.text.trim(line[hashes..line.len()]).clone() }
+    }
+    if line.len() >= 3 && (line.starts_with("---") || line.starts_with("***") || line.starts_with("___")) &&
+        leading(line, line.byte(0)) == line.len() {
+        return AnswerBlock { kind: .Rule }
+    }
+    if line.starts_with("> ") {
+        return AnswerBlock { kind: .Quote, text: line[2..line.len()].clone() }
+    }
+    let count = list_mark(line)
+    if count != 0 {
+        let label = if count == 1 { "•" } else { line[0..count].clone() }
+        return AnswerBlock { kind: .List, label: move label, text: std.text.trim(line[count..line.len()]).clone() }
+    }
+    AnswerBlock { text: line.clone() }
+}
+
+fn answer_blocks(source: str) -> Vec<AnswerBlock> {
+    let normalized = std.text.replace(source, "\r\n", "\n")
+    let lines = normalized.split("\n")
+    let blocks = Vec.new<AnswerBlock>()
+    let i = 0u64
+    let join = false
+    while i < lines.len() {
+        let line = std.text.trim(lines[i])
+        i += 1
+        if line.is_empty() {
+            join = false
+            continue
+        }
+        let ticks = fence_width(line)
+        if ticks > 0 {
+            let code = Vec.new<str>()
+            while i < lines.len() {
+                let row = std.text.trim(lines[i])
+                i += 1
+                let end = leading(row, line.byte(0))
+                if end >= ticks && end == row.len() { break }
+                code.push(lines[i - 1].clone())
+            }
+            let language = fence_label(line[ticks..line.len()])
+            blocks.push(AnswerBlock { kind: .Fence, label: move language, text: std.text.join(code, "\n") })
+            join = false
+            continue
+        }
+        let block = prose(line)
+        let plain = block.kind is .Paragraph
+        if join && plain {
+            let last = blocks.len() - 1
+            blocks[last].text = "${blocks[last].text} ${line}"
+        } else {
+            blocks.push(move block)
+        }
+        join = plain && !lines[i - 1].ends_with("  ")
+    }
+    move blocks
+}

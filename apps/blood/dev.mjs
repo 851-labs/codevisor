@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs"
+import { lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
 
 import { filePalette, pageArt } from "./artwork.mjs"
+import { frameOptions, renderFrame } from "./frame.mjs"
 import { runReader } from "./reader.mjs"
 import { worktree } from "./worktree.mjs"
 
@@ -13,7 +15,12 @@ const cwd = fileURLToPath(new URL(".", import.meta.url))
 const output = resolve(cwd, "../../tmp/blood/build")
 const tool = process.env.BLOOD_BIN || "blood"
 const bundleId = createHash("sha256").update(cwd).digest("hex").slice(0, 12)
-const [command = "run", source] = process.argv.slice(2)
+const [command = "run", ...options] = process.argv.slice(2)
+const launch = command === "run" || command === "frame"
+const flags = {}
+if (launch) Object.assign(flags, { worktree: { type: "boolean" }, "no-build": { type: "boolean" } })
+if (command === "frame") Object.assign(flags, frameOptions)
+const { values } = parseArgs({ args: options, options: flags })
 const repo = resolve(cwd, "../..")
 
 async function harnessArt() {
@@ -72,14 +79,15 @@ function executable() {
 
 if (["check", "test", "lint"].includes(command)) {
   run(tool, ["--frozen", command])
-} else if (command === "build" || command === "run") {
+} else if (command === "build" || launch) {
   mkdirSync(output, { recursive: true })
   const binary = executable()
-  run(tool, ["--frozen", "build", "-o", binary])
-  if (command === "run") {
-    if (source && source !== "--worktree") throw new Error("Unknown development source")
+  if (!values["no-build"]) run(tool, ["--frozen", "build", "-o", binary])
+  else if (!lstatSync(binary, { throwIfNoEntry: false })?.isFile())
+    throw new Error("Build the Blood client first with node apps/blood/dev.mjs build")
+  if (launch) {
     let client
-    if (source) client = await worktree(repo)
+    if (values.worktree) client = await worktree(repo)
     try {
       const snapshot = client?.snapshot ?? { workspaces: [] }
       const [icons, palette, pages] = await Promise.all([
@@ -87,25 +95,30 @@ if (["check", "test", "lint"].includes(command)) {
         client ? filePalette(repo, snapshot.workspaces) : { files: [] },
         pageArt(snapshot.workspaces, client?.favicon)
       ])
-      const input = JSON.stringify({
+      const navigation = {
         checkout: basename(repo),
         ...snapshot,
         ...icons,
         files: palette.files,
         pages
-      })
-      if (Buffer.byteLength(input) + 1 >= 2 ** 20) throw new Error("Worktree snapshot too large")
-      if (client)
-        await runReader(binary, cwd, input, async (route) => {
-          const reply = await client.open(route)
-          if (reply.entries) palette.decorate(reply.entries)
-          return reply
-        })
-      else run(binary, ["--snapshot"], input)
+      }
+      async function open(route) {
+        const reply = await client.open(route)
+        if (reply.entries) palette.decorate(reply.entries)
+        return reply
+      }
+      if (command === "frame") {
+        await renderFrame(binary, cwd, values, navigation, open)
+      } else {
+        const input = JSON.stringify(navigation)
+        if (Buffer.byteLength(input) + 1 >= 2 ** 20) throw new Error("Worktree snapshot too large")
+        if (client) await runReader(binary, cwd, input, open)
+        else run(binary, ["--snapshot"], input)
+      }
     } finally {
       client?.close()
     }
   }
 } else {
-  throw new Error("Use run, build, check, lint or test.")
+  throw new Error("Use run, frame, build, check, lint or test.")
 }

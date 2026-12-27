@@ -1,0 +1,86 @@
+namespace codevisor
+
+test "paragraphs lists and code follow the same spacing regardless of indentation" {
+    let blocks = answer_blocks("## A guide\nA **short** guide\nfor you.\n- One\n- Two\n\n~~~~js title=demo\n  f(42)\n~~~~")
+    assert blocks.len() == 5
+    assert blocks[0].kind is .Heading && blocks[0].level == 2 && blocks[0].text == "A guide"
+    assert blocks[1].text == "A **short** guide for you."
+    assert blocks[2].kind is .List && blocks[2].label == "•" && blocks[2].text == "One"
+    assert blocks[4].kind is .Fence && blocks[4].label == "JS" && blocks[4].text == "  f(42)"
+    assert block_gap(.Heading, blocks[1], 0) == 3.0
+    assert block_gap(.Paragraph, blocks[2], 0) == 6.5
+    assert block_gap(.List, blocks[3], 1) == 3.0
+    assert block_gap(.List, blocks[4], 2) == 16.0
+}
+
+test "longer fences preserve nested backticks whitespace blank lines and Unicode verbatim" {
+    let source = "  ```\n\n🌿  **basil**\n```\n\tend  "
+    let blocks = answer_blocks("````markdown\n${source}\n`````\n\n12. Done")
+    assert blocks.len() == 2
+    assert blocks[0].kind is .Fence && blocks[0].label == "MARKDOWN"
+    assert blocks[0].text == source
+    assert blocks[1].kind is .List && blocks[1].label == "12." && blocks[1].text == "Done"
+    let partial = answer_blocks("~~~\n## hello\n~~~not-closed")
+    assert partial.len() == 1 && partial[0].label == "CODE" && partial[0].text == "## hello\n~~~not-closed"
+}
+
+test "escaped and unmatched delimiters stay literal and inline code does not take emphasis" {
+    let text = "You **grow** `**🌿**` and \\**we keep **waiting"
+    let spans = inline_runs(text)
+    assert spans.len() == 5
+    assert spans[1].style is .Strong && text[spans[1].start..spans[1].end] == "grow"
+    assert spans[3].style is .InlineCode && text[spans[3].start..spans[3].end] == "**🌿**"
+    assert spans[4].style is .Plain && text[spans[4].start..spans[4].end] == " and \\**we keep **waiting"
+}
+
+test "syntax colors preserve UTF8 code and never interpret a comment inside a string" {
+    let source = "const 🌿 = \"https://example.org\"; f(42); // keep"
+    let spans = code_runs(source, "JAVASCRIPT")
+    let items = Vec.new<str>()
+    for i in 0..spans.len() {
+        let span = spans[i]
+        items.push(source[span.start..span.end].clone())
+    }
+    assert std.text.join(items, "") == source
+    assert spans[0].style is .Keyword
+    assert spans[2].style is .StringLiteral && items[2] == "\"https://example.org\""
+    assert spans[spans.len() - 1].style is .Comment
+    let plain = code_runs(source, "TEXT")
+    assert plain.len() == 1 && plain[0].style is .Plain
+}
+
+test "numeric text survives outside a list and empty separators remain separate" {
+    let blocks = answer_blocks("##unformatted\n\n1234.5\n\n---\n> Quoted\n\n# Next")
+    assert blocks.len() == 5
+    assert blocks[0].kind is .Paragraph && blocks[0].text == "##unformatted"
+    assert blocks[1].kind is .Paragraph && blocks[1].text == "1234.5"
+    assert blocks[2].kind is .Rule
+    assert blocks[3].kind is .Quote && blocks[3].text == "Quoted"
+    assert block_gap(.Quote, blocks[4], 0) == 19.5
+}
+
+test "narrow replies wrap at spaces without splitting an emphasized word or exposing its markup" {
+    let text = "use **blue**berries 🌿"
+    let pieces: Vec<Piece> = [
+        Piece { span: Run { start: 0, end: 3 }, width: 18.0, space: false },
+        Piece { span: Run { start: 3, end: 4 }, width: 4.0, space: true },
+        Piece { span: Run { start: 6, end: 10, style: .Strong }, width: 25.0, space: false },
+        Piece { span: Run { start: 12, end: 19 }, width: 35.0, space: false },
+        Piece { span: Run { start: 19, end: 20 }, width: 4.0, space: true },
+        Piece { span: Run { start: 20, end: 24 }, width: 15.0, space: false }
+    ]
+    let rows = wrap(pieces, 78.0)
+    assert rows.len() == 3
+    assert visible_text(text, rows[0].spans) == "use"
+    assert visible_text(text, rows[1].spans) == "blueberries"
+    assert rows[1].spans[0].style is .Strong && rows[1].spans[1].style is .Plain
+    assert visible_text(text, rows[2].spans) == "🌿"
+    let wide = wrap(pieces, 101.0)
+    assert wide.len() == 1 && visible_text(text, wide[0].spans) == "use blueberries 🌿"
+}
+
+test "list spacing keeps the cumulative body rhythm through a long run of rows" {
+    let pitch: f32 = 0.0
+    for i in 1..101 { pitch += 20.0 + list_gap(i) }
+    assert pitch == 2340.0
+}

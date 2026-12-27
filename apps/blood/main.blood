@@ -20,6 +20,7 @@ enum Msg {
     Project { index: Option<u64> }
     Dismiss
     Edit { target: Option<u64>, change: ui.FieldChange }
+    CopyCode { text: str }
 }
 
 struct State {
@@ -46,6 +47,7 @@ struct State {
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
+        .CopyCode { .. } => ()
         .ToggleSidebar => s.sidebar = !s.sidebar
         .ToggleFiles => toggle_files(mut s)
         .Inspect { section } => select_section(mut s.files_panel, section)
@@ -155,9 +157,22 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     if s.menu != .Closed { v.key(.Escape, ui.Mods {}, .Dismiss) }
 }
 
+fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discovery) -> State needs { ui.WindowHost } {
+    let icons = upload_icons(mut window, navigation.artwork)
+    let files = upload_icons(mut window, navigation.files)
+    let pages = upload_icons(mut window, navigation.pages)
+    State { navigation: move navigation, icons: move icons, files: move files, pages: move pages, discovery }
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let (nav, live) = provide { std.sys.Host } {
         let args = std.os.args()
+        if args.len() == 2 && args[0] == "--frame" {
+            let frame = std.json.decode<Frame>(packet()?)?
+            provide { ui.WindowHost } {
+                return render_frame(move frame, args[1])
+            }
+        }
         if args.len() > 0 && (args[0] == "--snapshot" || args[0] == "--reader") {
             let input = packet()?
             (std.json.decode<Navigation>(input)?, args[0] == "--reader")
@@ -168,11 +183,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         let window = ui.Window.open(1280.0, 820.0, "Codevisor Blood", .Light, mode)
         if !window.is_open() { return 2u8 }
         defer window.close()
-        let icons = upload_icons(mut window, nav.artwork)
-        let files = upload_icons(mut window, nav.files)
-        let pages = upload_icons(mut window, nav.pages)
         let discovery = if live { Discovery.Idle } else { Discovery.Offline }
-        let state = State { navigation: move nav, icons: move icons, files: move files, pages: move pages, discovery }
+        let state = initial(mut window, move nav, discovery)
         let scene = ui.Scene.new<Msg>(1280.0, 820.0)
         if live {
             provide { std.tasks.PoolTasks, std.sys.Host } {

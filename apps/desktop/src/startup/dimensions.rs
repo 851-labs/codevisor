@@ -82,6 +82,20 @@ mod tests {
     }
 
     #[test]
+    fn typography_changes_require_a_complete_readable_line_box() {
+        let mut source: serde_json::Value = serde_json::from_slice(EMBEDDED).unwrap();
+        source["transcript"]["codeSize"] = 18.into();
+        source["transcript"]["codeLineHeight"] = 16.into();
+        assert!(parse(source.to_string().as_bytes()).is_none());
+        source["transcript"]["codeLineHeight"] = 22.into();
+        let layout = parse(source.to_string().as_bytes()).unwrap();
+        assert_eq!(layout.transcript.code_size, 18.);
+        assert_eq!(layout.transcript.code_line_height, 22.);
+        source["transcript"]["listIndent"] = (-10).into();
+        assert!(parse(source.to_string().as_bytes()).is_none());
+    }
+
+    #[test]
     fn bad_edits_are_rejected_as_a_unit() {
         let mut source: serde_json::Value = serde_json::from_slice(EMBEDDED).unwrap();
         source["composerGap"] = 6.into();

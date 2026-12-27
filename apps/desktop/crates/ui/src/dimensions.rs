@@ -13,6 +13,33 @@ pub struct Dimensions {
     pub panel_button: f32,
     pub panel_symbol: u8,
     pub mode_width: f32,
+    pub transcript: Transcript,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Transcript {
+    pub line_height: f32,
+    pub heading_gap: f32,
+    pub list_indent: f32,
+    pub code_header: f32,
+    pub code_padding: f32,
+    pub code_size: f32,
+    pub code_line_height: f32,
+    pub code_radius: f32,
+}
+
+impl Transcript {
+    fn valid(self) -> bool {
+        (16.0..=32.0).contains(&self.line_height)
+            && (0.0..=24.0).contains(&self.heading_gap)
+            && (16.0..=48.0).contains(&self.list_indent)
+            && (26.0..=40.0).contains(&self.code_header)
+            && (8.0..=28.0).contains(&self.code_padding)
+            && (10.0..=20.0).contains(&self.code_size)
+            && (self.code_size..=32.0).contains(&self.code_line_height)
+            && (0.0..=18.0).contains(&self.code_radius)
+    }
 }
 
 impl gpui::Global for Dimensions {}
@@ -33,5 +60,6 @@ impl Dimensions {
             && (28.0..=44.0).contains(&self.panel_button)
             && (10..=22).contains(&self.panel_symbol)
             && (90.0..=140.0).contains(&self.mode_width)
+            && self.transcript.valid()
     }
 }

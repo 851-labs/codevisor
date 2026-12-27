@@ -1,0 +1,107 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum StyleRun { Plain, Strong, InlineCode, Keyword, StringLiteral, Callable, Number, Comment }
+
+@derive(Copy) struct Run {
+    start: u64
+    end: u64
+    style: StyleRun = .Plain
+}
+
+fn segment(mut spans: Vec<Run>, start: u64, end: u64, style: StyleRun) {
+    if start >= end { return }
+    if !spans.is_empty() {
+        let last = spans.len() - 1
+        if spans[last].end == start && spans[last].style == style {
+            spans[last].end = end
+            return
+        }
+    }
+    spans.push(Run { start, end, style })
+}
+
+fn inline_runs(text: str) -> Vec<Run> {
+    let spans = Vec.new<Run>()
+    let i = 0u64
+    let start = 0u64
+    let n = text.len()
+    while i < n && spans.len() < 128 {
+        let ch = text.byte(i)
+        if ch == 92u8 && i + 1 < n {
+            i += 2
+            continue
+        }
+        if ch != 96u8 && ch != '*' && ch != '_' {
+            i += 1
+            continue
+        }
+        let marker = i
+        while i < n && text.byte(i) == ch { i += 1 }
+        if ch != 96u8 && i - marker != 2 { continue }
+        if i == n || (ch != 96u8 && std.text.is_ascii_space(text.byte(i))) { continue }
+        let close = std.text.find_from(text, text[marker..i], i) ?? n
+        if close == n || close == i { continue }
+        if ch != 96u8 && std.text.is_ascii_space(text.byte(close - 1)) { continue }
+        segment(mut spans, start, marker, .Plain)
+        segment(mut spans, i, close, if ch == 96u8 { .InlineCode } else { .Strong })
+        start = close + (i - marker)
+        i = start
+    }
+    segment(mut spans, start, n, .Plain)
+    move spans
+}
+
+fn script(language: str) -> bool {
+    language == "JS" || language == "JSX" || language == "JAVASCRIPT" || language == "TS" ||
+    language == "TSX" || language == "TYPESCRIPT" || language == "RUST" || language == "RS" ||
+    language == "SWIFT" || language == "PYTHON" || language == "PY" || language == "JSON" ||
+    language == "BLOOD"
+}
+
+fn word_style(name: str, call: bool) -> StyleRun {
+    if name == "const" || name == "let" || name == "var" || name == "function" || name == "class" ||
+        name == "import" || name == "from" || name == "fn" || name == "func" || name == "def" ||
+        name == "for" || name == "while" || name == "in" || name == "of" || name == "return" ||
+        name == "pub" || name == "export" || name == "if" || name == "else" || name == "async" ||
+        name == "await" || name == "match" || name == "true" || name == "false" || name == "null" {
+        return .Keyword
+    }
+    if call { return .Callable }
+    if name == "console" || std.text.is_ascii_digit(name.byte(0)) { return .Number }
+    .Plain
+}
+
+fn code_runs(text: str, language: str) -> Vec<Run> {
+    let spans = Vec.new<Run>()
+    let n = text.len()
+    let i = 0u64
+    let python = language == "PY" || language == "PYTHON"
+    if script(language) && n <= 1024 {
+        while i < n && spans.len() < 128 {
+            let start = i
+            let c = text.byte(i)
+            i += 1
+            let style = StyleRun.Plain
+            if (python && c == '#') || (!python && c == '/' && i < n && text.byte(i) == '/') {
+                i = n
+                style = .Comment
+            } else if c == 34u8 || c == 39u8 || c == 96u8 {
+                while i < n {
+                    let t = text.byte(i)
+                    i += 1
+                    if t == c { break }
+                    if t == 92u8 && i < n { i += 1 }
+                }
+                style = .StringLiteral
+            } else if std.text.is_ascii_alnum(c) || c == '_' {
+                while i < n && (std.text.is_ascii_alnum(text.byte(i)) || text.byte(i) == '_') { i += 1 }
+                style = word_style(text[start..i], i < n && text.byte(i) == '(')
+            } else {
+                while i < n && (text.byte(i) & 192u8) == 128u8 { i += 1 }
+            }
+            segment(mut spans, start, i, style)
+        }
+    }
+    segment(mut spans, i, n, .Plain)
+    move spans
+}

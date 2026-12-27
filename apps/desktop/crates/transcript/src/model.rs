@@ -173,7 +173,7 @@ impl Turn {
     pub fn projection(&self) -> &Projection {
         self.segments.get_or_init(|| {
             let text = self.response().map_or("", |(_, msg)| msg.text.as_str());
-            segments::project(text, &self.item.attachments, self.item.is_generating)
+            segments::answer(text, &self.item.attachments, self.item.is_generating)
         })
     }
 
@@ -447,7 +447,8 @@ impl History {
                     .started_at
                     .as_deref()
                     .and_then(|date| date.parse::<DateTime<Utc>>().ok());
-                if let Some(start) = local.filter(|start| remote.is_none_or(|other| *start < other))
+                if let Some(start) = local
+                    .filter(|start| remote.is_none_or(|other| item.is_generating && *start < other))
                 {
                     item.started_at = Some(start.to_rfc3339());
                 } else if item.is_generating && remote.is_none() {

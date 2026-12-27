@@ -1,5 +1,45 @@
 use super::*;
 
+#[test]
+fn a_list_following_prose_has_a_separate_layout_without_changing_its_contents() {
+    for marker in ["-", "1.", "1)", "*", "+"] {
+        let list = format!("{marker} Choice\n   - Nested");
+        let text = format!("## Intro\nPick one\n{list}");
+        let first = text.find(&list).unwrap();
+        assert_eq!(
+            answer(&text, &[], false).parts,
+            [
+                Segment::Markdown(0..first - 1),
+                Segment::Markdown(first..text.len())
+            ]
+        );
+        assert_eq!(
+            answer(&text, &[], true).parts,
+            [Segment::Markdown(0..text.len())]
+        );
+        assert_eq!(
+            project(&text, &[], false).parts,
+            [Segment::Markdown(0..text.len())]
+        );
+    }
+}
+
+#[test]
+fn list_spacing_preserves_references_quotes_and_literal_examples() {
+    for text in [
+        "Intro\n- [One][ref]\n\n[ref]: https://example.com",
+        "Intro\n- [^1]\n\n[^1]: Footnote",
+        "~~~\nIntro\n- One\n~~~",
+        "> Intro\n> - One",
+        "## Intro\n- One",
+    ] {
+        assert_eq!(
+            answer(text, &[], false).parts,
+            [Segment::Markdown(0..text.len())]
+        );
+    }
+}
+
 fn image() -> Attachment {
     Attachment {
         file_id: "id".into(),

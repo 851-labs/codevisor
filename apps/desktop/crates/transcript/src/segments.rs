@@ -105,6 +105,24 @@ impl Projection {
 }
 
 pub(crate) fn project(text: &str, files: &[Attachment], streaming: bool) -> Projection {
+    project_blocks(text, files, streaming, false)
+}
+
+pub(crate) fn answer(text: &str, files: &[Attachment], streaming: bool) -> Projection {
+    let lists = !streaming && text.lines().skip(1).any(list_marker);
+    project_blocks(text, files, streaming, lists)
+}
+
+fn list_marker(line: &str) -> bool {
+    let line = line.trim_start();
+    let rest = line.strip_prefix(['-', '+', '*']).or_else(|| {
+        let digits = line.trim_start_matches(|ch: char| ch.is_ascii_digit());
+        digits.strip_prefix(['.', ')'])
+    });
+    rest.is_some_and(|s| s.starts_with([' ', '\t']))
+}
+
+fn project_blocks(text: &str, files: &[Attachment], streaming: bool, lists: bool) -> Projection {
     let mut layout = Layout {
         streaming,
         ..Layout::default()
@@ -116,20 +134,22 @@ pub(crate) fn project(text: &str, files: &[Attachment], streaming: bool) -> Proj
 
     let chunk = !streaming && text.len() > CHUNK_BYTES;
     let links = (!files.is_empty() && text.contains(ATTACHMENTS)) || text.contains("![");
-    if (links || chunk)
+    if (links || chunk || lists)
         && let Ok(root) = to_mdast(text, &ParseOptions::gfm())
     {
         layout.collect_definitions(&root);
         let independent = layout.definitions.is_empty() && !layout.has_footnotes;
+        let mut after_paragraph = false;
         for block in root.children().into_iter().flatten() {
+            let list = lists && after_paragraph && matches!(block, Node::List(_));
             if independent
-                && chunk
                 && let Some(pos) = block.position()
                 && pos.start.offset > layout.start
-                && pos.end.offset - layout.start > CHUNK_BYTES
+                && (list || (chunk && pos.end.offset - layout.start > CHUNK_BYTES))
             {
                 layout.markdown(text, pos.start.offset);
             }
+            after_paragraph = matches!(block, Node::Paragraph(_));
             if links {
                 layout.references(text, block, independent, false);
             }

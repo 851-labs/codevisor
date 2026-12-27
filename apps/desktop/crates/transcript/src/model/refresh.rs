@@ -90,6 +90,7 @@ impl Turn {
             && self.item.text_generation == item.text_generation
             && self.item.text_revision == item.text_revision
             && self.item.attachments == item.attachments
+            && (item.started_at.is_none() || self.item.started_at == item.started_at)
             && self.item.ended_at == item.ended_at
             && self.item.plan_document == item.plan_document
             && self.item.plan_resource == item.plan_resource

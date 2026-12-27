@@ -1,0 +1,80 @@
+namespace codevisor
+
+@derive(Copy) struct Piece {
+    span: Run
+    space: bool
+    width: f32
+}
+
+struct RowRuns {
+    spans: Vec<Run> = []
+    width: f32 = 0.0
+}
+
+fn measured_pieces(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64) -> Vec<Piece> {
+    let pieces = Vec.new<Piece>()
+    for i in 0..spans.len() {
+        let span = spans[i]
+        let font = run_font(kind, level, span.style)
+        let start = span.start
+        while start < span.end {
+            let space = std.text.is_ascii_space(text.byte(start))
+            let end = start + 1
+            while end < span.end && std.text.is_ascii_space(text.byte(end)) == space { end += 1 }
+            let width = v.measure_text(text[start..end], font)
+            pieces.push(Piece { span: Run { start, end, style: span.style }, space, width })
+            start = end
+        }
+    }
+    move pieces
+}
+
+fn wrap(pieces: Vec<Piece>, width: f32) -> Vec<RowRuns> {
+    let rows = Vec.new<RowRuns>()
+    let row = RowRuns {}
+    let i = 0u64
+    while i < pieces.len() {
+        let space = i
+        let gap: f32 = 0.0
+        while i < pieces.len() && pieces[i].space {
+            gap += pieces[i].width
+            i += 1
+        }
+        if i == pieces.len() { break }
+        let word = i
+        let size: f32 = 0.0
+        while i < pieces.len() && !pieces[i].space {
+            size += pieces[i].width
+            i += 1
+        }
+        if !row.spans.is_empty() && row.width + gap + size > width {
+            rows.push(move row)
+            row = RowRuns {}
+        }
+        let first = if row.spans.is_empty() { word } else { space }
+        for j in first..i {
+            let span = pieces[j].span
+            segment(mut row.spans, span.start, span.end, span.style)
+            row.width += pieces[j].width
+        }
+    }
+    if !row.spans.is_empty() { rows.push(move row) }
+    move rows
+}
+
+fn visible_text(text: str, spans: Vec<Run>) -> str {
+    let parts = Vec.new<str>()
+    for i in 0..spans.len() {
+        parts.push(text[spans[i].start..spans[i].end].clone())
+    }
+    std.text.join(parts, "")
+}
+
+fn list_gap(index: u64) -> f32 {
+    if index == 0 { return 0.0 }
+    let body = 13u64
+    let pitch = body * (155 + 25)
+    let here = (index * pitch + 50) / 100
+    let before = ((index - 1) * pitch + 50) / 100
+    (here - before).to_f32() - 20.0
+}

@@ -1,62 +1,9 @@
-import { lstatSync, readFileSync } from "node:fs"
-import { join } from "node:path"
-
 import { conversation } from "./conversation.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRoute, documentTab, documentRequest, documentReply } from "./documents.mjs"
 import { chatCheckout, Inspector } from "./inspector.mjs"
+import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
-
-function validId(value) {
-  return typeof value === "string" && /^[a-z0-9_-]{1,128}$/i.test(value)
-}
-
-function validAddress(record) {
-  return (
-    Number.isInteger(record.port) &&
-    record.port >= 1 &&
-    record.port <= 65535 &&
-    Number.isSafeInteger(record.pid) &&
-    record.pid > 0 &&
-    record.pid <= 2147483647 &&
-    validId(record.bootId)
-  )
-}
-
-export function acceptsBoot(record, health, info) {
-  return (
-    validAddress(record) &&
-    health.ok === true &&
-    health.serviceManaged !== true &&
-    health.database === "ready" &&
-    health.bootId === record.bootId &&
-    health.processId === record.pid &&
-    info.kind === "local" &&
-    validId(info.id) &&
-    validId(info.machineId) &&
-    Boolean(info.version) &&
-    health.version === info.version
-  )
-}
-
-export function worktreeRecord(repo) {
-  let folder = repo
-  for (const part of ["tmp", ".codevisor", "data"]) {
-    folder = join(folder, part)
-    if (!lstatSync(folder).isDirectory()) throw new Error("Invalid worktree data directory")
-  }
-  function record(name) {
-    const path = join(folder, name)
-    const meta = lstatSync(path)
-    if (!meta.isFile() || meta.size > 16384) throw new Error("Invalid worktree startup file")
-    return JSON.parse(readFileSync(path, "utf8"))
-  }
-  const port = record("server-port.json")
-  const startup = record("server-startup.json")
-  if (!validAddress(port) || port.pid !== startup.pid || port.bootId !== startup.bootId)
-    throw new Error("Start this checkout with bun run dev first")
-  return port
-}
 
 function unique(rows) {
   const byId = new Map()
