@@ -27,6 +27,76 @@ struct SubagentWorkspaceNavigationTests {
       createdByAgent: creator.map { AgentReference(agentId: $0.id, machineId: creatorMachine) })
   }
 
+  @Test("Closing a subagent selects the visible row above it and leaves hidden siblings hidden")
+  func closeSubagent() async throws {
+    let lead = chat("Lead")
+    let hidden = chat("Hidden", createdBy: lead)
+    let opened = chat("Opened", createdBy: lead)
+    var parent = workspace(lead, hidden, opened)
+    parent.mainSessionId = lead.id
+    parent.selectDestination(.chat(opened.id))
+    let fixture = NavigationFixture()
+    await fixture.install(
+      machineId: "m", projects: [project], sessions: [lead, hidden, opened], workspaces: [parent])
+    let pane = try #require(parent.focusedPane)
+
+    fixture.workspaceSync.deletePane(id: pane.id, workspaceId: parent.id)
+
+    let remaining = try #require(fixture.workspaces.workspace(id: parent.id))
+    #expect(remaining.focusedPane?.chatSessionId == lead.id)
+    #expect(remaining.chatSessionIds == [lead.id, hidden.id])
+    #expect(AgentChatTabs(in: remaining, sessions: fixture.projectList).listedTabIds(of: remaining).isEmpty)
+  }
+
+  @Test("Closing a tab locally skips hidden agents and respects the sidebar's main-first order")
+  func closeAboveHiddenAgents() async throws {
+    let lead = chat("Lead")
+    let side = chat("Side")
+    let hidden = chat("Hidden", createdBy: lead)
+    let opened = chat("Opened")
+    var parent = workspace(side, lead, hidden, opened)
+    parent.mainSessionId = lead.id
+    parent.selectDestination(.chat(opened.id))
+    let fixture = NavigationFixture()
+    await fixture.install(
+      machineId: "m", projects: [project], sessions: [hidden, lead, side, opened], workspaces: [parent])
+    let pane = try #require(parent.focusedPane)
+
+    fixture.workspaceSync.closePaneLocally(id: pane.id, workspaceId: parent.id, repository: fixture.workspaces)
+
+    let remaining = try #require(fixture.workspaces.workspace(id: parent.id))
+    #expect(remaining.focusedPane?.chatSessionId == side.id)
+    #expect(
+      fixture.workspaceSync.routeDisposition(workspaceId: parent.id, anchorSessionId: opened.id)
+        == .selectSession(side.id))
+  }
+
+  @Test("Compact close keeps a visible split beside a hidden agent and preserves background selection")
+  func compactClose() async throws {
+    let lead = chat("Lead")
+    let hidden = chat("Hidden", createdBy: lead)
+    let opened = chat("Opened", createdBy: lead)
+    var parent = workspace(lead, hidden, opened)
+    parent.mainSessionId = lead.id
+    parent.selectDestination(.chat(opened.id))
+    let fixture = NavigationFixture()
+    await fixture.install(
+      machineId: "m", projects: [project], sessions: [lead, hidden, opened], workspaces: [parent])
+    let openedPane = try #require(parent.focusedPane)
+    let mainPane = try #require(parent.pane(containingChat: lead.id))
+    var group = PaneGroupState()
+    let terminal = group.addTerminalPane(sessionId: lead.id)
+    let other = group.addNewTabPane()
+    _ = parent.insertPane(terminal, besidePane: mainPane.id, destination: .split(.trailing))
+    parent.upsertCenterPane(other, selecting: false)
+    var state = PaneLayoutProjection.flatten(parent)
+
+    #expect(PaneLayoutProjection.closePane(other.id, in: &state, workspace: parent, sessions: fixture.projectList))
+    #expect(state.selectedPaneId == openedPane.id)
+    #expect(PaneLayoutProjection.closePane(openedPane.id, in: &state, workspace: parent, sessions: fixture.projectList))
+    #expect(state.selectedPaneId == terminal.id)
+  }
+
   @Test("A workspace's parent is the workspace of the agent that created it, on whichever server that agent runs")
   func parentWorkspaceFromCreators() async {
     let lead = chat("Lead")

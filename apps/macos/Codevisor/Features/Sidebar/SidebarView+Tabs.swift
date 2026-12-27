@@ -97,7 +97,7 @@ struct SidebarNestedTabs {
     guard let workspace = environment.navigationStore.workspaceEntries.entry(workspaceID).workspace,
       nestsTabs(workspace)
     else { return nil }
-    return AgentChatTabs.listedTabIds(of: workspace, sessions: environment.projectList)
+    return AgentChatTabs(in: workspace, sessions: environment.projectList).listedTabIds(of: workspace)
   }
 
   private func nestsTabs(_ workspace: Workspace) -> Bool {

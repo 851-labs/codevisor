@@ -6,9 +6,10 @@ extension WorkspaceSyncModel {
     workspaceId: UUID,
     repository: any WorkspaceRepository
   ) {
-    guard var workspace = repository.workspace(id: workspaceId),
-      workspace.closingPaneLocally(id: id) != nil
-    else { return }
+    guard let previous = repository.workspace(id: workspaceId) else { return }
+    var workspace = previous
+    guard workspace.closingPaneLocally(id: id) != nil else { return }
+    workspace.restoreTabSelection(from: previous, agentChats: AgentChatTabs(in: previous, sessions: projectList))
     repository.save(workspace)
     deletePane(id: id, workspaceId: workspaceId)
   }
@@ -34,12 +35,9 @@ extension Workspace {
       guard replacePane(id: id, with: replacement) else { return nil }
       return LocalPaneCloseResult(replacement: replacement)
     }
-    let previousTabs = centerTabs
-    guard removePane(id: id) else { return nil }
+    guard WorkspacePaneReconciler.removePane(id: id, from: &self) else { return nil }
     pruneOrphanedSubagentPanes()
-    pruneEmptyCenterTabs()
-    selectReplacementForClosedTab(selectedCenterTabId, previousTabs: previousTabs)
-    ensureUsableLayout()
+    WorkspacePaneReconciler.pruneEmptyCenterTabs(in: &self)
     return LocalPaneCloseResult(replacement: nil)
   }
 
@@ -61,51 +59,5 @@ extension Workspace {
       }
     }
     return false
-  }
-
-  private mutating func removePane(id: UUID) -> Bool {
-    var removed = false
-    for tabIndex in centerTabs.indices.reversed() {
-      var root = centerTabs[tabIndex].root
-      for group in root.allGroups where group.state.panes.contains(where: { $0.id == id }) {
-        root = root.updatingGroup(id: group.id) { state in
-          var state = state
-          removed = state.removePane(id: id) != nil || removed
-          return state
-        }
-      }
-      if let pruned = root.prunedEmptyGroups {
-        centerTabs[tabIndex].root = pruned
-      } else {
-        centerTabs.remove(at: tabIndex)
-      }
-    }
-    return removed
-  }
-
-  private mutating func ensureUsableLayout() {
-    guard centerTabs.isEmpty else {
-      if !centerTabs.contains(where: { $0.id == selectedCenterTabId }),
-        let firstId = centerTabs.first?.id
-      {
-        selectedCenterTabId = firstId
-      }
-      return
-    }
-    let tab = WorkspaceTab.placeholder()
-    centerTabs = [tab]
-    selectedCenterTabId = tab.id
-  }
-
-  private mutating func pruneEmptyCenterTabs() {
-    centerTabs = centerTabs.compactMap { tab in
-      guard let root = tab.root.prunedEmptyGroups else { return nil }
-      var tab = tab
-      tab.root = root
-      if root.group(id: tab.activeLeafId) == nil, let first = root.allGroups.first?.id {
-        tab.activeLeafId = first
-      }
-      return tab
-    }
   }
 }

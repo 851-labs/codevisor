@@ -11,14 +11,14 @@ nonisolated struct WorkspacePaneReconciler {
     remotePanes = records.compactMap(RemotePane.init)
   }
 
-  func reconcile(_ workspace: inout Workspace) {
+  func reconcile(_ workspace: inout Workspace, sessions: [ChatSession] = []) {
     let previous = workspace
     let hadRealPanes = previous.hasRealPanes
 
     applyRemotePanes(to: &workspace, canFillPlaceholder: !hadRealPanes)
     removeDroppedPanes(from: &workspace)
     tidyTabs(in: &workspace, hadRealPanes: hadRealPanes)
-    restoreSelection(in: &workspace, previous: previous)
+    workspace.restoreTabSelection(from: previous, agentChats: AgentChatTabs(sessions: sessions))
   }
 
   private func applyRemotePanes(to workspace: inout Workspace, canFillPlaceholder: Bool) {
@@ -55,16 +55,6 @@ nonisolated struct WorkspacePaneReconciler {
     Self.pruneEmptyCenterTabs(in: &workspace)
     workspace.centerTabs = SharedTabOrder.sorted(
       workspace.centerTabs, positions: SharedTabOrder.positions(of: records, workspaceId: nil))
-  }
-
-  private func restoreSelection(in workspace: inout Workspace, previous: Workspace) {
-    let selectedTab = previous.selectedCenterTabId
-    if workspace.centerTabs.contains(where: { $0.id == selectedTab }) {
-      workspace.selectedCenterTabId = selectedTab
-    } else {
-      workspace.selectReplacementForClosedTab(selectedTab, previousTabs: previous.centerTabs)
-    }
-    Self.ensureUsableLayout(&workspace)
   }
 
   @discardableResult

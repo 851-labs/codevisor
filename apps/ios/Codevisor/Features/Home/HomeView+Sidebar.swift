@@ -166,7 +166,11 @@ extension HomeView {
       guard replacement != nil else { return }
     } else {
       replacement = nil
-      guard state.closePane(id: paneId) != nil else { return }
+      guard
+        PaneLayoutProjection.closePane(
+          paneId, in: &state, workspace: workspace, sessions: projectList
+        )
+      else { return }
     }
     var updated = workspace
     WorkspaceScreen.applyCompactPaneState(state, to: &updated)

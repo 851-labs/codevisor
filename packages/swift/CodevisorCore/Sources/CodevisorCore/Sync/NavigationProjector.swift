@@ -129,7 +129,9 @@ final class NavigationProjector {
         machine.leavesArchivedWorkspacesForLater = true
         continue
       }
-      guard let workspace = fit(record, key: key, machineId: machineId, layouts: layouts) else { continue }
+      guard let workspace = fit(key, machineId: machineId, sessions: records.sessions, layouts: layouts) else {
+        continue
+      }
       var storedKey = key
       storedKey.layoutGeneration = layouts.workspaceGeneration(id)
       fitted[id] = (storedKey, workspace)
@@ -179,11 +181,11 @@ final class NavigationProjector {
   }
 
   private func fit(
-    _ record: ServerWorkspace, key: WorkspaceKey, machineId: String, layouts: DeviceLayoutStore
+    _ key: WorkspaceKey, machineId: String, sessions: [ChatSession], layouts: DeviceLayoutStore
   ) -> Workspace? {
     guard
       var workspace = NavigationProjectionBuilder.workspace(
-        from: record, machineId: machineId, worktreeName: key.worktreeName)
+        from: key.record, machineId: machineId, worktreeName: key.worktreeName)
     else { return nil }
     let stored = layouts.layout(for: workspace.id)
     if let stored {
@@ -191,7 +193,7 @@ final class NavigationProjector {
       workspace.selectedCenterTabId = stored.selectedTabId
     }
     WorkspacePaneReconciler(records: key.panes, protectedLocalPaneIds: localPaneIds(of: workspace, layouts: layouts))
-      .reconcile(&workspace)
+      .reconcile(&workspace, sessions: sessions)
     if layouts.isBotWorkspace(workspace.id) { workspace.foldTabsIntoSplits() }
     let layout = DeviceLayout(workspace)
     if layout != stored { layouts.setLayout(layout, for: workspace.id) }
