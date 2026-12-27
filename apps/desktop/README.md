@@ -50,6 +50,18 @@ The `transcript` group adjusts line height, heading spacing, list indentation an
 
 Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, chat, transcript, browser and inspector suites with a consistent Cargo feature set. Add a test filter to narrow execution while keeping the same dependencies built.
 
+On macOS and Linux, the debug frame command uses GPUI's offscreen renderer with a temporary profile and a read-only connection to the checkout's running `bun run dev` server. It opens no app window and requests no screen recording permission. Native window controls, backdrop materials, focus and hover can differ from a visible app.
+
+```sh
+mkdir -p tmp/evidence
+node apps/desktop/dev.mjs frame --worktree --output tmp/evidence/new-rust.png
+node apps/desktop/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply-rust.png
+```
+
+Choose an open local chat by its session UUID. Add `--inspector` to include Files. Omit `--tab` to show New Chat. Options include `--dark`, `--size 1280x820` and `--scale 1` or `--scale 2`. Use `--no-build` for repeated comparisons after changing only the layout dimensions. Use a new PNG path for each frame and keep private chat images out of version control.
+
+Use `--layout tmp/variant.json` with a copy of `apps/desktop/dimensions.json` to compare layouts without changing the running client's settings.
+
 Capture each window at the same size and display scale with matching focus, selections and appearance. Compare original PNG files from the repository root.
 
 ```sh

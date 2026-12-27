@@ -30,3 +30,21 @@ test "a frame cannot substitute an unknown conversation or a different folder" {
     assert !prepare_frame(mut s, frame)
     assert !s.files_panel.visible && !s.files_panel.loaded
 }
+
+test "user prompts keep the native line rhythm through soft wraps and blank lines" {
+    let tab = Tab { id: "chat", title: "Conversation" }
+    let ws = Workspace { id: "w", name: "Work", project: "Garden", home: .Some(move tab) }
+    let s = State { sidebar: false, navigation: Navigation { workspaces: [move ws] } }
+    let text = "A heading\n\nThese plants need light in the morning and a cool room during the rest of the day."
+    assert place_page(mut s, Reply { route: "chat", ok: true, lines: [Line { user: true, text }] })
+    let scene = ui.Scene.new<Msg>(420.0, 640.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let prompt = ui.key("root").child("main").child("history-chat").index(0).child("bubble")
+    let .Some(box) = scene.rect_of(prompt) else { assert false; return }
+    assert box.w == 332.0 && box.y == 80.0
+    let .Some(first) = scene.rect_of(prompt.child("body-0-0")) else { assert false; return }
+    let .Some(third) = scene.rect_of(prompt.child("body-2-0")) else { assert false; return }
+    let .Some(fourth) = scene.rect_of(prompt.child("body-2-1")) else { assert false; return }
+    assert third.y - first.y == 32.0 && fourth.y - third.y == 16.0
+}

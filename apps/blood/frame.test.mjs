@@ -27,6 +27,26 @@ test("the inspector follows the active chat in the frame", async () => {
   assert.equal(frame.sidebar, false)
 })
 
+test("following an explicit worktree link resolves only its scoped document", async () => {
+  const opts = { ...values, worktree: true, tab: tab.id, follow: "Readme.md#L3" }
+  const routes = []
+  const target = { id: "file:doc", kind: "file", folder: tab.folder }
+  const open = (route) => {
+    routes.push(route)
+    return route === tab.id
+      ? { route, ok: true, links: [{ href: opts.follow, tab: target }] }
+      : { route, ok: true, document: "Example" }
+  }
+  const frame = await frameData(opts, navigation, open)
+  assert.equal(frame.file.route, target.id)
+  assert.deepEqual(routes, [tab.id, target.id])
+  routes.length = 0
+  await assert.rejects(frameData({ ...opts, follow: "https://example.invalid/" }, navigation, open))
+  target.folder = "tree:other"
+  await assert.rejects(frameData(opts, navigation, open))
+  assert.deepEqual(routes, [tab.id, tab.id])
+})
+
 test("unknown and ambiguous tabs cannot cause a document read", async () => {
   const opts = { ...values, worktree: true, tab: "other" }
   await assert.rejects(frameData(opts, navigation, assert.fail), /active chat or file/)
@@ -41,6 +61,25 @@ test("a stale page cannot silently replace the requested tab", async () => {
     frameData(opts, navigation, () => ({ route: tab.id, ok: true })),
     /tab is unavailable/
   )
+})
+
+test("a frame opens activity only when the chosen reply offers it", async () => {
+  const opts = { ...values, worktree: true, tab: tab.id, worked: "turn" }
+  const key = "work:session:turn:2"
+  const routes = []
+  const open = (route) => {
+    routes.push(route)
+    return route === tab.id
+      ? { route, ok: true, lines: [{ user: false, detail: key }] }
+      : { route, ok: true, steps: [] }
+  }
+  const frame = await frameData(opts, navigation, open)
+  assert.equal(frame.activity.route, key)
+  assert.deepEqual(routes, [tab.id, key])
+  routes.length = 0
+  await assert.rejects(frameData({ ...opts, worked: "another" }, navigation, open))
+  assert.deepEqual(routes, [tab.id])
+  await assert.rejects(frameData({ ...opts, follow: "guide.md" }, navigation, assert.fail))
 })
 
 test("invalid dimensions and incomplete inspector options fail before reading", async () => {

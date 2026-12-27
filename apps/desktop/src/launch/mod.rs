@@ -282,7 +282,7 @@ impl Launcher {
         self.reload(cx);
     }
 
-    fn models_ready(&self) -> bool {
+    pub(crate) fn models_ready(&self) -> bool {
         self.loading.is_none()
             && (!self.draft.target.pending() || self.draft.identity.created())
             && self.runner_ready()

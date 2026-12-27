@@ -21,6 +21,11 @@ enum Msg {
     Dismiss
     Edit { target: Option<u64>, change: ui.FieldChange }
     CopyCode { text: str }
+    Follow { route: str, href: str }
+    DismissLink
+    EntireFile { route: str }
+    ToggleWorked { key: str }
+    ToggleTools { key: str, index: u64 }
 }
 
 struct State {
@@ -37,6 +42,8 @@ struct State {
     workspace: Option<u64> = .None
     tab: Option<u64> = .None
     reader: Reader = Reader {}
+    activity: Activity = Activity {}
+    link_target: str = ""
     project: Option<u64> = .None
     menu: Menu = .Closed
     discovery: Discovery = .Offline
@@ -47,7 +54,14 @@ struct State {
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
+        .ToggleWorked { key } => toggle_activity(mut s, key)
+        .ToggleTools { key, index } => toggle_tools(mut s.activity, key, index)
         .CopyCode { .. } => ()
+        .Follow { route, href } => follow(mut s, route, href)
+        .DismissLink => s.link_target = ""
+        .EntireFile { route } => {
+            if viewing_file(s) && s.reader.wanted == route { s.reader.line = 0 }
+        }
         .ToggleSidebar => s.sidebar = !s.sidebar
         .ToggleFiles => toggle_files(mut s)
         .Inspect { section } => select_section(mut s.files_panel, section)
@@ -164,8 +178,13 @@ fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discov
     State { navigation: move navigation, icons: move icons, files: move files, pages: move pages, discovery }
 }
 
+@derive(std.Json) struct Launch {
+    navigation: Navigation = Navigation {}
+    metal: str = ""
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
-    let (nav, live) = provide { std.sys.Host } {
+    let (launch, live) = provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() == 2 && args[0] == "--frame" {
             let frame = std.json.decode<Frame>(packet()?)?
@@ -175,16 +194,17 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         }
         if args.len() > 0 && (args[0] == "--snapshot" || args[0] == "--reader") {
             let input = packet()?
-            (std.json.decode<Navigation>(input)?, args[0] == "--reader")
-        } else { (Navigation {}, false) }
+            (std.json.decode<Launch>(input)?, args[0] == "--reader")
+        } else { (Launch {}, false) }
     }
     provide { ui.WindowHost } {
         let mode = ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 420.0, min_h_pt: 320.0 }
         let window = ui.Window.open(1280.0, 820.0, "Codevisor Blood", .Light, mode)
         if !window.is_open() { return 2u8 }
         defer window.close()
+        if !launch.metal.is_empty() { let _ = window.reload_shaders(launch.metal) }
         let discovery = if live { Discovery.Idle } else { Discovery.Offline }
-        let state = initial(mut window, move nav, discovery)
+        let state = initial(mut window, move launch.navigation, discovery)
         let scene = ui.Scene.new<Msg>(1280.0, 820.0)
         if live {
             provide { std.tasks.PoolTasks, std.sys.Host } {

@@ -1,0 +1,78 @@
+namespace codevisor
+
+priv fn active_work() -> State {
+    let home = Tab { id: "garden", title: "Plants" }
+    let ws = Workspace { id: "ws", name: "Home", project: "Project", home: .Some(move home) }
+    let s = State { navigation: Navigation { workspaces: [move ws] } }
+    let assistant = Line { user: false, text: "Answer", seconds: 5, detail: "work:garden:turn:5" }
+    assert place_page(mut s, Reply { route: "garden", ok: true, lines: [move assistant] })
+    move s
+}
+
+test "activity loads on first expansion only and never replaces the final answer" {
+    let s = active_work()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let section = ui.key("root").child("main").child("history-garden").index(0).child("answer")
+    let header = section.child("worked")
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted.is_empty() && scene.rect_of(header) is .Some
+    scene.input_with(mut s, .Activate { id: header }, draw, on)
+    next_activity(mut s.activity)
+    let key = "work:garden:turn:5"
+    assert s.activity.read.wanted == key && s.activity.sections[0].expanded
+    let note = WorkStep { kind: "commentary", text: "Looking at plants." }
+    let tool = WorkStep { kind: "read", text: "Read a file", labels: [ToolLabel { text: "plants.txt" }] }
+    s.activity.read.reply = .Some(Reply { route: key.clone(), ok: true, steps: [move note, move tool] })
+    finish_activity(mut s.activity)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let timeline = section.child("timeline")
+    assert scene.rect_of(timeline.index(0).child("marks").child("dot")) is .Some
+    assert scene.rect_of(timeline.index(1).child("marks").child("icon")) is .Some
+    scene.input_with(mut s, .Activate { id: timeline.index(1) }, draw, on)
+    assert s.activity.sections[0].steps[1].expanded
+    assert s.reader.reply is .Some(page) && page.lines[0].text == "Answer"
+    scene.input_with(mut s, .Activate { id: header }, draw, on)
+    assert !s.activity.sections[0].expanded
+    toggle_activity(mut s, key)
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted.is_empty() && s.activity.sections[0].expanded
+}
+
+test "a failed detail request retries only when asked" {
+    let s = active_work()
+    let key = "work:garden:turn:5"
+    toggle_activity(mut s, "unknown")
+    assert s.activity.sections.is_empty()
+    toggle_activity(mut s, key)
+    next_activity(mut s.activity)
+    s.activity.read.reply = .Some(Reply { route: key.clone(), ok: false })
+    finish_activity(mut s.activity)
+    next_activity(mut s.activity)
+    assert s.activity.sections[0].failed && s.activity.read.wanted.is_empty()
+    toggle_activity(mut s, key)
+    next_activity(mut s.activity)
+    assert !s.activity.sections[0].failed && s.activity.read.wanted == key
+}
+
+test "navigation retires a late reply without consuming the new chat request" {
+    let s = active_work()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let key = "work:garden:turn:5"
+    toggle_activity(mut s, key)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == key
+    request(mut s)
+    assert s.activity.read.pending && s.activity.read.superseded
+    assert replies.try_send(Reply { route: key, ok: true }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.activity.sections.is_empty() && s.activity.read.reply is .None
+    assert requests.try_recv() is .Ok(chat) && chat == "garden"
+    assert s.reader.reply is .None && s.reader.pending
+}

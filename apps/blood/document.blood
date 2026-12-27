@@ -8,7 +8,7 @@ fn viewing_file(s: State) -> bool {
 
 fn document_view(reader: Reader, format: str, available: f32, mut v: ui.View<Msg>) {
     if reader.reply is .Some(reply) && reply.ok && reply.document is .Some(source) {
-        source_view(reply.route, source, format == "md" || format == "markdown", available, mut v)
+        source_view(reply.route, source, format == "md" || format == "markdown", reader.line, available, mut v)
     } else {
         let status = if reader.reply is .None { "Loading file…" } else { "Text preview unavailable" }
         reader_status(status, mut v)
@@ -16,13 +16,28 @@ fn document_view(reader: Reader, format: str, available: f32, mut v: ui.View<Msg
     readonly(mut v)
 }
 
-fn source_view(route: str, source: str, markdown: bool, available: f32, mut v: ui.View<Msg>) {
+fn reveal_start(line: u64, count: u64) -> u64 {
+    if line > 5 && line <= count { line - 5 } else { 0 }
+}
+
+fn source_view(route: str, source: str, markdown: bool, line: u64, available: f32, mut v: ui.View<Msg>) {
     let lines = source.split("\n")
     let gutter = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(ink(0x898989)) })
     let styles = source_styles(mut v)
     let pad = ui.Insets { left: 3.0, right: 16.0, top: 16.0, bottom: 16.0 }
     let width: f32 = if lines.len() > 999 { 32.0 } else { 24.0 }
-    v.scroll(route, ui.Box { h: .Fill, pad }) { mut v =>
+    let first = reveal_start(line, lines.len())
+    let active = v.style(ui.Style { bg: .Some(ink(0xe5f1ff)), radius: 3.0 })
+    let scroll = if line == 0 { route.clone() } else { "${route}-L${line}" }
+    v.scroll(scroll, ui.Box { h: .Fill, pad }) { mut v =>
+        if first > 0 {
+            v.row("previous", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
+                v.on_click(.EntireFile { route: route.clone() })
+                v.describe_click_label("Show previous lines")
+                symbol(mut v, "arrow", "chevron.up", 10.0, 14.0, 0x007aff)
+                label(mut v, "show", "Show previous lines", 12.0, ui.FACE_REGULAR, 0x007aff)
+            }
+        }
         let fence = ""
         for i in 0..lines.len() {
             let in_code = !fence.is_empty()
@@ -33,8 +48,10 @@ fn source_view(route: str, source: str, markdown: bool, available: f32, mut v: u
                     fence = lines[i][0..3].clone()
                 }
             }
+            if i < first { continue }
             let highlight = markdown && !in_code && fence.is_empty()
-            v.row_ix(i, ui.Box { gap: 18.0 }) { mut v =>
+            let style = if line == i + 1 { active } else { ui.StyleId.none() }
+            v.row_ix(i, ui.Box { gap: 18.0, style }) { mut v =>
                 let number = i + 1
                 v.text_box("number", "${number}", .Fixed(width), .Fixed(16.0), gutter)
                 source_line(mut v, lines[i], highlight, available - width - 37.0, styles)

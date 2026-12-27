@@ -13,6 +13,12 @@ mod control;
 mod documents;
 mod fleet;
 mod floating;
+#[cfg(all(
+    debug_assertions,
+    feature = "ui-frames",
+    any(target_os = "macos", target_os = "linux")
+))]
+mod frame;
 pub(crate) mod history;
 mod inspect;
 pub(crate) use inspect::FileSource;

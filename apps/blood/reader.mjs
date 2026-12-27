@@ -14,6 +14,7 @@ export async function runReader(program, cwd, input, open) {
     for await (const route of ids) {
       if (
         route !== "@models" &&
+        !/^work:[a-z0-9_-]{1,128}:[a-z0-9_-]{1,128}:\d{1,16}$/i.test(route) &&
         !/^(?:(?:file|tree|preview):)?[a-z0-9_-]{1,128}$/i.test(route) &&
         !/^(?:links|media):tree:\d+$/.test(route)
       ) {

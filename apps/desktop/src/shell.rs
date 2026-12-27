@@ -39,6 +39,18 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 use std::env;
 
+#[cfg(all(
+    debug_assertions,
+    feature = "ui-frames",
+    any(target_os = "macos", target_os = "linux")
+))]
+pub(crate) async fn frame_machine(client: &Client) -> Option<Machine> {
+    match readiness::probe(client).await {
+        readiness::Status::Ready(machine) => Some(machine),
+        _ => None,
+    }
+}
+
 pub struct Shell {
     history: crate::desk::history::WindowHistory,
     settings: Option<gpui::WeakEntity<crate::desk::settings::Scene>>,

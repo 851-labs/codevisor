@@ -353,6 +353,10 @@ impl ChatPane {
         pane
     }
 
+    pub fn has_loaded_history(&self, cx: &gpui::App) -> bool {
+        self.detail.is_some() && self.transcript.read(cx).has_snapshot()
+    }
+
     pub fn has_open_bot_thread(&self, cx: &gpui::App) -> bool {
         self.transcript.read(cx).has_open_bot_thread()
     }

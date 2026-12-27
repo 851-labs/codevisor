@@ -9,6 +9,7 @@ import { parseArgs } from "node:util"
 import { filePalette, pageArt } from "./artwork.mjs"
 import { frameOptions, renderFrame } from "./frame.mjs"
 import { runReader } from "./reader.mjs"
+import { launchPacket, macTypography } from "./typography.mjs"
 import { worktree } from "./worktree.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
@@ -102,16 +103,17 @@ if (["check", "test", "lint"].includes(command)) {
         files: palette.files,
         pages
       }
+      const metal = macTypography(tool, cwd)
       async function open(route) {
         const reply = await client.open(route)
         if (reply.entries) palette.decorate(reply.entries)
+        if (reply.links) palette.decorate(reply.links.map((link) => link.tab))
         return reply
       }
       if (command === "frame") {
-        await renderFrame(binary, cwd, values, navigation, open)
+        await renderFrame(binary, cwd, values, navigation, open, metal)
       } else {
-        const input = JSON.stringify(navigation)
-        if (Buffer.byteLength(input) + 1 >= 2 ** 20) throw new Error("Worktree snapshot too large")
+        const input = launchPacket({ navigation }, metal)
         if (client) await runReader(binary, cwd, input, open)
         else run(binary, ["--snapshot"], input)
       }

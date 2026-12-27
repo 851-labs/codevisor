@@ -44,6 +44,7 @@ struct Connection {
     local: Option<local::Boot>,
     endpoint: Endpoint,
     relayed: bool,
+    read_only: bool,
     http: reqwest::Client,
     authorization: Option<HeaderValue>,
 }
@@ -112,6 +113,7 @@ impl Client {
             local,
             endpoint,
             relayed,
+            read_only: false,
             http,
             authorization,
         })))
@@ -156,6 +158,10 @@ impl Client {
     }
 
     pub fn request(&self, method: Method, path: &str) -> Result<RequestBuilder> {
+        anyhow::ensure!(
+            !self.0.read_only || matches!(method, Method::GET | Method::HEAD),
+            "The worktree preview connection is read-only."
+        );
         let url = self.0.endpoint.url(path)?;
         let request = self.0.http.request(method, url);
         Ok(match &self.0.authorization {
@@ -197,6 +203,10 @@ impl Client {
     }
 
     pub async fn socket(&self, path: &str) -> Result<Socket> {
+        anyhow::ensure!(
+            !self.0.read_only || local::event_subscription(path),
+            "The worktree preview connection only supports event subscriptions."
+        );
         let url = self.0.endpoint.websocket(path)?;
         let mut request = url.as_str().into_client_request()?;
         if let Some(token) = &self.0.authorization {

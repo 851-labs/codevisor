@@ -3,8 +3,12 @@ import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { launchPacket } from "./typography.mjs"
+
 export const frameOptions = {
   tab: { type: "string" },
+  follow: { type: "string" },
+  worked: { type: "string" },
   size: { type: "string", default: "1280x820" },
   scale: { type: "string", default: "1" },
   "hide-sidebar": { type: "boolean" },
@@ -25,7 +29,10 @@ export async function frameData(values, navigation, open) {
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
   }
-  if (values.tab == null && !values.inspector) return frame
+  if (values.tab == null && !values.inspector && values.follow == null && values.worked == null)
+    return frame
+  if (values.worked != null && values.follow != null)
+    throw new Error("Choose one activity or file link")
   if (!values.worktree || !values.tab)
     throw new Error("Choose a worktree tab with --worktree --tab")
   const candidates = navigation.workspaces
@@ -37,6 +44,25 @@ export async function frameData(values, navigation, open) {
   if (values.inspector && !tab.folder) throw new Error("This tab has no local checkout")
   frame.page = await open(tab.id)
   if (!frame.page.ok || frame.page.route !== tab.id) throw new Error("This tab is unavailable")
+  if (values.worked != null) {
+    const hits = frame.page.lines?.filter(
+      (line) => !line.user && line.detail?.split(":")[2] === values.worked
+    )
+    if (hits?.length !== 1) throw new Error("Choose an assistant turn in the selected chat.")
+    frame.activity = await open(hits[0].detail)
+    if (!frame.activity.ok || frame.activity.route !== hits[0].detail)
+      throw new Error("The requested activity is unavailable.")
+  }
+  if (values.follow != null) {
+    const links = frame.page.links?.filter((link) => link.href === values.follow)
+    const dest = links?.[0]?.tab
+    if (!tab.folder || links?.length !== 1 || dest?.kind !== "file" || dest.folder !== tab.folder)
+      throw new Error("Choose one local link in this chat.")
+    frame.follow = values.follow
+    frame.file = await open(dest.id)
+    if (!frame.file.ok || frame.file.route !== dest.id || typeof frame.file.document !== "string")
+      throw new Error("The linked file is unavailable.")
+  }
   if (values.inspector) {
     frame.folder = await open(tab.folder)
     if (!frame.folder.ok || frame.folder.route !== tab.folder)
@@ -45,12 +71,11 @@ export async function frameData(values, navigation, open) {
   return frame
 }
 
-export async function renderFrame(binary, cwd, values, navigation, open) {
+export async function renderFrame(binary, cwd, values, navigation, open, metal) {
   if (!values.output?.endsWith(".png") || lstatSync(values.output, { throwIfNoEntry: false }))
     throw new Error("Specify a new PNG file with --output")
   const frame = await frameData(values, navigation, open)
-  const input = JSON.stringify(frame) + "\n"
-  if (Buffer.byteLength(input) >= 2 ** 20) throw new Error("Worktree snapshot too large")
+  const input = launchPacket(frame, metal) + "\n"
   const scratch = mkdtempSync(join(tmpdir(), "codevisor-blood-frame-"))
   try {
     const path = join(scratch, "frame.png")

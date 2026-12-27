@@ -171,6 +171,10 @@ impl Tree {
         self.search.update(cx, |input, cx| input.focus(window, cx));
     }
 
+    pub(crate) fn loading_root(&self) -> bool {
+        self.loading.contains_key(&self.model.root)
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.hover = None;
         if self.hidden || self.model.root.is_empty() {

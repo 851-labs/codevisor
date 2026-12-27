@@ -27,6 +27,12 @@ Selecting an eligible chat rechecks the current route and requests that session'
 
 Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold text, inline code and fenced code. Use Copy in a code block to copy its contents without the fences. Syntax coloring covers common keywords, strings and comments in a subset of languages.
 
+Select a Worked disclosure to load public progress notes and tool summaries. Select a tool group to see individual actions. This view uses the most recent page of activity, capped at 64 entries. It skips partial commentary and raw tool output. If there is no separate activity the disclosure disappears after loading.
+
+Click a relative Markdown link in a chat to preview a text file in the same verified checkout. Line links such as `Guide.md#L42` start with four lines of context when available. Choose Show previous lines to see the whole document. Other links let you copy their target. The reader makes no automatic requests for linked documents or websites.
+
+On macOS the launcher uses Blood's shader reload API to tune glyph coverage for the native font. It checks the two Metal source files in the pinned UI package before loading them, leaving the package unchanged. Other package versions, unavailable sources and large initial snapshots use the standard Blood renderer.
+
 Press Command-Option-B in a chat or file with a verified local checkout to open the inspector. Files follows the selected tab's checkout. Select a folder to expand it or a file to reuse an open tab or start a temporary preview. Hiding the panel keeps expanded folders for this checkout. Click the active Files tab again to reload the root. The panel skips hidden names and links and shows up to 256 entries per folder and 1,024 rows in total.
 
 Media and Links show the first 60 items at most. They display file metadata and link origins without fetching attachments or visiting websites. Use the arrow to reach Info, Harness and Machine for summaries of the workspace, active model and local machine.
@@ -59,5 +65,9 @@ node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-s
 ```
 
 Omit `--tab` for New Chat. For real data use `--worktree` with an active local session ID or `file:<pane-id>`. Add `--inspector` for that tab's Files panel. Rendering reads the selected development data and writes it to the specified new file. Keep private captures outside version control.
+
+To exercise an assistant file link, add `--follow 'Guide.md#L42'` with its exact destination from the selected chat. Rendering fails if that chat has no matching verified file link.
+
+Use `--worked "$ITEM_ID"` to expand an assistant turn in the selected chat. The viewer checks the turn's revision before displaying details.
 
 The default is `--size 1280x820 --scale 1`. Use `--scale 2` for a Retina reference. For comparisons, use the [desktop screenshot tool](../desktop/README.md#compare-with-swift). Match the machine, sidebar state, project, model, reasoning selection and display scale before comparing windows.

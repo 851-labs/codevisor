@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path"
 
 import { documentReply, documentRequest, documentTab } from "./documents.mjs"
 import { galleryPage } from "./gallery.mjs"
+import { fileLinks } from "./links.mjs"
 
 export function chatCheckout(pane, session, workspace, checkouts) {
   const id = pane.checkoutId ?? session.checkoutId ?? workspace.defaultCheckoutId
@@ -85,6 +86,15 @@ export class Inspector {
     this.#nodes.set(id, { id, path, folder, source: route, root: route.root })
     this.#ids.set(key, id)
     return id
+  }
+
+  links(route, lines) {
+    return fileLinks(route.root, lines, (path) => {
+      const id = this.#node(route, path, false)
+      const folder = this.#ids.get(this.#key(route, route.root, true))
+      if (!id || !folder) return undefined
+      return { ...documentTab({ id, path }), folder }
+    })
   }
 
   request(id, routes) {

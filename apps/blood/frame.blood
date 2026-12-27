@@ -2,7 +2,11 @@ namespace codevisor
 
 @derive(std.Json) struct Frame {
     navigation: Navigation
+    metal: str = ""
     page: Option<Reply> = .None
+    activity: Option<Reply> = .None
+    follow: str = ""
+    file: Option<Reply> = .None
     folder: Option<Reply> = .None
     sidebar: bool = true
     width: u64 = 1280
@@ -38,6 +42,21 @@ fn place_page(mut s: State, page: Reply) -> bool {
 fn prepare_frame(mut s: State, frame: Frame) -> bool {
     s.sidebar = frame.sidebar
     if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if frame.activity is .Some(activity) {
+        if !activity.ok || activity.route.is_empty() || !frame.follow.is_empty() { return false }
+        let _ = on(mut s, .ToggleWorked { key: activity.route.clone() }, ui.Cmds.new<Msg>())
+        next_activity(mut s.activity)
+        if s.activity.read.wanted != activity.route { return false }
+        s.activity.read.reply = .Some(activity.clone())
+        finish_activity(mut s.activity)
+    }
+    if !frame.follow.is_empty() {
+        let .Some(file) = frame.file else { return false }
+        let route = s.reader.wanted.clone()
+        let _ = on(mut s, .Follow { route: move route, href: frame.follow.clone() }, ui.Cmds.new<Msg>())
+        if !viewing_file(s) || file.route != s.reader.wanted || !file.ok || file.document is .None { return false }
+        s.reader.reply = .Some(file.clone())
+    }
     if frame.folder is .Some(folder) {
         if !folder.ok || folder.route.is_empty() || folder.route != s.files_panel.root { return false }
         toggle_files(mut s)
@@ -48,7 +67,20 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     true
 }
 
-fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost } {
+fn ready_type(mut window: ui.Window, source: str) -> bool needs { ui.WindowHost, std.sys.Clock } {
+    if source.is_empty() { return true }
+    if !window.reload_shaders(source) { return false }
+    let data: [u8; 128] = [0u8; 128]
+    for i in 0..2000 {
+        let status = window.shader_reload_status(mut data)
+        if status.state == ui.SHADER_RELOAD_OK { return true }
+        if status.state == ui.SHADER_RELOAD_ERROR { return false }
+        std.time.sleep(std.time.millis(5))
+    }
+    false
+}
+
+fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost, std.sys.Clock } {
     if frame.width < 420 || frame.width > 2560 || frame.height < 320 || frame.height > 1600 ||
        frame.scale < 1 || frame.scale > 2 { return 2u8 }
     let width = frame.width.to_f32()
@@ -57,6 +89,7 @@ fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost } {
     let window = ui.Window.open(width, height, "Codevisor Blood", .Light, .Headless { scale })
     if !window.is_open() { return 2u8 }
     defer window.close()
+    if !ready_type(mut window, frame.metal) { return 5u8 }
     let state = initial(mut window, frame.navigation.clone(), .Offline)
     if !prepare_frame(mut state, frame) { return 3u8 }
     let scene = ui.Scene.new<Msg>(width, height)

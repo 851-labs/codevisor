@@ -1,0 +1,80 @@
+namespace codevisor
+
+test "Markdown link labels keep byte ranges through wrapping and literal code" {
+    let text = "Read [garden 🌿](docs/garden.md#L6) or `[literal](a.md)`"
+    let spans = inline_runs(text)
+    assert visible_text(text, spans) == "Read garden 🌿 or [literal](a.md)"
+    let .Link { lo, hi } = spans[1].style else { assert false; return }
+    assert text[lo..hi] == "docs/garden.md#L6"
+    let style = spans[1].style
+    let rows = wrap([
+        Piece { span: Run { start: 6, end: 12, style }, width: 42.0, space: false },
+        Piece { span: Run { start: 12, end: 13, style }, width: 4.0, space: true },
+        Piece { span: Run { start: 13, end: 17, style }, width: 16.0, space: false }
+    ], 44.0)
+    assert rows.len() == 2
+    assert rows[0].spans[0].style == style && rows[1].spans[0].style == style
+    assert visible_text(text, rows[1].spans) == "🌿"
+}
+
+test "malformed links and literal image syntax preserve the source" {
+    let text = "![img](image.png) [x]() [y](a b) [bad](tail"
+    let spans = inline_runs(text)
+    assert spans.len() == 1 && spans[0].style is .Plain
+    assert visible_text(text, spans) == text
+}
+
+priv fn linked() -> State {
+    let home = Tab { id: "chat", title: "Chat", folder: "tree:0" }
+    let ws = Workspace { id: "workspace", name: "Garden", project: "Notes", home: .Some(move home) }
+    let s = State { workspace: .Some(0), navigation: Navigation { workspaces: [move ws] } }
+    request(mut s)
+    s.drafts[0].field = ui.TextField { value: "Keep this" }
+    install_link(mut s, "tree:0")
+    move s
+}
+
+priv fn install_link(mut s: State, folder: str) {
+    let target = Tab { id: "preview:1", title: "Plant.md", kind: "file", folder: folder.clone() }
+    let link = FileLink { href: "Plant.md#L3", tab: move target, line: 3 }
+    let reply = Line { user: false, text: "[Plant](Plant.md#L3)" }
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, links: [move link], lines: [move reply] })
+}
+
+test "activating an assistant label opens the right tab and preserves the underlying draft" {
+    let s = linked()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let history = ui.key("root").child("main").child("history-chat").index(0).child("answer")
+    let target = history.child("body").index(0).child("row").child("run-0")
+    assert scene.rect_of(target) is .Some
+    scene.input_with(mut s, .Activate { id: target }, draw, on)
+    assert viewing_file(s) && s.reader.wanted == "preview:1" && s.reader.line == 3
+    assert s.active_draft is .None && s.drafts[0].field.value == "Keep this"
+    s.tab = .None
+    request(mut s)
+    install_link(mut s, "tree:0")
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value == "Keep this"
+    follow(mut s, "chat", "Plant.md#L3")
+    assert s.navigation.workspaces[0].tabs.len() == 1
+}
+
+test "a stale selection or a change in checkout rejects the link" {
+    let s = linked()
+    follow(mut s, "stale", "Plant.md#L3")
+    assert s.reader.wanted == "chat" && s.link_target.is_empty()
+    install_link(mut s, "tree:other")
+    follow(mut s, "chat", "Plant.md#L3")
+    assert s.reader.wanted == "chat" && s.tab is .None
+    follow(mut s, "chat", "https://example.invalid/")
+    assert s.link_target == "https://example.invalid/" && s.tab is .None
+    request(mut s)
+    assert s.link_target.is_empty() && s.reader.line == 0
+}
+
+test "line targets retain context and keep missing lines at the start" {
+    assert reveal_start(3, 4) == 0
+    assert reveal_start(1600, 2000) == 1595
+    assert reveal_start(43, 42) == 0
+}

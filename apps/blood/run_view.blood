@@ -1,8 +1,8 @@
 namespace codevisor
 
-fn rich_line(mut v: ui.View<Msg>, text: str, width: f32, kind: Role, level: u64) {
+fn rich_line(mut v: ui.View<Msg>, text: str, width: f32, kind: Role, level: u64, route: str) {
     let spans = inline_runs(text)
-    styled_line(mut v, text, spans, width, kind, level)
+    styled_line(mut v, text, spans, width, kind, level, route)
 }
 
 fn run_font(kind: Role, level: u64, style: StyleRun) -> ui.Font {
@@ -22,6 +22,7 @@ fn run_font(kind: Role, level: u64, style: StyleRun) -> ui.Font {
 }
 
 fn run_color(kind: Role, style: StyleRun) -> u32 {
+    if style is .Link { return 0x007aff }
     if kind is .Quote { return 0x777777 }
     match style {
         .Keyword => 0xd73a49
@@ -41,7 +42,7 @@ fn run_style(kind: Role, level: u64, style: StyleRun) -> ui.Style {
     base
 }
 
-fn styled_line(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64) {
+fn styled_line(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str) {
     let font = run_font(kind, level, .Plain)
     let pitch = font.line_height
     if spans.is_empty() {
@@ -55,12 +56,13 @@ fn styled_line(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind
         length += v.measure_text(slice, run_font(kind, level, span.style))
     }
     if length <= width {
-        run_row(mut v, text, spans, kind, level, pitch)
+        run_row(mut v, text, spans, kind, level, pitch, route)
         return
     }
     if spans.len() == 1 || kind is .Fence {
         let style = v.style(run_style(kind, level, spans[0].style))
         v.text_box("wrapped", visible_text(text, spans), .Fill, .Hug, style)
+        link_action(mut v, text, spans[0].style, route)
         if kind is .Heading { v.describe_heading() }
         return
     }
@@ -72,22 +74,32 @@ fn styled_line(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind
                 if rows[i].width > width {
                     let style = v.style(run_style(kind, level, rows[i].spans[0].style))
                     v.text_box("word", visible_text(text, rows[i].spans), .Fill, .Hug, style)
+                    link_action(mut v, text, rows[i].spans[0].style, route)
                 } else {
-                    run_row(mut v, text, rows[i].spans, kind, level, pitch)
+                    run_row(mut v, text, rows[i].spans, kind, level, pitch, route)
                 }
             }
         }
     }
 }
 
-fn run_row(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, pitch: f32) {
+fn run_row(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, pitch: f32, route: str) {
     let align = if kind is .Heading { ui.Align.Start } else { ui.Align.Center }
     v.row("row", ui.Box { h: .Fixed(pitch), align }) { mut v =>
         for i in 0..spans.len() {
             let span = spans[i]
             let style = v.style(run_style(kind, level, span.style))
             v.text("run-${i}", text[span.start..span.end], style)
+            link_action(mut v, text, span.style, route)
             if kind is .Heading { v.describe_heading() }
         }
+    }
+}
+
+fn link_action(mut v: ui.View<Msg>, text: str, style: StyleRun, route: str) {
+    if style is .Link { lo, hi } {
+        let href = text[lo..hi]
+        v.on_click(.Follow { route: route.clone(), href: href.clone() })
+        v.describe_click_label(href)
     }
 }

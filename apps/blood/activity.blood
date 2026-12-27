@@ -1,0 +1,193 @@
+namespace codevisor
+
+@derive(std.Json) struct ToolLabel {
+    text: str
+    failed: bool = false
+}
+
+@derive(std.Json) struct WorkStep {
+    kind: str
+    text: str
+    failed: bool = false
+    labels: Vec<ToolLabel> = []
+    expanded: bool = false
+}
+
+struct WorkSection {
+    key: str
+    expanded: bool = true
+    loaded: bool = false
+    failed: bool = false
+    truncated: bool = false
+    steps: Vec<WorkStep> = []
+}
+
+struct Activity {
+    sections: Vec<WorkSection> = []
+    read: Reader = Reader {}
+}
+
+priv fn work_index(a: Activity, key: str) -> Option<u64> {
+    for i in 0..a.sections.len() {
+        if a.sections[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+fn toggle_activity(mut s: State, key: str) {
+    if key.is_empty() { return }
+    let .Some(page) = s.reader.reply else { return }
+    if page.route != s.reader.wanted || !page.ok { return }
+    let found = false
+    for i in 0..page.lines.len() {
+        if !page.lines[i].user && page.lines[i].detail == key {
+            if found { return }
+            found = true
+        }
+    }
+    if !found { return }
+    if work_index(s.activity, key) is .Some(index) {
+        let section = s.activity.sections[index]
+        let next = !section.expanded || section.failed
+        s.activity.sections[index].expanded = next
+        s.activity.sections[index].failed = false
+    } else {
+        s.activity.sections.push(WorkSection { key: key.clone() })
+    }
+}
+
+fn next_activity(mut a: Activity) {
+    if a.read.pending || !a.read.wanted.is_empty() { return }
+    for i in 0..a.sections.len() {
+        let part = a.sections[i]
+        if part.expanded && !part.loaded && !part.failed {
+            a.read.wanted = part.key.clone()
+            return
+        }
+    }
+}
+
+fn toggle_tools(mut a: Activity, key: str, index: u64) {
+    let .Some(i) = work_index(a, key) else { return }
+    if !a.sections[i].expanded || index >= a.sections[i].steps.len() { return }
+    let step = a.sections[i].steps[index]
+    if !step.labels.is_empty() {
+        a.sections[i].steps[index].expanded = !step.expanded
+    }
+}
+
+fn finish_activity(mut a: Activity) {
+    let .Some(reply) = a.read.reply else { return }
+    if reply.route == a.read.wanted && work_index(a, reply.route) is .Some(index) {
+        a.sections[index].failed = !reply.ok
+        a.sections[index].loaded = reply.ok
+        if reply.ok {
+            a.sections[index].steps = reply.steps.clone()
+            a.sections[index].truncated = reply.truncated
+        }
+    }
+    a.read = Reader {}
+}
+
+fn worked_section(mut v: ui.View<Msg>, line: Line, a: Activity) {
+    let current = work_index(a, line.detail)
+    let expanded = false
+    let can_open = !line.detail.is_empty()
+    if current is .Some(i) {
+        let part = a.sections[i]
+        can_open = !part.loaded || !part.steps.is_empty() || part.truncated
+        expanded = can_open && part.expanded
+    }
+    let title = if line.seconds < 0 { "Worked" } else { worked(line.seconds) }
+    v.row("worked", ui.Box { w: .Hug, h: .Fixed(12.0), align: .Center, gap: 6.0 }) { mut v =>
+        if can_open {
+            v.on_click(.ToggleWorked { key: line.detail.clone() })
+            v.describe_click_label(if expanded { "Hide activity" } else { "Show activity" })
+        }
+        let header = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(0x808080)) })
+        v.text_box("title", title, .Hug, .Fixed(12.0), header)
+        if can_open {
+            weighted_symbol(mut v, "disclosure", if expanded { "chevron.down" } else { "chevron.right" }, 10.0, 14.0, 2, 0xbbbbbb)
+        }
+    }
+    if expanded && current is .Some(i) { timeline(mut v, a.sections[i]) }
+}
+
+priv fn marker(kind: str) -> str {
+    match kind {
+        "read" => "doc.text"
+        "edit" => "pencil"
+        "delete" => "trash"
+        "move" => "arrow.right.doc.on.clipboard"
+        "search" => "magnifyingglass"
+        "web_search" => "magnifyingglass"
+        "execute" => "terminal"
+        "fetch" => "globe"
+        "agent" => "wand.and.sparkles"
+        "question" => "questionmark.bubble"
+        "integration" => "puzzlepiece.extension"
+        _ => "wrench.and.screwdriver"
+    }
+}
+
+priv fn timeline(mut v: ui.View<Msg>, part: WorkSection) {
+    if part.failed {
+        v.row("retry", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center }) { mut v =>
+            v.on_click(.ToggleWorked { key: part.key.clone() })
+            v.describe_click_label("Retry activity")
+            label(mut v, "title", "Couldn’t load activity. Try again", 12.0, ui.FACE_REGULAR, 0x007aff)
+        }
+        return
+    }
+    if !part.loaded {
+        label(mut v, "loading", "Loading activity…", 12.0, ui.FACE_REGULAR, 0x808080)
+        return
+    }
+    v.col("timeline", ui.Box {}) { mut v =>
+        if part.truncated {
+            label(mut v, "more", "Showing recent activity", 12.0, ui.FACE_REGULAR, 0x808080)
+        }
+        for j in 0..part.steps.len() {
+            let step = part.steps[j]
+            let note = step.kind == "commentary"
+            v.row_ix(j, ui.Box { gap: 8.0 }) { mut v =>
+                if !step.labels.is_empty() {
+                    v.on_click(.ToggleTools { key: part.key.clone(), index: j })
+                    v.describe_click_label(step.text)
+                }
+                v.col("marks", ui.Box { w: .Fixed(18.0), h: .Fill, align: .Center }) { mut v =>
+                    let rail = v.style(ui.Style { bg: .Some(ink(0xd9d9d9)) })
+                    let top: f32 = if note { 11.5 } else { 5.0 }
+                    if j > 0 {
+                        v.rect("before", ui.Box { w: .Fixed(1.5), h: .Fixed(top), style: rail })
+                    } else {
+                        v.spacer("pad", .Fill, .Fixed(top))
+                    }
+                    if note {
+                        let dot = v.style(ui.Style { bg: .Some(ink(0x808080)), radius: 2.5 })
+                        v.rect("dot", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: dot })
+                    } else if step.expanded {
+                        symbol(mut v, "icon", "chevron.down", 10.0, 18.0, 0x808080)
+                    } else {
+                        symbol(mut v, "icon", marker(step.kind), 14.0, 18.0, 0x808080)
+                    }
+                    if j + 1 < part.steps.len() {
+                        v.rect("after", ui.Box { w: .Fixed(1.5), h: .Fill, style: rail })
+                    }
+                }
+                v.col("step", ui.Box { pad: ui.Insets.xy(0.0, 6.0), gap: 8.0 }) { mut v =>
+                    let color = if note { 0x272727u32 } else if step.failed { 0xb83832u32 } else { 0x737373u32 }
+                    let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(color)) })
+                    v.text_box("label", step.text, .Fill, .Hug, text)
+                    if step.expanded {
+                        for k in 0..step.labels.len() {
+                            let call = step.labels[k]
+                            let child = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(if call.failed { 0xb83832 } else { 0x737373 })) })
+                            v.text_box("call-${k}", call.text, .Fill, .Hug, child)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
