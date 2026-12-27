@@ -30,7 +30,13 @@ impl Desk {
             second,
         } = tree
         else {
-            return self.leaf(tree.first(), headers, cx);
+            let id = tree.first();
+            let leaf = self.leaf(id, headers, cx);
+            return if headers || self.layout().is_some_and(|l| l.cards().next().is_some()) {
+                self.observe_pane_focus(id, leaf, false, cx)
+            } else {
+                leaf
+            };
         };
 
         let (leading, trailing) = tree.split_sizes(area);

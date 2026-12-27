@@ -134,3 +134,33 @@ fn a_completed_move_cannot_overwrite_a_different_workspace_or_a_hidden_card() {
     layout.select("file");
     assert_eq!(layout.cards().next().unwrap().frame, Some(START));
 }
+
+#[test]
+fn leaving_the_visible_tab_or_docking_ends_the_original_gesture() {
+    for reason in ["tab", "workspace", "dock", "hidden"] {
+        let (mut floats, drag) = press(Handle::MOVE, pointer(260., 120.));
+        let mut layout = layout();
+        assert!(floats.update(&drag, pointer(330., 180.)));
+        floats.retain_mounted(Some("project"), Some(&layout));
+        assert!(floats.live_frame("project", "file").is_some());
+        match reason {
+            "tab" => layout.select("next"),
+            "dock" => assert!(layout.dock("file")),
+            _ => (),
+        }
+        let workspace = match reason {
+            "workspace" => Some("other"),
+            "hidden" => None,
+            _ => Some("project"),
+        };
+        floats.retain_mounted(workspace, Some(&layout));
+        layout.select("file");
+        if reason == "dock" {
+            assert!(layout.float("file"));
+        }
+        floats.retain_mounted(Some("project"), Some(&layout));
+        assert!(floats.live_frame("project", "file").is_none());
+        assert!(!floats.update(&drag, pointer(340., 180.)));
+        assert!(floats.finish(Some(pointer(350., 200.))).is_none());
+    }
+}

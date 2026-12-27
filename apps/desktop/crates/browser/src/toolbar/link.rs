@@ -18,7 +18,7 @@ impl BrowserPane {
         WorkspaceLink::new(&self.client, self.page.shareable_address()?)
     }
 
-    pub(super) fn link_handle(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn link_handle(&self, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
         let hover = cx.theme().foreground.opacity(0.08);
         row()
             .id("browser-page-link")

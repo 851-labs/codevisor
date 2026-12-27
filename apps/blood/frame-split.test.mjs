@@ -13,8 +13,12 @@ import { projectNavigation } from "./workspaces.mjs"
 
 const source = "file:10ccb419-a5b8-4484-a5d4-59f62f387be0"
 const guide = "file:3D22A6B0-4A03-4B11-9A56-762224C4F867"
-const target = ["--split-with", guide]
-const request = ["--worktree", "--tab", sessionId, ...target]
+const selectedChat = ["--worktree", "--tab", sessionId]
+const request = [...selectedChat, "--split-with", guide]
+const layouts = Object.entries({
+  "--split-with": {},
+  "--float-with": { floating: true }
+})
 const parse = (...args) => parseFrameArgs({ args, options: frameOptions })
 
 function plan(...args) {
@@ -91,9 +95,22 @@ function reader(navigation) {
   return { page, file, split, folder, open, reads }
 }
 
-test("a split sends the selected chat, full file reply and shared inspector", async () => {
+for (const [mode, fields] of layouts) {
+  test(`${mode} sends the selected chat, full file reply and shared inspector`, () =>
+    checkChat(mode, fields))
+  test(`${mode} allows repeated variants and an empty primary file`, (t) =>
+    checkFiles(t, mode, fields))
+  test(`${mode} requires a worktree and two distinct UUID routes`, () => checkTargets(mode))
+  test(`${mode} rejects duplicate options even with mixed syntax`, () => checkDuplicates(mode))
+  test(`${mode} rejects conflicts before setup, input or route reads`, () => checkConflicts(mode))
+  test(`${mode} verifies the identity and version of both files`, () => checkDocuments(mode))
+}
+
+async function checkChat(mode, fields) {
   const { frame, reportUpdates } = plan(
-    ...request,
+    ...selectedChat,
+    mode,
+    guide,
     "--size=1440x960",
     "--scale=2",
     "--dark",
@@ -119,12 +136,13 @@ test("a split sends the selected chat, full file reply and shared inspector", as
     sidebar: false,
     page,
     split,
+    ...fields,
     folder,
     metal: ""
   })
-})
+}
 
-test("file-only splits allow repeated variants and an empty left document", async (t) => {
+async function checkFiles(t, mode, fields) {
   const data = listing()
   data.panes = data.panes.filter((pane) => pane.paneType === "file")
   const navigation = view(data)
@@ -133,7 +151,7 @@ test("file-only splits allow repeated variants and an empty left document", asyn
     t,
     "--worktree",
     "--tab=" + source,
-    "--split-with=" + guide,
+    mode + "=" + guide,
     "--size=640x480",
     "--variant=960x640",
     "--variant=1440x900@2x:dark"
@@ -144,8 +162,9 @@ test("file-only splits allow repeated variants and an empty left document", asyn
   assert.deepEqual(reads, [source, guide])
   assert.deepEqual(frame.page, file)
   assert.deepEqual(frame.split, split)
+  assert.equal(frame.floating, fields.floating)
   assert.equal(frame.folder, undefined)
-})
+}
 
 test("a side chat remains selected and an empty right-hand file stays open", async () => {
   const navigation = view()
@@ -161,7 +180,8 @@ test("a side chat remains selected and an empty right-hand file stays open", asy
   assert.deepEqual(frame.split, file)
 })
 
-test("split selection requires one worktree and two distinct stable UUID routes", () => {
+function checkTargets(mode) {
+  const target = [mode, guide]
   assert.throws(() => plan("--tab", sessionId, ...target), /--worktree/)
   assert.throws(() => plan("--worktree", ...target), /one --tab/)
   for (const route of [
@@ -177,31 +197,48 @@ test("split selection requires one worktree and two distinct stable UUID routes"
     "../notes.md"
   ]) {
     assert.throws(() => plan("--worktree", "--tab=" + route, ...target), /--tab.*UUID/)
-    const companion = "--split-with=" + route
-    assert.throws(() => plan("--worktree", "--tab", sessionId, companion), /file:.*UUID/)
+    const companion = mode + "=" + route
+    assert.throws(() => plan(...selectedChat, companion), /file:.*UUID/)
   }
-  assert.throws(() => plan("--worktree", "--tab", source, "--split-with", sessionId), /file:.*UUID/)
+  assert.throws(() => plan("--worktree", "--tab", source, mode, sessionId), /file:.*UUID/)
   for (const route of [guide, guide.toLowerCase()])
     assert.throws(() => plan("--worktree", "--tab", route, ...target), /distinct/)
-})
+}
 
-test("duplicate options are rejected before worktree discovery, even with mixed syntax", () => {
+async function checkDuplicates(mode) {
+  const args = [...selectedChat, mode, guide]
   for (const [extra, reason] of [
     [["--worktree"], /--worktree once/],
     [["--tab=" + source], /--tab once/],
-    [["--split-with=" + source], /--split-with once/],
     [["--inspector", "--inspector"], /--inspector once/],
     [["--scale=1", "--scale", "2"], /--scale once/]
   ])
-    assert.throws(() => plan(...request, ...extra), reason)
-})
+    assert.throws(() => plan(...args, ...extra), reason)
 
-test("split conflicts stop before setup, input, or any route reads", async () => {
+  await rejectBeforeReads([...args, mode + "=" + source], new RegExp(mode + " once"))
+}
+
+async function rejectBeforeReads(args, reason) {
+  const { values, tokens } = parse(...args)
   const unread = {
     get isTTY() {
       return assert.fail("Unexpected stdin access")
     }
   }
+  assert.throws(() => frameWorktree(values, tokens), reason)
+  await assert.rejects(frameData(values, {}, assert.fail, unread), reason)
+}
+
+test("a floating file excludes splits and new tab layouts", async () => {
+  const args = [...selectedChat, "--float-with", guide]
+  for (const option of ["--split-with=" + source, "--new-tab=right", "--side-chat=below"]) {
+    const reason = new RegExp(option.split("=")[0] + " .*--float-with")
+    await rejectBeforeReads([...args, option], reason)
+  }
+})
+
+async function checkConflicts(mode) {
+  const args = [...selectedChat, mode, guide]
   for (const option of [
     "--projects",
     "--project=" + sessionId,
@@ -233,14 +270,12 @@ test("split conflicts stop before setup, input, or any route reads", async () =>
     "--tools",
     "--tool-result=1"
   ]) {
-    const { values, tokens } = parse(...request, option)
-    const reason = new RegExp("--split-with .*" + option.split("=")[0])
-    assert.throws(() => frameWorktree(values, tokens), reason)
-    await assert.rejects(frameData(values, {}, assert.fail, unread), reason)
+    const reason = new RegExp(mode + " .*" + option.split("=")[0])
+    await rejectBeforeReads([...args, option], reason)
   }
   for (const option of ["--settings", "--snapshot", "--locate", "--layout=frame.json", "--live"])
-    assert.throws(() => plan(...request, option), new RegExp(option.split("=")[0]))
-})
+    assert.throws(() => plan(...args, option), new RegExp(option.split("=")[0]))
+}
 
 test("rendering a split requires a worktree verifier even with navigation data", async () => {
   const { values } = parse(...request)
@@ -252,8 +287,10 @@ test("rendering a split requires a worktree verifier even with navigation data",
 })
 
 async function rejectSelection(navigation, reason) {
-  const { values } = parse(...request)
-  await assert.rejects(frameData(values, navigation, assert.fail), reason)
+  for (const [mode] of layouts) {
+    const { values } = parse(...selectedChat, mode, guide)
+    await assert.rejects(frameData(values, navigation, assert.fail), reason)
+  }
 }
 
 test("missing, archived and foreign panes never trigger a read of the other tab", async () => {
@@ -381,8 +418,8 @@ test("a failed live file read cannot fall back to another tab", async () => {
   assert.deepEqual(reads, [sessionId, guide])
 })
 
-test("both file panes require a verified source identity and version", async () => {
-  const { values } = parse("--worktree", "--tab", source, ...target)
+async function checkDocuments(mode) {
+  const { values } = parse("--worktree", "--tab", source, mode, guide)
   const navigation = view()
   for (const [side, change] of [
     ["file", { document_id: undefined }],
@@ -396,4 +433,4 @@ test("both file panes require a verified source identity and version", async () 
     await assert.rejects(frameData(values, navigation, fixture.open), /verified document/)
     assert.deepEqual(fixture.reads, side === "file" ? [source] : [source, guide])
   }
-})
+}

@@ -41,7 +41,7 @@ impl Desk {
                 _ => continue,
             };
             if layout.is_floating(id) {
-                view.update(cx, |browser, cx| browser.use_inline_toolbar(obscured, cx));
+                view.update(cx, |browser, cx| browser.use_floating_toolbar(obscured, cx));
                 continue;
             }
             let insets = (id == layout.focus).then_some(desktop_browser::Titlebar {

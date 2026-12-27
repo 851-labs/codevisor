@@ -1,0 +1,122 @@
+namespace codevisor
+
+priv struct PaneMenuScene {
+    state: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn pane_menu_scene(move state: State) -> PaneMenuScene {
+    let app = PaneMenuScene { state: move state, scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+    move app
+}
+
+priv fn PaneMenuScene.input(mut app: PaneMenuScene, event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    picker_step(mut app.state, mut app.scene, mut app.shell)
+}
+
+priv fn PaneMenuScene.expect_anchor(app: PaneMenuScene, id: ui.Id) {
+    let .Some(button) = app.scene.rect_of(id) else { assert false; return }
+    let .Some(panel) = app.scene.rect_of(picker_id().child("pane")) else { assert false; return }
+    assert app.state.menu == .Pane && app.state.picker.anchor == .Some(button)
+    assert panel.y >= button.bottom() || panel.bottom() <= button.y
+    assert panel.x <= button.x && panel.right() >= button.right()
+}
+
+priv fn docked_actions() -> ui.Id {
+    center_id().child("bar").child("title").child("actions").child("button")
+}
+
+test "pane keyboard navigation rotates the split and offers the reverse arrangement" {
+    let app = pane_menu_scene(twin_state(false))
+    let menu = picker_id().child("pane")
+    app.input(.Activate { id: docked_actions() })
+    app.expect_anchor(docked_actions())
+    assert app.scene.rect_of(menu.child("Stack Panes Vertically")) is .Some
+    app.input(.Key { key: .Up })
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Char { ch: 'j' }, mods: ui.Mods { ctrl: true } })
+    assert app.state.picker.active == .Some(2)
+    app.input(.Key { key: .Char { ch: 'p' }, mods: ui.Mods { ctrl: true } })
+    assert app.state.split is .Some(before) && before.axis == .Across
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .Closed && app.state.split is .Some(after) && after.axis == .Down
+    assert app.scene.focused() == source_editor_id(app.state).child("input")
+    app.input(.Activate { id: docked_actions() })
+    assert app.scene.rect_of(menu.child("Arrange Panes Side by Side")) is .Some
+}
+
+test "floating pane actions follow the card and reject stale split and close actions" {
+    let app = pane_menu_scene(twin_state(false))
+    let menu = picker_id().child("pane")
+    app.input(.Activate { id: docked_actions() })
+    assert app.scene.rect_of(menu.child("Float")) is .Some
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .Closed && app.state.split is .Some(pair) && pair.floating is .Some
+
+    let button = center_id().child("floating").child("title").child("menu").child("actions").child("button")
+    app.input(.Activate { id: button })
+    app.expect_anchor(button)
+    let generation = app.state.generation
+    for action in [TileAction.Separate, .Rotate, .Swap, .Float, .FloatPreview, .CloseFloat] {
+        let _ = on(mut app.state, .Tile { generation, action }, ui.Cmds.new<Msg>())
+        assert app.state.menu == .Pane
+    }
+    assert app.scene.rect_of(menu.child("Focus Other Pane")) is .Some
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Down })
+    app.input(.Key { key: .Enter })
+    assert app.state.menu == .Closed && app.state.reader.wanted == "file:beta"
+
+    let peer = pane_group_id().child("peer").child("leaf").child("floating")
+    app.input(.Activate { id: peer.child("title").child("menu").child("actions").child("button") })
+    app.expect_anchor(button)
+    assert app.state.reader.wanted == "file:alpha"
+    let .Some(row) = app.scene.rect_of(menu.child("Return to Workspace")) else { assert false; return }
+    let x = row.x + row.w * 0.5
+    let y = row.y + row.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.state.menu == .Closed && app.state.split is .Some(docked) && docked.floating is .None
+}
+
+test "home pane actions omit Float and Escape returns typing to the composer" {
+    let app = pane_menu_scene(twin_state(true))
+    let draft = draft_id(app.state.active_draft)
+    app.input(.Focus { id: draft })
+    app.input(.Activate { id: docked_actions() })
+    app.expect_anchor(docked_actions())
+    assert app.scene.rect_of(picker_id().child("pane").child("Float")) is .None
+    app.input(.Key { key: .Escape })
+    assert app.state.menu == .Closed && app.scene.focused() == draft
+    app.input(.Commit { text: "Resume" })
+    assert app.state.drafts[0].field.value() == "Resume"
+}
+
+test "opening the other header selects its document before anchoring and restoring focus" {
+    let app = pane_menu_scene(twin_state(true))
+    let peer = pane_group_id().child("peer").child("leaf")
+    app.input(.Activate { id: peer.child("bar").child("title").child("actions").child("button") })
+    app.expect_anchor(docked_actions())
+    assert app.state.reader.wanted == "file:beta"
+    app.input(.Key { key: .Escape })
+    assert app.state.menu == .Closed && app.scene.focused() == source_editor_id(app.state).child("input")
+}
+
+test "dismissing pane actions outside the menu resumes the new tab search" {
+    let s = picker_workspace()
+    assert add_new_tab(mut s, .Right)
+    let app = pane_menu_scene(move s)
+    app.input(.Focus { id: tab_search() })
+    app.input(.Commit { text: "Fi" })
+    app.input(.Activate { id: docked_actions() })
+    app.expect_anchor(docked_actions())
+    app.input(.Down { x: 10.0, y: 10.0 })
+    app.input(.Up { x: 10.0, y: 10.0 })
+    assert app.state.menu == .Closed && app.scene.focused() == tab_search()
+    app.input(.Commit { text: "le" })
+    assert app.state.reader.blank is .Some(page) && page.query == "File"
+}

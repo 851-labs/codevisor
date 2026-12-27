@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum TileAction { Switch, Separate, Rotate, Swap, Actions, OtherActions }
+@derive(Copy, Eq) enum TileAction { Switch, Separate, Rotate, Swap, Actions, OtherActions, Float, Dock, CloseFloat, FloatPreview, FocusFloat }
 
 struct PanePair {
     workspace: str
@@ -12,6 +12,8 @@ struct PanePair {
     axis: SplitAxis
     second: bool = true
     fraction: f32 = 0.5
+    floating: Option<FloatCard> = .None
+    drag: Option<FloatDrag> = .None
 }
 
 fn split_index(w: Workspace, route: str) -> Option<Stop> {
@@ -119,6 +121,7 @@ fn focus_other(mut s: State, refresh: bool) -> bool {
     s.activity = std.mem.replace(mut pair.activity, move activity)
     s.reader.scheduled = false
     if refresh && !viewing_file(s) && side_index(s) is .None { s.reader.refresh = true }
+    pair.drag = .None
     pair.second = !pair.second
     pair.selected = s.reader.wanted.clone()
     s.split = .Some(move pair)
@@ -127,6 +130,7 @@ fn focus_other(mut s: State, refresh: bool) -> bool {
 }
 
 fn adjust_split(mut s: State, generation: u64, fraction: f32) {
+    if s.split is .Some(pair) && pair.floating is .Some { return }
     if generation != s.generation || split_peer(s) is .None || s.menu != .Closed || !std.f32.is_finite(fraction) { return }
     if std.mem.replace(mut s.split, .None) is .Some(pair) {
         pair.fraction = std.num.clamp(fraction, 0.0, 1.0)
@@ -140,11 +144,24 @@ fn adjust_split(mut s: State, generation: u64, fraction: f32) {
 }
 
 fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg>) {
-    if generation != s.generation || s.menu != .Closed || split_peer(s) is .None { return }
+    if generation != s.generation || split_peer(s) is .None { return }
+    if s.menu == .Pane && pane_menu_allows(s, action) { dismiss_pane_menu(mut s, mut cmds) }
+    if s.menu != .Closed { return }
     if action == .Actions || action == .OtherActions {
         if action == .OtherActions && !focus_other(mut s, true) { return }
-        command_action(mut s, .Toggle, mut cmds)
-        if s.menu == .Commands { s.commands.filter("Split") }
+        open_pane_menu(mut s, mut cmds)
+        return
+    }
+    if action == .Float || action == .Dock || action == .CloseFloat || action == .FloatPreview {
+        float_action(mut s, action, mut cmds)
+        return
+    }
+    if action == .FocusFloat {
+        if s.split is .Some(pair) && pair.floating is .Some(card) && !card.active(pair) {
+            if !focus_other(mut s, true) { return }
+            focus_opened(mut s, mut cmds)
+            cmds.after(std.time.millis(0), .Poll)
+        }
         return
     }
     if action == .Switch {
@@ -153,6 +170,7 @@ fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg
         cmds.after(std.time.millis(0), .Poll)
         return
     }
+    if s.split is .Some(open) && open.floating is .Some && action != .Separate { return }
     if std.mem.replace(mut s.split, .None) is .Some(pair) {
         if action == .Separate {
             forget_split(mut s.layouts, pair.workspace, pair.selected)
@@ -161,7 +179,7 @@ fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg
         }
         if action == .Rotate {
             pair.axis = if pair.axis == .Across { .Down } else { .Across }
-        } else {
+        } else if action == .Swap {
             pair.second = !pair.second
             pair.fraction = 1.0 - pair.fraction
         }
@@ -181,7 +199,9 @@ fn install_frame_split(mut s: State, frame: Frame, other: Reply) -> bool {
     if !start_split(mut s, workspace, other.route, .Across) { return false }
     s.reader.reply = .Some(other.clone())
     accept_source(mut s)
-    source_index(s) is .Some && focus_other(mut s, false) && split_peer(s) is .Some
+    if source_index(s) is .None { return false }
+    if frame.floating && !float_selected(mut s) { return false }
+    focus_other(mut s, false) && split_peer(s) is .Some
 }
 
 fn split_commands(s: State, mut items: Vec<CommandChoice>) {
@@ -193,6 +213,19 @@ fn split_commands(s: State, mut items: Vec<CommandChoice>) {
             group: "Split", title: "Focus Other Pane", glyph: "arrow.left.arrow.right", keys: "⌥⌘]"
             target: .Arrange { action: .Switch }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
         })
+        if pair.floating is .Some {
+            items.push(CommandChoice {
+                group: "Split", title: "Return to Workspace", glyph: "rectangle.inset.filled"
+                target: .Arrange { action: .Dock }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+            })
+            return
+        }
+        if can_float(s) {
+            items.push(CommandChoice {
+                group: "Split", title: "Float", glyph: "rectangle.inset.topright.fill"
+                target: .Arrange { action: .Float }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+            })
+        }
         items.push(CommandChoice {
             group: "Split", title: "Swap Panes", glyph: "arrow.triangle.swap"
             target: .Arrange { action: .Swap }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()

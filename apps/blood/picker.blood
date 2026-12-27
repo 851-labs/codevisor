@@ -7,7 +7,7 @@ namespace codevisor
 }
 
 fn has_picker(menu: Menu) -> bool {
-    menu == .Models || menu == .Parameters || menu == .Projects || menu == .Locations || menu == .Attach
+    menu == .Models || menu == .Parameters || menu == .Projects || menu == .Locations || menu == .Attach || menu == .Pane
 }
 
 fn picker_id() -> ui.Id {
@@ -19,6 +19,7 @@ fn model_search() -> ui.Id {
 }
 
 fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu == .Pane { dismiss_pane_menu(mut s, mut cmds); return }
     if s.menu == .Updates { dismiss_updates(mut s, mut cmds); return }
     if s.menu == .Rename { dismiss_rename(mut s, mut cmds); return }
     if s.menu == .GoToLine { dismiss_line(mut s, mut cmds); return }
@@ -57,7 +58,9 @@ priv fn attachment_trigger(s: State) -> ui.Id {
 
 fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if !has_picker(s.menu) { return false }
-    let anchor = if s.menu == .Attach {
+    let anchor = if s.menu == .Pane {
+        scene.rect_of(pane_menu_anchor(s))
+    } else if s.menu == .Attach {
         scene.rect_of(attachment_trigger(s))
     } else { scene.rect_of(picker_anchor(s.menu, side_index(s))) }
     if s.picker.anchor == anchor { return false }
@@ -96,7 +99,9 @@ fn preferred_picker(s: State) -> ui.Size {
 }
 
 fn show_picker(s: State, mut v: ui.View<Msg>) {
-    let preferred = if s.menu == .Projects { project_size(s.navigation, mut v) } else { preferred_picker(s) }
+    let actions: Vec<PaneMenuItem> = if s.menu == .Pane { pane_menu_items(s) } else { [] }
+    let preferred = if s.menu == .Pane { pane_menu_size(actions) }
+    else if s.menu == .Projects { project_size(s.navigation, mut v) } else { preferred_picker(s) }
     let chip = s.menu == .Projects || s.menu == .Locations || s.menu == .Parameters
     let gap: f32 = if chip { 13.0 } else { 12.0 }
     let rect = picker_bounds(s.picker.anchor, ui.Size { w: v.width(), h: v.height() }, preferred, gap)
@@ -116,6 +121,7 @@ fn show_picker(s: State, mut v: ui.View<Msg>) {
                 .Projects => project_menu(s, rect, mut v)
                 .Locations => location_menu(s, rect, mut v)
                 .Attach => attachment_menu(s, mut v)
+                .Pane => pane_menu(s, actions, rect, mut v)
                 _ => {}
             }
         }
@@ -153,7 +159,10 @@ fn picker_panel(colors: Palette, mut v: ui.View<Msg>, radius: f32) -> ui.StyleId
 }
 
 fn highlight_picker(mut s: State, direction: Option<bool>) {
-    if s.menu == .Projects {
+    if s.menu == .Pane {
+        let count = pane_menu_items(s).len()
+        highlight_results(mut s, count, false, direction)
+    } else if s.menu == .Projects {
         let count = ordered_projects(s.navigation, s.query).choices.len()
         highlight_results(mut s, count, true, direction)
     } else if s.menu == .Locations {

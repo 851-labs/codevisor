@@ -8,6 +8,7 @@ struct Place {
 
 struct Reading {
     pages: Vec<Place> = []
+    companion: ui.Id = ui.Id.none()
     visible: bool = false
     revealed: u64 = 0
     sidebar: str = ""
@@ -23,29 +24,33 @@ fn history_id(route: str) -> ui.Id {
 
 fn position(mut r: Reading, route: str, y: f32, bottom: f32) -> f32 {
     let n = r.pages.len()
-    let new_route = n == 0 || r.pages[n - 1].route != route
-    if new_route {
-        let index = 0u64
-        while index < n && r.pages[index].route != route { index += 1 }
-        if index < n {
-            let page = r.pages.remove(index) ?? Place { route: route.clone() }
-            r.pages.push(move page)
-        } else {
-            if n >= 16 { r.pages.drop_front(1) }
-            r.pages.push(Place { route: route.clone() })
-        }
-    }
-    let last = r.pages.len() - 1
-    let previous = r.pages[last].bottom
-    let stored = r.pages[last].offset
-    let restored = new_route || !r.visible
-    let current = if restored { stored } else { y }
-    let follows = current >= previous - 1.0 && (restored || previous != bottom)
-    let next = if follows { bottom } else { std.num.clamp(current, 0.0, bottom) }
-    r.pages[last].bottom = bottom
-    r.pages[last].offset = next
+    let restored = !r.visible || n == 0 || r.pages[n - 1].route != route
+    let index = recent_page(mut r.pages, route)
     r.visible = true
-    next
+    chat_position(mut r.pages[index], restored, y, bottom)
+}
+
+priv fn recent_page(mut pages: Vec<Place>, route: str) -> u64 {
+    let n = pages.len()
+    if n > 0 && pages[n - 1].route == route { return n - 1 }
+    let index = 0u64
+    while index < n && pages[index].route != route { index += 1 }
+    if index < n {
+        let page = pages.remove(index) ?? Place { route: route.clone() }
+        pages.push(move page)
+    } else {
+        if n >= 16 { pages.drop_front(1) }
+        pages.push(Place { route: route.clone() })
+    }
+    pages.len() - 1
+}
+
+priv fn chat_position(mut page: Place, restored: bool, y: f32, bottom: f32) -> f32 {
+    let current = if restored { page.offset } else { y }
+    let follows = current >= page.bottom - 1.0 && (restored || page.bottom != bottom)
+    page.offset = if follows { bottom } else { std.num.clamp(current, 0.0, bottom) }
+    page.bottom = bottom
+    page.offset
 }
 
 fn follow_opening(mut reading: Reading, mut scene: ui.Scene<Msg>) -> bool {
@@ -62,14 +67,18 @@ fn follow_opening(mut reading: Reading, mut scene: ui.Scene<Msg>) -> bool {
     true
 }
 
-priv fn scroll_end(scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect) -> Option<f32> {
+fn scroll_end(scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect) -> Option<f32> {
+    if port.w <= 0.0 || port.h <= 0.0 { return .None }
     let x = port.x + port.w * 0.5
     let y = port.y + port.h * 0.5
-    let before = scene.pointer_routes_len()
-    while before > 0 {
-        let .Some((range, index)) = scene.scroll_range_below(x, y, before) else { return .None }
-        if range.key == id.bits { return .Some(range.most) }
-        before = index
+    let dx = std.num.min(1.0, port.w * 0.5)
+    let dy = std.num.min(1.0, port.h * 0.5)
+    for row in [y, port.y + dy, port.bottom() - dy] {
+        for column in [x, port.x + dx, port.right() - dx] {
+            if scene.scroll_range(column, row) is .Some(range) && range.key == id.bits {
+                return .Some(range.most)
+            }
+        }
     }
     .None
 }
@@ -189,7 +198,7 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     let sidebar = follow_sidebar(mut reading, s, mut scene)
     let files = follow_tree(mut s, mut scene)
     let editor = follow_editor(mut s, mut scene)
-    let companion = follow_companion(reading, s, mut scene)
+    let companion = follow_companion(mut reading, mut s, mut scene)
     let source = follow_source(mut s, mut scene)
     let ring = follow_find_ring(mut s, mut scene)
     let anchored = place_picker(mut s, mut scene)
@@ -200,29 +209,53 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     kind
 }
 
-fn follow_companion(reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
+fn follow_companion(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let previous = std.mem.replace(mut reading.companion, ui.Id.none())
     let .Some(other) = split_peer(s) else { return false }
     let .Some(i) = other.workspace else { return false }
     let .Some(pair) = s.split else { return false }
     let .Some(page) = pair.peer.reply else { return false }
     let .Some(tab) = split_tab(s.navigation.workspaces[i], other) else { return false }
+    if !page.ok || page.route != tab.id { return false }
     let chat = tab.kind == "chat"
+    let preview = tab.preview && markdown_file(tab)
     let id = if chat { peer_id().child("chat").child("history-${tab.id}") }
-        else if tab.preview { peer_id().child("document").child("preview-${tab.id}") }
+        else if preview { peer_id().child("document").child("preview-${tab.id}") }
         else { peer_id().child("document").child(tab.id) }
     let .Some(port) = scene.rect_of(id) else { return false }
+    if previous == id { reading.companion = id }
     let .Some(bottom) = scroll_end(scene, id, port) else { return false }
-    let target = bottom
-    if chat {
-        for place in reading.pages {
-            if place.route == tab.id && place.offset < place.bottom - 1.0 { target = place.offset }
-        }
+    let y = scene.scroll_of(id)
+    let restore = previous != id
+    let target = if chat {
+        companion_position(mut reading, tab.id, restore, y, bottom)
     } else if peer_source(s, pair, page) is .Some(j) {
-        let doc = s.sources.docs[j]
-        target = if tab.preview { doc.preview_scroll } else { doc.scroll }
+        let shared = source_index(s) == .Some(j) && previewing(s) == preview
+        let stored = if preview { s.sources.docs[j].preview_scroll } else { s.sources.docs[j].scroll }
+        if !restore && !shared {
+            if preview { s.sources.docs[j].preview_scroll = y }
+            else { s.sources.docs[j].scroll = y }
+        }
+        if restore { std.num.clamp(stored, 0.0, bottom) } else { y }
     } else { return false }
-    let delta = std.num.clamp(target, 0.0, bottom) - scene.scroll_of(id)
-    if std.f32.abs(delta) < 0.5 || !scene.eph.scroll_by(id, delta, bottom, 0u64) { return false }
+    reading.companion = id
+    if target == y || !scene.eph.scroll_by(id, target - y, bottom, 0u64) { return false }
     scene.invalidate()
     true
+}
+
+priv fn companion_position(mut r: Reading, route: str, restore: bool, y: f32, bottom: f32) -> f32 {
+    if !restore {
+        for i in 0..r.pages.len() {
+            if r.pages[i].route == route { return chat_position(mut r.pages[i], false, y, bottom) }
+        }
+    }
+    let n = r.pages.len()
+    if n > 0 && r.pages[n - 1].route == route { r.visible = false }
+    let index = recent_page(mut r.pages, route)
+    if r.visible && index > 0 {
+        r.pages.swap(index, index - 1)
+        index -= 1
+    }
+    chat_position(mut r.pages[index], true, y, bottom)
 }

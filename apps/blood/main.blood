@@ -25,6 +25,7 @@ enum Msg {
     ArchiveWorkspace { id: str, generation: u64 }
     ToggleSidebar
     AdjustSplit { generation: u64, fraction: f32 }
+    AdjustFloat { change: FloatChange }
     Tile { generation: u64, action: TileAction }
     ResizePanels { width: f32 }
     ToggleFiles
@@ -239,6 +240,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
         }
         .AdjustSplit { generation, fraction } => adjust_split(mut s, generation, fraction)
+        .AdjustFloat { change } => adjust_float(mut s, change, mut cmds)
         .Tile { generation, action } => tile(mut s, generation, action, mut cmds)
         .ResizePanels { width } => {
             resize_panels(mut s, width)
@@ -253,7 +255,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Mode { bots } => switch_mode(mut s, bots, mut cmds)
         .Open { menu } => open_menu(mut s, menu, mut cmds)
         .Filter { query } => {
-            if has_picker(s.menu) && s.menu != .Attach {
+            if has_picker(s.menu) && s.menu != .Attach && s.menu != .Pane {
                 s.query = move query
                 highlight_picker(mut s, .None)
             }
@@ -348,6 +350,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 }
 
 fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
+    if menu == .Pane { return }
     if s.opening is .Some && menu != .File && menu != .Attach { return }
     if menu == .Attach && !can_pick(s, s.active_draft) { return }
     if menu == .Parameters && (!has_parameters(s) || !parameters_ready(s)) { return }
@@ -481,6 +484,6 @@ fn composition_blocks(m: Msg) -> bool {
     if m is .NewTab { action, .. } { return !(action is .Edit) }
     if m is .Find { action, .. } { return !(action is .Edit) }
     if m is .GoToLine { action, .. } { return !(action is .Edit) }
-    m is .Send || m is .Start || m is .Tile || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||
+    m is .Send || m is .Start || m is .Tile || m is .AdjustFloat || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||
     command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }

@@ -216,6 +216,28 @@ fn moves_translate_the_pressed_frame_before_clamping_to_a_smaller_workspace() {
 }
 
 #[test]
+fn resizing_when_the_inspector_opens_preserves_the_pressed_opposite_edges() {
+    let start = Frame {
+        x: 500.,
+        y: 310.,
+        width: 400.,
+        height: 300.,
+    };
+    let smaller = Size {
+        width: 820.,
+        height: 540.,
+    };
+    assert_eq!(
+        start.drag(Handle(1, 1), -100., -100., smaller),
+        Frame {
+            width: 300.,
+            height: 200.,
+            ..start
+        }
+    );
+}
+
+#[test]
 fn resizing_from_any_edge_keeps_the_opposite_edge_fixed_and_respects_minimum_size() {
     for hx in -1..=1 {
         for hy in -1..=1 {

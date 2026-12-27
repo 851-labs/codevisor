@@ -1,0 +1,118 @@
+namespace codevisor
+
+priv struct PeerScrollScene {
+    s: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+    reading: Reading = Reading {}
+}
+
+priv fn scrolling_pair() -> PeerScrollScene {
+    let s = twin_state(true)
+    s.sidebar = false
+    s.drafts[0].field.insert("Unsent question")
+    let lines = Vec.new<Line>()
+    for i in 0..20 { lines.push(Line { user: true, text: "Question ${i}" }) }
+    s.reader.reply = .Some(Reply { route: "main", ok: true, ticket: "chat-only", lines: move lines })
+    s.sources.docs[0].buffer = SourceBuffer.new(std.text.repeat("source line\n", 60))
+    s.sources.docs[0].scroll = 48.0
+    if std.mem.replace(mut s.split, .None) is .Some(pair) {
+        pair.floating = .Some(FloatCard { anchor: false, frame: .Some(ui.Rect.new(240.0, 80.0, 480.0, 360.0)) })
+        s.split = .Some(move pair)
+    } else { assert false }
+    PeerScrollScene { s: move s, scene: ui.Scene.new<Msg>(960.0, 640.0) }
+}
+
+priv fn PeerScrollScene.step(mut app: PeerScrollScene) {
+    let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    let editor = follow_editor(mut app.s, mut app.scene)
+    let peer = follow_companion(mut app.reading, mut app.s, mut app.scene)
+    if follow_history(mut app.reading, mut app.s, mut app.scene) || editor || peer {
+        let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    }
+}
+
+priv fn PeerScrollScene.rect(app: PeerScrollScene, id: ui.Id) -> ui.Rect {
+    let .Some(port) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    port
+}
+
+priv fn PeerScrollScene.switch_focus(mut app: PeerScrollScene) {
+    assert focus_other(mut app.s, false)
+    app.scene.invalidate()
+    app.step()
+}
+
+priv fn PeerScrollScene.wheel(mut app: PeerScrollScene, id: ui.Id, dy: f32) {
+    let port = app.rect(id)
+    let x = port.x + 24.0
+    let y = port.y + port.h * 0.5
+    assert app.scene.scroll_range(x, y) is .Some(range) && range.key == id.bits
+    app.scene.input_with(mut app.s, .Wheel { x, y, dy }, draw, on)
+    app.step()
+}
+
+priv fn PeerScrollScene.append_reply(mut app: PeerScrollScene) {
+    let .Some(pair) = std.mem.replace(mut app.s.split, .None) else { assert false; return }
+    let .Some(page) = std.mem.replace(mut pair.peer.reply, .None) else { assert false; return }
+    page.lines.push(Line { user: false, text: "A new answer" })
+    pair.peer.reply = .Some(move page)
+    app.s.split = .Some(move pair)
+    app.scene.invalidate()
+    app.step()
+}
+
+test "a floating file scrolls over the chat center without moving the transcript or editing the draft" {
+    let app = scrolling_pair()
+    app.step()
+    let chat = history_id("main")
+    let file = peer_id().child("document").child("file:beta")
+    let port = app.rect(chat)
+    let x = port.x + port.w * 0.5
+    let y = port.y + port.h * 0.5
+    assert app.scene.scroll_range(x, y) is .Some(card) && card.key == file.bits
+    let .Some(exposed) = app.scene.scroll_range(port.x + 24.0, y) else { assert false; return }
+    assert exposed.key == chat.bits && exposed.most > 0.0
+    assert app.scene.scroll_of(chat) == exposed.most
+    assert app.scene.scroll_of(file) == 48.0
+
+    app.wheel(file, 96.0)
+    let offset = app.scene.scroll_of(file)
+    assert offset > 48.0 && app.scene.scroll_of(chat) == exposed.most
+    assert app.s.active_draft == .Some(0) && app.s.drafts[0].field.value() == "Unsent question"
+    assert !app.s.jump_visible && !app.s.jump_requested
+
+    app.switch_focus()
+    let editor = source_port("file:beta", 0)
+    assert app.scene.scroll_of(editor) == offset
+    app.wheel(editor, 64.0)
+    let next = app.scene.scroll_of(editor)
+    assert next > offset
+    app.switch_focus()
+    assert app.scene.scroll_of(file) == next
+    assert app.s.drafts[0].field.value() == "Unsent question"
+}
+
+test "a chat behind an active card follows replies until scrolled up and keeps its place on focus" {
+    let app = scrolling_pair()
+    app.switch_focus()
+    let chat = peer_id().child("chat").child("history-main")
+    let file = source_port("file:beta", 0)
+    let initial = app.scene.scroll_of(chat)
+    assert initial > 96.0
+    app.append_reply()
+    let end = app.scene.scroll_of(chat)
+    assert end > initial
+
+    app.wheel(chat, -96.0)
+    let earlier = app.scene.scroll_of(chat)
+    assert earlier < end && earlier > 0.0
+    app.append_reply()
+    assert app.scene.scroll_of(chat) == earlier && app.scene.scroll_of(file) == 48.0
+    assert app.s.reader.wanted == "file:beta" && app.s.active_draft is .None
+    assert !app.s.jump_visible
+
+    app.switch_focus()
+    assert app.scene.scroll_of(history_id("main")) == earlier && app.s.jump_visible
+    assert app.s.active_draft == .Some(0) && app.s.drafts[0].field.value() == "Unsent question"
+}

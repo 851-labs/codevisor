@@ -1,0 +1,91 @@
+namespace codevisor
+
+const PANE_MENU_PAD: f32 = 6.0
+const PANE_MENU_ROW: f32 = 26.0
+
+struct PaneMenuItem {
+    action: TileAction
+    title: str
+    glyph: str
+}
+
+fn open_pane_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.opening is .Some || showing_picture(s) || split_peer(s) is .None { return }
+    s.menu = .Pane
+    s.picker = Picker { active: .Some(0) }
+    s.focus_launch = .None
+    cmds.focus(ui.Id.none())
+}
+
+fn dismiss_pane_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Pane { return }
+    s.menu = .Closed
+    s.picker = Picker {}
+    s.focus_launch = .Some(s.generation)
+    focus_opened(mut s, mut cmds)
+}
+
+fn pane_menu_allows(s: State, action: TileAction) -> bool {
+    for item in pane_menu_items(s) {
+        if item.action == action { return true }
+    }
+    false
+}
+
+fn pane_menu_items(s: State) -> Vec<PaneMenuItem> {
+    if s.split is .None { return [] }
+    let commands = Vec.new<CommandChoice>()
+    split_commands(s, mut commands)
+    let items = Vec.new<PaneMenuItem>()
+    for wanted in [TileAction.Float, .Dock, .Rotate, .Swap, .Separate, .Switch] {
+        for command in commands {
+            if command.target is .Arrange { action } && action == wanted {
+                items.push(PaneMenuItem { action, title: command.title.clone(), glyph: command.glyph.clone() })
+                break
+            }
+        }
+    }
+    move items
+}
+
+fn pane_menu_anchor(s: State) -> ui.Id {
+    let title = if s.split is .Some(pair) && pair.floating is .Some {
+        center_id().child("floating").child("title").child("menu")
+    } else { center_id().child("bar").child("title") }
+    title.child("actions").child("button")
+}
+
+fn pane_menu_size(items: Vec<PaneMenuItem>) -> ui.Size {
+    ui.Size { w: 250.0, h: PANE_MENU_PAD * 2.0 + PANE_MENU_ROW * items.len().to_f32() }
+}
+
+fn pane_menu(s: State, items: Vec<PaneMenuItem>, rect: ui.Rect, mut v: ui.View<Msg>) {
+    let style = picker_panel(s.colors, mut v, 12.0)
+    let pad = ui.Insets.all(PANE_MENU_PAD)
+    v.col("pane", ui.Box { w: .Fixed(rect.w), h: .Fixed(rect.h), pad, style }) { mut v =>
+        v.describe_pane_title("Pane actions")
+        pane_menu_keys(mut v)
+        for i in 0..items.len() {
+            let item = items[i]
+            let action = item.action
+            let active = s.picker.active == .Some(i)
+            if active { v.key(.Enter, ui.Mods {}, .Tile { generation: s.generation, action }) }
+            let row = selection(s.colors, mut v, active)
+            v.row(item.title, ui.Box { h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0), style: row }) { mut v =>
+                v.on_click(.Tile { generation: s.generation, action })
+                v.describe_click_label(item.title)
+                file_item_label(s.colors, mut v, item.title, item.glyph)
+            }
+        }
+    }
+}
+
+priv fn pane_menu_keys(mut v: ui.View<Msg>) {
+    let ctrl = ui.Mods { ctrl: true }
+    v.key(.Down, ui.Mods {}, .MovePicker { next: true })
+    v.key(.Up, ui.Mods {}, .MovePicker { next: false })
+    v.key(.Char { ch: 'n' }, ctrl, .MovePicker { next: true })
+    v.key(.Char { ch: 'j' }, ctrl, .MovePicker { next: true })
+    v.key(.Char { ch: 'p' }, ctrl, .MovePicker { next: false })
+    v.key(.Char { ch: 'k' }, ctrl, .MovePicker { next: false })
+}

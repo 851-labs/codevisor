@@ -105,7 +105,7 @@ impl Frame {
             .clamp(size);
         }
 
-        let mut frame = self.clamp(size);
+        let mut frame = self;
         (frame.x, frame.width) = resize(
             frame.x,
             frame.width,

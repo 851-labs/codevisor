@@ -17,15 +17,16 @@ export function validateNewTab(values, tokens) {
 }
 
 export function validateSplit(values, tokens) {
-  const targets = values["split-with"]
+  const key = values["split-with"] !== undefined ? "split-with" : "float-with"
+  const targets = values[key]
   if (targets === undefined) return
-  validateTabFlags(values, tokens, "split-with")
+  validateTabFlags(values, tokens, key)
 
   const singleFile =
     Array.isArray(targets) && targets.length === 1 && routeKind(targets[0]) === "file"
-  if (!singleFile) throw new Error("Use --split-with once with file:<pane UUID>.")
+  if (!singleFile) throw new Error(`Use --${key} once with file:<pane UUID>.`)
   if (values.tab.toLowerCase() === targets[0].toLowerCase())
-    throw new Error("Choose distinct tabs for --tab and --split-with.")
+    throw new Error(`Choose distinct tabs for --tab and --${key}.`)
 }
 
 export async function newTabFrame(values, frame, open) {
@@ -43,7 +44,7 @@ export async function newTabFrame(values, frame, open) {
 
 export async function splitFrame(values, frame, open) {
   const { navigation } = frame
-  const [route] = values["split-with"]
+  const [route] = values["split-with"] ?? values["float-with"]
   const left = workspaceTab(values, navigation)
   const right = workspaceTab({ ...values, tab: route }, navigation)
   const owner = localWorkspace(navigation.workspaces, left)
@@ -53,7 +54,8 @@ export async function splitFrame(values, frame, open) {
 
   const page = await activePage(left, open)
   const split = await activePage(right, open)
-  return withInspector({ ...frame, page, split }, values, left, open)
+  const result = { ...frame, page, split, ...(values["float-with"] && { floating: true }) }
+  return withInspector(result, values, left, open)
 }
 
 function validateTabFlags(values, tokens, name) {

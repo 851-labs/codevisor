@@ -1,11 +1,11 @@
-use crate::{BrowserPane, Phase, commands::Command};
+use crate::{BrowserPane, Phase, ToolbarHost, commands::Command};
 use desktop_ui::{Spinner, column, icon, row};
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::{ActiveTheme, Disableable, Sizable, button::Button};
 use gpui_kit_assets::IconName;
 
 impl BrowserPane {
-    fn commands(element: gpui::Div, cx: &Context<Self>) -> gpui::Div {
+    pub(super) fn commands(element: gpui::Div, cx: &Context<Self>) -> gpui::Div {
         element
             .key_context("BrowserPane")
             .capture_key_down(cx.listener(Self::key_down))
@@ -15,16 +15,20 @@ impl BrowserPane {
             }))
     }
 
-    fn set_presentation(&mut self, hosted_toolbar: bool, covered: bool, cx: &mut Context<Self>) {
-        if self.hosted_toolbar != hosted_toolbar || self.covered != covered {
-            self.hosted_toolbar = hosted_toolbar;
+    fn set_presentation(&mut self, host: ToolbarHost, covered: bool, cx: &mut Context<Self>) {
+        if self.toolbar_host != host || self.covered != covered {
+            self.toolbar_host = host;
             self.covered = covered;
             cx.notify();
         }
     }
 
     pub fn use_inline_toolbar(&mut self, covered: bool, cx: &mut Context<Self>) {
-        self.set_presentation(false, covered, cx);
+        self.set_presentation(ToolbarHost::Inline, covered, cx);
+    }
+
+    pub fn use_floating_toolbar(&mut self, covered: bool, cx: &mut Context<Self>) {
+        self.set_presentation(ToolbarHost::Floating, covered, cx);
     }
 
     pub fn present(
@@ -33,7 +37,7 @@ impl BrowserPane {
         covered: bool,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        self.set_presentation(true, covered, cx);
+        self.set_presentation(ToolbarHost::Titlebar, covered, cx);
         let toolbar = self
             .toolbar(self.controls.as_ref()?, Some(titlebar?), cx)
             .into_any_element();
@@ -81,9 +85,10 @@ impl Render for BrowserPane {
             }
         }
         if let Some(c) = &self.controls {
-            root = Self::commands(root, cx).when(!self.hosted_toolbar, |root| {
-                root.child(self.toolbar(c, None, cx))
-            });
+            root = Self::commands(root, cx)
+                .when(self.toolbar_host == ToolbarHost::Inline, |root| {
+                    root.child(self.toolbar(c, None, cx))
+                });
             if let Some(viewport) = &c.viewport {
                 root = root.child(viewport.controls(cx));
             }
@@ -246,12 +251,13 @@ impl BrowserPane {
         let Some(c) = &self.controls else {
             return layer;
         };
+        let floating = self.toolbar_host == ToolbarHost::Floating;
         if c.show_downloads && !c.downloads.read(cx).is_empty() {
             return layer.child(
                 row()
                     .w_full()
-                    .pl(px(86.))
-                    .pr(px(51.))
+                    .when(floating, |d| d.px(px(6.)))
+                    .when(!floating, |d| d.pl(px(86.)).pr(px(51.)))
                     .pt(px(4.))
                     .justify_center()
                     .child(
@@ -268,12 +274,15 @@ impl BrowserPane {
                 row()
                     .w_full()
                     .justify_center()
-                    .pl(px(86.))
-                    .pr(px(if c.downloads.read(cx).is_empty() {
-                        51.
-                    } else {
-                        93.
-                    }))
+                    .when(floating, |d| d.px(px(6.)))
+                    .when(!floating, |d| {
+                        let right = if c.downloads.read(cx).is_empty() {
+                            51.
+                        } else {
+                            93.
+                        };
+                        d.pl(px(86.)).pr(px(right))
+                    })
                     .pt(px(3.))
                     .child(self.completions(c, cx)),
             );

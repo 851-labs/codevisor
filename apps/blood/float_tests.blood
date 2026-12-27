@@ -1,0 +1,210 @@
+namespace codevisor
+
+priv struct FloatingScene {
+    s: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn floating_files(width: f32 = 1280.0, height: f32 = 820.0) -> FloatingScene {
+    let s = twin_state(false)
+    assert float_selected(mut s)
+    let app = FloatingScene { s: move s, scene: ui.Scene.new<Msg>(width, height) }
+    app.scene.prefer(.Instant)
+    picker_step(mut app.s, mut app.scene, mut app.shell)
+    move app
+}
+
+priv fn FloatingScene.input(mut app: FloatingScene, event: ui.Input) {
+    app.scene.input_with(mut app.s, event, draw, on)
+    picker_step(mut app.s, mut app.scene, mut app.shell)
+}
+
+priv fn FloatingScene.card(app: FloatingScene) -> ui.Rect {
+    let id = if app.s.tab == .Some(0) { center_id() } else { pane_group_id().child("peer").child("leaf") }
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return ui.Rect.zero() }
+    rect
+}
+
+priv fn FloatingScene.click(mut app: FloatingScene, x: f32, y: f32) {
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+test "a floating file uses the center area and only its own toolbar" {
+    let app = floating_files()
+    let leaf = pane_group_id().child("peer").child("leaf")
+    assert app.card() == ui.Rect.new(848.0, 64.0, 420.0, 480.0)
+    assert app.scene.rect_of(leaf) == .Some(ui.Rect.new(270.0, 52.0, 1010.0, 768.0))
+    assert app.scene.rect_of(leaf.child("bar")) is .None
+    assert app.scene.rect_of(center_id().child("bar")) is .None
+    let header = center_id().child("floating")
+    assert app.scene.rect_of(header) == .Some(ui.Rect.new(848.0, 64.0, 420.0, 40.0))
+    assert app.scene.rect_of(header.child("title").child("preview")) is .Some
+    assert pane_room(app.s, 820.0, false) == 440.0 && pane_room(app.s, 820.0, true) == 768.0
+    assert app.scene.rect_of(source_editor_id(app.s).child("input")) is .Some
+}
+
+test "compact floating file respects all margins and remains reachable" {
+    let app = floating_files(420.0, 320.0)
+    assert app.card() == ui.Rect.new(12.0, 64.0, 396.0, 244.0)
+    assert pane_room(app.s, 320.0, false) == 204.0
+    app.click(393.0, 82.0)
+    assert app.s.split is .None && app.s.layouts.is_empty() && app.s.reader.wanted == "file:beta"
+}
+
+test "moving a floating card uses press-relative offsets and only commits on release" {
+    let app = floating_files()
+    app.input(.Down { x: 915.0, y: 84.0 })
+    assert app.scene.is_dragging()
+    app.input(.Move { x: 890.0, y: 150.0 })
+    assert app.card() == ui.Rect.new(823.0, 130.0, 420.0, 480.0)
+    app.input(.Move { x: 745.0, y: 208.0 })
+    assert app.card() == ui.Rect.new(678.0, 188.0, 420.0, 480.0)
+    assert app.s.layouts[0].floating is .Some(old) && old.frame is .None
+    app.input(.Up { x: 745.0, y: 208.0 })
+    assert !app.scene.is_dragging()
+    assert app.s.layouts[0].floating is .Some(card) && card.frame == .Some(ui.Rect.new(408.0, 136.0, 420.0, 480.0))
+    app.input(.Down { x: 704.0, y: 208.0 })
+    app.input(.Move { x: 306.0, y: 78.0 })
+    app.input(.Up { x: 306.0, y: 78.0 })
+    assert app.card() == ui.Rect.new(282.0, 64.0, 420.0, 480.0)
+}
+
+test "resize handles do not activate the file underneath and cancellation restores the starting frame" {
+    let app = floating_files()
+    let original = app.card()
+    app.click(850.0, 541.0)
+    assert app.card() == original
+    app.input(.Down { x: 850.0, y: 541.0 })
+    assert app.scene.is_dragging()
+    app.input(.Move { x: 756.0, y: 597.0 })
+    assert app.card() == ui.Rect.new(754.0, 64.0, 514.0, 536.0)
+    app.input(.Cancel)
+    assert app.card() == original && !app.scene.is_dragging() && app.s.reader.wanted == "file:alpha"
+    app.input(.Down { x: 850.0, y: 215.0 })
+    app.input(.Move { x: 795.0, y: 450.0 })
+    app.input(.Up { x: 795.0, y: 450.0 })
+    assert app.card() == ui.Rect.new(793.0, 64.0, 475.0, 480.0)
+    app.input(.Key { key: .Right })
+    assert app.card() == ui.Rect.new(809.0, 64.0, 459.0, 480.0)
+}
+
+test "clicking an inactive floating title transfers the keyboard without moving the pane" {
+    let app = floating_files()
+    app.click(310.0, 120.0)
+    assert app.s.reader.wanted == "file:beta"
+    app.click(915.0, 84.0)
+    assert app.s.reader.wanted == "file:alpha"
+    assert app.scene.focused() == source_editor_id(app.s).child("input")
+    assert app.card() == ui.Rect.new(848.0, 64.0, 420.0, 480.0)
+}
+
+test "marked source text prevents moving focus through the floating title" {
+    let app = floating_files()
+    app.click(310.0, 120.0)
+    app.s.sources.interaction.marked = "か"
+    app.input(.Down { x: 915.0, y: 84.0 })
+    app.input(.Move { x: 825.0, y: 123.0 })
+    app.input(.Up { x: 825.0, y: 123.0 })
+    assert app.s.reader.wanted == "file:beta" && app.s.sources.interaction.marked == "か"
+    assert app.card() == ui.Rect.new(848.0, 64.0, 420.0, 480.0)
+}
+
+test "floating preview and close target the card even while the other file has focus" {
+    let app = floating_files()
+    app.click(310.0, 120.0)
+    assert app.s.reader.wanted == "file:beta" && app.scene.focused() == source_editor_id(app.s).child("input")
+    app.click(1170.0, 84.0)
+    assert app.s.reader.wanted == "file:alpha" && previewing(app.s)
+    app.click(1170.0, 84.0)
+    assert !previewing(app.s) && app.scene.focused() == source_editor_id(app.s).child("input")
+    let .Some(index) = source_index(app.s) else { assert false; return }
+    let stamp = app.s.sources.docs[index].stamp(app.s.generation)
+    let _ = on(mut app.s, .Source { stamp, action: .Insert { text: "unsaved" } }, ui.Cmds.new<Msg>())
+    app.click(311.0, 124.0)
+    app.click(1246.0, 84.0)
+    assert app.s.reader.wanted == "file:beta" && app.s.closing is .Some
+    app.input(.Key { key: .Escape })
+    assert app.s.closing is .None && unsaved_sources(app.s, "w") && app.s.split is .Some
+    app.click(1246.0, 84.0)
+    assert app.s.closing is .Some
+    let discard = ui.key("root").child("discard").child("sheet").child("discard")
+    app.input(.Activate { id: discard })
+    assert app.s.split is .None && app.s.reader.wanted == "file:beta" && !unsaved_sources(app.s, "w")
+    assert app.scene.focused() == source_editor_id(app.s).child("input")
+}
+
+test "closing an inactive floating file returns typing to the draft after discard" {
+    let app = FloatingScene { s: twin_state(true), scene: ui.Scene.new<Msg>(1280.0, 820.0) }
+    app.scene.prefer(.Instant)
+    assert focus_other(mut app.s, false)
+    assert float_selected(mut app.s)
+    let .Some(index) = source_index(app.s) else { assert false; return }
+    let stamp = app.s.sources.docs[index].stamp(app.s.generation)
+    let _ = on(mut app.s, .Source { stamp, action: .Insert { text: "x" } }, ui.Cmds.new<Msg>())
+    picker_step(mut app.s, mut app.scene, mut app.shell)
+    app.input(.Key { key: .Char { ch: '[' }, mods: ui.Mods { cmd: true, opt: true } })
+    assert app.scene.focused() == draft_id(.Some(0))
+    app.click(1246.0, 84.0)
+    assert app.s.closing is .Some && app.scene.focused() == discard_cancel()
+    app.input(.Activate { id: ui.key("root").child("discard").child("sheet").child("discard") })
+    assert app.s.split is .None && app.s.reader.wanted == "main" && !unsaved_sources(app.s, "w")
+    assert app.scene.focused() == draft_id(.Some(0))
+    app.input(.Commit { text: "hello" })
+    assert app.s.drafts[0].field.value() == "hello"
+}
+
+test "the primary chat stays docked and a floating companion retains the draft and split fraction" {
+    let s = twin_state(true)
+    let cmds = ui.Cmds.new<Msg>()
+    let first = s.generation
+    assert !can_float(s)
+    tile(mut s, first, .Float, mut cmds)
+    assert s.split is .Some(start) && start.floating is .None
+    s.drafts[0].field.insert("keep draft")
+    adjust_split(mut s, first, 0.41)
+    tile(mut s, first, .Rotate, mut cmds)
+    tile(mut s, first, .Switch, mut cmds)
+    assert can_float(s)
+    let next = s.generation
+    tile(mut s, next, .Float, mut cmds)
+    adjust_split(mut s, next, 0.7)
+    tile(mut s, next, .Swap, mut cmds)
+    tile(mut s, next, .Rotate, mut cmds)
+    tile(mut s, first, .Dock, mut cmds)
+    assert s.split is .Some(pair) && pair.second && pair.floating is .Some(card) && card.active(pair)
+    tile(mut s, next, .Switch, mut cmds)
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "keep draft"
+    assert s.reader.wanted == "main" && s.focus_launch is .None && s.reader.refresh
+    let last = s.generation
+    tile(mut s, last, .Dock, mut cmds)
+    assert s.split is .Some(restored) && restored.axis == .Down && !restored.second &&
+        restored.fraction == 0.41 && restored.floating is .None
+    assert s.layouts.len() == 1 && s.layouts[0].floating is .None
+}
+
+test "a floating file is restored on tab return and stale gestures cannot move it" {
+    let s = twin_state(false)
+    let cmds = ui.Cmds.new<Msg>()
+    assert float_selected(mut s)
+    let step = FloatChange {
+        generation: s.generation, handle: .Move, dx: -160.0, dy: 96.0, area: ui.Size { w: 1010.0, h: 768.0 }
+    }
+    adjust_float(mut s, step, mut cmds)
+    let expected = ui.Rect.new(418.0, 108.0, 420.0, 480.0)
+    assert s.layouts[0].floating is .Some(first) && first.anchor && first.frame == .Some(expected)
+    show_composer(mut s, mut cmds)
+    assert s.split is .None
+    show_workspace(mut s, 0, .Some(1))
+    adjust_float(mut s, step, mut cmds)
+    assert s.split is .Some(pair) && pair.floating is .Some(card) && !card.active(pair) &&
+        pair.peer.wanted == "file:alpha" && card.frame == .Some(expected)
+}
+
+test "a frame must provide a second verified page to float" {
+    let frame = Frame { navigation: Navigation {}, floating: true }
+    let s = State { navigation: Navigation {} }
+    assert !install_frame_split(mut s, frame, Reply { ok: true, route: "file:beta" })
+    assert s.split is .None && s.layouts.is_empty()
+}

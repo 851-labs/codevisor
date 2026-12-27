@@ -75,7 +75,9 @@ Choose **Side Chat** to start a separate draft in the workspace’s verified che
 
 Side Chat is draft-only in read-only mode. With `--live`, the first Send creates a deferred session in the existing workspace and queues the prompt. It keeps the main chat and uses the current checkout, including a registered managed worktree. Retry first checks for an existing session. Blood checks ownership before each write, but the server can still change between the check and the write.
 
-To read two tabs together, open ⌘K in a local chat or file and choose **Split Right with** or **Split Below with**. The command lists other open files in the same workspace and checkout. Keep a temporary file open first. Drag the divider or use its accessibility controls to resize. Click a pane or press ⌥⌘[ or ⌥⌘] to move focus. The pane actions menu offers swap, rotation and separation.
+To read two tabs together, open ⌘K in a local chat or file and choose **Split Right with** or **Split Below with**. The command lists other open files in the same workspace and checkout. Keep a temporary file open first. Drag the divider or use its accessibility controls to resize. Click a pane or press ⌥⌘[ or ⌥⌘] to move focus. Use **Pane actions** to swap the panes, rotate the split or move the panes into separate tabs.
+
+Choose **Float** from the pane’s menu or ⌘K to put it over the other pane. The main chat stays docked. Drag the title to move the card and the edges or corners to resize it. Keyboard users can focus the title or a resize handle and press the arrow keys. **Return to Workspace** restores the original split and divider position. Both panes scroll independently.
 
 Each split occupies one sidebar and numbered tab position. Blood remembers up to 64 pairs while the window is open. Only the focused pane accepts typing and live updates. A chat refreshes when you return to it. Closing a file preserves its neighbor. Blood still prompts before dropping an unsaved draft.
 
@@ -178,7 +180,7 @@ node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-s
 
 Add `--new-tab tab`, `--new-tab right` or `--new-tab below` to a worktree chat or file frame to capture the focused picker. Use `--side-chat tab`, `--side-chat right` or `--side-chat below` instead to show an empty draft in a verified workspace. These frames use a local layout and never start a session.
 
-To capture a chat beside a file, use `node apps/blood/dev.mjs frame --worktree --tab "$SESSION_ID" --split-with "file:$PANE_ID" --output tmp/evidence/split-blood.png`. For two files, replace the session ID with `file:$LEFT_PANE_ID`. Choose distinct tabs in the same checkout. The left pane starts focused. You can combine this with `--inspector`, `--hide-sidebar` and `--variant`.
+To capture a chat beside a file, use `node apps/blood/dev.mjs frame --worktree --tab "$SESSION_ID" --split-with "file:$PANE_ID" --output tmp/evidence/split-blood.png`. For two files, replace the session ID with `file:$LEFT_PANE_ID`. Choose distinct tabs in the same checkout. The left pane starts focused. Replace `--split-with` with `--float-with` to place the file over the focused pane. You can combine this with `--inspector`, `--hide-sidebar` and `--variant`.
 
 Add `--updates` to a worktree frame for New Chat, Bots, or an active chat or file tab to show the read-only local report. Hidden and compact sidebar frames skip the report unless you request the drawer, command palette or Updates window.
 

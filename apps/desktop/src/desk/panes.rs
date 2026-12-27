@@ -1,5 +1,6 @@
 mod content;
 mod divider;
+mod focus;
 pub(super) use content::Content;
 mod split;
 use super::{Desk, Destination};
@@ -48,6 +49,7 @@ impl Desk {
         self.sync_bot_workspace(window, cx);
         self.present_bot_page(cx);
         self.ensure_workspace_picker();
+        self.sync_card_drag();
         self.close_unavailable_preview(window, cx);
         if !self.restoring_selection() {
             self.visit_selection(cx);
@@ -193,10 +195,10 @@ impl Desk {
                         if desk.visible
                             && !desk.modal_open()
                             && desk.current().is_some_and(|p| p.id != focused)
-                            && desk
-                                .layout()
-                                .and_then(|l| l.active())
-                                .is_some_and(|t| t.contains(&focused))
+                            && desk.layout().is_some_and(|l| {
+                                !l.is_floating(&focused)
+                                    && l.active().is_some_and(|t| t.contains(&focused))
+                            })
                         {
                             desk.select_pane(&focused, w, cx);
                         }

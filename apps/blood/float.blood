@@ -1,0 +1,124 @@
+namespace codevisor
+
+const FLOAT_BAR: f32 = 40.0
+
+@derive(Copy) struct FloatCard {
+    anchor: bool
+    frame: Option<ui.Rect> = .None
+}
+
+@derive(Copy) struct FloatDrag {
+    handle: FloatHandle
+    start: ui.Rect
+    current: ui.Rect
+    area: ui.Size
+}
+
+@derive(Copy) struct FloatChange {
+    generation: u64
+    area: ui.Size
+    handle: FloatHandle
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    drag: Option<ui.DragKind> = .None
+}
+
+fn FloatCard.active(card: FloatCard, pair: PanePair) -> bool {
+    card.anchor == (pair.anchor == pair.selected)
+}
+
+fn FloatCard.bounds(card: FloatCard, pair: PanePair, area: ui.Size) -> ui.Rect {
+    if pair.drag is .Some(drag) && drag.area == area { return drag.current }
+    if card.frame is .Some(frame) { return float_clamp(frame, area) }
+    float_default(area)
+}
+
+fn can_float(s: State) -> bool {
+    let .Some(pair) = s.split else { return false }
+    pair.floating is .None && s.tab is .Some && split_peer(s) is .Some &&
+        ready_pane(pair.peer) && ready_pane(s.reader)
+}
+
+fn float_selected(mut s: State) -> bool {
+    if !can_float(s) { return false }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return false }
+    pair.floating = .Some(FloatCard { anchor: pair.anchor == pair.selected })
+    pair.drag = .None
+    s.split = .Some(move pair)
+    record_split(mut s)
+    true
+}
+
+fn float_action(mut s: State, action: TileAction, mut cmds: ui.Cmds<Msg>) {
+    if !s.sources.interaction.marked.is_empty() || s.closing is .Some || showing_picture(s) { return }
+    if action == .Float {
+        if !float_selected(mut s) { return }
+    } else {
+        let .Some(open) = s.split else { return }
+        let .Some(card) = open.floating else { return }
+        let active = card.active(open)
+        if action == .CloseFloat {
+            let workspace = open.workspace.clone()
+            let route = if active { open.selected.clone() } else { open.peer.wanted.clone() }
+            close_document(mut s, workspace, route, mut cmds)
+            return
+        }
+        if action == .FloatPreview {
+            if !active && !focus_other(mut s, true) { return }
+            let route = s.reader.wanted.clone()
+            toggle_preview(mut s, route)
+        } else if action == .Dock {
+            let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+            pair.floating = .None
+            pair.drag = .None
+            s.split = .Some(move pair)
+            record_split(mut s)
+        } else { return }
+    }
+    s.focus_launch = .Some(s.generation)
+    focus_opened(mut s, mut cmds)
+}
+
+fn adjust_float(mut s: State, change: FloatChange, mut cmds: ui.Cmds<Msg>) {
+    if change.generation != s.generation || split_peer(s) is .None || s.menu != .Closed ||
+        !float_fits(change.area) || showing_picture(s) || s.closing is .Some ||
+        !std.f32.is_finite(change.dx) || !std.f32.is_finite(change.dy) { return }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return }
+    let title = change.handle == .Move && change.drag == .Some(.End) &&
+        pair.drag is .Some(drag) && drag.handle == change.handle
+    let changed = move_card(mut pair, change)
+    s.split = .Some(move pair)
+    if changed { record_split(mut s) }
+    if changed || title { tile(mut s, change.generation, .FocusFloat, mut cmds) }
+}
+
+priv fn move_card(mut pair: PanePair, change: FloatChange) -> bool {
+    let .Some(card) = pair.floating else { return false }
+    let area = change.area
+    let handle = change.handle
+    if change.drag == .Some(.Cancel) {
+        pair.drag = .None
+        return false
+    }
+    if change.drag == .Some(.Start) || change.drag is .None {
+        pair.drag = .None
+        let start = card.bounds(pair, area)
+        pair.drag = .Some(FloatDrag { handle, area, start, current: start })
+        if change.drag is .Some { return false }
+    }
+    let .Some(drag) = pair.drag else { return false }
+    if drag.handle != handle {
+        pair.drag = .None
+        return false
+    }
+    let end = change.drag != .Some(.Move)
+    let current = float_adjust(drag.start, handle, change.dx, change.dy, area, change.drag == .Some(.End))
+    if !end {
+        pair.drag = .Some(FloatDrag { current, area, ..drag })
+        return false
+    }
+    pair.drag = .None
+    if current == drag.start { return false }
+    pair.floating = .Some(FloatCard { anchor: card.anchor, frame: .Some(current) })
+    true
+}
