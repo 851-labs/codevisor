@@ -1,0 +1,94 @@
+namespace codevisor
+
+test "the attachment picker accepts arrow keys and returns to the same insertion point on Cancel" {
+    let s = picker_sample()
+    s.attachments.enabled = true
+    s.draft.select(4, 4)
+    let generation = s.generation
+    let scene = ui.Scene.new<Msg>(800.0, 640.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: attachment_anchor(.None).child("button") }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.menu == .Attach && s.picker.anchor is .Some
+    scene.input_with(mut s, .Key { key: .Up }, draw, on)
+    assert s.picker.active == .Some(1)
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.picker.active == .Some(0)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .Closed && s.attachments.batch is .Some(b) && b.images
+    provide { ui.desktop.Host.Memory } {
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.None)
+        pick_files(mut s)
+    }
+    assert s.attachments.batch is .None && s.attachments.warning.is_empty()
+    picker_step(mut s, mut scene, mut shell)
+    restore_picker_focus(s, mut scene, .None, generation)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "!" }, draw, on)
+    assert s.draft.value() == "Keep! this"
+}
+
+test "one failed file cannot drop a successful selection or redirect a batch after navigation" {
+    let s = picker_sample()
+    s.attachments.enabled = true
+    choose_files(mut s, .None, false)
+    provide { ui.desktop.Host.Memory } {
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/docs/too-big", "/docs/kept.txt"]))
+        pick_files(mut s)
+    }
+    assert stage_command(s.attachments) is .Some(c) && c.path == "/docs/too-big"
+    s.attachments.pending = true
+    staged_result(mut s, Reply { route: "@stage", ok: false })
+    assert stage_command(s.attachments) is .Some(c) && c.path == "/docs/kept.txt"
+    s.drafts.push(ChatDraft { route: "different" })
+    s.active_draft = .Some(0)
+    s.attachments.pending = true
+    let file = SelectedFile { id: "kept", name: "kept.txt" }
+    staged_result(mut s, Reply { route: "@stage", ok: true, asset: .Some(move file) })
+    assert s.attachments.batch is .None && !s.attachments.warning.is_empty()
+    assert s.draft.files.len() == 1 && s.draft.files[0] == "kept" && s.drafts[0].field.files.is_empty()
+    let cmds = ui.Cmds.new<Msg>()
+    remove_attachment(mut s, .None, "kept", mut cmds)
+    assert s.attachments.cards.len() == 1
+    s.active_draft = .None
+    remove_attachment(mut s, .None, "kept", mut cmds)
+    assert s.draft.files.is_empty() && s.attachments.cards.is_empty()
+    assert stage_command(s.attachments) is .Some(c) && c.release == "kept"
+}
+
+test "attachment capacity and duplicate replies never release a referenced file" {
+    let s = picker_sample()
+    s.attachments.enabled = true
+    for i in 0..9u64 {
+        assert attach_card(mut s, .None, SelectedFile { id: "id-${i}", name: "same.txt" })
+    }
+    choose_files(mut s, .None, false)
+    provide { ui.desktop.Host.Memory } {
+        ui.desktop.MemoryDesktopCtrl.push_open_reply(.Some(["/a", "/b"]))
+        pick_files(mut s)
+    }
+    assert s.attachments.batch is .Some(b) && b.paths.len() == 1
+    s.attachments.pending = true
+    let same = SelectedFile { id: "id-2", name: "same.txt" }
+    staged_result(mut s, Reply { route: "@stage", ok: true, asset: .Some(move same) })
+    assert s.attachments.release.is_empty() && s.draft.files.len() == 9
+    assert attach_card(mut s, .None, SelectedFile { id: "last", name: "same.txt" })
+    assert !can_pick(s, .None)
+    for i in 0..20u64 { page_files(mut s.draft, true) }
+    assert s.draft.lead == 9 && take_attachment(mut s.draft, "id-0")
+    assert s.draft.lead == 8 && s.draft.files[8] == "last"
+}
+
+test "selection pixels and bubble bounds respect the displayed aspect ratio and byte count" {
+    let f = SelectedFile { id: "id", name: "a.png", width: 1, height: 1, rgba: "/////w==" }
+    assert selection_pixels(f).len() == 4
+    f.height = 2
+    assert selection_pixels(f).is_empty()
+    f.height = 281
+    assert selection_pixels(f).is_empty()
+    let wide = attachment_size(640.0, 320.0, 700.0)
+    assert wide.w == 320.0 && wide.h == 160.0
+    let narrow = attachment_size(200.0, 400.0, 100.0)
+    assert narrow.w == 100.0 && narrow.h == 200.0
+}

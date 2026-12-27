@@ -1,0 +1,72 @@
+namespace codevisor
+
+@derive(std.Json) struct ChatFile {
+    id: str
+    name: str
+    image: bool
+}
+
+struct SentPicture {
+    route: str
+    ticket: str
+    file: ChatFile
+    image: ui.ImageId
+    width: u64
+    height: u64
+}
+
+fn finish_attachments(mut tray: Attachments, page: Reply, ticket: str, ids: Vec<str>) {
+    if ids.is_empty() || page.confirmed != ticket { return }
+    let matches = 0u64
+    let index = 0u64
+    for i in 0..page.lines.len() {
+        if page.lines[i].user && page.lines[i].outgoing == ticket {
+            matches += 1
+            index = i
+        }
+    }
+    for i in 0..ids.len() {
+        if matches == 1 && page.lines[index].files.len() == ids.len() {
+            let file = page.lines[index].files[i]
+            if file.image && card_index(tray, ids[i]) is .Some(slot) && !tray.cards[slot].image.is_none() {
+                let image = tray.cards[slot].image
+                let width = tray.cards[slot].file.width
+                let height = tray.cards[slot].file.height
+                tray.cards[slot].image = ui.ImageId.none()
+                let picture = SentPicture { route: page.route.clone(), ticket: ticket.clone(), file: file.clone(), image, width, height }
+                if tray.sent.len() < 16 {
+                    tray.sent.push(move picture)
+                } else {
+                    let i = tray.victim
+                    tray.textures.push(tray.sent[i].image)
+                    tray.sent[i] = move picture
+                    tray.victim = (i + 1) % 16
+                }
+            }
+        }
+        free_attachment(mut tray, ids[i])
+    }
+}
+
+fn known_image(tray: Attachments, route: str, ticket: str, file: ChatFile) -> Option<u64> {
+    if !file.image || ticket.is_empty() { return .None }
+    for i in 0..tray.sent.len() {
+        let item = tray.sent[i]
+        if item.route == route && item.ticket == ticket && item.file.id == file.id && item.file.name == file.name {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn received_files(s: State, route: str, line: Line, width: f32, mut v: ui.View<Msg>) {
+    for file in line.files {
+        if known_image(s.attachments, route, line.outgoing, file) is .Some(i) {
+            let picture = s.attachments.sent[i]
+            let size = attachment_size(picture.width.to_f32(), picture.height.to_f32(), width - 40.0)
+            user_image(file.id, file.name, picture.image, size, mut v)
+        } else {
+            user_chip(s.colors, file.id, file.name, width, mut v)
+        }
+    }
+}

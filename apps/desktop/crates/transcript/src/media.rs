@@ -8,6 +8,7 @@ mod selection;
 mod staged;
 pub use staged::StagedAttachments;
 mod tile;
+pub use tile::message_attachment;
 mod transfer;
 
 pub(crate) use crate::attachment::File;

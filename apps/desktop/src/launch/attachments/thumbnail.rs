@@ -6,6 +6,11 @@ use gpui::{
 };
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 
+pub(super) enum Placement {
+    Composer,
+    Message,
+}
+
 #[derive(Clone)]
 pub(super) struct Item {
     pub(super) file: StagedFile,
@@ -133,6 +138,7 @@ impl Launcher {
         let expected = item.clone();
         let id = item.id();
         let cell = self.preview_face(
+            Placement::Composer,
             ("preview-attachment", index).into(),
             file,
             self.can_edit_files(),
@@ -155,6 +161,7 @@ impl Launcher {
 
     pub(super) fn preview_face(
         &self,
+        placement: Placement,
         id: ElementId,
         file: &StagedFile,
         enabled: bool,
@@ -167,9 +174,11 @@ impl Launcher {
             _ => None,
         };
         let tooltip = name.to_owned();
-        let face = staged_attachment_face(name, image, cx)
-            .id(id)
-            .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx));
+        let face = match placement {
+            Placement::Composer => staged_attachment_face(name, image, cx).id(id),
+            Placement::Message => desktop_transcript::message_attachment(id, name, image, cx),
+        }
+        .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx));
         if !enabled {
             return face.role(Role::Label).aria_label(name.to_owned());
         }

@@ -108,11 +108,9 @@ impl StagedFile {
         if let Some(kind) = Kind::media(&self.name)
             && let Some(device) = self.device(directory)
             && device.supports_thumbnail(kind)
+            && let Ok(image) = device.thumbnail(kind, 480).await
         {
-            let edge = if kind.is_picture() { 192 } else { 480 };
-            if let Ok(image) = device.thumbnail(kind, edge).await {
-                return Ok(Preview::Picture(image));
-            }
+            return Ok(Preview::Picture(image));
         }
         Ok(Preview::Ready)
     }

@@ -1,43 +1,20 @@
 use super::{Launcher, Source};
 use desktop_chat::{PickedFile, composer, pick_attachments};
-use gpui::{Anchor, Context, Window, prelude::*, px};
-use gpui_component::{
-    Disableable, Sizable,
-    button::{Button, ButtonVariants},
-    menu::{DropdownMenu, PopupMenuItem},
-};
-use gpui_kit_assets::IconName;
+use gpui::{Context, Window, prelude::*};
 use std::sync::Arc;
 
 impl Launcher {
     pub(in crate::launch) fn attach_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let owner = cx.weak_entity();
-        Button::new("attach")
-            .ghost()
-            .xsmall()
-            .size(px(26.))
-            .rounded(px(13.))
-            .accessibility_label("Attach")
-            .tooltip("Attach")
-            .child(composer::attach_icon(cx))
-            .disabled(!self.accepts_files() || self.attachments.picking)
-            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
-                let choice = |label: &'static str, glyph: IconName, photos| {
-                    let owner = owner.clone();
-                    PopupMenuItem::new(label)
-                        .icon(glyph)
-                        .on_click(move |_, window, cx| {
-                            let _ = owner.update(cx, |this, cx| this.attach(photos, window, cx));
-                        })
-                };
-                menu.item(choice("Photos", IconName::Image, true))
-                    .item(choice("Files", IconName::File, false))
-            })
-            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
-                if *open {
+        composer::AttachButton::new(
+            cx,
+            !self.accepts_files() || self.attachments.picking,
+            |this, open, cx| {
+                if open {
                     this.dismiss_commands(cx);
                 }
-            }))
+            },
+            Self::attach,
+        )
     }
 
     fn attach(&mut self, photos: bool, window: &mut Window, cx: &mut Context<Self>) {

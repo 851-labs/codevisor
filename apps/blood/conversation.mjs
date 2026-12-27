@@ -1,10 +1,28 @@
 import { detailKey } from "./activity.mjs"
+import { validAttachments } from "./upload-rules.mjs"
 
-function readable(item) {
+function userFiles(item) {
+  if (
+    item.role !== "user" ||
+    !item.attachments?.length ||
+    !validAttachments(item.attachments) ||
+    !item.attachments.every(
+      (a) => Buffer.byteLength(a.name) <= 255 && !/[\p{Cc}\p{Bidi_Control}]/u.test(a.name)
+    )
+  )
+    return []
+  return item.attachments.map(({ fileId: id, name, kind }) => ({
+    id,
+    name,
+    image: kind === "image"
+  }))
+}
+
+function readable(item, files) {
   if (
     (item.role !== "user" && item.role !== "assistant") ||
     typeof item.text !== "string" ||
-    !item.text.trim() ||
+    (!item.text.trim() && !files.length) ||
     item.origin != null ||
     item.sentByAgentId != null ||
     item.sentByAgentMachineId != null ||
@@ -150,7 +168,8 @@ export function conversation(expected, page) {
   const lines = []
   let budget = 65536
   for (const item of page.items.slice(-32).toReversed()) {
-    if (!readable(item)) continue
+    const files = userFiles(item)
+    if (!readable(item, files)) continue
     budget -= Buffer.byteLength(item.text)
     if (budget < 0) break
     const user = item.role === "user"
@@ -158,6 +177,7 @@ export function conversation(expected, page) {
     const { text, quotes } = user ? prompt(raw) : { text: raw }
     if (/<\/?codevisor-quote/i.test(text)) continue
     const line = { user, text, seconds: elapsed(item) }
+    if (files.length) line.files = files
     if (typeof item.id === "string" && messageId.test(item.id)) line.message = item.id.toLowerCase()
     if (user && typeof item.messageId === "string" && messageId.test(item.messageId))
       line.outgoing = item.messageId.toLowerCase()

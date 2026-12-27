@@ -99,43 +99,7 @@ impl TranscriptPane {
             .media
             .thumbnails
             .update(cx, |cache, cx| cache.get(file.thumbnail_key(), row_id, cx));
-        let ratio = result.as_ref().and_then(|r| r.as_ref().ok()).map(|image| {
-            let size = image.size(0);
-            size.width.0 as f32 / size.height.0 as f32
-        });
-        let (width, height) = preview_size(kind, ratio);
-        let tile = tile
-            .w(px(width))
-            .aspect_ratio(width / height)
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(kind != Kind::Image, |tile| tile.bg(cx.theme().muted))
-            .when(kind != Kind::Image && !user, |tile| {
-                tile.border_1().border_color(cx.theme().border)
-            });
-        let tile = match result {
-            Some(Ok(data)) => tile.child(
-                img(data)
-                    .id("image")
-                    .size_full()
-                    .object_fit(ObjectFit::Contain),
-            ),
-            Some(Err(_)) => tile.child(
-                icon(
-                    match kind {
-                        Kind::Video => IconName::Video,
-                        Kind::Pdf => IconName::FileText,
-                        Kind::Model => IconName::Box,
-                        _ => IconName::Image,
-                    },
-                    20.,
-                )
-                .text_color(cx.theme().muted_foreground),
-            ),
-            None => tile.child(Spinner::new().small()),
-        };
-        tile.children(badge(kind))
+        thumbnail(tile, kind, result, user, cx)
     }
 
     fn file_excerpt(
@@ -211,6 +175,76 @@ impl TranscriptPane {
             )
         }))
     }
+}
+
+pub fn message_attachment(
+    id: gpui::ElementId,
+    name: &str,
+    image: Option<&std::sync::Arc<gpui::RenderImage>>,
+    cx: &gpui::App,
+) -> Stateful<Div> {
+    let tile = div()
+        .id(id)
+        .relative()
+        .min_w_0()
+        .max_w_full()
+        .flex_none()
+        .rounded(px(16.))
+        .overflow_hidden();
+    match image {
+        Some(image) => {
+            let kind = Kind::media(name).unwrap_or(Kind::Image);
+            thumbnail(tile, kind, Some(Ok(image.clone())), true, cx)
+        }
+        None => chip(tile, name, true, cx),
+    }
+}
+
+fn thumbnail(
+    tile: Stateful<Div>,
+    kind: Kind,
+    result: Option<Result<std::sync::Arc<gpui::RenderImage>, gpui::ImageCacheError>>,
+    user: bool,
+    cx: &gpui::App,
+) -> Stateful<Div> {
+    let ratio = result.as_ref().and_then(|r| r.as_ref().ok()).map(|image| {
+        let size = image.size(0);
+        size.width.0 as f32 / size.height.0 as f32
+    });
+    let (width, height) = preview_size(kind, ratio);
+    let tile = tile
+        .w(px(width))
+        .aspect_ratio(width / height)
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(kind != Kind::Image, |tile| tile.bg(cx.theme().muted))
+        .when(kind != Kind::Image && !user, |tile| {
+            tile.border_1().border_color(cx.theme().border)
+        });
+    let tile = match result {
+        Some(Ok(data)) => tile.child(
+            img(data)
+                .id("image")
+                .size_full()
+                .rounded(px(if user { 16. } else { 8. }))
+                .object_fit(ObjectFit::Contain),
+        ),
+        Some(Err(_)) => tile.child(
+            icon(
+                match kind {
+                    Kind::Video => IconName::Video,
+                    Kind::Pdf => IconName::FileText,
+                    Kind::Model => IconName::Box,
+                    _ => IconName::Image,
+                },
+                20.,
+            )
+            .text_color(cx.theme().muted_foreground),
+        ),
+        None => tile.child(Spinner::new().small()),
+    };
+    tile.children(badge(kind))
 }
 
 fn chip(tile: Stateful<Div>, name: &str, user: bool, cx: &gpui::App) -> Stateful<Div> {

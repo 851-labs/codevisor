@@ -27,9 +27,6 @@ impl ChatPane {
     pub(crate) fn panels(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut panels = Vec::new();
         let runner = self.api.client.is_runner();
-        if let Some(messages) = self.pending_messages(cx) {
-            panels.push(messages);
-        }
         if let Some(detail) = &self.detail {
             if let Some(plan) = detail
                 .session_plan

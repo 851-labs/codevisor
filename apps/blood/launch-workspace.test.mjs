@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { verifyOpening, verifyWorkspace, workspaceBody } from "./launch-workspace.mjs"
+import {
+  inspectWorkspace,
+  verifyOpening,
+  verifyWorkspace,
+  workspaceBody
+} from "./launch-workspace.mjs"
 
 const workspace = "1b403f5a-472f-4845-9a9a-7fc81fe67750"
 const session = "3809f974-401c-4196-821c-d22b3cfc997e"
@@ -99,11 +104,10 @@ test("a deferred chat may have an active account and creation events but no runt
   assert.deepEqual(data, before)
 })
 
-test("a retried scratch opening keeps the project name for a placeholder chat title", () => {
+test("a recovered scratch opening keeps the project name for a placeholder chat title", () => {
   const response = createdChat()
   response.workspace.name = "App"
   response.pane.title = "New Chat"
-  response.pane.revision = 2
   response.pane.resourceServerId = "local"
   response.session.title = "New Chat"
   delete response.session.harnessAccountId
@@ -137,6 +141,8 @@ test("the POST must return the planned main chat, checkout and local Codevisor p
       { resourceServerId: "other" },
       { providerId: "plugin" },
       { paneType: "browser" },
+      { revision: 2 },
+      { updatedAt: createdAt },
       { terminalActivity: "working" },
       { metadata: "{}" },
       { checkoutId: "other" },
@@ -170,11 +176,71 @@ test("the POST must return the planned main chat, checkout and local Codevisor p
   }
 })
 
+function withoutChat() {
+  const { navigation } = opening()
+  return { ...navigation, workspaces: [], sessions: [], panes: [] }
+}
+
+test("even a single surviving reference prevents recreating a workspace", () => {
+  const other = { id: "other", workspaceId: "elsewhere" }
+  for (const [list, reference] of [
+    ["workspaces", { id: workspace.toUpperCase() }],
+    ["workspaces", { mainSessionId: session.toUpperCase() }],
+    ["workspaces", { defaultCheckoutId: workspace }],
+    ["sessions", { id: session.toUpperCase() }],
+    ["sessions", { workspaceId: workspace.toUpperCase() }],
+    ["sessions", { checkoutId: session }],
+    ["panes", { id: session.toUpperCase(), paneType: "terminal" }],
+    ["panes", { workspaceId: workspace.toUpperCase() }],
+    ["panes", { checkoutId: workspace }],
+    ["panes", { resourceKind: "session", resourceId: session.toUpperCase() }],
+    ["panes", { resourceId: session }],
+    ["checkouts", { id: session, serverId: "local", path: "/elsewhere" }]
+  ]) {
+    const navigation = withoutChat()
+    navigation[list].push({ ...other, ...reference })
+    assert.throws(() => inspectWorkspace(plan(), navigation), Error, JSON.stringify(reference))
+  }
+})
+
+test("an empty launch needs an unambiguous project checkout or no live checkout", () => {
+  const navigation = withoutChat()
+  const [checkout] = navigation.checkouts
+  for (const change of [{ id: "duplicate" }, { id: "CHECKOUT", path: "/elsewhere" }]) {
+    const checkouts = [checkout, { ...checkout, ...change }]
+    assert.throws(() => inspectWorkspace(plan(), { ...navigation, checkouts }))
+  }
+  for (const change of [{ projectId: "other" }, { worktreeName: "topic" }]) {
+    const checkouts = [{ ...checkout, ...change }]
+    assert.throws(() => inspectWorkspace(plan(), { ...navigation, checkouts }))
+  }
+
+  checkout.retiredAt = createdAt
+  assert.deepEqual(inspectWorkspace(plan(), navigation), { kind: "absent", checkout: undefined })
+})
+
+test("an unreadable listing or navigation delta cannot establish absence", () => {
+  const navigation = withoutChat()
+  for (const change of [
+    { deleted: [] },
+    { eventCursor: -1 },
+    { eventCursor: 1.5 },
+    { projects: undefined },
+    { workspaces: [null] },
+    { sessions: [{}] },
+    { panes: [{ id: "p" }] },
+    { checkouts: undefined }
+  ]) {
+    const result = inspectWorkspace(plan(), { ...navigation, ...change })
+    assert.equal(result.kind, "unknown", Object.keys(change)[0])
+  }
+})
+
 test("navigation must have a single owner for every part of the opening", () => {
   for (const key of ["projects", "workspaces", "panes", "sessions", "checkouts"]) {
     const data = opening()
     const rows = data.navigation[key]
-    rows.push({ id: rows[0].id.toUpperCase() })
+    rows.push({ ...rows[0], id: rows[0].id.toUpperCase() })
     assert.throws(() => verify(data), Error, key)
     rows.length = 0
     assert.throws(() => verify(data), Error, key)

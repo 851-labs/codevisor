@@ -2,38 +2,19 @@ import { randomUUID } from "node:crypto"
 import { realpathSync, statSync } from "node:fs"
 import { isDeepStrictEqual } from "node:util"
 
-import { accepted, destination } from "./delivery-rules.mjs"
+import { priorEcho, promptEcho, recordedPrompt, validReceipt } from "./delivery-echo.mjs"
+import { destination } from "./delivery-rules.mjs"
+import { promptInput, requireFiles } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
+
+export { echoed } from "./delivery-echo.mjs"
+export { plainPrompt } from "./prompt-input.mjs"
 
 export function checkoutIdentity(path) {
   if (realpathSync.native(path) !== path) throw new Error("Checkout moved")
   const folder = statSync(path, { bigint: true })
   if (!folder.isDirectory()) throw new Error("Missing checkout")
   return [folder.dev, folder.ino, folder.birthtimeNs]
-}
-
-export function plainPrompt(text) {
-  return (
-    typeof text === "string" &&
-    text.isWellFormed() &&
-    text.trim() !== "" &&
-    Buffer.byteLength(text) <= 8192 &&
-    !/^\s*\/[\w-]+(?:\s|$)/u.test(text) &&
-    !/<\/?codevisor-(?:quote|event)/i.test(text) &&
-    !/\p{Cc}/u.test(text.replaceAll("\n", "").replaceAll("\t", ""))
-  )
-}
-
-export function echoed(item, session, ticket) {
-  return (
-    item?.role === "user" &&
-    item.messageId === ticket &&
-    item.sessionId === session &&
-    item.origin == null &&
-    item.attribution == null &&
-    item.sentByAgentId == null &&
-    item.sentByAgentMachineId == null
-  )
 }
 
 export function following(detail) {
@@ -49,53 +30,15 @@ function tail(page) {
   return item && { id: item.id, sequence: item.sequence, revision: item.revision }
 }
 
-function confirmed(items, entry) {
-  const matches = items.filter((item) => item.messageId === entry.ticket)
-  return (
-    matches.length === 1 &&
-    echoed(matches[0], entry.route.id, entry.ticket) &&
-    matches[0].text === entry.body.text
-  )
-}
-
-async function priorEcho(entry, detail, older) {
-  const first = (entry.tail?.sequence ?? -1) + 1
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(detail.eventCursor)) return false
-  let before = Number(detail.nextBefore)
-  let cursor = detail.eventCursor
-  for (let i = 0; i < 6 && Number.isSafeInteger(before) && before > first; i++) {
-    const page = await older(before)
-    if (
-      !Number.isSafeInteger(page?.eventCursor) ||
-      page.eventCursor < cursor ||
-      !Array.isArray(page.items) ||
-      !page.items.length ||
-      page.items.length > 64
-    )
-      return false
-    let previous = -1
-    for (const item of page.items) {
-      if (
-        item?.sessionId !== entry.route.id ||
-        !Number.isSafeInteger(item.sequence) ||
-        item.sequence <= previous ||
-        item.sequence >= before
-      )
-        return false
-      previous = item.sequence
-    }
-    if (
-      confirmed(
-        page.items.filter((item) => item.sequence >= first),
-        entry
-      )
-    )
-      return true
-    if (Number(page.nextBefore) !== page.items[0].sequence) break
-    cursor = page.eventCursor
-    before = page.items[0].sequence
+function promptBody({ input, ticket }, attachments) {
+  const body = {
+    text: input.text,
+    delivery: "queue",
+    messageId: ticket,
+    clientActionId: randomUUID()
   }
-  return false
+  if (attachments) body.attachments = attachments
+  return Object.freeze(body)
 }
 
 export class Delivery {
@@ -103,37 +46,58 @@ export class Delivery {
   #seen = new Map()
   #read
   #post
+  #files
 
-  constructor({ check, post }) {
+  constructor({ check, post, files }) {
     this.#read = check
     this.#post = post
+    this.#files = files
   }
 
-  async opening(route, ticket, text, checkout, verify) {
+  async opening(route, ticket, text, checkout, verify, files) {
     if (this.#latest.has(route.id)) throw new Error("Chat already open")
     this.#latest.set(route.id, { route, ticket, checkout, verify })
-    return this.submit({ session: route.id, ticket, text, retry: false })
+    return this.submit({ session: route.id, ticket, text, files, retry: false })
   }
 
   async reconcile(route, page, older) {
     const entry = this.#latest.get(route.id)
-    if (
-      entry?.body &&
-      !entry.working &&
+    if (!entry?.body || entry.working) return this.#seen.get(route.id)?.confirmed
+    let echo = promptEcho(entry, page)
+    if (echo === "missing" && older) echo = await priorEcho(entry, page, older)
+    else if (
+      echo === "conflict" &&
       page.session?.id === route.id &&
-      (confirmed(page.items, entry) || (await priorEcho(entry, page, older))) &&
-      this.#latest.get(route.id) === entry
-    ) {
-      this.#seen.set(route.id, entry.ticket)
-      this.#latest.delete(route.id)
+      Array.isArray(page.items) &&
+      Array.isArray(page.promptQueue) &&
+      !page.promptQueue.some((row) => row?.id === entry.ticket) &&
+      recordedPrompt(entry, page) === "edited"
+    )
+      echo = "edited"
+    if (!entry.working && this.#latest.get(route.id) === entry) {
+      if (echo === "confirmed") {
+        this.#seen.set(route.id, { confirmed: entry.ticket })
+        this.#latest.delete(route.id)
+      } else if (echo === "edited") {
+        this.#seen.set(route.id, { edited: entry.ticket })
+      }
     }
-    return this.#seen.get(route.id)
+    return this.#seen.get(route.id)?.confirmed
+  }
+
+  edited(route) {
+    return this.#seen.get(route.id)?.edited
   }
 
   offer(route, navigation, page) {
     const current = this.#latest.get(route.id)
     if (current?.working) return undefined
-    if (current?.body && !confirmed(page.items, current)) return undefined
+    if (
+      current?.body &&
+      this.edited(route) !== current.ticket &&
+      promptEcho(current, page) !== "confirmed"
+    )
+      return undefined
     if (current?.verify && !current.body && page.items?.length === 0) return current.ticket
     this.#latest.delete(route.id)
     const target = destination(route, navigation, page)
@@ -150,56 +114,65 @@ export class Delivery {
   }
 
   async submit(request) {
-    const { session, text, ticket, retry } = request ?? {}
+    const { session, ticket, retry } = request ?? {}
     const entry = this.#latest.get(session)
-    if (!entry || !validId(session) || ticket !== entry.ticket || !plainPrompt(text))
-      return "blocked"
+    if (!entry || !validId(session) || ticket !== entry.ticket) return "blocked"
+    const input = promptInput(request)
+    if (!input || (entry.input && !isDeepStrictEqual(entry.input, input))) return "blocked"
     if (entry.working) return "pending"
-    if (entry.body && entry.body.text !== text) return "blocked"
+    if (this.edited(entry.route) === ticket) return "blocked"
     if (entry.accepted) return "accepted"
     if (entry.body && retry !== true) return "unknown"
     if (!entry.body && retry !== false) return "blocked"
+
+    entry.input ??= input
     entry.working = true
     try {
-      const { navigation, page, queue } = await this.#read(entry.route)
-      if (!Array.isArray(queue)) throw new Error("Missing queue")
-      const items = page.items.filter((i) => echoed(i, session, ticket))
-      const queued = queue.filter((q) => q?.id === ticket && q.sessionId === session)
-      if (items.length || queued.length) {
-        if (
-          !entry.body ||
-          items.length > 1 ||
-          queued.length > 1 ||
-          [...items, ...queued].some((i) => i.text !== text)
-        )
-          throw new Error("Message conflict")
-        entry.accepted = true
-        return "accepted"
-      }
-      if (entry.verify) entry.verify(navigation, page, queue)
-      else if (!isDeepStrictEqual(entry.target, destination(entry.route, navigation, page)))
-        throw new Error("Chat changed")
-      if (
-        queue.length ||
-        !isDeepStrictEqual(entry.tail, tail(page)) ||
-        !isDeepStrictEqual(entry.checkout, checkoutIdentity(entry.route.root)) ||
-        this.#latest.get(session) !== entry
-      )
-        throw new Error("Chat changed")
-      entry.body ??= Object.freeze({
-        text,
-        delivery: "queue",
-        messageId: ticket,
-        clientActionId: randomUUID()
-      })
-      const receipt = await this.#post(session, entry.body)
-      if (!accepted(receipt, session, ticket)) return "unknown"
-      entry.accepted = true
-      return "accepted"
+      entry.accepted = await this.#deliver(entry)
+      return entry.accepted ? "accepted" : "unknown"
     } catch {
       return entry.body ? "unknown" : "blocked"
     } finally {
+      if (!entry.body) entry.input = undefined
       entry.working = false
     }
+  }
+
+  async #deliver(entry) {
+    const { route, input } = entry
+    if (!entry.body) requireFiles(this.#files, input.files)
+    const snapshot = await this.#read(route)
+    if (this.#check(entry, snapshot) !== "missing") return true
+
+    let attachments
+    if (!entry.body && input.files.length) {
+      attachments = await this.#files.upload(input.files)
+      if (!Array.isArray(attachments) || attachments.length !== input.files.length)
+        throw new Error("Incomplete upload")
+      this.#check(entry, await this.#read(route))
+    }
+    entry.body ??= promptBody(entry, attachments)
+    const receipt = await this.#post(route.id, entry.body)
+    return validReceipt(receipt, entry)
+  }
+
+  #check(entry, { navigation, page, queue }) {
+    if (!Array.isArray(queue) || this.#latest.get(entry.route.id) !== entry)
+      throw new Error("Chat unavailable")
+    const echo = promptEcho(entry, page, queue)
+    if (echo === "conflict") throw new Error("Message conflict")
+    if (echo !== "missing") return echo
+
+    if (entry.verify) entry.verify(navigation, page, queue)
+    else if (!isDeepStrictEqual(entry.target, destination(entry.route, navigation, page)))
+      throw new Error("Chat changed")
+    if (
+      queue.length ||
+      !isDeepStrictEqual(entry.tail, tail(page)) ||
+      !isDeepStrictEqual(entry.checkout, checkoutIdentity(entry.route.root))
+    )
+      throw new Error("Chat changed")
+    if (!entry.body) requireFiles(this.#files, entry.input.files)
+    return echo
   }
 }

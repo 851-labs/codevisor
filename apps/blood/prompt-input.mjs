@@ -1,0 +1,33 @@
+const maxFiles = 10
+const maxPromptBytes = 8 * 1024
+const localId = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/
+
+export function plainPrompt(text) {
+  return (
+    typeof text === "string" &&
+    text.isWellFormed() &&
+    text.trim() !== "" &&
+    Buffer.byteLength(text) <= maxPromptBytes &&
+    !/^\s*\/[\w-]+(?:\s|$)/u.test(text) &&
+    !/<\/?codevisor-(?:quote|event)/i.test(text) &&
+    !/\p{Cc}/u.test(text.replaceAll("\n", "").replaceAll("\t", ""))
+  )
+}
+
+export function promptInput({ text, files = [], attachments }) {
+  if (attachments !== undefined || !Array.isArray(files) || files.length > maxFiles)
+    return undefined
+  const fileOnly = text === "" && files.length > 0
+  if (!fileOnly && !plainPrompt(text)) return undefined
+
+  const ids = [...files]
+  if (!ids.every((id) => typeof id === "string" && localId.test(id))) return undefined
+  if (new Set(ids).size !== ids.length) return undefined
+  return Object.freeze({ text, files: Object.freeze(ids) })
+}
+
+export function requireFiles(files, ids) {
+  if (!ids.length) return
+  if (typeof files?.upload !== "function" || files.valid(ids) !== true)
+    throw new Error("Attachments unavailable")
+}

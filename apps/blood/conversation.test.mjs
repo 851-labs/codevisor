@@ -195,3 +195,36 @@ test("session labels reflect the latest option snapshot and omit unrelated setti
     ""
   )
 })
+
+test("file-only messages carry safe display names and never expose storage locations", () => {
+  const image = {
+    fileId: "9abc0000-1111-4222-8333-9999abcc0000",
+    name: "fern.png",
+    mimeType: "image/png",
+    kind: "image",
+    sizeBytes: 81,
+    path: "/private/selected-file.png",
+    uri: "file:///private/photo",
+    bytes: [7]
+  }
+  const user = { ...message, role: "user" }
+  const lines = (attachments, text = "") =>
+    conversation(session, {
+      session,
+      items: [{ ...user, text, attachments }]
+    }).lines
+  const [line] = lines([image])
+  assert.deepEqual(line.files, [{ id: image.fileId, name: image.name, image: true }])
+  assert.equal(JSON.stringify(line).includes("private"), false)
+  for (const bad of [
+    [image, image],
+    [{ ...image, fileId: "../a" }],
+    [{ ...image, name: "a\u202e.png" }],
+    [{ ...image, name: "a\nb.png" }],
+    [{ ...image, name: "ü".repeat(128) }],
+    [null]
+  ]) {
+    assert.deepEqual(lines(bad), [])
+    assert.equal(lines(bad, "visible")[0].files, undefined)
+  }
+})

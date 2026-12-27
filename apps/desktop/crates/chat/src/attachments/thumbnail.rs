@@ -99,10 +99,7 @@ fn activate(index: usize, id: EntityId, chip: &Chip, cx: &Context<ChatPane>) -> 
     }
 
     let kind = chip.visual();
-    let image = match &chip.thumbnail {
-        Poster::Ready(loaded, image) if Some(*loaded) == kind => Some(image),
-        _ => None,
-    };
+    let image = chip.image();
     let name = chip.name.clone();
     face(
         &name,
@@ -124,6 +121,15 @@ fn activate(index: usize, id: EntityId, chip: &Chip, cx: &Context<ChatPane>) -> 
             this.open_composer_attachment(id, window, cx);
         }
     }))
+}
+
+impl Chip {
+    pub(super) fn image(&self) -> Option<&Arc<RenderImage>> {
+        match &self.thumbnail {
+            Poster::Ready(loaded, image) if Some(*loaded) == self.visual() => Some(image),
+            _ => None,
+        }
+    }
 }
 
 pub fn staged_attachment_face(name: &str, image: Option<&Arc<RenderImage>>, cx: &App) -> Div {
@@ -311,8 +317,8 @@ pub fn remove_attachment_button(index: usize, name: &str, cx: &App) -> Stateful<
         .border_color(white().opacity(0.85))
         .text_color(white())
         .cursor_pointer()
-        .opacity(0.82)
-        .hover(|style| style.opacity(1.))
+        .opacity(0.)
+        .group_hover("attachment-tile", |style| style.opacity(1.))
         .tooltip(|window, cx| Tooltip::new("Remove attachment").build(window, cx))
         .occlude()
         .child(icon(IconName::X, 11.))

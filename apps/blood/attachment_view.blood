@@ -1,0 +1,189 @@
+namespace codevisor
+
+fn card_index(tray: Attachments, id: str) -> Option<u64> {
+    for i in 0..tray.cards.len() {
+        if tray.cards[i].file.id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn has_picture(item: Attachment) -> bool {
+    item.file.width > 0 && item.file.height > 0 && (!item.file.rgba.is_empty() || !item.image.is_none())
+}
+
+fn attached_layout(s: State, mut v: ui.View<Msg>, p: Prompt, width: f32, room: f32) -> DraftLayout {
+    let strip: f32 = 0.0
+    if !p.files.is_empty() || preparing_files(s, s.active_draft) {
+        strip = 56.0
+        for id in p.files {
+            if card_index(s.attachments, id) is .Some(i) && has_picture(s.attachments.cards[i]) { strip = 96.0 }
+        }
+        strip = std.num.min(strip, std.num.max(20.0, room - 4.0))
+    }
+    let needed = if strip > 0.0 { strip + 4.0 } else { 0.0 }
+    let result = draft_layout(mut v, p, width, room - needed)
+    result.strip = strip
+    result.width = width
+    result.extra += needed
+    move result
+}
+
+fn pick_control(s: State, mut v: ui.View<Msg>) {
+    let target = s.active_draft
+    let button = IconButton {
+        title: "Attach files"
+        glyph: "plus"
+        face: 14.0
+        side: 26.0
+        weight: 1
+        color: s.colors.inactive
+        enabled: can_pick(s, target)
+    }
+    icon_button(mut v, "attach", button, .Open { menu: .Attach })
+}
+
+fn attachment_menu(s: State, mut v: ui.View<Msg>) {
+    let style = picker_panel(s.colors, mut v, 12.0)
+    let target = s.active_draft
+    let photos = s.picker.active != .Some(1)
+    v.col("attach", ui.Box { w: .Fixed(172.0), h: .Fixed(64.0), pad: ui.Insets.all(6.0), style }) { mut v =>
+        v.key(.Down, ui.Mods {}, .MoveAttachment { next: true })
+        v.key(.Up, ui.Mods {}, .MoveAttachment { next: false })
+        v.key(.Enter, ui.Mods {}, .ChooseFiles { target, images: photos })
+        for i in 0..2u64 {
+            let images = i == 0
+            let label = if images { "Photos" } else { "Files" }
+            let item = selection(s.colors, mut v, s.picker.active == .Some(i))
+            v.row(label, ui.Box { h: .Fixed(26.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0), style: item }) { mut v =>
+                v.on_click(.ChooseFiles { target, images })
+                v.describe_click_label(label)
+                symbol(mut v, "icon", if images { "photo.on.rectangle" } else { "folder" }, 14.0, 18.0, s.colors.body)
+                single_line(mut v, "name", label, 13.0, 110.0, s.colors.body)
+            }
+        }
+    }
+}
+
+fn attachment_size(width: f32, height: f32, available: f32) -> ui.Size {
+    let w = std.num.max(1.0, width)
+    let h = std.num.max(1.0, height)
+    let scale = std.num.min(std.num.max(1.0, std.num.min(320.0, available)) / w, 280.0 / h)
+    ui.Size { w: w * scale, h: h * scale }
+}
+
+fn message_files(s: State, files: Vec<str>, width: f32, mut v: ui.View<Msg>) {
+    for id in files {
+        let .Some(i) = card_index(s.attachments, id) else { continue }
+        let item = s.attachments.cards[i]
+        if has_picture(item) {
+            let size = attachment_size(item.file.width.to_f32(), item.file.height.to_f32(), width - 40.0)
+            user_image(id, item.file.name, item.image, size, mut v)
+        } else {
+            user_chip(s.colors, id, item.file.name, width, mut v)
+        }
+    }
+}
+
+fn user_image(key: str, name: str, image: ui.ImageId, size: ui.Size, mut v: ui.View<Msg>) {
+    let face = v.style(ui.Style { radius: 16.0, squircle: true, clip_children: true })
+    v.stack(key, ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: face }) { mut v =>
+        v.image("picture", size, image)
+        v.describe(0u8, name)
+    }
+}
+
+fn user_chip(colors: Palette, key: str, name: str, width: f32, mut v: ui.View<Msg>) {
+    let bubble = bubble_style(colors, mut v)
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(30.0), gap: 6.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center, style: bubble }) { mut v =>
+        symbol(mut v, "icon", "doc", 14.0, 18.0, colors.subtitle)
+        compact(mut v, "name", name, 12.0, ui.FACE_REGULAR, std.num.min(212.0, width - 88.0), colors.body)
+    }
+}
+
+fn file_tile(s: State, item: Attachment, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let photo = has_picture(item)
+    let h = if photo { height } else { std.num.min(56.0, height) }
+    let face = v.style(ui.Style {
+        bg: .Some(ink(s.colors.bubble))
+        radius: if photo { 12.0 } else { 8.0 }
+        clip_children: true
+        border: .Some(ink(s.colors.border))
+        border_w: 1.0
+    })
+    v.stack(item.file.id, ui.Box { w: .Fixed(width), h: .Fixed(h), style: face }) { mut v =>
+        if photo {
+            let ratio = item.file.width.to_f32() / item.file.height.to_f32()
+            let size = ui.Size { w: std.num.max(width, h * ratio), h: std.num.max(h, width / ratio) }
+            v.row("crop", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
+                v.image("picture", size, item.image)
+                v.describe(0u8, item.file.name)
+            }
+        } else {
+            v.row("file", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
+                symbol(mut v, "icon", "doc", 15.0, 18.0, s.colors.subtitle)
+                compact(mut v, "name", item.file.name, 12.0, ui.FACE_REGULAR, width - 44.0, s.colors.body)
+            }
+        }
+        let key = v.scope_id()
+        let visible = v.hover_within(key)
+        v.row("actions", ui.Box { h: .Fixed(22.0), pad: ui.Insets { top: 4.0, right: 4.0 }, justify: .End }) { mut v =>
+            let name = item.file.name
+            let fill = if visible { v.style(ui.Style { bg: .Some(ink(0x343434)), radius: 9.0 }) } else { ui.StyleId.none() }
+            let action = Msg.RemoveAttachment { target: s.active_draft, id: item.file.id.clone() }
+            if visible {
+                let remove = IconButton {
+                    title: "Remove ${name}", glyph: "xmark", face: 10.0, weight: 2
+                    size: 18.0, side: 12.0, surface: fill, color: 0xffffff
+                }
+                icon_button(mut v, "remove", remove, move action)
+            } else {
+                let clear = ui.Color.clear()
+                let hidden = v.style(ui.Style { color: .Some(clear), bg: .Some(clear), pad: ui.Insets.zero(), clip_children: true })
+                v.button_box("remove", "Remove ${name}", .Fixed(18.0), .Fixed(18.0), hidden, move action)
+            }
+        }
+    }
+}
+
+fn page_button(colors: Palette, next: bool, target: Option<u64>, mut v: ui.View<Msg>) {
+    let button = IconButton {
+        title: if next { "Next attachment" } else { "Previous attachment" }
+        glyph: if next { "chevron.right" } else { "chevron.left" }
+        size: 22.0, face: 12.0, side: 14.0, color: colors.body
+    }
+    icon_button(mut v, if next { "next" } else { "previous" }, button, .PageFiles { target, next })
+}
+
+fn attachment_strip(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
+    let h = layout.strip
+    if h <= 0.0 { return }
+    let target = s.active_draft
+    let loading = preparing_files(s, target)
+    let lead = if field.files.is_empty() { 0u64 } else { std.num.min(field.lead, field.files.len() - 1) }
+    let available = layout.width - 26.0 - (if loading { 32.0 } else { 0.0 })
+    let room = available - (if lead > 0 { 32.0 } else { 0.0 })
+    let cells = Vec.new<(u64, f32)>()
+    for i in lead..field.files.len() {
+        let .Some(index) = card_index(s.attachments, field.files[i]) else { continue }
+        let item = s.attachments.cards[index]
+        let cap = if i + 1 < field.files.len() { room - 32.0 } else { room }
+        let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+        let measure = v.measure_text(item.file.name, font)
+        let w = if has_picture(item) { h } else { std.num.min(200.0, measure + 46.0) }
+        if !cells.is_empty() && w > cap { break }
+        let actual = std.num.min(w, std.num.max(50.0, cap))
+        cells.push((index, actual))
+        room -= actual + 10.0
+    }
+    let next = lead + cells.len() < field.files.len()
+    v.row("attachments", ui.Box { h: .Fixed(h), gap: 10.0, align: .Center }) { mut v =>
+        if lead > 0 { page_button(s.colors, false, target, mut v) }
+        for pair in cells {
+            let (index, width) = pair
+            file_tile(s, s.attachments.cards[index], width, h, mut v)
+        }
+        if next { page_button(s.colors, true, target, mut v) }
+        if loading { symbol(mut v, "progress", "progress.indicator", 14.0, 22.0, s.colors.subtitle) }
+    }
+    v.spacer("below-files", .Fill, .Fixed(4.0))
+}

@@ -118,3 +118,31 @@ test "launch ignores stale draft events and does not grant sending to preview wi
     assert s.menu == .Models && s.opening is .None
     assert s.draft.value() == "First 🌱\nline two"
 }
+
+test "file only openings lock the submitted asset and carry newly picked files to the follow up" {
+    let s = new_composer()
+    s.draft = Prompt.new("  ")
+    s.attachments.enabled = true
+    assert attach_card(mut s, .None, SelectedFile { id: "first-image", name: "file.png" })
+    let rev = s.draft.doc.rev()
+    let cmds = ui.Cmds.new<Msg>()
+    start_chat(mut s, rev, "first", mut cmds)
+    let .Some(o) = s.opening else { assert false; return }
+    assert o.request.text == "" && o.request.files.len() == 1 && o.request.files[0] == "first-image"
+    s.opening = .Some(Opening { request: o.request.clone(), stage: .Sending })
+    assert s.draft.files.is_empty()
+    assert attach_card(mut s, .None, SelectedFile { id: "second-image", name: "file.png" })
+    choose_files(mut s, .None, false)
+    finish_start(mut s, start_result())
+    assert s.drafts[0].delivery is .Some(d) && d.request.files[0] == "first-image"
+    assert s.drafts[0].field.files.len() == 1 && s.drafts[0].field.files[0] == "second-image"
+    assert preparing_files(s, .Some(0)) && s.draft.files.is_empty()
+}
+
+test "opening titles use the first line with no split graphemes and a file only fallback" {
+    assert opening_title("") == "New session"
+    assert opening_title("   Review\nnotes for later") == "Review"
+    let prefix = "12345678901234567890123456789012345678901234567"
+    assert opening_title("${prefix}🧑‍💻 then") == "${prefix}🧑‍💻…"
+    assert opening_title("${prefix}🧑‍💻\nnext") == "${prefix}🧑‍💻"
+}

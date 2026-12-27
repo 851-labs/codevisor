@@ -71,7 +71,7 @@ test "duplicate Return enqueues one message and a late receipt cannot erase the 
     assert requests.try_recv() is .Ok(refresh) && refresh == "home"
     assert s.drafts[0].field.value() == "Unfinished second message"
     let first = Line { user: true, message: "item-id", outgoing: "ticket", text: "a\nhello 🌿" }
-    assert replies.try_send(Reply { route: "home", ok: true, lines: [move first], cursor: 89, following: true }) is .Ok
+    assert replies.try_send(Reply { route: "home", ok: true, confirmed: "ticket", lines: [move first], cursor: 89, following: true }) is .Ok
     read_views(mut s, requests, replies, true, mut cmds)
     assert s.drafts[0].delivery is .None
     assert s.reader.scheduled
@@ -165,4 +165,80 @@ test "stale polling cannot change the current chat and older pages cannot obscur
     assert replies.try_send(Reply { route: "other", ok: true, cursor: 12 }) is .Ok
     pump(mut s.reader, requests, replies, true, mut cmds)
     assert s.reader.reply is .Some(page) && page.cursor == 77
+}
+
+test "staging blocks Return and equal text does not confirm an attachment send" {
+    let s = live_chat()
+    s.attachments.enabled = true
+    choose_files(mut s, .Some(0), false)
+    send_current(mut s)
+    assert s.flight is .None
+    s.attachments.batch = .None
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "local-id", name: "first.txt" })
+    send_current(mut s)
+    let .Some(out) = s.drafts[0].delivery else { assert false; return }
+    assert out.request.files.len() == 1 && out.request.files[0] == "local-id"
+    assert s.drafts[0].field.files.is_empty()
+    let line = Line { text: out.request.text.clone(), user: true, outgoing: "ticket" }
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "new-id", name: "other.txt" })
+    let page = Reply { route: "home", ok: true, lines: [move line] }
+    s.flight = .None
+    s.reader.reply = .Some(page.clone())
+    let cmds = ui.Cmds.new<Msg>()
+    follow_chat(mut s, mut cmds)
+    assert s.drafts[0].delivery is .Some && s.attachments.cards.len() == 2
+    page.confirmed = "ticket"
+    s.reader.reply = .Some(move page)
+    follow_chat(mut s, mut cmds)
+    assert s.drafts[0].delivery is .None && s.attachments.cards.len() == 1
+    assert s.drafts[0].field.files[0] == "new-id"
+    assert stage_command(s.attachments) is .Some(c) && c.release == "local-id"
+}
+
+test "recovery restores the blocked files before new edits and keeps both drafts" {
+    let s = live_chat()
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "old", name: "test.txt" })
+    send_current(mut s)
+    let .Some(out) = s.drafts[0].delivery else { assert false; return }
+    s.drafts[0].delivery = .Some(Outgoing { request: out.request.clone(), progress: .Blocked })
+    s.flight = .None
+    s.drafts[0].field.insert("later")
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "new", name: "test.txt" })
+    let cmds = ui.Cmds.new<Msg>()
+    recover_draft(mut s, 0, "ticket", mut cmds)
+    let p = s.drafts[0].field
+    assert p.value() == "a\nhello 🌿\nlater"
+    assert p.files.len() == 2 && p.files[0] == "old" && p.files[1] == "new"
+    assert s.drafts[0].delivery is .None && s.attachments.release.is_empty()
+}
+
+test "an edited message with unchanged text never looks like acceptance and keeping the edit retires only that send" {
+    for recover in [false, true] {
+        let s = live_chat()
+        assert attach_card(mut s, .Some(0), SelectedFile { id: "original", name: "original.txt" })
+        send_current(mut s)
+        s.flight = .None
+        let field = Line { user: true, outgoing: "ticket", text: "a\nhello 🌿" }
+        let page = Reply { route: "home", ok: true, ticket: "next", edited: "ticket", lines: [move field] }
+        let plain = Submission { session: "home", ticket: "ticket", text: "a\nhello 🌿", retry: false }
+        assert !echoed_in(page, plain)
+        s.reader.reply = .Some(move page)
+        s.drafts[0].field.insert("later")
+        let cmds = ui.Cmds.new<Msg>()
+        follow_chat(mut s, mut cmds)
+        assert s.drafts[0].delivery is .Some(out) && out.progress == .Edited
+        assert !ready_prompt(s, 0)
+        keep_edit(mut s, 0, "stale", mut cmds)
+        assert s.drafts[0].delivery is .Some
+        if recover {
+            recover_draft(mut s, 0, "ticket", mut cmds)
+            assert s.drafts[0].field.files[0] == "original" && s.attachments.release.is_empty()
+            assert s.drafts[0].field.value() == "a\nhello 🌿\nlater"
+        } else {
+            keep_edit(mut s, 0, "ticket", mut cmds)
+            assert s.drafts[0].field.files.is_empty() && s.attachments.release[0] == "original"
+            assert s.drafts[0].field.value() == "later"
+        }
+        assert s.flight is .None && s.drafts[0].delivery is .None && s.reader.refresh
+    }
 }

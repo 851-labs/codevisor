@@ -59,12 +59,27 @@ fn select_destination(mut s: State, id: str, tab: Option<str>) {
     s.menu = .Closed
 }
 
+fn opening_title(text: str) -> str {
+    let trimmed = std.text.trim(text)
+    if trimmed.is_empty() { return "New session" }
+    let end = 0u64
+    let count = 0u64
+    while end < trimmed.len() && count < 48 && trimmed.byte(end) != 10u8 {
+        end = std.text.next_grapheme(trimmed, end)
+        count += 1
+    }
+    let title = trimmed[0..end].clone()
+    if end < trimmed.len() && trimmed.byte(end) != 10u8 { title.push("…") }
+    move title
+}
+
 fn destination_title(s: State) -> str {
     if s.bots { return "Bots" }
     if s.workspace is .Some(index) {
         if s.tab is .Some(j) { return s.navigation.workspaces[index].tabs[j].title.clone() }
         return s.navigation.workspaces[index].name.clone()
     }
+    if s.opening is .Some(opening) { return opening_title(opening.request.text) }
     "New chat"
 }
 

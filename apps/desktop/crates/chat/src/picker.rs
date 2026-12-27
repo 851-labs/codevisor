@@ -1,51 +1,56 @@
-use desktop_ui::{icon, row};
+use desktop_ui::row;
 use gpui::{
-    Context, Div, Focusable, FontWeight, KeyDownEvent, Window, div, prelude::*, px, relative,
+    App, Context, Div, Entity, Focusable, FontWeight, KeyDownEvent, Window, div, prelude::*, px,
+    relative,
 };
 use gpui_component::{
     ActiveTheme,
-    input::{Escape, IndentInline, MoveDown, MoveUp, OutdentInline},
+    input::{Escape, IndentInline, MoveDown, MoveUp, OutdentInline, TextareaState},
 };
-use gpui_kit_assets::IconName;
+use std::rc::Rc;
 
 use crate::{
     ChatPane, controls,
-    menu::{Entry, Kind, Selection},
-    navigation::Move,
+    menu::Kind,
+    navigation::{Move, Navigation},
+    slash::Item,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shortcut {
+    Escape,
+    Tab,
+    ShiftTab,
+}
+
+fn editor_shortcuts(
+    base: Div,
+    editor: &Entity<TextareaState>,
+    handle: impl Fn(&Shortcut, &mut Window, &mut App) + 'static,
+) -> Div {
+    let editor = editor.clone();
+    let dispatch = Rc::new(move |key, window: &mut Window, cx: &mut App| {
+        if !editor.read(cx).is_composing() {
+            handle(&key, window, cx);
+        }
+    });
+    let escape = dispatch.clone();
+    let tab = dispatch.clone();
+    base.capture_action(move |_: &Escape, w, cx| escape(Shortcut::Escape, w, cx))
+        .capture_action(move |_: &IndentInline, w, cx| tab(Shortcut::Tab, w, cx))
+        .capture_action(move |_: &OutdentInline, w, cx| dispatch(Shortcut::ShiftTab, w, cx))
+}
 
 impl ChatPane {
     pub(crate) fn bindings(&self, base: Div, cx: &mut Context<Self>) -> Div {
-        if self.menu.picker.is_some() {
+        if self.menu.picker.is_some() || self.menu.kind == Some(Kind::Attach) {
             return base;
         }
-        base.capture_action(cx.listener(|this, _: &MoveUp, w, cx| this.move_selection(true, w, cx)))
+        editor_shortcuts(base, &self.editor, cx.listener(Self::shortcut))
+            .capture_action(cx.listener(|this, _: &MoveUp, w, cx| this.move_selection(true, w, cx)))
             .capture_action(
                 cx.listener(|this, _: &MoveDown, w, cx| this.move_selection(false, w, cx)),
             )
-            .capture_action(cx.listener(|this, _: &Escape, w, cx| {
-                if this.menu.visible() || this.loading_commands() {
-                    this.close_menu(w, cx);
-                } else if this.draft.goal() || this.draft.queue_id().is_some() {
-                    this.cancel_edit(w, cx);
-                } else {
-                    return;
-                }
-                cx.stop_propagation();
-            }))
-            .capture_action(cx.listener(|this, _: &IndentInline, w, cx| {
-                if !this.loading_commands() && !this.accept_selected(w, cx) && !this.menu.visible()
-                {
-                    w.focus_next(cx);
-                }
-                cx.stop_propagation();
-            }))
-            .capture_action(cx.listener(|this, _: &OutdentInline, w, cx| {
-                if !this.menu.visible() && !this.loading_commands() {
-                    w.focus_prev(cx);
-                }
-                cx.stop_propagation();
-            }))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
                 if event.keystroke.key == "enter"
                     && event.keystroke.modifiers.alt
@@ -59,11 +64,36 @@ impl ChatPane {
             }))
     }
 
+    fn shortcut(&mut self, key: &Shortcut, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            Shortcut::Escape if self.menu.visible() || self.loading_commands() => {
+                self.close_menu(window, cx);
+            }
+            Shortcut::Escape if self.draft.goal() || self.draft.queue_id().is_some() => {
+                self.cancel_edit(window, cx);
+            }
+            Shortcut::Escape => return,
+            Shortcut::Tab => {
+                if !self.loading_commands()
+                    && !self.accept_selected(window, cx)
+                    && !self.menu.visible()
+                {
+                    window.focus_next(cx);
+                }
+            }
+            Shortcut::ShiftTab => {
+                if !self.menu.visible() && !self.loading_commands() {
+                    window.focus_prev(cx);
+                }
+            }
+        }
+        cx.stop_propagation();
+    }
+
     fn navigate_menu(&mut self, movement: Move) {
-        let Some(kind) = self.menu.kind else { return };
         self.menu
             .cursor
-            .navigate(kind.navigation(), self.menu.rows.len(), movement);
+            .navigate(Navigation::Inline, self.menu.rows.len(), movement);
         if let Some(index) = self.menu.cursor.index {
             self.menu
                 .scroll
@@ -147,8 +177,6 @@ impl ChatPane {
     }
 
     pub(crate) fn popup(&self, cx: &mut Context<Self>) -> Div {
-        let kind = self.menu.kind;
-        let slash = kind == Some(Kind::Slash);
         let len = self.menu.rows.len();
         let list = if len == 0 || self.loading_commands() {
             let hint = if self.capabilities.is_some() || self.detail.is_none() {
@@ -178,23 +206,11 @@ impl ChatPane {
         };
         let card = controls::surface(cx)
             .id("chat-popup")
-            .aria_label(match kind {
-                Some(Kind::Slash) => "Commands and skills",
-                _ => "Attachments",
-            })
+            .aria_label("Commands and skills")
             .p(px(6.))
             .shadow_md()
             .occlude()
-            .when(!slash, |card| {
-                card.rounded(px(13.))
-                    .max_w(px(if self.bot.conversation() { 198. } else { 166. }))
-            })
-            .child(list)
-            .when(!slash, |card| {
-                card.on_mouse_down_out(cx.listener(|this, _, w, cx| {
-                    this.close_menu(w, cx);
-                }))
-            });
+            .child(list);
         div()
             .absolute()
             .bottom(relative(1.))
@@ -207,7 +223,7 @@ impl ChatPane {
     fn item(
         &self,
         index: usize,
-        entry: &Entry,
+        entry: &Item,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let active = self.menu.cursor.index == Some(index);
@@ -225,49 +241,26 @@ impl ChatPane {
                 [
                     entry.title.as_str(),
                     entry.description.as_str(),
-                    entry.source.as_str(),
+                    entry.source,
                 ]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
                 .join(", "),
             )
-            .aria_selected(self.menu.kind == Some(Kind::Slash) && active)
-            .when(self.menu.kind != Some(Kind::Slash), |s| {
-                s.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                    if *hovered {
-                        this.menu.cursor.index = Some(index);
-                    } else if this.menu.cursor.index == Some(index) {
-                        this.menu.cursor.reset();
-                    }
-                    cx.notify();
-                }))
-            })
+            .aria_selected(active)
             .w_full()
             .h(px(30.))
             .flex_none()
             .px(px(10.))
             .gap(px(10.))
             .cursor_pointer()
-            .rounded(px(if self.menu.kind == Some(Kind::Slash) {
-                16.
-            } else {
-                7.
-            }))
+            .rounded(px(16.))
             .text_size(px(12.))
             .when(active, |s| {
                 s.bg(theme.primary).text_color(theme.primary_foreground)
             })
             .when(!active, |s| s.hover(move |s| s.bg(hover)))
-            .when_some(
-                match entry.action {
-                    Selection::Attach(true) => Some(IconName::Image),
-                    Selection::Attach(false) => Some(IconName::File),
-                    Selection::BotControls(_) => Some(IconName::SlidersHorizontal),
-                    _ => None,
-                },
-                |s, ic| s.child(icon(ic, 14.)),
-            )
             .child(
                 div()
                     .min_w_0()
@@ -289,9 +282,77 @@ impl ChatPane {
                         .max_w(relative(0.45))
                         .truncate()
                         .text_color(secondary)
-                        .child(entry.source.clone()),
+                        .child(entry.source),
                 )
             })
             .on_click(cx.listener(move |this, _, w, cx| this.choose(index, w, cx)))
+    }
+}
+
+#[cfg(all(test, feature = "ui-frames"))]
+mod tests {
+    use super::*;
+    use gpui::{EntityInputHandler, TestAppContext};
+
+    struct Field {
+        editor: Entity<TextareaState>,
+        shortcuts: Vec<Shortcut>,
+        passed: usize,
+    }
+
+    impl Render for Field {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let field = div()
+                .track_focus(&self.editor.focus_handle(cx))
+                .on_action(cx.listener(|field, _: &Escape, _, _| field.passed += 1))
+                .on_action(cx.listener(|field, _: &IndentInline, _, _| field.passed += 1))
+                .on_action(cx.listener(|field, _: &OutdentInline, _, _| field.passed += 1));
+            editor_shortcuts(
+                div().child(field),
+                &self.editor,
+                cx.listener(|field, key: &Shortcut, _, cx| {
+                    field.shortcuts.push(*key);
+                    cx.stop_propagation();
+                }),
+            )
+        }
+    }
+
+    #[test]
+    fn escape_and_both_tab_directions_pass_to_the_field_during_ime_composition() {
+        let mut app = TestAppContext::single();
+        app.update(gpui_component::init);
+        let (view, cx) = app.add_window_view(|window, cx| Field {
+            editor: crate::composer::new_editor(window, cx),
+            shortcuts: Vec::new(),
+            passed: 0,
+        });
+        let editor = view.read_with(cx, |field, _| field.editor.clone());
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            editor.focus_handle(cx).focus(window, cx);
+            editor.update(cx, |field, cx| {
+                field.replace_and_mark_text_in_range(None, "あ", None, window, cx);
+                assert!(field.is_composing());
+            });
+        });
+        cx.dispatch_action(Escape);
+        cx.dispatch_action(IndentInline);
+        cx.dispatch_action(OutdentInline);
+        cx.update(|window, cx| {
+            assert!(view.read(cx).shortcuts.is_empty());
+            assert_eq!(view.read(cx).passed, 3);
+            editor.update(cx, |field, cx| field.unmark_text(window, cx));
+        });
+        cx.dispatch_action(Escape);
+        cx.dispatch_action(IndentInline);
+        cx.dispatch_action(OutdentInline);
+        cx.update(|_, cx| {
+            assert_eq!(view.read(cx).passed, 3);
+            assert_eq!(
+                view.read(cx).shortcuts,
+                [Shortcut::Escape, Shortcut::Tab, Shortcut::ShiftTab]
+            );
+        });
     }
 }

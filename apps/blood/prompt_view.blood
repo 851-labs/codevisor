@@ -6,6 +6,8 @@ struct DraftLayout {
     first: u64
     count: u64
     extra: f32
+    strip: f32 = 0.0
+    width: f32 = 0.0
 }
 
 fn draft_layout(mut v: ui.View<Msg>, p: Prompt, width: f32, room: f32) -> DraftLayout {

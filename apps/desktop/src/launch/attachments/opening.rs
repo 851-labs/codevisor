@@ -1,4 +1,7 @@
-use super::{ActiveDraft, Attachments, Field, Launcher, Owner, StagedFile, thumbnail::Item};
+use super::{
+    ActiveDraft, Attachments, Field, Launcher, Owner, StagedFile,
+    thumbnail::{Item, Placement},
+};
 use crate::launch::{Target, pending::Slot};
 use desktop_chat::composer;
 use desktop_core::{ConnectionId, download_name::is_portable_component};
@@ -299,15 +302,22 @@ impl RenderOnce for OpeningRow {
                     |opening| opening.chip_id(&item),
                 );
                 launcher
-                    .preview_face(id, file, opening.is_some(), cx, move |_, window, cx| {
-                        cx.stop_propagation();
-                        let (Some(opening), Some(row)) = (&opening, row.upgrade()) else {
-                            return;
-                        };
-                        let _ = owner.update(cx, |this, cx| {
-                            this.preview_opening(opening, &item, &row, window, cx);
-                        });
-                    })
+                    .preview_face(
+                        Placement::Message,
+                        id,
+                        file,
+                        opening.is_some(),
+                        cx,
+                        move |_, window, cx| {
+                            cx.stop_propagation();
+                            let (Some(opening), Some(row)) = (&opening, row.upgrade()) else {
+                                return;
+                            };
+                            let _ = owner.update(cx, |this, cx| {
+                                this.preview_opening(opening, &item, &row, window, cx);
+                            });
+                        },
+                    )
                     .flex_none()
             });
         let preparing = launcher
@@ -321,11 +331,10 @@ impl RenderOnce for OpeningRow {
                     .aria_label(format!("Preparing {name}"))
                     .flex_none()
             });
-        desktop_ui::row()
+        desktop_ui::column()
             .min_w_0()
             .max_w_full()
-            .justify_end()
-            .flex_wrap()
+            .items_end()
             .gap(px(8.))
             .children(chips)
             .children(preparing)

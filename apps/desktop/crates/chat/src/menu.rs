@@ -6,7 +6,7 @@ use crate::{
     config::Pick,
     model_picker::ModelPicker,
     navigation::{Cursor, Navigation},
-    slash::{Availability, Command, Token},
+    slash::{Availability, Command, Item, Token},
     submission::PromptSource,
 };
 
@@ -16,34 +16,11 @@ pub(crate) enum Kind {
     Slash,
 }
 
-impl Kind {
-    pub fn navigation(self) -> Navigation {
-        match self {
-            Self::Slash => Navigation::Inline,
-            _ => Navigation::Menu,
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) enum Selection {
-    Slash(Command),
-    Attach(bool),
-    BotControls(bool),
-}
-
-pub(crate) struct Entry {
-    pub title: String,
-    pub description: String,
-    pub source: String,
-    pub action: Selection,
-}
-
 #[derive(Default)]
 pub(crate) struct Menu {
     pub bot_controls: bool,
     pub kind: Option<Kind>,
-    pub rows: Vec<Entry>,
+    pub rows: Vec<Item>,
     pub cursor: Cursor,
     pub scroll: UniformListScrollHandle,
     pub picker: Option<Entity<ModelPicker>>,
@@ -51,8 +28,21 @@ pub(crate) struct Menu {
 }
 
 impl Menu {
+    pub fn has_commands(&self) -> bool {
+        self.kind == Some(Kind::Slash) && !self.rows.is_empty()
+    }
+
     pub fn visible(&self) -> bool {
-        self.kind == Some(Kind::Attach) || !self.rows.is_empty()
+        self.kind == Some(Kind::Attach) || self.has_commands()
+    }
+
+    pub fn set_attach_open(&mut self, open: bool) {
+        if open {
+            self.close();
+            self.kind = Some(Kind::Attach);
+        } else if self.kind == Some(Kind::Attach) {
+            self.close();
+        }
     }
 
     pub fn close(&mut self) {
@@ -64,21 +54,6 @@ impl Menu {
 }
 
 impl ChatPane {
-    pub(crate) fn open(&mut self, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
-        if self.api.client.is_runner() || self.busy.is_some() {
-            return;
-        }
-        if self.menu.kind == Some(kind) {
-            self.close_menu(window, cx);
-            return;
-        }
-        self.menu.close();
-        self.menu.kind = Some(kind);
-        self.menu.scroll = UniformListScrollHandle::new();
-        self.focus_editor(window, cx);
-        self.update_matches(cx);
-    }
-
     pub(crate) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu.close();
         self.focus_editor(window, cx);
@@ -86,7 +61,7 @@ impl ChatPane {
     }
 
     pub(crate) fn sync_slash(&mut self, cx: &mut Context<Self>) {
-        if self.menu.picker.is_some() {
+        if self.menu.picker.is_some() || self.menu.kind == Some(Kind::Attach) {
             return;
         }
         let editor = self.editor.read(cx);
@@ -121,62 +96,24 @@ impl ChatPane {
 
     pub(crate) fn update_matches(&mut self, cx: &mut Context<Self>) {
         self.menu.rows.clear();
-        let Some(kind) = self.menu.kind else {
-            cx.notify();
-            return;
-        };
-        match kind {
-            Kind::Attach => {
-                for (title, photos) in [("Photos", true), ("Files", false)] {
-                    self.menu.rows.push(Entry {
-                        title: title.into(),
-                        description: String::new(),
-                        source: String::new(),
-                        action: Selection::Attach(photos),
-                    });
-                }
-                if let Some(show) = self.bot_model_toggle() {
-                    self.menu.rows.push(Entry {
-                        title: if show {
-                            "Show model controls"
-                        } else {
-                            "Hide model controls"
-                        }
-                        .into(),
-                        description: String::new(),
-                        source: String::new(),
-                        action: Selection::BotControls(show),
-                    });
-                }
-            }
-            Kind::Slash => {
-                if let Some(token) = &self.menu.token {
-                    let availability = Availability {
-                        has_agent: self.detail.as_ref().is_some_and(|d| d.has_agent()),
-                        sent_first: !self.outbox.read(cx).entries.is_empty()
-                            || self.detail.as_ref().is_some_and(|d| d.has_prompt()),
-                        running: self.running(),
-                        editing_queue: self.draft.queue_id().is_some(),
-                    };
-                    let previous = self.effort.get(&self.effort_key()).map(String::as_str);
-                    let matches =
-                        self.commands
-                            .matches(token, &self.configuration, previous, availability);
-                    self.menu.rows = matches
-                        .into_iter()
-                        .map(|item| Entry {
-                            title: item.title,
-                            description: item.description,
-                            source: item.source.into(),
-                            action: Selection::Slash(item.command),
-                        })
-                        .collect();
-                }
-            }
+        if self.menu.kind == Some(Kind::Slash)
+            && let Some(token) = &self.menu.token
+        {
+            let availability = Availability {
+                has_agent: self.detail.as_ref().is_some_and(|d| d.has_agent()),
+                sent_first: !self.outbox.read(cx).entries.is_empty()
+                    || self.detail.as_ref().is_some_and(|d| d.has_prompt()),
+                running: self.running(),
+                editing_queue: self.draft.queue_id().is_some(),
+            };
+            let previous = self.effort.get(&self.effort_key()).map(String::as_str);
+            self.menu.rows =
+                self.commands
+                    .matches(token, &self.configuration, previous, availability);
         }
         self.menu
             .cursor
-            .reconcile(kind.navigation(), self.menu.rows.len(), false);
+            .reconcile(Navigation::Inline, self.menu.rows.len(), false);
         cx.notify();
     }
 
@@ -201,61 +138,50 @@ impl ChatPane {
         let Some(row) = self.menu.rows.get(index) else {
             return;
         };
-        let action = row.action.clone();
+        let command = row.command.clone();
         let title = row.title.clone();
         self.close_menu(window, cx);
-        match action {
-            Selection::Attach(photos) => self.browse(photos, window, cx),
-            Selection::BotControls(show) => {
-                if self.bot_model_toggle() == Some(show) {
-                    self.menu.bot_controls = show;
-                    cx.notify();
+        let Some(token) = self.menu.token.take() else {
+            return;
+        };
+        let editor = self.editor.read(cx);
+        if Token::parse(editor.text(), editor.selected_range(), editor.tokens()).as_ref()
+            != Some(&token)
+        {
+            return;
+        }
+        let replacement = if command == Command::Insert {
+            format!("{title} ")
+        } else {
+            String::new()
+        };
+        self.editor.update(cx, |editor, cx| {
+            editor.set_selected_range(token.range, cx);
+            editor.replace(replacement, window, cx);
+        });
+        self.editor_changed(cx);
+        match command {
+            Command::Insert => {}
+            Command::Goal => {
+                if self.draft.goal() {
+                    self.cancel_edit(window, cx);
+                } else if self.draft.queue_id().is_none() {
+                    self.arm_goal(cx);
+                    if let Some((true, pick)) = self.configuration.plan() {
+                        self.execute(Action::Pick(pick), window, cx);
+                    }
                 }
             }
-            Selection::Slash(command) => {
-                let Some(token) = self.menu.token.take() else {
-                    return;
-                };
-                let editor = self.editor.read(cx);
-                if Token::parse(editor.text(), editor.selected_range(), editor.tokens()).as_ref()
-                    != Some(&token)
-                {
-                    return;
-                }
-                let replacement = if command == Command::Insert {
-                    format!("{title} ")
-                } else {
-                    String::new()
-                };
-                self.editor.update(cx, |editor, cx| {
-                    editor.set_selected_range(token.range, cx);
-                    editor.replace(replacement, window, cx);
-                });
-                self.editor_changed(cx);
-                match command {
-                    Command::Insert => {}
-                    Command::Goal => {
-                        if self.draft.goal() {
-                            self.cancel_edit(window, cx);
-                        } else if self.draft.queue_id().is_none() {
-                            self.arm_goal(cx);
-                            if let Some((true, pick)) = self.configuration.plan() {
-                                self.execute(Action::Pick(pick), window, cx);
-                            }
-                        }
-                    }
-                    Command::Compact => {
-                        self.enqueue(
-                            "/compact".into(),
-                            PromptSource::Command,
-                            Delivery::Queue,
-                            cx,
-                        );
-                    }
-                    Command::Fork => self.execute(Action::Fork, window, cx),
-                    Command::Configure(pick) => self.pick(pick, window, cx),
-                }
+            Command::Compact => {
+                self.enqueue(
+                    "/compact".into(),
+                    PromptSource::Command,
+                    Delivery::Queue,
+                    cx,
+                );
             }
+            Command::Fork => self.execute(Action::Fork, window, cx),
+            Command::Configure(pick) => self.pick(pick, window, cx),
         }
         cx.notify();
     }
@@ -271,5 +197,65 @@ impl ChatPane {
             self.cancel_edit(window, cx);
         }
         self.execute(Action::Pick(pick), window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::slash::{Commands, NativeSkills};
+    use gpui_component::input::Rope;
+    use serde_json::json;
+
+    fn suggestions(query: &str) -> Menu {
+        let skills: NativeSkills = serde_json::from_value(json!({
+            "invocationPrefix": "$",
+            "skills": [{"name": "review", "invocation": "$review"}]
+        }))
+        .unwrap();
+        let token = Token::parse(&Rope::from(query), query.len()..query.len(), &[]).unwrap();
+        let rows = Commands::merge(Some(&skills), &[]).matches(
+            &token,
+            &Default::default(),
+            None,
+            Availability::default(),
+        );
+        let mut menu = Menu {
+            kind: Some(Kind::Slash),
+            token: Some(token),
+            rows,
+            ..Menu::default()
+        };
+        menu.cursor
+            .reconcile(Navigation::Inline, menu.rows.len(), false);
+        menu
+    }
+
+    #[test]
+    fn attachments_dismiss_inline_choices_without_reopening_the_same_token() {
+        for query in ["/rev", "$rev"] {
+            let mut menu = suggestions(query);
+            let token = menu.token.clone();
+            assert!(menu.has_commands());
+            assert_eq!(menu.cursor.index, Some(0));
+            menu.set_attach_open(true);
+            assert!(menu.visible());
+            assert!(!menu.has_commands());
+            assert!(menu.rows.is_empty());
+            assert_eq!(menu.cursor.index, None);
+            menu.set_attach_open(false);
+            assert!(!menu.visible());
+            assert_eq!(menu.token, token);
+        }
+    }
+
+    #[test]
+    fn late_attachment_dismissal_preserves_new_suggestions() {
+        let mut menu = suggestions("$rev");
+        menu.set_attach_open(false);
+        assert!(menu.has_commands());
+        assert_eq!(menu.cursor.index, Some(0));
+        assert_eq!(menu.rows[0].title, "$review");
+        assert_eq!(menu.rows[0].command, Command::Insert);
     }
 }

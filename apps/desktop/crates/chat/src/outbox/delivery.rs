@@ -57,6 +57,7 @@ struct Pending {
     order: u64,
     text: String,
     attachments: Vec<Attachment>,
+    posters: Vec<Entity<Chip>>,
     attribution: Option<AppAttribution>,
     state: Confirmation,
 }
@@ -360,6 +361,7 @@ impl Deliveries {
             order: self.pending.last().map_or(0, |item| item.order),
             text: steer.text.clone(),
             attachments: steer.attachments.clone(),
+            posters: Vec::new(),
             attribution: steer.attribution.clone(),
             state: Confirmation::WaitingOnTool,
         };
@@ -367,6 +369,7 @@ impl Deliveries {
             pending.order = entry.order;
             pending.text.clone_from(&entry.prompt.text);
             pending.attachments.clone_from(&entry.prompt.attachments);
+            pending.posters.clone_from(&entry.files);
         }
         self.insert_pending(pending);
     }
@@ -379,6 +382,7 @@ impl Pending {
             order: entry.order,
             text: entry.prompt.text,
             attachments: entry.prompt.attachments,
+            posters: entry.files,
             attribution: None,
             state,
         }

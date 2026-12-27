@@ -1,0 +1,101 @@
+namespace codevisor
+
+@derive(std.Json) struct StageCommand {
+    path: str = ""
+    release: str = ""
+}
+
+fn picked_paths(images: bool) -> Option<Vec<str>> needs { ui.desktop.Host } fails { ui.desktop.Error } {
+    let extensions: Vec<str> = if images {
+        ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "tiff", "avif", "bmp"]
+    } else { [] }
+
+    ui.desktop.open_files(ui.desktop.OpenFileOptions {
+        prompt: .Some("Attach")
+        allows_multiple: true
+        allowed_extensions: move extensions
+    })?
+}
+
+fn pick_files(mut s: State) needs { ui.desktop.Host } {
+    let .Some(batch) = s.attachments.batch else { return }
+    if !batch.choose { return }
+    let target = batch.target
+    let selected = picked_paths(batch.images) ?? .Some(Vec.new<str>())
+    s.attachments.batch = .None
+    let .Some(paths) = selected else { return }
+    if paths.is_empty() {
+        s.attachments.warning = "Couldn’t open the file picker"
+        return
+    }
+    let remaining = 10 - file_count(s, target)
+    if paths.len() > remaining { s.attachments.warning = "Up to 10 attachments per message" }
+    if remaining == 0 { return }
+    let accepted = Vec.new<str>()
+    for i in 0..std.num.min(paths.len(), remaining) { accepted.push(paths[i].clone()) }
+    s.attachments.batch = .Some(FileBatch { target, paths: move accepted, choose: false })
+}
+
+fn restore_picker_focus(s: State, mut scene: ui.Scene<Msg>, source: Option<u64>, generation: u64) {
+    if s.menu != .Closed || s.generation != generation || !editable(s, source, .None) { return }
+    let _ = scene.eph.focus_to(draft_id(source))
+    scene.invalidate()
+}
+
+fn ready_for_files(tray: Attachments) -> bool {
+    !tray.release.is_empty() || (tray.batch is .Some(batch) && !batch.choose)
+}
+
+fn stage_command(tray: Attachments) -> Option<StageCommand> {
+    if tray.pending { return .None }
+    if !tray.release.is_empty() { return .Some(StageCommand { release: tray.release[0].clone() }) }
+    if tray.batch is .Some(batch) && !batch.choose && batch.index < batch.paths.len() {
+        return .Some(StageCommand { path: batch.paths[batch.index].clone() })
+    }
+    .None
+}
+
+fn staged_result(mut s: State, move reply: Reply) {
+    if !s.attachments.pending { return }
+    s.attachments.pending = false
+    let .Some(batch) = s.attachments.batch else { return }
+    let target = batch.target
+    let index = batch.index
+    let valid = reply.route == "@stage" && reply.ok
+    if valid && reply.asset is .Some(file) {
+        let id = file.id.clone()
+        if !attach_card(mut s, target, file.clone()) {
+            s.attachments.warning = "Couldn’t add the file"
+            if !id.is_empty() && card_index(s.attachments, id) is .None { s.attachments.release.push(move id) }
+        }
+    } else { s.attachments.warning = "Couldn’t attach a file. Check its size and permissions." }
+    if s.attachments.batch is .Some(current) {
+        if index + 1 >= current.paths.len() {
+            s.attachments.batch = .None
+        } else {
+            let next = current.clone()
+            next.index += 1
+            s.attachments.batch = .Some(move next)
+        }
+    }
+}
+
+fn stage_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.attachments.pending && tick {
+        if replies.try_recv() is .Ok(reply) {
+            if s.attachments.retiring {
+                s.attachments.pending = false
+                s.attachments.retiring = false
+            } else { staged_result(mut s, reply.clone()) }
+        }
+    }
+    if stage_command(s.attachments) is .Some(command) {
+        let json = std.json.encode<StageCommand>(command)
+        if requests.try_send("@stage:${json}") is .Ok {
+            s.attachments.pending = true
+            s.attachments.retiring = !command.release.is_empty()
+            if s.attachments.retiring { let _ = s.attachments.release.remove(0) ?? "" }
+        }
+    }
+    if s.attachments.pending || ready_for_files(s.attachments) { cmds.after(std.time.millis(16), .Poll) }
+}
