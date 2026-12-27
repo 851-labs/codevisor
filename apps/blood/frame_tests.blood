@@ -73,3 +73,57 @@ test "user prompts keep the native line rhythm through soft wraps and blank line
     let .Some(fourth) = scene.rect_of(prompt.child("body-2-1")) else { assert false; return }
     assert third.y - first.y == 32.0 && fourth.y - third.y == 16.0
 }
+
+test "a read-only opening frame holds a real local draft without a send ticket" {
+    let provider = Provider { id: "garden", name: "Garden", models: [OptionItem { id: "a", name: "A" }], efforts: [], effort: "" }
+    let frame = Frame { navigation: Navigation { catalog: [move provider] }, harness: "garden", model: "a", opening: true, draft: "first\n  paragraph" }
+    let s = State { navigation: frame.navigation.clone() }
+    assert prepare_frame(mut s, frame)
+    assert s.opening is .Some(o) && o.request.ticket.is_empty() && o.request.text == frame.draft
+    assert s.draft.value().is_empty() && !ready_start(s)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    opening_tick(mut s, requests, replies, true, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let main = content_id().child("main")
+    let .Some(prompt) = scene.rect_of(main.child("opening").child("prompt")) else { assert false; return }
+    let .Some(card) = scene.rect_of(main.child("form").child("card")) else { assert false; return }
+    assert prompt.y == 80.0 && prompt.w == 832.0
+    assert card.y + card.h == 805.0
+    let live = State { navigation: frame.navigation.clone() }
+    live.navigation.launch = "real"
+    assert !prepare_frame(mut live, frame)
+    let command = State { navigation: frame.navigation.clone() }
+    frame.draft = "   /plan"
+    assert !prepare_frame(mut command, frame)
+}
+
+test "first send reveals progress once and respects reading earlier lines" {
+    let provider = Provider { id: "garden", name: "Garden", models: [OptionItem { id: "a", name: "A" }], efforts: [], effort: "" }
+    let frame = Frame { navigation: Navigation { catalog: [move provider] }, harness: "garden", model: "a", opening: true, sidebar: false }
+    for i in 0..36 { frame.draft = "${frame.draft}Line ${i}\n" }
+    let s = State { navigation: frame.navigation.clone() }
+    assert prepare_frame(mut s, frame)
+    let scene = ui.Scene.new<Msg>(480.0, 600.0)
+    let host = ui.FakeShell {}
+    let reading = Reading {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert follow_history(mut reading, mut s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let id = content_id().child("main").child("opening")
+    let end = scene.scroll_of(id)
+    let .Some(port) = scene.rect_of(id) else { assert false; return }
+    let .Some(status) = scene.rect_of(id.child("status")) else { assert false; return }
+    assert end > 0.0 && status.y + status.h <= port.y + port.h
+    scene.input_with(mut s, .Wheel { x: 280.0, y: 132.0, dy: -80.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let earlier = scene.scroll_of(id)
+    assert earlier < end && !follow_history(mut reading, mut s, mut scene)
+    assert scene.scroll_of(id) == earlier
+}

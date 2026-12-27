@@ -11,6 +11,7 @@ struct Reading {
     visible: bool = false
     revealed: u64 = 0
     sidebar: str = ""
+    opening_bottom: Option<f32> = .None
 }
 
 fn history_id(route: str) -> ui.Id {
@@ -44,7 +45,26 @@ fn position(mut r: Reading, route: str, y: f32, bottom: f32) -> f32 {
     next
 }
 
+fn follow_opening(mut reading: Reading, mut scene: ui.Scene<Msg>) -> bool {
+    let id = content_id().child("main").child("opening")
+    let .Some(port) = scene.rect_of(id) else { return false }
+    let .Some(limits) = scene.scroll_range(port.x + port.w * 0.5, port.y + port.h * 0.5) else { return false }
+    if limits.key != id.bits { return false }
+    let previous = reading.opening_bottom
+    reading.opening_bottom = .Some(limits.most)
+    let y = scene.scroll_of(id)
+    if previous is .Some(last) && (last == limits.most || y < last - 1.0) { return false }
+    if !scene.eph.scroll_by(id, limits.most - y, limits.most, 0u64) { return false }
+    scene.invalidate()
+    true
+}
+
 fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.opening is .Some && s.workspace is .None && !s.bots {
+        reading.visible = false
+        return follow_opening(mut reading, mut scene)
+    }
+    reading.opening_bottom = .None
     if !(s.reader.reply is .Some(reply) && reply.ok && !reply.route.is_empty() && reply.route == s.reader.wanted && !reply.lines.is_empty()) {
         reading.visible = false
         return false

@@ -48,9 +48,9 @@ impl Desk {
                 self.state.selected.is_none() && self.selected_launch().is_none(),
                 "New Chat is no longer selected."
             );
-            return self.home.update(cx, |home, cx| {
-                home.prepare_frame(spec.launch.as_ref(), spec.models, draft, window, cx)
-            });
+            return self
+                .home
+                .update(cx, |home, cx| home.prepare_frame(spec, draft, window, cx));
         };
         ensure!(
             self.destination().as_ref() == Some(&target),

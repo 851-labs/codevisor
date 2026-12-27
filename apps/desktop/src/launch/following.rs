@@ -12,7 +12,7 @@ use desktop_chat::{
     composer::{FollowUpSettings, QuoteLinks},
     validate_runner_message,
 };
-use gpui::{App, AppContext, Context, Entity, Focusable, Window};
+use gpui::{App, Context, Entity, Focusable, Window};
 use gpui_component::input::{InputEvent, TextareaState};
 use serde::{Deserialize, Serialize};
 
@@ -131,6 +131,8 @@ impl History {
 }
 
 pub(super) struct Following {
+    pub(super) transcript_scroll: gpui::ScrollHandle,
+    queue_scroll: gpui::ScrollHandle,
     pub(super) editor: Entity<TextareaState>,
     history: History,
     pub(super) authorized: bool,
@@ -144,12 +146,7 @@ impl Launcher {
         if self.following.is_some() {
             return;
         }
-        let editor = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(1, 9)
-                .submit_on_enter(true)
-                .placeholder("Add a follow-up")
-        });
+        let editor = desktop_chat::composer::new_editor(window, cx);
         let next = &self.draft.next;
         if !next.text.is_empty() {
             editor.update(cx, |input, cx| {
@@ -194,6 +191,8 @@ impl Launcher {
         })
         .detach();
         self.following = Some(Following {
+            transcript_scroll: Default::default(),
+            queue_scroll: Default::default(),
             editor,
             history: History::default(),
             authorized: false,
@@ -228,6 +227,7 @@ impl Launcher {
         if let Some(next) = &mut self.following {
             next.default_model = default_model.map(Box::new);
             next.authorized = true;
+            next.transcript_scroll.scroll_to_bottom();
             next.history = History::default();
             let draft = &self.draft.next;
             next.editor.update(cx, |input, cx| {
@@ -302,6 +302,7 @@ impl Launcher {
         if !self.draft.next.queue(runner) {
             return;
         }
+        next.queue_scroll.scroll_to_bottom();
         if let Some(message) = self.draft.next.queued.last() {
             for file in &message.files {
                 self.attachments.forget_preview(file, cx);

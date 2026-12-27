@@ -86,6 +86,8 @@ Omit `--tab` for New Chat. For real data use `--worktree` with an active local s
 
 For matching New Chat frames in both clients, pass `--worktree --harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the local development machine. Append `--models` to open the chooser. You can also pass `--worktree --models` alone to see the unselected state. To render a multiline draft in Blood, pipe UTF-8 text to `frame --draft-stdin` on New Chat or a chat tab. The frame never submits a message.
 
+Add `--opening` with `--draft-stdin --harness <id> --model <id>` to see the first message and the follow-up composer during setup. Supply a plain prompt of up to 8 KiB. No chat is created or prompt sent. Use a separate frame for `--models`.
+
 Use `--preview` for a Markdown file. To exercise an assistant or Markdown link, add `--follow 'Guide.md#L42'` with its exact destination from the chat or preview. Rendering fails without a matching verified file link.
 
 Use `--worked "$ITEM_ID"` to expand an assistant turn in the selected chat. Add `--tools` to expand its tool groups too. The viewer checks the turn's revision before displaying details. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Rust accepts the same options.

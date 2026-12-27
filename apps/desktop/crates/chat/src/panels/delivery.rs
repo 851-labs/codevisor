@@ -4,7 +4,6 @@ use crate::{
     outbox::{Message, Notice},
     upload::RUNNER_ATTACHMENTS_UNAVAILABLE,
 };
-use desktop_transcript::TranscriptPane;
 use desktop_ui::{column, icon, muted, row};
 use gpui::{
     Anchor, Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, div, prelude::*, px,
@@ -12,7 +11,6 @@ use gpui::{
 use gpui_component::{
     ActiveTheme, Disableable, Sizable,
     button::{Button, ButtonVariants},
-    label::Label,
     menu::{DropdownMenu, PopupMenuItem},
 };
 use gpui_kit_assets::IconName;
@@ -77,7 +75,11 @@ impl ChatPane {
                 body.child(attachment_count(message.file_count, cx))
             })
             .when(!message.text.is_empty(), |body| {
-                body.child(bubble(message.text, &self.transcript, cx))
+                body.child(crate::composer::pending_bubble(
+                    message.text,
+                    &self.transcript,
+                    cx,
+                ))
             });
         stack = stack.child(body);
         if let Some(sender) = message.sender {
@@ -250,29 +252,6 @@ fn send_progress(start: Instant, cx: &App) -> impl IntoElement + use<> {
             )
         },
     )
-}
-
-fn bubble(
-    text: &str,
-    transcript: &gpui::Entity<TranscriptPane>,
-    cx: &App,
-) -> impl IntoElement + use<> {
-    let source = gpui::SharedString::from(text.to_owned());
-    let content = if text.contains("<codevisor-quote ") {
-        TranscriptPane::pending_text(source.clone(), transcript).into_any_element()
-    } else {
-        Label::new(source.clone())
-            .selectable(true)
-            .into_any_element()
-    };
-    let body = column()
-        .id("pending-text")
-        .min_w_0()
-        .max_w_full()
-        .map(|body| desktop_ui::material::message_bubble(body, cx))
-        .line_height(px(16.))
-        .child(content);
-    crate::quotes::copyable(body, source)
 }
 
 fn attachment(

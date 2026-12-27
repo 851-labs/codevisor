@@ -1,11 +1,11 @@
 use super::{Catalog, Launcher, ModelSelection};
-use crate::startup::frame::LaunchChoice;
+use crate::startup::frame::{Frame, LaunchChoice};
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::{
     FrameDraft, Setting,
     model_picker::{PickerEvent, PickerKind},
 };
-use gpui::{Context, Window};
+use gpui::{Context, Focusable, Window};
 
 #[derive(Debug, PartialEq)]
 enum FrameStep {
@@ -17,8 +17,7 @@ enum FrameStep {
 impl Launcher {
     pub(crate) fn prepare_frame(
         &mut self,
-        choice: Option<&LaunchChoice>,
-        models: bool,
+        spec: &Frame,
         draft: Option<&mut FrameDraft<'_>>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -37,15 +36,26 @@ impl Launcher {
             self.client.is_worktree_preview()
                 && self.client.verified_server_id() == Some(self.draft.machine.as_str())
                 && self.draft.target.pane().is_none()
-                && self.draft.slot.is_none()
-                && !self.following_active(),
+                && self.draft.slot.is_none(),
             "Expected a worktree New Chat composer."
         );
+        if spec.opening && self.following_active() {
+            let next = self
+                .following
+                .as_ref()
+                .context("Missing follow-up composer.")?;
+            ensure!(
+                self.writing_follow_up() && self.error.is_none() && self.routed(),
+                "Opening was interrupted."
+            );
+            return Ok(next.editor.focus_handle(cx).is_rendered(window)
+                && next.editor.read(cx).text_bounds().is_some());
+        }
         ensure!(
             self.error.is_none() && !self.configuration_locked() && self.routed(),
             "Could not load the requested New Chat model settings."
         );
-        if !self.prepare_frame_choice(choice, cx)? || self.loading_skills() {
+        if !self.prepare_frame_choice(spec.launch.as_ref(), cx)? || self.loading_skills() {
             return Ok(false);
         }
         if let Some(draft) = draft
@@ -53,7 +63,17 @@ impl Launcher {
         {
             return Ok(false);
         }
-        if models {
+        if spec.opening {
+            ensure!(
+                self.can_submit(cx) && self.selection.ready() && !self.show_commands(),
+                "The opening message is unavailable."
+            );
+            self.sending = Some(gpui::Task::ready(()));
+            self.begin_following(None, window, cx);
+            cx.notify();
+            return Ok(false);
+        }
+        if spec.models {
             return self.show_frame_models(window, cx);
         }
         Ok(true)

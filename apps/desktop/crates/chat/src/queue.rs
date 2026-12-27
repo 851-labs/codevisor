@@ -50,11 +50,7 @@ impl ChatPane {
         if remote.clone().next().is_none() && local.peek().is_none() {
             return None;
         }
-        let rows = desktop_ui::column()
-            .id("queued")
-            .aria_label("Queued messages")
-            .max_h(px(220.))
-            .overflow_y_scroll()
+        let rows = queue_rows("Queued messages")
             .children(remote.enumerate().map(|(i, q)| {
                 crate::quotes::copyable(self.queued(i, q, cx), q.text.clone().into())
             }))
@@ -62,12 +58,7 @@ impl ChatPane {
                 let text = entry.text.to_owned().into();
                 crate::quotes::copyable(self.outgoing(entry, cx), text)
             }));
-        Some(
-            controls::surface(cx)
-                .p(px(6.))
-                .text_size(px(12.))
-                .child(rows),
-        )
+        Some(queue_surface(rows, cx))
     }
 
     fn queued(&self, index: usize, item: &Queued, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
@@ -183,16 +174,7 @@ impl ChatPane {
                         .child("Not Delivered"),
                 )
             });
-        let line = row()
-            .id(format!("pending-{}", entry.id))
-            .min_h(px(32.))
-            .flex_none()
-            .pl(px(6.))
-            .pr(px(3.))
-            .py(px(3.))
-            .gap(px(8.))
-            .text_color(cx.theme().muted_foreground)
-            .child(outgoing_status(entry.notice, cx))
+        let line = outgoing_row(format!("pending-{}", entry.id), entry.notice, cx)
             .child(title)
             .when(entry.file_count > 0, |s| {
                 let target = (!self.api.client.is_runner())
@@ -263,6 +245,49 @@ impl ChatPane {
         }
         self.outbox.update(cx, |outbox, cx| outbox.retry(id, cx));
     }
+}
+
+pub fn queue_rows(label: &'static str) -> gpui::Stateful<Div> {
+    desktop_ui::column()
+        .id("queued")
+        .aria_label(label)
+        .max_h(px(220.))
+        .overflow_y_scroll()
+}
+
+pub fn queue_surface(rows: gpui::Stateful<Div>, cx: &gpui::App) -> Div {
+    controls::surface(cx)
+        .p(px(6.))
+        .text_size(px(12.))
+        .child(rows)
+}
+
+fn outgoing_row(id: String, notice: Notice<'_>, cx: &gpui::App) -> gpui::Stateful<Div> {
+    row()
+        .id(id)
+        .min_w_0()
+        .min_h(px(32.))
+        .flex_none()
+        .pl(px(6.))
+        .pr(px(3.))
+        .py(px(3.))
+        .gap(px(8.))
+        .text_color(cx.theme().muted_foreground)
+        .child(outgoing_status(notice, cx))
+}
+
+pub fn opening_row(message: &crate::OpeningMessage, cx: &gpui::App) -> gpui::Stateful<Div> {
+    let title = message.links.restore(message.text.clone());
+    let preview = title
+        .text()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    outgoing_row(format!("pending-{}", message.id()), Notice::Waiting, cx)
+        .child(div().flex_1().min_w_0().truncate().child(preview))
+        .when(!message.files.is_empty(), |row| {
+            row.child(count(message.files.len()))
+        })
 }
 
 fn outgoing_status(notice: Notice<'_>, cx: &gpui::App) -> gpui::Stateful<Div> {

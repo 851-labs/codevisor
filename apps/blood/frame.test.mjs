@@ -250,3 +250,32 @@ test("invalid dimensions and incomplete inspector options fail before reading", 
     await assert.rejects(frameData({ ...values, ...flags }, navigation, assert.fail))
   }
 })
+
+test("read-only opening frames cannot carry a send ticket or conflict with the picker", async () => {
+  const args = {
+    ...values,
+    worktree: true,
+    harness: "garden",
+    model: "rose",
+    opening: [true],
+    "draft-stdin": true
+  }
+  const data = [Buffer.from("First\n  line")]
+  const catalog = [{ id: "garden", models: [{ id: "rose" }] }]
+  const frame = await frameData(args, navigation, (route) => ({ route, ok: true, catalog }), data)
+  assert.equal(frame.opening, true)
+  assert.equal(frame.draft, "First\n  line")
+  for (const change of [{ models: true }, { opening: [true, true] }, { "draft-stdin": false }])
+    await assert.rejects(
+      frameData({ ...args, ...change }, navigation, assert.fail, data),
+      /opening/
+    )
+  await assert.rejects(
+    frameData(args, { ...navigation, launch: "live" }, assert.fail, data),
+    /opening/
+  )
+  await assert.rejects(
+    frameData(args, navigation, assert.fail, [Buffer.alloc(8193, 97)]),
+    /opening/
+  )
+})

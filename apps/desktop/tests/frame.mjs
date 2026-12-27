@@ -356,3 +356,17 @@ test(
     )
   }
 )
+
+test("the opening state needs a New Chat draft and a chosen model", (t) => {
+  const [, output] = paths(t)
+  const render = (...flags) =>
+    frameOptions(["--worktree", "--output", output, "--opening", ...flags], local)
+  const selected = ["--harness", "studio", "--model", "small"]
+  const valid = ["--draft-stdin", ...selected]
+  assert.equal(render(...valid).spec.opening, true)
+  assert.throws(() => render(...selected))
+  assert.throws(() => render("--draft-stdin"))
+  for (const flags of [["--models"], ["--opening"], ["--tab", tab]]) {
+    assert.throws(() => render(...valid, ...flags))
+  }
+})
