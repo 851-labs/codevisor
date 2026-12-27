@@ -135,7 +135,7 @@ fn message_field(
         .appearance(false)
         .map(|field| {
             if editor.read(cx).value().is_empty() {
-                field.opacity(0.5)
+                field.opacity(if cx.theme().is_dark() { 0.88 } else { 0.5 })
             } else if cx.theme().is_dark() {
                 field
             } else {

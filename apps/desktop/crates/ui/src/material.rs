@@ -45,7 +45,29 @@ pub fn control(cx: &App) -> Div {
         .min_w_0()
         .text_color(label(cx))
         .text_size(px(12.))
-        .pt(px(2.))
+        .gap(px(6.))
+}
+
+#[derive(IntoElement)]
+pub struct PickerLabel(pub Div);
+
+impl RenderOnce for PickerLabel {
+    fn render(self, window: &mut gpui::Window, _: &mut App) -> impl IntoElement {
+        let low_density = window.scale_factor() <= 1.;
+        self.0.when(low_density, |label| label.pt(px(2.)))
+    }
+}
+
+pub fn location_label(title: SharedString, symbol: impl IntoElement, cx: &App) -> Div {
+    control(cx)
+        .child(
+            crate::row()
+                .w(px(14.))
+                .flex_none()
+                .justify_center()
+                .child(symbol),
+        )
+        .child(PickerLabel(gpui::div().min_w_0().truncate().child(title)))
 }
 
 pub fn picker_button(id: impl Into<ElementId>, cx: &App) -> Button {
@@ -227,14 +249,37 @@ pub fn toolbar_rim(cx: &App) -> Hsla {
 }
 
 pub fn elevated(panel: Div, cx: &App) -> Div {
+    panel.shadow(elevation(cx))
+}
+
+fn elevation(cx: &App) -> Vec<BoxShadow> {
     let dark = cx.theme().is_dark();
     let rim = label(cx).opacity(if dark { 0.15 } else { 0.08 });
-    let edge = label(cx).opacity(if dark { 0.08 } else { 0.16 });
-    let shade = black().opacity(if dark { 0.18 } else { 0.04 });
-    panel.shadow(vec![
-        BoxShadow::new(px(0.), px(6.), shade).blur_radius(px(7.)),
-        BoxShadow::new(px(0.), px(0.), rim).spread_radius(px(1.)),
-        BoxShadow::new(px(-1.), px(0.), edge),
-        BoxShadow::new(px(1.), px(0.), edge),
-    ])
+    let edge = label(cx).opacity(if dark { 0.08 } else { 0.20 });
+    let shade = black().opacity(if dark { 0.18 } else { 0.045 });
+    let hairline = px(0.5);
+    vec![
+        BoxShadow::new(px(0.), px(6.), shade).blur_radius(px(6.)),
+        BoxShadow::new(px(0.), px(0.), rim).spread_radius(hairline),
+        BoxShadow::new(-hairline, px(0.), edge),
+        BoxShadow::new(hairline, px(0.), edge),
+    ]
+}
+
+pub fn raised_card(panel: Div, cx: &App) -> Div {
+    let theme = cx.theme();
+    let paper = theme.background.blend(theme.foreground.opacity(0.004));
+    let mut shadows = elevation(cx);
+    let wash = theme.foreground.opacity(0.032);
+    shadows.extend([
+        BoxShadow::new(px(0.), px(9.), wash)
+            .blur_radius(px(6.))
+            .spread_radius(px(5.))
+            .inset(),
+        BoxShadow::new(px(0.), px(10.), theme.background)
+            .blur_radius(px(3.))
+            .spread_radius(px(-6.))
+            .inset(),
+    ]);
+    panel.bg(paper).shadow(shadows)
 }

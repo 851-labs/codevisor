@@ -57,7 +57,7 @@ impl PickerChip<'_> {
         };
         let picker = picker.filter(|picker| picker.read(cx).kind() == kind);
         let muted = material::secondary(cx);
-        let label = material::control(cx).gap(px(6.));
+        let label = material::control(cx);
         let label = match self {
             Self::Model(Some((harness, _))) => label.child(
                 row()
@@ -79,7 +79,7 @@ impl PickerChip<'_> {
             .accessibility_id(id)
             .accessibility_label(help)
             .tooltip(format!("{help} · {title}"))
-            .child(label);
+            .child(material::PickerLabel(label));
         let change = Rc::new(change);
         let open = picker.is_some();
         let trigger = PickerTrigger::new(trigger, title.to_owned(), disabled, {

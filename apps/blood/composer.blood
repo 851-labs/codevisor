@@ -58,13 +58,14 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
 
 fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
     let send = composer_ticket(s)
-    let gradient = ui.Gradient { from: ink(s.colors.card_top), to: ink(s.colors.card), vertical: true }
-    let card = v.style(ui.Style { bg: .Some(ink(s.colors.card)), shadow_alpha: 0.10, clip_children: true, ..glass(s.colors, 25.0) })
-    let sheen = v.style(ui.Style { gradient: .Some(gradient) })
-    v.stack("card", ui.Box { h: .Fixed(90.0 + layout.extra), style: card }) { mut v =>
-        v.rect("sheen", ui.Box { h: .Fixed(25.0), style: sheen })
+    let height = 90.0 + layout.extra
+    let face = card_face(layout.width, height, s.active_draft is .Some || s.opening is .Some)
+    let card = v.style(card_background(s.colors))
+    v.stack("card", ui.Box { h: .Fixed(height), style: card }) { mut v =>
+        card_lighting(s.colors, face, s.density, mut v)
         let inset: f32 = if s.active_draft is .Some { 13.0 } else { 12.0 }
-        v.col("content", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 12.0) }) { mut v =>
+        let mask = v.style(ui.Style { radius: CARD_RADIUS, clip_children: true })
+        v.col("content", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 12.0), style: mask }) { mut v =>
             if layout.strip > 0.0 {
                 attachment_strip(s, field, layout.width - 26.0, layout.strip, mut v)
                 v.spacer("below-files", .Fill, .Fixed(4.0))

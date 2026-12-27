@@ -9,10 +9,10 @@ mod view;
 use desktop_bots::MachineFavorites;
 use desktop_chat::model_picker::PickerTrigger;
 use desktop_machines::ChatMachines;
-use desktop_ui::{Spinner, material, row};
+use desktop_ui::{Spinner, material};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListOffset,
-    ListState, Pixels, Point, Window, div, prelude::*, px,
+    ListState, Pixels, Point, Window, prelude::*, px,
 };
 use gpui_component::{
     Sizable,
@@ -67,18 +67,12 @@ pub(super) fn trigger(
         .accessibility_label("Machine")
         .tooltip("Choose which machine this chat runs on")
         .child(
-            material::control(cx)
-                .gap(px(6.))
-                .child(
-                    row()
-                        .w(px(14.))
-                        .flex_none()
-                        .justify_center()
-                        .pb(px(2.))
-                        .child(image.view(18, material::secondary(cx))),
-                )
-                .child(div().min_w_0().truncate().child(title.to_owned()))
-                .when(busy, |label| label.child(Spinner::new().xsmall())),
+            material::location_label(
+                title.to_owned().into(),
+                image.view(18, material::secondary(cx)),
+                cx,
+            )
+            .when(busy, |label| label.child(Spinner::new().xsmall())),
         );
     PickerTrigger::new(button, title.to_owned(), disabled, press).when(busy, |trigger| {
         trigger.a11y_synthetic_children(|tree| tree.parent_node().set_busy())
