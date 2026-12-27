@@ -52,7 +52,11 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
     defer std.sync.Channel.release(move replies)
     scope {
         let worker = fork { receive(requests, replies) }
+        let host = window.host_handle()
         window.run_with(mut scene, mut state, 16, draw, |mut s, move m, move cmds| {
+            if m is .CopyCode { text } && !text.is_empty() {
+                let _ = ui.engine.host_clipboard_write(host, text)
+            }
             let tick = m is .Poll
             let next = on(mut s, move m, move cmds)
             read_views(mut s, requests, replies, tick, mut next)

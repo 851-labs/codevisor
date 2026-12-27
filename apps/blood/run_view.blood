@@ -1,0 +1,93 @@
+namespace codevisor
+
+fn rich_line(mut v: ui.View<Msg>, text: str, width: f32, kind: Role, level: u64) {
+    let spans = inline_runs(text)
+    styled_line(mut v, text, spans, width, kind, level)
+}
+
+fn run_font(kind: Role, level: u64, style: StyleRun) -> ui.Font {
+    if kind is .Fence {
+        return ui.Font { line_height: 15.0, ..ui.Font.sized(12.0, ui.FACE_MONO) }
+    }
+    if kind is .Heading {
+        let size: f32 = if level == 1 { 20.0 } else if level == 2 { 17.0 } else if level == 3 { 15.0 } else { 13.0 }
+        return ui.Font { line_height: size + 6.0, ..ui.Font.sized(size, ui.FACE_BOLD) }
+    }
+    let face = match style {
+        .Strong => ui.FACE_SEMIBOLD
+        .InlineCode => ui.FACE_MONO
+        _ => ui.FACE_REGULAR
+    }
+    ui.Font { line_height: 20.0, ..ui.Font.sized(13.0, face) }
+}
+
+fn run_color(kind: Role, style: StyleRun) -> u32 {
+    if kind is .Quote { return 0x777777 }
+    match style {
+        .Keyword => 0xd73a49
+        .Number => 0x005cc5
+        .StringLiteral => 0x032f62
+        .Comment => 0x6a737d
+        .Callable => 0x6f42c1
+        _ => 0x272727
+    }
+}
+
+fn run_style(kind: Role, level: u64, style: StyleRun) -> ui.Style {
+    let base = ui.Style { font: run_font(kind, level, style), color: .Some(ink(run_color(kind, style))) }
+    if style is .InlineCode {
+        return ui.Style { bg: .Some(ink(0xf0f0f0)), radius: 3.0, ..base }
+    }
+    base
+}
+
+fn styled_line(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64) {
+    let font = run_font(kind, level, .Plain)
+    let pitch = font.line_height
+    if spans.is_empty() {
+        v.spacer("blank", .Fill, .Fixed(pitch))
+        return
+    }
+    let length: f32 = 0.0
+    for i in 0..spans.len() {
+        let span = spans[i]
+        let slice = text[span.start..span.end]
+        length += v.measure_text(slice, run_font(kind, level, span.style))
+    }
+    if length <= width {
+        run_row(mut v, text, spans, kind, level, pitch)
+        return
+    }
+    if spans.len() == 1 || kind is .Fence {
+        let style = v.style(run_style(kind, level, spans[0].style))
+        v.text_box("wrapped", visible_text(text, spans), .Fill, .Hug, style)
+        if kind is .Heading { v.describe_heading() }
+        return
+    }
+    let pieces = measured_pieces(mut v, text, spans, kind, level)
+    let rows = wrap(pieces, width)
+    v.col("wrapped", ui.Box {}) { mut v =>
+        for i in 0..rows.len() {
+            v.col_ix(i, ui.Box {}) { mut v =>
+                if rows[i].width > width {
+                    let style = v.style(run_style(kind, level, rows[i].spans[0].style))
+                    v.text_box("word", visible_text(text, rows[i].spans), .Fill, .Hug, style)
+                } else {
+                    run_row(mut v, text, rows[i].spans, kind, level, pitch)
+                }
+            }
+        }
+    }
+}
+
+fn run_row(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, pitch: f32) {
+    let align = if kind is .Heading { ui.Align.Start } else { ui.Align.Center }
+    v.row("row", ui.Box { h: .Fixed(pitch), align }) { mut v =>
+        for i in 0..spans.len() {
+            let span = spans[i]
+            let style = v.style(run_style(kind, level, span.style))
+            v.text("run-${i}", text[span.start..span.end], style)
+            if kind is .Heading { v.describe_heading() }
+        }
+    }
+}

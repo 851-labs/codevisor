@@ -1,0 +1,32 @@
+namespace codevisor
+
+test "a headless frame uses the same selected chat and file panel as a live window" {
+    let first = Tab { id: "main", title: "A" }
+    let second = Tab { id: "side", title: "B", folder: "tree:1" }
+    let ws = Workspace { name: "Work", project: "Project", id: "w", home: .Some(move first), tabs: [move second] }
+    let frame = Frame {
+        navigation: Navigation { workspaces: [move ws] }
+        sidebar: false
+        page: .Some(Reply { route: "side", ok: true })
+        folder: .Some(Reply { route: "tree:1", ok: true })
+    }
+    let s = State { navigation: frame.navigation.clone() }
+    assert prepare_frame(mut s, frame)
+    assert !s.sidebar && s.workspace == .Some(0) && s.tab == .Some(0)
+    assert s.reader.wanted == "side"
+    assert s.files_panel.visible && s.files_panel.loaded && s.files_panel.root == "tree:1"
+}
+
+test "a frame cannot substitute an unknown conversation or a different folder" {
+    let home = Tab { id: "main", title: "A", folder: "tree:0" }
+    let ws = Workspace { name: "Work", project: "Project", id: "w", home: .Some(move home) }
+    let frame = Frame {
+        navigation: Navigation { workspaces: [move ws] }
+        page: .Some(Reply { route: "main", ok: true })
+        folder: .Some(Reply { route: "tree:1", ok: true })
+    }
+    let s = State { navigation: frame.navigation.clone() }
+    assert !place_page(mut s, Reply { route: "missing", ok: true })
+    assert !prepare_frame(mut s, frame)
+    assert !s.files_panel.visible && !s.files_panel.loaded
+}

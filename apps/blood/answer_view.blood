@@ -1,0 +1,75 @@
+namespace codevisor
+
+fn answer(mut v: ui.View<Msg>, source: str, width: f32) {
+    let blocks = answer_blocks(source)
+    v.col("body", ui.Box {}) { mut v =>
+        let list_index = 0u64
+        for i in 0..blocks.len() {
+            let top: f32 = if i > 0 { block_gap(blocks[i - 1].kind, blocks[i], list_index) } else { 0.0 }
+            list_index = if blocks[i].kind is .List { list_index + 1 } else { 0 }
+            v.col_ix(i, ui.Box { pad: ui.Insets { top } }) { mut v =>
+                answer_block(mut v, blocks[i], width)
+            }
+        }
+    }
+}
+
+fn answer_block(mut v: ui.View<Msg>, block: AnswerBlock, width: f32) {
+    match block.kind {
+        .Fence => code_panel(mut v, block, width)
+        .Rule => hairline(mut v)
+        .List => {
+            let marker = ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center)
+            let style = v.style(ui.Style { font: marker, color: .Some(ink(0x808080)) })
+            let column = std.num.max(18.0, v.measure_text(block.label, marker))
+            v.row("item", ui.Box { gap: 6.0 }) { mut v =>
+                v.text_box("mark", block.label, .Fixed(column), .Fixed(20.0), style)
+                rich_line(mut v, block.text, width - column - 6.0, .Paragraph, 0)
+            }
+        }
+        .Quote => {
+            let rail = v.style(ui.Style { bg: .Some(ink(0xcccccc)) })
+            v.row("quote", ui.Box { gap: 10.0 }) { mut v =>
+                v.rect("rail", ui.Box { w: .Fixed(2.0), h: .Fill, style: rail })
+                rich_line(mut v, block.text, width - 12.0, .Quote, 0)
+            }
+        }
+        _ => rich_line(mut v, block.text, width, block.kind, block.level)
+    }
+}
+
+fn hairline(mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(ink(0xd8d8d8)) })
+    v.rect("divider", ui.Box { h: .Fixed(1.0), style })
+}
+
+fn code_panel(mut v: ui.View<Msg>, block: AnswerBlock, width: f32) {
+    let panel = v.style(ui.Style { bg: .Some(ink(0xf0f0f0)), radius: 8.0, clip_children: true })
+    v.col("code", ui.Box { style: panel }) { mut v =>
+        let pad = ui.Insets.xy(12.0, 0.0)
+        v.row("header", ui.Box { h: .Fixed(26.0), align: .Center, pad }) { mut v =>
+            let room = std.num.max(1.0, width - 80.0)
+            compact(mut v, "language", block.label, 10.0, ui.FACE_SEMIBOLD, room, 0x797979)
+            v.spacer("space", .Fill, .Fill)
+            if !block.text.is_empty() {
+                v.row("copy", ui.Box { w: .Hug, h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                    v.on_click(.CopyCode { text: block.text.clone() })
+                    v.describe_click_label("Copy code")
+                    symbol(mut v, "icon", "doc.on.doc", 10.0, 12.0, 0x797979)
+                    label(mut v, "action", "Copy", 11.0, ui.FACE_REGULAR, 0x797979)
+                }
+            }
+        }
+        hairline(mut v)
+        let lines = block.text.split("\n")
+        let body = ui.Insets { left: 10.0, right: 10.0, top: 11.0, bottom: 10.0 }
+        v.col("source", ui.Box { pad: body }) { mut v =>
+            for i in 0..lines.len() {
+                v.col_ix(i, ui.Box {}) { mut v =>
+                    let spans = code_runs(lines[i], block.label)
+                    styled_line(mut v, lines[i], spans, width - 20.0, .Fence, 0)
+                }
+            }
+        }
+    }
+}

@@ -216,6 +216,12 @@ impl TranscriptPane {
         })
         .detach();
         let list = ListState::new(0, ListAlignment::Top, px(320.));
+        #[cfg(debug_assertions)]
+        cx.observe_global::<desktop_ui::Dimensions>(|pane, cx| {
+            pane.list.remeasure();
+            cx.notify();
+        })
+        .detach();
         list.set_follow_mode(FollowMode::Tail);
         let weak = cx.weak_entity();
         list.set_scroll_handler(move |_, _, cx| {

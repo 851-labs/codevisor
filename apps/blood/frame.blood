@@ -1,0 +1,67 @@
+namespace codevisor
+
+@derive(std.Json) struct Frame {
+    navigation: Navigation
+    page: Option<Reply> = .None
+    folder: Option<Reply> = .None
+    sidebar: bool = true
+    width: u64 = 1280
+    height: u64 = 820
+    scale: u64 = 1
+}
+
+fn place_page(mut s: State, page: Reply) -> bool {
+    if !page.ok || page.route.is_empty() { return false }
+    let found = false
+    for i in 0..s.navigation.workspaces.len() {
+        let w = s.navigation.workspaces[i]
+        if w.home is .Some(home) && home.id == page.route {
+            if found { return false }
+            s.workspace = .Some(i)
+            found = true
+        }
+        for j in 0..w.tabs.len() {
+            if w.tabs[j].id != page.route { continue }
+            if found { return false }
+            s.workspace = .Some(i)
+            s.tab = .Some(j)
+            found = true
+        }
+    }
+    if !found { return false }
+    request(mut s)
+    if s.reader.wanted != page.route { return false }
+    s.reader.reply = .Some(page.clone())
+    true
+}
+
+fn prepare_frame(mut s: State, frame: Frame) -> bool {
+    s.sidebar = frame.sidebar
+    if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if frame.folder is .Some(folder) {
+        if !folder.ok || folder.route.is_empty() || folder.route != s.files_panel.root { return false }
+        toggle_files(mut s)
+        s.files_panel.read.reply = .Some(folder.clone())
+        finish_files(mut s.files_panel)
+        if !s.files_panel.loaded { return false }
+    }
+    true
+}
+
+fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost } {
+    if frame.width < 420 || frame.width > 2560 || frame.height < 320 || frame.height > 1600 ||
+       frame.scale < 1 || frame.scale > 2 { return 2u8 }
+    let width = frame.width.to_f32()
+    let height = frame.height.to_f32()
+    let scale = if frame.scale == 1 { ui.BackingScale.Scale1x } else { ui.BackingScale.Retina2x }
+    let window = ui.Window.open(width, height, "Codevisor Blood", .Light, .Headless { scale })
+    if !window.is_open() { return 2u8 }
+    defer window.close()
+    let state = initial(mut window, frame.navigation.clone(), .Offline)
+    if !prepare_frame(mut state, frame) { return 3u8 }
+    let scene = ui.Scene.new<Msg>(width, height)
+    let kind = scene.step_host_with(state, mut window, draw)
+    let _ = window.present_offscreen(mut scene, kind, false)
+    if !window.screenshot(path) { return 4u8 }
+    0u8
+}

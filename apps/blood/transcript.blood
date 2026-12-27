@@ -14,22 +14,21 @@ fn worked(seconds: i64) -> str {
 }
 
 fn message_row(mut v: ui.View<Msg>, line: Line, width: f32) {
-    let pitch: f32 = if line.user { 16.0 } else { 20.0 }
-    let font = ui.Font { line_height: pitch, ..ui.Font.sized(13.0, ui.FACE_REGULAR) }
-    let text = v.style(ui.Style { font, color: .Some(ink(0x272727)) })
     if !line.user {
-        v.col("answer", ui.Box { gap: 15.0 }) { mut v =>
+        v.col("answer", ui.Box { gap: 14.0 }) { mut v =>
             if line.seconds >= 0 {
                 let header = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(0x808080)) })
                 v.text_box("worked", worked(line.seconds), .Fill, .Fixed(12.0), header)
             }
-            v.text_box("body", line.text, .Fill, .Hug, text)
+            v.memo2("formatted", line.text, width, answer)
         }
         return
     }
-    let max_width = width - 64.0
+    let font = ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_REGULAR) }
+    let text = v.style(ui.Style { font, color: .Some(ink(0x242424)) })
+    let max_width = std.num.max(1.0, width - 64.0)
     let measured = v.measure_text(line.text, font)
-    let bubble = v.style(ui.Style { bg: .Some(ink(0xeeeeee)), radius: 16.0 })
+    let bubble = v.style(ui.Style { bg: .Some(ink(0xeeeeee)), radius: 16.0, squircle: true })
     let content = std.num.min(max_width, measured)
     v.row("bubble", ui.Box { w: .Fixed(content + 24.0), pad: ui.Insets.xy(12.0, 8.0), style: bubble }) { mut v =>
         v.text_box("body", line.text, .Fill, .Hug, text)
@@ -38,7 +37,7 @@ fn message_row(mut v: ui.View<Msg>, line: Line, width: f32) {
 
 fn history(mut v: ui.View<Msg>, reply: Reply, width: f32) {
     let padding = ui.Insets { top: 28.0, bottom: 52.0 }
-    v.scroll("history-${reply.route}", ui.Box { w: .Fixed(width), h: .Fill, gap: 24.0, pad: padding }) { mut v =>
+    v.scroll("history-${reply.route}", ui.Box { w: .Fixed(width), h: .Fill, gap: 23.5, pad: padding }) { mut v =>
         for i in 0..reply.lines.len() {
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
             v.row_ix(i, ui.Box { w: .Fixed(width), justify: align }) { mut v =>

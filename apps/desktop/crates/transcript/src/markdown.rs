@@ -1,5 +1,7 @@
+mod fence;
 mod links;
 mod menu;
+pub(crate) use fence::{code, code_block, fenced};
 pub(crate) use menu::web_menu;
 
 #[cfg(test)]
@@ -16,7 +18,7 @@ use gpui_base::{ElementExt, text as rich};
 use gpui_component::{
     ActiveTheme,
     menu::ContextMenuExt,
-    text::{RangeHighlight, RenderedText, TextView, TextViewState, TextViewStyle},
+    text::{RangeHighlight, RenderedText, TextViewState},
 };
 use gpui_kit_assets::IconName;
 use std::{
@@ -27,7 +29,6 @@ use std::{
 };
 
 const TEXT_HEIGHT: f32 = 16.;
-const MARKDOWN_LINE_HEIGHT: f32 = 20.;
 const MESSAGE_ACTION_HEIGHT: f32 = 22.;
 
 pub(crate) fn parse(source: &str) -> Option<Node> {
@@ -214,7 +215,7 @@ impl Document {
         } else {
             theme.foreground
         };
-        rich::TextViewStyle::from_theme(&gpui_base::Theme::global(cx))
+        let style = rich::TextViewStyle::from_theme(&gpui_base::Theme::global(cx))
             .with_foreground(text)
             .with_link(self.links.native_color(cx))
             .with_selection(theme.selection)
@@ -227,7 +228,22 @@ impl Document {
                     .bg(theme.table_head)
                     .text_color(theme.table_head_foreground),
             )
-            .with_table_row_hover(theme.table_hover)
+            .with_table_row_hover(theme.table_hover);
+        if user {
+            return style;
+        }
+        let metrics = desktop_ui::dimensions(cx).transcript;
+        fence::style(style, cx)
+            .with_heading(move |_| StyleRefinement::default().pb(px(metrics.heading_gap)))
+            .with_list_style(
+                StyleRefinement::default()
+                    .min_w(px(metrics.list_indent))
+                    .pr(px(metrics.list_indent * 0.5)),
+            )
+            .with_strong(gpui::HighlightStyle {
+                font_weight: Some(gpui::FontWeight::SEMIBOLD),
+                ..Default::default()
+            })
     }
 }
 
@@ -288,31 +304,6 @@ pub(crate) fn copy_named(
         })
 }
 
-pub(crate) fn fenced(chunk: &str, language: &str) -> SharedString {
-    let ticks = chunk
-        .split(|c| c != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or_default();
-    let fence = "`".repeat((ticks + 1).max(3));
-    let newline = if chunk.ends_with('\n') { "" } else { "\n" };
-    format!("{fence}{language}\n{chunk}{newline}{fence}").into()
-}
-
-pub(crate) fn code(source: SharedString, id: String) -> TextView {
-    code_block(source, id, 360.)
-}
-
-pub(crate) fn code_block(source: SharedString, id: String, height: f32) -> TextView {
-    let mut style = StyleRefinement::default().max_h(px(height));
-    style.overflow.y = Some(Overflow::Scroll);
-    TextView::markdown(id, source)
-        .style(TextViewStyle::default().code_block(style))
-        .scrollable(false)
-        .selectable(true)
-        .code_block_actions(|block, _, cx| copy_button(block.code(), cx))
-}
-
 impl TranscriptPane {
     pub(crate) fn document(
         &mut self,
@@ -323,6 +314,7 @@ impl TranscriptPane {
         let doc = self.documents.state(r, cx);
         let state = doc.state.clone();
         let user = r.kind == Kind::User;
+        let pitch = desktop_ui::dimensions(cx).transcript.line_height;
         let bot = r.turn.bubble.as_ref();
         let bubble_text = bot.is_some_and(|bubble| !bubble.block(&r.kind));
         let full_width = !user && bot.is_none();
@@ -344,7 +336,13 @@ impl TranscriptPane {
             .scrollable(false)
             .motion(stream_motion(r.turn.item.is_generating))
             .style(doc.style(user, cx))
-            .code_block_actions(|block, _, cx| copy_button(block.code(), cx))
+            .code_block_actions(move |block, window, cx| {
+                if user {
+                    copy_button(block.code(), cx).into_any_element()
+                } else {
+                    fence::header(block, window, cx).into_any_element()
+                }
+            })
             .table_actions(|table, _, cx| copy_button(table.markdown.clone().into(), cx))
             .image_source(move |uri| {
                 let turn = turn.upgrade();
@@ -429,13 +427,13 @@ impl TranscriptPane {
                 desktop_ui::material::message_bubble(d, cx).line_height(px(if user {
                     TEXT_HEIGHT
                 } else {
-                    MARKDOWN_LINE_HEIGHT
+                    pitch
                 }))
             })
             .when(full_width, |d| {
                 d.w_full()
-                    .line_height(px(MARKDOWN_LINE_HEIGHT))
-                    .my(px((TEXT_HEIGHT - MARKDOWN_LINE_HEIGHT) / 2.))
+                    .line_height(px(pitch))
+                    .my(px((TEXT_HEIGHT - pitch) / 2.))
             })
             .child(view)
             .children(badges)

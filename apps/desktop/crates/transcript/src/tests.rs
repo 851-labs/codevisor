@@ -67,11 +67,16 @@ fn short_response_has_a_duration_even_without_details() {
 }
 
 #[test]
-fn a_live_turn_keeps_its_earlier_local_start_but_new_viewers_use_the_server_clock() {
+fn live_duration_keeps_ticking_until_the_settled_turn_confirms_its_start() {
     let mut live = History::default();
     let start = "2026-12-23T18:37:54.257Z".parse().unwrap();
     let now = "2026-12-23T18:38:09Z".parse().unwrap();
     live.snapshot_at(page(vec![assistant("a", 1)], 1, None), start);
+    let mut running = assistant("a", 1);
+    running["revision"] = 2.into();
+    running["startedAt"] = "2026-12-23T18:37:57.517Z".into();
+    live.snapshot_at(page(vec![running], 2, None), now);
+    assert_eq!(worked(&live.turns[0], false, now), "Working for 14s");
     let settled = || {
         page(
             vec![
@@ -85,13 +90,26 @@ fn a_live_turn_keeps_its_earlier_local_start_but_new_viewers_use_the_server_cloc
     };
     live.snapshot_at(settled(), now);
     live.snapshot_at(settled(), now);
-    assert_eq!(worked(&live.turns[0], false, now), "Worked for 14s");
+    assert_eq!(worked(&live.turns[0], false, now), "Worked for 11s");
     let mut reopened = History::default();
     reopened.snapshot_at(settled(), now);
     assert_eq!(worked(&reopened.turns[0], false, now), "Worked for 11s");
     let rows = project(&reopened, &Disclosure::default());
     assert_eq!(rows.last().unwrap().kind, Kind::User);
     assert_eq!(rows.last().unwrap().gap, 34.);
+}
+
+#[test]
+fn settlement_without_a_server_start_retains_the_observed_duration() {
+    let mut history = History::default();
+    let start = "2026-12-23T18:37:54.400Z".parse().unwrap();
+    history.snapshot_at(page(vec![assistant("a", 1)], 1, None), start);
+    let mut settled = assistant("a", 1);
+    settled["isGenerating"] = false.into();
+    settled["revision"] = 2.into();
+    settled["endedAt"] = "2026-12-23T18:37:59.500Z".into();
+    history.snapshot(page(vec![settled], 2, None));
+    assert_eq!(worked(&history.turns[0], false, start), "Worked for 5s");
 }
 
 #[test]

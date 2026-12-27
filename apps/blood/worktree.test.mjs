@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { acceptsBoot, projectCatalog, projectNavigation } from "./worktree.mjs"
+import { acceptsBoot } from "./records.mjs"
+import { projectCatalog, projectNavigation } from "./worktree.mjs"
 
 const boot = { bootId: "boot", pid: 7, port: 3333 }
 const health = { ok: true, database: "ready", processId: 7, bootId: "boot", version: "dev" }

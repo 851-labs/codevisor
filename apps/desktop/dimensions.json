@@ -8,5 +8,15 @@
   "dockTop": 24,
   "panelButton": 38,
   "panelSymbol": 20,
-  "modeWidth": 114
+  "modeWidth": 114,
+  "transcript": {
+    "lineHeight": 20,
+    "headingGap": 4,
+    "listIndent": 24,
+    "codeHeader": 27,
+    "codePadding": 10,
+    "codeSize": 12,
+    "codeLineHeight": 15,
+    "codeRadius": 8
+  }
 }
