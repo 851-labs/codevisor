@@ -12,10 +12,13 @@ import {
   CloudSandboxError,
   type CloudSandboxClient
 } from "./cloud-sandbox-client.js"
+import { ArchiveFile, uploadArchiveFiles } from "./sandbox-archive-parts.js"
 import { makeSavedChatsStore } from "./sandbox-saved-chats-store.js"
 import { keepChats } from "./sandbox-saved-chats.js"
 
 export const SandboxArchiveRequest = Schema.Struct({
+  chunked: Schema.optional(Schema.Boolean),
+  requireChats: Schema.optional(Schema.Boolean),
   checkpoint: Schema.optional(Schema.Boolean),
   sandboxId: Schema.String,
   name: Schema.String,
@@ -26,14 +29,20 @@ export const SandboxArchiveRequest = Schema.Struct({
 })
 export type SandboxArchiveRequest = typeof SandboxArchiveRequest.Type
 
-export const SandboxArchivePayload = Schema.Struct({
-  format: Schema.Literal(1),
+const metadata = {
   sandboxId: Schema.String,
   workspaceId: Schema.optional(Schema.String),
   workspaceName: Schema.optional(Schema.String),
-  work: Schema.optional(Schema.Unknown),
-  chatFiles: Schema.Array(Schema.Struct({ path: Schema.String, data: Schema.String }))
-})
+  work: Schema.optional(Schema.Unknown)
+}
+export const SandboxArchivePayload = Schema.Union([
+  Schema.Struct({
+    ...metadata,
+    format: Schema.Literal(1),
+    chatFiles: Schema.Array(Schema.Struct({ path: Schema.String, data: Schema.String }))
+  }),
+  Schema.Struct({ ...metadata, format: Schema.Literal(2), chatFiles: Schema.Array(ArchiveFile) })
+])
 export type SandboxArchivePayload = typeof SandboxArchivePayload.Type
 
 export interface LocalServer {
@@ -42,7 +51,8 @@ export interface LocalServer {
 }
 
 export interface SandboxArchiveDeps {
-  readonly cloud: Pick<CloudSandboxClient, "identity" | "putText">
+  readonly cloud: Pick<CloudSandboxClient, "identity" | "putText" | "request" | "putBytes">
+  readonly dataDir: string
   readonly local: LocalServer
   readonly serverId: string
   readonly clock: { readonly now: () => number; readonly sleep: (ms: number) => Promise<void> }
@@ -55,7 +65,6 @@ export interface StoredArchive {
 }
 
 export const ARCHIVE_UPLOAD_MAX_BYTES = 95_000_000
-export const RECOVERY_COPY_MAX_BYTES = 50_000_000
 
 export const storeSandboxArchive = async (
   deps: SandboxArchiveDeps,
@@ -67,22 +76,31 @@ export const storeSandboxArchive = async (
   const branch = await branchOf(deps, request)
   const folder = await mkdtemp(join(tmpdir(), "codevisor-sandbox-archive-"))
   try {
-    let chatFiles: SandboxArchivePayload["chatFiles"] = []
-    let workspaceName: string | undefined
-    if (request.workspaceId !== undefined) {
-      chatFiles = await saveChatsInto(deps, request, folder, request.workspaceId)
-      workspaceName = await workspaceNameOf(deps.local, request.workspaceId)
-    }
-    const manifest = chatFiles.find((file) => file.path === "manifest.json")
-    const chats = manifest === undefined ? 0 : chatCount(manifest.data)
-    if (request.checkpoint && chats === 0) throw new Error("No chats to checkpoint")
-    const payload: SandboxArchivePayload = {
-      format: 1,
+    const workspaceName =
+      request.workspaceId && (await workspaceNameOf(deps.local, request.workspaceId))
+    const saved = await saveChatsInto(deps, request, folder)
+    const { chats, root, paths } = saved
+    if ((request.checkpoint || request.requireChats) && chats === 0)
+      throw new Error("No chats to checkpoint")
+    const info = {
       sandboxId: request.sandboxId,
       ...(request.workspaceId === undefined ? {} : { workspaceId: request.workspaceId }),
       ...(workspaceName === undefined ? {} : { workspaceName }),
-      ...(branch === undefined ? {} : { work: { branch } }),
-      chatFiles
+      ...(branch === undefined ? {} : { work: { branch } })
+    }
+    let payload: SandboxArchivePayload
+    if (request.chunked) {
+      const chatFiles = await uploadArchiveFiles(
+        deps.cloud,
+        identity,
+        deps.dataDir,
+        request.sandboxId,
+        root,
+        paths
+      )
+      payload = { format: 2, ...info, chatFiles }
+    } else {
+      payload = { format: 1, ...info, chatFiles: await inlineFiles(root, paths) }
     }
     const sealed = sealForDevices(
       identity.secretKey,
@@ -91,7 +109,13 @@ export const storeSandboxArchive = async (
     )
     const upload = JSON.stringify(sealed)
     refuseTooLarge(upload.length)
-    await uploadArchive(deps, request.sandboxId, upload)
+    const url = `/api/machine/sandbox-archive/${encodeURIComponent(request.sandboxId)}`
+    if (payload.format === 2) {
+      const parts = [
+        ...new Set(payload.chatFiles.flatMap((file) => file.parts.map((part) => part.digest)))
+      ]
+      await uploadArchive(deps, url + "/manifest", JSON.stringify({ sealed: upload, parts }))
+    } else await uploadArchive(deps, url, upload)
     return { chats, work: branch !== undefined }
   } finally {
     await rm(folder, { recursive: true, force: true })
@@ -102,9 +126,9 @@ const decodeBranch = Schema.decodeUnknownSync(PushedProjectBranch)
 
 const branchOf = async (
   { local, log }: SandboxArchiveDeps,
-  { checkpoint, remoteProjectId, name, sandboxId }: SandboxArchiveRequest
+  { checkpoint, chunked, remoteProjectId, name, sandboxId }: SandboxArchiveRequest
 ): Promise<string | undefined> => {
-  if (checkpoint === true || remoteProjectId === undefined) return undefined
+  if ((checkpoint === true && !chunked) || remoteProjectId === undefined) return undefined
   try {
     const path = `/v1/projects/${remoteProjectId}/pushed-branch`
     return decodeBranch(await local.request("GET", path)).branch
@@ -124,10 +148,9 @@ const isWorthRetrying = (cause: unknown): boolean =>
 
 const uploadArchive = async (
   deps: SandboxArchiveDeps,
-  id: string,
+  path: string,
   sealed: string
 ): Promise<void> => {
-  const path = `/api/machine/sandbox-archive/${id}`
   try {
     await deps.cloud.putText(path, sealed)
   } catch (cause) {
@@ -170,9 +193,11 @@ const workspaceNameOf = async (
 const saveChatsInto = async (
   deps: SandboxArchiveDeps,
   request: SandboxArchiveRequest,
-  folder: string,
-  workspaceId: string
-): Promise<SandboxArchivePayload["chatFiles"]> => {
+  folder: string
+) => {
+  const { workspaceId } = request
+  const empty = { root: folder, paths: [] as string[], chats: 0 }
+  if (!workspaceId) return empty
   const savedChats = makeSavedChatsStore(folder)
   const machine: Sandbox & { readonly machineId: string } = {
     id: request.sandboxId,
@@ -191,13 +216,18 @@ const saveChatsInto = async (
       log: deps.log
     },
     machine,
-    workspaceId,
-    request.checkpoint === true ? RECOVERY_COPY_MAX_BYTES : undefined
+    workspaceId
   )
   if (kept.chatsLost !== undefined) throw new Error(kept.chatsLost)
-  if (kept.hasSavedChats !== true) return []
+  if (kept.hasSavedChats !== true) return empty
   const root = join(folder, "sandbox-saved-chats", workspaceId.toLowerCase())
   const paths = await filesUnder(root)
+  const manifest = await savedChats.manifest(workspaceId)
+  if (!manifest) throw new Error("Missing chat manifest")
+  return { root, paths, chats: manifest.chats.length }
+}
+
+const inlineFiles = async (root: string, paths: readonly string[]) => {
   refuseTooLarge(uploadedSize(await totalSize(paths)))
   return Promise.all(
     paths.map(async (path) => ({
@@ -221,13 +251,6 @@ const filesUnder = async (folder: string): Promise<ReadonlyArray<string>> => {
     })
   )
   return nested.flat()
-}
-
-const chatCount = (manifest: string): number => {
-  const parsed: unknown = JSON.parse(Buffer.from(manifest, "base64").toString("utf8"))
-  const chats =
-    typeof parsed === "object" && parsed !== null ? Reflect.get(parsed, "chats") : undefined
-  return Array.isArray(chats) ? chats.length : 0
 }
 
 export const localRequest =

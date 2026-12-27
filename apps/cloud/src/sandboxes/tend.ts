@@ -6,7 +6,7 @@ import { connectFor, type ManagerDeps } from "./manager-deps.js"
 import { startSandbox, stopSandbox } from "./power.js"
 import type { StoredSandbox } from "./records.js"
 import { field, sandboxReach, type SandboxReach } from "./sandbox-reach.js"
-import { checkpointSandbox, destroySandbox } from "./teardown.js"
+import { checkpointSandbox, destroySandbox, recordBackupFailure } from "./teardown.js"
 import { linkedWorkspaceArchived } from "./workspace-archive.js"
 
 const MINUTE = 60 * 1000
@@ -116,7 +116,7 @@ export const tendSandbox = async (
     try {
       noted = await checkpointSandbox(deps, noted, reach)
     } catch (cause) {
-      await deps.log(sandbox.id, [`Saving a recovery copy failed: ${messageOf(cause)}`])
+      noted = await recordBackupFailure(deps, noted, cause)
     }
   }
   if (limit !== undefined && now - lastActive >= limit) {

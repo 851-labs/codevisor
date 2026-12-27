@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm"
 import { bigint, boolean, index, integer, pgTable, primaryKey, text } from "drizzle-orm/pg-core"
 
 import { user } from "./schema.js"
@@ -19,6 +20,10 @@ export const cloudChat = pgTable(
     deviceId: text("device_id").notNull(),
     workspaceId: text("workspace_id"),
     revision: integer("revision").notNull().default(0),
+    backupVersion: epochMilliseconds("backup_version").notNull().default(1),
+    savedVersion: epochMilliseconds("saved_version").notNull().default(0),
+    backupKey: text("backup_key"),
+    backupRetryAt: epochMilliseconds("backup_retry_at").notNull().default(0),
     nextPosition: integer("next_position").notNull().default(0),
     currentItemId: text("current_item_id"),
     turnLive: boolean("turn_live").notNull().default(false),
@@ -31,6 +36,9 @@ export const cloudChat = pgTable(
     updatedAt: epochMilliseconds("updated_at").notNull()
   },
   (table) => [
+    index("cloud_chat_backups")
+      .on(table.backupRetryAt, table.updatedAt)
+      .where(sql`${table.backupVersion} > ${table.savedVersion}`),
     index("cloud_chat_workspace").on(table.userId, table.workspaceId),
     index("cloud_chat_user").on(table.userId),
     index("cloud_chat_attention_settle").on(table.attentionSettleAt)

@@ -68,6 +68,9 @@ describe("a new sandbox restoring a destroyed one straight from its cloud packag
     const restored = await restoreSandboxPackage(
       {
         cloud: {
+          getBytes: async () => {
+            throw new Error("Unexpected part")
+          },
           identity: async () => ({
             serverUrl: "https://cloud.test",
             deviceId: "new-box-device",
@@ -78,7 +81,7 @@ describe("a new sandbox restoring a destroyed one straight from its cloud packag
           request: async (method: string, path: string) => {
             cloudCalls.push(`${method} ${path}`)
             if (path === "/api/sandboxes/old-box") return archived
-            if (path.endsWith("/claim")) return { sealed: packaged }
+            if (path.endsWith("/claim?format=2")) return { sealed: packaged }
             return undefined
           }
         },
@@ -107,7 +110,7 @@ describe("a new sandbox restoring a destroyed one straight from its cloud packag
     )
 
     expect(restored).toEqual({ workspaceId: "workspace-1", chats: true, work: true })
-    expect(cloudCalls).toEqual(["POST /api/machine/sandbox-archives/old-box/claim"])
+    expect(cloudCalls).toEqual(["POST /api/machine/sandbox-archives/old-box/claim?format=2"])
     expect(invoked.map((call) => call.action ?? call.tool)).toEqual([
       "restore_work",
       "PUT /v1/workspaces/workspace-1",

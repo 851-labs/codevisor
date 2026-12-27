@@ -117,6 +117,7 @@ export const Sandbox = Schema.Struct({
   workLost: Schema.optional(Schema.String),
   hasSavedChats: Schema.optional(Schema.Boolean),
   chatsLost: Schema.optional(Schema.String),
+  backupError: Schema.optional(Schema.String),
   defersWorkspace: Schema.optional(Schema.Boolean),
   workspaceOpenedAt: Schema.optional(Schema.String),
   placeholderPending: Schema.optional(Schema.Boolean),

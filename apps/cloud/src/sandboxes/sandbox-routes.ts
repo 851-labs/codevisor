@@ -18,6 +18,7 @@ import type { CloudEnv } from "../env.js"
 import { machineIdOf, withProjectSource } from "./agent-routes.js"
 import { isPerson, machineCallerOf } from "./caller.js"
 import { SandboxFailure } from "./errors.js"
+import { retainInlineChats, restoreInlineBody } from "./inline-archive.js"
 import { withJoinedDevices, withKeptPackages } from "./joined-devices.js"
 import { managerContext } from "./manager-context.js"
 import { CLOUD_CREATOR } from "./manager.js"
@@ -65,7 +66,16 @@ sandboxRoutes.get("/api/sandboxes", (c) =>
   settledSandboxRequest(c, async () => {
     const { caller, services, context } = await openSandboxRequest(c)
     const joined = await withJoinedDevices(context.deps.account, await context.deps.records.list())
-    return c.json(await withKeptPackages(() => services.store.archivedIds(caller.userId), joined))
+    const failures = (await services.transcripts?.failures(caller.userId)) ?? []
+    const listed = joined.map((box) =>
+      failures.some((row) => row.deviceId === box.deviceId || row.workspaceId === box.workspaceId)
+        ? {
+            ...box,
+            backupError: "The latest chat backup failed. Codevisor will retry automatically."
+          }
+        : box
+    )
+    return c.json(await withKeptPackages(() => services.store.archivedIds(caller.userId), listed))
   })
 )
 
@@ -342,10 +352,49 @@ sandboxRoutes.post("/api/machine/sandbox-archives/:sandboxId/claim", (c) =>
       machine.userId,
       sandboxId,
       machine.deviceId,
-      staleBefore
+      staleBefore,
+      c.req.query("format") === "2",
+      c.req.query("intent") === "import",
+      stored.createdAt
     )
     if (claimed === undefined) throw new SandboxFailure(409, "Another machine is saving it")
-    return c.json(claimed)
+    const sealed = await restoreInlineBody(
+      c.env.DB,
+      services.runtime.archiveObjects,
+      machine.userId,
+      sandboxId,
+      claimed
+    )
+    return c.json({
+      ...claimed,
+      sealed,
+      ...(services.runtime.archiveObjects ? { canRetainChats: true } : {})
+    })
+  })
+)
+
+sandboxRoutes.post("/api/machine/sandbox-archives/:sandboxId/received", (c) =>
+  settledSandboxRequest(c, async () => {
+    const { userId, deviceId } = await machineCallerOf(c.env, c.req.raw.headers)
+    const { store, runtime } = sandboxServices(c.env)
+    const id = c.req.param("sandboxId")
+    await store.workspaces.guardArchive(userId, id)
+    const version = Number(c.req.query("version"))
+    if (!Number.isSafeInteger(version)) throw new SandboxFailure(400, "Invalid archive version")
+    if (c.req.query("legacy") === "chats") {
+      if (!runtime.archiveObjects)
+        throw new SandboxFailure(503, "Sandbox file storage is unavailable")
+      await retainInlineChats(
+        c.env.DB,
+        runtime.archiveObjects,
+        store.parts,
+        userId,
+        id,
+        deviceId,
+        version
+      )
+    } else await store.parts.received(userId, id, deviceId, version)
+    return c.body(null, 204)
   })
 )
 
@@ -355,7 +404,10 @@ sandboxRoutes.delete("/api/machine/sandbox-archives/:sandboxId", (c) =>
     const services = sandboxServices(c.env)
     const id = c.req.param("sandboxId")
     await services.store.workspaces.guardArchive(machine.userId, id)
-    await services.store.removeArchive(machine.userId, id)
+    const version = c.req.query("version")
+    if (version === undefined) await services.store.parts.finishLegacyImport(machine.userId, id)
+    else
+      await services.store.parts.finishImport(machine.userId, id, machine.deviceId, Number(version))
     return c.body(null, 204)
   })
 )

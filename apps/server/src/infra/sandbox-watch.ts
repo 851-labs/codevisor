@@ -95,9 +95,14 @@ const retireArchived = async (
     ...(await keepBranch(deps, provider, machine, workspace.workspaceId)),
     ...(await keepChats(deps, machine, workspace.workspaceId))
   }
-  await deps.records.put({ ...machine, state: "destroying" })
-  await teardownMachine(deps, provider, machine)
-  await leavePlaceholder(deps, machine, { ...workspace, kept })
+  if (kept.chatsLost) {
+    await deps.records.put({ ...machine, backupError: kept.chatsLost })
+    return
+  }
+  const { backupError: _previous, ...saved } = machine
+  await deps.records.put({ ...saved, state: "destroying" })
+  await teardownMachine(deps, provider, saved)
+  await leavePlaceholder(deps, saved, { ...workspace, kept })
 }
 
 const tendLatest = async (

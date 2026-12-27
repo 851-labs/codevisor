@@ -13,6 +13,7 @@ import {
 } from "@codevisor/cloud-db/schema"
 import { and, asc, desc, eq, isNull, lt, or, sql } from "drizzle-orm"
 
+import { archiveParts, publishArchive } from "./archive-parts.js"
 import { runnerWorkspaces } from "./runner-workspaces.js"
 import type { SecretBox } from "./secret-box.js"
 import { setupLeases } from "./setup-lease.js"
@@ -64,7 +65,13 @@ export interface SandboxStore {
   readonly profile: (userId: string, id: string) => Promise<unknown>
   readonly putProfile: (userId: string, id: string, profile: unknown) => Promise<void>
   readonly removeProfile: (userId: string, id: string) => Promise<void>
-  readonly putArchive: (userId: string, sandboxId: string, sealed: string) => Promise<void>
+  readonly parts: ReturnType<typeof archiveParts>
+  readonly putArchive: (
+    userId: string,
+    sandboxId: string,
+    sealed: string,
+    digests?: ReadonlyArray<string>
+  ) => Promise<void>
   readonly archive: (userId: string, sandboxId: string) => Promise<StoredArchive | undefined>
   readonly archiveInfo: (
     userId: string,
@@ -75,7 +82,10 @@ export interface SandboxStore {
     userId: string,
     sandboxId: string,
     deviceId: string,
-    staleBefore: number
+    staleBefore: number,
+    supportsParts: boolean,
+    importing?: boolean,
+    version?: number
   ) => Promise<StoredArchive | undefined>
   readonly releaseArchive: (userId: string, sandboxId: string, deviceId: string) => Promise<void>
   readonly archivedIds: (userId: string) => Promise<ReadonlySet<string>>
@@ -302,21 +312,9 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
         .delete(sandboxProfile)
         .where(and(eq(sandboxProfile.userId, userId), eq(sandboxProfile.id, id)))
     },
-    putArchive: async (userId, sandboxId, sealed) => {
-      const row = { sealed, bytes: sealed.length, createdAt: now() }
-      await db
-        .insert(sandboxArchive)
-        .values({ userId, sandboxId, ...row })
-        .onConflictDoUpdate({
-          target: [sandboxArchive.userId, sandboxArchive.sandboxId],
-          set: {
-            ...row,
-            createdAt: sql`greatest(${sandboxArchive.createdAt} + 1, ${row.createdAt})`,
-            claimedBy: null,
-            claimedAt: null
-          }
-        })
-    },
+    parts: archiveParts(db, now),
+    putArchive: (userId, sandboxId, sealed, digests) =>
+      publishArchive(db, userId, sandboxId, sealed, now(), digests),
     archiveInfo: async (userId, sandboxId) => {
       const [row] = await db
         .select({ bytes: sandboxArchive.bytes, createdAt: sandboxArchive.createdAt })
@@ -335,7 +333,15 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
         .where(and(eq(sandboxArchive.userId, userId), eq(sandboxArchive.sandboxId, sandboxId)))
       return row
     },
-    claimArchive: async (userId, sandboxId, deviceId, staleBefore) => {
+    claimArchive: async (
+      userId,
+      sandboxId,
+      deviceId,
+      staleBefore,
+      supportsParts,
+      importing = false,
+      version
+    ) => {
       const [row] = await db
         .update(sandboxArchive)
         .set({ claimedBy: deviceId, claimedAt: now() })
@@ -343,6 +349,9 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
           and(
             eq(sandboxArchive.userId, userId),
             eq(sandboxArchive.sandboxId, sandboxId),
+            version === undefined ? undefined : eq(sandboxArchive.createdAt, version),
+            supportsParts ? undefined : isNull(sandboxArchive.partCount),
+            importing ? sql`not (${deviceId} = ANY(${sandboxArchive.receivedBy}))` : undefined,
             or(
               isNull(sandboxArchive.claimedBy),
               eq(sandboxArchive.claimedBy, deviceId),
@@ -399,7 +408,13 @@ export const sandboxStore = (db: CloudDatabase, box: SecretBox, now = Date.now):
         })
         if (added.length === 0) return 0
         const next = JSON.stringify({ ...sealed, recipients: [...sealed.recipients, ...added] })
-        await tx.update(sandboxArchive).set({ sealed: next, bytes: next.length }).where(where)
+        await tx
+          .update(sandboxArchive)
+          .set({
+            sealed: next,
+            bytes: sql`${sandboxArchive.bytes} + ${next.length - row.sealed.length}`
+          })
+          .where(where)
         return added.length
       }),
     putDevice: async (userId, device) => {

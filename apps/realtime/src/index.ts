@@ -8,6 +8,7 @@ import { githubPush } from "./github-push.js"
 import { hostedMcpForward } from "./hosted-mcp-forward.js"
 import { inboxIngress } from "./inbox-ingress.js"
 import { internalAccounts } from "./internal-accounts.js"
+import { internalArchives } from "./internal-archives.js"
 import { requireCloud } from "./internal-auth.js"
 import { internalInboxes } from "./internal-inboxes.js"
 import { linearPush } from "./linear-push.js"
@@ -28,6 +29,7 @@ const health = (env: RealtimeBindings) => ({
 
 const internal = new Hono<{ Bindings: RealtimeBindings }>()
 internal.use("*", requireCloud)
+internal.route("/", internalArchives)
 internal.route("/", internalAccounts)
 internal.route("/", internalInboxes)
 

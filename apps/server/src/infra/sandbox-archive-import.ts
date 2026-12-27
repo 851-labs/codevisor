@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, normalize } from "node:path"
 
 import { SavedProjectWork, Sandbox, type CloudMachinePresence } from "@codevisor/api"
@@ -10,13 +10,14 @@ import {
 import { Schema } from "effect"
 
 import type { CloudSandboxClient } from "./cloud-sandbox-client.js"
+import { downloadArchiveFile } from "./sandbox-archive-parts.js"
 import { SandboxArchivePayload } from "./sandbox-archive.js"
 import type { SavedWorkStore } from "./sandbox-saved-work.js"
 import type { SandboxDeps } from "./sandboxes.js"
 
 export interface ArchiveImportDeps {
   readonly machines?: ReadonlyArray<CloudMachinePresence> | undefined
-  readonly cloud: Pick<CloudSandboxClient, "identity" | "request">
+  readonly cloud: Pick<CloudSandboxClient, "identity" | "request" | "getBytes">
   readonly dataDir: string
   readonly savedWork: Pick<SavedWorkStore, "put">
   readonly hasProject: (projectId: string) => Promise<boolean>
@@ -27,7 +28,11 @@ export interface ArchiveImportDeps {
 const decodeSandboxes = Schema.decodeUnknownSync(Schema.Array(Sandbox))
 const decodePayload = Schema.decodeUnknownSync(Schema.fromJsonString(SandboxArchivePayload))
 const decodeWork = Schema.decodeUnknownSync(SavedProjectWork)
-const Claimed = Schema.Struct({ sealed: Schema.String })
+const Claimed = Schema.Struct({
+  sealed: Schema.String,
+  createdAt: Schema.optional(Schema.Number),
+  canRetainChats: Schema.optional(Schema.Boolean)
+})
 const decodeClaimed = Schema.decodeUnknownSync(Claimed)
 
 type Saved = Sandbox & { readonly workspaceId: string }
@@ -96,6 +101,13 @@ const shareCheckpoint = async (
   await deps.cloud.request("POST", path + "/recipients", { recipients })
 }
 
+const onlyBranch = (work: unknown) =>
+  work === undefined ||
+  (typeof work === "object" &&
+    work !== null &&
+    Object.keys(work).length === 1 &&
+    typeof Reflect.get(work, "branch") === "string")
+
 const importOne = async (
   deps: ArchiveImportDeps,
   identity: { readonly secretKey: string; readonly deviceId: string },
@@ -103,7 +115,7 @@ const importOne = async (
 ): Promise<boolean> => {
   const claimed = await claim(deps, sandbox.id)
   if (claimed === undefined) return false
-  const sealed = parseSealedPackage(claimed)
+  const sealed = parseSealedPackage(claimed.sealed)
   const payload = decodePayload(
     new TextDecoder().decode(
       openForDevice(identity.secretKey, identity.deviceId, sealed.sender, sealed)
@@ -111,19 +123,35 @@ const importOne = async (
   )
   if (payload.sandboxId !== sandbox.id)
     throw new Error(`the package for ${sandbox.id} is for another sandbox`)
+  if (payload.format === 2 && !claimed.createdAt) throw new Error("Missing archive version")
+  if (
+    payload.format === 2 &&
+    payload.workspaceId?.toLowerCase() !== sandbox.workspaceId.toLowerCase()
+  )
+    throw new Error("Wrong workspace for this archive")
   await keepLocally(deps, sandbox, payload)
-  await deps.cloud.request("DELETE", `/api/machine/sandbox-archives/${sandbox.id}`)
+  const version = claimed.createdAt === undefined ? "" : `?version=${claimed.createdAt}`
+  const path = `/api/machine/sandbox-archives/${sandbox.id}`
+  if (payload.format === 2) await deps.cloud.request("POST", path + "/received" + version)
+  else if (
+    claimed.canRetainChats &&
+    claimed.createdAt &&
+    payload.chatFiles.length &&
+    onlyBranch(payload.work)
+  )
+    await deps.cloud.request("POST", path + "/received" + version + "&legacy=chats")
+  else await deps.cloud.request("DELETE", path + version)
   deps.log(`Saved the chats of sandbox ${sandbox.name} (${sandbox.id}) on this machine`)
   return true
 }
 
-const claim = async (deps: ArchiveImportDeps, sandboxId: string): Promise<string | undefined> => {
+const claim = async (deps: ArchiveImportDeps, sandboxId: string) => {
   try {
     const answer = await deps.cloud.request(
       "POST",
-      `/api/machine/sandbox-archives/${sandboxId}/claim`
+      `/api/machine/sandbox-archives/${sandboxId}/claim?format=2&intent=import`
     )
-    return decodeClaimed(answer).sealed
+    return decodeClaimed(answer)
   } catch {
     return undefined
   }
@@ -134,13 +162,16 @@ const keepLocally = async (
   sandbox: Saved,
   payload: SandboxArchivePayload
 ): Promise<void> => {
-  if (payload.work !== undefined)
-    await deps.savedWork.put(sandbox.workspaceId, decodeWork(payload.work))
   const folder = join(deps.dataDir, "sandbox-saved-chats", sandbox.workspaceId.toLowerCase())
-  for (const file of payload.chatFiles) {
-    const path = join(folder, safeRelative(file.path))
-    await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, Buffer.from(file.data, "base64"), { mode: 0o600 })
+  await mkdir(dirname(folder), { recursive: true, mode: 0o700 })
+  const staging = await mkdtemp(folder + ".import-")
+  try {
+    await unpackArchive(deps.cloud, payload, staging)
+    if (payload.work !== undefined)
+      await deps.savedWork.put(sandbox.workspaceId, decodeWork(payload.work))
+    await installArchive(staging, folder)
+  } finally {
+    await rm(staging, { recursive: true, force: true })
   }
   const kept = await deps.localWorkspaces.keepArchived({
     workspaceId: sandbox.workspaceId,
@@ -152,7 +183,41 @@ const keepLocally = async (
   if (!kept) throw new Error(`couldn't keep the archived workspace for ${sandbox.id}`)
 }
 
-export const safeRelative = (path: string): string => {
+const installArchive = async (staging: string, folder: string) => {
+  const previous = staging + ".previous"
+  const moved = await rename(folder, previous)
+    .then(() => true)
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return false
+      throw error
+    })
+  try {
+    await rename(staging, folder)
+  } catch (error) {
+    if (moved) await rename(previous, folder)
+    throw error
+  }
+  if (moved) await rm(previous, { recursive: true, force: true })
+}
+
+export const unpackArchive = async (
+  cloud: Pick<CloudSandboxClient, "getBytes">,
+  payload: SandboxArchivePayload,
+  root: string
+) => {
+  if (payload.format === 2) {
+    for (const file of payload.chatFiles)
+      await downloadArchiveFile(cloud, payload.sandboxId, file, join(root, safeRelative(file.path)))
+    return
+  }
+  for (const file of payload.chatFiles) {
+    const path = join(root, safeRelative(file.path))
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+    await writeFile(path, Buffer.from(file.data, "base64"), { mode: 0o600 })
+  }
+}
+
+const safeRelative = (path: string): string => {
   const normalized = normalize(path)
   if (isAbsolute(normalized) || normalized.startsWith("..") || normalized.includes("\0")) {
     throw new Error(`the package names a file outside its folder: ${path}`)

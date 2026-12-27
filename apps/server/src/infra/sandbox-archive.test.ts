@@ -1,11 +1,15 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
 import { FLEET_SANDBOX_CHATS_PATH, type SavedChat } from "@codevisor/api"
 import { generateDeviceKeyPair } from "@codevisor/cloud-crypto"
 import { openForDevice, parseSealedPackage } from "@codevisor/cloud-crypto/sealed-package"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, onTestFinished } from "vitest"
 
 import { CloudSandboxError, type CloudSandboxClient } from "./cloud-sandbox-client.js"
+import { importSandboxArchives } from "./sandbox-archive-import.js"
 import {
-  type SandboxArchivePayload,
   storeSandboxArchive,
   type LocalServer,
   type SandboxArchiveRequest
@@ -16,7 +20,7 @@ const macKeys = generateDeviceKeyPair()
 
 const cloud = (
   stored: Array<{ path: string; text: string }>
-): Pick<CloudSandboxClient, "identity" | "putText"> => ({
+): Pick<CloudSandboxClient, "identity" | "putText" | "request" | "putBytes"> => ({
   identity: () =>
     Promise.resolve({
       serverUrl: "https://cloud.test",
@@ -25,6 +29,10 @@ const cloud = (
       secretKey: sandboxKeys.secretKey,
       apiKey: "key"
     }),
+  request: async () => ({ parts: [] }),
+  putBytes: async () => {
+    throw new Error("Unexpected part")
+  },
   putText: (path, text) => {
     stored.push({ path, text })
     return Promise.resolve()
@@ -73,6 +81,7 @@ const request: SandboxArchiveRequest = {
 }
 
 const deps = (stored: Array<{ path: string; text: string }>, chatsFail = false) => ({
+  dataDir: "",
   cloud: cloud(stored),
   local: local(chatsFail),
   serverId: "sandbox-server",
@@ -103,36 +112,15 @@ const localWith = (chats: ReadonlyArray<SavedChat>, chunk: string): LocalServer 
   }
 })
 
-const manifestIn = (sealedText: string): unknown => {
-  const payload: SandboxArchivePayload = JSON.parse(
-    new TextDecoder().decode(
-      openForDevice(macKeys.secretKey, "mac", sandboxKeys.publicKey, parseSealedPackage(sealedText))
-    )
-  )
-  const manifest = payload.chatFiles.find((file) => file.path === "manifest.json")
-  return JSON.parse(Buffer.from(manifest?.data ?? "", "base64").toString("utf8"))
-}
-
 describe("a sandbox's archive", () => {
-  it("fits a recovery copy to what Cloud accepts, keeping every transcript and the latest agent sessions", async () => {
+  it("rejects a truncated agent session instead of publishing an incomplete checkpoint", async () => {
     const stored: Array<{ path: string; text: string }> = []
-    const chats = [
-      chatWithSession("old", "2026-12-20T00:00:00.000Z", 30),
-      chatWithSession("latest", "2026-12-24T00:00:00.000Z", 40)
-    ]
+    const chats = [chatWithSession("large", "2026-12-20T00:00:00.000Z", 101)]
     const config = { ...deps(stored), local: localWith(chats, "aGVsbG8=") }
-
-    await storeSandboxArchive(config, { ...request, checkpoint: true })
-
-    expect(manifestIn(stored[0]?.text ?? "")).toMatchObject({
-      chats: [
-        { session: { id: "old" } },
-        { session: { id: "latest" }, resume: { agentSessionId: "agent-latest" } }
-      ],
-      leftOut: [
-        "The agent in the chat Chat old starts a new session with a recap instead of resuming: its agent session is 30 MB, more than the recovery copy had room for"
-      ]
-    })
+    await expect(storeSandboxArchive(config, { ...request, checkpoint: true })).rejects.toThrow(
+      "large.jsonl"
+    )
+    expect(stored).toEqual([])
   })
 
   it("refuses a final archive Cloud wouldn't accept instead of dropping chats from it", async () => {
@@ -259,4 +247,93 @@ describe("a sandbox's archive", () => {
     await expect(storeSandboxArchive(deps(stored, true), request)).rejects.toThrow("locked")
     expect(stored).toEqual([])
   })
+})
+
+it("reuses encrypted files, rejects damaged downloads and imports the latest whole chat", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "sandbox-archive-"))
+  onTestFinished(() => rm(dataDir, { recursive: true, force: true }))
+  const parts = new Map<string, Uint8Array>()
+  let sealed = ""
+  const config = deps([])
+  const upload = {
+    ...config.cloud,
+    request: async () => ({ parts: [...parts.keys()] }),
+    putBytes: async (path: string, bytes: Uint8Array) => {
+      parts.set(path.split("/").at(-1)!, bytes)
+    },
+    putText: async (_path: string, text: string) => {
+      sealed = JSON.parse(text).sealed
+    }
+  }
+  const save = (text: string) =>
+    storeSandboxArchive(
+      {
+        ...config,
+        dataDir,
+        cloud: upload,
+        local: {
+          ...config.local,
+          invoke: async (tool, args) => {
+            if (Reflect.get(Object(args), "action") === "item")
+              return { item: { id: "item-1", text }, children: {} }
+            return config.local.invoke(tool, args)
+          }
+        }
+      },
+      { ...request, chunked: true, checkpoint: true }
+    )
+
+  await save("before")
+  const original = parts.size
+  await save("after")
+  expect(parts.size).toBe(original + 1)
+  expect(sealed).not.toContain("manifest.json")
+  let damaged = true
+  const acknowledgments: string[] = []
+  const receiver = {
+    dataDir,
+    cloud: {
+      identity: async () => ({
+        serverUrl: "https://cloud.test",
+        apiKey: "mac",
+        deviceId: "mac",
+        ...macKeys
+      }),
+      request: async (method: string, path: string) => {
+        if (method === "GET")
+          return [
+            {
+              id: request.sandboxId,
+              workspaceId: "ws-1",
+              provider: "daytona",
+              state: "archived",
+              hasSavedChats: true,
+              name: "Box",
+              projectId: "p",
+              createdAt: "2026-12-10"
+            }
+          ]
+        if (method === "DELETE" || path.includes("/received"))
+          acknowledgments.push(method + " " + path)
+        return { sealed, createdAt: 123 }
+      },
+      getBytes: async (path: string) => {
+        if (damaged) return Uint8Array.of(0)
+        return parts.get(path.split("/").at(-1)!)!
+      }
+    },
+    savedWork: { put: async () => {} },
+    hasProject: async () => true,
+    localWorkspaces: { keepArchived: async () => true },
+    log: () => {}
+  }
+  expect(await importSandboxArchives(receiver)).toBe(0)
+  expect(acknowledgments).toEqual([])
+  damaged = false
+  expect(await importSandboxArchives(receiver)).toBe(1)
+  expect(acknowledgments).toEqual([
+    "POST /api/machine/sandbox-archives/sandbox-1/received?version=123"
+  ])
+  const file = join(dataDir, "sandbox-saved-chats", "ws-1", "chat-1.items.ndjson")
+  expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({ item: { text: "after" } })
 })

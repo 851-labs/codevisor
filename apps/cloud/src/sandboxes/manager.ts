@@ -28,7 +28,7 @@ import { applyRunnerUpdate } from "./runner-update.js"
 import { sandboxReach } from "./sandbox-reach.js"
 import {
   checkRunnerArchive,
-  checkpointSandbox,
+  checkpointActiveSandbox,
   cleanFailedProvision,
   destroySandbox,
   finishWaitingDestroy,
@@ -267,8 +267,7 @@ export const sandboxManager = (deps: ManagerDeps): SandboxManager => {
       }
       busy.set(key(sandbox.id), "checking")
       try {
-        const { provider } = await connectFor(deps, sandbox)
-        await checkpointSandbox(deps, sandbox, sandboxReach(provider, sandbox))
+        await checkpointActiveSandbox(deps, sandbox)
       } finally {
         await finish(sandbox.id)
       }

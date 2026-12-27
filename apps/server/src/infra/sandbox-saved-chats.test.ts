@@ -145,42 +145,13 @@ describe("a sandbox's chats across archive and restore", () => {
     expect(await harness.deps.savedChats.manifest("id-2")).toBeUndefined()
   })
 
-  it("leaves out attachments past the caps and names each one when restoring", async () => {
-    const eight = Array.from({ length: 8 }, (_, index) =>
-      attachment(`shot-${String(index + 1)}`, 24)
-    )
-    const files = [attachment("recording", 26), ...eight, attachment("shot-9", 24), note]
-    const tooBig =
-      "Left out the attachment recording.png (26 MB) from the chat Fix the flake: it is over the 25 MB kept per attachment"
-    const pastTotal =
-      "Left out the attachment shot-9.png (24 MB) from the chat Fix the flake: this sandbox's attachments passed the 200 MB kept per sandbox"
-    const harness = await archived({ files })
-    const kept = await harness.deps.savedChats.manifest("id-2")
-
-    const { lines, putBack } = await restored(harness)
-
-    expect(kept?.leftOut).toEqual([tooBig, pastTotal])
-    expect(kept?.chats[0]?.files.map((file) => file.id)).toEqual([
-      ...eight.map((file) => file.id),
-      "note"
+  it("keeps the sandbox available when an attachment is truncated, even above the old size cap", async () => {
+    const harness = await archived({ files: [attachment("recording", 26)] })
+    expect(await harness.machines.list()).toMatchObject([
+      { state: "ready", backupError: expect.stringContaining("recording.png") }
     ])
-    expect(harness.logs).toContain(`Sandbox Spike box (id-1): ${tooBig}`)
-    expect(lines).toEqual(expect.arrayContaining([tooBig, pastTotal]))
-    const finished = JSON.stringify(putBack.at(-2))
-    const cold =
-      "The agent in the chat Fix the flake starts a new session with a recap instead of resuming"
-    const order = [tooBig, pastTotal, cold, "==> "].map((line) => finished.indexOf(line))
-    expect(order).toEqual(order.toSorted((left, right) => left - right))
-    expect(order[0]).toBeGreaterThan(0)
-    expect(putBack.at(-2)).toMatchObject({
-      action: "finish_chat",
-      fileIds: [...eight.map((file) => file.id), "note"],
-      restore: {
-        startedAt: expect.any(String),
-        completedAt: expect.any(String),
-        lines: expect.arrayContaining(["==> Preparing the project"])
-      }
-    })
+    expect(harness.provider.machines.size).toBe(1)
+    expect(await harness.deps.savedChats.manifest("id-2")).toBeUndefined()
   })
 
   it("carries the agent's own session too, so the restored chat resumes it", async () => {
@@ -212,53 +183,28 @@ describe("a sandbox's chats across archive and restore", () => {
     ])
   })
 
-  it("brings the chat back with a fresh agent when its session is too big or the sandbox won't take it", async () => {
-    const huge = {
-      agentSessionId: "agent-1",
-      files: [{ path: resumePath, sizeBytes: 101 * megabyte }]
-    }
-    const tooBig =
-      "The agent in the chat Fix the flake starts a new session with a recap instead of resuming: its agent session is 101 MB, over the 100 MB kept per chat"
-    const refusedLine =
-      "The agent in the chat Fix the flake starts a new session with a recap instead of resuming: codex isn't signed in on this sandbox yet"
-    const oversized = await archived({ resume: huge })
-    const unwelcome = await archived({
+  it("preserves the archive if the replacement cannot restore its session files", async () => {
+    const harness = await archived({
       resume: agentSession,
       refusesResume: "codex isn't signed in on this sandbox yet"
     })
-
-    const big = await restored(oversized)
-    const refused = await restored(unwelcome)
-
-    expect(big.lines).toContain(tooBig)
-    expect(refused.lines).toContain(refusedLine)
-    for (const { machine, putBack } of [big, refused]) {
-      expect(machine.state).toBe("ready")
-      expect(putBack.at(-2)).toEqual({
-        action: "finish_chat",
-        format: 1,
-        sessionId: "chat-1",
-        fileIds: ["note"],
-        workspaceId: "id-2",
-        restore: expect.any(Object),
-        agentSessionId: "agent-1"
-      })
-    }
+    const { machine } = await restored(harness)
+    expect(machine).toMatchObject({ state: "archived", hasSavedChats: true })
+    expect((await harness.deps.savedChats.manifest("id-2"))?.chats[0]?.resume).toEqual(agentSession)
   })
 
-  it("restores without chats and says why when they couldn't be saved", async () => {
+  it("retries a failed export before releasing the machine", async () => {
     const harness = await archived({ listFails: "Unknown tool: fleet.sandbox_chats" })
-    const reason =
-      "Its chats couldn't be saved when it was archived: Unknown tool: fleet.sandbox_chats"
-    const archive = await harness.machines.list()
-
-    const { machine, lines, putBack } = await restored(harness)
-
-    expect(archive).toMatchObject([{ state: "archived", chatsLost: reason }])
-    expect(harness.logs).toContain(`Sandbox Spike box (id-1): ${reason}`)
-    expect(machine.state).toBe("ready")
-    expect(lines).toContain(`Its earlier chats weren't kept. ${reason}`)
-    expect(putBack).toEqual([])
+    expect(await harness.machines.list()).toMatchObject([
+      { state: "ready", backupError: expect.stringContaining("Unknown tool") }
+    ])
+    expect(harness.provider.machines.size).toBe(1)
+    harness.controls.answer = sandboxWithChats()
+    await harness.machines.watch()
+    expect(await harness.machines.list()).toMatchObject([
+      { state: "archived", hasSavedChats: true }
+    ])
+    expect(harness.provider.machines.size).toBe(0)
   })
 
   it("archives the sandbox again with its saved chats when the new sandbox refuses them", async () => {

@@ -237,6 +237,7 @@ export const startSandboxes = (
     storeArchive: (request, local) =>
       storeSandboxArchive(
         {
+          dataDir: options.dataDir,
           cloud: cloudSandboxes,
           local,
           serverId: options.serverId,

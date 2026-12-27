@@ -80,6 +80,8 @@ export const destroySandbox = async (
       if (activity.live)
         throw new Error("Wait for the running chat to finish before destroying its sandbox")
       await workspaceFor(deps, sandbox)
+      if (sandbox.workspaceId)
+        await deps.services.transcripts?.saveWorkspace(deps.userId, sandbox.workspaceId, deviceId)
       await deps.records.put({ ...sandbox, state: "destroying", destroyingSince: isoNow(deps) })
       await destroySaved(deps, sandbox, false)
     })
@@ -104,7 +106,8 @@ export const destroySandbox = async (
     deps,
     sandbox,
     "couldn't save its chats, so nothing was destroyed",
-    () => saveFirst(deps, sandbox, destroyingSince)
+    () => saveFirst(deps, sandbox, destroyingSince),
+    "Archiving failed. The sandbox is still available."
   )
   await failingWith(deps, saved.sandbox, "its chats are saved, but destroying it failed", () =>
     destroySaved(deps, saved.sandbox, destroyingForArchive)
@@ -119,14 +122,19 @@ const failingWith = async <A>(
   deps: ManagerDeps,
   sandbox: Sandbox,
   what: string,
-  work: () => Promise<A>
+  work: () => Promise<A>,
+  backupError?: string
 ): Promise<A> => {
   try {
     return await work()
   } catch (cause) {
     const reason = `${sandbox.name}: ${what}: ${messageOf(cause)}`
     await deps.log(sandbox.id, [reason])
-    await deps.records.put({ ...sandbox, error: reason })
+    await deps.records.put({
+      ...sandbox,
+      error: reason,
+      ...(backupError ? { backupError } : {})
+    })
     throw new SandboxFailure(409, reason)
   }
 }
@@ -147,7 +155,7 @@ const saveFirst = async (
   return savePackage(deps, running, sandboxReach(provider, running), false)
 }
 
-const savePackage = async (
+export const savePackage = async (
   deps: ManagerDeps,
   running: StoredSandbox,
   reach: SandboxReach,
@@ -160,20 +168,34 @@ const savePackage = async (
     sandboxId: running.id,
     name: running.name,
     provider: running.provider,
+    ...(previous ? { requireChats: true } : {}),
     ...(checkpoint ? { checkpoint: true } : {}),
+    ...(deps.services.runtime.archiveObjects ? { chunked: true } : {}),
     ...(running.workspaceId === undefined ? {} : { workspaceId: running.workspaceId }),
-    ...(checkpoint || running.remoteProjectId === undefined
+    ...((checkpoint && !deps.services.runtime.archiveObjects) ||
+    running.remoteProjectId === undefined
       ? {}
       : { remoteProjectId: running.remoteProjectId }),
     recipients
   }
   const answer = await reach.request("POST", SANDBOX_ARCHIVE_PATH, request)
+
   const stored = await deps.services.store.archiveInfo(deps.userId, running.id)
   if (stored === undefined || previous?.createdAt === stored.createdAt) {
     throw new Error("the sandbox's new package never reached Codevisor Cloud")
   }
   if (!checkpoint) await deps.log(running.id, [`Saved encrypted chats (${stored.bytes} bytes)`])
   return { sandbox: running, answer }
+}
+
+export const checkpointActiveSandbox = async (deps: ManagerDeps, sandbox: StoredSandbox) => {
+  try {
+    const { provider } = await connectFor(deps, sandbox)
+    await checkpointSandbox(deps, sandbox, sandboxReach(provider, sandbox))
+  } catch (cause) {
+    await recordBackupFailure(deps, sandbox, cause)
+    throw cause
+  }
 }
 
 export const checkpointSandbox = async (
@@ -185,14 +207,28 @@ export const checkpointSandbox = async (
   const checkpointAt = deps.services.runtime.clock.now()
   const { answer } = await savePackage(deps, sandbox, reach, true)
   if (!field(answer, "chats")) return sandbox
+  const { backupError: _previous, ...healthy } = sandbox
   const saved = {
-    ...sandbox,
+    ...healthy,
     checkpointAt,
     hasSavedChats: !!field(answer, "chats"),
     hasSavedWork: field(answer, "work") === true
   }
   await deps.records.put(saved)
   return saved
+}
+
+export const recordBackupFailure = async (
+  deps: ManagerDeps,
+  sandbox: StoredSandbox,
+  cause: unknown
+) => {
+  const backupError =
+    "The latest chat backup failed. Codevisor will retry while the sandbox is available."
+  const failed = { ...sandbox, backupError }
+  await deps.records.put(failed)
+  await deps.log(sandbox.id, [`Saving a recovery copy failed: ${messageOf(cause)}`])
+  return failed
 }
 
 const destroySaved = async (
@@ -235,6 +271,7 @@ const finishDestroy = async (
     destroyingSince: _since,
     destroyingForArchive: _reason,
     checkpointAt: _saved,
+    backupError: _backup,
     replacingDevice,
     restoreFrom: _origin,
     ...rest
@@ -308,6 +345,7 @@ const waitForADevice = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void
 }
 
 const forgetArchived = async (deps: ManagerDeps, sandbox: Sandbox): Promise<void> => {
+  await deps.services.store.parts.forget(deps.userId, sandbox.id)
   if ((await deps.services.store.archive(deps.userId, sandbox.id)) !== undefined) {
     throw new SandboxFailure(
       409,

@@ -110,13 +110,13 @@ it("only remembers a branch that was pushed, even with a different upstream name
   await runGit("init", ["init", "--bare"], remote)
   await runGit("remote", ["remote", "add", "origin", remote], folder)
   expect(await pushedBranch(folder)).toBeUndefined()
-  await expect(archiveBranch(folder, true)).rejects.toThrow("push")
+  expect(await archiveBranch(folder, true)).toBeUndefined()
   await runGit("push", ["push", "-u", "origin", "HEAD:refs/heads/feature/one"], folder)
   expect(await archiveBranch(folder, true)).toBe("feature/one")
   await runGit("local commit", ["commit", "--allow-empty", "-m", "local"], folder, gitIdentity())
-  await expect(archiveBranch(folder, true)).rejects.toThrow("push")
+  expect(await archiveBranch(folder, true)).toBe("feature/one")
   writeFileSync(join(folder, "private"), "unsaved")
-  await expect(archiveBranch(folder, true)).rejects.toThrow("commit")
+  expect(await archiveBranch(folder, true)).toBe("feature/one")
   expect(await pushedBranch(folder)).toBe("feature/one")
   await runGit("checkout", ["checkout", "--detach"], folder)
   expect(await pushedBranch(folder)).toBeUndefined()
@@ -226,7 +226,7 @@ it("rejects malformed keys and Git remotes outside GitHub before checkout", asyn
   ).rejects.toThrow("repository")
 })
 
-it("preserves a Claude agent's worktree across starts and refuses to archive its dirty files", async () => {
+it("preserves a Claude agent's worktree across starts without requiring a push for archiving", async () => {
   const home = directory()
   await provisionRunner(home, enroll, cloud(setup), home)
   const root = readStandaloneConfig(home).project!.folderPath
@@ -242,5 +242,5 @@ it("preserves a Claude agent's worktree across starts and refuses to archive its
   writeFileSync(join(cwd, "changes"), "isolated")
   await ensureAgentCheckout(root, id, cwd)
   expect(readFileSync(join(cwd, "changes"), "utf8")).toBe("isolated")
-  await expect(archiveBranch(root, false)).rejects.toThrow("agent worktree")
+  expect(await archiveBranch(root, false)).toBeUndefined()
 })

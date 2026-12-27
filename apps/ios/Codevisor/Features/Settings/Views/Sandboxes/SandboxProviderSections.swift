@@ -9,6 +9,20 @@ struct SandboxProviderSections: View {
   let onOpen: (ServerSandboxProfile) -> Void
 
   var body: some View {
+    if !model.backupFailures.isEmpty {
+      Section("Chat Backups") {
+        ForEach(model.backupFailures) { sandbox in
+          Label {
+            VStack(alignment: .leading, spacing: 4) {
+              Text(sandbox.name)
+              Text(sandbox.backupError ?? "").font(.callout).foregroundStyle(.secondary)
+            }
+          } icon: {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+          }
+        }
+      }
+    }
     ForEach(model.providers) { provider in
       SandboxProviderSection(
         provider: provider, model: model, sheet: $sheet, onDelete: { deleting = provider }, row: row)

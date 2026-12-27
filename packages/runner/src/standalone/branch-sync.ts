@@ -1,7 +1,6 @@
 import { HttpFailure } from "@codevisor/machine-routes"
-import { pushedBranch, runGit } from "@codevisor/worktrees"
+import { pushedBranch } from "@codevisor/worktrees"
 
-import { checkAgentWorktrees } from "./agent-checkout.js"
 import type { UploadClientOptions } from "./chat-upload-client.js"
 import type { ManagedProject } from "./standalone-config.js"
 
@@ -83,18 +82,8 @@ export const branchSync = ({ currentBranch, save, log }: BranchSyncOptions) => {
 }
 
 export const archiveBranch = async (folder: string, hasOrigin: boolean) => {
-  const git = (...args: string[]) => runGit("workspace-archive", args, folder)
-  await checkAgentWorktrees(folder)
-  const changed = await git("status", "--porcelain", "--untracked-files=normal")
-  if (changed || (await git("stash", "list", "-1")))
-    throw new HttpFailure(409, "Please commit and push your changes before archiving this sandbox.")
-  if (!hasOrigin) {
-    const commits = await git("rev-list", "--all", "--count")
-    if (commits === "1" && !(await git("ls-tree", "--name-only", "HEAD"))) return undefined
-  } else if (!(await git("rev-list", "-1", "HEAD", "--branches", "--not", "--remotes=origin"))) {
-    return pushedBranch(folder)
-  }
-  throw new HttpFailure(409, "Please push your local commits before archiving this sandbox.")
+  if (!hasOrigin) return undefined
+  return pushedBranch(folder)
 }
 
 type BranchCloud = Pick<UploadClientOptions, "api" | "apiKey" | "fetch">
