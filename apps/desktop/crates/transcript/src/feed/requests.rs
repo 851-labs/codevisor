@@ -41,6 +41,11 @@ impl Session {
                             .await?;
                         Loaded::Tool(Arc::new(Tool::new(&value)))
                     }
+                    Request::Body(resource) => Loaded::Body(
+                        api.message_body(resource)
+                            .await
+                            .map_err(|_| anyhow::anyhow!("Couldn’t load the full message"))?,
+                    ),
                     Request::Log(resource) => Loaded::Log(Arc::new(api.log(resource).await?)),
                     Request::Refresh => unreachable!(),
                 })
@@ -79,6 +84,11 @@ impl Session {
                         .is_none_or(|revision| revision >= turn.item.revision)
                 {
                     turn.details(page)?;
+                }
+            }
+            (Request::Body(resource), Loaded::Body(text)) => {
+                if let Some(turn) = self.history.turn_mut(&resource.item_id) {
+                    turn.install_body(resource, text);
                 }
             }
             (Request::Log(resource), Loaded::Log(logs)) => {

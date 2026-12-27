@@ -1,4 +1,10 @@
-import { TranscriptBodyPage, TranscriptItemDetails, TranscriptPage } from "@codevisor/api"
+import {
+  TranscriptBodyResource,
+  TranscriptBodyPage,
+  TranscriptItemDetails,
+  TranscriptPage
+} from "@codevisor/api"
+import { transcriptReadScenario } from "@codevisor/chat-store"
 import { toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
 import { Schema } from "effect"
 import { expect, it } from "vitest"
@@ -129,4 +135,73 @@ it("checks machine, chat, key and cursor before serving item data", async () => 
   expect((await request(path + "/body")).status).toBe(400)
   expect((await request(body + "&position=-1")).status).toBe(400)
   expect((await request(body + "&position=99")).status).toBe(404)
+})
+
+it("serves the advertised bodies and paged tool details of a streaming sandbox turn", async () => {
+  const token = await devLogin()
+  const machine = await connectMachine(token, "transcript")
+  const { id, call, session, project } = sessionClient(machine)
+  await call("open", { session, project })
+  const { prompt, answer, plan, rawOutput, events } = transcriptReadScenario()
+  await call("prompt", { text: prompt, messageId: "prompt" })
+  const journal = events.map((event, i) => ({ ...event, seq: i + 1 }))
+  const uploaded = await uploadEvents(machine, id, "t", journal)
+  expect(uploaded.status).toBe(200)
+  const page = Schema.decodeUnknownSync(TranscriptPage)(await call("transcript"))
+  const [user, assistant] = page.items
+  expect(user!.textResource?.fields[0]?.pageCount).toBe(9)
+  expect(assistant!.isGenerating).toBe(true)
+  const read = async (resource: TranscriptBodyResource) => {
+    const field = resource.fields[0]!
+    const path =
+      "transcript/" +
+      resource.itemId +
+      "/body?key=" +
+      encodeURIComponent(resource.entryKey) +
+      "&field=" +
+      field.name
+    const blocks: string[] = []
+    for (let position = 0; position < field.pageCount!; position++) {
+      const block = Schema.decodeUnknownSync(TranscriptBodyPage)(
+        await call(path + "&position=" + position)
+      )
+      expect(block).toMatchObject({
+        position,
+        encoding: field.encoding,
+        revision: field.generation ?? field.revision
+      })
+      expect(block.nextPosition).toBe(position + 1 < field.pageCount! ? position + 1 : undefined)
+      blocks.push(block.text)
+    }
+    return blocks.join("")
+  }
+  expect(await read(user!.textResource!)).toBe(prompt)
+  expect(await read(assistant!.textResource!)).toBe(answer)
+  expect(await read(assistant!.planResource!)).toBe(plan)
+  const base = "transcript/" + assistant!.id
+  const details = Schema.decodeUnknownSync(TranscriptItemDetails)(
+    await call(base + "/details?after=latest")
+  )
+  expect(details.eventCursor).toBe(page.eventCursor)
+  expect(details.previousBefore).toBeDefined()
+  const earlier = Schema.decodeUnknownSync(TranscriptItemDetails)(
+    await call(base + "/details?after=" + details.previousBefore)
+  )
+  expect(earlier.entries.map((entry) => entry.key)).toEqual([
+    "tool:step-0",
+    "tool:step-1",
+    "tool:step-2",
+    "tool:step-3"
+  ])
+  expect(earlier.previousBefore).toBeUndefined()
+  const later = Schema.decodeUnknownSync(TranscriptItemDetails)(
+    await call(base + "/details?after=" + earlier.nextAfter)
+  )
+  expect(later).toEqual(details)
+  const tool = details.entries.find((entry) => entry.key === "tool:read")!
+  expect(tool.payload).toMatchObject({ isSnapshot: true, title: "Read" })
+  const { detailResource } = Schema.decodeUnknownSync(
+    Schema.Struct({ detailResource: TranscriptBodyResource })
+  )(tool.payload)
+  expect(JSON.parse(await read(detailResource))).toEqual(rawOutput)
 })

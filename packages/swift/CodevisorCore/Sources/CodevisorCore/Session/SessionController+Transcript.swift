@@ -195,6 +195,10 @@ extension SessionController {
     await model?.transcriptDetails.load(itemId: itemId) ?? false
   }
 
+  public func retryTranscriptContent(id: UUID) async {
+    await model?.retryTranscriptContent(id: id)
+  }
+
   public func transcriptBodyPage(
     resource: ToolDetailResource, field: String, position: Int
   ) async throws -> ServerTranscriptBodyPage {

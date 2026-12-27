@@ -54,6 +54,7 @@ public struct AssistantTurn: Sendable, Equatable {
   public var pluginApps: [CodevisorExecutionApp] = []
   public var deferredDetailItemId: String?
   public var hasDeferredWorkedDetails: Bool
+  public var failedToLoadDetails = false
   public var detailRevision: Int
   public var hasHydratedWorkedDetails: Bool
   public var nextTextId: Int

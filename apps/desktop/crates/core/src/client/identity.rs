@@ -189,6 +189,7 @@ impl Client {
         };
         let machine = identity.decode(info)?;
         self.bind(identity)?;
+        self.record_features(&machine);
         Ok(machine)
     }
 
@@ -232,7 +233,24 @@ impl Client {
     pub async fn verified_machine(&self) -> Result<Machine> {
         let proof = self.0.verified.get().context(IdentityMismatch)?;
         self.verify_local_server().await?;
-        proof.decode(self.get("/v1/info").await?)
+        let machine = proof.decode(self.get("/v1/info").await?)?;
+        self.record_features(&machine);
+        Ok(machine)
+    }
+
+    fn record_features(&self, machine: &Machine) {
+        self.0.transcript_details.store(
+            machine.supports("transcript-details-v1"),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
+    pub fn supports_transcript_details(&self) -> bool {
+        !self.is_runner()
+            || self
+                .0
+                .transcript_details
+                .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub async fn verify_connection(&self) -> Result<()> {

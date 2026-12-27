@@ -8,15 +8,23 @@ struct ServerTranscriptResolver: Sendable {
   func completeHistoryPage(
     _ page: TranscriptHistoryPage, before: String?, limit: Int
   ) async throws -> TranscriptHistoryPage {
-    var page = page
-    var changed: ToolDetailResource?
-    while true {
-      do { return try await resolve(page) } catch let ServerTranscriptContent.LoadError.changed(resource) {
-        changed = try Self.retrying(after: resource, previous: changed)
-        try Task.checkCancellation()
-        page = try await transport.transcriptPage(before: before, limit: limit)
+    do {
+      return try await resolve(page, refreshOnChange: true)
+    } catch ServerTranscriptContent.LoadError.changed {
+      try Task.checkCancellation()
+      let refreshed: TranscriptHistoryPage
+      do {
+        refreshed = try await transport.transcriptPage(before: before, limit: limit)
+      } catch {
+        if isTaskCancellation(error) { throw error }
+        refreshed = page
       }
+      return try await resolve(refreshed, refreshOnChange: false)
     }
+  }
+
+  func completeItem(_ item: ConversationItem) async throws -> ConversationItem {
+    try await resolve(item, content: ServerTranscriptContent(transport: transport))
   }
 
   func transcriptDetailEvents(
@@ -46,11 +54,17 @@ struct ServerTranscriptResolver: Sendable {
     return resource
   }
 
-  private func resolve(_ page: TranscriptHistoryPage) async throws -> TranscriptHistoryPage {
+  private func resolve(_ page: TranscriptHistoryPage, refreshOnChange: Bool) async throws -> TranscriptHistoryPage {
     let content = ServerTranscriptContent(transport: transport)
     var page = page
     for index in page.conversation.indices {
-      page.conversation[index] = try await resolve(page.conversation[index], content: content)
+      try Task.checkCancellation()
+      do {
+        page.conversation[index] = try await resolve(page.conversation[index], content: content)
+      } catch {
+        if isTaskCancellation(error) { throw error }
+        if refreshOnChange, error is ServerTranscriptContent.LoadError { throw error }
+      }
     }
     return page
   }

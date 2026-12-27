@@ -112,7 +112,12 @@ export const managedProject = (
         version,
         platform: process.platform,
         bindHost: "127.0.0.1",
-        features: ["canonical-chat-v1", "session-event-stream-v1", "transcript-pagination-v1"]
+        features: [
+          "canonical-chat-v1",
+          "session-event-stream-v1",
+          "transcript-pagination-v1",
+          "transcript-details-v1"
+        ]
       } satisfies ServerInfo & { cloudDeviceId: string }
     }
     if (url.pathname !== "/v1/harnesses" && url.pathname !== "/v1/capabilities") return undefined

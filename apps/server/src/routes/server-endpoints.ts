@@ -151,6 +151,7 @@ const configuredFeatures = (
   ...(config.workspaceGit === true ? ["workspace-git-v1"] : []),
   "session-event-stream-v1",
   "transcript-pagination-v1",
+  "transcript-details-v1",
   "bots-v1",
   "bot-projects-v1",
   "bot-archive-v1",

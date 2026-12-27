@@ -27,7 +27,14 @@ struct SessionHistoryFetch {
     for index in page.conversation.indices {
       guard let details = Self.deferredDetails(of: page.conversation[index], hydratedIDs: hydratedIDs)
       else { continue }
-      page.conversation[index] = try await hydrated(details)
+      do {
+        page.conversation[index] = try await hydrated(details)
+      } catch {
+        if isTaskCancellation(error) { throw error }
+        var message = details.message
+        message.turn.failedToLoadDetails = true
+        page.conversation[index] = .assistant(message)
+      }
     }
     return page
   }

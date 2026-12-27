@@ -14,6 +14,21 @@ extension SessionModel {
     try await transport.transcriptBodyPage(resource: resource, field: field, position: position)
   }
 
+  func retryTranscriptContent(id: UUID) async {
+    guard let original = conversation.first(where: { $0.id == id }), original.hasIncompleteContent else { return }
+    if case let .assistant(message) = original, message.turn.failedToLoadDetails,
+      let itemID = message.turn.deferredDetailItemId
+    {
+      await transcriptDetails.load(itemId: itemID)
+      return
+    }
+
+    guard let resolved = try? await transport.completeHistoryItem(original), !Task.isCancelled,
+      let index = conversation.firstIndex(where: { $0.id == id }), item(at: index) == original
+    else { return }
+    setItem(resolved, at: index)
+  }
+
   func loadHistoryForInitialDisplay(preloaded: TranscriptHistoryPage? = nil) async {
     surfaceHistoryLoadFailure(
       await loadHistoryOnce(preloaded: preloaded, defersPromptQueue: true)

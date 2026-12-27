@@ -20,6 +20,22 @@ fn managed() -> Value {
 }
 
 #[test]
+fn runner_upgrades_enable_full_transcript_reads_on_reconnect() {
+    let client = sandbox();
+    let mut info = managed();
+    client
+        .confirm_identity(Some("cloud"), info.clone())
+        .unwrap();
+    assert!(!client.supports_transcript_details());
+    info["features"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("transcript-details-v1"));
+    client.confirm_identity(Some("cloud"), info).unwrap();
+    assert!(client.supports_transcript_details());
+}
+
+#[test]
 fn both_draft_and_foreground_connections_check_the_live_device() {
     let info = |device: Option<&str>, instance: &str| {
         json!({

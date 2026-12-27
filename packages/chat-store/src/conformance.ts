@@ -222,3 +222,35 @@ export const normalizedChatDump = (chat: MemoryChat) => {
     }))
   }
 }
+
+export const transcriptReadScenario = () => {
+  const prompt = "a".repeat(8191) + "😀" + "b".repeat(62061)
+  const answer = long("Streaming answer ", 30000)
+  const plan = long("# Plan\n", 27000)
+  const rawOutput = { text: long("File contents ", 40000) }
+  const events = [
+    updated({ turnId: "t", turnState: "started" }),
+    ...Array.from({ length: 33 }, (_, index) =>
+      output({
+        sessionUpdate: "tool_call",
+        toolCallId: "step-" + index,
+        title: "Step " + index,
+        status: "completed"
+      })
+    ),
+    output({
+      sessionUpdate: "tool_call",
+      toolCallId: "read",
+      title: "Read",
+      status: "completed",
+      rawOutput
+    }),
+    output({ sessionUpdate: "plan_document", markdown: plan }),
+    output({
+      sessionUpdate: "agent_message_chunk",
+      messageId: "answer",
+      content: { type: "text", text: answer }
+    })
+  ]
+  return { prompt, answer, plan, rawOutput, events }
+}

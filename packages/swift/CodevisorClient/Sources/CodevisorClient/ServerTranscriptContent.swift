@@ -3,7 +3,11 @@ import Foundation
 import TranscriptKit
 
 actor ServerTranscriptContent {
-  enum LoadError: Error { case changed(ToolDetailResource) }
+  enum LoadError: LocalizedError {
+    case changed(ToolDetailResource)
+
+    var errorDescription: String? { "Couldn’t load the full message. Try again." }
+  }
 
   private struct CachedField {
     let metadata: ToolDetailResource.Field
@@ -68,7 +72,9 @@ actor ServerTranscriptContent {
     transport: ServerSessionTransport, resource: ToolDetailResource, field: String, position: Int
   ) async throws -> ServerTranscriptBodyPage {
     do {
-      return try await transport.transcriptBodyPage(resource: resource, field: field, position: position)
+      let page = try await transport.transcriptBodyPage(resource: resource, field: field, position: position)
+      guard page.position == position else { throw LoadError.changed(resource) }
+      return page
     } catch CodevisorServerClientError.httpStatus(404, _) {
       throw LoadError.changed(resource)
     }

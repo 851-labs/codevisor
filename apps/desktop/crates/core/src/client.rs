@@ -15,7 +15,7 @@ use std::{
     fmt,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -40,6 +40,7 @@ struct Connection {
     window_id: OnceLock<String>,
     sandbox: Option<identity::CloudSandbox>,
     verified: OnceLock<identity::Identity>,
+    transcript_details: AtomicBool,
     local: Option<local::Boot>,
     endpoint: Endpoint,
     relayed: bool,
@@ -107,6 +108,7 @@ impl Client {
             window_id: OnceLock::new(),
             sandbox: None,
             verified: OnceLock::new(),
+            transcript_details: AtomicBool::new(false),
             local,
             endpoint,
             relayed,

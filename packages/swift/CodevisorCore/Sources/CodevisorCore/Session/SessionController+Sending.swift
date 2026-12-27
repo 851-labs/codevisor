@@ -204,7 +204,9 @@ extension SessionController {
       })
     else { return nil }
     let earlier = conversation[..<assistantIndex].reversed()
-    return earlier.compactMap(\.userPrompt).first ?? earlier.compactMap(\.eventPrompt).first
+    let prompt = earlier.compactMap(\.userPrompt).first ?? earlier.compactMap(\.eventPrompt).first
+    guard prompt?.textResource == nil else { return nil }
+    return prompt
   }
 
   func createWorktree(showsSetupPhase: Bool) async -> String? {

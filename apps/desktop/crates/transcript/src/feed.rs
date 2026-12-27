@@ -34,6 +34,7 @@ use tokio_tungstenite::tungstenite::Message;
 pub(crate) enum Request {
     Refresh,
     Log(crate::api::Resource),
+    Body(crate::api::Resource),
     Older(String),
     EarlierActivity(String),
     Details(String, String),
@@ -76,6 +77,7 @@ enum Loaded {
     Conversation(String, bot_history::Page),
     Log(Arc<crate::output::Output>),
     Details(Details),
+    Body(String),
     Tool(Arc<Tool>),
 }
 
