@@ -40,6 +40,7 @@ struct AgentChatTitle: ViewModifier {
                 .sharedBackgroundVisibility(.hidden)
               }
           }
+          .containerRelativeFrame(.horizontal)
         }
       }
   }
