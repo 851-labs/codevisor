@@ -84,7 +84,8 @@ const recordingRuntime = () => {
 const commandsFor = (
   directory: string,
   runtime: AgentRuntimeService,
-  recover: ChatCommandsOptions["recover"] = async () => undefined
+  recover: ChatCommandsOptions["recover"] = async () => undefined,
+  attachments?: ChatCommandsOptions["attachments"]
 ) => {
   const events: Array<readonly [string, RuntimeEvent]> = []
   const activity: Array<boolean> = []
@@ -93,6 +94,7 @@ const commandsFor = (
     runtime,
     bindings,
     recover,
+    attachments,
     activity: (running) => activity.push(running),
     sink: (chatId) => (event) => {
       events.push([chatId, event])
@@ -402,4 +404,43 @@ it("binds delegated Claude turns separately and grants tools only to Codex, incl
     "codex parent",
     "claude-code child"
   ])
+})
+
+it("resolves file references before starting an attachment-only prompt and stops on missing files", async () => {
+  const { runtime, finishTurn } = recordingRuntime()
+  const prompts: unknown[] = []
+  const file = { name: "image.png", mimeType: "image/png", kind: "image", sizeBytes: 12 } as const
+  const resolved = { ...file, path: "/private/image.png" }
+  const { commands, events } = commandsFor(
+    dataDir(),
+    {
+      ...runtime,
+      prompt: (id, input) => {
+        prompts.push(input)
+        return runtime.prompt(id, input)
+      }
+    },
+    undefined,
+    async (refs) => {
+      if (refs[0]?.fileId !== "ready") throw new Error("missing")
+      return [resolved]
+    }
+  )
+  await commands.run("chat", start)
+  await commands.run("chat", {
+    type: "prompt",
+    promptId: "1",
+    text: "",
+    attachments: [{ ...file, fileId: "missing" }]
+  })
+  expect(prompts).toEqual([])
+  expect(events.at(-1)?.[1].kind).toBe("session.error")
+  await commands.run("chat", {
+    type: "prompt",
+    promptId: "2",
+    text: "",
+    attachments: [{ ...file, fileId: "ready" }]
+  })
+  expect(prompts).toEqual([{ text: "", attachments: [resolved] }])
+  finishTurn()
 })

@@ -164,12 +164,17 @@ Tart and Apple containers over its realtime connection.
   separate `codevisor-sandbox-archives-rehearsal` bucket. Keep public access
   and automatic object expiry off. Cloud uses its internal realtime token
   and forwarding secret. Local Wrangler uses local storage.
-  Managed chats stay available in Postgres. Scheduled cloud work saves
-  existing and changed runner transcripts to R2 in encrypted pages, including
-  prompts, messages, tool bodies and session state. Keep earlier versions
-  of `SANDBOX_SECRETS_KEY` available when rotating keys. Before releasing a
-  runner, Cloud waits for pending saves. On restore, Cloud can recover missing
-  transcript rows before reconnecting the chats.
+  Postgres holds managed runner transcripts, including prompts, messages,
+  tool bodies and session state. Before releasing a runner, Cloud links any
+  unassigned chats on that device to its workspace. A replacement runner
+  reconnects to those chats in Postgres. Reading, archiving and reconnecting
+  managed chats require no R2 requests. Transcripts contain attachment
+  references. Managed runners encrypt originals in 1 MiB parts and store
+  previews separately in R2. Postgres holds the encrypted metadata and
+  object keys. Only the active runner can fetch an attachment for its
+  project. Incomplete uploads and files for removed projects are eligible
+  for cleanup after a day. Keep earlier versions of
+  `SANDBOX_SECRETS_KEY` available when rotating keys.
   Updated full servers encrypt files in 4 MiB pieces and reuse uploaded
   pieces. The device-sealed package in Postgres contains the file index,
   decryption keys and pushed branch name. A Mac acknowledges the version it
@@ -178,7 +183,7 @@ Tart and Apple containers over its realtime connection.
   it and confirming that it contains only chat files and optional branch
   metadata. Cloud splits the original ciphertext and preserves all original
   recipients. Legacy Git bundles stay on the existing device handoff path.
-  Both paths publish only complete uploads. Failed saves preserve the
+  Full servers publish only complete uploads. Failed saves preserve the
   last published copy. Cleanup removes retired objects and uploads abandoned
   for a day. No repository checkout, unpushed commits or working tree is
   included in a new backup.

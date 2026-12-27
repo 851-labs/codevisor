@@ -81,7 +81,7 @@ export const destroySandbox = async (
         throw new Error("Wait for the running chat to finish before destroying its sandbox")
       await workspaceFor(deps, sandbox)
       if (sandbox.workspaceId)
-        await deps.services.transcripts?.saveWorkspace(deps.userId, sandbox.workspaceId, deviceId)
+        await deps.services.store.workspaces.attachChats(deps.userId, sandbox.workspaceId, deviceId)
       await deps.records.put({ ...sandbox, state: "destroying", destroyingSince: isoNow(deps) })
       await destroySaved(deps, sandbox, false)
     })

@@ -1,4 +1,4 @@
-import { lockUser, type CloudDatabase } from "@codevisor/cloud-db"
+import { lockUser, type CloudDatabase, type CloudQueries } from "@codevisor/cloud-db"
 import { cloudChat, runnerWorkspace, sandboxRecord } from "@codevisor/cloud-db/schema"
 import { and, eq, inArray, isNull, sql } from "drizzle-orm"
 import { Schema } from "effect"
@@ -27,6 +27,25 @@ const owned = (userId: string, id: string) =>
   and(eq(runnerWorkspace.userId, userId), eq(runnerWorkspace.id, id))
 const conflict = () =>
   new SandboxFailure(409, "This workspace is already attached to another sandbox")
+
+const assignChats = async (
+  db: CloudQueries,
+  userId: string,
+  workspaceId: string,
+  devices: string[]
+) => {
+  if (!devices.length) return
+  await db
+    .update(cloudChat)
+    .set({ workspaceId })
+    .where(
+      and(
+        eq(cloudChat.userId, userId),
+        inArray(cloudChat.deviceId, devices),
+        isNull(cloudChat.workspaceId)
+      )
+    )
+}
 
 export const runnerWorkspaces = (db: CloudDatabase, box: SecretBox) => {
   const get = async (userId: string, id: string, sandboxId: string) => {
@@ -64,17 +83,7 @@ export const runnerWorkspaces = (db: CloudDatabase, box: SecretBox) => {
       if (!placed) return
       const devices = [...(sandbox.previousDeviceIds ?? [])]
       if (deviceId) devices.push(deviceId)
-      if (devices.length)
-        await tx
-          .update(cloudChat)
-          .set({ workspaceId })
-          .where(
-            and(
-              eq(cloudChat.userId, userId),
-              inArray(cloudChat.deviceId, devices),
-              isNull(cloudChat.workspaceId)
-            )
-          )
+      await assignChats(tx, userId, workspaceId, devices)
     })
     const placed = await get(userId, workspaceId, sandbox.id)
     if (!placed) throw conflict()
@@ -195,5 +204,8 @@ export const runnerWorkspaces = (db: CloudDatabase, box: SecretBox) => {
     }
     throw new SandboxFailure(409, "This checkpoint belongs to a Cloud workspace")
   }
-  return { get, attach, rememberBranch, beginReplacement, beginRestore, guardArchive }
+  const attachChats = (userId: string, workspaceId: string, deviceId: string) =>
+    assignChats(db, userId, workspaceId, [deviceId])
+
+  return { get, attach, attachChats, rememberBranch, beginReplacement, beginRestore, guardArchive }
 }

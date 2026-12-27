@@ -1,11 +1,16 @@
 import { EventEnvelope, TranscriptPage } from "@codevisor/api"
-import { toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
-import { cloudChat, runnerWorkspace, sandboxRecord } from "@codevisor/cloud-db/schema"
+import { chatAddress, chatCipher, toBase64Url } from "@codevisor/cloud-crypto/chat-cipher"
+import {
+  cloudChat,
+  cloudChatItem,
+  runnerWorkspace,
+  sandboxRecord
+} from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
 import { Schema } from "effect"
 import { it, expect } from "vitest"
 
-import { finishTurn, nextCommand, sessionClient } from "./chat-command-test-support.js"
+import { finishTurn, nextCommand, sessionClient, rawKey } from "./chat-command-test-support.js"
 import { devLogin, connectMachine } from "./cloud-test-support.js"
 import { testDb } from "./database-test-support.js"
 
@@ -102,7 +107,7 @@ it("keeps queue edits, delivery and event replay consistent while a turn runs", 
   expect((await request("queue", { action: "edit", id: "a", text: " " })).status).toBe(400)
   expect(
     (await request("queue", { action: "edit", id: "a", text: "invalid", attachments: [{}] })).status
-  ).toBe(422)
+  ).toBe(400)
   await send("b")
   await send("c")
   expect(await call("queue")).toMatchObject([{ id: "a", sessionId: id }, { id: "b" }, { id: "c" }])
@@ -150,4 +155,79 @@ it("persists Codex settings for the same session and rejects other devices", asy
   expect(await call("open", { session })).toMatchObject({
     session: { configSelections: { model: "gpt-test", effort: "high" } }
   })
+})
+
+it("delivers attachment-only turns and queue edits without embedding image data", async () => {
+  const machine = await connectMachine(await devLogin(), "images")
+  const { id, call, project, session } = sessionClient(machine)
+  await call("open", { session, project })
+  const image = {
+    fileId: crypto.randomUUID(),
+    name: "picture.png",
+    kind: "image",
+    mimeType: "image/png",
+    sizeBytes: 1000
+  }
+  await call("prompt", { text: "", attachments: [{ ...image, data: "should be discarded" }] })
+  expect((await nextCommand(machine)).command).toMatchObject({ text: "", attachments: [image] })
+  const transcript = Schema.decodeUnknownSync(TranscriptPage)(await call("transcript"))
+  expect(JSON.stringify(transcript)).toContain(image.fileId)
+  expect(JSON.stringify(transcript)).not.toContain("should be discarded")
+  await call("prompt", { messageId: "later", text: "queued" })
+  await call("queue", { action: "edit", id: "later", text: "", attachments: [image] })
+  await finishTurn(machine, id)
+  expect((await nextCommand(machine)).command).toMatchObject({
+    promptId: "later",
+    text: "",
+    attachments: [image]
+  })
+})
+
+it("pages through a thousand image references with no object store configured", async () => {
+  const machine = await connectMachine(await devLogin(), "image page")
+  const { id, call, session, project } = sessionClient(machine)
+  await call("open", { session, project })
+  const cipher = await chatCipher(rawKey)
+  const updatedAt = new Date().toISOString()
+  const rows = await Promise.all(
+    Array.from({ length: 32 }, async (_, position) => {
+      const itemId = crypto.randomUUID()
+      const attachments = Array.from({ length: 32 }, () => ({
+        fileId: crypto.randomUUID(),
+        name: "item.png",
+        mimeType: "image/png",
+        kind: "image",
+        sizeBytes: 5000000
+      }))
+      const item = {
+        id: itemId,
+        sessionId: id,
+        sequence: position,
+        role: "user",
+        text: "",
+        createdAt: updatedAt,
+        updatedAt,
+        isGenerating: false,
+        hasDetails: false,
+        attachments,
+        revision: 1
+      }
+      const rendered = await cipher.seal(chatAddress(id, "rendered", itemId), JSON.stringify(item))
+      return {
+        chatId: id,
+        itemId,
+        position,
+        role: "user",
+        status: "done",
+        revision: 1,
+        renderable: true,
+        updatedAt,
+        rendered,
+        sealed: rendered
+      }
+    })
+  )
+  await testDb().insert(cloudChatItem).values(rows)
+  const result = Schema.decodeUnknownSync(TranscriptPage)(await call("transcript"))
+  expect(result.items.flatMap((item) => item.attachments ?? [])).toHaveLength(1024)
 })

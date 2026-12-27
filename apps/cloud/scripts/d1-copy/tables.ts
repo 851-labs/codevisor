@@ -53,6 +53,7 @@ const postgresOnlyTables = new Set([
   "sandbox_profile",
   "sandbox_archive",
   "sandbox_archive_part",
+  "runner_file",
   "sandbox_setup_log",
   "runner_workspace",
   "cloud_chat",

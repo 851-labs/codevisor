@@ -1,6 +1,5 @@
 import type { SandboxAdapter, SandboxProviderId } from "@codevisor/sandboxes/core"
 
-import { transcriptBackups } from "../chats/transcript-backups.js"
 import type { CloudEnv } from "../env.js"
 import type { ArchiveObjects } from "./archive-parts.js"
 import { SandboxFailure } from "./errors.js"
@@ -23,7 +22,6 @@ export interface SandboxRuntime {
 }
 
 export interface SandboxServices {
-  readonly transcripts?: ReturnType<typeof transcriptBackups> | undefined
   readonly store: SandboxStore
   readonly runtime: SandboxRuntime
   readonly adapter: (id: SandboxProviderId) => SandboxAdapter | undefined
@@ -47,9 +45,6 @@ export const sandboxServices = (env: CloudEnv): SandboxServices => {
   }
   const box = boxFor(env.SANDBOX_SECRETS_KEY)
   return {
-    transcripts: runtime.archiveObjects
-      ? transcriptBackups(env.DB, runtime.archiveObjects, box)
-      : undefined,
     store: sandboxStore(env.DB, box, runtime.clock.now),
     runtime,
     adapter: (id) => runtime.adapters.find((adapter) => adapter.definition.id === id)

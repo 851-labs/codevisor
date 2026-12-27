@@ -1,6 +1,7 @@
 import {
   AgentRuntimeError,
   type AgentRuntimeService,
+  type PromptAttachmentInput,
   type HarnessAccountContext,
   type ToolGatewayConfig,
   type RuntimeEventSink
@@ -8,6 +9,7 @@ import {
 import {
   runnerChatCommandId,
   type RunnerChatCommand,
+  type AttachmentRef,
   type RunnerChatRecovery
 } from "@codevisor/api"
 import { HttpFailure } from "@codevisor/machine-routes"
@@ -17,6 +19,9 @@ import type { ChatBinding, ChatBindings } from "./chat-bindings.js"
 import { chatHandoff } from "./chat-handoff.js"
 
 export interface ChatCommandsOptions {
+  readonly attachments?:
+    | ((refs: ReadonlyArray<AttachmentRef>) => Promise<ReadonlyArray<PromptAttachmentInput>>)
+    | undefined
   readonly account?:
     | ((binding: ChatBinding, chatId: string) => Promise<HarnessAccountContext>)
     | undefined
@@ -55,6 +60,7 @@ type Prompt = Extract<RunnerChatCommand, { type: "prompt" }>
 
 export const makeChatCommands = ({
   account,
+  attachments,
   tools,
   forget,
   runtime,
@@ -127,10 +133,13 @@ export const makeChatCommands = ({
     chatId: string,
     agentSessionId: string,
     promptId: string,
-    text: string
+    text: string,
+    files: ReadonlyArray<PromptAttachmentInput>
   ): void => {
     bindings.set(chatId, { ...bound(chatId), promptId })
-    const turn = Effect.runPromise(runtime.prompt(agentSessionId, { text }))
+    const turn = Effect.runPromise(
+      runtime.prompt(agentSessionId, { text, ...(files.length ? { attachments: files } : {}) })
+    )
       .then(
         () => undefined,
         (cause: unknown) => log(`Chat ${chatId}'s turn failed: ${messageOf(cause)}`)
@@ -173,7 +182,15 @@ export const makeChatCommands = ({
       return
     }
     if (command.type === "prompt") {
-      const opened = await openForPrompt(chatId, command).catch(async (cause: unknown) => {
+      const open = async () => {
+        const refs = command.attachments ?? []
+        if (refs.length && !attachments) throw new HttpFailure(422, "Attachments unavailable")
+        const opened = await openForPrompt(chatId, command)
+        if (!opened) return undefined
+        const files = refs.length && attachments ? attachments(refs) : []
+        return { ...opened, files: await files }
+      }
+      const opened = await open().catch(async (cause: unknown) => {
         log(`Opening chat ${chatId} failed: ${messageOf(cause)}`)
         await sink(chatId)({
           kind: "session.error",
@@ -187,7 +204,8 @@ export const makeChatCommands = ({
         })
         return undefined
       })
-      if (opened) runTurn(chatId, opened.agentSessionId, command.promptId, opened.text)
+      if (opened)
+        runTurn(chatId, opened.agentSessionId, command.promptId, opened.text, opened.files)
       return
     }
     const agentSessionId = await loaded(chatId)

@@ -11,6 +11,7 @@ import { renderTouchedItems } from "./chat-render.js"
 import { saveTurnState } from "./chat-routes.js"
 import { loadSession, type SessionAccess } from "./machine-session.js"
 import { postgresChatRows } from "./postgres-chat-rows.js"
+import { promptAttachments } from "./prompt-attachments.js"
 
 const id = z.string().min(1).max(200)
 const change = z.discriminatedUnion("action", [
@@ -18,11 +19,8 @@ const change = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("edit"),
     id,
-    text: z
-      .string()
-      .max(1_000_000)
-      .refine((text) => !!text.trim()),
-    attachments: z.array(z.unknown()).optional()
+    text: z.string().max(1_000_000),
+    attachments: promptAttachments.optional()
   }),
   z.object({ action: z.literal("reorder"), queueItemIds: z.array(id) }),
   z.object({ action: z.literal("send-now"), id })
@@ -69,8 +67,8 @@ const applyChange = async (
       .where(selected)
     return
   }
-  if (edit.attachments?.length)
-    throw new SandboxFailure(422, "The runner can't send attachments yet")
+  if (!edit.text.trim() && !(edit.attachments ?? current.attachments)?.length)
+    throw new SandboxFailure(400, "Empty prompt")
   const body = {
     text: edit.text,
     origin: current.origin,
