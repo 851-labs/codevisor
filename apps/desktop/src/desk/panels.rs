@@ -2,7 +2,8 @@ use super::{Desk, inspect::Details};
 use crate::profile::ServerState;
 use desktop_ui::column;
 use gpui::{
-    Context, Div, DragMoveEvent, EntityId, Render, Stateful, Window, div, prelude::*, px, rgba,
+    BoxShadow, Context, Div, DragMoveEvent, EntityId, Render, Stateful, Window, black, div,
+    prelude::*, px,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,25 +251,29 @@ impl Desk {
         let panel = match side {
             Sidebar => self.sidebar(270., window, cx),
             Inspector => self.inspector_panel(self.inspector.as_ref()?, 300., cx),
-        };
+        }
+        .rounded(px(12.))
+        .shadow(vec![
+            BoxShadow::new(px(0.), px(6.), black().opacity(0.22)).blur_radius(px(18.)),
+        ])
+        .overflow_hidden();
+
         let backdrop = div()
             .id("drawer-backdrop")
             .absolute()
             .inset_0()
             .occlude()
-            .bg(rgba(0x0000001f))
+            .bg(black().opacity(0.12))
             .on_click(cx.listener(|this, _, window, cx| this.close_drawer(window, cx)));
+        let inset = px(8.);
         let content = div()
             .id("drawer-content")
             .absolute()
-            .top(px(8.))
-            .bottom(px(8.))
-            .when(side == Sidebar, |d| d.left(px(8.)))
-            .when(side == Inspector, |d| d.right(px(8.)))
+            .top(inset)
+            .bottom(inset)
+            .when(side == Sidebar, |d| d.left(inset))
+            .when(side == Inspector, |d| d.right(inset))
             .occlude()
-            .rounded(px(12.))
-            .shadow_lg()
-            .overflow_hidden()
             .child(panel);
         Some(div().absolute().inset_0().child(backdrop).child(content))
     }

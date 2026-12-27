@@ -1,0 +1,124 @@
+namespace codevisor
+
+priv fn sample_document(id: str) -> Tab {
+    Tab { id: id.clone(), title: "Document ${id}", kind: "file", folder: "tree:1", format: "md" }
+}
+
+priv fn document_client() -> State {
+    let main = Tab { id: "chat", title: "Chat", folder: "tree:1" }
+    let ws = Workspace { id: "w", name: "Workspace", project: "Docs", home: .Some(move main), tabs: [sample_document("file:one")] }
+    let s = State { workspace: .Some(0), navigation: Navigation { workspaces: [move ws] } }
+    request(mut s)
+    move s
+}
+
+test "previews reuse their slot without displacing a kept or server file" {
+    let s = document_client()
+    assert open_document(mut s, sample_document("preview:2"), .Preview, false)
+    assert s.tab == .Some(1)
+    assert s.navigation.workspaces[0].tabs[1].temporary
+    assert open_document(mut s, sample_document("file:one"), .Preview, false)
+    assert s.tab == .Some(0) && !s.navigation.workspaces[0].tabs[0].temporary
+    assert open_document(mut s, sample_document("preview:3"), .Preview, false)
+    assert s.tab == .Some(1) && s.reader.wanted == "preview:3"
+    assert s.navigation.workspaces[0].tabs.len() == 2
+    keep_document(mut s, "other", "preview:3")
+    keep_document(mut s, "w", "preview:2")
+    assert s.navigation.workspaces[0].tabs[1].temporary
+    keep_document(mut s, "w", "preview:3")
+    assert open_document(mut s, sample_document("preview:2"), .Preview, false)
+    assert s.tab == .Some(2) && s.reader.wanted == "preview:2"
+    assert s.navigation.workspaces[0].tabs[1].id == "preview:3"
+    assert !s.navigation.workspaces[0].tabs[1].temporary
+}
+
+test "explicitly opening a preview promotes it without reloading or losing Markdown rendering" {
+    let s = document_client()
+    assert open_document(mut s, sample_document("preview:2"), .Preview, false)
+    s.reader.reply = .Some(Reply { route: "preview:2", ok: true, document: .Some("# Abc") })
+    toggle_preview(mut s, "preview:2")
+    let generation = s.generation
+    assert open_document(mut s, sample_document("preview:2"), .Keep, false)
+    assert previewing(s) && s.generation == generation
+    assert !s.navigation.workspaces[0].tabs[1].temporary
+    let foreign = sample_document("preview:3")
+    foreign.folder = "other"
+    assert !open_document(mut s, move foreign, .Preview, false)
+    assert s.reader.wanted == "preview:2"
+    assert open_document(mut s, sample_document("preview:4"), .Preview, false)
+    assert s.tab == .Some(2)
+}
+
+test "a late preview reply cannot replace its successor or a reopened file" {
+    let s = document_client()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    assert open_document(mut s, sample_document("preview:2"), .Preview, false)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "preview:2"
+    assert open_document(mut s, sample_document("preview:3"), .Preview, false)
+    assert s.reader.pending && s.reader.superseded
+    assert replies.try_send(Reply { route: "preview:2", ok: true, document: .Some("Old") }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .None
+    assert requests.try_recv() is .Ok(next) && next == "preview:3"
+    close_document(mut s, "w", "preview:3", mut cmds)
+    assert s.reader.wanted == "file:one"
+    assert open_document(mut s, sample_document("preview:3"), .Preview, false)
+    assert replies.try_send(Reply { route: "preview:3", ok: true, document: .Some("Older") }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(fresh) && fresh == "preview:3"
+    assert s.reader.reply is .None
+    assert replies.try_send(Reply { route: "preview:3", ok: true, document: .Some("Latest") }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(page) && page.document is .Some(text) && text == "Latest"
+}
+
+test "Command W and inactive file close preserve the surviving tab and draft" {
+    let s = document_client()
+    s.drafts = [ChatDraft { route: "chat", field: Prompt.new("Stay here") }]
+    let cmds = ui.Cmds.new<Msg>()
+    assert open_document(mut s, sample_document("preview:3"), .Keep, false)
+    assert open_document(mut s, sample_document("preview:4"), .Keep, false)
+    let generation = s.generation
+    close_document(mut s, "wrong", "preview:3", mut cmds)
+    close_document(mut s, "w", "unknown", mut cmds)
+    assert s.navigation.workspaces[0].tabs.len() == 3
+    close_document(mut s, "w", "preview:3", mut cmds)
+    assert s.tab == .Some(1) && s.generation == generation && s.reader.wanted == "preview:4"
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert s.tab == .Some(0) && s.reader.wanted == "file:one"
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert s.tab is .None && s.reader.wanted == "chat"
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "Stay here"
+}
+
+test "a file tab shows its close affordance only on hover and closes without activating" {
+    let s = document_client()
+    assert open_document(mut s, sample_document("preview:2"), .Preview, false)
+    let generation = s.generation
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let row = workspace_list_id(s).child("file:one")
+    let close = row.child("tab").child("close").child("button")
+    let .Some(box) = scene.rect_of(row) else { assert false; return }
+    assert scene.rect_of(close) is .None
+    scene.input_with(mut s, .Move { x: box.x + 34.0, y: box.y + 12.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(button) = scene.rect_of(close) else { assert false; return }
+    assert button.w == 16.0 && button.x + button.w == box.x + box.w - 10.0
+    let x = button.x + 8.0
+    let y = button.y + 8.0
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert s.generation == generation && s.reader.wanted == "preview:2"
+    assert s.tab == .Some(0) && s.navigation.workspaces[0].tabs.len() == 1
+}

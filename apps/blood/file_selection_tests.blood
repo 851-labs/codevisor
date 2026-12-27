@@ -1,0 +1,176 @@
+namespace codevisor
+
+priv fn selection_row(id: str) -> FileRow {
+    FileRow { tab: Tab { id: id.clone(), title: "Source", kind: "file" }, depth: 0 }
+}
+
+priv fn selection_rows(ids: Vec<str>) -> Vec<FileRow> {
+    let rows = Vec.new<FileRow>()
+    for id in ids { rows.push(selection_row(id)) }
+    move rows
+}
+
+priv fn expect_file_selection(sel: FileSelection, ids: Vec<str>, cursor: str, anchor: str) {
+    assert sel.selected.len() == ids.len()
+    for id in ids { assert file_selected(sel, id) }
+    assert sel.cursor == cursor
+    assert sel.anchor == anchor
+}
+
+test "toggling discontiguous files removes only the targeted file" {
+    let sel = FileSelection {}
+    expect_file_selection(sel, [], "", "")
+
+    select_file(mut sel, "b")
+    toggle_file(mut sel, "d")
+    expect_file_selection(sel, ["b", "d"], "d", "d")
+    assert !file_selected(sel, "c")
+
+    toggle_file(mut sel, "b")
+    expect_file_selection(sel, ["d"], "b", "b")
+    assert !file_selected(sel, "b")
+}
+
+test "a visible file toggled off remains the anchor even with no selection" {
+    let sel = FileSelection {}
+    let rows = selection_rows(["a", "b", "c"])
+    select_file(mut sel, "b")
+    toggle_file(mut sel, "b")
+    retain_files(mut sel, rows)
+    expect_file_selection(sel, [], "b", "b")
+
+    assert move_file_selection(mut sel, rows, .Down, true)
+    expect_file_selection(sel, ["b", "c"], "c", "b")
+}
+
+test "shift replaces discontiguous files with an inclusive range in either direction" {
+    let sel = FileSelection {}
+    let rows = selection_rows(["z", "a", "m", "b", "x"])
+    select_file(mut sel, "z")
+    toggle_file(mut sel, "m")
+
+    extend_files(mut sel, rows, "x")
+    expect_file_selection(sel, ["m", "b", "x"], "x", "m")
+    extend_files(mut sel, rows, "z")
+    expect_file_selection(sel, ["z", "a", "m"], "z", "m")
+}
+
+test "shift without an anchor selects each destination without creating an anchor" {
+    let sel = FileSelection {}
+    let rows = selection_rows(["a", "b", "c"])
+    extend_files(mut sel, rows, "b")
+    expect_file_selection(sel, ["b"], "b", "")
+    assert move_file_selection(mut sel, rows, .Down, true)
+    expect_file_selection(sel, ["c"], "c", "")
+}
+
+test "a missing range endpoint falls back to plain selection of the target" {
+    let sel = FileSelection {}
+    let rows = selection_rows(["a", "b"])
+    select_file(mut sel, "a")
+    extend_files(mut sel, rows, "gone")
+    expect_file_selection(sel, ["gone"], "gone", "gone")
+
+    extend_files(mut sel, rows, "b")
+    expect_file_selection(sel, ["b"], "b", "b")
+}
+
+test "pruning the cursor keeps the anchor for the next shift move in visible order" {
+    let sel = FileSelection {}
+    let rows = selection_rows(["a", "b", "c", "d", "e"])
+    select_file(mut sel, "b")
+    extend_files(mut sel, rows, "d")
+
+    let visible = selection_rows(["e", "b", "a"])
+    retain_files(mut sel, visible)
+    expect_file_selection(sel, ["b"], "", "b")
+    assert move_file_selection(mut sel, visible, .Down, true)
+    expect_file_selection(sel, ["e", "b"], "e", "b")
+}
+
+test "pruning the anchor keeps the cursor and only surviving ids across a reorder" {
+    let sel = FileSelection {}
+    select_all_files(mut sel, selection_rows(["a", "b", "c", "d"]))
+    retain_files(mut sel, selection_rows(["d", "new", "b"]))
+    expect_file_selection(sel, ["d", "b"], "d", "")
+
+    retain_files(mut sel, [])
+    expect_file_selection(sel, [], "", "")
+}
+
+test "movement enters at the directional edge and stops without wrapping" {
+    let sel = FileSelection {}
+    let rows = selection_rows(["a", "b", "c"])
+    assert move_file_selection(mut sel, rows, .Down, false)
+    assert !move_file_selection(mut sel, rows, .Up, false)
+    expect_file_selection(sel, ["a"], "a", "a")
+
+    select_file(mut sel, "gone")
+    assert move_file_selection(mut sel, rows, .Up, false)
+    assert !move_file_selection(mut sel, rows, .Down, true)
+    expect_file_selection(sel, ["c"], "c", "c")
+}
+
+test "shift arrows grow and shrink the range across its original anchor" {
+    let sel = FileSelection {}
+    let rows = selection_rows(["a", "b", "c", "d"])
+    select_file(mut sel, "b")
+    assert move_file_selection(mut sel, rows, .Down, true)
+    assert move_file_selection(mut sel, rows, .Down, true)
+    expect_file_selection(sel, ["b", "c", "d"], "d", "b")
+
+    assert move_file_selection(mut sel, rows, .Up, true)
+    expect_file_selection(sel, ["b", "c"], "c", "b")
+    assert move_file_selection(mut sel, rows, .Up, true)
+    expect_file_selection(sel, ["b"], "b", "b")
+    assert move_file_selection(mut sel, rows, .Up, true)
+    expect_file_selection(sel, ["a", "b"], "a", "b")
+}
+
+test "select all spans the tree until a plain arrow reaches a neighbor" {
+    let sel = FileSelection {}
+    let rows = selection_rows(["a", "b", "c"])
+    select_file(mut sel, "gone")
+    select_all_files(mut sel, rows)
+    assert !move_file_selection(mut sel, rows, .Down, false)
+    expect_file_selection(sel, ["a", "b", "c"], "c", "a")
+
+    assert move_file_selection(mut sel, rows, .Up, false)
+    expect_file_selection(sel, ["b"], "b", "b")
+}
+
+test "empty rows leave movement unhandled and select all clears the selection" {
+    let sel = FileSelection {}
+    select_file(mut sel, "a")
+    assert !move_file_selection(mut sel, [], .Up, true)
+    expect_file_selection(sel, ["a"], "a", "a")
+
+    select_all_files(mut sel, [])
+    expect_file_selection(sel, [], "", "")
+}
+
+test "a single visible row can be entered from below but has no neighbors" {
+    let sel = FileSelection {}
+    let rows = selection_rows(["only"])
+    assert move_file_selection(mut sel, rows, .Up, false)
+    assert !move_file_selection(mut sel, rows, .Up, true)
+    assert !move_file_selection(mut sel, rows, .Down, false)
+    expect_file_selection(sel, ["only"], "only", "only")
+}
+
+test "a full tree still allows removing and reselecting a file at the row limit" {
+    let sel = FileSelection {}
+    let rows = Vec.new<FileRow>()
+    for i in 0..1024 { rows.push(selection_row("file:${i}")) }
+    select_all_files(mut sel, rows)
+    assert sel.selected.len() == 1024
+    assert sel.anchor == "file:0" && sel.cursor == "file:1023"
+
+    toggle_file(mut sel, "extra")
+    assert !file_selected(sel, "extra")
+    toggle_file(mut sel, "file:512")
+    assert !file_selected(sel, "file:512")
+    toggle_file(mut sel, "file:512")
+    assert file_selected(sel, "file:512")
+    assert sel.selected.len() == 1024
+}
