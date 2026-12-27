@@ -1,0 +1,99 @@
+namespace codevisor
+
+fn sections(panel: FilesPanel, mut v: ui.View<Msg>) {
+    v.row("sections", ui.Box { h: .Fixed(44.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), justify: .Center }) { mut v =>
+        if panel.leading {
+            section_button(panel, .Info, "Info", "info.circle", 62.0, mut v)
+            section_button(panel, .Harness, "Harness", "sparkle", 78.0, mut v)
+            section_button(panel, .Machine, "Machine", "desktopcomputer", 78.0, mut v)
+        }
+        v.row("scroll", ui.Box { w: .Fixed(22.0), h: .Fixed(27.0), align: .Center, justify: .Center }) { mut v =>
+            v.on_click(.ScrollSections)
+            v.describe_click_label(if panel.leading { "More inspector sections" } else { "Previous inspector sections" })
+            symbol(mut v, "arrow", if panel.leading { "chevron.right" } else { "chevron.left" }, 10.0, 12.0, 0x343434)
+        }
+        if !panel.leading {
+            v.space()
+            section_button(panel, .Media, "Media", "photo.on.rectangle", 68.0, mut v)
+            section_button(panel, .Links, "Links", "link", 66.0, mut v)
+            section_button(panel, .Files, "Files", "folder", 64.0, mut v)
+        }
+    }
+}
+
+priv fn section_button(panel: FilesPanel, section: Section, title: str, glyph: str, width: f32, mut v: ui.View<Msg>) {
+    let active = panel.section == section
+    let style = v.style(if active { ui.Style { bg: .Some(ink(0xf2f3f4)), ..glass(13.5) } } else { ui.Style {} })
+    let color: u32 = if active { 0x000000 } else { 0x878787 }
+    v.row(title, ui.Box { w: .Fixed(width), h: .Fixed(27.0), gap: 4.0, align: .Center, justify: .Center, style }) { mut v =>
+        v.on_click(if active && section == .Files { Msg.ReloadFiles } else { Msg.Inspect { section } })
+        v.describe_click_label(title)
+        symbol(mut v, "icon", glyph, 11.0, 14.0, color)
+        label(mut v, "label", title, 11.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, color)
+    }
+}
+
+fn workspace_summary(s: State, width: f32, mut v: ui.View<Msg>) {
+    let .Some(i) = s.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    v.col("overview", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
+        if s.files_panel.section == .Info {
+            compact(mut v, "workspace", w.name, 14.0, ui.FACE_SEMIBOLD, width - 28.0, 0x242424)
+            compact(mut v, "project", w.project, 13.0, ui.FACE_REGULAR, width - 28.0, 0x757575)
+            compact(mut v, "handle", w.handle, 13.0, ui.FACE_REGULAR, width - 28.0, 0x757575)
+        } else if s.files_panel.section == .Machine {
+            symbol(mut v, "symbol", s.navigation.symbol, 22.0, 26.0, 0x757575)
+            compact(mut v, "machine", s.navigation.machine, 14.0, ui.FACE_SEMIBOLD, width - 28.0, 0x242424)
+            compact(mut v, "checkout", s.navigation.checkout, 13.0, ui.FACE_REGULAR, width - 28.0, 0x757575)
+        } else if s.reader.reply is .Some(reply) && !reply.harness.is_empty() {
+            if harness_index(s, reply.harness) is .Some(index) {
+                v.image("harness", ui.Size { w: 24.0, h: 24.0 }, s.icons[index])
+            }
+            compact(mut v, "name", reply.harness, 14.0, ui.FACE_SEMIBOLD, width - 28.0, 0x242424)
+            compact(mut v, "model", reply.model, 13.0, ui.FACE_REGULAR, width - 28.0, 0x757575)
+            compact(mut v, "reasoning", reply.effort, 13.0, ui.FACE_REGULAR, width - 28.0, 0x757575)
+        } else {
+            label(mut v, "empty", "No active harness", 13.0, ui.FACE_REGULAR, 0x757575)
+        }
+    }
+}
+
+fn gallery(p: FilesPanel, width: f32, mut v: ui.View<Msg>) {
+    let media = p.section == .Media
+    if p.gallery.is_empty() {
+        v.col("status", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 9.0 }) { mut v =>
+            if !p.read.wanted.is_empty() {
+                label(mut v, "progress", "Loading…", 13.0, ui.FACE_REGULAR, 0x757575)
+            } else if p.failed || p.more {
+                label(mut v, "warning", "Preview unavailable", 13.0, ui.FACE_REGULAR, 0x757575)
+                v.row("retry", ui.Box.hug()) { mut v =>
+                    v.on_click(.ReloadFiles)
+                    v.describe_click_label("Try Again")
+                    label(mut v, "action", "Try Again", 13.0, ui.FACE_MEDIUM, 0x007aff)
+                }
+            } else {
+                if media {
+                    empty_state(mut v, "photo.on.rectangle", "No Media", "Images and videos shared or captured in this workspace's chats appear here.", width)
+                } else {
+                    empty_state(mut v, "link", "No Links", "Links mentioned in this workspace's chats appear here.", width)
+                }
+            }
+        }
+        return
+    }
+    let name = if media { "media" } else { "links" }
+    v.scroll("${name}:${p.root}", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        for i in 0..p.gallery.len() {
+            let entry = p.gallery[i]
+            v.row(entry.id, ui.Box { h: .Fixed(42.0), gap: 8.0, align: .Center }) { mut v =>
+                let glyph = if entry.kind == "link" { "link" } else if entry.kind == "video" { "video" } else { "photo" }
+                symbol(mut v, "symbol", glyph, 14.0, 20.0, 0x777777)
+                v.col("text", ui.Box { gap: 3.0 }) { mut v =>
+                    compact(mut v, "title", entry.title, 13.0, ui.FACE_MEDIUM, width - 52.0, 0x242424)
+                    compact(mut v, "detail", entry.detail, 11.0, ui.FACE_REGULAR, width - 52.0, 0x777777)
+                }
+            }
+        }
+        if p.more { label(mut v, "more", "Showing a partial preview", 12.0, ui.FACE_REGULAR, 0x777777) }
+    }
+}

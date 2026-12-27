@@ -9,6 +9,7 @@ namespace codevisor
     detail: str = ""
     art: u64 = 0
     format: str = ""
+    folder: str = ""
 }
 @derive(std.Json) struct Workspace {
     id: str

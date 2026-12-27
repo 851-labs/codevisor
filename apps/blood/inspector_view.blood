@@ -1,0 +1,53 @@
+namespace codevisor
+
+fn files_panel(s: State, width: f32, mut v: ui.View<Msg>) {
+    let side = v.style(ui.Style { bg: .Some(ink(0xecedee)), clip_children: true })
+    v.col("inspector", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(52.0), align: .Center, pad: ui.Insets.xy(7.0, 0.0) }) { mut v =>
+            if width > 260.0 { v.spacer("traffic", .Fixed(88.0), .Fill) }
+            panel_button(mut v, true)
+        }
+        sections(s.files_panel, mut v)
+        match s.files_panel.section {
+            .Files => file_list(s, width, mut v)
+            .Media | .Links => gallery(s.files_panel, width, mut v)
+            _ => workspace_summary(s, width, mut v)
+        }
+    }
+}
+
+priv fn file_list(s: State, width: f32, mut v: ui.View<Msg>) {
+    v.scroll(s.files_panel.root, ui.Box { h: .Fill, pad: ui.Insets.xy(8.0, 5.0) }) { mut v =>
+        for i in 0..s.files_panel.rows.len() {
+            file_row(s.files_panel.rows[i], i, s, width, mut v)
+        }
+        if s.files_panel.failed {
+            label(mut v, "error", "Folder unavailable", 12.0, ui.FACE_REGULAR, 0x777777)
+        } else if !s.files_panel.read.wanted.is_empty() {
+            label(mut v, "loading", "Loading files…", 12.0, ui.FACE_REGULAR, 0x777777)
+        } else if s.files_panel.truncated {
+            label(mut v, "limit", "Preview limit reached", 12.0, ui.FACE_REGULAR, 0x777777)
+        } else if s.files_panel.rows.is_empty() {
+            label(mut v, "empty", "No files", 12.0, ui.FACE_REGULAR, 0x777777)
+        }
+    }
+}
+
+priv fn file_row(row: FileRow, i: u64, s: State, width: f32, mut v: ui.View<Msg>) {
+    let active = s.reader.wanted == row.tab.id
+    let style = selection(mut v, active)
+    let inset = 4.0 + std.num.min(112.0, row.depth.to_f32() * 14.0)
+    v.row(row.tab.id, ui.Box { h: .Fixed(23.0), pad: ui.Insets { left: inset }, gap: 4.0, align: .Center, style }) { mut v =>
+        v.on_click(.FileEntry { index: i, id: row.tab.id.clone(), compact: width > 260.0 })
+        v.describe_click_label(row.tab.title)
+        if row.tab.kind == "folder" {
+            let arrow = if row.expanded { "chevron.down" } else { "chevron.right" }
+            symbol(mut v, "arrow", arrow, 10.0, 12.0, 0x888888)
+            symbol(mut v, "folder", "folder.fill", 15.0, 17.0, 0x56baf2)
+        } else {
+            v.spacer("start", .Fixed(11.0), .Fill)
+            file_symbol(row.tab, s, 16.0, mut v)
+        }
+        compact(mut v, "title", row.tab.title, 13.0, ui.FACE_REGULAR, width - 62.0 - inset, 0x000000)
+    }
+}

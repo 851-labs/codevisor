@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { conversation } from "./conversation.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRoute, documentTab, documentRequest, documentReply } from "./documents.mjs"
+import { chatCheckout, Inspector } from "./inspector.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 
 function validId(value) {
@@ -216,7 +217,8 @@ export function projectNavigation(info, navigation) {
           workspaceId: w.id,
           projectId: w.projectId,
           workspaceCreated: w.createdAt,
-          pane: pane.id
+          pane: pane.id,
+          ...chatCheckout(pane, session, w, checkouts)
         })
         const chat = {
           id,
@@ -291,6 +293,7 @@ export async function worktree(repo) {
     throw new Error("Machine changed while loading workspaces")
   const { routes, ...view } = projectNavigation(after, navigation)
   view.workspaces = groupedWorkspaces(view.workspaces, sections)
+  const inspector = new Inspector(view.workspaces, routes)
   async function checkMachine() {
     const observed = worktreeRecord(repo)
     if (
@@ -316,6 +319,14 @@ export async function worktree(repo) {
       const reply = models()
       if (!reply.waiting && reply.ok) await checkMachine()
       return reply
+    }
+    if (/^(?:tree|preview|media|links):/.test(id)) {
+      await checkMachine()
+      const fresh = projectNavigation(after, await read(record.port, "navigation"))
+      const route = inspector.request(id, fresh.routes)
+      const result = await read(record.port, route)
+      await checkMachine()
+      return inspector.reply(id, result)
     }
     const expected = routes.get(id)
     if (!expected) throw new Error("Unknown workspace tab")

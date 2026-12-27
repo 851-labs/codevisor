@@ -95,13 +95,18 @@ impl Inspector {
             .gap(px(10.))
             .text_size(px(12.));
         if cards.is_empty() && self.errors.is_empty() {
-            let (name, glyph) = self.tab.label();
+            let (name, symbol, glyph) = self.tab.label();
             let message = if self.loading.is_empty() {
                 "No data available."
             } else {
                 "Loading…"
             };
-            view = view.child(hint(name, message, glyph, cx));
+            view = view.child(empty_state(
+                name,
+                message,
+                desktop_ui::system_icon(symbol, glyph, 48).points(37),
+                cx,
+            ));
         }
         view = view.children(cards);
         for (key, error) in &self.errors {
@@ -160,22 +165,6 @@ impl Render for Inspector {
             .bg(cx.theme().sidebar)
             .text_color(cx.theme().sidebar_foreground)
             .child(self.tab_bar(window, cx))
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .min_h_0()
-                    .flex_1()
-                    .child(body)
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(1.))
-                            .bg(cx.theme().border),
-                    ),
-            )
+            .child(div().relative().w_full().min_h_0().flex_1().child(body))
     }
 }

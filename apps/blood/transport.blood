@@ -16,6 +16,8 @@ namespace codevisor
     document: Option<str> = .None
     catalog: Vec<Provider> = []
     waiting: bool = false
+    entries: Vec<Tab> = []
+    truncated: bool = false
 }
 
 fn packet() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
@@ -53,13 +55,26 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
         window.run_with(mut scene, mut state, 16, draw, |mut s, move m, move cmds| {
             let tick = m is .Poll
             let next = on(mut s, move m, move cmds)
-            pump(mut s.reader, requests, replies, tick, mut next)
-            finish_catalog(mut s, mut next)
+            read_views(mut s, requests, replies, tick, mut next)
             move next
         })
         requests.close()
         replies.close()
         let _ = std.tasks.Task.join_ok(move worker)
+    }
+}
+
+fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.files_panel.read.pending {
+        pump(mut s.files_panel.read, requests, replies, tick, mut cmds)
+        finish_files(mut s.files_panel)
+        if s.files_panel.read.pending { return }
+    }
+    pump(mut s.reader, requests, replies, tick, mut cmds)
+    finish_catalog(mut s, mut cmds)
+    if !s.reader.pending {
+        pump(mut s.files_panel.read, requests, replies, false, mut cmds)
+        finish_files(mut s.files_panel)
     }
 }
 
@@ -75,6 +90,7 @@ fn request(mut s: State) {
     s.reader.wanted = ""
     s.reader.reply = .None
     defer switch_draft(mut s)
+    defer sync_files(mut s)
     if s.bots { return }
     let .Some(i) = s.workspace else { return }
     if s.tab is .Some(j) {

@@ -2,6 +2,11 @@ namespace codevisor
 
 enum Msg {
     ToggleSidebar
+    ToggleFiles
+    Inspect { section: Section }
+    ScrollSections
+    FileEntry { index: u64, id: str, compact: bool }
+    ReloadFiles
     Mode { bots: bool }
     Compose
     Workspace { index: u64 }
@@ -27,6 +32,7 @@ struct State {
     icons: Vec<ui.ImageId> = []
     files: Vec<ui.ImageId> = []
     pages: Vec<ui.ImageId> = []
+    files_panel: FilesPanel = FilesPanel {}
     workspace: Option<u64> = .None
     tab: Option<u64> = .None
     reader: Reader = Reader {}
@@ -41,6 +47,11 @@ struct State {
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .ToggleSidebar => s.sidebar = !s.sidebar
+        .ToggleFiles => toggle_files(mut s)
+        .Inspect { section } => select_section(mut s.files_panel, section)
+        .ScrollSections => s.files_panel.leading = !s.files_panel.leading
+        .FileEntry { index, id, compact } => pick_entry(mut s, index, id, compact)
+        .ReloadFiles => reload_files(mut s.files_panel)
         .Mode { bots } => {
             s.bots = bots
             request(mut s)
@@ -106,31 +117,40 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 fn draw(s: State, mut v: ui.View<Msg>) {
     let width = v.width()
     let height = v.height()
-    let visible = s.sidebar && width >= 660.0
+    let inspector = s.files_panel.visible
+    let visible = s.sidebar && width >= if inspector { 960.0 } else { 660.0 }
     let inset: f32 = if visible { 270.0 } else { 0.0 }
+    let detail: f32 = if inspector { 260.0 } else { 0.0 }
+    let main_width = width - inset - detail
     let root = v.style(ui.Style { bg: .Some(ink(0xffffff)) })
     v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
         if visible { sidebar(s, mut v) }
-        v.col("main", ui.Box { h: .Fill, align: .Center }) { mut v =>
-            header(s, visible, width - inset, mut v)
-            if !s.bots {
-                if s.workspace is .Some(index) {
-                    if s.tab is .Some(j) && viewing_file(s) {
-                        document_view(s.reader, s.navigation.workspaces[index].tabs[j].format, width - inset, mut v)
-                    } else if s.tab is .Some(j) && s.reader.wanted.is_empty() {
-                        pane_details(s.navigation.workspaces[index].tabs[j], s, width - inset, mut v)
-                    } else if s.reader.wanted.is_empty() {
-                        workspace_view(s.navigation.workspaces[index], mut v)
+        if main_width >= 400.0 {
+            v.col("main", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                header(s, visible, main_width, mut v)
+                if !s.bots {
+                    if s.workspace is .Some(index) {
+                        if s.tab is .Some(j) && viewing_file(s) {
+                            document_view(s.reader, s.navigation.workspaces[index].tabs[j].format, main_width, mut v)
+                        } else if s.tab is .Some(j) && s.reader.wanted.is_empty() {
+                            pane_details(s.navigation.workspaces[index].tabs[j], s, main_width, mut v)
+                        } else if s.reader.wanted.is_empty() {
+                            workspace_view(s.navigation.workspaces[index], mut v)
+                        } else {
+                            conversation(s, main_width, mut v)
+                        }
                     } else {
-                        conversation(s, width - inset, mut v)
+                        launcher(s, main_width, height, mut v)
                     }
-                } else {
-                    launcher(s, width - inset, height, mut v)
                 }
             }
         }
+        if inspector { files_panel(s, if main_width < 400.0 { width } else { detail }, mut v) }
     }
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .ToggleSidebar)
+    if !s.files_panel.root.is_empty() {
+        v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles)
+    }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
     if s.menu != .Closed { v.key(.Escape, ui.Mods {}, .Dismiss) }
 }

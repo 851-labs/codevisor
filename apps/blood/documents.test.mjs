@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { fileArt } from "./artwork.mjs"
+import { filePalette } from "./artwork.mjs"
 import { documentRoute, documentRequest, documentReply } from "./documents.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { projectNavigation, verifyTab } from "./worktree.mjs"
@@ -59,8 +59,16 @@ test("file-only workspaces retain pane order, with no paths or contents in the U
   assert.equal(routes.get(view.tabs[0].id).checkout, "root")
   assert.equal(JSON.stringify(snapshot).includes(checkout.path), false)
   const repo = fileURLToPath(new URL("../../", import.meta.url))
-  const icons = await fileArt(repo, snapshot.workspaces)
+  const { files: icons, decorate } = await filePalette(repo, snapshot.workspaces)
   assert.equal(icons[view.tabs[0].art - 1].length, 1024)
+  const entries = ["Other.md", "Main.rs", "Mark.png", "Playback.mp4"].map((title) => ({
+    kind: "file",
+    title
+  }))
+  decorate(entries)
+  assert.equal(entries[0].art, view.tabs[0].art)
+  assert.equal(new Set(entries.map((e) => e.art)).size, 4)
+  for (const entry of entries) assert.ok(icons[entry.art - 1].length)
 })
 
 test("the exact path must be local to one registered project checkout", () => {

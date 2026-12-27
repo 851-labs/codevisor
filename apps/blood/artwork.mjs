@@ -14,20 +14,48 @@ function iconKey(aliases, title) {
   return ""
 }
 
-export async function fileArt(repo, workspaces) {
+export async function filePalette(repo, workspaces) {
   const tabs = workspaces.flatMap((workspace) => workspace.tabs.filter((t) => t.kind === "file"))
-  if (!tabs.length) return []
   const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
   const resources = join(repo, "packages/swift/CodevisorUI/Sources/CodevisorUI/Resources")
   const aliases = JSON.parse(readFileSync(join(resources, "FileIcons/associations.json"), "utf8"))
   const icons = new Map()
-  for (const tab of tabs) {
-    const type = iconKey(aliases, tab.title)
-    if (!type || !/^[a-z0-9_-]+$/i.test(type)) continue
-    if (!icons.has(type) && icons.size < 16) icons.set(type, icons.size + 1)
-    tab.art = icons.get(type)
+  function include(title) {
+    const type = iconKey(aliases, title)
+    if (!type || !/^[a-z0-9_-]+$/i.test(type) || icons.has(type)) return
+    icons.set(type, icons.size + 1)
   }
-  return Promise.all(
+  for (const tab of tabs) {
+    if (icons.size >= 16) break
+    include(tab.title)
+  }
+  for (const ext of [
+    "md",
+    "txt",
+    "rs",
+    "swift",
+    "ts",
+    "tsx",
+    "js",
+    "json",
+    "py",
+    "html",
+    "css",
+    "png",
+    "mp4",
+    "pdf",
+    "toml",
+    "yaml"
+  ]) {
+    include("file." + ext)
+  }
+  function decorate(entries) {
+    for (const tab of entries) {
+      if (tab.kind === "file") tab.art = icons.get(iconKey(aliases, tab.title))
+    }
+  }
+  decorate(tabs)
+  const files = await Promise.all(
     Array.from(icons.keys(), async (type) => {
       try {
         const folder = join(resources, "FileIcons.xcassets", "file_type_" + type + ".imageset")
@@ -45,6 +73,7 @@ export async function fileArt(repo, workspaces) {
       }
     })
   )
+  return { files, decorate }
 }
 
 async function pageIcon(reference, fetchIcon) {
