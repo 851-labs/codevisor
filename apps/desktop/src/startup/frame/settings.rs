@@ -1,8 +1,15 @@
 use super::{FRAME_STEP, Frame, HeadlessAppContext, Root, variants::Surface};
 use anyhow::{Result, ensure};
-use desktop_settings::SettingsPane;
+use desktop_settings::{SettingsPane, SettingsTab};
 use gpui::{AppContext as _, WindowHandle, point, px, size};
 use std::time::Instant;
+
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Section {
+    General,
+    Shortcuts,
+}
 
 pub(super) fn valid_size(width: u16, height: u16) -> bool {
     width >= 780 && height >= 560
@@ -48,7 +55,13 @@ impl Frame {
         app.update(|cx| self.set_appearance(cx));
         let bounds = size(px(f32::from(self.width)), px(f32::from(self.height)));
         let window = app.open_window(bounds, |w, cx| {
-            let pane = cx.new(|cx| SettingsPane::disconnected(w, cx));
+            let pane = cx.new(|cx| {
+                let mut pane = SettingsPane::disconnected(w, cx);
+                if matches!(self.section, Some(Section::Shortcuts)) {
+                    pane.show(SettingsTab::Shortcuts, cx);
+                }
+                pane
+            });
             cx.new(|cx| Root::new(pane, w, cx))
         })?;
         app.simulate_window_scale_factor_change(window.into(), f32::from(self.scale));

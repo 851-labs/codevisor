@@ -52,6 +52,7 @@ pub(crate) struct Frame {
     boot_id: String,
     #[serde(default)]
     settings: bool,
+    section: Option<settings::Section>,
     #[serde(default)]
     pub bots: bool,
     #[serde(default)]
@@ -306,6 +307,7 @@ impl Frame {
         if self.settings {
             return self.validate_settings();
         }
+        ensure!(self.section.is_none(), "Choose a Settings window first.");
         self.validate_controls()?;
         ensure!(
             !self.preview || self.file.is_some(),

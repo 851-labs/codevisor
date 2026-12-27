@@ -44,6 +44,23 @@ test("a settings conflict stops the CLI before worktree discovery or build setup
   assert.equal(probes.mock.callCount(), 0)
 })
 
+test("only Settings can open offline shortcut frames", async (t) => {
+  const { values } = fixture(t)
+  for (const section of ["shortcuts", "general"]) {
+    const inputs = values("--section", section, "--variant=780x560:dark")
+    const packet = await frameData(inputs, {}, assert.fail)
+    assert.equal(packet.section, section)
+    assert.equal(packet.settings, true)
+    assert.equal(packet.sidebar, false)
+  }
+  assert.throws(() => frameWorktree(values("--section=missing")), /--section/)
+  assert.throws(() => values("--section=shortcuts", "--section=general"), /once/)
+  assert.throws(
+    () => parseFrameArgs({ args: ["--section=general"], options: frameOptions }),
+    /--section/
+  )
+})
+
 test("settings render each staged view with typography and no worktree data", async (t) => {
   const { directory, values } = fixture(t)
   const flags = values(

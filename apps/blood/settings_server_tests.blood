@@ -1,0 +1,113 @@
+namespace codevisor
+
+priv fn current_policy() -> ServerPreferences {
+    ServerPreferences { retention: "90-days", analytics: "on", crash_reports: "off" }
+}
+
+priv fn policy_reply() -> Reply {
+    Reply { route: "@server-preferences", ok: true, server: .Some(current_policy()) }
+}
+
+test "General only requests a status report from a connected reader and coalesces repeated refresh" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = State {}
+    let cmds = ui.Cmds.new<Msg>()
+    refresh_server(mut s.settings)
+    assert !profile_queued(s) && server_retention(s.settings.server) == "Offline"
+    s.settings.server.connected = true
+    refresh_server(mut s.settings)
+    refresh_server(mut s.settings)
+    assert profile_queued(s) && !profile_pending(s)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "@server-preferences"
+    assert profile_pending(s)
+    refresh_server(mut s.settings)
+    assert !s.settings.server.queued
+    assert replies.try_send(policy_reply()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !profile_pending(s) && !profile_queued(s)
+    assert server_retention(s.settings.server) == "After 90 days"
+    assert s.settings.server.value is .Some(p) && p.analytics == "on" && p.crash_reports == "off"
+    assert !(requests.try_recv() is .Ok(_))
+    assert s.settings.write is .None
+}
+
+test "An older General read is discarded after close even across an immediate reopen" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = State {}
+    let cmds = ui.Cmds.new<Msg>()
+    s.settings.server.connected = true
+    refresh_server(mut s.settings)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(_)
+    retire_server_read(mut s.settings.server)
+    refresh_server(mut s.settings)
+    assert s.settings.server.pending && s.settings.server.queued
+    assert replies.try_send(policy_reply()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.settings.server.value is .None && !profile_pending(s) && profile_queued(s)
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "@server-preferences"
+    assert replies.try_send(Reply { ok: false, route: "@server-preferences" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert server_retention(s.settings.server) == "Unavailable" && !profile_queued(s)
+    assert s.settings.write is .None
+}
+
+test "A preference change never consumes an outstanding server read or its rejection" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = State { settings: initial_settings(.Some(GeneralPreferences {}), false, .None) }
+    let cmds = ui.Cmds.new<Msg>()
+    s.settings.server.connected = true
+    refresh_server(mut s.settings)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "@server-preferences"
+    set_preference(mut s.settings, .Quit)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok(_))
+    assert replies.try_send(policy_reply()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.settings.server.value is .Some && !s.settings.pending && s.settings.write is .Some
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id.starts_with("@preferences:") && !id.contains("analytics")
+    refresh_server(mut s.settings)
+    assert replies.try_send(Reply { route: "@preferences", ok: false }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.settings.prefs.ask_quit && !s.settings.error.is_empty()
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "@server-preferences"
+}
+
+test "Confirmed server switches are read-only and unset privacy never looks like an opt-out" {
+    let s = State {}
+    s.settings.server.connected = true
+    s.settings.server.value = .Some(current_policy())
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(900.0, 1100.0)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, settings_draw)
+    let card = settings_detail().child("scroll").child("form").child("privacy").child("choices")
+    for id in ["usage", "reports"] {
+        let control = card.child(id).child("switch").child("control")
+        let .Some(node) = scene.a11y.node(control) else { assert false; return }
+        assert node.role == .Switch && node.flags & ui.DISABLED != 0
+        assert (node.flags & ui.CHECKED != 0) == (id == "usage")
+    }
+    let report = ServerPreferences { retention: "never", analytics: "unset", crash_reports: "unset" }
+    s.settings.server.value = .Some(move report)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, settings_draw)
+    assert server_retention(s.settings.server) == "Never"
+    let row = card.child("usage")
+    assert scene.a11y.node(row.child("switch").child("control")) is .None
+    assert scene.a11y.speak(row.child("value")).contains("Not set")
+    assert !profile_queued(s)
+}

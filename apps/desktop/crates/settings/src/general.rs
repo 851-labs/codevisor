@@ -144,7 +144,7 @@ impl Screen for General {
         login_group.insert(0, div().child(login::OpenAtLogin));
 
         let view =
-            layout::form(ui).child(layout::section(ui, "General", general, confirmation_note()));
+            grouped::form().child(layout::section(ui, "General", general, confirmation_note()));
         let view = sharing::sections(view, ui, self.0.as_ref())
             .child(data(ui))
             .child(layout::section(ui, "This Device", device, ""));

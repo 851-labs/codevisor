@@ -10,6 +10,21 @@ fn offline(dir: &tempfile::TempDir) -> Value {
 }
 
 #[test]
+fn only_offline_settings_can_choose_a_known_section() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = offline(&dir);
+    for name in ["general", "shortcuts"] {
+        input["section"] = json!(name);
+        assert!(read(&input).is_ok());
+    }
+    input["section"] = json!("other");
+    assert!(read(&input).is_err());
+    let mut worktree = request(&dir);
+    worktree["section"] = json!("shortcuts");
+    assert!(read(&worktree).is_err());
+}
+
+#[test]
 fn settings_accepts_only_offline_displays() {
     let dir = tempfile::tempdir().unwrap();
     let mut input = offline(&dir);

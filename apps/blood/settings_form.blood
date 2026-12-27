@@ -39,14 +39,15 @@ priv fn preference_status(settings: SettingsState, fixed: bool, mut v: ui.View<M
     else if settings.write is .Some { v.describe(ui.READ_ONLY, "Saving…") }
 }
 
-priv fn form_toggle(colors: Palette, key: str, title: str, checked: bool, settings: SettingsState, setting: PreferenceKey, mut v: ui.View<Msg>) {
+fn form_toggle(colors: Palette, key: str, title: str, checked: bool, settings: SettingsState, setting: Option<PreferenceKey>, mut v: ui.View<Msg>) {
     v.row(key, ui.Box { h: .Fixed(16.0), align: .Center }) { mut v =>
         label(mut v, "label", title, 13.0, ui.FACE_REGULAR, colors.primary)
         v.decorative()
         v.space()
         let off = if colors.dark { 0x606063u32 } else { 0xd4d4d4u32 }
         let color = if checked { colors.action } else { off }
-        let track = v.style(ui.Style { radius: 8.0, bg: .Some(ink(color)) })
+        let opacity = if setting is .None { 0.55 } else { 1.0 }
+        let track = v.style(ui.Style { radius: 8.0, bg: .Some(ink(color)), opacity })
         let thumb = v.style(ui.Style { radius: 6.0, bg: .Some(ink(0xffffff)) })
         v.stack("switch", ui.Box { w: .Fixed(36.0), h: .Fixed(16.0) }) { mut v =>
             v.row("track", ui.Box { h: .Fill, pad: ui.Insets.all(2.0), style: track }) { mut v =>
@@ -55,9 +56,10 @@ priv fn form_toggle(colors: Palette, key: str, title: str, checked: bool, settin
             }
             let clear = ui.Color.clear()
             let hit = v.style(ui.Style { bg: .Some(clear), color: .Some(clear), clip_children: true, pad: ui.Insets.zero() })
-            v.button_box("control", title, .Fill, .Fill, hit, .Settings { action: .Set { key: setting } })
+            let event = if setting is .Some(k) { Msg.Settings { action: .Set { key: k } } } else { Msg.Poll }
+            v.button_box("control", title, .Fill, .Fill, hit, move event)
             v.describe_switch(checked)
-            preference_status(settings, false, mut v)
+            preference_status(settings, setting is .None, mut v)
         }
     }
 }
@@ -86,12 +88,12 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
         let card = form_box(s.colors, mut v)
         v.col("choices", card) { mut v =>
             if std.os.macos() {
-                form_toggle(s.colors, "menu", "Menu bar mode", p.menu_bar, s.settings, .MenuBar, mut v)
+                form_toggle(s.colors, "menu", "Menu bar mode", p.menu_bar, s.settings, .Some(.MenuBar), mut v)
                 form_divider(s.colors, "divider-menu", mut v)
             }
-            form_toggle(s.colors, "quit", "Ask before quitting", p.ask_quit, s.settings, .Quit, mut v)
+            form_toggle(s.colors, "quit", "Ask before quitting", p.ask_quit, s.settings, .Some(.Quit), mut v)
             form_divider(s.colors, "divider-quit", mut v)
-            form_toggle(s.colors, "working", "Ask before closing a working chat", p.ask_working, s.settings, .Working, mut v)
+            form_toggle(s.colors, "working", "Ask before closing a working chat", p.ask_working, s.settings, .Some(.Working), mut v)
         }
         form_note(s.colors, "Shows a confirmation when you press ⌘Q, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on.", width, mut v)
     }
@@ -101,11 +103,12 @@ fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
         v.row("policy", ui.Box { h: .Fixed(38.0), pad: card.pad, style: card.style, align: .Center }) { mut v =>
             label(mut v, "title", "Delete archived chats", 13.0, ui.FACE_REGULAR, s.colors.primary)
             v.space()
-            label(mut v, "scope", "Managed by server", 12.0, ui.FACE_REGULAR, s.colors.muted)
+            label(mut v, "scope", server_retention(s.settings.server), 13.0, ui.FACE_REGULAR, s.colors.primary)
         }
-        form_note(s.colors, "The connected machine manages retention. Changing it isn’t available in Blood yet.", width, mut v)
+        form_note(s.colors, retention_note(s.settings.server), width, mut v)
     }
     if std.os.macos() { permission_section(s, width, false, mut v) }
+    privacy_section(s, width, mut v)
     appearance_section(s, width, mut v)
 }
 

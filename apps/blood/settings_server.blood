@@ -1,0 +1,133 @@
+namespace codevisor
+
+@derive(std.Json) struct ServerPreferences {
+    retention: str
+    analytics: str
+    crash_reports: str
+}
+
+struct ServerRead {
+    connected: bool = false
+    value: Option<ServerPreferences> = .None
+    queued: bool = false
+    pending: bool = false
+    discard: bool = false
+    dispatch: bool = false
+}
+
+fn retire_server_read(mut server: ServerRead) {
+    server.queued = false
+    server.dispatch = false
+    server.value = .None
+    server.discard = server.pending
+}
+
+fn refresh_server(mut settings: SettingsState) {
+    if !settings.server.connected { return }
+    if settings.history.current != .General {
+        retire_server_read(mut settings.server)
+        return
+    }
+    if settings.server.queued || (settings.server.pending && !settings.server.discard) { return }
+    settings.server.value = .None
+    settings.server.queued = true
+    settings.server.dispatch = !settings.server.pending
+    settings.revision += 1
+}
+
+priv fn valid_server_value(value: str) -> bool {
+    value == "on" || value == "off" || value == "unset"
+}
+
+priv fn retention_label(retention: str) -> str {
+    match retention {
+        "7-days" => "After 7 days"
+        "30-days" => "After 30 days"
+        "90-days" => "After 90 days"
+        "never" => "Never"
+        _ => ""
+    }
+}
+
+priv fn valid_server_prefs(p: ServerPreferences) -> bool {
+    !retention_label(p.retention).is_empty() &&
+    valid_server_value(p.analytics) && valid_server_value(p.crash_reports)
+}
+
+fn server_tick(mut settings: SettingsState, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if settings.server.pending {
+        if !tick { return }
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        settings.server.pending = false
+        if settings.server.discard {
+            settings.server.discard = false
+            return
+        }
+        if settings.server.connected && reply.ok && reply.route == "@server-preferences" &&
+            reply.server is .Some(p) && valid_server_prefs(p) {
+            settings.server.value = .Some(p.clone())
+        }
+        settings.revision += 1
+        return
+    }
+    settings.server.queued = false
+    if settings.server.connected && requests.try_send("@server-preferences") is .Ok {
+        settings.server.pending = true
+        cmds.after(std.time.millis(32), .Poll)
+    } else { settings.revision += 1 }
+}
+
+priv fn status_label(server: ServerRead) -> str {
+    if !server.connected { return "Offline" }
+    if server.queued || server.pending { return "Loading…" }
+    "Unavailable"
+}
+
+fn server_retention(server: ServerRead) -> str {
+    if server.value is .Some(prefs) { return retention_label(prefs.retention) }
+    status_label(server)
+}
+
+fn retention_note(server: ServerRead) -> str {
+    if !server.connected { return "Connect to a worktree server to see its archived chat retention period." }
+    if server.value is .None && !server.pending && !server.queued {
+        return "Couldn’t read the server’s settings. Press ⌘R to try again."
+    }
+    "The connected machine reports how long archived chats and attachments are kept. This view is read-only."
+}
+
+priv fn privacy_row(s: State, key: str, title: str, value: str, mut v: ui.View<Msg>) {
+    if value == "on" || value == "off" {
+        form_toggle(s.colors, key, title, value == "on", s.settings, .None, mut v)
+        return
+    }
+    let text = if value == "unset" { "Not set" } else { status_label(s.settings.server) }
+    v.row(key, ui.Box { h: .Fixed(16.0), align: .Center }) { mut v =>
+        label(mut v, "label", title, 13.0, ui.FACE_REGULAR, s.colors.primary)
+        v.space()
+        label(mut v, "value", text, 12.0, ui.FACE_REGULAR, s.colors.muted)
+    }
+}
+
+fn privacy_section(s: State, width: f32, mut v: ui.View<Msg>) {
+    v.col("privacy", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(s.colors, "Privacy", mut v)
+        let card = form_box(s.colors, mut v)
+        let server = s.settings.server
+        let usage = if server.value is .Some(p) { p.analytics } else { "" }
+        let reports = if server.value is .Some(p) { p.crash_reports } else { "" }
+        v.col("choices", card) { mut v =>
+            privacy_row(s, "usage", "Share usage analytics", usage, mut v)
+            form_divider(s.colors, "rule", mut v)
+            privacy_row(s, "reports", "Send crash and error reports", reports, mut v)
+        }
+        if server.connected {
+            form_note(s.colors, "These are the choices saved on the connected machine. Press ⌘R to refresh.", width, mut v)
+        } else {
+            form_note(s.colors, "Connect to a worktree server to see its saved privacy choices.", width, mut v)
+        }
+    }
+}

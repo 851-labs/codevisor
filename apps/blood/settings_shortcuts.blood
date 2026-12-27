@@ -1,0 +1,141 @@
+namespace codevisor
+
+priv struct Shortcut {
+    title: str
+    keys: str
+    context: str = ""
+}
+
+priv struct ShortcutGroup {
+    title: str
+    rows: Vec<Shortcut>
+}
+
+fn settings_shortcuts(s: State, mut v: ui.View<Msg>) {
+    let styles = shortcut_styles(s.colors, mut v)
+    for group in shortcut_groups() {
+        shortcut_group(s.colors, group, styles, mut v)
+    }
+}
+
+priv fn shortcut_groups() -> Vec<ShortcutGroup> {
+    [
+        ShortcutGroup { title: "Chats", rows: [
+            Shortcut { title: "New Chat", keys: NEW_CHAT_KEYS },
+            Shortcut { title: "Archive Workspace", keys: "⇧⌘A", context: "Opens a review for eligible local workspaces in live mode" }
+        ] },
+        ShortcutGroup { title: "Tabs & Splits", rows: [
+            Shortcut { title: "Close File Tab", keys: CLOSE_KEYS, context: "In Code, closes the window when no file tab is active" },
+            Shortcut { title: "Select Tab 1–9", keys: "⌘1–⌘9" },
+            Shortcut { title: "Previous Sidebar Item", keys: PREVIOUS_ITEM_KEYS, context: "Previous tab in the workspace when the sidebar is hidden" },
+            Shortcut { title: "Next Sidebar Item", keys: NEXT_ITEM_KEYS, context: "Next tab in the workspace when the sidebar is hidden" },
+            Shortcut { title: "Move Up in Sidebar", keys: "⌥⌘↑", context: "Steps through New Chat, workspaces and visible tabs, or bots" },
+            Shortcut { title: "Move Down in Sidebar", keys: "⌥⌘↓", context: "Steps through New Chat, workspaces and visible tabs, or bots" }
+        ] },
+        ShortcutGroup { title: "View", rows: [
+            Shortcut { title: "Switch to Bots", keys: SWITCH_TO_BOTS_KEYS, context: "Shows bot conversations on the connected machine" },
+            Shortcut { title: "Switch to Code", keys: SWITCH_TO_CODE_KEYS, context: "Returns to your workspace or New Chat" },
+            Shortcut { title: "Back", keys: BACK_KEYS, context: "Returns to the previous workspace or Settings page" },
+            Shortcut { title: "Forward", keys: FORWARD_KEYS, context: "Moves forward in workspace or Settings history" },
+            Shortcut { title: "Show/Hide Sidebar", keys: SIDEBAR_KEYS, context: "In Bots and Code" },
+            Shortcut { title: "Show/Hide Inspector", keys: INSPECTOR_KEYS, context: "In a local chat, file or active bot conversation" },
+            Shortcut { title: "Command Palette…", keys: "⌘K", context: "Run commands and jump to workspaces, tabs or bots" },
+            Shortcut { title: "Settings…", keys: SETTINGS_KEYS },
+            Shortcut { title: "Reload Bots", keys: "⌘R", context: "Refreshes the bot list and the selected conversation" },
+            Shortcut { title: "Close Bot Thread", keys: "⎋", context: "Returns to the main conversation in Bots" }
+        ] },
+        ShortcutGroup { title: "Transcript", rows: [
+            Shortcut { title: "Find…", keys: "⌘F", context: "Searches loaded assistant replies or the current file’s source" },
+            Shortcut { title: "Find Next", keys: "⌘G / ↩", context: "Return works in the Find bar" },
+            Shortcut { title: "Find Previous", keys: "⇧⌘G / ⇧↩", context: "Shift-Return works in the Find bar" },
+            Shortcut { title: "Show Replace Field", keys: "⌥⌘F", context: "Opens both Find fields in a file. Files remain read-only" },
+            Shortcut { title: "Dismiss Find", keys: "⎋", context: "While a Find field has focus" }
+        ] },
+        ShortcutGroup { title: "Composer", rows: [
+            Shortcut { title: "Send Message", keys: "↩ / ⌘↩", context: "While the composer has focus and Send is available" },
+            Shortcut { title: "Insert Line Break", keys: "⇧↩ / ⌥↩", context: "While the composer has focus" },
+            Shortcut { title: "Toggle Favorite", keys: "⇧⌘F", context: "For the highlighted model or project in the picker" }
+        ] }
+    ]
+}
+
+@derive(Copy) priv struct ShortcutStyles {
+    title: ui.StyleId
+    context: ui.StyleId
+    cap: ui.StyleId
+    keys: ui.StyleId
+}
+
+priv fn shortcut_styles(c: Palette, mut v: ui.View<Msg>) -> ShortcutStyles {
+    let primary = ink(c.primary)
+    let cap = v.style(ui.Style {
+        radius: 5.0, bg: .Some(ui.Color.from_rgb(c.primary, 0.06))
+        border_w: 0.5, border: .Some(ui.Color.from_rgb(c.primary, 0.12))
+    })
+    ShortcutStyles {
+        title: v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(primary) })
+        context: v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(ink(c.muted)) })
+        keys: v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_TABULAR_MONO, .Center), color: .Some(primary) })
+        cap
+    }
+}
+
+priv fn shortcut_group(c: Palette, group: ShortcutGroup, styles: ShortcutStyles, mut v: ui.View<Msg>) {
+    v.col(group.title, ui.Box { gap: 9.0 }) { mut v =>
+        form_title(c, group.title, mut v)
+        let card = form_box(c, mut v).with_gap(9.5)
+        v.col("list", card) { mut v =>
+            for i in 0..group.rows.len() {
+                if i > 0 { form_divider(c, "rule-${i}", mut v) }
+                shortcut_row(group.rows[i], styles, mut v)
+            }
+        }
+    }
+}
+
+priv fn shortcut_row(item: Shortcut, styles: ShortcutStyles, mut v: ui.View<Msg>) {
+    v.row(item.title, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+        v.col("label", ui.Box { gap: 2.0 }) { mut v =>
+            v.text_box("title", item.title, .Fill, .Fixed(17.0), styles.title)
+            v.describe(0u8, shortcut_value(item))
+            if !item.context.is_empty() {
+                v.text_box("context", item.context, .Fill, .Fixed(15.0), styles.context)
+                v.decorative()
+            }
+        }
+        let pad = ui.Insets.xy(6.0, 2.0)
+        v.row("cap", ui.Box { w: .Hug, h: .Fixed(19.0), pad, align: .Center, style: styles.cap }) { mut v =>
+            v.text_box("keys", item.keys, .Hug, .Fill, styles.keys)
+        }
+        v.decorative()
+    }
+}
+
+priv fn shortcut_value(item: Shortcut) -> str {
+    let value = ""
+    let at = 0u64
+    while at < item.keys.len() {
+        let end = std.text.next_grapheme(item.keys, at)
+        let key = item.keys[at..end]
+        match key {
+            "⌘" => value.push("Command-")
+            "⇧" => value.push("Shift-")
+            "⌥" => value.push("Option-")
+            "↩" => value.push("Return")
+            "⎋" => value.push("Escape")
+            "↑" => value.push("Up Arrow")
+            "↓" => value.push("Down Arrow")
+            "←" => value.push("Left Arrow")
+            "→" => value.push("Right Arrow")
+            "[" => value.push("Left Bracket")
+            "]" => value.push("Right Bracket")
+            "," => value.push("Comma")
+            "–" => value.push(" through ")
+            "/" => value.push("or")
+            _ => value.push(key)
+        }
+        at = end
+    }
+    if !item.context.is_empty() { value.push(". ${item.context}") }
+    move value
+}

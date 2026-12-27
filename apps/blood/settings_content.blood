@@ -47,28 +47,6 @@ priv fn settings_machine(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn settings_shortcuts(s: State, mut v: ui.View<Msg>) {
-    v.col("keys", ui.Box { gap: 10.0 }) { mut v =>
-        form_title(s.colors, "Keyboard Shortcuts", mut v)
-        let entries = command_catalog(s)
-        let card = form_box(s.colors, mut v)
-        v.col("list", card) { mut v =>
-            let count = 0u64
-            for i in 0..entries.len() {
-                let entry = entries[i]
-                if entry.keys.is_empty() { continue }
-                if count > 0 { form_divider(s.colors, "rule-${i}", mut v) }
-                count += 1
-                v.row("shortcut-${i}", ui.Box { align: .Center, h: .Fixed(18.0) }) { mut v =>
-                    label(mut v, "title", entry.title, 13.0, ui.FACE_REGULAR, s.colors.primary)
-                    v.space()
-                    label(mut v, "key", entry.keys, 13.0, ui.FACE_MEDIUM, s.colors.muted)
-                }
-            }
-        }
-    }
-}
-
 priv fn settings_harnesses(s: State, width: f32, mut v: ui.View<Msg>) {
     v.col("harnesses", ui.Box { gap: 10.0 }) { mut v =>
         form_title(s.colors, "Harnesses", mut v)

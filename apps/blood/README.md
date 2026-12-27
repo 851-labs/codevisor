@@ -93,7 +93,9 @@ Use Command-comma or select Settings in the command palette. The separate window
 
 The theme and confirmation switches are local to Blood. On macOS you can also run in menu bar mode and open the relevant System Settings panes. Saved preferences live in `tmp/blood/profile/general-preferences.json` under this checkout. The client applies a change after the local writer confirms it.
 
-The available machine, project, harness and update information depends on the current connection. The archive retention policy is managed on the server. Disabled sections are unavailable in this client.
+The available machine, project, harness and update information depends on the current connection. Under `--worktree`, opening General reads retention and privacy settings from the verified machine. Command-R refreshes the read-only values. “Not set” means the machine has no saved choice. These preferences can differ from whether a machine sends analytics or crash data.
+
+Shortcuts lists supported bindings by category, including context-specific actions that may be unavailable in the current tab. Disabled sections are unavailable in this client.
 
 ## Inspect updates
 
@@ -146,7 +148,7 @@ node --test apps/blood/*.test.mjs
 
 Use the same Blood layout and native renderer in an offscreen surface. This opens no visible window and needs no desktop recording permission. The PNG contains only client content. Native title bar buttons, mouse hover and text cursor state can differ from a live window.
 
-To capture General with default local preferences, use `node apps/blood/dev.mjs frame --settings --output tmp/evidence/settings-blood.png --variant 780x560:dark`. This runs offline at 900×612 by default. Settings accepts sizes from 780×560 through 2560×1600 and cannot be combined with worktree or composer options.
+To capture General with default local preferences, use `node apps/blood/dev.mjs frame --settings --output tmp/evidence/settings-blood.png --variant 780x560:dark`. Add `--section shortcuts` to capture the keyboard reference. Both views run offline at 900×612 by default. Settings accepts sizes from 780×560 through 2560×1600 and cannot be combined with worktree or composer options.
 
 ```sh
 mkdir -p tmp/evidence

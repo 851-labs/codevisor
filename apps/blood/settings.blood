@@ -22,10 +22,12 @@ namespace codevisor
     Permission { index: u64 }
     ConfirmExit { confirmed: bool }
     ManageHarnesses
+    RefreshServer
 }
 
 struct SettingsState {
     history: SettingsHistory = SettingsHistory {}
+    server: ServerRead = ServerRead {}
     prefs: GeneralPreferences = GeneralPreferences {}
     persist: bool = false
     locked: bool = false
@@ -160,6 +162,7 @@ fn settings_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<
         .Tab { tab } => if settings_available(s, tab) { settings_navigate(mut s.settings.history, tab) }
         .Step { next } => settings_step(mut s.settings.history, next)
         .Scroll { kind } => s.settings.scroll = .Some(kind)
+        .RefreshServer => refresh_server(mut s.settings)
         .Set { key } => {
             if s.settings.history.current == .General { set_preference(mut s.settings, key) }
         }

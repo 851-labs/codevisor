@@ -19,6 +19,7 @@ import { projectStars } from "./project-stars.mjs"
 import { acceptsBoot, worktreeRecord } from "./records.mjs"
 import { workspaceRename } from "./rename-workspace.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
+import { serverPreferences } from "./server-preferences.mjs"
 import { watchSidebar } from "./sidebar.mjs"
 import { Selections } from "./staging.mjs"
 import { projectUpdates } from "./updates.mjs"
@@ -188,7 +189,8 @@ export async function worktree(
     await checkMachine()
     const ms = path.startsWith("capabilities") ? 45000 : 7000
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(ms)])
-    const data = await read(record.port, path, 16 * 1024 * 1024, signal)
+    const limit = path === "sync/settings" ? 1024 * 1024 : 16 * 1024 * 1024
+    const data = await read(record.port, path, limit, signal)
     await checkMachine()
     stop.signal.throwIfAborted()
     return data
@@ -352,6 +354,10 @@ export async function worktree(
     return latest
   }
   async function open(id) {
+    if (id === "@server-preferences" && !frame) {
+      const server = serverPreferences(await checkedRead("sync/settings"))
+      return { ok: true, route: id, server }
+    }
     if (id === "@updates" && reportUpdates && !frame) {
       stop.signal.throwIfAborted()
       await checkMachine()
