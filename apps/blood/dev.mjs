@@ -6,8 +6,10 @@ import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
 
+import { parseFrameArgs } from "../desktop/dev-settings.mjs"
 import { filePalette, pageArt } from "./artwork.mjs"
 import { frameOptions, frameWorktree, renderFrame, selectModel } from "./frame.mjs"
+import { generalPreferences } from "./general-preferences.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { modelFavorites } from "./model-favorites.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
@@ -35,7 +37,8 @@ if (command === "run")
     model: frameOptions.model,
     effort: frameOptions.effort
   })
-const { values } = parseArgs({ args: options, options: flags })
+const parse = command === "frame" ? parseFrameArgs : parseArgs
+const { values } = parse({ args: options, options: flags })
 if (options.filter((arg) => /^--tab(?:=|$)/.test(arg)).length > 1)
   throw new Error("Choose one --tab.")
 if (values.attachment && (!values.worktree || values.attachment.length > 10))
@@ -160,7 +163,8 @@ if (["check", "test", "lint"].includes(command)) {
       } else {
         let page
         if (values.tab !== undefined) page = await openTab(selectedTab(values, navigation), open)
-        const launchOptions = { navigation, page }
+        const settings = generalPreferences(repo)
+        const launchOptions = { navigation, page, ...settings.load() }
         if (values.attachment) {
           launchOptions.assets = []
           for (const path of values.attachment)
@@ -177,6 +181,7 @@ if (["check", "test", "lint"].includes(command)) {
             close: () => client.close(),
             submit: client.submit,
             start: client.start,
+            preferences: settings.change,
             favorite: picker.change,
             pin: client.pin,
             star: client.star,
@@ -184,7 +189,11 @@ if (["check", "test", "lint"].includes(command)) {
             archive: client.archive,
             toggle: client.toggle
           })
-        else run(binary, ["--snapshot"], input)
+        else
+          await runReader(binary, cwd, input, undefined, {
+            preferences: settings.change,
+            offline: true
+          })
       }
     } finally {
       await client?.close()

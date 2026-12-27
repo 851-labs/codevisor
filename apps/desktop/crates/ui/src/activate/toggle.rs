@@ -12,6 +12,7 @@ pub struct Toggle {
     id: ElementId,
     label: SharedString,
     checked: bool,
+    width: f32,
     change: Option<Listener>,
 }
 
@@ -26,8 +27,18 @@ impl Toggle {
             id: id.into(),
             label: label.into(),
             checked,
+            width: 28.,
             change: Some(Rc::new(move |_, window, cx| action(&!checked, window, cx))),
         }
+    }
+
+    pub fn wide(mut self) -> Self {
+        self.width = 36.;
+        self
+    }
+
+    fn travel(&self) -> gpui::Pixels {
+        px(if self.checked { self.width - 16. } else { 0. })
     }
 }
 
@@ -50,7 +61,7 @@ impl RenderOnce for Toggle {
         let show_focus = window.last_input_was_keyboard() && focus.is_focused(window);
         let travel = spring(
             (self.id.clone(), "thumb"),
-            if self.checked { px(12.) } else { px(0.) },
+            self.travel(),
             cx.theme()
                 .motion_tokens()
                 .spring_move
@@ -73,7 +84,7 @@ impl RenderOnce for Toggle {
         let track = div()
             .flex_row_dir(cx)
             .items_center()
-            .w(px(28.))
+            .w(px(self.width))
             .h(px(16.))
             .flex_none()
             .rounded(rounding)
@@ -111,6 +122,19 @@ impl RenderOnce for Toggle {
 #[cfg(test)]
 mod tests {
     use super::{Disableable, Toggle};
+
+    #[test]
+    fn both_widths_keep_the_thumb_the_same_distance_from_the_track_edges() {
+        for checked in [false, true] {
+            let toggle = || Toggle::new("notify", "Notify", checked, |_, _, _| unreachable!());
+            for (switch, width) in [(toggle(), 28.), (toggle().wide(), 36.)] {
+                assert_eq!(switch.width, width);
+                let left = switch.travel() + gpui::px(2.);
+                let right = gpui::px(width - 12.) - left;
+                assert_eq!(if checked { right } else { left }, gpui::px(2.));
+            }
+        }
+    }
 
     #[test]
     fn disabled_switches_drop_both_activation_paths_until_rendered_again() {

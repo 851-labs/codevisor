@@ -1,0 +1,36 @@
+namespace codevisor
+
+fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discovery, dark: bool, scale: f32) -> State needs { ui.WindowHost, SystemAppearance } {
+    let icons = load_icons(mut window, navigation.artwork, [], dark, [])
+    let files = load_icons(mut window, navigation.files, navigation.dark_files, dark, [])
+    let pages = load_icons(mut window, navigation.pages, [], dark, [])
+    let folder = folder_icon(mut window, scale, ui.ImageId.none())
+    State {
+        colors: palette(dark)
+        typefaces: typefaces(mut window)
+        navigation: move navigation
+        icons: move icons
+        files: move files
+        pages: move pages
+        folder
+        density: if scale > 0.0 { scale } else { 1.0 }
+        discovery
+    }
+}
+
+fn launch_input() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    packet(1048576 + 10 * 478000)?
+}
+
+@derive(std.Json) struct Launch {
+    preferences: Option<GeneralPreferences> = .None
+    preferences_error: bool = false
+    assets: Vec<SelectedFile> = []
+    dark: Option<bool> = .None
+    navigation: Navigation = Navigation {}
+    page: Option<Reply> = .None
+    harness: str = ""
+    model: str = ""
+    effort: str = ""
+    metal: str = ""
+}

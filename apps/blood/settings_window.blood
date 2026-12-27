@@ -1,0 +1,138 @@
+namespace codevisor
+
+extern service SettingsHost {
+    fn configure(host: u64) = "codevisor_configure_menu"
+    fn release(host: u64) = "codevisor_release_menu"
+    fn menu_bar(host: u64, enabled: u64) -> u64 = "codevisor_menu_bar"
+    fn intent(host: u64) -> u64 = "codevisor_settings_intent"
+    fn permission(which: u64) -> u64 = "codevisor_open_permission"
+    fn restore(host: u64, panel: u64) = "codevisor_focus_after_settings"
+    fn confirm(working: u64) -> u64 = "codevisor_confirm_exit"
+}
+
+struct SettingsWindow {
+    window: ui.Window
+    scene: ui.Scene<Msg>
+    tab: SettingsTab = .General
+    revision: u64 = 0
+    dark: bool = false
+    menu_bar: bool = false
+    failed: bool = false
+}
+
+fn settings_window() -> SettingsWindow {
+    SettingsWindow {
+        window: ui.Window.headless(.Light)
+        scene: ui.Scene.new<Msg>(900.0, 612.0)
+    }
+}
+
+fn settings_draw(s: State, mut v: ui.View<Msg>) {
+    let base = if s.colors.dark { 0x242424u32 } else { 0xffffffu32 }
+    let style = v.style(ui.Style { bg: .Some(ink(base)) })
+    v.stack("settings", ui.Box { h: .Fill, style }) { mut v =>
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Settings { action: .Close })
+        v.key(.Escape, ui.Mods {}, .Settings { action: .Close })
+        settings_scroll_keys(s, mut v)
+        settings_layout(s, mut v)
+    }
+}
+
+fn settings_frame(frame: Frame, path: str, mut s: State, mut window: ui.Window) -> u8 needs { ui.WindowHost } {
+    if frame.width < 780 || frame.height < 560 || frame.sidebar || frame.page is .Some ||
+        !frame.navigation.workspaces.is_empty() || !frame.assets.is_empty() || !frame.draft.is_empty() { return 2u8 }
+    let scene = ui.Scene.new<Msg>(frame.width.to_f32(), frame.height.to_f32())
+    let kind = scene.step_host_with(s, mut window, settings_draw)
+    let _ = window.present_offscreen(mut scene, kind, false)
+    if !window.screenshot(path) { return 4u8 }
+    0u8
+}
+
+fn settings_menu(mut panel: SettingsWindow, mut s: State, main: ui.Window) needs { SettingsHost } {
+    let host = main.host_handle()
+    if SettingsHost.intent(host) == 1 { settings_main(mut s, .Open) }
+    if !std.os.macos() { return }
+    let enabled = s.settings.prefs.menu_bar
+    if panel.menu_bar == enabled {
+        panel.failed = false
+        return
+    }
+    if panel.failed { return }
+    if SettingsHost.menu_bar(host, if enabled { 1 } else { 0 }) == 1 {
+        panel.menu_bar = enabled
+    } else {
+        panel.failed = true
+        s.settings.error = "Couldn’t change menu bar mode."
+        s.settings.revision += 1
+    }
+}
+
+fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, metal: str) needs { ui.WindowHost, SettingsHost } {
+    settings_menu(mut panel, mut s, main)
+    if s.settings.requested {
+        s.settings.requested = false
+        if panel.window.host_handle() == 0 {
+            let mode = ui.SurfaceMode.Standard { unified_toolbar: true, tabbed: false, min_w_pt: 780.0, min_h_pt: 560.0 }
+            panel.dark = s.colors.dark
+            panel.window = ui.Window.open(900.0, 612.0, "Settings", if panel.dark { .Dark } else { .Light }, mode)
+            if !panel.window.is_open() { return }
+            if !metal.is_empty() { let _ = panel.window.reload_shaders(metal) }
+            panel.scene = ui.Scene.new<Msg>(900.0, 612.0)
+            panel.revision = s.settings.revision
+        } else {
+            panel.window.set_visible(true)
+        }
+    }
+    if panel.window.host_handle() == 0 { return }
+    if panel.dark != s.colors.dark {
+        panel.dark = s.colors.dark
+        let _ = panel.window.set_theme(if panel.dark { .Dark } else { .Light })
+        panel.scene.invalidate()
+    }
+    if s.settings.revision != panel.revision {
+        panel.revision = s.settings.revision
+        panel.scene.invalidate()
+    }
+    let kind = panel.scene.step_host_with(s, mut panel.window, settings_draw)
+    if panel.tab != s.settings.history.current {
+        panel.tab = s.settings.history.current
+        s.settings.scroll = .Some(.Start)
+    }
+    if scroll_settings(mut s, mut panel.scene) {
+        kind = panel.scene.step_host_with(s, mut panel.window, settings_draw)
+    }
+    let active = panel.scene.wants_frame()
+    if !(kind is ui.engine.FrameKind.Idle) || panel.window.has_pending_submit() || panel.window.needs_active_disarm(active) {
+        let _ = panel.window.present(mut panel.scene, kind, active)
+    }
+}
+
+fn application_quit(events: [ui.engine.HostEvent]) -> bool {
+    for i in 0..events.len() {
+        if events[i].kind == ui.engine.EV_QUIT && (events[i].mods & ui.QUIT_APP) != 0u32 { return true }
+    }
+    false
+}
+
+fn clear_events(mut events: [ui.engine.HostEvent]) {
+    for i in 0..events.len() { events[i].kind = 0u32 }
+}
+
+fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events: [ui.engine.HostEvent]) needs { ui.WindowHost, SettingsHost } {
+    if panel.window.host_handle() == 0 { return }
+    clear_events(mut events)
+    let alive = panel.window.poll_inputs_with(0, mut events, mut panel.scene, mut s, ui.OutlineText {}, settings_draw, settings_on)
+    if s.settings.permission > 0 {
+        let opened = SettingsHost.permission(s.settings.permission)
+        s.settings.permission = 0
+        if opened != 1 {
+            s.settings.error = "Couldn’t open System Settings."
+            s.settings.revision += 1
+        }
+    }
+    if s.settings.dismiss || (!alive && !application_quit(events)) {
+        s.settings.dismiss = false
+        SettingsHost.restore(host, panel.window.host_handle())
+        panel.window.close()
+    }
+}

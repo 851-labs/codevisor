@@ -1,0 +1,80 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum SettingsScroll { Start, End, PageUp, PageDown, Next, Previous }
+
+fn settings_scroll_keys(s: State, mut v: ui.View<Msg>) {
+    let tab = s.settings.history.current
+    if tab == .General {
+        v.key(.Tab, ui.Mods {}, .Settings { action: .Scroll { kind: .Next } })
+        v.key(.Tab, ui.Mods { shift: true }, .Settings { action: .Scroll { kind: .Previous } })
+    }
+    v.key(.PageUp, ui.Mods {}, .Settings { action: .Scroll { kind: .PageUp } })
+    v.key(.PageDown, ui.Mods {}, .Settings { action: .Scroll { kind: .PageDown } })
+    v.key(.Home, ui.Mods {}, .Settings { action: .Scroll { kind: .Start } })
+    v.key(.End, ui.Mods {}, .Settings { action: .Scroll { kind: .End } })
+}
+
+fn settings_detail() -> ui.Id {
+    ui.key("settings").child("layout").child("detail").child("content")
+}
+
+priv fn settings_focus_step(scene: ui.Scene<Msg>, next: bool) -> ui.Id {
+    let first = ui.Id.none()
+    let current = scene.focused()
+    let select = current.is_none()
+    let n = scene.slab.v.decl.id.len()
+    for i in 0..n {
+        let slot = if next { i } else { n - i - 1 }
+        let id = scene.slab.v.decl.id[slot]
+        let .Some(node) = scene.a11y.node(id) else { continue }
+        if node.flags & ui.DISABLED != 0 { continue }
+        if node.role != .Button && node.role != .Switch && node.role != .RadioButton { continue }
+        if select { return id }
+        if first.is_none() { first = id }
+        if current == id { select = true }
+    }
+    first
+}
+
+priv fn inside_settings_port(scene: ui.Scene<Msg>, port: ui.Id, target: ui.Id) -> bool {
+    let item = target
+    while !item.is_none() {
+        if item == port { return true }
+        let .Some(node) = scene.a11y.node(item) else { return false }
+        item = node.parent
+    }
+    false
+}
+
+fn scroll_settings(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(step) = s.settings.scroll else { return false }
+    s.settings.scroll = .None
+    let traversal = step == .Next || step == .Previous
+    let control = if traversal { settings_focus_step(scene, step == .Next) } else { ui.Id.none() }
+    let changed = !control.is_none() && scene.eph.focus_to(control)
+    if changed { scene.invalidate() }
+    let detail = settings_detail()
+    let .Some(area) = scene.rect_of(detail) else { return changed }
+    let .Some(limit) = scene.scroll_range(area.x + area.w / 2.0, area.y + area.h / 2.0) else { return changed }
+    let id = ui.Id { bits: limit.key }
+    let .Some(port) = scene.rect_of(id) else { return changed }
+    let y = scene.scroll_of(id)
+    let target = y
+    match step {
+        .Start => target = 0.0
+        .End => target = limit.most
+        .PageUp => target -= port.h - 40.0
+        .PageDown => target += port.h - 40.0
+        .Next | .Previous => {
+            let .Some(item) = scene.rect_of(control) else { return changed }
+            if inside_settings_port(scene, id, control) {
+                if item.y < port.y { target += item.y - port.y - 16.0 }
+                if item.bottom() > port.bottom() { target += item.bottom() - port.bottom() + 16.0 }
+            }
+        }
+    }
+    target = std.num.clamp(target, 0.0, limit.most)
+    if target != y && scene.eph.scroll_by(id, target - y, limit.most, 0) { changed = true }
+    if changed { scene.invalidate() }
+    changed
+}

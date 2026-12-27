@@ -1,0 +1,195 @@
+namespace codevisor
+
+priv fn settings_render(mut s: State, mut scene: ui.Scene<Msg>) {
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, settings_draw)
+    if scroll_settings(mut s, mut scene) {
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, settings_draw)
+    }
+}
+
+priv fn setting_key(mut s: State, mut scene: ui.Scene<Msg>, key: ui.KeyIn, shift: bool) {
+    scene.input_with(mut s, .Key { key, mods: ui.Mods { shift } }, settings_draw, settings_on)
+    settings_render(mut s, mut scene)
+}
+
+test "General switches use the macOS form inset and route as native checkboxes" {
+    let s = State {}
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    settings_render(mut s, mut scene)
+    let scroll = settings_detail().child("scroll").child("form")
+    let choices = scroll.child("general").child("choices")
+    let keys = ["menu", "quit", "working"]
+    for i in 0..keys.len() {
+        let id = choices.child(keys[i]).child("switch").child("control")
+        if !std.os.macos() && i == 0 { assert scene.rect_of(id) is .None; continue }
+        let y = if std.os.macos() { 108.0 } else { 71.0 }
+        assert scene.rect_of(id) == .Some(ui.Rect.new(834.0, y + 37.0 * i.to_f32(), 36.0, 16.0))
+        let .Some(node) = scene.a11y.node(id) else { assert false; return }
+        assert node.role == .Switch && (node.flags & ui.CHECKED != 0) == (i != 0)
+    }
+    if std.os.macos() {
+        let permissions = scroll.child("permissions").child("rows").child("permission-1")
+        assert scene.rect_of(permissions.child("detail").child("title")) is .Some(rect)
+            && rect.x == 253.0 && rect.y == 430.0
+    }
+}
+
+test "General keyboard traversal reaches controls below the fold and reverse travel returns to the switch" {
+    for size in [ui.Size { w: 780.0, h: 560.0 }, ui.Size { w: 900.0, h: 612.0 }, ui.Size { w: 900.0, h: 1050.0 }] {
+        let s = State {}
+        let scene = ui.Scene.new<Msg>(size.w, size.h)
+        settings_render(mut s, mut scene)
+        let scroll = settings_detail().child("scroll")
+        let dark = scroll.child("form").child("display").child("picker").child("theme-2")
+        let quit = scroll.child("form").child("general").child("choices").child("quit").child("switch").child("control")
+        for _ in 0..28 {
+            setting_key(mut s, mut scene, .Tab, false)
+            if scene.focused() == dark { break }
+        }
+        assert scene.focused() == dark
+        assert scene.rect_of(dark) is .Some(rect) && rect.bottom() <= size.h
+        setting_key(mut s, mut scene, .Space, false)
+        assert s.settings.prefs.appearance == "dark"
+        for _ in 0..18 {
+            setting_key(mut s, mut scene, .Tab, true)
+            if scene.focused() == quit { break }
+        }
+        assert scene.focused() == quit
+        assert scene.rect_of(quit) is .Some(rect) && rect.y >= 52.0
+        setting_key(mut s, mut scene, .Space, false)
+        assert !s.settings.prefs.ask_quit && s.settings.prefs.ask_working
+    }
+}
+
+test "General page controls reach both ends without changing a preference" {
+    if !std.os.macos() { return }
+    let s = State {}
+    let scene = ui.Scene.new<Msg>(780.0, 560.0)
+    settings_render(mut s, mut scene)
+    let scroll = settings_detail().child("scroll")
+    for down in [ui.KeyIn.End, .PageDown] {
+        setting_key(mut s, mut scene, down, false)
+        assert scene.scroll_of(scroll) > 80.0
+        setting_key(mut s, mut scene, if down == .End { ui.KeyIn.Home } else { .PageUp }, false)
+        assert scene.scroll_of(scroll) == 0.0
+    }
+    assert s.settings.prefs.ask_quit && s.settings.prefs.ask_working
+    assert s.settings.write is .None && s.settings.permission == 0
+}
+
+test "Command comma and the palette open Settings without changing the active draft" {
+    let s = State { draft: Prompt.new("Sequoia") }
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: ',' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert s.settings.requested
+    s.settings.requested = false
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    let _ = on(mut s, .Commands { action: .Filter { query: "Preferences" } }, ui.Cmds.new<Msg>())
+    assert s.commands.visible.len() == 1
+    let action = CommandAction.Run { version: s.commands.version, index: 0 }
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert s.settings.requested && s.menu == .Closed
+    assert s.draft.value() == "Sequoia"
+}
+
+test "Settings writes wait for a confirmed preference receipt before changing quit behavior" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = State { settings: initial_settings(.Some(GeneralPreferences {}), false, .None) }
+    set_preference(mut s.settings, .Quit)
+    set_preference(mut s.settings, .Dark)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id.starts_with("@preferences:") && id.contains("ask_quit")
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok(_))
+    assert s.settings.pending && s.settings.prefs.ask_quit && s.settings.prefs.appearance == "system"
+    let saved = GeneralPreferences { ask_quit: false, appearance: "light" }
+    assert replies.try_send(Reply { route: "@preferences", ok: true, key: "ask_quit", preferences: .Some(move saved) }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.settings.write is .None && !s.settings.pending
+    assert !s.settings.prefs.ask_quit && s.settings.prefs.appearance == "light"
+    assert exit_choice(s, .Application) == .Confirmed
+}
+
+test "Settings mismatched receipts and read failures never mutate confirmed choices" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let settings = initial_settings(.Some(GeneralPreferences {}), true, .None)
+    set_preference(mut settings, .Quit)
+    assert settings.write is .None && settings.locked
+    settings = initial_settings(.Some(GeneralPreferences {}), false, .Some(true))
+    set_preference(mut settings, .Light)
+    assert settings.write is .None && settings_appearance(settings, false)
+    for key in ["ask_working","ask_quit"] {
+        set_preference(mut settings, .Quit)
+        preferences_tick(mut settings, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Ok(_)
+        let reply = Reply { route: "@preferences", ok: true, key: key.clone(), preferences: .Some(GeneralPreferences {}) }
+        assert replies.try_send(move reply) is .Ok
+        preferences_tick(mut settings, requests, replies, true, mut cmds)
+        assert !settings.error.is_empty() && settings.write is .None && !settings.pending && settings.prefs.ask_quit
+    }
+}
+
+test "Window close checks only the selected chat and app quit checks its own preference" {
+    let home = Tab { id: "home", title: "Chat" }
+    let idle = Tab { id: "other", title: "Other" }
+    let busy = Tab { id: "sending", title: "Sending", mark: "working" }
+    let row = Workspace { id: "one", name: "Hello", project: "Example", status: "working", home: .Some(move home), tabs: [move idle, move busy] }
+    let s = State { workspace: .Some(0), navigation: Navigation { workspaces: [move row] } }
+    assert exit_choice(s, .Window) == .Working
+    assert exit_choice(s, .Hide) == .None
+    s.tab = .Some(0)
+    assert exit_choice(s, .Window) == .Confirmed
+    s.tab = .Some(1)
+    assert exit_choice(s, .Window) == .Working
+    s.settings.prefs.ask_working = false
+    assert exit_choice(s, .Window) == .Confirmed
+    assert exit_choice(s, .Application) == .Quit
+}
+
+test "Pending quit routes only the confirmation and background reads over other dialogs" {
+    for menu in [Menu.Commands, .Archive, .Rename, .Harnesses, .Updates] {
+        let s = State { menu }
+        s.settings.prompt = .Quit
+        assert main_allows(s, .Poll)
+        assert !main_allows(s, .Settings { action: .Open })
+        assert !main_allows(s, .Send { index: 0, revision: 1, ticket: "queued" })
+        assert !main_allows(s, .Dismiss)
+        let cancel = Msg.Settings { action: .ConfirmExit { confirmed: false } }
+        assert main_allows(s, cancel)
+        let _ = on(mut s, move cancel, ui.Cmds.new<Msg>())
+        assert s.settings.prompt == .None && s.menu == menu
+    }
+}
+
+test "Saving a theme keeps keyboard focus for subsequent reverse traversal" {
+    let s = State { settings: initial_settings(.Some(GeneralPreferences {}), false, .None) }
+    let scene = ui.Scene.new<Msg>(900.0, 612.0)
+    settings_render(mut s, mut scene)
+    let picker = settings_detail().child("scroll").child("form").child("display").child("picker")
+    let dark = picker.child("theme-2")
+    setting_key(mut s, mut scene, .Tab, true)
+    assert scene.focused() == dark
+    setting_key(mut s, mut scene, .Space, false)
+    assert s.settings.write is .Some(change) && change.value == "dark"
+    assert scene.a11y.node(dark) is .Some(node) && node.flags & ui.READ_ONLY != 0
+    assert scene.focused() == dark
+    s.settings.prefs.appearance = "dark"
+    s.settings.write = .None
+    scene.invalidate()
+    settings_render(mut s, mut scene)
+    assert scene.focused() == dark
+    assert scene.a11y.node(dark) is .Some(node) && node.flags & ui.SELECTED != 0
+    setting_key(mut s, mut scene, .Tab, true)
+    assert scene.focused() == picker.child("theme-1")
+}

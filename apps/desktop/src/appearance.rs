@@ -88,8 +88,19 @@ fn apply(theme: &mut Theme, window: Option<Hsla>) {
     theme.caret = theme.link;
     theme.selection = rgba(if dark { 0x3392ff44 } else { 0x0366d625 }).into();
 
+    form_controls(theme);
     surfaces(theme, window);
     editor(theme);
+}
+
+fn form_controls(theme: &mut Theme) {
+    let dark = theme.is_dark();
+    theme.group_box = rgb(if dark { 0x303030 } else { 0xf5f5f5 }).into();
+    theme.switch = rgb(if dark { 0x606063 } else { 0xd4d4d4 }).into();
+    theme.switch_thumb = gpui::white();
+    theme.tokens.group_box = theme.group_box.into();
+    theme.tokens.switch = theme.switch.into();
+    theme.tokens.switch_thumb = theme.switch_thumb.into();
 }
 
 fn surfaces(theme: &mut Theme, window: Option<Hsla>) {
@@ -324,6 +335,18 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn form_controls_keep_light_thumbs_and_readable_group_labels_in_both_modes() {
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let theme = palette(mode, None);
+            assert_eq!(theme.tokens.switch_thumb.color, gpui::white());
+            assert_eq!(theme.tokens.switch.color, theme.switch);
+            assert_eq!(theme.tokens.group_box.color, theme.group_box);
+            assert!(contrast(theme.foreground, theme.group_box) >= MIN_TEXT_CONTRAST);
+            assert!(contrast(theme.muted_foreground, theme.group_box) >= MIN_TEXT_CONTRAST);
         }
     }
 

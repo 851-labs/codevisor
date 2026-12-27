@@ -15,7 +15,8 @@ const uiLibraries = [
   "desktop-browser",
   "desktop-transcript",
   "desktop-inspector",
-  "desktop-projects"
+  "desktop-projects",
+  "desktop-settings"
 ]
 
 export function uiTestArgs(args) {

@@ -228,12 +228,17 @@ test "hover follows the pointer and a single click activates the displayed comma
     scene.input_with(mut s, .Key { key: .Char { ch: 'k' }, mods: ui.Mods { cmd: true } }, draw, on)
     command_step(mut s, mut scene, mut shell)
     let port = command_id().child("results")
-    let .Some(row) = scene.rect_of(port.child("row-1")) else { assert false; return }
+    let sidebar = 0u64
+    for i in 0..s.commands.visible.len() {
+        if s.commands.choices[s.commands.visible[i]].target == .Sidebar { sidebar = i; break }
+    }
+    assert sidebar != 0
+    let .Some(row) = scene.rect_of(port.child("row-${sidebar}")) else { assert false; return }
     let x = row.x + 16.0
     let y = row.y + 12.0
     scene.input_with(mut s, .Move { x, y }, draw, on)
     command_step(mut s, mut scene, mut shell)
-    assert s.commands.cursor == 1 && scene.focused() == command_search()
+    assert s.commands.cursor == sidebar && scene.focused() == command_search()
     scene.input_with(mut s, .Down { x, y }, draw, on)
     scene.input_with(mut s, .Up { x, y }, draw, on)
     assert s.menu == .Closed && !s.sidebar

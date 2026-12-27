@@ -20,6 +20,7 @@ namespace codevisor
 
 @derive(std.Json) struct Reply {
     updates: Option<UpdateReport> = .None
+    preferences: Option<GeneralPreferences> = .None
     key: str = ""
     name: str = ""
     main_session_id: str = ""
@@ -103,6 +104,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
         }
         let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" }
             else if route.starts_with("@project-star:") { "@project-star" }
+            else if route.starts_with("@preferences:") { "@preferences" }
             else if route.starts_with("@pin:") { "@pin" }
             else if route.starts_with("@rename:") { "@rename" }
             else if route.starts_with("@archive:") { "@archive" }
@@ -113,18 +115,18 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
     }
 }
 
-fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, GestureHost, SystemAppearance, ui.desktop.Host } {
+fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool, metal: str) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
     defer std.sync.Channel.release(move requests)
     defer std.sync.Channel.release(move replies)
-    if !live {
-        run_window(mut window, mut scene, mut state, requests, replies, false)
+    if !live && !state.settings.persist {
+        run_window(mut window, mut scene, mut state, requests, replies, false, metal)
         return
     }
     scope {
         let worker = fork { receive(requests, replies) }
-        run_window(mut window, mut scene, mut state, requests, replies, true)
+        run_window(mut window, mut scene, mut state, requests, replies, live, metal)
         requests.close()
         replies.close()
         let _ = std.tasks.Task.join_ok(move worker)
@@ -333,9 +335,14 @@ fn composition_blocks(m: Msg) -> bool {
     command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }
 
-fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool) needs { ui.WindowHost, GestureHost, SystemAppearance, ui.desktop.Host } {
+fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool, metal: str) needs { ui.WindowHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {
     let host = window.host_handle()
     defer stop_gestures(window)
+    SettingsHost.configure(host)
+    defer SettingsHost.release(host)
+    let panel = settings_window()
+    defer panel.window.close()
+    let revision = state.settings.revision
     let reading = Reading {}
     let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
@@ -379,6 +386,12 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             scene.invalidate()
         }
         let now = ui.WindowHost.now_ns()
+        if revision != state.settings.revision {
+            revision = state.settings.revision
+            state.automatic_appearance = follows_system(state.settings)
+            let dark = settings_appearance(state.settings, SystemAppearance.dark() == 1)
+            apply_appearance(mut state, mut scene, mut window, dark)
+        }
         if now >= next_appearance {
             next_appearance = now + 500000000u64
             state.pulse.reduced = SystemAppearance.reduce_motion() == 1
@@ -393,7 +406,9 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
             let _ = window.present(mut scene, kind, active)
         }
+        settings_present(mut panel, mut state, window, metal)
         let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
+        clear_events(mut events)
         let marked = scene.eph.preedit_text().len() > 0
         if scene.rect_of(ui.key("root")) is .Some(root) {
             state.lightbox.area = ui.Size { w: root.w, h: root.h }
@@ -402,8 +417,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         let gestures = begin_gestures(window, state)
         let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
             if marked && composition_blocks(m) { return move cmds }
-            if !dialog_allows(s.menu, m) { return move cmds }
-            if showing_picture(s) && !gallery_allows(m) { return move cmds }
+            if !main_allows(s, m) { return move cmds }
             let payload = copy_text(m)
             if !payload.is_empty() {
                 let written = ui.engine.host_clipboard_write(host, payload)
@@ -425,9 +439,35 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             let tick = m is .Poll
             let next = on(mut s, move m, move cmds)
             if live { read_views(mut s, requests, replies, tick, mut next) }
+            else if s.settings.write is .Some { preferences_tick(mut s.settings, requests, replies, tick, mut next) }
             move next
         })
-        if !alive { break }
+        if !alive || state.settings.close_main || state.settings.prompt == .Confirmed {
+            let app = !alive && application_quit(events)
+            let source = if app { ExitSource.Application } else if panel.menu_bar { ExitSource.Hide } else { ExitSource.Window }
+            if close_or_hide(mut state, mut scene, mut window, source) { break }
+        }
+        let queued = state.settings.write is .Some
+        settings_poll(mut panel, mut state, host, mut events)
+        if state.settings.manage_harnesses {
+            state.settings.manage_harnesses = false
+            if can_manage_settings(state) {
+                window.set_visible(true)
+                ui.dispatch_with(mut scene, mut state, .ManageHarnesses, draw, |mut s, move _, move cmds| {
+                    open_harness_panel(mut s, mut cmds)
+                    if live { read_views(mut s, requests, replies, false, mut cmds) }
+                    move cmds
+                })
+            }
+        }
+        if !queued && state.settings.write is .Some {
+            ui.dispatch_with(mut scene, mut state, .Poll, draw, |mut s, move m, move cmds| {
+                let next = on(mut s, move m, move cmds)
+                if live { read_views(mut s, requests, replies, false, mut next) }
+                else { preferences_tick(mut s.settings, requests, replies, false, mut next) }
+                move next
+            })
+        }
         poll_gestures(window, mut scene, mut state, gestures)
         if picker { restore_picker_focus(state, mut scene, source, generation) }
     }

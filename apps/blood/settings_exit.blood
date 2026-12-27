@@ -1,0 +1,62 @@
+namespace codevisor
+
+fn selected_working(s: State) -> bool {
+    if s.bots {
+        for item in s.directory.rows {
+            if item.id == s.directory.selected && s.directory.thread.is_empty() && item.status == "working" { return true }
+        }
+        return false
+    }
+    let .Some(i) = s.workspace else { return false }
+    if i >= s.navigation.workspaces.len() { return false }
+    let row = s.navigation.workspaces[i]
+    if row.archived { return false }
+    if s.tab is .Some(j) {
+        if j >= row.tabs.len() || row.tabs[j].kind != "chat" { return false }
+        return row.tabs[j].mark == "working"
+    }
+    row.home is .Some && (row.status == "working" || row.mark == "working")
+}
+
+@derive(Copy, Eq) enum ExitSource { Application, Window, Hide }
+
+fn exit_choice(s: State, source: ExitSource) -> ExitChoice {
+    if source == .Hide { return .None }
+    if source == .Application && s.settings.prefs.ask_quit { return .Quit }
+    if source == .Window && s.settings.prefs.ask_working && selected_working(s) { return .Working }
+    .Confirmed
+}
+
+fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, source: ExitSource) -> bool needs { ui.WindowHost, SettingsHost } {
+    s.settings.close_main = false
+    if s.settings.prompt == .Confirmed { return true }
+    let choice = exit_choice(s, source)
+    if choice == .None {
+        window.set_visible(false)
+        return false
+    }
+    if choice == .Confirmed { return true }
+    if std.os.macos() { return SettingsHost.confirm(if choice == .Working { 1 } else { 0 }) == 1 }
+    s.settings.prompt = choice
+    scene.invalidate()
+    false
+}
+
+fn exit_sheet(s: State, mut v: ui.View<Msg>) {
+    let working = s.settings.prompt == .Working
+    let title = if working { "Close this working chat?" } else { "Quit Codevisor Blood?" }
+    let label = if working { "Close Window" } else { "Quit" }
+    let backdrop = alert_backdrop(s.colors, mut v)
+    let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }
+    v.col("exit", center) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Settings { action: .ConfirmExit { confirmed: false } })
+        let style = alert_panel(s.colors, 137.0, mut v)
+        v.col("sheet", style) { mut v =>
+            v.describe_dialog()
+            v.describe_pane_title(title)
+            alert_title(s.colors, title, mut v)
+            alert_button(s.colors, "ok", label, .Default, .Settings { action: .ConfirmExit { confirmed: true } }, mut v)
+            alert_button(s.colors, "cancel", "Cancel", .Cancel, .Settings { action: .ConfirmExit { confirmed: false } }, mut v)
+        }
+    }
+}

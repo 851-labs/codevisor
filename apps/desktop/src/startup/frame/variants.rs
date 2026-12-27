@@ -30,6 +30,11 @@ pub(super) struct Variant {
     output: PathBuf,
 }
 
+pub(super) enum Surface<'a, 'spec> {
+    Worktree(&'a mut FrameDesk<'spec>, &'a Runtime),
+    Settings,
+}
+
 pub(super) struct Image {
     output: PathBuf,
     file: NamedTempFile,
@@ -41,6 +46,10 @@ fn fresh_png(path: &Path) -> bool {
 }
 
 impl Variant {
+    pub(super) fn fits_settings(&self) -> bool {
+        super::settings::valid_size(self.width, self.height)
+    }
+
     fn sibling(&self, base: &Path) -> Result<PathBuf> {
         let stem = base.file_stem().context("Missing output file stem.")?;
         let mut name = stem.to_os_string();
@@ -106,12 +115,11 @@ impl Frame {
         &self,
         app: &mut HeadlessAppContext,
         handle: WindowHandle<Root>,
-        desk: &mut FrameDesk<'_>,
-        runtime: &Runtime,
+        mut surface: Surface<'_, '_>,
     ) -> Result<Vec<Image>> {
         let mut outputs = Vec::with_capacity(1 + self.variants.len());
         let mut current = self.clone();
-        outputs.push(current.capture_one(app, handle, desk, runtime)?);
+        outputs.push(current.capture_one(app, handle, &mut surface)?);
         for (index, variant) in self.variants.iter().enumerate() {
             let theme_changed = current.dark != variant.dark;
             variant.apply(&mut current);
@@ -131,7 +139,9 @@ impl Frame {
             app.update_window(handle.into(), |_, window, _| window.resize(bounds))?;
             app.simulate_window_scale_factor_change(handle.into(), f32::from(current.scale));
             app.run_until_parked();
-            desk.check()?;
+            if let Surface::Worktree(desk, _) = &surface {
+                desk.check()?;
+            }
             app.update_window(handle.into(), |_, window, cx| {
                 ensure!(
                     window.viewport_size() == bounds
@@ -139,11 +149,14 @@ impl Frame {
                     "The renderer did not apply the requested dimensions."
                 );
                 window.simulate_mouse_move(gpui::point(px(-1.), px(-1.)), cx);
-                desk.apply_display(&current, window, cx)
+                match &mut surface {
+                    Surface::Worktree(desk, _) => desk.apply_display(&current, window, cx),
+                    Surface::Settings => Ok(()),
+                }
             })??;
             outputs.push(
                 current
-                    .capture_one(app, handle, desk, runtime)
+                    .capture_one(app, handle, &mut surface)
                     .with_context(|| format!("Could not render variant {}.", index + 1))?,
             );
         }
@@ -154,15 +167,19 @@ impl Frame {
         &self,
         app: &mut HeadlessAppContext,
         handle: WindowHandle<Root>,
-        desk: &mut FrameDesk<'_>,
-        runtime: &Runtime,
+        surface: &mut Surface<'_, '_>,
     ) -> Result<Image> {
         let start = Instant::now();
-        desk.settle(app, handle, runtime, self)?;
+        match surface {
+            Surface::Worktree(desk, runtime) => desk.settle(app, handle, runtime, self)?,
+            Surface::Settings => super::settings::settle(app, handle)?,
+        }
         self.timing("settle", start);
         let start = Instant::now();
         let image = app.capture_screenshot(handle.into())?;
-        desk.check()?;
+        if let Surface::Worktree(desk, _) = surface {
+            desk.check()?;
+        }
         self.timing("render", start);
         self.stage(&image)
     }

@@ -2,6 +2,12 @@ import { spawnSync } from "node:child_process"
 import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 
+import {
+  frameEnvironment,
+  settingsDisplay,
+  settingsOptions,
+  settingsTargets
+} from "../desktop/dev-settings.mjs"
 import { frameVariants } from "../desktop/dev-variants.mjs"
 import { frameActions, sharedFlags, showsUpdates } from "./frame-actions.mjs"
 import { findFrame, validateFindCommand } from "./frame-find.mjs"
@@ -14,10 +20,9 @@ import { launchPacket } from "./typography.mjs"
 export { selectModel }
 
 export const frameOptions = {
+  ...settingsOptions,
   worktree: { type: "boolean", multiple: true },
-  dark: { type: "boolean" },
   tab: { type: "string" },
-  timings: { type: "boolean" },
   harness: { type: "string" },
   model: { type: "string" },
   models: { type: "boolean" },
@@ -43,19 +48,24 @@ export const frameOptions = {
   worked: { type: "string" },
   "above-bottom": { type: "string" },
   tools: { type: "boolean" },
-  size: { type: "string", default: "1280x820" },
-  scale: { type: "string", default: "1" },
-  variant: { type: "string", multiple: true },
   "hide-sidebar": { type: "boolean" },
   "sidebar-drawer": { type: "boolean", multiple: true },
   inspector: { type: "boolean" },
-  info: { type: "boolean", multiple: true },
-  output: { type: "string" }
+  info: { type: "boolean", multiple: true }
 }
 
+const defaultSize = "1280x820"
+
 export function frameWorktree(values) {
+  if (values.settings) {
+    const { options } = framePlan(values)
+    return { frame: options, reportUpdates: false }
+  }
   if (values["find-stdin"]) validateFindCommand(values)
-  if (!values.variant) return { frame: values, reportUpdates: showsUpdates(values) }
+  if (!values.variant) {
+    const frame = { size: defaultSize, ...values }
+    return { frame, reportUpdates: showsUpdates(frame) }
+  }
 
   const { options, targets } = framePlan(values)
   const reportUpdates = targets.some(({ width, height }) =>
@@ -64,7 +74,9 @@ export function frameWorktree(values) {
   return { frame: options, reportUpdates }
 }
 
-function framePlan({ variant, ...options }) {
+function framePlan(values) {
+  const { variant, ...options } = values
+  if (options.settings) return { options, targets: settingsTargets(values) }
   if (variant && !options.worktree) throw new Error("Use --variant with --worktree.")
   if (!options.output?.endsWith(".png") || lstatSync(options.output, { throwIfNoEntry: false }))
     throw new Error("Specify a new PNG file with --output")
@@ -76,8 +88,9 @@ function framePlan({ variant, ...options }) {
 }
 
 function frameDisplay(values) {
-  const [w, h] = values.size.split("x").map(Number)
-  const validSize = values.size === w + "x" + h && Number.isInteger(w) && Number.isInteger(h)
+  const size = values.size ?? defaultSize
+  const [w, h] = size.split("x").map(Number)
+  const validSize = size === w + "x" + h && Number.isInteger(w) && Number.isInteger(h)
   if (!validSize) throw new Error("Use a window size such as 1280x820")
   const validScale = ["1", "2"].includes(values.scale)
   const inBounds = w >= 420 && w <= 2560 && h >= 320 && h <= 1600
@@ -100,6 +113,7 @@ async function readDraft(input) {
 async function botFrame(values, frame, open) {
   const allowed = new Set([
     ...sharedFlags,
+    "no-build",
     "bots",
     "palette",
     "updates",
@@ -183,9 +197,14 @@ async function panelDetails(frame, open, root) {
   frame.info = reply
 }
 
-export async function frameData(values, navigation, open, input = process.stdin) {
+export async function frameData(values, navigation, open, input) {
+  if (values.settings) {
+    const display = settingsDisplay(values)
+    const blank = { checkout: navigation?.checkout, workspaces: [], files: [], pages: [] }
+    return { navigation: blank, ...display, settings: true, sidebar: false }
+  }
   const frame = { navigation, ...frameDisplay(values), sidebar: !values["hide-sidebar"] }
-  if (values["find-stdin"]) return findFrame(values, frame, open, input)
+  if (values["find-stdin"]) return findFrame(values, frame, open, input ?? process.stdin)
 
   await frameActions(values, frame, open)
   if (
@@ -218,7 +237,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
   if (values["draft-stdin"]) {
     if (values.preview || values.follow != null)
       throw new Error("Draft text needs a visible composer.")
-    frame.draft = await readDraft(input)
+    frame.draft = await readDraft(input ?? process.stdin)
   }
   if (
     values.lightbox &&
@@ -386,14 +405,20 @@ async function publishStaged(staged, verify) {
   }
 }
 
-export async function renderFrame(binary, cwd, values, navigation, { open, metal, verify }) {
+function renderPlan(values, client) {
+  if (values.settings) return framePlan(values)
   if (values["find-stdin"]) validateFindCommand(values)
   if (values.palette || values.rename || values.archive || values.updates) {
     const tabs = process.argv.slice(2).filter((arg) => /^--tab(?:=|$)/.test(arg))
     if (tabs.length > 1) throw new Error("Choose one --tab for this dialog.")
   }
-  if (values.worktree && !verify) throw new Error("The worktree must be verified before saving.")
-  const { options, targets } = framePlan(values)
+  if (values.worktree && !client.verify)
+    throw new Error("The worktree must be verified before saving.")
+  return { ...framePlan(values), open: client.open, verify: client.verify }
+}
+
+export async function renderFrame(binary, cwd, values, navigation, client) {
+  const { options, targets, open, verify } = renderPlan(values, client)
   const timing = frameTimer(options.timings)
   const { image, ...content } = await frameData(options, navigation, open)
   const mode = image ? "--frame-picture" : "--frame"
@@ -403,7 +428,7 @@ export async function renderFrame(binary, cwd, values, navigation, { open, metal
     const frame = { ...content, ...display }
     const label = batch ? `frame ${index + 1}/${targets.length}` : "frame"
     try {
-      const input = await frameInput(frame, image, metal)
+      const input = await frameInput(frame, image, client.metal)
       timing(label + " prepare")
       renderNative(binary, cwd, mode, path, input, frame)
       if (batch) timing(label + " render")
@@ -434,12 +459,14 @@ async function frameInput(frame, image, metal) {
 
 function renderNative(binary, cwd, mode, path, input, frame) {
   const diagnostics = frame.find === undefined ? "inherit" : "ignore"
-  const child = spawnSync(binary, [mode, path], {
+  const options = {
     cwd,
     timeout: 90000,
     input,
     stdio: ["pipe", diagnostics, diagnostics]
-  })
+  }
+  if (frame.settings) options.env = frameEnvironment()
+  const child = spawnSync(binary, [mode, path], options)
   if (child.error) throw child.error
   if (child.status !== 0) throw new Error("Frame rendering failed with status " + child.status)
   const data = readFileSync(path)

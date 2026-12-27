@@ -13,7 +13,7 @@ node apps/blood/dev.mjs run
 
 The default launch opens an offline New Chat window. The build goes to `tmp/blood/build`. On macOS the development bundle identity is specific to this checkout.
 
-The window follows the macOS or Windows app appearance. Linux uses the `GTK_THEME` environment override when available. Pass `--light` or `--dark` to `run` to fix the appearance for the window. The setting lasts for that launch only.
+The System theme follows the macOS or Windows app appearance. Linux uses the `GTK_THEME` environment override when available. Pass `--light` or `--dark` to `run` to fix the appearance for that launch.
 
 For a comparison against Swift, start `bun run dev` in the checkout. In another terminal, run the following command.
 
@@ -87,6 +87,14 @@ Browser and terminal titles come from the launch snapshot. Terminal activity als
 
 Editing files, image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
 
+## Open Settings
+
+Use Command-comma or select Settings in the command palette. The separate window remembers its page and history for the session. Use Command-[ and Command-] to go back and forward. Command-W closes Settings. In General, Tab and Shift-Tab follow controls below the fold. Page Up, Page Down, Home and End scroll the form.
+
+The theme and confirmation switches are local to Blood. On macOS you can also run in menu bar mode and open the relevant System Settings panes. Saved preferences live in `tmp/blood/profile/general-preferences.json` under this checkout. The client applies a change after the local writer confirms it.
+
+The available machine, project, harness and update information depends on the current connection. The archive retention policy is managed on the server. Disabled sections are unavailable in this client.
+
 ## Inspect updates
 
 The worktree sidebar shows how many local harness updates are available. Click the count or choose **Show Updates…** in Command-K to see installed and available versions. Command-R rereads the local report. If the refresh fails, the sheet keeps the last report visible. Escape or Command-W closes the sheet.
@@ -137,6 +145,8 @@ node --test apps/blood/*.test.mjs
 ## Render a frame
 
 Use the same Blood layout and native renderer in an offscreen surface. This opens no visible window and needs no desktop recording permission. The PNG contains only client content. Native title bar buttons, mouse hover and text cursor state can differ from a live window.
+
+To capture General with default local preferences, use `node apps/blood/dev.mjs frame --settings --output tmp/evidence/settings-blood.png --variant 780x560:dark`. This runs offline at 900×612 by default. Settings accepts sizes from 780×560 through 2560×1600 and cannot be combined with worktree or composer options.
 
 ```sh
 mkdir -p tmp/evidence

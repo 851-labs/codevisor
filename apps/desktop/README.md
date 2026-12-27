@@ -50,7 +50,7 @@ On macOS and Linux, use `node apps/desktop/dev.mjs run-ui` when alternating betw
 
 The `transcript` group adjusts line height, paragraph and heading spacing, the gap before a list, list indentation and code panels. Spacing supports fractional logical pixels. Keep a conversation open while editing those values. The client remeasures its transcript rows with each accepted change.
 
-Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, icon, chat, transcript, browser, inspector and project suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
+Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, icon, chat, transcript, browser, inspector, Settings and project suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
 
 ```sh
 node apps/desktop/dev.mjs test-ui --only desktop-transcript copy_confirms
@@ -60,7 +60,11 @@ node apps/desktop/dev.mjs test-ui --only desktop-media
 
 The focused command accepts the default packages, `desktop-media` and `desktop-core`. On macOS, run media separately when iterating on the app. Its PDF tests enable embedded fonts and character maps that otherwise cause Cargo to build additional variants of the chat and desktop test executables.
 
-On macOS and Linux, the debug frame command uses GPUI's offscreen renderer with a temporary profile and a read-only connection to the checkout's running `bun run dev` server. It opens no app window and requests no screen recording permission. Native window controls, backdrop materials, focus and hover can differ from a visible app. Interactive plugins remain unloaded. Their cards show the plugin and tool names from the transcript.
+On macOS and Linux, the debug frame command uses GPUI's offscreen renderer with a temporary profile. It opens no app window and requests no screen recording permission. Native window controls, backdrop materials, focus and hover can differ from a visible app.
+
+To render Settings → General offline, use `node apps/desktop/dev.mjs frame --settings --output tmp/evidence/settings-rust.png --variant 780x560:dark`. The default is 900×612. Settings accepts sizes from 780×560 through 2560×1600. Choose a fresh output path and omit worktree and composer options.
+
+Worktree captures use a read-only connection to the checkout's running `bun run dev` server. Interactive plugins remain unloaded. Their cards show the plugin and tool names from the transcript.
 
 ```sh
 mkdir -p tmp/evidence

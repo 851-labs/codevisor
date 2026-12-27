@@ -5,6 +5,7 @@ mod palette;
 mod parameters;
 mod project;
 mod rename;
+mod settings;
 mod variants;
 
 use super::*;

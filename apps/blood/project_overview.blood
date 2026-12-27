@@ -151,3 +151,8 @@ priv fn overview_detail(color: u32, key: str, text: str, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ink(color)) })
     v.text_box(key, text, .Fill, .Hug, style)
 }
+
+fn settings_projects(s: State, mut v: ui.View<Msg>) {
+    let results = overview_results(s.navigation, "")
+    overview_list(s, results, mut v)
+}

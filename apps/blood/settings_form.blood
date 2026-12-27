@@ -1,0 +1,183 @@
+namespace codevisor
+
+fn form_box(colors: Palette, mut v: ui.View<Msg>) -> ui.Box {
+    let bg = if colors.dark { 0x303030u32 } else { 0xf5f5f5u32 }
+    let style = v.style(ui.Style {
+        bg: .Some(ink(bg)), border: .Some(ink(colors.rule)), border_w: 1.0
+        radius: 10.0
+    })
+    ui.Box { pad: ui.Insets.all(10.0), gap: 10.0, style }
+}
+
+fn form_divider(colors: Palette, key: str, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(ink(colors.rule)) })
+    v.rect(key, ui.Box { h: .Fixed(1.0), style })
+}
+
+fn form_title(colors: Palette, title: str, mut v: ui.View<Msg>) {
+    v.row("heading", ui.Box { h: .Fixed(16.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        label(mut v, "name", title, 13.0, ui.FACE_SEMIBOLD, colors.primary)
+        v.describe_heading()
+    }
+}
+
+fn form_note(colors: Palette, text: str, width: f32, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let lines = prompt_rows(mut v, text, font, width - 20.0)
+    let secondary = if colors.dark { 0xacacb0u32 } else { 0x65656au32 }
+    let style = v.style(ui.Style { font, color: .Some(ink(secondary)) })
+    v.col("note", ui.Box { pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+        for i in 0..lines.len() {
+            let part = text[lines[i].start..lines[i].end]
+            v.text_box("line-${i}", part, .Fill, .Fixed(14.0), style)
+        }
+    }
+}
+
+priv fn preference_status(settings: SettingsState, fixed: bool, mut v: ui.View<Msg>) {
+    if settings.locked || fixed { v.describe(ui.DISABLED, "") }
+    else if settings.write is .Some { v.describe(ui.READ_ONLY, "Saving…") }
+}
+
+priv fn form_toggle(colors: Palette, key: str, title: str, checked: bool, settings: SettingsState, setting: PreferenceKey, mut v: ui.View<Msg>) {
+    v.row(key, ui.Box { h: .Fixed(16.0), align: .Center }) { mut v =>
+        label(mut v, "label", title, 13.0, ui.FACE_REGULAR, colors.primary)
+        v.decorative()
+        v.space()
+        let off = if colors.dark { 0x606063u32 } else { 0xd4d4d4u32 }
+        let color = if checked { colors.action } else { off }
+        let track = v.style(ui.Style { radius: 8.0, bg: .Some(ink(color)) })
+        let thumb = v.style(ui.Style { radius: 6.0, bg: .Some(ink(0xffffff)) })
+        v.stack("switch", ui.Box { w: .Fixed(36.0), h: .Fixed(16.0) }) { mut v =>
+            v.row("track", ui.Box { h: .Fill, pad: ui.Insets.all(2.0), style: track }) { mut v =>
+                if checked { v.space() }
+                v.rect("thumb", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: thumb })
+            }
+            let clear = ui.Color.clear()
+            let hit = v.style(ui.Style { bg: .Some(clear), color: .Some(clear), clip_children: true, pad: ui.Insets.zero() })
+            v.button_box("control", title, .Fill, .Fill, hit, .Settings { action: .Set { key: setting } })
+            v.describe_switch(checked)
+            preference_status(settings, false, mut v)
+        }
+    }
+}
+
+fn form_button(colors: Palette, key: str, title: str, width: f32, action: SettingsAction, mut v: ui.View<Msg>) {
+    form_choice(colors, key, title, width, action, false, mut v)
+}
+
+priv fn form_choice(colors: Palette, key: str, title: str, width: f32, action: SettingsAction, active: bool, mut v: ui.View<Msg>) {
+    let bg = if active { colors.action } else if colors.dark { 0x58585bu32 } else { 0xffffffu32 }
+    let label = if active { 0xffffffu32 } else { colors.label }
+    let face = v.style(ui.Style {
+        color: .Some(ink(label)), font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center)
+        radius: 5.0, bg: .Some(ink(bg)), hover_bg: .Some(ink(if active { colors.accent } else { colors.hover }))
+        border: .Some(ink(colors.border)), border_w: 1.0
+        pad: ui.Insets { top: 1.0, bottom: 3.0 }
+    })
+    v.button_box(key, title, .Fixed(width), .Fixed(20.0), face, .Settings { action })
+}
+
+fn settings_general(s: State, width: f32, mut v: ui.View<Msg>) {
+    let p = s.settings.prefs
+    let group = ui.Box { gap: 10.0 }
+    v.col("general", group) { mut v =>
+        form_title(s.colors, "General", mut v)
+        let card = form_box(s.colors, mut v)
+        v.col("choices", card) { mut v =>
+            if std.os.macos() {
+                form_toggle(s.colors, "menu", "Menu bar mode", p.menu_bar, s.settings, .MenuBar, mut v)
+                form_divider(s.colors, "divider-menu", mut v)
+            }
+            form_toggle(s.colors, "quit", "Ask before quitting", p.ask_quit, s.settings, .Quit, mut v)
+            form_divider(s.colors, "divider-quit", mut v)
+            form_toggle(s.colors, "working", "Ask before closing a working chat", p.ask_working, s.settings, .Working, mut v)
+        }
+        form_note(s.colors, "Shows a confirmation when you press ⌘Q, or close a chat while its agent is still working, so a stray keystroke can't close something you're relying on.", width, mut v)
+    }
+    v.col("archive", group) { mut v =>
+        form_title(s.colors, "Archived Chats", mut v)
+        let card = form_box(s.colors, mut v)
+        v.row("policy", ui.Box { h: .Fixed(38.0), pad: card.pad, style: card.style, align: .Center }) { mut v =>
+            label(mut v, "title", "Delete archived chats", 13.0, ui.FACE_REGULAR, s.colors.primary)
+            v.space()
+            label(mut v, "scope", "Managed by server", 12.0, ui.FACE_REGULAR, s.colors.muted)
+        }
+        form_note(s.colors, "The connected machine manages retention. Changing it isn’t available in Blood yet.", width, mut v)
+    }
+    if std.os.macos() { permission_section(s, width, false, mut v) }
+    appearance_section(s, width, mut v)
+}
+
+priv fn permission_section(s: State, width: f32, notifications: bool, mut v: ui.View<Msg>) {
+    v.col("permissions", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(s.colors, "Permissions", mut v)
+        let card = form_box(s.colors, mut v)
+        v.col("rows", card) { mut v =>
+            if !notifications {
+                permission_row(s.colors, 1, "internaldrive", "Full Disk Access", "Agents can reach all your files", width, mut v)
+                form_divider(s.colors, "line-1", mut v)
+                permission_row(s.colors, 2, "rectangle.dashed.badge.record", "Screen Recording", "Computer Use, live previews, and screen sharing into this Mac", width, mut v)
+                form_divider(s.colors, "line-2", mut v)
+                permission_row(s.colors, 3, "accessibility", "Accessibility", "Computer Use clicks and typing, and remote control during screen sharing", width, mut v)
+                form_divider(s.colors, "line-3", mut v)
+            }
+            permission_row(s.colors, 4, "bell.badge", "Notifications", "Review alerts and sounds in System Settings", width, mut v)
+        }
+    }
+}
+
+fn settings_notifications(s: State, width: f32, mut v: ui.View<Msg>) {
+    if std.os.macos() { permission_section(s, width, true, mut v) }
+    else { form_note(s.colors, "System notification settings are available on macOS.", width, mut v) }
+}
+
+priv fn permission_row(c: Palette, index: u64, glyph: str, name: str, description: str, width: f32, mut v: ui.View<Msg>) {
+    v.row("permission-${index}", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        let tile = v.style(ui.Style { radius: 6.0, bg: .Some(ink(c.search)) })
+        v.row("badge", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style: tile }) { mut v =>
+            symbol(mut v, "icon", glyph, 16.0, 21.0, c.primary)
+            v.decorative()
+        }
+        let button = if index == 4 { "Open System Settings" } else { "Open Settings…" }
+        let button_width = if index == 4 { 135.0 } else { 101.0 }
+        v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
+            let title = v.style(ui.Style { color: .Some(ink(c.primary)), font: ui.Font.sized(13.0, ui.FACE_MEDIUM) })
+            v.text_box("title", name, .Fill, .Fixed(16.0), title)
+            let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+            let note = v.style(ui.Style { color: .Some(ink(c.muted)), font })
+            let lines = prompt_rows(mut v, description, font, width - 70.0 - button_width)
+            for i in 0..lines.len() {
+                let line = description[lines[i].start..lines[i].end]
+                v.text_box("description-${i}", line, .Fill, .Fixed(15.0), note)
+            }
+        }
+        form_button(c, "open", button, button_width, .Permission { index }, mut v)
+        v.describe(0u8, "Open ${name} Settings")
+    }
+}
+
+priv fn appearance_section(s: State, width: f32, mut v: ui.View<Msg>) {
+    v.col("display", ui.Box { gap: 10.0 }) { mut v =>
+        form_title(s.colors, "Appearance", mut v)
+        let card = form_box(s.colors, mut v)
+        v.row("picker", card) { mut v =>
+            label(mut v, "label", "Theme", 13.0, ui.FACE_REGULAR, s.colors.primary)
+            v.space()
+            let names = ["System", "Light", "Dark"]
+            let values = ["system", "light", "dark"]
+            let keys = [PreferenceKey.System, .Light, .Dark]
+            let current = if s.settings.override is .Some(dark) { if dark { "dark" } else { "light" } }
+                else { s.settings.prefs.appearance }
+            for i in 0..keys.len() {
+                let active = current == values[i]
+                form_choice(s.colors, "theme-${i}", names[i], 66.0, .Set { key: keys[i] }, active, mut v)
+                if active { v.describe(ui.SELECTED, "") }
+                preference_status(s.settings, s.settings.override is .Some, mut v)
+            }
+        }
+        if s.settings.override is .Some {
+            form_note(s.colors, "Appearance was set when this window opened.", width, mut v)
+        }
+    }
+}
