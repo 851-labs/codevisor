@@ -12,7 +12,11 @@ export async function runReader(program, cwd, input, open) {
   child.stdin.write(input + "\n")
   async function read() {
     for await (const route of ids) {
-      if (route !== "@models" && !/^(?:file:)?[a-z0-9_-]{1,128}$/i.test(route)) {
+      if (
+        route !== "@models" &&
+        !/^(?:(?:file|tree|preview):)?[a-z0-9_-]{1,128}$/i.test(route) &&
+        !/^(?:links|media):tree:\d+$/.test(route)
+      ) {
         child.stdin.end()
         break
       }

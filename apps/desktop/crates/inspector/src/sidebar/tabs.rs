@@ -1,7 +1,7 @@
 mod scroll;
 
 use super::{Inspector, Tab};
-use desktop_ui::{Activate, icon, row};
+use desktop_ui::{Activate, icon, material, row, system_icon};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, WindowExt, input::Search};
 use gpui_kit_assets::IconName as I;
@@ -10,7 +10,7 @@ use scroll::{Edge, Frame, INSET, Scroll, Viewport};
 const TAB_HEIGHT: Pixels = px(27.);
 const VERTICAL_PADDING: Pixels = px(8.);
 const MARGIN: Pixels = px(10.);
-const ICON_SIZE: f32 = 14.;
+const ICON_SIZE: u8 = 14;
 const FADE: SpringConfig = SpringConfig::new(1024., 64., 1.);
 
 #[derive(Default)]
@@ -68,14 +68,14 @@ impl Tab {
         matches!(self, Tab::Info | Tab::Harness | Tab::Files)
     }
 
-    pub(super) fn label(self) -> (&'static str, I) {
+    pub(super) fn label(self) -> (&'static str, &'static str, I) {
         match self {
-            Tab::Info => ("Info", I::Info),
-            Tab::Harness => ("Harness", I::Sparkles),
-            Tab::Machine => ("Machine", I::Monitor),
-            Tab::Media => ("Media", I::Images),
-            Tab::Links => ("Links", I::Link),
-            Tab::Files => ("Files", I::Folder),
+            Tab::Info => ("Info", "info.circle", I::Info),
+            Tab::Harness => ("Harness", "sparkle", I::Sparkles),
+            Tab::Machine => ("Machine", "desktopcomputer", I::Monitor),
+            Tab::Media => ("Media", "photo.on.rectangle", I::Images),
+            Tab::Links => ("Links", "link", I::Link),
+            Tab::Files => ("Files", "folder", I::Folder),
         }
     }
 }
@@ -206,7 +206,7 @@ impl Inspector {
                     return None;
                 }
                 Some(
-                    self.tab_label(tab)
+                    self.tab_label(tab, FontWeight::SEMIBOLD)
                         .absolute()
                         .left(x)
                         .w(bounds.width)
@@ -227,7 +227,7 @@ impl Inspector {
             .when(pressed, |d| {
                 d.child(div().size_full().rounded_full().bg(white().opacity(0.12)))
             })
-            .text_color(cx.theme().foreground)
+            .text_color(material::label(cx))
             .font_weight(FontWeight::SEMIBOLD)
             .children(labels)
             .child(
@@ -240,26 +240,29 @@ impl Inspector {
             )
     }
 
-    fn tab_label(&self, tab: Tab) -> Div {
-        let (name, glyph) = tab.label();
+    fn tab_label(&self, tab: Tab, weight: FontWeight) -> Div {
+        let (name, symbol, glyph) = tab.label();
         let image = if tab == Tab::Harness
             && let Some(chat) = self.data.session(self.session_id.as_deref())
         {
-            desktop_icons::harness(&chat.harness_id, ICON_SIZE)
+            desktop_icons::harness(&chat.harness_id, ICON_SIZE.into()).into_any_element()
         } else {
-            icon(glyph, ICON_SIZE)
+            system_icon(symbol, glyph, ICON_SIZE)
+                .points(10)
+                .weight(weight)
+                .into_any_element()
         };
         row()
             .text_size(px(11.))
             .whitespace_nowrap()
             .gap(px(4.))
             .child(image)
-            .child(name)
+            .child(div().pt(px(2.)).child(name))
     }
 
     fn tab_button(&self, tab: Tab, cx: &Context<Self>) -> Stateful<Div> {
         let selected = self.tab == tab;
-        let (name, _) = tab.label();
+        let (name, ..) = tab.label();
         row()
             .id(name)
             .role(Role::Tab)
@@ -272,8 +275,8 @@ impl Inspector {
             .h(TAB_HEIGHT)
             .px(px(10.))
             .cursor_pointer()
-            .text_color(cx.theme().muted_foreground)
-            .child(self.tab_label(tab))
+            .text_color(material::secondary(cx))
+            .child(self.tab_label(tab, FontWeight::NORMAL))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, win, cx| {

@@ -8,15 +8,19 @@ priv fn tab_art(art: u64, icons: Vec<ui.ImageId>, size: f32, mut v: ui.View<Msg>
     true
 }
 
+fn file_symbol(tab: Tab, s: State, size: f32, mut v: ui.View<Msg>) {
+    if !tab_art(tab.art, s.files, size, mut v) {
+        symbol(mut v, "file", "text.document", 13.0, 18.0, 0x858585)
+    }
+}
+
 fn tab_icon(tab: Tab, s: State, mut v: ui.View<Msg>) {
     if tab.kind == "browser" {
         if !tab_art(tab.art, s.pages, 14.0, mut v) {
             symbol(mut v, "page", "globe", 13.0, 18.0, 0x858585)
         }
     } else if tab.kind == "file" {
-        if !tab_art(tab.art, s.files, 14.0, mut v) {
-            symbol(mut v, "file", "text.document", 13.0, 18.0, 0x858585)
-        }
+        file_symbol(tab, s, 14.0, mut v)
     } else if tab.kind == "terminal" {
         if tab.detail == "done" {
             symbol(mut v, "unread", "circle.fill", 10.0, 18.0, 0x007aff)

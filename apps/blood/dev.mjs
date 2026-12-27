@@ -5,7 +5,7 @@ import { createRequire } from "node:module"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { fileArt, pageArt } from "./artwork.mjs"
+import { filePalette, pageArt } from "./artwork.mjs"
 import { runReader } from "./reader.mjs"
 import { worktree } from "./worktree.mjs"
 
@@ -82,20 +82,25 @@ if (["check", "test", "lint"].includes(command)) {
     if (source) client = await worktree(repo)
     try {
       const snapshot = client?.snapshot ?? { workspaces: [] }
-      const [icons, files, pages] = await Promise.all([
+      const [icons, palette, pages] = await Promise.all([
         client ? harnessArt() : {},
-        fileArt(repo, snapshot.workspaces),
+        client ? filePalette(repo, snapshot.workspaces) : { files: [] },
         pageArt(snapshot.workspaces, client?.favicon)
       ])
       const input = JSON.stringify({
         checkout: basename(repo),
         ...snapshot,
         ...icons,
-        files,
+        files: palette.files,
         pages
       })
       if (Buffer.byteLength(input) + 1 >= 2 ** 20) throw new Error("Worktree snapshot too large")
-      if (client) await runReader(binary, cwd, input, client.open)
+      if (client)
+        await runReader(binary, cwd, input, async (route) => {
+          const reply = await client.open(route)
+          if (reply.entries) palette.decorate(reply.entries)
+          return reply
+        })
       else run(binary, ["--snapshot"], input)
     } finally {
       client?.close()

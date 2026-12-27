@@ -1,4 +1,4 @@
-use desktop_ui::{column, icon, muted, row};
+use desktop_ui::{SystemIcon, column, icon, material, muted, row};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
@@ -50,6 +50,40 @@ pub fn button(
         .hover(|s| s.bg(cx.theme().foreground.opacity(0.12)))
         .cursor_pointer()
         .child(label)
+}
+
+pub fn empty_state(
+    title: &'static str,
+    description: &'static str,
+    glyph: SystemIcon,
+    cx: &App,
+) -> Div {
+    let secondary = if cx.theme().is_dark() {
+        material::secondary(cx)
+    } else {
+        black().opacity(0.43)
+    };
+    column()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .px(px(18.))
+        .pb(px(17.))
+        .text_center()
+        .text_size(px(15.))
+        .line_height(px(20.))
+        .text_color(secondary)
+        .child(glyph.color(secondary.opacity(0.75)))
+        .child(
+            div()
+                .mt(px(22.))
+                .mb(px(5.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(div().w_full().max_w(px(320.)).child(description))
 }
 
 pub fn hint(

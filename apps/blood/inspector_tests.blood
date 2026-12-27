@@ -1,0 +1,134 @@
+namespace codevisor
+
+priv fn inspecting() -> State {
+    let home = Tab { id: "home", title: "Active", folder: "tree:1" }
+    let file = Tab { id: "file:f", title: "Source", kind: "file", folder: "tree:1" }
+    let workspace = Workspace { name: "Work", project: "Code", id: "ws", home: .Some(move home), tabs: [move file] }
+    let state = State { navigation: Navigation { workspaces: [move workspace] }, workspace: .Some(0), sidebar: false }
+    request(mut state)
+    toggle_files(mut state)
+    move state
+}
+
+test "the inspector takes the trailing 260 points and keeps the selected chat" {
+    let s = inspecting()
+    assert s.reader.wanted == "home"
+    assert s.files_panel.read.wanted == "tree:1"
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(box) = scene.rect_of(ui.key("root").child("inspector")) else { assert false; return }
+    assert box.x == 1020.0 && box.w == 260.0
+    scene.input_with(mut s, .Activate { id: ui.key("root").child("inspector").child("header").child("toggle") }, draw, on)
+    assert !s.files_panel.visible
+    assert s.reader.wanted == "home"
+    assert s.files_panel.read.wanted.is_empty()
+}
+
+test "expanded folders survive hiding and a matching open file is selected only once" {
+    let s = inspecting()
+    let child = Tab { id: "tree:2", title: "Folder", kind: "folder" }
+    let file = Tab { id: "file:f", title: "Source", kind: "file" }
+    s.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true, entries: [move child, move file] })
+    finish_files(mut s.files_panel)
+    pick_entry(mut s, 0, "tree:2", false)
+    let nested = Tab { id: "preview:4", title: "Test", kind: "file" }
+    s.files_panel.read.reply = .Some(Reply { route: "tree:2", ok: true, entries: [move nested] })
+    finish_files(mut s.files_panel)
+    assert s.files_panel.rows.len() == 3 && s.files_panel.rows[1].depth == 1
+    toggle_files(mut s)
+    toggle_files(mut s)
+    assert s.files_panel.rows.len() == 3
+    pick_entry(mut s, 1, "file:f", false)
+    assert s.tab is .None
+    pick_entry(mut s, 2, "file:f", false)
+    assert s.tab == .Some(0) && s.navigation.workspaces[0].tabs.len() == 1
+    pick_entry(mut s, 1, "preview:4", false)
+    assert s.tab == .Some(1) && s.reader.wanted == "preview:4"
+    assert s.active_draft is .None
+    pick_entry(mut s, 0, "tree:2", false)
+    assert s.files_panel.rows.len() == 2
+    assert s.files_panel.rows[1].tab.id == "file:f"
+}
+
+test "navigation supersedes directory reads without replacing the conversation" {
+    let s = inspecting()
+    s.files_panel.read.pending = true
+    s.workspace = .None
+    request(mut s)
+    assert !s.files_panel.visible && s.files_panel.read.superseded
+    s.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true, entries: [Tab { id: "old", title: "old" }] })
+    finish_files(mut s.files_panel)
+    assert s.files_panel.rows.is_empty()
+    assert s.reader.wanted.is_empty()
+}
+
+test "chat and directory reads share one transport and preserve both results" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = inspecting()
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "home"
+    assert !s.files_panel.read.pending
+    assert replies.try_send(Reply { route: "home", ok: true }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(second) && second == "tree:1"
+    let file = Tab { id: "file:f", title: "Source", kind: "file" }
+    assert replies.try_send(Reply { route: "tree:1", ok: true, entries: [move file] }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.files_panel.rows.len() == 1
+    assert s.reader.reply is .Some(chat) && chat.route == "home" && chat.ok
+    assert requests.try_recv() is .Err
+}
+
+test "compact file navigation reveals the preview only for a current action" {
+    let s = inspecting()
+    let file = Tab { id: "file:f", title: "Source", kind: "file" }
+    s.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true, entries: [move file] })
+    finish_files(mut s.files_panel)
+    let scene = ui.Scene.new<Msg>(500.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let root = ui.key("root")
+    let .Some(box) = scene.rect_of(root.child("inspector")) else { assert false; return }
+    assert box.w == 500.0
+    pick_entry(mut s, 0, "stale", true)
+    assert s.files_panel.visible
+    scene.input_with(mut s, .Activate { id: root.child("inspector").child("tree:1").child("file:f") }, draw, on)
+    assert !s.files_panel.visible && s.reader.wanted == "file:f"
+}
+
+test "changing inspector sections discards late results and keeps the file tree" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = inspecting()
+    s.reader.reply = .Some(Reply { route: "home", ok: true })
+    let file = Tab { id: "file:f", title: "Source", kind: "file" }
+    s.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true, entries: [move file] })
+    finish_files(mut s.files_panel)
+    select_section(mut s.files_panel, .Media)
+    assert s.files_panel.read.wanted == "media:tree:1"
+    pick_entry(mut s, 0, "file:f", false)
+    assert s.reader.wanted == "home"
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(first) && first == "media:tree:1"
+    select_section(mut s.files_panel, .Links)
+    assert s.files_panel.read.superseded
+    assert s.files_panel.read.wanted == "links:tree:1"
+    assert replies.try_send(Reply { route: "media:tree:1", ok: true, entries: [Tab { id: "late", title: "Late" }] }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.files_panel.gallery.is_empty()
+    assert requests.try_recv() is .Ok(second) && second == "links:tree:1"
+    assert replies.try_send(Reply { route: "links:tree:1", ok: true, entries: [Tab { id: "link", title: "Link" }] }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.files_panel.gallery.len() == 1 && s.files_panel.gallery[0].id == "link"
+    select_section(mut s.files_panel, .Files)
+    assert s.files_panel.rows.len() == 1
+    assert s.files_panel.rows[0].tab.id == "file:f" && s.files_panel.read.wanted.is_empty()
+}

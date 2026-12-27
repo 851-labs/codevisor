@@ -1,0 +1,143 @@
+import { lstatSync, realpathSync } from "node:fs"
+import { dirname, isAbsolute, join, resolve } from "node:path"
+
+import { documentReply, documentRequest, documentTab } from "./documents.mjs"
+import { galleryPage } from "./gallery.mjs"
+
+export function chatCheckout(pane, session, workspace, checkouts) {
+  const id = pane.checkoutId ?? session.checkoutId ?? workspace.defaultCheckoutId
+  if (!id || (session.checkoutId && id !== session.checkoutId)) return undefined
+  const candidate = checkouts.find((c) => c.id === id)
+  if (
+    !candidate?.createdAt ||
+    candidate.serverId !== workspace.serverId ||
+    candidate.projectId !== workspace.projectId ||
+    typeof candidate.path !== "string" ||
+    !isAbsolute(candidate.path) ||
+    candidate.path !== resolve(candidate.path) ||
+    dirname(candidate.path) === candidate.path ||
+    (session.cwd && session.cwd !== candidate.path)
+  )
+    return undefined
+  return { root: candidate.path, checkout: id, checkoutCreated: candidate.createdAt }
+}
+
+function scope(route) {
+  const { root, serverId, projectId, checkout, checkoutCreated, workspaceId, workspaceCreated } =
+    route
+  return JSON.stringify([
+    root,
+    serverId,
+    projectId,
+    checkout,
+    checkoutCreated,
+    workspaceId,
+    workspaceCreated
+  ])
+}
+
+function visible(entry, parent) {
+  const name = entry?.name
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    name.length <= 255 &&
+    !name.startsWith(".") &&
+    !/[\\/:\p{Cc}]/u.test(name) &&
+    entry.path === join(parent, name) &&
+    typeof entry.isDirectory === "boolean" &&
+    !entry.isSymbolicLink
+  )
+}
+
+function verifyFolder(path) {
+  if (realpathSync.native(path) !== path || !lstatSync(path).isDirectory())
+    throw new Error("The folder moved")
+}
+
+export class Inspector {
+  #nodes = new Map()
+  #ids = new Map()
+
+  constructor(workspaces, routes) {
+    for (const workspace of workspaces) {
+      for (const tab of [workspace.home, ...workspace.tabs]) {
+        const route = routes.get(tab?.id)
+        if (!route?.root) continue
+        const directory = this.#node(route, route.root, true)
+        if (!directory) continue
+        tab.folder = directory
+        if (route.path) this.#ids.set(this.#key(route, route.path, false), tab.id)
+      }
+    }
+  }
+
+  #key(route, path, folder) {
+    return JSON.stringify([scope(route), path, folder])
+  }
+
+  #node(route, path, folder) {
+    const key = this.#key(route, path, folder)
+    const previous = this.#ids.get(key)
+    if (previous) return previous
+    if (this.#nodes.size >= 4096) return undefined
+    const id = (folder ? "tree:" : "preview:") + this.#nodes.size
+    this.#nodes.set(id, { id, path, folder, source: route, root: route.root })
+    this.#ids.set(key, id)
+    return id
+  }
+
+  request(id, routes) {
+    const gallery = /^(media|links):(tree:\d+)$/.exec(id)
+    const node = this.#nodes.get(gallery?.[2] ?? id)
+    if (!node || !Array.from(routes.values()).some((route) => scope(route) === scope(node.source)))
+      throw new Error("This checkout is unavailable")
+    if (gallery) {
+      if (!node.folder || node.path !== node.root) throw new Error("Unknown workspace")
+      return (
+        "workspaces/" + encodeURIComponent(node.source.workspaceId) + "/" + gallery[1] + "?limit=60"
+      )
+    }
+    verifyFolder(node.root)
+    if (!node.folder) return documentRequest(node)
+    verifyFolder(node.path)
+    return "fs/entries?" + new URLSearchParams({ path: node.path })
+  }
+
+  reply(id, value) {
+    if (id.startsWith("media:") || id.startsWith("links:")) return galleryPage(id, value)
+    const node = this.#nodes.get(id)
+    if (!node || node.path !== value.path) throw new Error("The target moved")
+    if (!node.folder) {
+      documentRequest(node)
+      return documentReply(node, value)
+    }
+    verifyFolder(node.path)
+    const visibleRows = value.entries.filter((entry) => visible(entry, node.path))
+    visibleRows.sort((a, b) =>
+      a.isDirectory === b.isDirectory
+        ? a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+        : Number(b.isDirectory) - Number(a.isDirectory)
+    )
+    const entries = []
+    const seen = new Set()
+    for (const item of visibleRows) {
+      if (entries.length >= 256) break
+      if (seen.has(item.path)) continue
+      seen.add(item.path)
+      const child = this.#node(node.source, item.path, item.isDirectory)
+      if (!child) break
+      entries.push(
+        item.isDirectory
+          ? { id: child, title: item.name, kind: "folder" }
+          : { ...documentTab({ path: item.path }), id: child }
+      )
+    }
+    return {
+      route: id,
+      ok: true,
+      entries,
+      truncated: !!value.truncated || entries.length < visibleRows.length
+    }
+  }
+}

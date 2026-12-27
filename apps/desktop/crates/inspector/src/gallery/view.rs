@@ -1,7 +1,7 @@
 use super::model::{Media, duration};
 use super::*;
 use crate::widgets::*;
-use desktop_ui::{Spinner, column, icon, muted, row};
+use desktop_ui::{Spinner, column, icon, muted, row, system_icon};
 use gpui_component::{ActiveTheme, tooltip::Tooltip};
 use gpui_kit_assets::IconName as I;
 use std::sync::LazyLock;
@@ -190,16 +190,16 @@ impl Gallery {
                 hint("Couldn’t Load", message.clone(), I::TriangleAlert, cx)
                     .child(retry(*refresh, cx))
             }
-            Load::Idle if self.media => hint(
+            Load::Idle if self.media => empty_state(
                 "No Media",
-                "Images and videos shared or captured in this workspace’s chats appear here.",
-                I::Images,
+                "Images and videos shared or captured in this workspace's chats appear here.",
+                system_icon("photo.on.rectangle", I::Images, 48).points(37),
                 cx,
             ),
-            Load::Idle => hint(
+            Load::Idle => empty_state(
                 "No Links",
-                "Links mentioned in this workspace’s chats appear here.",
-                I::Link,
+                "Links mentioned in this workspace's chats appear here.",
+                system_icon("link", I::Link, 48).points(37),
                 cx,
             ),
         }

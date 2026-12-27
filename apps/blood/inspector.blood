@@ -1,0 +1,156 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum Section { Info, Harness, Machine, Media, Links, Files }
+
+struct FileRow {
+    tab: Tab
+    depth: u64
+    expanded: bool = false
+}
+
+struct FilesPanel {
+    root: str = ""
+    section: Section = .Files
+    leading: bool = false
+    gallery: Vec<Tab> = []
+    more: bool = false
+    visible: bool = false
+    loaded: bool = false
+    failed: bool = false
+    truncated: bool = false
+    rows: Vec<FileRow> = []
+    read: Reader = Reader {}
+}
+
+priv fn selected_root(s: State) -> str {
+    if s.bots { return "" }
+    let .Some(i) = s.workspace else { return "" }
+    if s.tab is .Some(j) { return s.navigation.workspaces[i].tabs[j].folder.clone() }
+    if s.navigation.workspaces[i].home is .Some(home) { return home.folder.clone() }
+    ""
+}
+
+priv fn want(mut p: FilesPanel, route: str) {
+    p.read.superseded = p.read.pending
+    p.read.wanted = route.clone()
+    p.read.reply = .None
+    p.failed = false
+}
+
+fn sync_files(mut s: State) {
+    let next = selected_root(s)
+    if next == s.files_panel.root { return }
+    let pending = s.files_panel.read.pending
+    s.files_panel = FilesPanel { root: move next, read: Reader { pending, superseded: pending } }
+}
+
+fn reload_files(mut p: FilesPanel) {
+    if !p.visible || p.root.is_empty() { return }
+    let route = match p.section {
+        .Links => "links:${p.root}"
+        .Media => "media:${p.root}"
+        .Files => p.root.clone()
+        _ => ""
+    }
+    want(mut p, route)
+}
+
+fn select_section(mut p: FilesPanel, section: Section) {
+    if !p.visible { return }
+    p.section = section
+    p.gallery = []
+    p.more = false
+    if p.section == .Files && p.loaded {
+        want(mut p, "")
+    } else {
+        reload_files(mut p)
+    }
+}
+
+fn toggle_files(mut s: State) {
+    if s.files_panel.root.is_empty() { return }
+    s.files_panel.visible = !s.files_panel.visible
+    if !s.files_panel.visible {
+        want(mut s.files_panel, "")
+    } else {
+        let section = s.files_panel.section
+        select_section(mut s.files_panel, section)
+    }
+}
+
+fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
+    let .Some(i) = s.workspace else { return }
+    if !s.files_panel.visible || s.files_panel.section != .Files || index >= s.files_panel.rows.len() { return }
+    let row = s.files_panel.rows[index]
+    if row.tab.id != id { return }
+    if row.tab.kind == "folder" {
+        if row.expanded {
+            let end = index + 1
+            while end < s.files_panel.rows.len() && s.files_panel.rows[end].depth > row.depth {
+                end = end + 1
+            }
+            let folded = Vec.new<FileRow>()
+            for j in 0..s.files_panel.rows.len() {
+                if j <= index || j >= end { folded.push(s.files_panel.rows[j].clone()) }
+            }
+            folded[index].expanded = false
+            s.files_panel.rows = move folded
+        } else {
+            want(mut s.files_panel, id)
+        }
+        return
+    }
+    let count = s.navigation.workspaces[i].tabs.len()
+    let j = for k in 0..count {
+        if s.navigation.workspaces[i].tabs[k].id == id { break k }
+    } else { count }
+    if j == count {
+        if count >= 128 { s.files_panel.truncated = true; return }
+        let tab = row.tab.clone()
+        tab.folder = s.files_panel.root.clone()
+        s.navigation.workspaces[i].tabs.push(move tab)
+    }
+    s.tab = .Some(j)
+    if compact { toggle_files(mut s) }
+    request(mut s)
+}
+
+fn finish_files(mut p: FilesPanel) {
+    if p.read.reply is .None { return }
+    let .Some(reply) = p.read.reply else { return }
+    if p.visible && reply.route == p.read.wanted {
+        if reply.ok && (p.section == .Media || p.section == .Links) {
+            p.gallery = reply.entries.clone()
+            p.more = reply.truncated
+        } else if reply.ok && p.section == .Files {
+            install_files(mut p.rows, mut p.truncated, reply, p.root)
+            p.loaded = true
+        } else { p.failed = true }
+    }
+    p.read.reply = .None
+    p.read.wanted = ""
+}
+
+priv fn install_files(mut rows: Vec<FileRow>, mut truncated: bool, reply: Reply, root: str) {
+    let top = reply.route == root
+    let insert = if top { 0u64 } else {
+        for i in 0..rows.len() {
+            if rows[i].tab.id == reply.route && !rows[i].expanded { break i + 1 }
+        } else { return }
+    }
+    if top {
+        rows = []
+        truncated = false
+    }
+    if rows.len() + reply.entries.len() > 1024 { truncated = true; return }
+    if !top { rows[insert - 1].expanded = true }
+    let depth = if top { 0u64 } else { rows[insert - 1].depth + 1 }
+    truncated = truncated || reply.truncated
+    let next = Vec.new<FileRow>()
+    for i in 0..insert { next.push(rows[i].clone()) }
+    for i in 0..reply.entries.len() {
+        next.push(FileRow { tab: reply.entries[i].clone(), depth })
+    }
+    for i in insert..rows.len() { next.push(rows[i].clone()) }
+    rows = move next
+}

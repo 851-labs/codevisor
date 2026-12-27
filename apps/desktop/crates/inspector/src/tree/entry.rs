@@ -60,7 +60,7 @@ impl Tree {
             .relative()
             .w_full()
             .h(ROW_STEP)
-            .pb(ROW_GAP)
+            .pt(ROW_GAP)
             .min_w_0()
             .pl(px(4. + 14. * item.depth as f32))
             .pr(px(6.))

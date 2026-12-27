@@ -90,6 +90,8 @@ impl Desk {
 
     fn tab_button(&self, cx: &Context<Self>) -> impl IntoElement {
         tool("tab", "New tab", IconName::Plus, cx)
+            .opacity(0.)
+            .group_hover("workspace-toolbar", |style| style.opacity(1.))
             .map(|d| keyboard_button(d, cx))
             .map(desktop_ui::titlebar_control)
             .on_click(cx.listener(|this, _, w, cx| this.perform(Command::NewTab, w, cx)))
@@ -174,6 +176,7 @@ impl Desk {
             _ => (self.launcher_title().into(), None),
         };
         row()
+            .group("workspace-toolbar")
             .w_full()
             .relative()
             .h(px(container_height))
@@ -193,6 +196,10 @@ impl Desk {
                     .min_w_0()
                     .text_size(px(if controls.is_some() { 13.5 } else { 15. }))
                     .when(controls.is_none(), |title| title.pb(px(1.)))
+                    .when(
+                        self.workspace().is_some() && controls.is_none() && !cx.theme().is_dark(),
+                        |title| title.text_color(gpui::black().opacity(0.7)),
+                    )
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(!self.hides_bot_title(), |d| {
                         d.child(
@@ -422,6 +429,7 @@ impl Render for Desk {
                         })
                         .child(
                             row()
+                                .group("workspace-toolbar")
                                 .absolute()
                                 .top(px(7.))
                                 .right(px(7.))
