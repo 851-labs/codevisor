@@ -11,6 +11,8 @@ struct FileRow {
 struct FilesPanel {
     root: str = ""
     section: Section = .Files
+    harness: bool = false
+    details: Option<WorkspaceDetails> = .None
     strip: Option<StripPosition> = .None
     press: Option<StripPress> = .None
     gallery: Vec<Tab> = []
@@ -29,7 +31,12 @@ struct FilesPanel {
 }
 
 priv fn selected_root(s: State) -> str {
-    if s.bots { return "" }
+    if s.bots {
+        if !s.navigation.bot_access || s.directory.phase != .Ready { return "" }
+        let .Some(index) = bot_index(s.directory, s.directory.selected) else { return "" }
+        if s.directory.rows[index].archived { return "" }
+        return "bot:${s.directory.selected}"
+    }
     let .Some(i) = s.workspace else { return "" }
     if s.tab is .Some(j) { return s.navigation.workspaces[i].tabs[j].folder.clone() }
     if s.navigation.workspaces[i].home is .Some(home) { return home.folder.clone() }
@@ -45,12 +52,16 @@ priv fn want(mut p: FilesPanel, route: str) {
 
 fn sync_files(mut s: State) {
     let next = selected_root(s)
+    let harness = inspector_chat(s) is .Some
     if next != s.files_panel.root {
         let pending = s.files_panel.read.pending
         let section = s.files_panel.section
-        s.files_panel = FilesPanel { root: move next, section, read: Reader { pending, superseded: pending } }
+        s.files_panel = FilesPanel { root: move next, section, harness, read: Reader { pending, superseded: pending } }
         if s.drawer == .Inspector { s.drawer = .Closed }
         sync_inspector(mut s)
+    } else if harness != s.files_panel.harness {
+        s.files_panel.harness = harness
+        if s.files_panel.section == .Harness { reload_files(mut s.files_panel) }
     }
     s.files_panel.strip = .None
     s.files_panel.press = .None
@@ -62,7 +73,9 @@ fn sync_files(mut s: State) {
 
 fn reload_files(mut p: FilesPanel) {
     if !p.visible || p.root.is_empty() { return }
-    let route = match p.section {
+    p.details = .None
+    let route = match active_section(p) {
+        .Info => "info:${p.root}"
         .Links => "links:${p.root}"
         .Media => "media:${p.root}"
         .Files => p.root.clone()
@@ -77,7 +90,7 @@ fn select_section(mut p: FilesPanel, section: Section) {
     clear_tree_focus(mut p)
     p.gallery = []
     p.more = false
-    if p.section == .Files && p.loaded {
+    if active_section(p) == .Files && p.loaded {
         want(mut p, "")
     } else {
         reload_files(mut p)
@@ -86,11 +99,12 @@ fn select_section(mut p: FilesPanel, section: Section) {
 
 fn sync_inspector(mut s: State) {
     let shown = if s.compact_inspector { s.drawer == .Inspector } else { s.inspector_open }
-    let visible = shown && !s.bots && !s.files_panel.root.is_empty()
+    let visible = shown && !s.files_panel.root.is_empty()
     if visible == s.files_panel.visible { return }
     s.files_panel.visible = visible
     if !visible {
         s.files_panel.press = .None
+        s.files_panel.details = .None
         clear_tree_focus(mut s.files_panel)
         want(mut s.files_panel, "")
     } else {
@@ -129,13 +143,18 @@ fn pick_entry(mut s: State, index: u64, id: str, compact: bool) {
 }
 
 fn finish_files(mut p: FilesPanel) {
-    if p.read.reply is .None { return }
     let .Some(reply) = p.read.reply else { return }
-    if p.visible && reply.route == p.read.wanted {
-        if reply.ok && (p.section == .Media || p.section == .Links) {
+    if reply.route != p.read.wanted {
+        p.read.reply = .None
+        return
+    }
+    if p.visible {
+        if reply.ok && active_section(p) == .Info && reply.details is .Some(details) && !details.project.is_empty() {
+            p.details = .Some(details.clone())
+        } else if reply.ok && (p.section == .Media || p.section == .Links) {
             p.gallery = reply.entries.clone()
             p.more = reply.truncated
-        } else if reply.ok && p.section == .Files {
+        } else if reply.ok && active_section(p) == .Files {
             install_files(mut p.rows, mut p.truncated, reply, p.root)
             retain_files(mut p.selection, p.rows)
             p.loaded = true

@@ -63,11 +63,14 @@ test "Harness visibility follows the selected chat without changing its preferre
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert s.files_panel.section == .Harness && shown_section(s) == .Info
     assert scene.rect_of(harness) is .None
-    assert scene.rect_of(content_id().child("inspector").child("overview").child("workspace")) is .Some
+    let details = content_id().child("inspector").child("overview").child("Details")
+    assert scene.rect_of(details) is .Some
+    assert s.files_panel.read.wanted == "info:tree:1"
     show_workspace(mut s, 0, .Some(1))
     scene.invalidate()
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert shown_section(s) == .Harness && scene.rect_of(harness) is .Some
+    assert s.files_panel.read.wanted.is_empty()
 }
 
 test "keyboard movement reveals clipped segments and keeps focus for the next key" {

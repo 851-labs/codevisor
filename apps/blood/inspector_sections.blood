@@ -1,17 +1,14 @@
 namespace codevisor
 
 fn workspace_summary(s: State, width: f32, mut v: ui.View<Msg>) {
-    let .Some(i) = s.workspace else { return }
-    let w = s.navigation.workspaces[i]
     v.col("overview", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
-        if shown_section(s) == .Info {
-            compact(mut v, "workspace", w.name, 14.0, ui.FACE_SEMIBOLD, width - 28.0, s.colors.body)
-            compact(mut v, "project", w.project, 13.0, ui.FACE_REGULAR, width - 28.0, s.colors.muted)
-            compact(mut v, "handle", w.handle, 13.0, ui.FACE_REGULAR, width - 28.0, s.colors.muted)
-        } else if s.files_panel.section == .Machine {
+        if s.files_panel.section == .Machine {
             symbol(mut v, "symbol", s.navigation.symbol, 22.0, 26.0, s.colors.muted)
             compact(mut v, "machine", s.navigation.machine, 14.0, ui.FACE_SEMIBOLD, width - 28.0, s.colors.body)
             compact(mut v, "checkout", s.navigation.checkout, 13.0, ui.FACE_REGULAR, width - 28.0, s.colors.muted)
+        } else if s.bots && inspector_chat(s) is .Some(name) {
+            if harness_index(s, name) is .Some(index) { v.image("harness", ui.Size { w: 24.0, h: 24.0 }, s.icons[index]) }
+            compact(mut v, "name", name, 14.0, ui.FACE_SEMIBOLD, width - 28.0, s.colors.body)
         } else if s.reader.reply is .Some(reply) && !reply.harness.is_empty() {
             if harness_index(s, reply.harness) is .Some(index) {
                 v.image("harness", ui.Size { w: 24.0, h: 24.0 }, s.icons[index])

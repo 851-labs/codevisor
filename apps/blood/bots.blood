@@ -4,6 +4,7 @@ namespace codevisor
     id: str
     name: str
     symbol: str = "sparkles"
+    harness: str = ""
     side: u64 = 0
     figure: str = ""
     status: str = ""

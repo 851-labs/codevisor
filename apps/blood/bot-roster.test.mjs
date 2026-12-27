@@ -11,7 +11,8 @@ const workspaceCreated = "2026-10-01T00:00:01.000Z"
 const sessionCreated = "2026-10-01T00:00:02.000Z"
 const botCreated = "2026-10-01T00:00:03.000Z"
 const later = "2026-10-03T00:00:00.000Z"
-const atlas = { id: "atlas", name: "Atlas", symbol: "wand.and.stars" }
+const botLabel = { id: "atlas", name: "Atlas", symbol: "wand.and.stars" }
+const atlas = { ...botLabel, harness: "codex" }
 
 test("listBots and navigation yield only display fields and a separate immutable route", () => {
   const data = listing(home())
@@ -339,8 +340,8 @@ test("ungrouped bots precede bot sections and archives follow newest first", () 
     { ...atlas, id: "a", section: "section:work", heading: "Work" },
     { ...atlas, id: "z", section: "section:work" },
     { ...atlas, id: "x", section: "section:later", heading: "Later" },
-    { ...atlas, id: "recent", ...archive, heading: "Archived" },
-    { ...atlas, id: "old", ...archive }
+    { ...botLabel, id: "recent", ...archive, heading: "Archived" },
+    { ...botLabel, id: "old", ...archive }
   ])
   const code = projectList(data, { ...sections, namespace: "workspace-sections" })
   assert.deepEqual(code.rows[0], { ...atlas, id: "a" })

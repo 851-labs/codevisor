@@ -52,22 +52,24 @@ async function harnessArt() {
     .filter((name) => /^harness-[a-z0-9_-]+\.svg$/i.test(name))
     .slice(0, 64)
     .map((name) => name.slice(8, -4))
-  const artwork = await Promise.all(
-    harnesses.map(async (id) => {
-      try {
-        const alpha = await sharp(join(symbols, "harness-" + id + ".svg"), { density: 192 })
-          .resize(32, 32, { fit: "contain", background: "#0000" })
-          .ensureAlpha()
-          .extractChannel("alpha")
-          .raw()
-          .toBuffer()
-        return Array.from(alpha)
-      } catch {
-        return []
-      }
-    })
-  )
-  return { harnesses, artwork }
+  async function mask(name) {
+    try {
+      const alpha = await sharp(join(symbols, name + ".svg"), { density: 192 })
+        .resize(32, 32, { fit: "contain", background: "#0000" })
+        .ensureAlpha()
+        .extractChannel("alpha")
+        .raw()
+        .toBuffer()
+      return Array.from(alpha)
+    } catch {
+      return []
+    }
+  }
+  const [artwork, branch_art] = await Promise.all([
+    Promise.all(harnesses.map((id) => mask("harness-" + id))),
+    mask("git-branch")
+  ])
+  return { harnesses, artwork, branch_art }
 }
 
 function run(program, args, input) {

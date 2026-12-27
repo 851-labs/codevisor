@@ -307,6 +307,9 @@ impl Inspector {
         }
 
         self.focus.focus(win, cx);
+        if tab == Tab::Info && self.tab == tab {
+            self.refresh(cx);
+        }
         self.select(tab, win, cx);
         true
     }

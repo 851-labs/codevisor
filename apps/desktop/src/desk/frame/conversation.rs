@@ -38,7 +38,7 @@ impl Desk {
         if self.state.selected.is_none() {
             ensure!(self.views.is_empty(), "Another workspace was opened.");
             self.sync_layouts();
-            self.select_destination(Some(target), window, cx);
+            self.select_frame_destination(spec, Some(target), window, cx);
             if spec.sidebar_drawer {
                 self.panel_visibility(Side::Sidebar, true, window, cx);
             }

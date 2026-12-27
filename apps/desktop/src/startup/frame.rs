@@ -8,6 +8,7 @@ use crate::{
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::FrameDraft;
 use desktop_core::{Client, navigation::Navigation, sync::verified_navigation};
+use desktop_inspector::InspectorTab;
 use desktop_notifications::ChatNotificationManager;
 use gpui::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_component::Root;
@@ -71,7 +72,9 @@ pub(crate) struct Frame {
     pub sidebar: bool,
     #[serde(default)]
     pub sidebar_drawer: bool,
-    pub inspector: bool,
+    inspector: bool,
+    #[serde(default)]
+    pub info: bool,
     dark: bool,
     #[serde(default)]
     timings: bool,
@@ -180,6 +183,17 @@ impl Frame {
         self.sidebar && (self.width >= Desk::SIDEBAR_DOCK_WIDTH || self.sidebar_drawer)
     }
 
+    pub(crate) fn inspector_tab(&self) -> Option<InspectorTab> {
+        if self.info {
+            return Some(InspectorTab::Info);
+        }
+        self.inspector.then_some(InspectorTab::Files)
+    }
+
+    pub(crate) fn inspector_drawer(&self) -> bool {
+        self.inspector_tab().is_some() && self.width < Desk::INSPECTOR_DOCK_WIDTH
+    }
+
     pub(crate) fn has_draft(&self) -> bool {
         self.draft.is_some() || self.attachment.is_some()
     }
@@ -248,6 +262,13 @@ impl Frame {
                 "Bots cannot be combined with Code frame controls."
             );
         }
+        if self.info {
+            ensure!(!self.inspector, "--info cannot be used with --inspector.");
+            ensure!(
+                self.bots || self.tab.is_some() || self.file.is_some(),
+                "--info requires a tab or Bots."
+            );
+        }
         if self.sidebar_drawer {
             ensure!(
                 self.width < Desk::SIDEBAR_DOCK_WIDTH,
@@ -255,7 +276,7 @@ impl Frame {
                 Desk::SIDEBAR_DOCK_WIDTH
             );
             ensure!(
-                self.sidebar && !self.inspector,
+                self.sidebar && self.inspector_tab().is_none(),
                 "The sidebar drawer requires the sidebar enabled and the inspector closed."
             );
             ensure!(

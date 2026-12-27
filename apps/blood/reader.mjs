@@ -114,7 +114,7 @@ export async function runReader(
         route !== "@harness-refresh" &&
         !/^work:[a-z0-9_-]{1,128}:[a-z0-9_-]{1,128}:\d{1,16}$/i.test(route) &&
         !/^(?:(?:file|tree|preview):)?[a-z0-9_-]{1,128}$/i.test(route) &&
-        !/^(?:links|media):tree:\d+$/.test(route)
+        !/^(?:info|links|media):(?:tree:\d{1,4}|bot:[a-z0-9_-]{1,128})$/i.test(route)
       ) {
         child.stdin.end()
         break

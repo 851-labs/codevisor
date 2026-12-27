@@ -31,6 +31,7 @@ namespace codevisor
 @derive(std.Json) struct Navigation {
     observed_ms: i64 = 0
     artwork: Vec<Vec<u8>> = []
+    branch_art: Vec<u8> = []
     harnesses: Vec<str> = []
     files: Vec<Vec<u8>> = []
     dark_files: Vec<Vec<u8>> = []

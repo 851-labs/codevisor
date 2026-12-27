@@ -64,11 +64,17 @@ impl Desk {
             .bot_navigation
             .as_ref()
             .context("Missing verified bot navigation.")?;
+        let showing_info = spec.info && self.state.selected.is_some();
+        let drawer = if showing_info && spec.inspector_drawer() {
+            Some(Side::Inspector)
+        } else {
+            spec.sidebar_drawer.then_some(Side::Sidebar)
+        };
         ensure!(
             bots.sidebar == self.bot_sidebar
                 && self.selected_launch().is_none()
                 && !self.restoring_selection()
-                && self.inspector.is_none()
+                && self.inspector.is_some() == showing_info
                 && self.notice.is_none()
                 && self.can_use_sidebar(cx)
                 && !window.has_active_prompt()
@@ -77,19 +83,20 @@ impl Desk {
         );
         ensure!(
             self.state.sidebar == spec.sidebar
-                && self.panels.drawer == spec.sidebar_drawer.then_some(Side::Sidebar)
+                && self.panels.drawer == drawer
                 && self.panels.visible(Side::Sidebar, &self.state) == spec.sidebar_visible(),
             "The Bots sidebar changed during capture."
         );
-        let count = bots.sidebar.read(cx).frame_roster_len(
-            &self.client,
-            &self.machine,
-            navigation,
-            &bots.home,
-        )?;
-        let Some(count) = count else {
+        let sidebar = bots.sidebar.read(cx);
+        let Some(count) =
+            sidebar.frame_roster_len(&self.client, &self.machine, navigation, &bots.home)?
+        else {
             return Ok(false);
         };
+        ensure!(
+            !spec.info || sidebar.destinations().next().is_some(),
+            "--info requires an active bot in this worktree."
+        );
         if !self.reload.is_closed() || !self.focus.is_rendered(window) {
             return Ok(false);
         }

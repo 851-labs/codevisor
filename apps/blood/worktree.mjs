@@ -5,6 +5,7 @@ import { following } from "./delivery.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRequest } from "./documents.mjs"
 import { harnessPanel } from "./harness-panel.mjs"
+import { readDetails } from "./info-panel.mjs"
 import { Inspector } from "./inspector.mjs"
 import { frameCapabilities } from "./launch-config.mjs"
 import { chatPictures } from "./picture-sources.mjs"
@@ -259,6 +260,8 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
   async function open(id) {
     if (id === "@bots") return bots.load()
     if (id.startsWith("bot:")) return bots.open(id)
+    if (/^(?:info|media|links):bot:/.test(id)) return bots.panel(id)
+    if (/^info:tree:\d{1,4}$/.test(id)) return readDetails(id, inspector, after, checkedRead)
     if (id === "@sidebar" && sidebar) return sidebar.poll()
     if (id === "@harnesses" || id === "@harness-refresh") return harnesses.list(id)
     if (id === "@models" && frame) {

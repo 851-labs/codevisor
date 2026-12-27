@@ -19,7 +19,7 @@ namespace codevisor
 }
 
 priv fn refresh_root(mut panel: FilesPanel) {
-    if panel.section == .Files && panel.read.wanted.is_empty() { reload_files(mut panel) }
+    if panel.read.wanted.is_empty() { reload_files(mut panel) }
 }
 
 fn inspect_action(mut s: State, action: StripAction, mut cmds: ui.Cmds<Msg>) {
@@ -35,15 +35,17 @@ fn inspect_action(mut s: State, action: StripAction, mut cmds: ui.Cmds<Msg>) {
         }
         .Pick { tab, view, trigger } => {
             if tab.section == .Harness && inspector_chat(s) is .None { return }
+            if s.bots && tab.section == .Files { return }
             let same = s.files_panel.section == tab.section
+            let refresh = same && (tab.section == .Files || tab.section == .Info)
             if trigger is .Press { left } {
-                s.files_panel.press = .Some(StripPress { left, reloading: same && tab.section == .Files })
+                s.files_panel.press = .Some(StripPress { left, reloading: refresh })
             } else if trigger is .Drag {
                 let .Some(start) = s.files_panel.press else { return }
                 s.files_panel.press = .Some(StripPress { left: start.left, reloading: false })
             } else {
                 s.files_panel.press = .None
-                if same && trigger is .Activate { refresh_root(mut s.files_panel) }
+                if refresh && trigger is .Activate { refresh_root(mut s.files_panel) }
             }
             if !same { select_section(mut s.files_panel, tab.section) }
             let target = view.reveal(tab.frame)
@@ -53,7 +55,13 @@ fn inspect_action(mut s: State, action: StripAction, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-priv fn inspector_chat(s: State) -> Option<str> {
+fn inspector_chat(s: State) -> Option<str> {
+    if s.bots {
+        let .Some(i) = bot_index(s.directory, s.directory.selected) else { return .None }
+        let bot = s.directory.rows[i]
+        if bot.archived || bot.harness.is_empty() { return .None }
+        return .Some(bot.harness.clone())
+    }
     let .Some(i) = s.workspace else { return .None }
     let w = s.navigation.workspaces[i]
     if s.tab is .Some(j) {
@@ -65,10 +73,14 @@ priv fn inspector_chat(s: State) -> Option<str> {
     .None
 }
 
+fn active_section(p: FilesPanel) -> Section {
+    if p.section == .Harness && !p.harness { return .Info }
+    if p.section == .Files && p.root.starts_with("bot:") { return .Info }
+    p.section
+}
+
 fn shown_section(s: State) -> Section {
-    let tab = s.files_panel.section
-    if tab == .Harness && inspector_chat(s) is .None { return .Info }
-    tab
+    active_section(s.files_panel)
 }
 
 priv fn Section.title(tab: Section) -> str {
@@ -106,13 +118,14 @@ struct SectionStrip {
     view: StripViewport
 }
 
-fn section_strip(mut v: ui.View<Msg>, active: Section, harness: bool, width: f32, rail: ui.Id) -> SectionStrip {
+priv fn section_strip(mut v: ui.View<Msg>, active: Section, harness: bool, files: bool, width: f32, rail: ui.Id) -> SectionStrip {
     let tabs = Vec.new<SectionFrame>()
     let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
     let current = 0u64
     let x = 10.0f32
     for section in SECTIONS {
         if section == .Harness && !harness { continue }
+        if section == .Files && !files { continue }
         if section == active { current = tabs.len() }
         let title = section.title()
         let icon = section.symbol_size(section == active).to_f32()
@@ -201,7 +214,7 @@ fn sections(s: State, width: f32, mut v: ui.View<Msg>) {
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("sections", ui.Box { h: .Fixed(44.0), style: clip }) { mut v =>
         let rail = v.scope_id().child("track").child("body").child("labels")
-        let strip = section_strip(mut v, shown_section(s), inspector_chat(s) is .Some, width, rail)
+        let strip = section_strip(mut v, shown_section(s), s.files_panel.harness, !s.bots, width, rail)
         let selected = strip.tabs[strip.current].frame
         let position = strip.view.resolve(selected, s.files_panel.strip)
         strip.view = strip_present(mut v, position)

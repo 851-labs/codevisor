@@ -1,10 +1,27 @@
-use super::{Inspector, InspectorEvent, clients::Scope, place::Place};
+mod layout;
+#[cfg(test)]
+mod tests;
+
+use super::{Inspector, InspectorEvent, Tab, clients::Scope, place::Place};
 use crate::{WorkspaceChange, paths, widgets::*};
 use desktop_core::navigation::PullRequestState;
-use desktop_ui::{Activate, column, icon, muted, row};
+use desktop_icons::Symbol;
+use desktop_ui::{Activate, column, icon, material, muted, row};
 use gpui::{prelude::*, *};
-use gpui_component::{ActiveTheme, tooltip::Tooltip};
+use gpui_component::{ActiveTheme, WindowExt, input, tooltip::Tooltip};
 use gpui_kit_assets::IconName as I;
+
+const DETAILS: &str = "Details";
+
+struct Detail {
+    title: &'static str,
+    symbol: Symbol,
+    value: SharedString,
+}
+
+fn show_changes(another_checkout: bool, repository: bool, changes: &super::data::Changes) -> bool {
+    (repository && !another_checkout) || !changes.files.is_empty() || changes.truncated
+}
 
 pub(super) fn pull_request_status(
     state: PullRequestState,
@@ -50,10 +67,10 @@ impl Inspector {
                 );
             cards.push(self.card("Pull Request", vec![link.into_any_element()], cx));
         }
-        let details = self.details(&place, cx);
+        let details = self.details(&place);
         let another_checkout = place.another_checkout;
         if !details.is_empty() {
-            cards.push(self.card("Details", details, cx));
+            cards.push(self.details_card(details, cx));
         }
         self.mirrors(&mut cards, cx);
         self.automations(&mut cards, cx);
@@ -64,7 +81,7 @@ impl Inspector {
             .git
             .as_ref()
             .is_some_and(|git| git.head().is_some() || self.clients.workspace.is_runner());
-        if !self.cwd.is_empty() && (repository || !self.data.changes.files.is_empty()) {
+        if !self.cwd.is_empty() && show_changes(another_checkout, repository, &self.data.changes) {
             cards.push(self.changes(another_checkout, cx));
         }
         cards
@@ -107,7 +124,7 @@ impl Inspector {
             }))
     }
 
-    fn details(&self, place: &Place<'_>, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn details(&self, place: &Place<'_>) -> Vec<Detail> {
         let data = &self.data;
         let workspace = place.workspace;
         let chat = data.session(self.session_id.as_deref().filter(|_| !self.clients.split()));
@@ -117,42 +134,27 @@ impl Inspector {
         let project = data.projects.iter().find(|p| project_id == Some(&p.id));
         let checkout = place.checkout;
         let mut rows = Vec::new();
-        let mut detail = |key: &'static str, glyph: I, text: &str| {
-            if text.is_empty() {
-                return;
+        let mut detail = |title, symbol, text: &str| {
+            if !text.is_empty() {
+                rows.push(Detail {
+                    title,
+                    symbol,
+                    value: text.to_owned().into(),
+                });
             }
-            let value = text.to_owned();
-            let tip = format!("{key} · {value}\nClick to copy");
-            rows.push(
-                row()
-                    .id(key)
-                    .w_full()
-                    .gap(px(10.))
-                    .cursor_pointer()
-                    .child(
-                        row()
-                            .w(px(20.))
-                            .justify_center()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(icon(glyph, 15.)),
-                    )
-                    .child(label(value.clone()))
-                    .tooltip(move |win, cx| Tooltip::new(tip.clone()).build(win, cx))
-                    .on_click(move |_, _, cx| copy(value.clone(), cx))
-                    .into_any_element(),
-            );
         };
+        let folder = Symbol::System("folder", I::Folder);
         if let Some(agent) = self.agent_place.as_ref() {
-            detail("Project", I::Folder, &agent.project);
+            detail("Project", folder, &agent.project);
         } else if let Some(project) = project {
-            detail("Project", I::Folder, &project.name);
+            detail("Project", folder, &project.name);
         } else if let Some(workspace) = workspace {
-            detail("Workspace", I::Folder, &workspace.name);
+            detail("Workspace", folder, &workspace.name);
         } else {
-            detail("Folder", I::Folder, &self.cwd);
+            detail("Folder", folder, &self.cwd);
         }
         if let Some(branch) = place.git.and_then(|git| git.head()) {
-            detail("Branch", I::GitBranch, &branch);
+            detail("Branch", Symbol::Named(I::GitBranch), &branch);
         }
         let worktree = match self.agent_place.as_ref() {
             Some(agent) => agent.worktree.as_ref(),
@@ -161,21 +163,68 @@ impl Inspector {
                 .or_else(|| chat?.worktree_name.as_ref()),
         };
         if let Some(name) = worktree {
-            detail("Worktree", I::FolderGit2, name);
+            detail(
+                "Worktree",
+                Symbol::System("arrow.trianglehead.branch", I::FolderGit2),
+                name,
+            );
         }
         if let Some(size) = data.size.filter(|_| {
             self.agent_place
                 .as_ref()
                 .is_none_or(|agent| agent.in_workspace)
         }) {
-            detail("Size", I::HardDrive, &bytes(size));
+            detail(
+                "Size",
+                Symbol::System("internaldrive", I::HardDrive),
+                &checkout_size(size),
+            );
         }
-        if let Some(agent) = self.agent_place.as_ref() {
-            detail("Machine", I::Monitor, &agent.machine);
-        } else if let Some(machine) = &data.machine {
-            detail("Machine", I::Monitor, &machine.name);
+        if self.available().contains(&Tab::Machine) {
+            let machine = data.machine.as_ref();
+            let symbol = machine.and_then(|m| m.icon.as_deref());
+            if let Some(agent) = self.agent_place.as_ref() {
+                let icon = symbol.filter(|_| !self.clients.split());
+                detail("Machine", machine_symbol(icon), &agent.machine);
+            } else if let Some(machine) = machine {
+                detail("Machine", machine_symbol(symbol), &machine.name);
+            }
         }
         rows
+    }
+
+    fn details_card(&self, details: Vec<Detail>, cx: &Context<Self>) -> Div {
+        let expanded = !self.collapsed.contains(DETAILS);
+        let header = layout::header(expanded)
+            .text_color(material::secondary(cx))
+            .focus_visible(|s| s.text_color(cx.theme().link))
+            .on_activate(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                if this.can_use_details(window, cx) {
+                    this.toggle_section(DETAILS, cx);
+                }
+            }));
+        layout::section().child(header).when(expanded, |card| {
+            let rows = details
+                .into_iter()
+                .map(|detail| detail.button(cx).into_any_element());
+            let colors = layout::colors(material::label(cx));
+            card.child(layout::body(rows, colors))
+        })
+    }
+
+    fn can_use_details(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.tab == Tab::Info
+            && self.can_activate(cx)
+            && !window.has_active_prompt()
+            && !window.has_active_dialog(cx)
+    }
+
+    fn copy_detail(&self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        cx.stop_propagation();
+        if !self.collapsed.contains(DETAILS) && self.can_use_details(window, cx) {
+            copy(value, cx);
+        }
     }
 
     fn changes(&self, another_checkout: bool, cx: &Context<Self>) -> Div {
@@ -276,4 +325,68 @@ impl Inspector {
         }
         self.card("Changes", rows, cx)
     }
+}
+
+impl Detail {
+    fn button(self, cx: &Context<Inspector>) -> Stateful<Div> {
+        let Self {
+            title,
+            symbol,
+            value,
+        } = self;
+        let tip = format!("{title} · {value}\nClick to copy");
+        let clicked = value.clone();
+        layout::detail_row()
+            .id(title)
+            .role(Role::Button)
+            .aria_label(format!("Copy {title}"))
+            .aria_value(value.clone())
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(|s| s.text_color(cx.theme().link))
+            .cursor_pointer()
+            .text_color(material::label(cx))
+            .child(layout::glyph(symbol, material::secondary(cx)))
+            .child(label(value.clone()))
+            .tooltip(move |win, cx| Tooltip::new(tip.clone()).build(win, cx))
+            .on_activate(cx.listener(move |this, _, window, cx| {
+                this.copy_detail(&clicked, window, cx);
+            }))
+            .on_action(cx.listener(move |this, _: &input::Copy, window, cx| {
+                this.copy_detail(&value, window, cx);
+            }))
+    }
+}
+
+fn machine_symbol(name: Option<&str>) -> Symbol {
+    match name {
+        Some("cloud.fill") => desktop_icons::machine(Some("cloud")),
+        _ => desktop_icons::machine(name),
+    }
+}
+
+fn checkout_size(bytes: u64) -> String {
+    match bytes {
+        0 => return "Zero bytes".into(),
+        1 => return "1 byte".into(),
+        2..1000 => return format!("{bytes} bytes"),
+        _ => {}
+    }
+
+    let mut value = bytes as f64;
+    for (unit, scale) in [
+        ("kB", 1.),
+        ("MB", 10.),
+        ("GB", 100.),
+        ("TB", 100.),
+        ("PB", 100.),
+        ("EB", 100.),
+    ] {
+        value /= 1000.;
+        let rounded = (value * scale).round_ties_even() / scale;
+        if rounded < 1000. {
+            return format!("{rounded} {unit}");
+        }
+    }
+    unreachable!()
 }

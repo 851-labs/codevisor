@@ -24,6 +24,7 @@ struct SectionIcons {
     scale: u64 = 0
     dark: bool = false
     tabs: Vec<SectionImage> = []
+    details: DetailIcons = DetailIcons {}
     next: ui.ImageId = ui.ImageId.none()
     previous: ui.ImageId = ui.ImageId.none()
 }
@@ -50,7 +51,7 @@ fn prepare_panel_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.W
 fn prepare_section_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
     if !s.files_panel.visible { return false }
     let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
-    if s.section_icons.current(scale, s.colors.dark) { return false }
+    if s.section_icons.current(scale, s.colors.dark) && s.section_icons.details.symbol == s.navigation.symbol { return false }
     let result = SectionIcons { scale, dark: s.colors.dark }
     let panel = ink(s.colors.panel)
     let foreground = template_coverage(panel, ink(s.colors.label))
@@ -68,6 +69,7 @@ fn prepare_section_icons(mut s: State, mut window: ui.Window) -> bool needs { ui
     let arrow = SymbolStyle { points: 11.0, weight: 2u8, side: 14, scale }
     result.previous = template_image(mut window, "chevron.left", arrow, s.colors.label, foreground, s.section_icons.previous)
     result.next = template_image(mut window, "chevron.right", arrow, s.colors.label, foreground, s.section_icons.next)
+    result.details = detail_icons(s, mut window, scale)
     s.section_icons = move result
     true
 }

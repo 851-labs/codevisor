@@ -159,6 +159,28 @@ test("frames default to a fresh worktree New Chat with bounded dimensions", (t) 
   })
 })
 
+test("Info requires one tab and preserves file preview and chat reading controls", (t) => {
+  const [, output] = paths(t)
+  const request = (...flags) => {
+    const options = frameOptions(["--worktree", "--output", output, ...flags], local)
+    return JSON.parse(frameInput(options, {}, -1))
+  }
+  const chat = ["--tab", tab, "--above-bottom", "140"]
+  const file = ["--tab", "file:" + tab, "--preview"]
+  for (const target of [chat, file]) {
+    const ordinary = request(...target)
+    assert.equal(ordinary.inspector, false)
+    assert.deepEqual(request(...target, "--info"), { ...ordinary, info: true })
+  }
+  assert.throws(() => request("--info"), /--info .*--tab/)
+  assert.throws(() => request(...chat, "--tab", tab, "--info"), /--info .*--tab/)
+  assert.throws(() => request(...chat, "--info", "--worktree"), /--worktree once/)
+  assert.throws(() => request(...chat, "--info", "--info"), /--info once/)
+  assert.throws(() => request(...chat, "--info=false"), /--info/)
+  assert.throws(() => request(...chat, "--info", "--preview"), /Markdown file/)
+  assert.throws(() => request(...file, "--inspector", "--info"), /--info .*--inspector/)
+})
+
 test("compact frames opt into the sidebar drawer independently of display scale", (t) => {
   const [, out] = paths(t)
   const compact = ["--size", "719x670", "--scale", "2", "--dark"]

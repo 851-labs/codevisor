@@ -13,6 +13,7 @@ enum Msg {
     ToggleSidebar
     ResizePanels { width: f32 }
     ToggleFiles
+    ToggleDetails
     Inspect { action: StripAction }
     Tree { row: TreeRow, action: TreeAction }
     ReloadFiles
@@ -72,6 +73,7 @@ struct State {
     compact_sidebar: bool = false
     drawer: Drawer = .Closed
     inspector_open: bool = false
+    details_collapsed: bool = false
     sidebar: bool = true
     collapsed: Vec<str> = []
     bots: bool = false
@@ -154,6 +156,11 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .ToggleSidebar => toggle_sidebar(mut s)
         .ToggleFiles => toggle_files(mut s)
+        .ToggleDetails => {
+            if s.files_panel.visible && shown_section(s) == .Info && s.menu == .Closed {
+                s.details_collapsed = !s.details_collapsed
+            }
+        }
         .ResizePanels { width } => {
             resize_panels(mut s, width)
             if s.files_panel.visible && !s.files_panel.read.wanted.is_empty() {
