@@ -6,6 +6,7 @@ import { frameData } from "./frame.mjs"
 
 const info = { kind: "local", id: "machine", machineId: "verified" }
 const route = "sessions/session/conversation?limit=32"
+const events = "sessions/session/transcript?limit=32"
 const createdAt = "2026-01-01T01:00:00Z"
 const identity = { createdAt, serverId: info.id, projectId: "project", workspaceId: "workspace" }
 const frame = { size: "1280x820", scale: "2", bots: [true] }
@@ -28,6 +29,7 @@ function fixture() {
     navigation,
     bots: [bot],
     "sync/bot-sections": { namespace: "bot-sections", entries: [] },
+    [events]: { items: [] },
     [route]: page
   }
   const opened = Promise.withResolvers()
@@ -41,7 +43,7 @@ function fixture() {
   return { directory, data, calls, bot, navigation, reading: opened.promise }
 }
 
-test("only an issued bot row can read the client conversation and never its underlying session", async () => {
+test("only an issued bot row can read its conversation and project public timeline events", async () => {
   const { directory, calls } = fixture()
   await assert.rejects(directory.conversation("echo"))
   assert.deepEqual(calls, [])
@@ -58,7 +60,7 @@ test("only an issued bot row can read the client conversation and never its unde
   assert.equal(result.route, "bot:echo")
   assert.equal(result.lines[0].text, "Hello")
   assert.equal(JSON.stringify(result).includes("private"), false)
-  assert.deepEqual(calls.slice(3), ["navigation", "bots", route, "navigation", "bots"])
+  assert.deepEqual(calls.slice(3), ["navigation", "bots", route, events, "navigation", "bots"])
 })
 
 test("a replaced conversation fails before the conversation request starts", async () => {
@@ -134,4 +136,131 @@ test("conflicting bot frames fail before reads and never consume drafts", async 
     await assert.rejects(frameData({ ...frame, ...extra }, { bot_access: true }, open), /--bots/)
   }
   assert.deepEqual(calls, [])
+})
+
+const thread = "10000000-0000-4000-8000-000000000000"
+const scope = "bot:echo:" + thread
+const endpoint = "threads/" + thread + "/messages?limit=32"
+
+function withThread() {
+  const state = fixture()
+  const owner = { kind: "bot", agentId: "session", botId: "echo", name: "Echo" }
+  const peer = { kind: "bot", agentId: "session-b", botId: "bot-b", name: "Pine" }
+  state.data[events].items.push({
+    id: "event-0",
+    sessionId: "session",
+    sequence: 0,
+    role: "user",
+    origin: "event",
+    createdAt,
+    text:
+      '<codevisor-event type="thread.message" threadId="' +
+      thread +
+      '" from="bot" name="Pine">private</codevisor-event>'
+  })
+  state.data["bots/echo/threads"] = [{ threadId: thread, participants: [owner, peer] }]
+  const messages = (sequences) =>
+    sequences.map((sequence) => ({
+      threadId: thread,
+      from: sequence % 2 ? owner : peer,
+      id: "m" + sequence,
+      sequence,
+      createdAt,
+      text: "note" + sequence
+    }))
+  state.data[endpoint] = { messages: messages([3, 4]), hasMore: true }
+  state.data[endpoint + "&before=3"] = { messages: messages([1, 2]), hasMore: false }
+  return { ...state, peer }
+}
+
+test("visible bot events issue thread routes with strictly adjacent, single use cursors", async () => {
+  const { directory, calls } = withThread()
+  await directory.load()
+  await assert.rejects(directory.open(scope))
+  const home = await directory.open("bot:echo")
+  assert.equal(home.lines.find((row) => row.marker === "thread").thread, thread)
+  assert.equal(JSON.stringify(home).includes("private"), false)
+  const count = calls.length
+  for (const invalid of [scope + ":1", scope + ":", scope + "X", scope.replace("echo", "other")]) {
+    await assert.rejects(directory.open(invalid))
+  }
+  assert.equal(calls.length, count)
+  const newest = await directory.open(scope)
+  assert.equal(newest.before, "3")
+  assert.equal(newest.thread_title, "Echo & Pine")
+  assert.deepEqual(
+    newest.lines.map((row) => row.author),
+    ["Echo", "Pine"]
+  )
+  await assert.rejects(directory.open(scope + ":2"))
+  const all = await directory.open(scope + ":3")
+  assert.equal(all.route, scope)
+  assert.equal(all.before, "")
+  assert.equal(all.truncated, false)
+  assert.deepEqual(
+    all.lines.map((row) => row.text),
+    ["note1", "note2", "note3", "note4"]
+  )
+  assert.deepEqual(
+    all.lines.map((row) => row.party),
+    ["owner", "peer", "owner", "peer"]
+  )
+  assert.equal(all.lines.filter((row) => row.stamp).length, 1)
+  await assert.rejects(directory.open(scope + ":3"))
+  assert.equal(calls.filter((path) => path.startsWith(endpoint)).length, 2)
+})
+
+test("thread pagination rejects identity drift and reused messages across pages", async () => {
+  for (const drift of [true, false]) {
+    const { directory, data, peer } = withThread()
+    await directory.load()
+    await directory.conversation("echo")
+    await directory.open(scope)
+    if (drift) peer.agentId = "replacement"
+    else data[endpoint + "&before=3"].messages[0].id = "M3"
+    await assert.rejects(
+      directory.open(scope + ":3"),
+      drift ? /participants changed/ : /Invalid thread history/
+    )
+  }
+})
+
+test("a roster reload invalidates an outstanding verified bot thread", async () => {
+  const { directory, data } = withThread()
+  await directory.load()
+  await directory.conversation("echo")
+  const requested = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  const page = data[endpoint]
+  Object.defineProperty(data, endpoint, {
+    get() {
+      requested.resolve()
+      return gate.promise
+    }
+  })
+  const pending = directory.open(scope)
+  await requested.promise
+  await directory.load()
+  gate.resolve(page)
+  await assert.rejects(pending, /Superseded/)
+  await assert.rejects(directory.open(scope))
+})
+
+test("thread frames require an exact event and the corresponding transcript header", async () => {
+  const { directory } = withThread()
+  const open = (id) => (id === "@bots" ? directory.load() : directory.open(id))
+  const options = { ...frame, thread: [thread] }
+  const nav = { bot_access: true }
+  const result = await frameData(options, nav, open)
+  assert.equal(result.page.route, "bot:echo")
+  assert.equal(result.thread, thread)
+  assert.equal(result.thread_page.route, scope)
+  for (const value of [[thread, thread], ["bogus"], [thread.replace("1", "2")]]) {
+    await assert.rejects(frameData({ ...frame, thread: value }, nav, open))
+  }
+  await assert.rejects(
+    frameData(options, nav, (id) => (id === scope ? { ok: true, route: id } : open(id))),
+    /unavailable/
+  )
+  await assert.rejects(frameData({ ...options, bots: undefined }, nav, open), /--bots/)
 })

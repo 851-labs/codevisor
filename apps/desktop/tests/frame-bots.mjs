@@ -8,6 +8,7 @@ import { frameInput, frameOptions } from "../dev-frame.mjs"
 
 const local = { origin: "http://127.0.0.1:48923", pid: 27, bootId: "this-run" }
 const tab = "aa7a394c-fe11-49c9-85c2-02d426d269fe"
+const thread = "7267a7f6-83cf-485b-b134-e5c41b88da77"
 
 function frameArgs(t) {
   const directory = mkdtempSync(join(tmpdir(), "bots-frame-"))
@@ -29,7 +30,7 @@ test("Bots uses the checkout identity and supports docked, hidden and drawer sid
   assert.equal(docked.bootId, local.bootId)
   assert.equal(docked.sidebar, true)
   assert.equal(docked.sidebarDrawer, undefined)
-  for (const key of ["tab", "file", "draft", "launch", "models"]) {
+  for (const key of ["thread", "tab", "file", "draft", "launch", "models"]) {
     assert.equal(Object.hasOwn(docked, key), false, key)
   }
 
@@ -44,6 +45,36 @@ test("Bots uses the checkout identity and supports docked, hidden and drawer sid
   assert.equal(compact.dark, true)
   assert.throws(() => request(...drawer, "--hide-sidebar"), /--sidebar-drawer .*--hide-sidebar/)
   assert.throws(() => request("--sidebar-drawer"), /--sidebar-drawer .*720/)
+})
+
+test("a thread adds only its UUID to the same read-only Bots frame request", (t) => {
+  const args = [...frameArgs(t), "--hide-sidebar", "--dark", "--scale", "2"]
+  const request = (...flags) => {
+    const options = frameOptions([...args, ...flags], local)
+    return JSON.parse(frameInput(options, {}, -1))
+  }
+  const bots = request()
+  assert.deepEqual(request("--thread", thread), { ...bots, thread })
+  const upper = thread.toUpperCase()
+  assert.deepEqual(request(`--thread=${upper}`), { ...bots, thread: upper })
+})
+
+test("a thread requires one UUID, one worktree and one Bots selection", (t) => {
+  const args = frameArgs(t)
+  const target = ["--thread", thread]
+  const options = (...flags) => frameOptions([...args, ...flags], local)
+  assert.throws(() => frameOptions([...args.slice(1), ...target], local), /--worktree/)
+  assert.throws(() => frameOptions([...args, ...target], undefined), /--worktree/)
+  const code = args.filter((arg) => arg !== "--bots")
+  assert.throws(() => frameOptions([...code, ...target], local), /--thread .*--bots/)
+  assert.throws(() => options(...target, "--worktree"), /--worktree once/)
+  assert.throws(() => options(...target, "--bots"), /--bots once/)
+  assert.throws(() => options(...target, ...target), /--thread once/)
+  assert.throws(() => options(...target, "--thread", tab), /--thread once/)
+  assert.throws(() => options("--thread"), /--thread/)
+  for (const id of ["", "unknown", "file:" + thread, thread.replaceAll("-", ""), thread + "/x"]) {
+    assert.throws(() => options("--thread", id), /UUID for --thread/)
+  }
 })
 
 test("Bots rejects every Code control before reading drafts or inspecting attachments", (t) => {
@@ -69,7 +100,9 @@ test("Bots rejects every Code control before reading drafts or inspecting attach
     ["--above-bottom", "0"],
     ["--inspector"]
   ]) {
-    assert.throws(() => options(flag, ...values), new RegExp(`--bots .*${flag}`))
+    const conflict = new RegExp(`--bots .*${flag}`)
+    assert.throws(() => options(flag, ...values), conflict)
+    assert.throws(() => options("--thread", thread, flag, ...values), conflict)
   }
 })
 

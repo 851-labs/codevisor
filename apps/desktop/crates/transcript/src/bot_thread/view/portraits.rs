@@ -13,8 +13,13 @@ use std::{collections::HashMap, sync::Arc};
 
 #[derive(Default)]
 pub(super) struct Portraits {
-    images: HashMap<String, Arc<RenderImage>>,
-    pending: Vec<Task<()>>,
+    images: HashMap<String, Portrait>,
+}
+
+enum Portrait {
+    Loading { _task: Task<()> },
+    Ready(Arc<RenderImage>),
+    Failed,
 }
 
 impl Portraits {
@@ -29,25 +34,44 @@ impl Portraits {
             };
             let id = bot.id.clone();
             let details = thread.clone();
-            portraits.pending.push(run(
-                cx,
-                load(client.clone(), mascot),
-                move |pane, result, _| {
-                    if let Ok(image) = result
-                        && let Page::Reader(Some(header)) = &mut pane.bot_thread
-                        && Arc::ptr_eq(&header.details, &details)
-                    {
-                        header.portraits.images.insert(id, image);
-                    }
-                },
-            ));
+            let task = run(cx, load(client.clone(), mascot), move |pane, result, _| {
+                if let Page::Reader {
+                    header: Some(header),
+                    ..
+                } = &mut pane.bot_thread
+                    && Arc::ptr_eq(&header.details, &details)
+                {
+                    let portrait = result.map_or(Portrait::Failed, Portrait::Ready);
+                    header.portraits.images.insert(id, portrait);
+                }
+            });
+            portraits
+                .images
+                .insert(bot.id.clone(), Portrait::Loading { _task: task });
         }
         portraits
     }
 
+    #[cfg(feature = "ui-frames")]
+    pub(super) fn frame_ready(&self) -> Result<bool> {
+        anyhow::ensure!(
+            !self
+                .images
+                .values()
+                .any(|image| matches!(image, Portrait::Failed)),
+            "Could not load a participant portrait for the requested thread."
+        );
+        Ok(self
+            .images
+            .values()
+            .all(|image| matches!(image, Portrait::Ready(_))))
+    }
+
     pub fn release(&mut self, cx: &mut App) {
-        for (_, image) in self.images.drain() {
-            cx.drop_image(image, None);
+        for (_, portrait) in self.images.drain() {
+            if let Portrait::Ready(image) = portrait {
+                cx.drop_image(image, None);
+            }
         }
     }
 
@@ -59,7 +83,7 @@ impl Portraits {
             .justify_center()
             .rounded_full()
             .overflow_hidden();
-        if let Some(image) = self.images.get(id) {
+        if let Some(Portrait::Ready(image)) = self.images.get(id) {
             return slot.bg(rgb(0xebebeb)).child(
                 img(image.clone())
                     .absolute()

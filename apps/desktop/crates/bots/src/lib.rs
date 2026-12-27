@@ -77,5 +77,6 @@ pub enum BotEvent {
         connection: desktop_core::ConnectionId,
     },
     Home,
+    SwitchServer,
     Changed(desktop_core::ConnectionId),
 }

@@ -17,6 +17,7 @@ export const frameOptions = {
   model: { type: "string" },
   models: { type: "boolean" },
   bots: { type: "boolean", multiple: true },
+  thread: { type: "string", multiple: true },
   harnesses: { type: "boolean", multiple: true },
   opening: { type: "boolean", multiple: true },
   lightbox: { type: "boolean", multiple: true },
@@ -104,6 +105,7 @@ async function botFrame(values, frame, open) {
     "size",
     "scale",
     "bots",
+    "thread",
     "hide-sidebar",
     "sidebar-drawer",
     "timings",
@@ -114,6 +116,10 @@ async function botFrame(values, frame, open) {
   )
   if (!frame.navigation.bot_access || values.bots.length !== 1 || conflict)
     throw new Error("Use --bots once with --worktree and layout options only.")
+  const thread = values.thread?.[0]
+  const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
+  if (values.thread && (values.thread.length !== 1 || !uuid.test(thread)))
+    throw new Error("Use --thread once with a thread UUID.")
   frame.navigation = { checkout: frame.navigation.checkout, bot_access: true }
   const bots = await open("@bots")
   if (!bots.ok || bots.route !== "@bots" || !Array.isArray(bots.bots))
@@ -125,6 +131,23 @@ async function botFrame(values, frame, open) {
     frame.page = await open(route)
     if (!frame.page.ok || frame.page.route !== route)
       throw new Error("The bot conversation is unavailable.")
+  }
+  if (thread) {
+    if (
+      !frame.page?.lines?.some(
+        (row) => row.thread === thread && ["voice", "thread"].includes(row.marker)
+      )
+    )
+      throw new Error("The selected bot has no visible events for this thread.")
+    const route = frame.page.route + ":" + thread
+    frame.thread = thread
+    frame.thread_page = await open(route)
+    if (
+      !frame.thread_page?.ok ||
+      frame.thread_page.route !== route ||
+      !frame.thread_page.thread_title
+    )
+      throw new Error("The bot thread is unavailable.")
   }
   return frame
 }
@@ -159,6 +182,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
     frame.sidebar_drawer = true
   }
   if (values.bots) return botFrame(values, frame, open)
+  if (values.thread) throw new Error("Use --thread with --bots.")
   if (values["draft-stdin"]) {
     if (values.preview || values.follow != null)
       throw new Error("Draft text needs a visible composer.")

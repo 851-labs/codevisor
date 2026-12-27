@@ -21,8 +21,9 @@ function parseFrameArgs(args) {
   return parseArgs({
     args,
     options: {
-      worktree: { type: "boolean" },
+      worktree: { type: "boolean", multiple: true },
       bots: { type: "boolean", multiple: true },
+      thread: { type: "string", multiple: true },
       tab: { type: "string", multiple: true },
       opening: { type: "boolean", multiple: true },
       attachment: { type: "string", multiple: true },
@@ -67,6 +68,7 @@ export function frameOptions(args, record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
   const bots = botsRequested(flags)
+  const thread = botThread(flags)
   const port = worktreePort(record.origin)
   const sidebarDrawer = sidebarDrawerRequested(values)
   if (models && models.length !== 1) throw new Error("Use --models once.")
@@ -89,6 +91,7 @@ export function frameOptions(args, record) {
   }
   for (const [option, id] of [
     ["tab", file ?? values.tab],
+    ["thread", thread],
     ["worked", values.worked]
   ]) {
     if (id !== undefined && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) {
@@ -130,6 +133,7 @@ export function frameOptions(args, record) {
       pid,
       bootId,
       ...(bots ? { bots } : {}),
+      ...(thread ? { thread } : {}),
       ...(file ? { file } : { tab: values.tab }),
       ...(values.opening ? { opening: true } : {}),
       ...(attachment ? { attachment } : {}),
@@ -183,6 +187,14 @@ function botsRequested(flags) {
     if (flags[flag] !== undefined) throw new Error(`--bots cannot be used with --${flag}.`)
   }
   return true
+}
+
+function botThread({ thread, worktree, bots }) {
+  if (!thread) return undefined
+  if (thread.length !== 1) throw new Error("Use --thread once.")
+  if (!bots) throw new Error("--thread requires --worktree --bots.")
+  if (worktree.length !== 1) throw new Error("Use --worktree once with --thread.")
+  return thread[0]
 }
 
 function sidebarDrawerRequested(values) {

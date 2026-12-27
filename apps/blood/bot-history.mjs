@@ -1,6 +1,7 @@
+import { insertBotEvents } from "./bot-events.mjs"
 import { validId } from "./records.mjs"
 
-export function botHistory(route, page, now = new Date()) {
+export function botHistory(route, page, now = new Date(), events = []) {
   verifyPage(route, page)
   const messages = page.messages.toSorted((a, b) => a.sequence - b.sequence)
   const projected = messages.map((message, index) => {
@@ -10,7 +11,12 @@ export function botHistory(route, page, now = new Date()) {
       row.line.stamp = botStamp(sent, now)
     return row
   })
-  const lines = projected.map(({ line }) => line)
+  const lines = insertBotEvents(
+    events,
+    projected.map(({ line }) => line),
+    messages,
+    page.hasMore
+  )
   const truncated = page.hasMore || projected.some((row) => row.clipped)
 
   const reply = { route: "bot:" + route.id, ok: true, lines, following: page.working, truncated }
@@ -19,7 +25,7 @@ export function botHistory(route, page, now = new Date()) {
   return reply
 }
 
-const momentGap = 15 * 60 * 1000
+export const momentGap = 15 * 60 * 1000
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" })
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" })
 

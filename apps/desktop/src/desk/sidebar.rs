@@ -36,7 +36,7 @@ use crate::{
 };
 
 use desktop_ui::{Spinner, column, icon, muted, row};
-use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px};
 use gpui_component::{ActiveTheme, menu::ContextMenuExt};
 use gpui_kit_assets::IconName;
 use tabs::TabIndex;
@@ -78,25 +78,11 @@ impl Desk {
                     .pt(px(8.))
                     .when_some(worktree, |d, name| {
                         d.child(
-                            row()
-                                .id("dev-instance")
-                                .role(Role::Button)
-                                .aria_label("Switch server")
+                            desktop_ui::development_worktree(name, IconName::Bug)
                                 .map(|d| frame.row(keyboard::Key::Server, false, cx).primary(d, cx))
-                                .w_full()
-                                .h(px(30.))
-                                .flex_none()
-                                .px(px(12.))
-                                .rounded(px(9.))
-                                .cursor_pointer()
-                                .bg(rgb(0xd6b429))
-                                .text_color(gpui::black())
-                                .gap(px(8.))
                                 .on_sidebar_action(cx, |this, _, window, cx| {
                                     this.perform(Command::Connect, window, cx)
-                                })
-                                .child(desktop_ui::system_icon("ladybug.fill", IconName::Bug, 16))
-                                .child(div().pt(px(2.)).truncate().child(name)),
+                                }),
                         )
                     })
                     .child(

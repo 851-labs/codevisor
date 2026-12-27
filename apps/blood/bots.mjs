@@ -1,11 +1,15 @@
+import { botEvents } from "./bot-events.mjs"
 import { botHistory } from "./bot-history.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
+import { readThread } from "./bot-thread.mjs"
 import { botArtwork, portrait } from "./mascots.mjs"
 import { validId } from "./records.mjs"
+import { threadReply } from "./thread-reply.mjs"
 
 export function botDirectory(info, get) {
   let routes = new Map()
   let generation = 0
+  let currentHome
 
   async function list(grouped) {
     const [navigation, bots, sections] = await Promise.all([
@@ -27,6 +31,7 @@ export function botDirectory(info, get) {
   async function load() {
     const current = ++generation
     routes = new Map()
+    currentHome = undefined
     const directory = await list(true)
     const art = await botArtwork(directory.rows, directory.bots).catch(() => ({}))
     if (current !== generation) throw new Error("Superseded bot list")
@@ -34,24 +39,67 @@ export function botDirectory(info, get) {
     return { route: "@bots", ok: true, bots: directory.rows, ...art }
   }
 
+  async function verify(expected) {
+    const fresh = await list(false)
+    if (routes.get(expected.id) !== expected) throw new Error("Superseded bot conversation")
+    verifyBot(expected, fresh.routes.get(expected.id))
+    return fresh
+  }
+
   async function conversation(id) {
     const expected = routes.get(id)
     if (!validId(id) || !expected || !validId(expected.session))
       throw new Error("Unknown bot conversation")
-    async function verify() {
-      const fresh = await list(false)
-      if (routes.get(id) !== expected) throw new Error("Superseded bot conversation")
-      verifyBot(expected, fresh.routes.get(id))
-      return fresh.bots.find((b) => b?.id === id)?.mascot
-    }
-    const look = await verify()
-    const page = await get("sessions/" + expected.session + "/conversation?limit=32")
-    const reply = botHistory(expected, page)
-    const icon = await portrait(look).catch(() => undefined)
-    await verify()
+    const home = { expected, threads: new Set() }
+    currentHome = home
+    const fresh = await verify(expected)
+    const look = fresh.bots.find((b) => b?.id === id)?.mascot
+    const path = "sessions/" + expected.session
+    const [page, events, icon] = await Promise.all([
+      get(path + "/conversation?limit=32"),
+      get(path + "/transcript?limit=32")
+        .then((context) => botEvents(expected, context))
+        .catch(() => []),
+      portrait(look).catch(() => undefined)
+    ])
+    const reply = botHistory(expected, page, new Date(), events)
+    await verify(expected)
+    if (currentHome !== home) throw new Error("Superseded bot conversation")
+    for (const line of reply.lines) if (line.thread) home.threads.add(line.thread)
     if (icon) reply.portrait = icon
     return reply
   }
 
-  return { load, conversation }
+  async function thread(id, target, cursor) {
+    const home = currentHome
+    if (!home || home.expected.id !== id || !home.threads.has(target))
+      throw new Error("Unknown bot thread")
+    const previous = home.page
+    if (cursor && (previous?.id !== target || cursor !== previous.before))
+      throw new Error("Stale thread page")
+    const owner = home.expected
+    await verify(owner)
+    const page = await readThread(get, owner, target, cursor ? Number(cursor) : undefined)
+    const fresh = await verify(owner)
+    const result = await threadReply(owner, target, page, fresh, cursor ? previous : undefined)
+    if (routes.get(id) !== owner || home !== currentHome || home.page !== previous)
+      throw new Error("Superseded bot thread")
+    home.page = result.page
+    return result.reply
+  }
+
+  async function open(route) {
+    const parts = route.split(":")
+    if (parts[0] !== "bot" || !validId(parts[1])) throw new Error("Invalid bot route")
+    if (parts.length === 2) return conversation(parts[1])
+    if (
+      !validId(parts[2]) ||
+      parts.length > 4 ||
+      (parts.length === 4 && !/^[1-9]\d{0,15}$/.test(parts[3]))
+    )
+      throw new Error("Invalid thread route")
+    return thread(parts[1], parts[2], parts[3])
+  }
+
+  return { load, conversation, open }
 }

@@ -107,6 +107,32 @@ pub fn message_bubble<T: Styled>(body: T, cx: &App) -> T {
         .bg(cx.theme().foreground.opacity(0.08))
 }
 
+pub fn conversation_name(title: String, cx: &App) -> Div {
+    let (fill, edge) = if cx.theme().is_dark() {
+        (0x282934, 0x444551)
+    } else {
+        (0xfdfdfd, 0xe0e0e0)
+    };
+    crate::row()
+        .h(px(26.))
+        .min_w_0()
+        .max_w_full()
+        .rounded_full()
+        .bg(rgb(fill))
+        .border_1()
+        .border_color(rgb(edge))
+        .shadow(vec![
+            BoxShadow::new(px(0.), px(6.), black().opacity(0.06)).blur_radius(px(12.)),
+        ])
+        .px(px(11.))
+        .gap(px(3.))
+        .text_color(label(cx))
+        .text_size(px(13.))
+        .line_height(px(16.))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .child(gpui::div().min_w_0().truncate().child(title))
+}
+
 pub fn toolbar_surface<T: Styled>(body: T, backdrop: Option<Hsla>, cx: &App) -> T {
     let dark = cx.theme().is_dark();
     let tint = if dark {

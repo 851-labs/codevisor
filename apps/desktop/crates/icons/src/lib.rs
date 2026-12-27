@@ -8,6 +8,7 @@ use std::{
 };
 
 const DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/assets.bin"));
+const NEW_BOT: &str = "mascot.badge.plus";
 const ASSOCIATIONS: &str = include_str!(
     "../../../../../packages/swift/CodevisorUI/Sources/CodevisorUI/Resources/FileIcons/associations.json"
 );
@@ -173,6 +174,10 @@ pub fn harness(id: &str, size: f32) -> Icon {
     Symbol::lookup("harness", id, IconName::Sparkles).icon(size)
 }
 
+pub fn new_bot(size: f32) -> Icon {
+    Symbol::Template(ASSETS[NEW_BOT].svg).icon(size)
+}
+
 fn chat_symbol(id: &str) -> Symbol {
     match Symbol::lookup("harness", id, IconName::MessageSquare) {
         Symbol::Named(fallback) => Symbol::System("bubble.and.pencil", fallback),
@@ -201,6 +206,41 @@ pub fn sandbox_vendor(id: &str) -> Symbol {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_bot_preserves_fractional_icon_sizes() {
+        let mut icon = new_bot(15.5);
+        let size = &icon.style().size;
+        assert_eq!(size.width, Some(px(15.5).into()));
+        assert_eq!(size.height, Some(px(15.5).into()));
+    }
+
+    #[test]
+    fn new_bot_keeps_the_regular_outline_and_transparent_badge_cutouts() {
+        use gpui::{DevicePixels, Size, SvgRenderer, SvgSize};
+
+        let art = &ASSETS[NEW_BOT];
+        assert!(art.template);
+
+        let renderer = SvgRenderer::new(Arc::new(()));
+        let svg = renderer.parse_svg(art.svg).unwrap();
+        let side = DevicePixels(90);
+        let size = Size::new(side, side);
+        let image = renderer.render_parsed(&svg, SvgSize::Size(size)).unwrap();
+        assert_eq!(image.size(0), size);
+
+        let pixels = image.as_bytes(0).unwrap().as_chunks::<4>().0;
+        let alpha = |x: usize, y: usize| pixels[y * side.0 as usize + x][3];
+        assert_eq!(alpha(8, 55), 255, "outline");
+        assert_eq!(alpha(15, 55), 0, "hollow body");
+        assert_eq!(alpha(34, 39), 255, "eye");
+        assert_eq!(alpha(60, 43), 0, "gap across the outline");
+        assert_eq!(alpha(88, 21), 0, "gap outside the mascot");
+        assert_eq!(alpha(74, 13), 255, "badge disc");
+        assert_eq!(alpha(66, 13), 0, "vertical arm");
+        assert_eq!(alpha(74, 21), 0, "horizontal arm");
+        assert_eq!(alpha(66, 21), 0, "plus center");
+    }
 
     #[test]
     fn chat_tabs_fall_back_to_a_conversation_glyph_for_unknown_harnesses() {

@@ -5,6 +5,7 @@ struct BotImages {
     crew: ui.ImageId = ui.ImageId.none()
     figures: Vec<ui.ImageId> = []
     portrait: ui.ImageId = ui.ImageId.none()
+    peer: ui.ImageId = ui.ImageId.none()
     owner: str = ""
 }
 
@@ -48,19 +49,28 @@ priv fn replace_list(mut list: BotList, mut window: ui.Window) needs { ui.Window
 fn prepare_bot_images(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost } {
     let changed = s.directory.images.dirty
     if changed { replace_list(mut s.directory, mut window) }
-    if !s.directory.images.portrait.is_none() && (changed || !s.bots || s.directory.images.owner != s.reader.wanted) {
-        window.release_image(s.directory.images.portrait)
-        s.directory.images.portrait = ui.ImageId.none()
-        changed = true
+    let update = s.bots && s.reader.reply is .Some(page) && page.ok && page.route == s.reader.wanted &&
+        (!page.portrait.is_empty() || !page.peer_portrait.is_empty())
+    if changed || !s.bots || update || s.directory.images.owner != s.reader.wanted {
+        if !s.directory.images.portrait.is_none() {
+            window.release_image(s.directory.images.portrait)
+            s.directory.images.portrait = ui.ImageId.none()
+            changed = true
+        }
+        if !s.directory.images.peer.is_none() {
+            window.release_image(s.directory.images.peer)
+            s.directory.images.peer = ui.ImageId.none()
+            changed = true
+        }
     }
-    if s.bots && s.reader.reply is .Some(page) && page.ok && page.route == s.reader.wanted && !page.portrait.is_empty() {
-        let portrait = texture(mut window, page.portrait, 88, 88)
-        if !s.directory.images.portrait.is_none() { window.release_image(s.directory.images.portrait) }
-        s.directory.images.portrait = portrait
-        s.directory.images.owner = page.route.clone()
+    if update && s.reader.reply is .Some(loaded) {
+        s.directory.images.portrait = texture(mut window, loaded.portrait, 88, 88)
+        s.directory.images.peer = texture(mut window, loaded.peer_portrait, 88, 88)
+        s.directory.images.owner = loaded.route.clone()
         if std.mem.replace(mut s.reader.reply, .None) is .Some(result) {
             let saved = move result
             saved.portrait = ""
+            saved.peer_portrait = ""
             s.reader.reply = .Some(move saved)
         }
         changed = true

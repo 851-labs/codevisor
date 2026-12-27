@@ -51,6 +51,37 @@ pub fn row() -> Div {
     div().flex().flex_row().items_center()
 }
 
+pub fn development_worktree(name: String, fallback: impl IconNamed) -> gpui::Stateful<Div> {
+    row()
+        .id("dev-instance")
+        .role(gpui::Role::Button)
+        .aria_label("Switch server")
+        .w_full()
+        .h(px(30.))
+        .flex_none()
+        .px(px(10.))
+        .rounded(px(8.5))
+        .cursor_pointer()
+        .bg(gpui::rgb(0xd6b429))
+        .text_color(gpui::black())
+        .gap(px(8.))
+        .child(
+            row()
+                .w(px(18.))
+                .flex_none()
+                .justify_center()
+                .child(system_icon("ladybug.fill", fallback, 16)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .pt(px(2.))
+                .truncate()
+                .text_ellipsis_middle()
+                .child(name),
+        )
+}
+
 pub fn column() -> Div {
     div().flex().flex_col()
 }

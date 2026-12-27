@@ -17,6 +17,7 @@ use image::{
 use serde::Deserialize;
 use settle::FrameDesk;
 use std::{
+    cell::OnceCell,
     io::{self, Read},
     path::PathBuf,
     sync::Arc,
@@ -45,6 +46,10 @@ pub(crate) struct Frame {
     boot_id: String,
     #[serde(default)]
     pub bots: bool,
+    #[serde(default, deserialize_with = "thread_id")]
+    pub thread: Option<uuid::Uuid>,
+    #[serde(skip)]
+    pub thread_reader: OnceCell<gpui::EntityId>,
     pub tab: Option<uuid::Uuid>,
     pub file: Option<uuid::Uuid>,
     #[serde(default)]
@@ -101,6 +106,15 @@ fn frame_delay(ready: bool, elapsed: Duration) -> Duration {
 
 fn draft_text<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
     String::deserialize(input).map(Some)
+}
+
+fn thread_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<uuid::Uuid>, D::Error> {
+    let value = String::deserialize(input)?;
+    let id = uuid::Uuid::try_parse(&value).map_err(serde::de::Error::custom)?;
+    if !value.eq_ignore_ascii_case(&id.to_string()) {
+        return Err(serde::de::Error::custom("Expected a UUID for --thread."));
+    }
+    Ok(Some(id))
 }
 
 pub fn render() -> Result<()> {
@@ -195,6 +209,10 @@ impl Frame {
             "Invalid frame dimensions."
         );
         ensure!(self.dimensions.valid(), "Invalid desktop dimensions.");
+        ensure!(
+            self.thread.is_none() || self.bots,
+            "--thread requires --worktree --bots."
+        );
         if self.bots {
             ensure!(
                 self.tab.is_none()

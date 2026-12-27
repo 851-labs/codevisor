@@ -28,7 +28,7 @@ fn bots_is_opt_in_with_the_same_compact_and_docked_sidebar_rules() {
     assert!(!read(&input).unwrap().bots);
     input["bots"] = json!(true);
     let hidden = read(&input).unwrap();
-    assert!(hidden.bots && !hidden.sidebar_visible());
+    assert!(hidden.bots && hidden.thread.is_none() && !hidden.sidebar_visible());
     input["sidebar"] = json!(true);
     input["width"] = json!(720);
     assert!(read(&input).unwrap().sidebar_visible());
@@ -44,6 +44,42 @@ fn bots_is_opt_in_with_the_same_compact_and_docked_sidebar_rules() {
     for invalid in [json!("true"), Value::Null, json!(1)] {
         input["bots"] = invalid;
         assert!(read(&input).is_err());
+    }
+}
+
+#[test]
+fn only_bots_accepts_one_hyphenated_thread_uuid_without_caller_supplied_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    let id = "7267a7f6-83cf-485b-b134-e5c41b88da77";
+    input["thread"] = json!(id.to_ascii_uppercase());
+    assert!(read(&input).err().unwrap().to_string().contains("--bots"));
+
+    input["bots"] = json!(true);
+    let frame = read(&input).unwrap();
+    assert_eq!(frame.thread.unwrap().to_string(), id);
+    for invalid in [
+        Value::Null,
+        json!(false),
+        json!([id]),
+        json!({"id":id}),
+        json!(""),
+        json!("unknown"),
+        json!(id.replace('-', "")),
+        json!(format!("urn:uuid:{id}")),
+    ] {
+        let mut bad = input.clone();
+        bad["thread"] = invalid;
+        assert!(read(&bad).is_err());
+    }
+
+    let encoded = serde_json::to_string(&input).unwrap();
+    let duplicate = format!(r#"{{"thread":"{id}",{}"#, &encoded[1..]);
+    assert!(Frame::read(duplicate.as_bytes()).is_err());
+    for key in ["threadReader", "botId", "sessionId", "serverId"] {
+        let mut bad = input.clone();
+        bad[key] = json!(id);
+        assert!(read(&bad).is_err(), "{key}");
     }
 }
 
@@ -71,6 +107,12 @@ fn bots_rejects_code_controls_in_direct_renderer_requests() {
         conflict[key] = value;
         let reason = read(&conflict).err().unwrap().to_string();
         assert!(reason.contains("Bots"), "{key} produced {reason}");
+        conflict["thread"] = json!(uuid::Uuid::from_u128(1));
+        let reason = read(&conflict).err().unwrap().to_string();
+        assert!(
+            reason.contains("Bots"),
+            "{key} with a thread produced {reason}"
+        );
     }
 }
 

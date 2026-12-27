@@ -94,8 +94,11 @@ fn turn_gap(lines: Vec<Line>, i: u64) -> f32 {
 
 fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, s: State) {
     let pending = !s.bots && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
-    let padding = ui.Insets { top: if s.bots { bot_clearance(s.sidebar && !sidebar_collapsed(s, v.width())) } else { 28.0 }, bottom: if s.bots { 28.0 } else if pending || reply.lines.is_empty() || reply.lines[reply.lines.len() - 1].user { 52.0 } else { 78.0 } }
+    let padding = ui.Insets { top: if s.bots { bot_clearance(s, reply, v.width()) } else { 28.0 }, bottom: if s.bots { 28.0 } else if pending || reply.lines.is_empty() || reply.lines[reply.lines.len() - 1].user { 52.0 } else { 78.0 } }
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(width), h: .Fill, pad: padding }) { mut v =>
+        if s.bots && !s.directory.thread.is_empty() && !reply.before.is_empty() {
+            thread_earlier(s, reply, mut v)
+        }
         for i in 0..reply.lines.len() {
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
             let gap = if s.bots { bot_gap(reply.lines, i) } else { turn_gap(reply.lines, i) }
@@ -107,7 +110,9 @@ fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, s: State) {
             } else { ui.StyleId.none() }
             v.row_ix(i, ui.Box { w: .Fixed(width), justify: align, pad, style }) { mut v =>
                 let line = reply.lines[i]
-                if s.bots { bot_message(s, mut v, line, width, reply.route, i) }
+                if s.bots && !line.user && !line.party.is_empty() {
+                    thread_message(s, mut v, reply, width, i)
+                } else if s.bots { bot_message(s, mut v, line, width, reply.route, i) }
                 else if line.user && !line.files.is_empty() {
                     v.col("user", ui.Box { w: .Fixed(width), align: .End, gap: 8.0 }) { mut v =>
                         received_files(s, reply.route, line, width, mut v)

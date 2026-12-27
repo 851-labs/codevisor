@@ -162,3 +162,101 @@ test "the selected bot portrait appears only when the sidebar is hidden" {
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(portrait) is .Some(rect) && rect.h == 74.0
 }
+
+priv fn thread_state() -> State {
+    let s = garden_state()
+    let event = Line { user: false, notice: true, text: "1 message with", author: "Writer", marker: "thread", thread: "room" }
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, lines: [event] })
+    move s
+}
+
+test "the real timeline shortcut opens only an offered thread and Escape returns to the same bot" {
+    let s = thread_state()
+    for id in ["", "other"] {
+        bot_action(mut s, .OpenThread { route: "bot:a", id: id.clone() })
+        assert s.directory.thread.is_empty()
+    }
+    bot_action(mut s, .OpenThread { route: "bot:b", id: "room" })
+    assert s.directory.thread.is_empty()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let event = history_id("bot:a").index(0).child("summary").child("event")
+    assert scene.rect_of(event) is .Some(bounds) && bounds.h == 20.0
+    scene.input_with(mut s, .Activate { id: event }, draw, on)
+    assert s.directory.thread == "room" && s.reader.wanted == "bot:a:room"
+    assert s.reader.reply is .None && s.active_draft is .None
+    let a = Line { user: false, author: "Garden", text: "Test", party: "owner" }
+    let b = Line { user: false, author: "Writer", text: "Done", party: "peer" }
+    s.reader.reply = .Some(Reply { route: "bot:a:room", thread_title: "Garden & Writer", ok: true, lines: [a.clone(), a, b] })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let view = history_id("bot:a:room")
+    assert scene.rect_of(view.index(0).child("authored").child("author")) is .Some
+    assert scene.rect_of(view.index(1).child("authored").child("author")) is .None
+    assert scene.rect_of(view.index(2).child("authored").child("author")) is .Some
+    assert scene.rect_of(view.index(0).child("authored").child("entry").child("leading")) is .Some
+    assert scene.rect_of(view.index(1).child("authored").child("entry").child("fallback")) is .Some(face) && face.w == 28.0
+    scene.input_with(mut s, .Key { key: .Escape, mods: ui.Mods {} }, draw, on)
+    assert s.directory.thread.is_empty() && s.directory.selected == "a"
+    assert s.reader.wanted == "bot:a" && s.reader.reply is .None && s.active_draft is .None
+}
+
+test "paging a bot thread validates cursors and a late reply never replaces another conversation" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = thread_state()
+    let cmds = ui.Cmds.new<Msg>()
+    bot_action(mut s, .OpenThread { route: "bot:a", id: "room" })
+    let route = "bot:a:room"
+    let page = Reply { route: route.clone(), ok: true, thread_title: "Pair", before: "17" }
+    s.reader.reply = .Some(page.clone())
+    bot_action(mut s, .Earlier { route: route.clone(), cursor: "18" })
+    assert s.reader.earlier.is_empty()
+    let older = BotAction.Earlier { route: route.clone(), cursor: "17" }
+    bot_action(mut s, move older)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(path) && path == "bot:a:room:17"
+    assert replies.try_send(Reply { route: "bot:a:room:17", ok: false }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.reader.earlier_error && s.reader.reply is .Some(saved) && saved.before == "17"
+    bot_action(mut s, .Earlier { route: route.clone(), cursor: "17" })
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(path) && path == "bot:a:room:17"
+    bot_action(mut s, .Select { id: "c" })
+    assert s.directory.thread.is_empty() && s.reader.wanted == "bot:c"
+    assert replies.try_send(move page) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.reader.reply is .None && !s.reader.prepended
+    assert requests.try_recv() is .Ok(other) && other == "bot:c"
+}
+
+test "the thread title leaves the navigation controls clear and read-only threads use the whole viewport" {
+    let shell = ui.FakeShell {}
+    let s = thread_state()
+    bot_action(mut s, .OpenThread { route: "bot:a", id: "room" })
+    let base = content_id().child("main").child("bot")
+    let owner = Line { user: false, author: "Garden", text: "Hello", party: "owner" }
+    let peer = Line { user: false, author: "Writer", text: "Hi", party: "peer" }
+    let names = ["Garden & Writer with a really long title that will wrap", "Voice chat"]
+    for i in 0..names.len() {
+        let page = Reply { route: "bot:a:room", thread_title: names[i].clone(), ok: true, lines: [owner.clone(), peer.clone()] }
+        s.reader.reply = .Some(page.clone())
+        let scene = ui.Scene.new<Msg>(420.0, 480.0)
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let top = if i == 0 { 44.0 } else { 13.0 }
+        assert scene.rect_of(base.child("heading").child("capsule")) is .Some(r) &&
+            r.x >= 169.0 && r.x + r.w <= 420.0 && r.h == 26.0 && r.y == top
+        if i == 0 {
+            let .Some(title) = scene.rect_of(base.child("heading").child("capsule")) else { assert false; return }
+            assert scene.rect_of(base.child("faces").child("pair")) is .Some(pair) &&
+                std.f32.abs((title.x + title.w * 0.5) - (pair.x + pair.w * 0.5)) < 1.0
+        }
+        assert scene.rect_of(base.child("body").child("readonly")) is .None
+        assert scene.rect_of(history_id(page.route)) is .Some(view) && view.h == 480.0
+        let inset = if i == 0 { 102.0 } else { 80.0 }
+        assert bot_clearance(s, page, 420.0) == inset
+    }
+}

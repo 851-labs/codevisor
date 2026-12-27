@@ -81,7 +81,7 @@ If the frame specifies a model, the renderer can inspect only its harness. Add `
 
 In the app, starred models appear first. Other models keep their provider order. Type `is:recent` in the search field to find recently selected models, optionally followed by a model name.
 
-Use `--bots` on its own or with window and sidebar options. It selects the first active worktree bot and waits for the conversation and visible artwork. An empty roster shows the Bots home. This requires a verified local development server. The frame neither marks the chat read nor sends messages. A capture can contain private bot conversations.
+Use `--bots` for the first active worktree bot. Add `--thread <uuid>` to open a thread linked from its loaded conversation. Both accept window and sidebar options and wait for the conversation and visible artwork. An empty roster shows the Bots home unless a thread was requested. This requires a verified local development server. The frame neither marks the chat read nor sends messages. A capture can contain private bot conversations.
 
 To exercise draft layout, pipe up to 16 KiB of UTF-8 text to `frame --draft-stdin` with New Chat or an open local chat. The renderer fills the existing composer and waits for its layout. It does not submit the draft. A capture includes the visible draft text.
 

@@ -23,13 +23,19 @@ impl EventEmitter<Back> for TranscriptPane {}
 pub(crate) enum Page {
     Conversation,
     Open(Entity<TranscriptPane>),
-    Reader(Option<Box<Header>>),
+    Reader {
+        header: Option<Box<Header>>,
+        in_toolbar: bool,
+    },
 }
 
 impl Page {
     pub fn new(source: &Source) -> Self {
         match source {
-            Source::BotThread(..) => Self::Reader(None),
+            Source::BotThread(..) => Self::Reader {
+                header: None,
+                in_toolbar: false,
+            },
             _ => Self::Conversation,
         }
     }
@@ -42,7 +48,7 @@ impl Page {
     }
 
     pub fn is_reader(&self) -> bool {
-        matches!(self, Self::Reader(_))
+        matches!(self, Self::Reader { .. })
     }
 
     pub fn install(
@@ -51,7 +57,7 @@ impl Page {
         client: &Client,
         cx: &mut Context<TranscriptPane>,
     ) {
-        if let Self::Reader(header) = self {
+        if let Self::Reader { header, .. } = self {
             Header::install(header, details, client, cx);
         }
     }
@@ -79,7 +85,10 @@ impl TranscriptPane {
         };
         let reader = viewer.read(cx);
         if reader.ready
-            && let Page::Reader(Some(header)) = &reader.bot_thread
+            && let Page::Reader {
+                header: Some(header),
+                ..
+            } = &reader.bot_thread
             && let Some(conversation) = &mut self.conversation
         {
             conversation
@@ -154,5 +163,169 @@ impl TranscriptPane {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(all(test, feature = "ui-frames"))]
+mod frame_tests {
+    use super::{
+        contract::{Bot, Details},
+        history::Log,
+    };
+    use crate::{
+        TranscriptPane,
+        api::Item,
+        feed::Update,
+        model::{History, Turn},
+    };
+    use desktop_core::Client;
+    use gpui::{App, TestAppContext, Window};
+    use serde_json::{from_value, json};
+    use std::{cell::OnceCell, sync::Arc};
+
+    const THREAD: &str = "7267a7f6-83cf-485b-b134-e5c41b88da77";
+    const SESSION: &str = "aa7a394c-fe11-49c9-85c2-02d426d269fe";
+
+    fn worktree() -> Client {
+        let client = Client::read_only_worktree(1375, 27, "boot".into()).unwrap();
+        client.bind_local(&from_value(json!({
+            "id":"desk", "machineId":"install", "name":"Studio", "version":"1", "platform":"linux"
+        })).unwrap()).unwrap();
+        client
+    }
+
+    fn conversation(session: &str, other_event: &str) -> Update {
+        let marker = Item {
+            id: "marker".into(),
+            session_id: session.into(),
+            role: "user".into(),
+            origin: Some("event".into()),
+            text: format!(
+                r#"<codevisor-event type="thread.message" threadId="{THREAD}">Hi</codevisor-event>
+                <codevisor-event type="{other_event}">Update</codevisor-event>"#
+            ),
+            ..Item::default()
+        };
+        let history = History {
+            turns: vec![Arc::new(Turn::new(marker))],
+            ..History::default()
+        };
+        Update::Conversation(history, Box::default(), None)
+    }
+
+    fn thread() -> (Arc<Details>, History) {
+        let bot: Bot = from_value(json!({
+            "id":"guide", "sessionId":SESSION, "serverId":"desk", "name":"Guide"
+        }))
+        .unwrap();
+        let owner = json!({"botId":"guide","agentId":SESSION,"machineId":"desk","name":"Guide"});
+        let peer = json!({"agentId":"worker","machineId":"peer","name":"Worker"});
+        let participants = from_value(json!({
+            "threadId":THREAD, "participants":[peer, owner]
+        }))
+        .unwrap();
+        let details = Details::verified(&bot, &[], participants).unwrap();
+        let page = from_value(json!({
+            "messages":[{
+                "id":"message", "threadId":THREAD, "sequence":1, "from":peer,
+                "text":"Hello", "createdAt":"2026-01-01T00:00:00Z"
+            }],
+            "hasMore":false
+        }))
+        .unwrap();
+        let mut log = Log::default();
+        log.merge(&details, page, None).unwrap();
+        (Arc::new(details), log.history())
+    }
+
+    #[test]
+    fn a_thread_frame_needs_a_retained_marker_and_the_same_visible_verified_reader() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            gpui_component::init(cx);
+            let defaults = include_str!("../../../dimensions.json");
+            cx.set_global(serde_json::from_str::<desktop_ui::Dimensions>(defaults).unwrap());
+        });
+        let (chat, cx) = app.add_window_view(|window, cx| {
+            TranscriptPane::new_bot(worktree(), SESSION.into(), window, cx).with_interactions(
+                cx.focus_handle(),
+                |_, _, _| None,
+                |_, _, _| {},
+            )
+        });
+        let reader = OnceCell::new();
+        let prepare = |window: &mut Window, cx: &mut App| {
+            chat.update(cx, |pane, cx| {
+                pane.prepare_bot_thread_frame(SESSION, "guide", THREAD, &reader, window, cx)
+            })
+        };
+        let viewer = cx.update(|window, cx| {
+            assert!(!prepare(window, cx).unwrap());
+            for update in [
+                conversation("another-session", "session.turn_ended"),
+                conversation(SESSION, "plugin.event"),
+            ] {
+                chat.update(cx, |pane, cx| pane.receive(update, cx));
+                assert!(
+                    prepare(window, cx)
+                        .unwrap_err()
+                        .to_string()
+                        .contains("Unknown --thread")
+                );
+                assert!(!chat.read(cx).has_open_bot_thread());
+            }
+            chat.update(cx, |pane, cx| {
+                pane.receive(conversation(SESSION, "session.turn_ended"), cx)
+            });
+            window.draw(cx).clear(cx);
+            assert!(!prepare(window, cx).unwrap());
+            chat.read(cx).bot_thread.viewer().unwrap().clone()
+        });
+
+        let (details, history) = thread();
+        cx.update(|window, cx| {
+            assert!(!prepare(window, cx).unwrap());
+            viewer.update(cx, |pane, cx| {
+                pane.receive(Update::Thread(Some(details)), cx)
+            });
+            assert!(!prepare(window, cx).unwrap());
+            viewer.update(cx, |pane, cx| pane.receive(Update::History(history), cx));
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(prepare(window, cx).unwrap());
+            for external in [true, true, false, true] {
+                let height = chat.update(cx, |pane, cx| {
+                    pane.present_thread_header(external, cx)
+                        .map(|(_, height)| height)
+                });
+                assert_eq!(height, external.then_some(74.));
+                let inline = viewer.update(cx, |pane, cx| pane.bot_thread.header(cx).is_some());
+                assert_ne!(inline, external);
+                assert_eq!(chat.read(cx).bot_thread.viewer(), Some(&viewer));
+            }
+            chat.update(cx, |pane, cx| {
+                pane.receive(conversation(SESSION, "plugin.event"), cx)
+            });
+            assert!(prepare(window, cx).is_err());
+            chat.update(cx, |pane, cx| {
+                pane.receive(conversation(SESSION, "session.turn_ended"), cx)
+            });
+            viewer.update(cx, |pane, cx| pane.receive(Update::Thread(None), cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(!chat.read(cx).has_open_bot_thread());
+            assert!(
+                prepare(window, cx)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unavailable")
+            );
+            assert!(!chat.read(cx).has_open_bot_thread());
+        });
     }
 }

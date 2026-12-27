@@ -258,7 +258,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
   })
   async function open(id) {
     if (id === "@bots") return bots.load()
-    if (id.startsWith("bot:")) return bots.conversation(id.slice(4))
+    if (id.startsWith("bot:")) return bots.open(id)
     if (id === "@sidebar" && sidebar) return sidebar.poll()
     if (id === "@harnesses" || id === "@harness-refresh") return harnesses.list(id)
     if (id === "@models" && frame) {
