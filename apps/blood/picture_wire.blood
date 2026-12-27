@@ -102,7 +102,7 @@ fn picture_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
         let group = if item.delivered { "chat" } else { "draft" }
         let key = item.key
         let size = s.lightbox.area
-        let density = (s.lightbox.density * 1000.0).to_u64()
+        let density = (s.density * 1000.0).to_u64()
         let suffix = if size.w >= 420.0 && size.h >= 320.0 {
             ":${size.w.to_u64()}x${size.h.to_u64()}@${density}"
         } else { "" }

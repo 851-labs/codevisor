@@ -260,9 +260,10 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
     while window.is_open() {
         update_textures(mut state.attachments, mut window)
         let scale = SystemAppearance.scale(host) * window.ui_scale()
-        if scale > 0.0 && state.lightbox.density != scale {
-            state.lightbox.density = scale
-            if showing_picture(state) { scene.invalidate() }
+        if scale > 0.0 && state.density != scale {
+            state.density = scale
+            state.folder = folder_icon(mut window, scale, state.folder)
+            scene.invalidate()
         }
         if !state.lightbox.data.pixels.is_empty() {
             update_picture(mut state, mut window)

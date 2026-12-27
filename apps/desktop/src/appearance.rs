@@ -20,9 +20,9 @@ pub fn set(mode: &str, cx: &mut App) {
         None,
         cx,
     );
-    Theme::update(cx, |theme| apply(theme, window_color()));
-    #[cfg(target_os = "macos")]
-    set_list_selection(cx);
+    let colors = system_palette(appearance);
+    Theme::update(cx, |theme| apply(theme, colors.window));
+    cx.set_global(colors.selection(cx.theme()));
     cx.set_global(SidebarInk::new(cx.theme()));
 }
 
@@ -119,22 +119,48 @@ fn surfaces(theme: &mut Theme, window: Option<Hsla>) {
     theme.sidebar_border = theme.border;
 }
 
-#[cfg(target_os = "macos")]
-fn window_color() -> Option<Hsla> {
-    system_color(&objc2_app_kit::NSColor::windowBackgroundColor())
+#[derive(Clone, Copy, Default)]
+struct SystemPalette {
+    window: Option<Hsla>,
+    focused: Option<Hsla>,
+    inactive: Option<Hsla>,
+}
+
+impl SystemPalette {
+    fn selection(self, theme: &Theme) -> desktop_ui::material::ListSelection {
+        let inactive = self
+            .inactive
+            .filter(|&color| contrast(theme.foreground, color) >= MIN_TEXT_CONTRAST)
+            .unwrap_or_else(|| rgb(if theme.is_dark() { 0x464646 } else { 0xdcdcdc }).into());
+        desktop_ui::material::ListSelection {
+            focused: self.focused.unwrap_or(theme.primary),
+            inactive,
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
-fn set_list_selection(cx: &mut App) {
-    use desktop_ui::material::ListSelection;
-    use objc2_app_kit::NSColor;
+fn system_palette(mode: Option<WindowAppearance>) -> SystemPalette {
+    use objc2_app_kit::{NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSColor};
+    use std::cell::Cell;
 
-    let focused =
-        system_color(&NSColor::selectedContentBackgroundColor()).unwrap_or(cx.theme().primary);
-    let inactive = system_color(&NSColor::unemphasizedSelectedContentBackgroundColor())
-        .filter(|&color| contrast(cx.theme().foreground, color) >= MIN_TEXT_CONTRAST)
-        .unwrap_or_else(|| cx.theme().foreground.opacity(0.1));
-    cx.set_global(ListSelection { focused, inactive });
+    let read = || SystemPalette {
+        window: system_color(&NSColor::windowBackgroundColor()),
+        focused: system_color(&NSColor::selectedContentBackgroundColor()),
+        inactive: system_color(&NSColor::unemphasizedSelectedContentBackgroundColor()),
+    };
+    let name = match mode {
+        Some(WindowAppearance::Dark) => unsafe { NSAppearanceNameDarkAqua },
+        Some(WindowAppearance::Light) => unsafe { NSAppearanceNameAqua },
+        _ => return read(),
+    };
+    let Some(appearance) = NSAppearance::appearanceNamed(name) else {
+        return read();
+    };
+    let colors = Cell::new(None);
+    let resolve = block2::StackBlock::new(|| colors.set(Some(read())));
+    appearance.performAsCurrentDrawingAppearance(&resolve);
+    colors.get().unwrap_or_else(read)
 }
 
 #[cfg(target_os = "macos")]
@@ -152,8 +178,8 @@ fn system_color(color: &objc2_app_kit::NSColor) -> Option<Hsla> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn window_color() -> Option<Hsla> {
-    None
+fn system_palette(_: Option<WindowAppearance>) -> SystemPalette {
+    SystemPalette::default()
 }
 
 fn contrast(ink: Hsla, surface: Hsla) -> f32 {
@@ -251,6 +277,30 @@ mod tests {
         };
         apply(&mut theme, window);
         theme
+    }
+
+    #[test]
+    fn list_selections_use_readable_native_colors_or_the_matching_window_palette() {
+        for (mode, inactive, opposite) in [
+            (ThemeMode::Light, 0xdcdcdc, 0x464646),
+            (ThemeMode::Dark, 0x464646, 0xdcdcdc),
+        ] {
+            let theme = palette(mode, None);
+            let fallback = SystemPalette::default().selection(&theme);
+            assert_eq!(fallback.inactive, Hsla::from(rgb(inactive)));
+            assert_readable(theme.foreground, fallback.inactive);
+            let mut system = SystemPalette {
+                focused: Some(rgb(0x123456).into()),
+                inactive: Some(rgb(opposite).into()),
+                ..Default::default()
+            };
+            assert_eq!(system.selection(&theme).inactive, fallback.inactive);
+            let native = if theme.is_dark() { 0x3e3e3e } else { 0xe1e1e1 };
+            system.inactive = Some(rgb(native).into());
+            let selection = system.selection(&theme);
+            assert_eq!(selection.inactive, Hsla::from(rgb(native)));
+            assert_eq!(selection.focused, Hsla::from(rgb(0x123456)));
+        }
     }
 
     #[test]

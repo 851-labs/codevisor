@@ -80,6 +80,8 @@ struct State {
     navigation: Navigation = Navigation {}
     icons: Vec<ui.ImageId> = []
     files: Vec<ui.ImageId> = []
+    folder: ui.ImageId = ui.ImageId.none()
+    density: f32 = 1.0
     pages: Vec<ui.ImageId> = []
     files_panel: FilesPanel = FilesPanel {}
     workspace: Option<u64> = .None
@@ -315,11 +317,21 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
 }
 
-fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discovery, dark: bool) -> State needs { ui.WindowHost } {
+fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discovery, dark: bool, scale: f32) -> State needs { ui.WindowHost, SystemAppearance } {
     let icons = load_icons(mut window, navigation.artwork, [], dark, [])
     let files = load_icons(mut window, navigation.files, navigation.dark_files, dark, [])
     let pages = load_icons(mut window, navigation.pages, [], dark, [])
-    State { colors: palette(dark), navigation: move navigation, icons: move icons, files: move files, pages: move pages, discovery }
+    let folder = folder_icon(mut window, scale, ui.ImageId.none())
+    State {
+        colors: palette(dark)
+        navigation: move navigation
+        icons: move icons
+        files: move files
+        pages: move pages
+        folder
+        density: if scale > 0.0 { scale } else { 1.0 }
+        discovery
+    }
 }
 
 fn launch_input() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
@@ -343,7 +355,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         if args.len() == 2 && (args[0] == "--frame" || args[0] == "--frame-picture") {
             let picture = if args[0] == "--frame-picture" { read_picture()? } else { PictureData {} }
             let frame = std.json.decode<Frame>(launch_input()?)?
-            provide { ui.WindowHost } {
+            provide { ui.WindowHost, SystemAppearance } {
                 return render_frame(move frame, args[1], move picture)
             }
         }
@@ -360,7 +372,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         defer window.close()
         if !launch.metal.is_empty() { let _ = window.reload_shaders(launch.metal) }
         let discovery = if live { Discovery.Idle } else { Discovery.Offline }
-        let state = initial(mut window, move launch.navigation, discovery, dark)
+        let scale = SystemAppearance.scale(window.host_handle()) * window.ui_scale()
+        let state = initial(mut window, move launch.navigation, discovery, dark, scale)
         state.attachments.enabled = live
         state.automatic_appearance = launch.dark is .None
         if !preset(mut state, launch.harness, launch.model, launch.effort) { return 3u8 }

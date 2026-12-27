@@ -21,6 +21,7 @@ struct Palette {
     title: u32 = 0x4d4d4d
     panel: u32 = 0xecedee
     selected: u32 = 0xd0d1d2
+    list_selection: u32 = 0xdcdcdc
     hover: u32 = 0xdedfe0
     segmented: u32 = 0xf5f6f6
     segment: u32 = 0xddddde
@@ -98,6 +99,7 @@ fn palette(dark: bool) -> Palette {
         title: 0xd8d8dd
         panel: 0x23263a
         selected: 0x3e4152
+        list_selection: 0x464646
         hover: 0x343749
         segmented: 0x222536
         segment: 0x373a4c

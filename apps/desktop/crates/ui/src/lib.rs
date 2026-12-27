@@ -23,7 +23,7 @@ mod system_icon;
 mod titlebar;
 pub mod typography;
 pub use spinner::Spinner;
-pub use system_icon::{SystemIcon, system_icon};
+pub use system_icon::{SystemIcon, folder_icon, system_icon};
 pub use titlebar::{titlebar, titlebar_control};
 #[cfg(all(target_os = "linux", feature = "x11"))]
 pub mod x11;

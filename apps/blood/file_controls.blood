@@ -14,11 +14,12 @@ fn file_controls(s: State, mut v: ui.View<Msg>) {
                 width: 40.0
                 face: 22.0
                 side: 28.0
+                weight: if rendered { 0 } else { 1 }
                 color: s.colors.primary
             }
             icon_button(mut v, "preview", button, .PreviewFile { route: s.reader.wanted.clone() })
         }
-        let more = IconButton { title: "File Actions", glyph: "ellipsis.circle", size: 34.0, width: 40.0, face: 17.0, side: 22.0, weight: 1, color: s.colors.primary }
+        let more = IconButton { title: "File Actions", glyph: "ellipsis.circle", size: 34.0, width: 38.0, face: 17.0, side: 22.0, weight: 1, color: s.colors.primary }
         icon_button(mut v, "more", more, .Open { menu: .File })
     }
 }

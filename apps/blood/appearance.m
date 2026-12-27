@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 extern void *blood_mac_nswindow(uint64_t host);
 
@@ -16,4 +17,37 @@ uint64_t codevisor_dark_appearance(void) {
         ]];
         return [best isEqualToString:NSAppearanceNameDarkAqua];
     }
+}
+
+uint64_t codevisor_folder_icon(uint8_t *pixels, uint64_t length) {
+    const size_t side = length == 15 * 15 * 4 ? 15 : 30;
+    if (!pixels || length != side * side * 4 || !NSThread.isMainThread) return 0;
+    if (@available(macOS 11.0, *)) {
+        @autoreleasepool {
+            NSImage *icon = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
+            if (!icon.isValid) return 0;
+            CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (!rgb) return 0;
+            CGContextRef target = CGBitmapContextCreate(pixels, side, side, 8, side * 4, rgb,
+                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+            CGColorSpaceRelease(rgb);
+            if (!target) return 0;
+            CGContextScaleCTM(target, side / 15.0, side / 15.0);
+            [NSGraphicsContext saveGraphicsState];
+            NSGraphicsContext.currentContext =
+                [NSGraphicsContext graphicsContextWithCGContext:target flipped:NO];
+            [icon drawInRect:NSMakeRect(0, 0, 15, 15) fromRect:NSZeroRect
+                   operation:NSCompositingOperationCopy fraction:1];
+            [NSGraphicsContext restoreGraphicsState];
+            CGContextRelease(target);
+            for (size_t i = 0; i < length; i += 4) {
+                unsigned alpha = pixels[i + 3];
+                if (!alpha || alpha == 255) continue;
+                for (size_t j = i; j < i + 3; j++)
+                    pixels[j] = MIN(255u, (pixels[j] * 255u + alpha / 2u) / alpha);
+            }
+            return 1;
+        }
+    }
+    return 0;
 }

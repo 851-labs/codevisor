@@ -281,10 +281,10 @@ test "the viewer selects layers by physical display size and retires them togeth
         PhotoLayer { edge: 300.0, texture: ui.ImageId { raw: 6u32 } }
     ]
     let frame = zoom_frame(s.lightbox.zoom, view, picture_size(s.lightbox))
-    assert picture_texture(s.lightbox, frame).raw == 6u32
-    s.lightbox.density = 2.0
-    assert picture_texture(s.lightbox, frame).raw == 5u32
-    assert picture_texture(s.lightbox, ZoomFrame { scale: 2.0, ..frame }).raw == 4u32
+    assert picture_texture(s, frame).raw == 6u32
+    s.density = 2.0
+    assert picture_texture(s, frame).raw == 5u32
+    assert picture_texture(s, ZoomFrame { scale: 2.0, ..frame }).raw == 4u32
     close_picture(mut s)
     assert s.attachments.textures.len() == 3
     assert s.lightbox.levels.is_empty()
