@@ -1,0 +1,159 @@
+namespace codevisor
+
+const SOURCE_PITCH: f32 = 16.0
+
+@derive(Copy) struct SourceRow {
+    start: u64
+    end: u64
+    line: u64
+    last: bool
+}
+
+struct SourceLayout {
+    rows: Vec<SourceRow> = []
+    origin: f32
+    advance: f32
+    width: f32
+}
+
+fn SourceLayout.hit(layout: SourceLayout, x: f32, y: f32, clicks: u32, extend: bool) -> SourcePoint {
+    let index = std.num.max(y / SOURCE_PITCH, 0.0).to_u64()
+    let row = layout.rows[std.num.min(index, layout.rows.len() - 1)]
+    let pos = if index >= layout.rows.len() { layout.width } else if y < 0.0 { 0.0 } else { x - layout.origin }
+    SourcePoint {
+        start: row.start, end: row.end, x: pos, advance: layout.advance
+        clicks, extend, gutter: x < layout.origin - 10.0 && index < layout.rows.len()
+    }
+}
+
+fn SourceLayout.jump(layout: SourceLayout, at: u64, direction: SourceDirection) -> Option<RowJump> {
+    for i in 0..layout.rows.len() {
+        let row = layout.rows[i]
+        if !row.contains(at) { continue }
+        let down = direction is .Down
+        if (down && i + 1 == layout.rows.len()) || (!down && i == 0) { return .None }
+        let target = layout.rows[if down { i + 1 } else { i - 1 }]
+        return .Some(RowJump { start: row.start, target })
+    }
+    .None
+}
+
+priv fn source_layout(lines: Vec<str>, width: f32, gutter: f32, font: ui.Font, mut v: ui.View<Msg>) -> SourceLayout {
+    let layout = SourceLayout { origin: gutter + 19.0, advance: v.measure_text("0", font), width }
+    let offset = 0u64
+    for i in 0..lines.len() {
+        let text = lines[i]
+        let runs = source_runs(mut v, text, font, width)
+        for run in runs {
+            layout.rows.push(SourceRow {
+                start: offset + run.start, end: offset + run.end, line: i, last: run.end == text.len()
+            })
+        }
+        offset += text.len() + 1
+    }
+    move layout
+}
+
+fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gutter: ui.StyleId, width: f32, body: f32, styles: SourceStyles, active: ui.StyleId, mut v: ui.View<Msg>) {
+    let layout = source_layout(lines, body, width, styles.font, mut v)
+    if layout.rows.is_empty() { return }
+    let height = layout.rows.len().to_f32() * SOURCE_PITCH
+    let find: f32 = if !find_open(s) { 0.0 } else if s.find.replace { 76.0 } else { 44.0 }
+    let rest = v.height() - 84.0 - find
+    v.stack("editor", ui.Box { h: .Fixed(std.num.max(height, rest)) }) { mut v =>
+        v.col("lines", ui.Box { h: .Fixed(height) }) { mut v =>
+            let fence = SourceFence {}
+            let row = 0u64
+            let offset = 0u64
+            for i in 0..lines.len() {
+                let line = lines[i]
+                let highlight = markdown && source_markup(mut fence, line)
+                let start = row
+                while row < layout.rows.len() && layout.rows[row].line == i { row += 1 }
+                let style = if s.reader.line == i + 1 { active } else { ui.StyleId.none() }
+                let h = (row - start).to_f32() * SOURCE_PITCH
+                v.row_ix(i, ui.Box { h: .Fixed(h), gap: 19.0, style }) { mut v =>
+                    let number = i + 1
+                    v.text_box("number", "${number}", .Fixed(width), .Fixed(SOURCE_PITCH), gutter)
+                    editable_line(s, doc, layout, offset, start, row, highlight, styles, mut v)
+                }
+                offset += line.len() + 1
+            }
+        }
+        if s.sources.interaction.focused {
+            source_cursor(s, doc.buffer, layout, styles.font, mut v)
+        }
+        let stamp = doc.stamp(s.generation)
+        let style = v.style(ui.Style {
+            font: styles.font, color: .Some(ui.Color.clear()), bg: .Some(ui.Color.clear())
+            hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear())
+            caret_ink: .Some(ui.Color.clear()), pad: ui.Insets.zero()
+        })
+        let spec = ui.FieldSpec { h: .Fill, style }
+        let input = doc.buffer
+        let title = if doc.editable { "File editor" } else { "Read-only file" }
+        v.platform_field_with_hint("input", title, "", input.value(), input.selection, stamp.revision, true, spec)
+        v.on_input(|move e| source_input(move e, stamp, layout, s.sources.interaction, input.selection.caret))
+        if s.menu == .Closed { workspace_keys(mut v, true) }
+    }
+}
+
+priv fn editable_line(s: State, doc: SourceFile, layout: SourceLayout, offset: u64, start: u64, end: u64,
+                      markdown: bool, styles: SourceStyles, mut v: ui.View<Msg>) {
+    let source = doc.buffer.value()
+    let sel = doc.buffer.selection
+    let input = s.sources.interaction
+    let match_at: Option<FindHit> = if s.find.source && find_open(s) && s.find.current is .Some(i) && i < s.find.hits.len() {
+        .Some(s.find.hits[i])
+    } else { .None }
+    v.col("marked", ui.Box { h: .Fill }) { mut v =>
+        for j in start..end {
+            let row = layout.rows[j]
+            let current = match_at is .Some(hit) && hit.row == row.line && row.contains(offset + hit.span.start)
+            let box = ui.Box { h: .Fixed(SOURCE_PITCH) }
+            let group = if current { v.open_col("current", box) } else { v.open_col_ix(j - start, box) }
+            let selected = sel.start() != sel.end()
+            if selected {
+                selection_fill(s.colors, source, row, styles.font, sel.start(), sel.end(), input.focused, mut v)
+            } else if match_at is .Some(hit) && hit.row == row.line {
+                selection_fill(s.colors, source, row, styles.font, offset + hit.span.start, offset + hit.span.end, true, mut v)
+            }
+            let text = source[row.start..row.end]
+            let caret = input.focused && row.contains(sel.caret)
+            if caret && !input.marked.is_empty() {
+                compose_line(s.colors, input, source, row, sel, styles, mut v)
+            } else {
+                if !text.is_empty() { source_line(mut v, text, markdown && end == start + 1, layout.width, styles) }
+            }
+            v.end(move group)
+        }
+    }
+}
+
+fn SourceRow.contains(row: SourceRow, pos: u64) -> bool {
+    row.start <= pos && (row.end > pos || (row.end == pos && row.last))
+}
+
+priv fn selection_fill(colors: Palette, source: str, row: SourceRow, font: ui.Font,
+                       lo: u64, hi: u64, active: bool, mut v: ui.View<Msg>) {
+    if lo > row.end || hi <= row.start || (!row.last && lo == row.end) { return }
+    let x = v.measure_text(source[row.start..std.num.max(lo, row.start)], font)
+    let right = v.measure_text(source[row.start..std.num.min(hi, row.end)], font)
+    if row.last && hi > row.end { right += v.measure_text(" ", font) }
+    let at = ui.Rect { x, y: 0.0, w: std.num.max(1.0, right - x), h: SOURCE_PITCH }
+    let fill = if active { ui.Color.from_rgb(colors.action, if colors.dark { 0.46 } else { 0.28 }) }
+        else { ui.Color.from_rgb(colors.label, 0.16) }
+    let _ = v.paint_rect(ui.PaintRect { at, fill })
+}
+
+priv fn compose_line(colors: Palette, input: SourceInteraction, source: str, row: SourceRow,
+                     selection: ui.FieldSelection, styles: SourceStyles, mut v: ui.View<Msg>) {
+    let left = source[row.start..std.num.max(row.start, selection.start())]
+    let right = source[std.num.min(row.end, selection.end())..row.end]
+    let x = v.measure_text(left, styles.font)
+    let w = v.measure_text(input.marked, styles.font)
+    let at = ui.Rect { x, y: SOURCE_PITCH - 1.0, w, h: 1.0 }
+    let _ = v.paint_rect(ui.PaintRect { at, fill: ink(colors.primary) })
+    let marked = input.marked
+    v.text("composing", "${left}${marked}${right}", styles.plain)
+}

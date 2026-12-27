@@ -1,0 +1,107 @@
+namespace codevisor
+
+fn source_runs(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> Vec<Run> {
+    let room = if width > 0.0 { width } else { 0.0 }
+    if !text.contains(" ") { return prompt_rows(mut v, text, font, room) }
+    if v.measure_text(text, font) <= room { return [Run { start: 0, end: text.len() }] }
+
+    let layout = PromptLayout { font, width: room }
+    let stops = source_stops(text)
+    let rows = Vec.new<Run>()
+    let first = 0u64
+    while first + 1 < stops.len() {
+        let fit = fitting_prefix(mut v, layout, text, stops, first)
+        let next = source_break(text, stops, first, fit)
+        rows.push(Run { start: stops[first], end: stops[next] })
+        first = next
+    }
+    move rows
+}
+
+fn source_hit(text: str, x: f32, advance: f32) -> u64 {
+    if text.is_empty() || !std.f32.is_finite(x) { return 0 }
+    source_mono_hit(text, source_stops(text), x, advance)
+}
+
+fn source_host_hit(host: u64, text: str, x: f32, advance: f32) -> u64 needs { ui.WindowHost } {
+    if text.is_empty() || !std.f32.is_finite(x) { return 0 }
+    if host == 0 { return source_hit(text, x, advance) }
+
+    let stops = source_stops(text)
+    let offsets = Vec.new<f32>()
+    let count = ui.host_field_offsets(host, std.bytes.of_str(text), 13.0, ui.FACE_MONO.to_u64(), stops, mut offsets)
+    if source_nearest(stops, offsets, count, x.to_f64()) is .Some(byte) { return byte }
+    source_mono_hit(text, stops, x, advance)
+}
+
+priv fn source_stops(text: str) -> Vec<u64> {
+    let stops: Vec<u64> = [0u64]
+    let at = 0u64
+    while at < text.len() {
+        at = std.text.cluster_in(text, at, text.len()).end
+        stops.push(at)
+    }
+    move stops
+}
+
+priv fn source_break(text: str, stops: Vec<u64>, first: u64, fit: u64) -> u64 {
+    if stops[fit] == text.len() || prompt_space(text, stops[fit]) { return fit }
+
+    let has_word = false
+    let next = fit
+    for i in first..fit {
+        if !prompt_space(text, stops[i]) { has_word = true }
+        else if has_word { next = i + 1 }
+    }
+    next
+}
+
+priv fn source_mono_hit(text: str, stops: Vec<u64>, x: f32, advance: f32) -> u64 {
+    if !std.f32.is_finite(advance) || advance <= 0.0 { return 0 }
+    let column = x.to_f64() / advance.to_f64()
+    let cells = stops.len() - 1
+    if cells != text.len() {
+        let offsets = Vec.new<f32>()
+        let count = provide { SourceColumns } {
+            ui.bidi_offsets(std.bytes.of_str(text), stops, mut offsets)
+        }
+        if source_nearest(stops, offsets, count, column) is .Some(byte) { return byte }
+    }
+    let bounded = std.num.clamp(column, 0.0, cells.to_f64())
+    stops[(bounded + 0.5).to_u64()]
+}
+
+priv layer SourceColumns: ui.SpanWidth {
+    fn width(text: Vec<u8>, lo: u64, hi: u64) -> f32 {
+        let bytes = text.view_of()
+        let at = lo
+        let cells = 0u64
+        while at < hi {
+            at = ui.next_utf8_cluster(bytes, at, hi)
+            cells += 1
+        }
+        cells.to_f32()
+    }
+}
+
+priv fn source_nearest(stops: Vec<u64>, offsets: Vec<f32>, count: u64, x: f64) -> Option<u64> {
+    if count != stops.len() || count != offsets.len() { return .None }
+    let best = 0u64
+    let distinct = false
+    for i in 0..count {
+        let candidate = offsets[i]
+        if !std.f32.is_finite(candidate) { return .None }
+        let current = offsets[best]
+        if candidate == current { continue }
+        distinct = true
+
+        let middle = (candidate.to_f64() + current.to_f64()) * 0.5
+        let closer = if candidate > current { x >= middle } else { x < middle }
+        if closer { best = i }
+    }
+    if !distinct { return .None }
+
+    let last = count - 1
+    if best != 0 && offsets[best] == offsets[last] { best = last }
+    .Some(stops[best])
+}

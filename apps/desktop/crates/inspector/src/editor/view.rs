@@ -69,8 +69,10 @@ impl Source {
         }
     }
 
-    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reviewing = None;
+    fn dismiss_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.show_line || !self.can_find(cx) {
+            return;
+        }
         self.show_line = false;
         self.resume_focus(window, cx);
         cx.notify();
@@ -104,7 +106,7 @@ impl Source {
                     .small()
                     .ghost()
                     .label("Cancel")
-                    .on_click(cx.listener(|this, _, win, cx| this.dismiss(win, cx))),
+                    .on_click(cx.listener(|this, _, win, cx| this.dismiss_line(win, cx))),
             )
             .child(
                 Button::new("jump")
@@ -116,7 +118,15 @@ impl Source {
             )
     }
 
-    fn issue(&self, issue: &Issue, cx: &Context<Self>) -> Div {
+    fn issue(
+        &self,
+        view: Stateful<Div>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let Some(issue) = &self.buffer(cx).issue else {
+            return view;
+        };
         let bar = row()
             .gap(px(5.))
             .flex_wrap()
@@ -124,14 +134,11 @@ impl Source {
             .py(px(6.))
             .text_size(px(12.))
             .bg(cx.theme().warning.opacity(0.13));
-        match issue {
-            Issue::Conflict(_) if !self.editing_allowed(cx) => {
-                bar.child("This file changed elsewhere. Open the editor to review the changes.")
+        let bar = match issue {
+            Issue::Conflict(latest) => {
+                let version = SharedString::new(&latest.version);
+                return self.conflict_banner(view, version, window, cx);
             }
-            Issue::Conflict(_) => bar.child("This file changed elsewhere").child(
-                button("review", "Review Changes", true, cx)
-                    .on_click(cx.listener(|this, _, window, cx| this.review_conflict(window, cx))),
-            ),
             Issue::Missing => bar.child("File moved or deleted.").when(
                 self.editing_allowed(cx) && self.buffer(cx).dirty && self.buffer(cx).can_save(true),
                 |bar| {
@@ -152,7 +159,8 @@ impl Source {
                         },
                     )))
             }
-        }
+        };
+        view.child(bar)
     }
 
     fn legacy_notice(&self, cx: &Context<Self>) -> Option<Div> {
@@ -259,19 +267,9 @@ impl Source {
 }
 
 impl Render for Source {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let (Some(review), Some(Issue::Conflict(latest))) =
-            (&self.reviewing, &self.buffer(cx).issue)
-        {
-            return self
-                .conflict(review, latest, cx)
-                .id("conflict")
-                .track_focus(&self.focus)
-                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, win, cx| {
-                    if e.keystroke.key == "escape" {
-                        this.dismiss(win, cx);
-                    }
-                }));
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(review) = self.conflict(cx) {
+            return review;
         }
         if self.viewer.is_none() && self.has_text(cx) {
             self.pending_viewport = None;
@@ -300,7 +298,7 @@ impl Render for Source {
             .when(self.show_line && self.can_find(cx), |view| {
                 view.capture_action(cx.listener(|this, _: &Escape, win, cx| {
                     if !this.line.read(cx).is_composing() {
-                        this.dismiss(win, cx);
+                        this.dismiss_line(win, cx);
                     }
                 }))
                 .child(self.line_prompt(cx))
@@ -309,9 +307,7 @@ impl Render for Source {
                 view.capture_action(cx.listener(Self::dismiss_find))
                     .child(self.find_bar(search, cx))
             })
-            .when_some(self.buffer(cx).issue.as_ref(), |view, issue| {
-                view.child(self.issue(issue, cx))
-            })
+            .map(|view| self.issue(view, window, cx))
             .when_some(self.document.read(cx).backup_error, |view, error| {
                 view.child(
                     row()

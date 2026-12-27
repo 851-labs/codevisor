@@ -88,9 +88,10 @@ priv fn file_find_replacement(s: State, room: f32, mut v: ui.View<Msg>) {
     find_input(s, s.find.replacement, "Replace with", true, mut v)
     if room < FILE_FIND_REPLACE + FILE_FIND_GAP { return }
     let generation = s.generation
-    let style = v.style(file_button_style(s.colors, false))
-    v.button_box("replace", "Replace", .Fixed(FILE_FIND_REPLACE), .Fill, style, .Find { generation, action: .Open { replace: true } })
-    v.describe(ui.DISABLED, "")
+    let enabled = allow_replace(s)
+    let style = v.style(file_button_style(s.colors, enabled))
+    v.button_box("replace", "Replace", .Fixed(FILE_FIND_REPLACE), .Fill, style, .Find { generation, action: .Replace })
+    if !enabled { v.describe(ui.DISABLED, "") }
 }
 
 priv fn file_button_style(colors: Palette, enabled: bool) -> ui.Style {
@@ -113,7 +114,8 @@ priv fn find_disclosure(s: State, width: f32, mut v: ui.View<Msg>) {
         ..file_button_style(s.colors, true)
     })
     v.stack("disclosure", ui.Box { w: .Fixed(width), h: .Fixed(22.0) }) { mut v =>
-        v.button_box("button", "Show Replace", .Fill, .Fill, style, .Find { generation, action: .ToggleReplace })
+        let title = if expanded { "Hide Replace" } else { "Show Replace" }
+        v.button_box("button", title, .Fill, .Fill, style, .Find { generation, action: .ToggleReplace })
         v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
         v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             let glyph = if expanded { "chevron.down" } else { "chevron.right" }
@@ -196,7 +198,8 @@ priv fn find_input(s: State, field: ui.TextField, prompt: str, replacement: bool
         v.on_key(.Tab, ui.Mods { shift: replacement }, .Find { generation, action: move switch })
     }
     v.on_key(.Escape, ui.Mods {}, .Find { generation, action: .Dismiss })
-    v.on_key(.Enter, ui.Mods {}, .Find { generation, action: .Step { next: true } })
+    let enter = if replacement && allow_replace(s) { FindAction.Replace } else { FindAction.Step { next: true } }
+    v.on_key(.Enter, ui.Mods {}, .Find { generation, action: move enter })
     v.on_key(.Enter, ui.Mods { shift: true }, .Find { generation, action: .Step { next: false } })
     let command = ui.Mods { cmd: true }
     v.on_key(.Char { ch: 'g' }, command, .Find { generation, action: .Step { next: true } })

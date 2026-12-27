@@ -26,7 +26,7 @@ fn open_frame_find(mut s: State, mut scene: ui.Scene<Msg>, query: str) -> bool {
     if scene.rect_of(port) is .Some(rect) { s.find.first = first_visible(scene, port, rect.y, 0) }
     s.find.query.set(query)
     refresh_find(mut s, true)
-    if s.find.source && !s.find.hits.is_empty() { step_find(mut s.find, true) }
+    if s.find.source && !s.find.hits.is_empty() { select_match(mut s, true) }
     scene.invalidate()
     true
 }

@@ -39,7 +39,7 @@ Select a Worked disclosure to load public progress notes and tool summaries. Sel
 
 Chats open at the latest message. Scroll up to read earlier messages or select a quote to reveal the original message when it is present on the page. The client remembers scroll offsets for the last 16 chats while the app stays open.
 
-Click a relative Markdown link in a chat to preview a text file in the same verified checkout. Line links such as `Guide.md#L42` start with four lines of context when available. Choose Show previous lines to see the whole document. Other links let you copy their target. The reader makes no automatic requests for linked documents or websites.
+Click a relative Markdown link in a chat to preview a text file in the same verified checkout. Line links such as `Guide.md#L42` start with four lines of context when available. Scroll up to see earlier lines in the editor. In a plain preview, choose Show previous lines. Other links let you copy their target. The reader makes no automatic requests for linked documents or websites.
 
 On macOS the launcher uses Blood's shader reload API to tune glyph coverage for the native font. It checks the two Metal source files in the pinned UI package before loading them, leaving the package unchanged. Other package versions, unavailable sources and large initial snapshots use the standard Blood renderer.
 
@@ -59,7 +59,7 @@ Click or drag across the inspector tabs to switch sections. When a tab has focus
 
 Press Command-Option-B in a chat or file with a verified local checkout to open the inspector. Files follows the selected tab's checkout. Select a folder to expand it or a file to reuse an open tab or start a temporary preview. Hiding the panel keeps expanded folders for this checkout. Click the active Files tab again to reload the root. The panel skips hidden names and links and shows up to 256 entries per folder and 1,024 rows in total.
 
-Files reuses one temporary preview per workspace. On macOS its tab title is italic until you keep the file open. Double-click a file or its selected sidebar tab to keep it open. Use Command-W or the sidebar close button to close a file. Opening, keeping and closing these read-only tabs changes the current Blood window only. Restarting reloads the server’s tabs.
+Files reuses one temporary preview per workspace. On macOS its tab title is italic until you keep the file open. Double-click a file or its selected sidebar tab to keep it open. Use Command-W or the sidebar close button to close a file. Opening, keeping and closing tabs affects only the current Blood window. Restarting reloads the server’s tabs.
 
 Use Up and Down to move the selection, Left and Right to navigate folders, Space to preview, and Command-O or Command-Down to keep a file open. Type a filename prefix to jump to it. Case folding applies to ASCII letters. Shift extends the selection and Command-click toggles individual files. Command-A selects all visible entries. Clicking below the list clears the selection.
 
@@ -67,9 +67,13 @@ Media and Links show the first 60 items at most. They display file metadata and 
 
 To launch directly into an open file, use `node apps/blood/dev.mjs run --worktree --tab "file:$PANE_ID"`. Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.
 
-Press ⌘F in a chat to search the assistant replies loaded in that tab, including visible link labels and code. In a file, ⌘F searches the entire source, including lines above a link destination. Return and ⌘G move forward. Hold Shift to go back. Escape dismisses Find. Each of the last 16 tabs keeps its own query in memory. The viewer can show the replacement field, but Replace is disabled for read-only files.
+Press ⌘F in a chat to search the assistant replies loaded in that tab, including visible link labels and code. In a file, ⌘F searches the entire source, including lines above a link destination. Return and ⌘G move forward. Hold Shift to go back. Escape dismisses Find. Each of the last 16 tabs keeps its own query in memory. In the editor, ⌥⌘F opens Replace. Replace changes the selection only when it matches the query. Otherwise it selects the next match. You can search read-only files too.
 
-Use the eye button to switch a Markdown file between numbered source and a formatted preview. Short source lines highlight heading text and inline links outside code fences. Longer lines wrap as plain text. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text. Files remain read-only.
+Use the eye button to switch a Markdown file between numbered source and a formatted preview. Short source lines highlight heading text and inline links outside code fences. Longer lines wrap as plain text. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text.
+
+For verified writable files, Blood edits a local copy in memory. Typing keeps a temporary tab open. Use ⌘Z to undo and ⇧⌘Z to redo. Source and Markdown preview share the draft. You can keep up to 24 edited files open. Reopening a file checks the original version and flags changes while preserving your edits.
+
+Choose File Actions → Save a Copy… or press ⌘S to export UTF-8 text with LF line endings. Pick a new, visible text filename in an existing folder you own. On Unix, the folder must disallow writes by other users. Blood leaves the workspace file and existing copies untouched. Choose Discard Changes… to return to the last verified contents. Save your work before quitting. Unsaved edits have no disk backup.
 
 Use Command-B for the sidebar and Command-N to return to your draft. Type to filter projects or models, then use the arrow keys, Control-N/J or Control-P/K to highlight a result. Return accepts the highlighted choice. Escape dismisses the menu and returns to the draft. Each loaded chat has an independent local draft, selection and undo history. The composer displays that session's current model and reasoning level. Drafts and selections last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list.
 
@@ -85,7 +89,7 @@ While the sidebar, command palette or Rename dialog is visible, Blood checks the
 
 Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
-Editing files, image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
+Saving edits back to the workspace, image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
 
 ## Open Settings
 

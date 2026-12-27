@@ -1,10 +1,53 @@
 import { lstatSync, realpathSync } from "node:fs"
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path"
 
+import { validId } from "./records.mjs"
+
+function checkoutPath(path) {
+  return (
+    typeof path === "string" &&
+    isAbsolute(path) &&
+    path === resolve(path) &&
+    dirname(path) !== path &&
+    !/\p{Cc}/u.test(path)
+  )
+}
+
 function contained(root, path) {
-  if (!root || !isAbsolute(root) || root !== resolve(root) || dirname(root) === root) return false
+  if (!checkoutPath(root)) return false
   const name = relative(root, path)
   return name && !isAbsolute(name) && !name.split(sep).includes("..")
+}
+
+export function localCheckout(workspace, checkouts, id) {
+  if (!validId(id)) return undefined
+  const key = id.toLowerCase()
+  const sameId = (row) => typeof row?.id === "string" && row.id.toLowerCase() === key
+  const matches = checkouts.filter(sameId)
+  if (matches.length !== 1 || matches[0].id !== id) return undefined
+
+  const [checkout] = matches
+  if (!checkout.createdAt || checkout.retiredAt != null || !checkoutPath(checkout.path))
+    return undefined
+  if (checkout.serverId !== workspace.serverId || checkout.projectId !== workspace.projectId)
+    return undefined
+
+  const sameRoot = (row) =>
+    row !== checkout &&
+    row?.serverId === checkout.serverId &&
+    row.retiredAt == null &&
+    row.path === checkout.path
+  if (checkouts.some(sameRoot)) return undefined
+  return checkout
+}
+
+function matchesPaneCheckout(id, root, workspace, checkouts) {
+  if (id == null || id === root.id) return true
+  if (id !== workspace.defaultCheckoutId) return false
+
+  const fallback = localCheckout(workspace, checkouts, id)
+  if (!fallback) return false
+  return workspace.rootDirectory == null || workspace.rootDirectory === fallback.path
 }
 
 export function documentRoute(pane, workspace, checkouts) {
@@ -25,20 +68,17 @@ export function documentRoute(pane, workspace, checkouts) {
     /\p{Cc}/u.test(path)
   )
     return undefined
+
+  const containsFile = (row) =>
+    row?.serverId === workspace.serverId && row.retiredAt == null && contained(row.path, path)
   const candidates = checkouts
-    .filter(
-      (c) =>
-        c.serverId === workspace.serverId &&
-        c.projectId === workspace.projectId &&
-        !c.retiredAt &&
-        typeof c.path === "string" &&
-        c.id &&
-        c.createdAt &&
-        contained(c.path, path)
-    )
+    .filter(containsFile)
     .toSorted((a, b) => b.path.length - a.path.length)
   const root = candidates[0]
   if (!root || candidates[1]?.path.length === root.path.length) return undefined
+  if (localCheckout(workspace, checkouts, root.id) !== root) return undefined
+  if (!matchesPaneCheckout(pane.checkoutId, root, workspace, checkouts)) return undefined
+
   return {
     id: "file:" + pane.id,
     path,
@@ -56,7 +96,11 @@ export function documentRoute(pane, workspace, checkouts) {
 
 export function documentTab(route) {
   const title = basename(route.path)
-  return { id: route.id, title, kind: "file", format: extname(title).slice(1).toLowerCase() }
+  return { id: route.id, title, kind: "file", format: fileFormat(title) }
+}
+
+function fileFormat(title) {
+  return extname(title).slice(1).toLowerCase()
 }
 
 const textFormats = new Set([
@@ -137,10 +181,13 @@ const textFiles = new Set([
   ".editorconfig"
 ])
 
+export function textFile(title) {
+  if (typeof title !== "string" || /[\\/\p{Cc}]/u.test(title)) return false
+  return textFormats.has(fileFormat(title)) || textFiles.has(title.toLowerCase())
+}
+
 export function documentRequest(route) {
-  const { title, format } = documentTab(route)
-  if (!textFormats.has(format) && !textFiles.has(title.toLowerCase()))
-    throw new Error("Unsupported file format")
+  if (!textFile(basename(route.path))) throw new Error("Unsupported file format")
   if (!contained(route.root, route.path) || realpathSync.native(route.path) !== route.path)
     throw new Error("The open document moved")
   const meta = lstatSync(route.path)
@@ -151,6 +198,7 @@ export function documentRequest(route) {
 
 export function documentReply(route, value) {
   if (
+    typeof route.path !== "string" ||
     value.path !== route.path ||
     typeof value.content !== "string" ||
     value.content.startsWith("%PDF-") ||

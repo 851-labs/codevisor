@@ -6,7 +6,7 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 import { filePalette } from "./artwork.mjs"
-import { documentRoute, documentRequest, documentReply } from "./documents.mjs"
+import { documentReply, documentRequest, documentRoute, textFile } from "./documents.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { projectNavigation, verifyTab } from "./worktree.mjs"
 
@@ -33,20 +33,19 @@ const pane = {
   resourceKind: "file",
   paneType: "file",
   providerId: "codevisor",
-  createdAt: "first",
-  checkoutId: "other"
+  createdAt: "first"
 }
 
 test("file-only workspaces retain pane order, with no paths or contents in the UI snapshot", async () => {
   const { routes, ...snapshot } = projectNavigation(
     { id: "machine" },
     {
-      workspaces: [workspace],
+      workspaces: [{ ...workspace, defaultCheckoutId: "other" }],
       projects: [{ id: "p", name: "Sample" }],
       checkouts: [checkout, { ...checkout, id: "other", path: resolve("alt") }],
       panes: [
         { ...pane, id: "b", resourceId: join(checkout.path, "Beta.txt"), position: "c" },
-        { ...pane, position: "b" }
+        { ...pane, checkoutId: "other", position: "b" }
       ]
     }
   )
@@ -118,6 +117,7 @@ test("the exact path must be local to one registered project checkout", () => {
     { resourceId: "file.txt" },
     { resourceId: join(checkout.path, "a") + "/../Z" },
     { resourceServerId: "guest" },
+    { checkoutId: "" },
     { providerId: "plugin" },
     { resourceKind: "session" },
     { workspaceId: "different" },
@@ -127,19 +127,79 @@ test("the exact path must be local to one registered project checkout", () => {
   }
   for (const options of [
     [{ ...checkout, retiredAt: "retired" }],
+    [{ ...checkout, retiredAt: "" }],
     [{ ...checkout, projectId: "guest" }],
     [{ ...checkout, serverId: "guest" }],
     [checkout, { ...checkout, id: "twin" }]
   ]) {
     assert.equal(documentRoute(pane, workspace, options), undefined)
   }
+})
+
+test("only a verified workspace default can differ from the containing checkout", () => {
+  const main = { ...checkout, id: "main", path: resolve("main"), createdAt: "earlier" }
+  const owner = { ...workspace, defaultCheckoutId: main.id }
+  const file = { ...pane, checkoutId: main.id, resourceId: join(checkout.path, "Alpha.md") }
+  const route = documentRoute(file, owner, [main, checkout])
+  assert.equal(route.checkout, checkout.id)
+  assert.equal(route.root, checkout.path)
+  assert.equal(route.checkoutCreated, checkout.createdAt)
+
+  for (const rows of [
+    [checkout],
+    [checkout, { ...main, retiredAt: "retired" }],
+    [checkout, { ...main, serverId: "guest" }],
+    [checkout, { ...main, projectId: "guest" }],
+    [checkout, { ...main, createdAt: null }],
+    [checkout, { ...main, path: "relative" }],
+    [checkout, main, { ...main, path: resolve("alt") }],
+    [checkout, main, { ...main, id: "twin" }],
+    [checkout, main, { ...checkout, path: resolve("alt") }]
+  ])
+    assert.equal(documentRoute(file, owner, rows), undefined)
+
+  const other = { ...checkout, id: "other", path: resolve("alt") }
+  const rows = [main, checkout, other]
+  const explicit = { ...file, checkoutId: checkout.id }
+  assert.equal(documentRoute(explicit, owner, rows).checkout, checkout.id)
+  assert.equal(documentRoute({ ...file, checkoutId: other.id }, owner, rows), undefined)
+  assert.equal(documentRoute(file, { ...owner, rootDirectory: other.path }, rows), undefined)
+})
+
+test("the innermost checkout owns a file whose pane inherited the outer default", () => {
   const nested = { ...checkout, id: "inner", path: join(checkout.path, "one") }
-  const route = documentRoute(pane, workspace, [checkout, nested])
+  const checkouts = [checkout, nested]
+  const file = { ...pane, checkoutId: checkout.id, resourceId: join(nested.path, "Nested.md") }
+  const owner = { ...workspace, defaultCheckoutId: checkout.id, rootDirectory: checkout.path }
+  const route = documentRoute(file, owner, checkouts)
   assert.equal(route.checkout, "inner")
+  assert.equal(route.root, nested.path)
+  assert.equal(documentRoute(file, workspace, checkouts), undefined)
+  const foreign = { ...nested, projectId: "other" }
+  assert.equal(documentRoute(file, owner, [checkout, foreign]), undefined)
+
+  assert.equal(documentRoute(pane, workspace, checkouts).checkout, "inner")
   verifyTab(route, { ...route })
   for (const key of Object.keys(route))
     assert.throws(() => verifyTab(route, { ...route, [key]: "replaced" }))
   assert.throws(() => verifyTab(route, undefined))
+})
+
+test("textFile recognizes supported extensions and special basenames", () => {
+  for (const name of ["App.test.MJS", "Read #1 & 2%.md", "README", "Makefile", ".GitIgnore"])
+    assert.equal(textFile(name), true, name)
+
+  for (const name of [
+    null,
+    "",
+    "unknown",
+    "README.pdf",
+    "notes.md.zip",
+    "docs/notes.txt",
+    "docs\\notes.txt",
+    "bad\nname.txt"
+  ])
+    assert.equal(textFile(name), false, String(name))
 })
 
 test("a request encodes the selected path and refuses links and non-text formats", (t) => {
@@ -166,6 +226,7 @@ test("read only bounded text from the exact path", () => {
     ok: true,
     document: "λ\n"
   })
+  assert.throws(() => documentReply({ id: route.id }, { content: "missing path" }))
   assert.throws(() => documentReply(route, { path: "other", content: "wrong" }))
   for (const content of ["a\0b", null, "%PDF-1.1", "λ".repeat(65537), "\n".repeat(2000)])
     assert.throws(() => documentReply(route, { path, content }))
@@ -195,4 +256,23 @@ test("only current section memberships group rows and the original order survive
     { id: "a", section: "list", heading: "Workspaces" },
     { id: "b", section: "list" }
   ])
+})
+
+test("an ambiguous nested checkout never falls through to a different checkout", () => {
+  const nested = { ...checkout, id: "nested", path: join(checkout.path, "one") }
+  for (const invalid of [
+    [nested, { ...nested, id: "NESTED", path: resolve("duplicate") }],
+    [{ ...nested, id: "invalid id" }]
+  ]) {
+    const { routes } = projectNavigation(
+      { id: "machine" },
+      {
+        workspaces: [workspace],
+        projects: [{ id: "p", name: "Sample" }],
+        checkouts: [checkout, ...invalid],
+        panes: [pane]
+      }
+    )
+    assert.equal(routes.has("file:a"), false)
+  }
 })

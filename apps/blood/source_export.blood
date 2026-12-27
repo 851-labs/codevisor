@@ -1,0 +1,130 @@
+namespace codevisor
+
+@derive(std.Json) struct SourceCopy {
+    key: str
+    path: str
+    text: str
+}
+
+struct SourceSave {
+    key: str
+    stamp: SourceStamp
+    text: str
+    path: str = ""
+    pending: bool = false
+}
+
+fn writing_source(s: State) -> bool {
+    s.sources.save is .Some(save) && save.pending
+}
+
+fn save_source_copy(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if s.sources.save is .Some || !s.sources.docs[i].can_export() { return }
+    let doc = s.sources.docs[i]
+    s.sources.save = .Some(SourceSave {
+        key: doc.key.clone(), stamp: doc.stamp(s.generation), text: doc.buffer.doc.to_str()
+    })
+    s.sources.docs[i].failure = false
+    cmds.after(std.time.millis(16), .Poll)
+}
+
+fn source_copy_name(name: str) -> str {
+    let parts = name.split(".")
+    if parts.len() < 2 { return "${name} copy.txt" }
+    let ext = parts[parts.len() - 1]
+    if ext.is_empty() { return "Copy.txt" }
+    let base = name[0..name.len() - ext.len() - 1]
+    "${base} copy.${ext}"
+}
+
+fn choose_source_path(mut s: State) needs { ui.desktop.Host } {
+    let .Some(save) = s.sources.save else { return }
+    if save.pending || !save.path.is_empty() { return }
+    let .Some(i) = input_document(s, save.stamp) else { s.sources.save = .None; return }
+    if s.sources.docs[i].key != save.key || !s.sources.docs[i].can_export() { s.sources.save = .None; return }
+    let name = source_copy_name(s.sources.docs[i].name)
+    let result = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+        prompt: .Some("Save a Copy"), default_name: .Some(move name)
+    }) ?? .Some("")
+    let .Some(path) = result else { s.sources.save = .None; return }
+    if path.is_empty() {
+        s.sources.save = .None
+        s.sources.docs[i].failure = true
+        return
+    }
+    let next = save.clone()
+    next.path = move path
+    s.sources.save = .Some(move next)
+}
+
+fn source_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>,
+               tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(save) = s.sources.save else { return false }
+    if save.pending {
+        if tick && replies.try_recv() is .Ok(reply) {
+            let ok = reply.ok && reply.route == "@save-source" && reply.key == save.key
+            finish_source_copy(mut s.sources.docs, save, ok)
+            s.sources.save = .None
+            return false
+        }
+    } else {
+        if save.path.is_empty() { return false }
+        let copy = SourceCopy { key: save.key.clone(), text: save.text.clone(), path: save.path.clone() }
+        let json = std.json.encode<SourceCopy>(copy)
+        if !(requests.try_send("@save-source:${json}") is .Ok) {
+            finish_source_copy(mut s.sources.docs, save, false)
+            s.sources.save = .None
+            return false
+        }
+        let in_flight = save.clone()
+        in_flight.pending = true
+        in_flight.path = ""
+        s.sources.save = .Some(move in_flight)
+    }
+    cmds.after(std.time.millis(16), .Poll)
+    true
+}
+
+priv fn finish_source_copy(mut docs: Vec<SourceFile>, save: SourceSave, ok: bool) {
+    for i in 0..docs.len() {
+        if docs[i].key != save.key { continue }
+        if ok { docs[i].saved = .Some(save.text.clone()) }
+        docs[i].failure = !ok
+        return
+    }
+}
+
+fn source_shortcuts(s: State, mut v: ui.View<Msg>) {
+    if s.menu != .Closed || s.drawer != .Closed || s.sources.save is .Some { return }
+    let .Some(i) = source_index(s) else { return }
+    if !s.sources.docs[i].can_export() { return }
+    let stamp = s.sources.docs[i].stamp(s.generation)
+    let key = ui.KeyIn.Char { ch: 's' }
+    v.key(key, ui.Mods { cmd: true }, .Source { stamp, action: .SaveCopy })
+    v.key(key, ui.Mods { cmd: true, shift: true }, .Source { stamp, action: .SaveCopy })
+}
+
+fn source_status(s: State) -> str {
+    let .Some(i) = source_index(s) else { return "" }
+    let doc = s.sources.docs[i]
+    if doc.failure { return "Couldn’t save copy. Choose a new filename." }
+    if doc.limited { return "Edit exceeds the file limit" }
+    if s.sources.save is .Some(save) && save.key == doc.key && save.pending { return "Saving copy…" }
+    if doc.conflict { return if doc.saved_copy() { "Original changed · Copy saved" } else { "Original changed · Local copy" } }
+    if doc.saved_copy() { return "Copy saved" }
+    if doc.changed { return "Edited local copy" }
+    ""
+}
+
+fn source_heading(s: State, title: str, room: f32, mut v: ui.View<Msg>) {
+    let status = source_status(s)
+    if status.is_empty() {
+        file_title(mut v, title, ui.FACE_BOLD, std.num.min(260.0, room), s.colors.primary)
+        return
+    }
+    let limit = std.num.max(1.0, room)
+    v.col("edited", ui.Box { w: .Fixed(limit), align: .Start, gap: 2.0 }) { mut v =>
+        file_title(mut v, title, ui.FACE_BOLD, std.num.min(260.0, limit), s.colors.primary)
+        compact(mut v, "message", status, 11.0, ui.FACE_REGULAR, limit, s.colors.muted)
+    }
+}

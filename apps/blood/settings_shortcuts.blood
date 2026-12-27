@@ -48,7 +48,8 @@ priv fn shortcut_groups() -> Vec<ShortcutGroup> {
             Shortcut { title: "Find…", keys: "⌘F", context: "Searches loaded assistant replies or the current file’s source" },
             Shortcut { title: "Find Next", keys: "⌘G / ↩", context: "Return works in the Find bar" },
             Shortcut { title: "Find Previous", keys: "⇧⌘G / ⇧↩", context: "Shift-Return works in the Find bar" },
-            Shortcut { title: "Show Replace Field", keys: "⌥⌘F", context: "Opens both Find fields in a file. Files remain read-only" },
+            Shortcut { title: "Show Replace Field", keys: "⌥⌘F", context: "Replace a matching selection in a local draft" },
+            Shortcut { title: "Save a Copy…", keys: "⌘S", context: "Export the edited text to a new local file" },
             Shortcut { title: "Dismiss Find", keys: "⎋", context: "While a Find field has focus" }
         ] },
         ShortcutGroup { title: "Composer", rows: [

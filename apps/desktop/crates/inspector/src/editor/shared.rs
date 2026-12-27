@@ -13,11 +13,16 @@ pub(crate) struct SharedDocument {
     pub(super) loading: Option<Task<()>>,
     pub(super) debounce: Option<Task<()>>,
     watch: Option<Task<()>>,
-    recheck: bool,
+    read_id: u64,
+    recheck: Option<Poll>,
     sessions: usize,
 }
 
-pub(super) struct Poll;
+#[derive(Clone, Copy)]
+pub(super) enum Poll {
+    Rendered,
+    Reveal,
+}
 
 impl EventEmitter<Poll> for SharedDocument {}
 impl EventEmitter<FileDeleted> for SharedDocument {}
@@ -42,7 +47,8 @@ impl SharedDocument {
             loading: None,
             debounce: None,
             watch: None,
-            recheck: false,
+            read_id: 0,
+            recheck: None,
             sessions: 0,
         }
     }
@@ -52,19 +58,23 @@ impl SharedDocument {
         if self.sessions > 1 {
             return;
         }
+        self.watch_disk(cx);
+        if self.loading.is_none() {
+            self.resume_document(cx);
+        }
+    }
+
+    fn watch_disk(&mut self, cx: &mut Context<Self>) {
         self.watch = (!self.location.saved()).then(|| {
             cx.spawn(async move |weak, cx| {
                 loop {
                     cx.background_executor().timer(Duration::from_secs(3)).await;
-                    if weak.update(cx, |_, cx| cx.emit(Poll)).is_err() {
+                    if weak.update(cx, |_, cx| cx.emit(Poll::Rendered)).is_err() {
                         break;
                     }
                 }
             })
         });
-        if self.loading.is_none() {
-            self.resume_document(cx);
-        }
     }
 
     pub(super) fn detach(&mut self, cx: &mut Context<Self>) {
@@ -79,6 +89,23 @@ impl SharedDocument {
         Kind::media(self.location.name()).filter(|kind| !kind.supports_source())
     }
 
+    pub(super) fn current_read(&self) -> Option<u64> {
+        self.loading.as_ref().map(|_| self.read_id)
+    }
+
+    pub(super) fn on_reveal(&mut self, refresh: visibility::Refresh, cx: &mut Context<Self>) {
+        if !self.active() {
+            return;
+        }
+        match refresh {
+            visibility::Refresh::Now => {
+                self.watch_disk(cx);
+                self.refresh(cx);
+            }
+            visibility::Refresh::WhenIdle => self.recheck = Some(Poll::Reveal),
+        }
+    }
+
     pub(super) fn activation(&mut self, active: bool, cx: &mut Context<Self>) {
         if !self.active() || self.location.saved() {
             return;
@@ -87,13 +114,19 @@ impl SharedDocument {
             self.refresh(cx);
         } else {
             self.flush_autosave(cx);
-            self.recheck = self.loading.is_some() || self.content.buffer.saving;
+            let busy = self.loading.is_some() || self.content.buffer.saving;
+            self.recheck = busy.then_some(Poll::Rendered);
         }
     }
 
     fn poll_if_needed(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.recheck) && self.sessions > 0 {
-            cx.emit(Poll);
+        if let Some(poll) = self.recheck.take()
+            && self.sessions > 0
+        {
+            if matches!(poll, Poll::Reveal) {
+                self.watch_disk(cx);
+            }
+            cx.emit(poll);
         }
     }
 
@@ -102,7 +135,7 @@ impl SharedDocument {
         if !self.active() || self.loading.is_some() || buffer.saving {
             return;
         }
-        self.recheck = false;
+        self.recheck = None;
         let client = self.client.clone();
         let location = self.location.clone();
         let version = buffer.version();
@@ -117,6 +150,7 @@ impl SharedDocument {
             buffer.conditional_version()
         };
         let retry_missing = self.content.retry_missing();
+        self.read_id = self.read_id.wrapping_add(1);
         self.loading = Some(desktop_ui::run(
             cx,
             async move { Ok(location.read(client, requested, retry_missing).await) },

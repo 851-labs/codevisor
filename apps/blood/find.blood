@@ -3,6 +3,7 @@ namespace codevisor
 enum FindAction {
     Open { replace: bool }
     ToggleReplace
+    Replace
     SwitchField { replacement: bool }
     Edit { replacement: bool, change: ui.FieldChange }
     Step { next: bool }
@@ -15,6 +16,7 @@ enum FindAction {
     part: u64 = 0
     role: Role = .Paragraph
     span: FindRange
+    offset: u64 = 0
 }
 
 struct FindPanel {
@@ -149,6 +151,7 @@ fn find_action(mut s: State, generation: u64, move action: FindAction, mut cmds:
                 cmds.focus(if replacement { replacement_field() } else { find_field(true) })
             }
         }
+        .Replace => replace_source(mut s, mut cmds)
         .ToggleReplace => {
             if !s.find.source { return }
             s.find.replace = !s.find.replace
@@ -157,8 +160,7 @@ fn find_action(mut s: State, generation: u64, move action: FindAction, mut cmds:
         .Step { next } => {
             if !s.find.query.marked_line.is_empty() || !s.find.replacement.marked_line.is_empty() { return }
             if s.find.dirty { refresh_find(mut s, false) }
-            step_find(mut s.find, next)
-            if s.find.source && s.find.reveal { s.reader.line = 0 }
+            select_match(mut s, next)
             cmds.focus(find_field(s.find.source))
         }
     }

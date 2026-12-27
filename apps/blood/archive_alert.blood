@@ -36,7 +36,7 @@ priv fn archive_notice(a: ArchiveDialog) -> ArchiveNotice {
         .Rejected => archive_unavailable()
         .Draft => ArchiveNotice {
             title: "Unsent Edits"
-            body: "Codevisor made no changes. Send your unsent edits or copy them somewhere safe and clear the draft before trying again."
+            body: "Codevisor made no changes. Send or clear unsent edits in chat and save a copy of any file changes before trying again."
         }
         .Unknown => ArchiveNotice {
             title: if a.archived { "Restore Unconfirmed" } else { "Archive Unconfirmed" }

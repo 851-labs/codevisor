@@ -52,17 +52,20 @@ fn find_position(mut panel: FindPanel, scene: ui.Scene<Msg>, id: ui.Id, port: ui
 
 fn follow_source(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if !s.find.open || !s.find.source || !find_open(s) { return false }
-    let id = source_port(s.reader.wanted, s.reader.line)
+    let editor = source_index(s) is .Some
+    let line = if editor { 0u64 } else { s.reader.line }
+    let id = source_port(s.reader.wanted, line)
     let .Some(port) = scene.rect_of(id) else { return false }
+    let rows = if editor { id.child("editor").child("lines") } else { id }
     if s.find.current is .None {
-        s.find.first = first_visible(scene, id, port.y, s.reader.line)
+        s.find.first = first_visible(scene, rows, port.y, line)
         return false
     }
     if !s.find.reveal { return false }
     let .Some(limits) = scene.scroll_range(port.x + port.w * 0.5, port.y + port.h * 0.5) else { return false }
     if limits.key != id.bits { return false }
     let y = scene.scroll_of(id)
-    let target = find_position(mut s.find, scene, id, port, y, y, limits.most)
+    let target = find_position(mut s.find, scene, rows, port, y, y, limits.most)
     if target == y || !scene.eph.scroll_by(id, target - y, limits.most, 0u64) { return false }
     scene.invalidate()
     true

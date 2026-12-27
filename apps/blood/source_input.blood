@@ -1,0 +1,198 @@
+namespace codevisor
+
+struct SourceInteraction {
+    focused: bool = false
+    dragging: bool = false
+    reveal: bool = false
+    restore: bool = true
+    anchor: Option<u64> = .None
+    marked: str = ""
+    marked_caret: u64 = 0
+}
+
+@derive(Copy) struct SourcePoint {
+    start: u64
+    end: u64
+    x: f32
+    advance: f32
+    clicks: u32
+    extend: bool
+    gutter: bool
+    exact: Option<u64> = .None
+}
+
+enum SourceAction {
+    Point { point: SourcePoint }
+    Release
+    Focus { active: bool }
+    Compose { text: str, caret: u64 }
+    Insert { text: str }
+    Edit { key: ui.EditKey }
+    Vertical { direction: SourceDirection, extend: bool, edge: bool, visual: Option<RowJump> }
+    Newline
+    SaveCopy
+    Revert
+}
+
+fn input_document(s: State, stamp: SourceStamp) -> Option<u64> {
+    if showing_picture(s) || s.drawer != .Closed || s.sources.closing is .Some || s.settings.prompt != .None { return .None }
+    let .Some(i) = source_index(s) else { return .None }
+    if stamp != s.sources.docs[i].stamp(s.generation) { return .None }
+    .Some(i)
+}
+
+fn source_key(key: ui.KeyIn, mods: ui.Mods, layout: SourceLayout, caret: u64) -> Option<SourceAction> {
+    if key is .Tab && !mods.cmd && !mods.ctrl && !mods.opt && !mods.shift {
+        return .Some(.Insert { text: "\t" })
+    }
+    if key is .Char { ch: 's' } && mods.cmd && !mods.ctrl && !mods.opt { return .Some(.SaveCopy) }
+    if !mods.ctrl && !mods.opt && (key is .Up || key is .Down) {
+        let direction = if key is .Down { SourceDirection.Down } else { SourceDirection.Up }
+        let visual = layout.jump(caret, direction)
+        return .Some(.Vertical { direction, extend: mods.shift, edge: mods.cmd, visual })
+    }
+    if !mods.cmd && !mods.ctrl && !mods.opt {
+        if key is .Enter { return .Some(.Newline) }
+        if key is .Space { return .Some(.Insert { text: " " }) }
+    }
+    let command = ui.edit_key(key, mods)
+    if command == .Pass { return .None }
+    .Some(.Edit { key: command })
+}
+
+fn source_input(move event: ui.InputEvent, stamp: SourceStamp, layout: SourceLayout, input: SourceInteraction, at: u64) -> ui.Reply<Msg> {
+    let action: SourceAction = match move event.kind {
+        .Down { button: .Left, clicks } => {
+            let point = layout.hit(event.x, event.y, clicks, event.mods.shift)
+            .Point { point }
+        }
+        .Move => {
+            if !input.dragging { return .Pass }
+            .Point { point: layout.hit(event.x, event.y, 0, true) }
+        }
+        .Up { button: .Left } | .Cancel => .Release
+        .Key { key, .. } => {
+            let .Some(chord) = source_key(key, event.mods, layout, at) else { return .Pass }
+            if !input.marked.is_empty() { return .Take }
+            move chord
+        }
+        .Text { text } => .Insert { text: move text }
+        .Composing { text, caret } => .Compose { text: move text, caret }
+        .Focus => .Focus { active: true }
+        .Blur => .Focus { active: false }
+        _ => return .Pass
+    }
+    .Send(.Source { stamp, action: move action })
+}
+
+fn source_dispatch(s: State, host: u64, move msg: Msg) -> Msg needs { ui.WindowHost } {
+    let .Source { stamp, action } = msg else { return move msg }
+    let .Some(i) = input_document(s, stamp) else { return move msg }
+    let doc = s.sources.docs[i]
+    let b = doc.buffer
+    if s.menu != .Closed || previewing(s) { return move msg }
+    if action is .Point { point } && point.start <= point.end && point.end <= b.doc.len() {
+        let line = b.value()[point.start..point.end]
+        let exact = source_host_hit(host, line, point.x, point.advance)
+        return .Source { stamp, action: .Point { point: SourcePoint { exact: .Some(exact), ..point } } }
+    }
+    if action is .Edit { key } {
+        if key == .Paste && doc.editable && ui.engine.host_clipboard_read(host) is .Some(text) && !text.is_empty() {
+            return .Source { stamp, action: .Insert { text: text.clone() } }
+        }
+        if (key == .Copy || (key == .Cut && doc.editable)) && !b.selected().is_empty() {
+            let copied = ui.engine.host_clipboard_write(host, b.selected())
+            if copied && key == .Cut { return .Source { stamp, action: .Insert { text: "" } } }
+        }
+    }
+    move msg
+}
+
+fn source_action(mut s: State, stamp: SourceStamp, move action: SourceAction, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = input_document(s, stamp) else { return }
+    if action is .SaveCopy || action is .Revert {
+        if s.menu != .Closed && s.menu != .File { return }
+        s.menu = .Closed
+        if action is .SaveCopy { save_source_copy(mut s, i, mut cmds) }
+        else { confirm_revert(mut s, i, mut cmds) }
+        return
+    }
+    if previewing(s) || s.menu != .Closed { return }
+    let before = s.sources.docs[i].buffer.selection
+    apply_source_input(mut s.sources.docs[i], mut s.sources.interaction, move action)
+    let after = s.sources.docs[i].buffer.selection
+    if stamp.revision != s.sources.docs[i].buffer.doc.rev() {
+        source_changed(mut s, i)
+    } else if (before.caret != after.caret || before.anchor != after.anchor) && s.find.source {
+        s.find.current = .None
+        s.find.anchor = .None
+        s.find.reveal = false
+    }
+}
+
+priv fn apply_source_input(mut doc: SourceFile, mut input: SourceInteraction, move action: SourceAction) {
+    if action is .Focus { active } {
+        input.focused = active
+        if !active {
+            input.marked = ""
+            input.dragging = false
+        }
+        return
+    }
+    if action is .Compose { text, caret } {
+        if !doc.editable { return }
+        input.marked = text.clone()
+        input.marked_caret = ui.doc.boundary(text, caret, .Before)
+        input.reveal = true
+        return
+    }
+    if action is .Release {
+        input.dragging = false
+        return
+    }
+    input.marked = ""
+    input.focused = true
+    input.reveal = true
+    match move action {
+        .Point { point } => {
+            if point.clicks == 0 && !input.dragging { return }
+            place_pointer(mut doc.buffer, point)
+            input.dragging = true
+        }
+        .Vertical { direction, extend, edge, visual } => {
+            if edge {
+                let pos = if direction is .Down { doc.buffer.doc.len() } else { 0u64 }
+                doc.buffer.select(if extend { doc.buffer.selection.anchor } else { pos }, pos)
+            } else { doc.buffer.vertical(direction, extend, visual) }
+        }
+        .Insert { text } => {
+            if !doc.editable { return }
+            let same = text == doc.buffer.selected()
+            doc.limited = !doc.buffer.replace(text) && !same
+        }
+        .Newline => {
+            if doc.editable { doc.limited = !doc.buffer.newline() }
+        }
+        .Edit { key } => {
+            if key == .Copy || key == .Cut || key == .Paste { return }
+            if doc.editable || key is .Move || key == .SelectAll { let _ = doc.buffer.key(key) }
+        }
+        _ => {}
+    }
+}
+
+priv fn place_pointer(mut b: SourceBuffer, point: SourcePoint) {
+    if point.end > b.doc.len() || point.start > point.end { return }
+    let pos = if point.exact is .Some(at) { at }
+        else { source_hit(b.value()[point.start..point.end], point.x, point.advance) }
+    let caret = point.start + std.num.min(pos, point.end - point.start)
+    if point.clicks > 0 && (point.gutter || point.clicks >= 3) { b.select_line(caret) }
+    else if point.clicks == 2 { b.select_word(caret) }
+    else { b.select(if point.extend { b.selection.anchor } else { caret }, caret) }
+}
+
+fn source_composition_blocks(msg: Msg) -> bool {
+    if msg is .Source { action, .. } { return action is .SaveCopy || action is .Revert }
+    composition_blocks(msg) || msg is .PreviewFile || msg is .CloseDocument || msg is .Workspace ||
+        msg is .Open || msg is .Tree || msg is .Follow || msg is .CloseWindow
+}

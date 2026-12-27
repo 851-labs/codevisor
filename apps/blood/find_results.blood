@@ -13,7 +13,7 @@ fn refresh_find(mut s: State, typing: bool) {
     let query = panel.query.value.clone()
     if !query.is_empty() && !query.contains("\n") && !query.contains("\r") {
         if panel.source && reply.document is .Some(doc) {
-            panel.hits = source_matches(doc, query)
+            panel.hits = source_matches(source_text(s, doc), query)
         } else {
             panel.hits = transcript_matches(reply.lines, query)
         }
@@ -48,13 +48,18 @@ fn source_matches(source: str, query: str) -> Vec<FindHit> {
     let at = 0u64
     let row = 0u64
     let first = 0u64
+    let edge = 0u64
     for range in ranges {
+        while edge < range.start { edge = std.text.cluster_in(source, edge, source.len()).end }
+        if range.start != edge { continue }
+        while edge < range.end { edge = std.text.cluster_in(source, edge, source.len()).end }
+        if range.end != edge { continue }
         while at < range.start {
             if source.byte(at) == 10u8 { row += 1; first = at + 1 }
             at += 1
         }
         let span = FindRange { start: range.start - first, end: range.end - first }
-        results.push(FindHit { row, span })
+        results.push(FindHit { row, span, offset: range.start })
     }
     move results
 }

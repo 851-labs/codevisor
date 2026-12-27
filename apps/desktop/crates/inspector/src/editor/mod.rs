@@ -14,6 +14,7 @@ mod shared;
 mod store;
 mod syntax;
 mod view;
+mod visibility;
 
 pub use lightbox::WorkspaceFile;
 use media::Rendered;
@@ -44,6 +45,7 @@ pub(super) struct Source {
     location: Location,
     editor: Entity<EditorState>,
     focus: FocusHandle,
+    visibility: visibility::Visibility,
     line: Entity<InputState>,
     search: Option<find::Find>,
     syntax: syntax::Syntax,
@@ -103,6 +105,7 @@ impl Source {
             document,
             editor,
             focus: cx.focus_handle(),
+            visibility: visibility::Visibility::default(),
             line,
             search: None,
             syntax: syntax::Syntax::default(),
@@ -127,13 +130,7 @@ impl Source {
     }
 
     fn bind(&self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.observe_window_activation(window, |this, window, cx| {
-            if this.observe_disk(window, cx) {
-                this.document
-                    .update(cx, |doc, cx| doc.activation(window.is_window_active(), cx));
-            }
-        })
-        .detach();
+        self.bind_disk_observers(window, cx);
         cx.subscribe_in(
             &self.editor,
             window,
@@ -161,24 +158,10 @@ impl Source {
             },
         )
         .detach();
-        cx.subscribe_in(
-            &self.document,
-            window,
-            |this, doc, _: &shared::Poll, window, cx| {
-                if window.is_window_active() && this.observe_disk(window, cx) {
-                    doc.update(cx, SharedDocument::refresh);
-                }
-            },
-        )
-        .detach();
         cx.observe_in(&self.document, window, |this, _, window, cx| {
             this.sync(window, cx)
         })
         .detach();
-    }
-
-    fn observe_disk(&self, window: &Window, cx: &App) -> bool {
-        !self.location.saved() && self.focus.is_rendered(window) && self.current_page(cx)
     }
 
     fn editor_ready(&self, cx: &App) -> bool {
