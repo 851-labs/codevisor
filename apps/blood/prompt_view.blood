@@ -54,7 +54,7 @@ priv fn vertical(mut v: ui.View<Msg>, source: DraftLine, p: Prompt, dest: Run, k
     v.on_key(key, ui.Mods { shift: true }, .DraftKey { line: source, key: .Move { at, extend: true } })
 }
 
-fn prompt_view(s: State, p: Prompt, layout: DraftLayout, placeholder: str, send: str, mut v: ui.View<Msg>) {
+fn prompt_view(s: State, p: Prompt, layout: DraftLayout, placeholder: str, send: str, mut v: ui.View<Msg>, passive: bool = false) {
     let target = s.active_draft
     let style = prompt_style(s.colors, p, mut v)
     let selection = p.selection
@@ -71,6 +71,11 @@ fn prompt_view(s: State, p: Prompt, layout: DraftLayout, placeholder: str, send:
         let input = ui.TextField { value: p.value()[start..end].clone(), selection: projected, rev: line.revision }
         let title = if p.doc.len() == 0 { placeholder } else { "" }
         let id = if active { "input" } else { "draft-line-${i}" }
+        if passive {
+            let text = if p.doc.len() == 0 { placeholder } else { p.value()[start..end] }
+            v.text_box(id, text, .Fill, .Fixed(PROMPT_LINE_HEIGHT), style)
+            continue
+        }
         v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(PROMPT_LINE_HEIGHT), style }, |move c| projected_change(line, selection, move c))
         if active {
             bind_editor_keys(mut v, p, line)

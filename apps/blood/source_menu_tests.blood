@@ -1,7 +1,7 @@
 namespace codevisor
 
 priv fn source_menu_id() -> ui.Id {
-    content_id().child("main").child("document").child("popover").child("file-menu")
+    center_id().child("document").child("popover").child("file-menu")
 }
 
 priv fn compact_menu_app(move s: State) -> EditorApp {
@@ -68,7 +68,7 @@ test "the full File Actions menu fits below expanded Find at the minimum window 
     open_source_menu(mut app)
 
     let menu = source_menu_id()
-    let .Some(find) = app.scene.rect_of(content_id().child("main").child("find")) else { assert false; return }
+    let .Some(find) = app.scene.rect_of(center_id().child("find")) else { assert false; return }
     let .Some(box) = app.scene.rect_of(menu) else { assert false; return }
     assert box.x >= 0.0 && box.right() <= 420.0 && box.y >= find.bottom() && box.bottom() <= 320.0
     let bottom = box.y

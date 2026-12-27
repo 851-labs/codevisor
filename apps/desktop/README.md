@@ -74,6 +74,13 @@ node apps/desktop/dev.mjs frame --worktree --tab "archive:$PANE_ID" --output tmp
 node apps/desktop/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply-rust.png
 ```
 
+For a side-by-side view, choose an open local chat or file and another open file in the same workspace. The frame uses the real split layout and starts with the left pane focused. At widths below 960 points, `--inspector` opens the Files drawer over the right side.
+
+```sh
+node apps/desktop/dev.mjs frame --worktree --tab "$SESSION_ID" --split-with "file:$PANE_ID" --output tmp/evidence/split-rust.png
+node apps/desktop/dev.mjs frame --worktree --tab "file:$LEFT_PANE_ID" --split-with "file:$RIGHT_PANE_ID" --inspector --output tmp/evidence/files-rust.png
+```
+
 For an archived workspace, both clients accept `--tab "archive:$PANE_ID"` with the original **pane** UUID. Choose a local project outside a bot. The renderer selects the archived tab without restoring the workspace. Appearance, size, scale and hiding the sidebar remain available. Drafts, attachments and inspector controls require an active tab.
 
 Choose an open local chat by its session UUID. For a text file already open in a local checkout, pass `--tab "file:$PANE_ID"` in either client. Add `--inspector` to include Files, or `--info` to capture the Info panel for the selected tab. You can also use `--info` with `--bots` and an optional `--thread <uuid>`. Selecting Info again refreshes the workspace details. The inspector opens as a drawer below 960 points. To capture the sidebar as a drawer, use `--size 640x600 --sidebar-drawer`. Use a width below 720 points and omit `--hide-sidebar`, `--inspector`, `--info`, `--models` and `--lightbox`. Omit `--tab` to show New Chat. Options include `--dark`, `--size 1280x820` and `--scale 1` or `--scale 2`. Use `--no-build` for repeated comparisons after changing only the layout dimensions. Use a new PNG path for each frame and keep private chat images out of version control.

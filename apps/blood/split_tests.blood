@@ -1,0 +1,280 @@
+namespace codevisor
+
+priv fn twin_workspace() -> Workspace {
+    let home = Tab { id: "main", title: "Primary", folder: "tree:0" }
+    let note = Tab { id: "file:alpha", kind: "file", format: "md", title: "Alpha.md", folder: "tree:0" }
+    let list = Tab { id: "file:beta", kind: "file", title: "Beta.txt", folder: "tree:0" }
+    let chat = Tab { id: "other", title: "Second", folder: "tree:0" }
+    Workspace { id: "w", name: "Code", project: "Tests", home: .Some(move home), tabs: [move note, move list, move chat] }
+}
+
+priv fn twin_file(alpha: bool) -> Reply {
+    Reply {
+        route: if alpha { "file:alpha" } else { "file:beta" }
+        document: .Some(if alpha { "# Heading\n\nNotes" } else { "One\nTwo\nThree" })
+        document_id: if alpha { "document:alpha" } else { "document:beta" }
+        ok: true, document_version: "v1", document_writable: true
+    }
+}
+
+priv fn twin_chat() -> Reply {
+    Reply { route: "main", ok: true, ticket: "chat-only", lines: [Line { user: true, text: "Test" }] }
+}
+
+priv fn twin_state(chat: bool) -> State {
+    let nav = Navigation { workspaces: [twin_workspace()] }
+    let s = State { navigation: move nav }
+    let primary = if chat { twin_chat() } else { twin_file(true) }
+    assert place_page(mut s, primary)
+    let frame = Frame { navigation: Navigation {}, page: .Some(move primary) }
+    assert install_frame_split(mut s, frame, twin_file(false))
+    move s
+}
+
+test "split seats share the sidebar, numeric shortcuts and command palette" {
+    let s = twin_state(false)
+    let tabs = tab_seats(s, 0, true)
+    assert tabs.len() == 3 && tabs[0].home && !tabs[0].split
+    assert tabs[1].split && tabs[1].tab == .Some(0)
+    assert pane_at(s, 0, .Number { index: 2 }) is .Some(third) && third.tab == .Some(2)
+    assert pane_at(s, 0, .Number { index: 3 }) is .None
+    assert pane_at(s, 0, .Relative { next: false }) is .Some(main) && main.tab is .None
+    assert focus_other(mut s, false)
+    assert tab_seats(s, 0, true)[1].tab == .Some(1)
+    let palette = command_catalog(s)
+    let count = 0u64
+    for item in palette {
+        if item.target == .Tab {
+            if item.keys == "⌘2" { assert item.route == "file:beta" }
+            count += 1
+        }
+    }
+    assert count == 3
+    let generation = s.generation
+    let cmds = ui.Cmds.new<Msg>()
+    tile(mut s, generation, .Separate, mut cmds)
+    assert s.split is .None && s.layouts.is_empty() && s.tab == .Some(1)
+    assert tab_seats(s, 0, true).len() == 4
+}
+
+test "selecting a file in the main split preserves the home slot and rejects stale chat actions" {
+    let s = twin_state(true)
+    let i = s.active_draft ?? 99u64
+    assert i == 0 && s.reader.wanted == "main"
+    s.drafts[i].field = Prompt.new("stay here")
+    let rev = s.drafts[i].field.doc.rev()
+    assert ready_prompt(s, i)
+    assert focus_other(mut s, true)
+    assert viewing_file(s) && s.active_draft is .None && pane_draft(s, "main") == .Some(i)
+    assert !ready_prompt(s, i)
+    let cmds = ui.Cmds.new<Msg>()
+    send_draft(mut s, i, rev, "chat-only", mut cmds)
+    assert s.flight is .None && s.drafts[i].delivery is .None
+    let seats = tab_seats(s, 0, true)
+    assert seats.len() == 3 && seats[0].home && seats[0].split && seats[0].tab == .Some(1)
+    assert focus_other(mut s, true)
+    assert s.active_draft == .Some(i) && s.drafts[i].field.value() == "stay here"
+    assert s.reader.refresh && !ready_prompt(s, i)
+    send_draft(mut s, i, rev, "chat-only", mut cmds)
+    assert s.flight is .None && s.drafts[i].delivery is .None
+}
+
+test "split requests reject duplicate, redirected, archived and temporary destinations" {
+    let s = State { navigation: Navigation { workspaces: [twin_workspace()] } }
+    assert place_page(mut s, twin_chat())
+    assert !start_split(mut s, "another", "file:alpha", .Across)
+    assert !start_split(mut s, "w", "other", .Across)
+    s.navigation.workspaces[0].tabs[0].folder = "tree:1"
+    assert !start_split(mut s, "w", "file:alpha", .Across)
+    s.navigation.workspaces[0].tabs[0].folder = "tree:0"
+    s.navigation.workspaces[0].tabs[0].temporary = true
+    assert !start_split(mut s, "w", "file:alpha", .Across)
+    s.navigation.workspaces[0].tabs[0].temporary = false
+    s.navigation.workspaces[0].tabs[0].unsupported = true
+    assert !start_split(mut s, "w", "file:alpha", .Down)
+    s.navigation.workspaces[0].tabs[0].unsupported = false
+    s.navigation.workspaces[0].archived = true
+    assert !start_split(mut s, "w", "file:alpha", .Across)
+    s.navigation.workspaces[0].archived = false
+    s.navigation.workspaces[0].tabs[1].id = "file:alpha"
+    assert !start_split(mut s, "w", "file:alpha", .Down)
+    assert s.reader.wanted == "main" && s.split is .None && s.layouts.is_empty()
+}
+
+test "grip movements are tied to one split generation and preserve proportions through rotation" {
+    let s = twin_state(false)
+    let first = s.generation
+    let cmds = ui.Cmds.new<Msg>()
+    adjust_split(mut s, first, 0.4)
+    tile(mut s, first, .Switch, mut cmds)
+    adjust_split(mut s, first, 0.7)
+    tile(mut s, first, .Separate, mut cmds)
+    let current = s.generation
+    assert current != first
+    assert s.split is .Some(pair) && pair.second && pair.fraction == 0.4
+    tile(mut s, current, .Rotate, mut cmds)
+    tile(mut s, current, .Swap, mut cmds)
+    assert s.split is .Some(after) && !after.second && after.axis == .Down && after.fraction == 0.6
+    assert s.layouts.len() == 1 && s.layouts[0].selected == "file:beta" && !s.layouts[0].second
+}
+
+test "switching split panes preserves both file buffers and checks pending reads and input composition" {
+    let s = twin_state(false)
+    let .Some(index) = source_index(s) else { assert false; return }
+    let stamp = s.sources.docs[index].stamp(s.generation)
+    let _ = on(mut s, .Source { stamp, action: .Insert { text: "edit " } }, ui.Cmds.new<Msg>())
+    assert s.sources.docs[index].buffer.value().starts_with("edit ")
+    s.sources.interaction.marked = "あ"
+    assert !focus_other(mut s, false)
+    s.sources.interaction.marked = ""
+    s.activity.read.pending = true
+    assert !focus_other(mut s, false)
+    s.activity.read.pending = false
+    assert focus_other(mut s, false)
+    let _ = on(mut s, .Source { stamp, action: .Insert { text: "late" } }, ui.Cmds.new<Msg>())
+    assert source_index(s) is .Some(other) && s.sources.docs[other].buffer.value() == "One\nTwo\nThree"
+    assert focus_other(mut s, false)
+    assert source_index(s) == .Some(index) && s.sources.docs[index].buffer.value() == "edit # Heading\n\nNotes"
+}
+
+test "reopening a split sends a fresh read for the other pane and drains superseded requests" {
+    let s = twin_state(false)
+    let cmds = ui.Cmds.new<Msg>()
+    let first = s.generation
+    adjust_split(mut s, first, 0.44)
+    show_composer(mut s, mut cmds)
+    assert s.split is .None && s.layouts.len() == 1
+    show_workspace(mut s, 0, .Some(0))
+    assert s.split is .Some(pair) && !pair.second && pair.fraction == 0.44 && pair.peer.reply is .None
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    s.reader.reply = .Some(twin_file(true))
+    accept_source(mut s)
+    assert read_companion(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "file:beta"
+    assert !focus_other(mut s, false)
+    show_workspace(mut s, 0, .Some(2))
+    assert s.split is .None && s.peer_load.superseded
+    assert replies.try_send(twin_file(false)) is .Ok
+    assert !read_companion(mut s, requests, replies, true, mut cmds)
+    assert s.reader.wanted == "other" && s.reader.reply is .None && !s.peer_load.pending
+    assert requests.try_recv() is .Err
+    show_workspace(mut s, 0, .Some(0))
+    s.reader.reply = .Some(twin_file(true))
+    accept_source(mut s)
+    assert read_companion(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(again) && again == "file:beta"
+    assert replies.try_send(twin_file(false)) is .Ok
+    assert !read_companion(mut s, requests, replies, true, mut cmds)
+    assert focus_other(mut s, false) && s.reader.wanted == "file:beta" && source_index(s) is .Some
+}
+
+test "a lost file stops being a companion without closing the live chat" {
+    let s = twin_state(true)
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    show_composer(mut s, mut cmds)
+    show_workspace(mut s, 0, .None)
+    s.reader.reply = .Some(twin_chat())
+    assert read_companion(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "file:beta"
+    assert replies.try_send(Reply { route: "file:beta", ok: false }) is .Ok
+    assert !read_companion(mut s, requests, replies, true, mut cmds)
+    assert s.split is .None && s.layouts.is_empty() && s.reader.wanted == "main"
+    assert s.reader.reply is .Some(chat) && chat.ok && chat.ticket == "chat-only"
+}
+
+test "closing a dirty split asks first, cancel keeps both panes and discard expands the survivor" {
+    let s = twin_state(false)
+    let .Some(index) = source_index(s) else { assert false; return }
+    let stamp = s.sources.docs[index].stamp(s.generation)
+    let _ = on(mut s, .Source { stamp, action: .Insert { text: "unsaved" } }, ui.Cmds.new<Msg>())
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "w", "file:alpha", mut cmds)
+    assert s.sources.closing is .Some && s.split is .Some && s.navigation.workspaces[0].tabs.len() == 3
+    resolve_source_close(mut s, false, mut cmds)
+    assert s.sources.closing is .None && split_peer(s) is .Some && unsaved_sources(s, "w")
+    close_document(mut s, "w", "file:alpha", mut cmds)
+    resolve_source_close(mut s, true, mut cmds)
+    assert s.layouts.is_empty() && s.split is .None && s.reader.wanted == "file:beta"
+    assert s.tab == .Some(0) && source_index(s) is .Some && !unsaved_sources(s, "w")
+}
+
+test "file split frames have equal halves, a one point gap, a single editor and working focus shortcuts" {
+    let s = twin_state(false)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let .Some(a) = scene.rect_of(center_id()) else { assert false; return }
+    let .Some(b) = scene.rect_of(pane_group_id().child("peer")) else { assert false; return }
+    assert a.y == 52.0 && a.x == 270.0 && a.h == 768.0 && a.w == 504.5 && b.w == a.w && b.x == a.x + a.w + 1.0
+    assert scene.rect_of(center_id().child("bar")) is .Some(bar) && bar.h == 28.0
+    let other = peer_id().child("document").child("file:beta").child("editor")
+    assert scene.rect_of(other.child("lines")) is .Some && scene.rect_of(other.child("input")) is .None
+    let id = source_editor_id(s).child("input")
+    assert scene.rect_of(id) is .Some
+    let _ = scene.eph.focus_to(id)
+    scene.input_with(mut s, .Key { key: .Char { ch: ']' }, mods: ui.Mods { cmd: true, opt: true } }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.reader.wanted == "file:beta" && scene.focused() == source_editor_id(s).child("input")
+    assert scene.rect_of(center_id()) is .Some(active) && active.x == b.x && active.w == b.w
+    scene.input_with(mut s, .Down { x: 301.0, y: 121.0 }, draw, on)
+    scene.input_with(mut s, .Up { x: 301.0, y: 121.0 }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.reader.wanted == "file:alpha" && scene.focused() == id
+}
+
+test "stacked panes account for both headers and keep keyboard focus" {
+    let s = twin_state(false)
+    let generation = s.generation
+    let cmds = ui.Cmds.new<Msg>()
+    tile(mut s, generation, .Rotate, mut cmds)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let .Some(a) = scene.rect_of(center_id()) else { assert false; return }
+    let .Some(b) = scene.rect_of(pane_group_id().child("peer")) else { assert false; return }
+    assert a.x == b.x && b.w == 1010.0 && a.h == b.h && a.h == 383.5 && b.y == a.y + a.h + 1.0
+    assert pane_room(s, 820.0, true) == 355.5 && pane_room(s, 820.0, false) == 355.5
+}
+
+test "closing during a companion read requests the survivor again and discards the retired reply" {
+    let s = twin_state(false)
+    let cmds = ui.Cmds.new<Msg>()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    show_composer(mut s, mut cmds)
+    show_workspace(mut s, 0, .Some(0))
+    s.reader.reply = .Some(twin_file(true))
+    accept_source(mut s)
+    assert read_companion(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(old) && old == "file:beta"
+    close_document(mut s, "w", "file:alpha", mut cmds)
+    assert s.split is .None && s.layouts.is_empty() && s.reader.wanted == "file:beta" && s.tab == .Some(0)
+    assert replies.try_send(Reply { ok: false, route: "file:beta" }) is .Ok
+    assert !read_companion(mut s, requests, replies, true, mut cmds)
+    assert s.reader.reply is .None
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(current) && current == "file:beta"
+    assert replies.try_send(twin_file(false)) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    accept_source(mut s)
+    assert source_index(s) is .Some && !file_read_failed(s)
+}
+
+test "switching workspaces drops the peer when the original folder is gone" {
+    let s = twin_state(false)
+    let cmds = ui.Cmds.new<Msg>()
+    show_composer(mut s, mut cmds)
+    s.navigation.workspaces[0].tabs[1].folder = "tree:new"
+    show_workspace(mut s, 0, .Some(0))
+    assert s.split is .None && tab_seats(s, 0, true).len() == 4
+    assert !focus_other(mut s, true) && s.reader.wanted == "file:alpha"
+}

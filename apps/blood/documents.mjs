@@ -96,7 +96,13 @@ export function documentRoute(pane, workspace, checkouts) {
 
 export function documentTab(route) {
   const title = basename(route.path)
-  return { id: route.id, title, kind: "file", format: fileFormat(title) }
+  return {
+    id: route.id,
+    title,
+    kind: "file",
+    format: fileFormat(title),
+    ...(textFile(title) ? {} : { unsupported: true })
+  }
 }
 
 function fileFormat(title) {

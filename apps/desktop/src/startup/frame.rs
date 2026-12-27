@@ -68,6 +68,10 @@ pub(crate) struct Frame {
     pub tab: Option<uuid::Uuid>,
     pub file: Option<uuid::Uuid>,
     #[serde(default, deserialize_with = "target_uuid")]
+    pub split_with: Option<uuid::Uuid>,
+    #[serde(skip)]
+    pub split_focus: OnceCell<gpui::FocusHandle>,
+    #[serde(default, deserialize_with = "target_uuid")]
     pub archive: Option<uuid::Uuid>,
     #[serde(default)]
     pub models: bool,
@@ -474,7 +478,7 @@ impl Frame {
         })?;
         let mut desk = desk.context("Missing worktree window")??;
         app.simulate_window_scale_factor_change(window.into(), f32::from(self.scale));
-        if self.wants_picker() || self.opens_desk_overlay() {
+        if self.wants_picker() || self.opens_desk_overlay() || self.split_with.is_some() {
             app.update_window(window.into(), |_, window, _| window.activate_window())?;
             app.run_until_parked();
         }

@@ -85,7 +85,7 @@ test "preview feedback requires clipboard success and expires even under a modal
     assert place_page(mut s, Reply { ok: true, route: "file:a", document: .Some(move source) })
     let scene = ui.Scene.new<Msg>(980.0, 620.0)
     let host = ui.FakeShell {}
-    let body = content_id().child("main").child("document").child("preview-file:a").child("body")
+    let body = center_id().child("document").child("preview-file:a").child("body")
     let button = copy_button_id(body, 0)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     scene.input_with(mut s, .Activate { id: button }, draw, |mut state, move msg, move cmds| {

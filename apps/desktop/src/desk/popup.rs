@@ -4,9 +4,11 @@ use desktop_core::{
     Client, ConnectionId,
     navigation::{Attention, Session},
 };
-use gpui::{Anchor, Context, IntoElement, WeakEntity, Window};
+use gpui::{
+    Anchor, Context, FontWeight, IntoElement, ParentElement, Styled, WeakEntity, Window, px,
+};
 use gpui_component::{
-    Sizable,
+    ActiveTheme, Sizable,
     button::{Button, ButtonVariants},
     menu::{DropdownMenu, PopupMenu, PopupMenuItem},
 };
@@ -180,15 +182,25 @@ impl Desk {
         let owner = Menu::new(cx);
         let target = id.to_owned();
         let floating = self.layout().is_some_and(|layout| layout.is_floating(id));
+        let label = if floating {
+            "Floating pane actions"
+        } else {
+            "Pane actions"
+        };
         Button::new(format!("pane-actions-{id}"))
             .ghost()
             .xsmall()
-            .label("•••")
-            .tooltip(if floating {
-                "Floating pane actions"
-            } else {
-                "Pane actions"
-            })
+            .w(px(24.))
+            .h(px(22.))
+            .p_0()
+            .accessibility_label(label)
+            .child(
+                desktop_ui::system_icon("ellipsis", IconName::Ellipsis, 16)
+                    .points(13)
+                    .weight(FontWeight::SEMIBOLD)
+                    .color(cx.theme().muted_foreground),
+            )
+            .tooltip(label)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                 owner.pane(&target, menu, cx)
             })

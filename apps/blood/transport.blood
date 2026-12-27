@@ -140,6 +140,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.peer_load.pending && read_companion(mut s, requests, replies, tick, mut cmds) { return }
     if s.pulse.pending {
         cmds.after(std.time.millis(32), .Poll)
         return
@@ -241,6 +242,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         }
         pump(mut s.files_panel.read, requests, replies, false, mut cmds)
         finish_files(mut s.files_panel)
+        if !s.files_panel.read.pending { let _ = read_companion(mut s, requests, replies, false, mut cmds) }
     }
 }
 
@@ -259,6 +261,8 @@ struct Reader {
 }
 
 fn request(mut s: State) {
+    leave_split(mut s)
+    defer reopen_split(mut s)
     s.sources.interaction = SourceInteraction {}
     record_destination(mut s)
     if s.inspection.status == .Checking { s.inspection.status = .Queued }
@@ -339,13 +343,6 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
         if !r.pending { r.reply = .Some(Reply { route: r.wanted.clone(), ok: false }) }
     }
     if r.pending { cmds.after(std.time.millis(32), .Poll) }
-}
-
-fn composition_blocks(m: Msg) -> bool {
-    if m is .Find { action, .. } { return !(action is .Edit) }
-    if m is .GoToLine { action, .. } { return !(action is .Edit) }
-    m is .Send || m is .Start || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||
-    command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }
 
 fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool, metal: str) needs { ui.WindowHost, GestureHost, SettingsHost, SystemAppearance, ui.desktop.Host } {

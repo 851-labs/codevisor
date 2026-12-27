@@ -1,20 +1,22 @@
 mod archive;
 mod bots;
 mod conversation;
+mod file;
 mod find;
 mod inspector;
 mod palette;
 mod snapshot;
+mod split;
 
 use super::{Content, Desk, Destination, panels::Side};
 use crate::startup::frame::{Frame, FrameFind, FrameOverlay, FramePalette};
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::FrameDraft;
 use desktop_core::navigation::{Navigation, Pane, Session, Workspace};
+use file::file_destination;
 use gpui::{App, Context, Window};
 use gpui_component::WindowExt;
 use snapshot::worktree_routes;
-use std::path::{Component, Path};
 use uuid::Uuid;
 
 impl Desk {
@@ -47,6 +49,8 @@ impl Desk {
         }
         let ready = if let Some(id) = spec.archive {
             self.archive_frame_ready(spec, id, window, cx)?
+        } else if let Some(right) = spec.split_with {
+            self.split_frame_ready(spec, right, window, cx)?
         } else if spec.bots {
             self.bots_frame_ready(spec, window, cx)? && self.bot_draft_ready(draft, window, cx)?
         } else {
@@ -132,6 +136,9 @@ impl Desk {
         if let Some(FrameOverlay::Find(find)) = overlay {
             return self.frame_find_ready(spec, find, &target, window, cx);
         }
+        if spec.file.is_some() {
+            return self.frame_file_ready(&target, spec.preview, window, cx);
+        }
         match self.views.get(&target.pane) {
             Some(Content::Chat(id, view)) if spec.tab.is_some() => {
                 let offset = spec.above_bottom;
@@ -169,26 +176,6 @@ impl Desk {
                     view.prepare_frame(spec.worked, spec.tools, offset, cx)
                 })
             }
-            Some(Content::File(pane, view)) if spec.file.is_some() => {
-                ensure!(
-                    self.nav.panes.iter().any(|current| current == pane),
-                    "The file tab changed during rendering."
-                );
-                let path = pane.resource_id.as_deref().context("Missing file path.")?;
-                if spec.preview {
-                    ensure!(
-                        Path::new(path)
-                            .extension()
-                            .is_some_and(|ext| ["md", "markdown", "mdx"]
-                                .iter()
-                                .any(|name| ext.eq_ignore_ascii_case(name))),
-                        "Preview needs a Markdown file."
-                    );
-                    view.update(cx, |file, cx| file.prepare_markdown_frame(path, window, cx))
-                } else {
-                    view.read(cx).prepare_source_frame(path, window, cx)
-                }
-            }
             _ => anyhow::bail!("The selected tab is unavailable."),
         }
     }
@@ -200,82 +187,6 @@ fn worktree_pane(nav: &Navigation, id: Uuid) -> Result<&Pane> {
         .iter()
         .filter(|pane| Uuid::try_parse(&pane.id).ok() == Some(id)))
     .context("Expected one matching worktree pane.")
-}
-
-fn file_destination(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destination> {
-    let pane = worktree_pane(nav, id)?;
-    ensure!(
-        pane.provider_id == "codevisor"
-            && pane.pane_type == "file"
-            && pane.resource_kind.as_deref() == Some("file")
-            && pane
-                .resource_server_id
-                .as_deref()
-                .is_none_or(|v| v == machine),
-        "Choose a local file tab."
-    );
-    let ws = active_workspace(nav, machine, &pane.workspace_id)?;
-    let checkout = |id: &str| {
-        one(nav
-            .checkouts
-            .iter()
-            .filter(|c| !id.is_empty() && c.id.eq_ignore_ascii_case(id)))
-        .filter(|c| {
-            c.server_id.as_deref() == Some(machine)
-                && c.project_id.as_ref() == Some(&ws.project_id)
-                && c.retired_at.is_none()
-        })
-        .map(|c| Path::new(&c.path))
-    };
-    let declared = pane
-        .checkout_id
-        .as_deref()
-        .and_then(checkout)
-        .context("The file needs a unique, active checkout.")?;
-    let name = pane.resource_id.as_deref().context("Missing file path.")?;
-    let path = Path::new(name);
-    let root = if path.starts_with(declared) {
-        declared
-    } else {
-        let main = one(nav.sessions.iter().filter(|s| {
-            ws.main_session_id
-                .as_deref()
-                .is_some_and(|id| !id.is_empty() && s.id.eq_ignore_ascii_case(id))
-        }))
-        .filter(|s| {
-            !s.is_archived
-                && s.server_id.as_deref() == Some(machine)
-                && s.project_id == ws.project_id
-                && s.workspace_id.as_ref() == Some(&ws.id)
-        })
-        .context("The file is outside the tab's checkout.")?;
-        main.checkout_id
-            .as_deref()
-            .and_then(checkout)
-            .filter(|root| main.cwd.as_deref().map(Path::new) == Some(*root))
-            .context("The chat checkout is unavailable.")?
-    };
-    ensure!(
-        root.is_absolute()
-            && root.parent().is_some()
-            && !path.components().any(|p| p == Component::ParentDir)
-            && path.starts_with(root)
-            && desktop_inspector::preview::Kind::media(name).is_none()
-            && root.canonicalize()? == root
-            && path.canonicalize()? == path
-            && regular_document(path)?,
-        "Expected a text file inside the local checkout."
-    );
-    Ok(Destination {
-        workspace: ws.id.clone(),
-        pane: pane.id.clone(),
-    })
-}
-
-fn regular_document(path: &Path) -> std::io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = path.symlink_metadata()?;
-    Ok(meta.is_file() && meta.nlink() == 1 && meta.len() <= 128 * 1024)
 }
 
 fn active_workspace<'a>(nav: &'a Navigation, machine: &str, id: &str) -> Result<&'a Workspace> {

@@ -28,7 +28,7 @@ test "a chooser follows its trigger and leaves the heading and editor fixed at a
         let scene = ui.Scene.new<Msg>(size.w, size.h)
         let shell = ui.FakeShell {}
         picker_step(mut s, mut scene, mut shell)
-        let form = content_id().child("main").child("form")
+        let form = center_id().child("form")
         let .Some(before) = scene.rect_of(form.child("card")) else { assert false; return }
         scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
         picker_step(mut s, mut scene, mut shell)

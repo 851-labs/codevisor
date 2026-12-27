@@ -1,7 +1,7 @@
 namespace codevisor
 
 priv fn slim_test_dock() -> ui.Id {
-    content_id().child("main").child("draft-0")
+    center_id().child("draft-0")
 }
 
 priv fn slim_test_ticket(mut s: State, ticket: str) {

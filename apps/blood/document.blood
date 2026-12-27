@@ -48,21 +48,21 @@ fn document_view(s: State, tab: Tab, available: f32, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn document_body(s: State, tab: Tab, source: str, available: f32, mut v: ui.View<Msg>) {
+fn document_body(s: State, tab: Tab, source: str, available: f32, mut v: ui.View<Msg>, passive: Option<u64> = .None) {
     v.stack("document", ui.Box { h: .Fill }) { mut v =>
-        if previewing(s) {
-            let width = std.num.min(860.0, available - 56.0)
+        if (if passive is .Some { tab.preview && markdown_file(tab) } else { previewing(s) }) {
+            let width = std.num.clamp(available - 56.0, 1.0, 860.0)
             let inset = (available - width) * 0.5
             v.scroll("preview-${tab.id}", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 28.0) }) { mut v =>
                 let owner = ui.key("preview").child(tab.id)
                 answer(s, mut v, source, width, tab.id, owner, .None)
             }
         } else {
-            source_view(s, tab.id, source, markdown_file(tab), s.reader.line, available, mut v)
+            source_view(s, tab.id, source, markdown_file(tab), s.reader.line, available, mut v, passive)
         }
-        if s.menu is .File { file_menu(s, tab, source, mut v) }
+        if passive is .None && s.menu is .File { file_menu(s, tab, source, mut v) }
     }
-    if !s.link_target.is_empty() { link_actions(s.colors, mut v, s.link_target, available - 48.0) }
+    if passive is .None && !s.link_target.is_empty() { link_actions(s.colors, mut v, s.link_target, available - 48.0) }
 }
 
 fn reveal_start(line: u64, count: u64) -> u64 {
@@ -73,7 +73,7 @@ fn source_number_width(digits: f32) -> f32 {
     std.num.max(24.0, std.f32.ceil(digits) + 4.0)
 }
 
-fn source_view(state: State, route: str, source: str, markdown: bool, line: u64, available: f32, mut v: ui.View<Msg>) {
+fn source_view(state: State, route: str, source: str, markdown: bool, line: u64, available: f32, mut v: ui.View<Msg>, passive: Option<u64> = .None) {
     let colors = state.colors
     let lines = source.split("\n")
     let numbers = ui.Font.aligned(11.0, ui.FACE_TABULAR_MONO, .Right)
@@ -81,7 +81,7 @@ fn source_view(state: State, route: str, source: str, markdown: bool, line: u64,
     let styles = source_styles(colors, state.typefaces, mut v)
     let count = lines.len()
     let width = source_number_width(v.measure_text("${count}", numbers))
-    let editor = source_index(state)
+    let editor = if passive is .Some { passive } else { source_index(state) }
     let numbered = !(editor is .Some(i) && !state.sources.docs[i].numbers)
     let right: f32 = if editor is .Some(i) && !state.sources.docs[i].wrap { 0.0 } else { 16.0 }
     let pad = ui.Insets { left: if numbered { 2.0 } else { 19.0 }, right, top: 16.0, bottom: 16.0 }
@@ -100,7 +100,7 @@ fn source_view(state: State, route: str, source: str, markdown: bool, line: u64,
         if editor is .Some(index) {
             let extra = if numbered { width + 19.0 } else { 0.0 }
             let body = std.num.max(1.0, available - extra - pad.left - right)
-            source_editor(state, state.sources.docs[index], lines, markdown, gutter, width, body, styles, active, mut v)
+            source_editor(state, state.sources.docs[index], lines, markdown, gutter, width, body, styles, active, mut v, if passive is .Some { .Companion } else { .Selected })
             return
         }
         let fence = SourceFence {}

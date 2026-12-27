@@ -56,7 +56,7 @@ test "archived tabs remember keyboard selection and preserve the active chat dra
     s.reader.reply = .Some(Reply { route: "archive:term-1", ok: true })
     scene.invalidate()
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    assert scene.rect_of(content_id().child("main").child("archive").child("empty")) is .Some
+    assert scene.rect_of(center_id().child("archive").child("empty")) is .Some
     let cmds = ui.Cmds.new<Msg>()
     navigate(mut s, .Relative { next: true }, mut cmds)
     assert s.reader.wanted == "archive:side-1"
@@ -100,10 +100,10 @@ test "archive admission prevents chat and file actions even with stale writable 
     let scene = ui.Scene.new<Msg>(420.0, 320.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    let main = content_id().child("main")
+    let main = center_id()
     assert scene.rect_of(main.child("messages")) is .Some
     assert scene.rect_of(main.child("draft-0")) is .None
-    assert scene.rect_of(main.child("header").child("inspector")) is .None
+    assert scene.rect_of(content_id().child("main").child("header").child("inspector")) is .None
 }
 
 test "superseded archive reads cannot replace another tab and a failed page is retryable" {
@@ -126,7 +126,7 @@ test "superseded archive reads cannot replace another tab and a failed page is r
     let scene = ui.Scene.new<Msg>(420.0, 320.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    let retry = content_id().child("main").child("archive").child("retry")
+    let retry = center_id().child("archive").child("retry")
     scene.input_with(mut s, .Activate { id: retry }, draw, on)
     assert s.reader.reply is .None && s.reader.wanted == "archive:side-1"
     pump(mut s.reader, requests, replies, false, mut cmds)
@@ -145,5 +145,5 @@ test "empty archives stay last after a live workspace insertion" {
     let scene = ui.Scene.new<Msg>(420.0, 320.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    assert scene.rect_of(content_id().child("main").child("archive").child("empty")) is .Some
+    assert scene.rect_of(center_id().child("archive").child("empty")) is .Some
 }

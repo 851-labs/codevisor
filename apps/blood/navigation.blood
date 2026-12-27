@@ -21,6 +21,7 @@ namespace codevisor
     folder: str = ""
     preview: bool = false
     temporary: bool = false
+    unsupported: bool = false
     previous: str = ""
 }
 @derive(std.Json) struct Workspace {
@@ -96,6 +97,13 @@ fn workspace_stop(nav: Navigation, id: str, tab: Option<str>, fallback: bool) ->
 }
 
 fn show_workspace(mut s: State, i: u64, selected: Option<u64>) {
+    if s.workspace == .Some(i) && split_peer(s) is .Some(other) {
+        if selected == other.tab {
+            let _ = focus_other(mut s, true)
+            return
+        }
+        if selected == s.tab && !file_read_failed(s) { return }
+    }
     s.workspace = .Some(i)
     s.tab = selected
     request(mut s)
@@ -170,12 +178,14 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                 last = move key
             }
             if !rows.visible { continue }
-            let current = s.workspace == .Some(i) && (rows.archived || s.tab is .None)
+            let seats = tab_seats(s, i, true)
+            let current = s.workspace == .Some(i) && (rows.archived || s.tab == seats[0].tab)
             let style = selection(s.colors, mut v, current)
             let badge = !s.navigation.machine.is_empty()
             let room: f32 = if badge { 182.0 } else { 205.0 }
             v.row(s.navigation.workspaces[i].id, ui.Box { h: .Fixed(41.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
-                v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .None })
+                let home: Option<str> = if seats[0].tab is .Some(j) { .Some(s.navigation.workspaces[i].tabs[j].id.clone()) } else { .None }
+                v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: move home })
                 let w = s.navigation.workspaces[i]
                 let status = status_text(w, s.navigation.observed_ms)
                 if w.archived {
@@ -193,8 +203,8 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                     workspace_label(s, i, room, badge, status, mut v)
                 }
             }
-            for j in 0..s.navigation.workspaces[i].tabs.len() {
-                if rows.shows(j) { sidebar_tab(s, i, j, mut v) }
+            for seat in seats {
+                if !seat.home && seat.tab is .Some(j) && rows.shows(j) { sidebar_tab(s, i, j, seat.split, mut v) }
             }
         }
         if more_archives(s) { show_more_archives(s.colors, mut v) }
@@ -228,7 +238,7 @@ fn workspace_icon(s: State, i: u64, mut v: ui.View<Msg>) {
     symbol(mut v, "workspace", "square.grid.2x2.fill", 13.0, 18.0, s.colors.subtitle)
 }
 
-priv fn sidebar_tab(s: State, i: u64, j: u64, mut v: ui.View<Msg>) {
+priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, mut v: ui.View<Msg>) {
     let tab = s.navigation.workspaces[i].tabs[j]
     let current = s.workspace == .Some(i) && s.tab == .Some(j)
     let active = selection(s.colors, mut v, current)
@@ -247,6 +257,9 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, mut v: ui.View<Msg>) {
                     size: 16.0, face: 12.0, side: 14.0, color: s.colors.subtitle
                 }
                 icon_button(mut v, "close", button, .CloseDocument { workspace: s.navigation.workspaces[i].id.clone(), route: tab.id.clone() })
+            } else if split {
+                truncated(mut v, "title", tab.title, 13.0, face, 174.0, s.colors.label)
+                symbol(mut v, "split", "rectangle.split.2x1", 11.0, 16.0, s.colors.subtitle)
             } else {
                 compact(mut v, "title", tab.title, 13.0, face, 197.0, s.colors.label)
             }

@@ -56,14 +56,14 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
-    let send = composer_ticket(s)
+fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>, passive: bool = false) {
+    let send = if passive { "" } else { composer_ticket(s) }
     let height = 90.0 + layout.extra
-    let face = card_face(layout.width, height, s.active_draft is .Some || s.opening is .Some)
+    let face = card_face(layout.width, height, passive || s.active_draft is .Some || s.opening is .Some)
     let card = v.style(card_background(s.colors))
     v.stack("card", ui.Box { h: .Fixed(height), style: card }) { mut v =>
         card_lighting(s.colors, face, s.density, mut v)
-        let inset: f32 = if s.active_draft is .Some { 13.0 } else { 12.0 }
+        let inset: f32 = if passive || s.active_draft is .Some { 13.0 } else { 12.0 }
         let mask = v.style(ui.Style { radius: CARD_RADIUS, clip_children: true })
         v.col("content", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 12.0), style: mask }) { mut v =>
             if layout.strip > 0.0 {
@@ -71,10 +71,10 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
                 v.spacer("below-files", .Fill, .Fixed(4.0))
             }
             v.spacer("top-inset", .Fill, .Fixed(7.0))
-            prompt_view(s, field, layout, "Do something", send, mut v)
+            prompt_view(s, field, layout, "Do something", send, mut v, passive)
             v.spacer("bottom-inset", .Fill, .Fixed(7.0))
             v.spacer("to-controls", .Fill, .Fixed(9.0))
-            composer_tools(s, field, layout.width, send, mut v)
+            composer_tools(s, field, layout.width, send, mut v, passive)
         }
     }
 }
@@ -109,18 +109,20 @@ fn show_composer_notice(s: State, notice: ComposerNotice, limit: f32, mut v: ui.
     label(mut v, "notice", caption, 11.0, ui.FACE_REGULAR, s.colors.muted)
 }
 
-priv fn composer_tools(s: State, field: Prompt, width: f32, send: str, mut v: ui.View<Msg>) {
+priv fn composer_tools(s: State, field: Prompt, width: f32, send: str, mut v: ui.View<Msg>, passive: bool) {
     v.row("tools", ui.Box { h: .Fixed(26.0), align: .Center }) { mut v =>
         pick_control(s, mut v)
         v.spacer("after-attach", .Fixed(5.0), .Fill)
-        if s.active_draft is .Some && s.reader.reply is .Some(reply) {
+        if passive && s.split is .Some(pair) && pair.peer.reply is .Some(other) {
+            session_options(s, other, mut v)
+        } else if s.active_draft is .Some && s.reader.reply is .Some(reply) {
             session_options(s, reply, mut v)
         } else {
             model_controls(s, mut v)
         }
         v.space()
         let limit = std.num.clamp(width - 360.0, 50.0, 220.0)
-        show_composer_notice(s, composer_notice(s, field, send), limit, mut v)
+        if !passive { show_composer_notice(s, composer_notice(s, field, send), limit, mut v) }
         let fill = if send.is_empty() { ink(s.colors.disabled) } else { ink(s.colors.send) }
         let button = IconButton {
             title: "Send message"

@@ -99,6 +99,7 @@ fn navigation_keys(s: State, visible: bool, mut v: ui.View<Msg>) {
         bot_keys(s, mut v)
         return
     }
+    split_keys(s, mut v)
     let brackets = ui.Mods { cmd: true, shift: true }
     v.key(.Up, arrows, .Navigate { step: .Sidebar { next: false } })
     v.key(.Down, arrows, .Navigate { step: .Sidebar { next: true } })
@@ -125,9 +126,9 @@ priv fn sidebar_step(s: State, next: bool) -> Stop {
     for i in workspace_order(s.navigation) {
         let rows = workspace_rows(s, i)
         if !rows.visible { continue }
-        for n in 0..(s.navigation.workspaces[i].tabs.len() + 1) {
-            if n > 0 && !rows.shows(n - 1) { continue }
-            let tab: Option<u64> = if n == 0 { .None } else { .Some(n - 1) }
+        for seat in tab_seats(s, i, true) {
+            if !seat.home && seat.tab is .Some(j) && !rows.shows(j) { continue }
+            let tab = seat.tab
             if next && found { return Stop { workspace: .Some(i), tab } }
             if current.workspace == .Some(i) && current.tab == tab {
                 if !next { return last }
@@ -142,19 +143,7 @@ priv fn sidebar_step(s: State, next: bool) -> Stop {
 priv fn target(s: State, step: Step) -> Option<Stop> {
     if step is .Sidebar { next } { return .Some(sidebar_step(s, next)) }
     let .Some(i) = s.workspace else { return .None }
-    let w = s.navigation.workspaces[i]
-    let first: u64 = if w.home is .Some { 1 } else { 0 }
-    let count = first + w.tabs.len()
-    if count == 0 { return .None }
-    let n = 0u64
-    if step is .Number { index } {
-        if index >= count { return .None }
-        n = index
-    } else if step is .Relative { next } {
-        let here = if s.tab is .Some(j) { first + j } else { 0u64 }
-        n = if next { (here + 1) % count } else { (here + count - 1) % count }
-    }
-    .Some(Stop { workspace: s.workspace, tab: if n < first { .None } else { .Some(n - first) } })
+    pane_at(s, i, step)
 }
 
 fn navigate(mut s: State, step: Step, mut cmds: ui.Cmds<Msg>) {

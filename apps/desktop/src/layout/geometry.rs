@@ -23,7 +23,7 @@ impl Direction {
         }
     }
 
-    fn length(self, area: Size) -> f32 {
+    pub(crate) fn length(self, area: Size) -> f32 {
         if self.horizontal() {
             area.width
         } else {

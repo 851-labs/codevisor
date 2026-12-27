@@ -1,0 +1,314 @@
+namespace codevisor
+
+test "split fractions divide the remaining space after reserving one point for the rule" {
+    let across = split_size(.Across, 0.625, 1023.0)
+    assert across.first == 638.75 && across.second == 383.25
+    let down = split_size(.Down, 0.375, 801.0)
+    assert down.first == 300.0 && down.second == 500.0
+}
+
+test "both pane minimums apply on the split axis and yield to equal shares only when necessary" {
+    for axis in [SplitAxis.Across, .Down] {
+        let minimum = if axis == .Across { 320.0f32 } else { 280.0f32 }
+        let small = split_size(axis, 0.1, 1001.0)
+        let large = split_size(axis, 0.9, 1001.0)
+        assert small.first == minimum && small.second == 1000.0 - minimum
+        assert large.first == 1000.0 - minimum && large.second == minimum
+
+        let exact = split_size(axis, 0.9, minimum * 2.0 + 1.0)
+        assert exact.first == minimum && exact.second == minimum
+        let narrow = split_size(axis, 0.1, minimum * 2.0)
+        assert narrow.first == minimum - 0.5 && narrow.second == minimum - 0.5
+    }
+}
+
+test "constrained layouts keep the preferred ratio for a later resize" {
+    let clamped = split_size(.Across, 0.25, 801.0)
+    assert clamped.first == 320.0 && clamped.second == 480.0
+    let equal = split_size(.Across, clamped.fraction, 501.0)
+    assert equal.first == 250.0 && equal.second == 250.0
+    let restored = split_size(.Across, equal.fraction, 1601.0)
+    assert restored.first == 400.0 && restored.second == 1200.0
+}
+
+test "collapsed or invalid split inputs never produce negative or nonfinite panes" {
+    for length in [-1.0f32, 0.0f32, 0.5f32, 1.0f32, std.f32.NAN, std.f32.INFINITY] {
+        let size = split_size(.Down, 0.7, length)
+        assert size.first == 0.0 && size.second == 0.0
+    }
+    for fraction in [std.f32.NAN, -std.f32.INFINITY, std.f32.INFINITY] {
+        let size = split_size(.Across, fraction, 1001.0)
+        assert size.first == 500.0 && size.second == 500.0
+    }
+    assert split_size(.Across, -0.5, 1001.0).first == 320.0
+    assert split_size(.Down, 1.5, 1001.0).second == 280.0
+}
+
+@derive(Copy) priv struct GripSample {
+    axis: SplitAxis
+    generation: u64 = 41
+    fraction: f32 = 0.5
+    width: f32 = 1001.0
+    height: f32 = 801.0
+    adjustments: u64 = 0
+    clicks: u64 = 0
+}
+
+priv struct GripScene {
+    sample: GripSample
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn draw_grip_sample(s: GripSample, mut v: ui.View<Msg>) {
+    let length = if s.axis == .Across { s.width } else { s.height }
+    let size = split_size(s.axis, s.fraction, length)
+    let pad = ui.Insets { left: 40.0, top: 30.0 }
+    v.stack("frame", ui.Box { h: .Fill, pad }) { mut v =>
+        v.stack("split", ui.Box.fixed(s.width, s.height)) { mut v =>
+            let panes = ui.Box { h: .Fill, gap: 1.0 }
+            let plain = ui.StyleId.none()
+            if s.axis == .Across {
+                v.row("panes", panes) { mut v =>
+                    v.button_box("first", "First", .Fixed(size.first), .Fill, plain, .Compose)
+                    v.button_box("second", "Second", .Fixed(size.second), .Fill, plain, .Compose)
+                }
+            } else {
+                v.col("panes", panes) { mut v =>
+                    v.button_box("first", "First", .Fill, .Fixed(size.first), plain, .Compose)
+                    v.button_box("second", "Second", .Fill, .Fixed(size.second), plain, .Compose)
+                }
+            }
+            split_grip(Palette {}, s.generation, s.axis, size, mut v)
+        }
+    }
+}
+
+priv fn record_grip_input(mut s: GripSample, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .AdjustSplit { generation, fraction } => {
+            assert generation == s.generation
+            s.adjustments += 1
+            s.fraction = fraction
+        }
+        .Compose => s.clicks += 1
+        _ => { assert false }
+    }
+    move cmds
+}
+
+priv fn grip_scene(move sample: GripSample) -> GripScene {
+    let app = GripScene { sample: move sample, scene: ui.Scene.new<Msg>(1100.0, 900.0) }
+    app.step()
+    move app
+}
+
+priv fn GripScene.step(mut app: GripScene) {
+    let _ = app.scene.step_with(app.sample, mut app.shell, ui.OutlineText {}, draw_grip_sample)
+}
+
+priv fn GripScene.input(mut app: GripScene, event: ui.Input) {
+    app.scene.input_with(mut app.sample, event, draw_grip_sample, record_grip_input)
+    app.step()
+}
+
+priv fn GripScene.line_id(app: GripScene) -> ui.Id {
+    let grip = ui.key("frame").child("split").child("split-grip").index(app.sample.generation)
+    grip.child("rule").child("line")
+}
+
+priv fn GripScene.line(app: GripScene) -> ui.Rect {
+    let .Some(line) = app.scene.rect_of(app.line_id()) else { assert false; return ui.Rect.zero() }
+    line
+}
+
+priv fn GripScene.expect_color(app: GripScene, color: u32) {
+    let .Some(index) = app.scene.slab.v.decl.find(app.line_id()) else { assert false; return }
+    assert app.scene.slab.v.decl.style_of(index.to_u64()).bg == .Some(ink(color))
+}
+
+priv fn GripScene.pane_click(mut app: GripScene, x: f32, y: f32) {
+    let clicks = app.sample.clicks
+    app.input(.Down { x, y })
+    assert !app.scene.is_dragging()
+    app.input(.Up { x, y })
+    assert app.sample.clicks == clicks + 1
+}
+
+priv fn GripScene.grip_click(mut app: GripScene, x: f32, y: f32) {
+    let clicks = app.sample.clicks
+    let changes = app.sample.adjustments
+    app.input(.Down { x, y })
+    assert app.scene.is_dragging() && !app.scene.focus_visible()
+    app.input(.Up { x, y })
+    assert !app.scene.is_dragging() && app.sample.clicks == clicks
+    assert app.sample.adjustments == changes
+}
+
+test "a vertical rule claims exactly six points on each side throughout the pane height" {
+    let app = grip_scene(GripSample { axis: .Across })
+    let colors = Palette {}
+    assert app.line() == ui.Rect.new(540.0, 30.0, 1.0, 801.0)
+    app.expect_color(colors.divider)
+    app.pane_click(533.75, 31.0)
+    app.input(.Move { x: 534.0, y: 31.0 })
+    app.expect_color(colors.accent)
+    app.grip_click(534.0, 31.0)
+    app.grip_click(546.75, 830.0)
+    app.pane_click(547.25, 830.0)
+    app.pane_click(41.0, 400.0)
+}
+
+test "a horizontal rule leaves presses outside its thirteen points to the panes" {
+    let app = grip_scene(GripSample { axis: .Down })
+    assert app.line() == ui.Rect.new(40.0, 430.0, 1001.0, 1.0)
+    app.pane_click(41.0, 423.75)
+    app.grip_click(41.0, 424.0)
+    app.grip_click(1040.0, 436.75)
+    app.pane_click(1040.0, 437.25)
+    app.pane_click(540.0, 31.0)
+}
+
+test "an off-center drag uses total horizontal travel across redraws and the final release position" {
+    let app = grip_scene(GripSample { axis: .Across })
+    app.input(.Down { x: 546.0, y: 100.0 })
+    app.input(.Move { x: 546.0, y: 720.0 })
+    assert app.sample.adjustments == 0
+
+    app.input(.Move { x: 596.0, y: 720.0 })
+    assert app.sample.fraction == 0.55 && app.line().x == 590.0
+    app.input(.Move { x: 671.0, y: 720.0 })
+    assert app.sample.fraction == 0.625 && app.line().x == 665.0
+    app.input(.Move { x: 1400.0, y: -10.0 })
+    assert app.sample.fraction == 0.68 && app.line().x == 720.0
+    app.input(.Move { x: 546.0, y: 80.0 })
+    assert app.sample.fraction == 0.5 && app.line().x == 540.0
+
+    app.input(.Up { x: 421.0, y: 80.0 })
+    assert app.sample.fraction == 0.375 && !app.scene.is_dragging()
+    assert app.sample.clicks == 0
+}
+
+test "a vertical drag clamps at both heights and cancellation keeps the last live ratio" {
+    let app = grip_scene(GripSample { axis: .Down })
+    app.input(.Down { x: 800.0, y: 425.0 })
+    app.input(.Move { x: 50.0, y: 100.0 })
+    assert app.sample.fraction == 0.35 && app.line().y == 310.0
+    app.input(.Move { x: 50.0, y: 810.0 })
+    assert app.sample.fraction == 0.65 && app.line().y == 550.0
+    app.input(.Move { x: 500.0, y: 525.0 })
+    assert app.sample.fraction == 0.625 && app.line().y == 530.0
+    app.input(.Cancel)
+    app.input(.Move { x: 800.0, y: 425.0 })
+    assert !app.scene.is_dragging() && app.sample.adjustments == 3
+    assert app.sample.fraction == 0.625
+}
+
+test "a floored pane keeps its preferred ratio until the divider actually moves" {
+    let app = grip_scene(GripSample { axis: .Across, fraction: 0.1 })
+    assert app.line().x == 360.0
+    app.grip_click(355.0, 55.0)
+    app.input(.Down { x: 366.0, y: 55.0 })
+    app.input(.Move { x: 300.0, y: 90.0 })
+    assert app.sample.adjustments == 0 && app.sample.fraction == 0.1
+    app.input(.Move { x: 376.0, y: 90.0 })
+    app.input(.Up { x: 376.0, y: 90.0 })
+    assert app.sample.adjustments == 1 && app.sample.fraction == 0.33
+    assert app.line().x == 370.0
+}
+
+test "a fixed split keeps its rule without stealing edge presses or changing the saved ratio" {
+    let app = grip_scene(GripSample { axis: .Down, height: 501.0, fraction: 0.625 })
+    assert app.line() == ui.Rect.new(40.0, 280.0, 1001.0, 1.0)
+    app.pane_click(900.0, 279.0)
+    app.pane_click(50.0, 282.0)
+    app.sample.height = 801.0
+    app.scene.invalidate()
+    app.step()
+    assert app.line().y == 530.0 && app.sample.adjustments == 0
+}
+
+test "resizing during a drag keeps the live ratio and drops the release from the old layout" {
+    let app = grip_scene(GripSample { axis: .Across })
+    app.input(.Down { x: 540.0, y: 200.0 })
+    app.input(.Move { x: 640.0, y: 200.0 })
+    assert app.scene.is_dragging() && app.sample.fraction == 0.6
+
+    app.sample.width = 901.0
+    app.scene.invalidate()
+    app.step()
+    app.input(.Up { x: 640.0, y: 200.0 })
+    assert app.sample.adjustments == 1 && app.line().x == 580.0
+    app.input(.Down { x: 580.0, y: 200.0 })
+    app.input(.Up { x: 490.0, y: 200.0 })
+    assert app.sample.fraction == 0.5
+}
+
+test "both accessible divider actions announce the current position and leave another control focused" {
+    let app = grip_scene(GripSample { axis: .Across })
+    let pane = ui.key("frame").child("split").child("panes").child("first")
+    app.input(.Focus { id: pane })
+    app.input(.Move { x: 540.0, y: 100.0 })
+    let decrease = app.scene.hovered()
+    assert app.scene.a11y.node(decrease) is .Some(left) && left.role == .Button && left.bounds.w == 13.0
+    assert app.scene.a11y.speak(decrease).contains("Move divider left")
+    assert app.scene.a11y.speak(decrease).contains("Left pane 50%")
+    app.input(.Activate { id: decrease })
+    assert app.line().x == 524.0 && app.scene.focused() == pane
+
+    app.input(.Move { x: 524.0, y: 700.0 })
+    let increase = app.scene.hovered()
+    assert app.scene.a11y.speak(increase).contains("Move divider right")
+    assert app.scene.a11y.speak(increase).contains("48%")
+    app.input(.Activate { id: increase })
+    assert app.line().x == 540.0 && app.scene.focused() == pane
+}
+
+test "only the focused grip handles its own axis arrows and Enter activates its named direction" {
+    let app = grip_scene(GripSample { axis: .Down })
+    app.input(.Key { key: .Up })
+    app.input(.Move { x: 920.0, y: 430.0 })
+    let increase = app.scene.hovered()
+    assert app.scene.a11y.node(increase) is .Some(down) && down.bounds.h == 13.0
+    assert app.scene.a11y.speak(increase).contains("Move divider down")
+    assert app.scene.a11y.speak(increase).contains("Top pane 50%")
+    app.input(.Focus { id: increase })
+    assert app.scene.focus_visible() && app.scene.slab.shown.focus_anchor != ui.NO_NODE
+    app.input(.Key { key: .Right })
+    assert app.sample.adjustments == 0
+    app.input(.Key { key: .Up })
+    assert app.line().y == 414.0
+    app.input(.Key { key: .Down })
+    assert app.line().y == 430.0
+    app.input(.Key { key: .Enter })
+    assert app.line().y == 446.0 && app.scene.focused() == increase
+}
+
+test "arrow steps stop at either minimum when the whole travel is shorter than one step" {
+    let app = grip_scene(GripSample { axis: .Across, width: 649.0 })
+    app.input(.Move { x: 364.0, y: 100.0 })
+    let grip = app.scene.hovered()
+    app.input(.Focus { id: grip })
+    app.input(.Key { key: .Left })
+    assert app.sample.fraction == 320.0f32 / 648.0 && app.line().x == 360.0
+    app.input(.Key { key: .Right })
+    assert app.sample.fraction == 328.0f32 / 648.0 && app.line().x == 368.0
+    assert app.scene.focused() == grip
+}
+
+test "replacing a split revokes a captured drag before it can adjust the next generation" {
+    let app = grip_scene(GripSample { axis: .Across })
+    app.input(.Down { x: 538.0, y: 250.0 })
+    assert app.scene.is_dragging()
+    let old = app.scene.drag_id()
+    app.sample.generation += 1
+    app.scene.invalidate()
+    app.step()
+    app.input(.Move { x: 660.0, y: 250.0 })
+    app.input(.Up { x: 660.0, y: 250.0 })
+    app.input(.Activate { id: old })
+    assert !app.scene.is_dragging() && app.sample.adjustments == 0
+    app.input(.Down { x: 538.0, y: 250.0 })
+    app.input(.Up { x: 663.0, y: 250.0 })
+    assert app.sample.fraction == 0.625
+}

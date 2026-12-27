@@ -1,22 +1,14 @@
 mod content;
+mod divider;
 pub(super) use content::Content;
 mod split;
 use super::{Desk, Destination};
-use crate::layout::{DIVIDER, Tree, floating::Size};
 use desktop_core::navigation::Pane;
 use desktop_inspector::FilePane;
 use desktop_terminal::{TerminalEvent, TerminalPane};
-use desktop_ui::{column, row};
-use gpui::{Context, Focusable, IntoElement, MouseButton, Window, div, prelude::*, px, relative};
+use desktop_ui::column;
+use gpui::{Context, Focusable, IntoElement, MouseButton, Window, div, prelude::*};
 use gpui_component::ActiveTheme;
-
-#[derive(Clone, PartialEq)]
-struct Divider(String, String);
-impl gpui::Render for Divider {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
-    }
-}
 
 impl Desk {
     pub(super) fn live_title(
@@ -349,110 +341,6 @@ impl Desk {
         }
     }
 
-    pub(super) fn tree(
-        &self,
-        tree: &Tree,
-        area: Size,
-        headers: bool,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        match tree {
-            Tree::Leaf(id) => self.leaf(id, headers, cx),
-            Tree::Split {
-                direction,
-                ratio,
-                first,
-                second,
-            } => {
-                let horizontal = direction.horizontal();
-                let (leading, trailing) = tree.split_sizes(area);
-                let measured = area.width > 0. && area.height > 0.;
-                let parent = if horizontal { row() } else { column() };
-                let divider = Divider(first.first().into(), second.first().into());
-                let spacer = div()
-                    .flex_none()
-                    .bg(cx.theme().border)
-                    .when(horizontal, |d| d.w(px(DIVIDER)).h_full())
-                    .when(!horizontal, |d| d.h(px(DIVIDER)).w_full());
-                let handle = div()
-                    .id(format!("divider-{}", divider.1))
-                    .absolute()
-                    .occlude()
-                    .when(horizontal, |d| {
-                        d.left(px(leading.width - 4.))
-                            .top_0()
-                            .w(px(DIVIDER + 8.))
-                            .h_full()
-                            .cursor_col_resize()
-                    })
-                    .when(!horizontal, |d| {
-                        d.top(px(leading.height - 4.))
-                            .left_0()
-                            .h(px(DIVIDER + 8.))
-                            .w_full()
-                            .cursor_row_resize()
-                    })
-                    .on_drag(divider.clone(), |value, _, _, cx| cx.new(|_| value.clone()));
-                parent
-                    .relative()
-                    .on_drag_move::<Divider>(cx.listener(
-                        move |this, event: &gpui::DragMoveEvent<Divider>, _, cx| {
-                            if event.drag(cx) != &divider {
-                                return;
-                            }
-                            let offset = event.event.position - event.bounds.origin;
-                            let size = event.bounds.size;
-                            let (offset, length) = if horizontal {
-                                (offset.x, size.width)
-                            } else {
-                                (offset.y, size.height)
-                            };
-                            if let Some(id) = &this.state.selected
-                                && let Some(layout) = this.state.layouts.get_mut(id)
-                                && layout.resize_at(
-                                    &divider.0,
-                                    &divider.1,
-                                    offset.into(),
-                                    length.into(),
-                                )
-                            {
-                                this.save(cx);
-                                cx.notify();
-                            }
-                        },
-                    ))
-                    .size_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .child(
-                        div()
-                            .flex_none()
-                            .when(horizontal && measured, |d| d.w(px(leading.width)).h_full())
-                            .when(!horizontal && measured, |d| {
-                                d.h(px(leading.height)).w_full()
-                            })
-                            .when(horizontal && !measured, |d| d.w(relative(*ratio)).h_full())
-                            .when(!horizontal && !measured, |d| d.h(relative(*ratio)).w_full())
-                            .overflow_hidden()
-                            .child(self.tree(first, leading, true, cx)),
-                    )
-                    .child(spacer)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .size_full()
-                            .overflow_hidden()
-                            .child(self.tree(second, trailing, true, cx)),
-                    )
-                    .when(measured, |parent| parent.child(handle))
-                    .into_any_element()
-            }
-        }
-    }
-
     pub(super) fn leaf(&self, id: &str, split: bool, cx: &Context<Self>) -> gpui::AnyElement {
         let name = id.to_owned();
         let content = self.leaf_content(id, cx);
@@ -491,7 +379,15 @@ impl Desk {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(content),
+                    .child(content)
+                    .when(split && !focused, |pane| {
+                        pane.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .bg(cx.theme().background.opacity(0.3)),
+                        )
+                    }),
             )
             .when(split, |d| self.split_target(d, id, cx))
             .into_any_element()

@@ -35,6 +35,7 @@ fn settings_accepts_only_offline_displays() {
         ("bootId", json!("boot")),
         ("tab", json!(uuid::Uuid::new_v4())),
         ("file", json!(uuid::Uuid::new_v4())),
+        ("splitWith", json!(uuid::Uuid::from_u128(2))),
         ("archive", json!(uuid::Uuid::new_v4())),
         ("project", json!(uuid::Uuid::new_v4())),
         ("aboveBottom", json!(1)),

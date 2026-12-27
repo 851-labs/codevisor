@@ -29,6 +29,7 @@ namespace codevisor
     go_to_line: bool = false
     metal: str = ""
     page: Option<Reply> = .None
+    split: Option<Reply> = .None
     preview: bool = false
     activity: Option<Reply> = .None
     tools: bool = false
@@ -119,6 +120,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     if frame.bots is .Some(list) {
         if !bot_frame(mut s, list, frame.page) { return false }
     } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if frame.split is .Some(other) && !install_frame_split(mut s, frame, other) { return false }
     if frame.go_to_line { return frame.find is .None && viewing_file(s) && editor_capture(s, frame) }
     if frame.find is .Some(query) { return find_capture(s, frame, query) }
     if frame.archive is .Some { return prepare_palette(mut s, frame) }

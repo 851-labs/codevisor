@@ -68,12 +68,17 @@ priv fn source_layout(doc: SourceFile, input: SourceInteraction, lines: Vec<str>
     move layout
 }
 
-fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gutter: ui.StyleId, width: f32, body: f32, styles: SourceStyles, active: ui.StyleId, mut v: ui.View<Msg>) {
-    let layout = source_layout(doc, s.sources.interaction, lines, body, width, styles.font, mut v)
+@derive(Copy, Eq) enum EditorFocus { Selected, Companion }
+
+fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gutter: ui.StyleId, width: f32, body: f32, styles: SourceStyles, active: ui.StyleId, mut v: ui.View<Msg>, focus: EditorFocus) {
+    let passive = focus == .Companion
+    let inactive = SourceInteraction {}
+    let input_state = if passive { inactive } else { s.sources.interaction }
+    let layout = source_layout(doc, input_state, lines, body, width, styles.font, mut v)
     if layout.rows.is_empty() { return }
     let height = layout.rows.len().to_f32() * SOURCE_PITCH
-    let find: f32 = if !find_open(s) { 0.0 } else if s.find.replace { 76.0 } else { 44.0 }
-    let rest = v.height() - 84.0 - find
+    let find: f32 = if passive || !find_open(s) { 0.0 } else if s.find.replace { 76.0 } else { 44.0 }
+    let rest = pane_room(s, v.height(), passive) - 32.0 - find
     v.stack("editor", ui.Box { h: .Fixed(std.num.max(height, rest)) }) { mut v =>
         v.col("lines", ui.Box { h: .Fixed(height) }) { mut v =>
             let fence = SourceFence {}
@@ -84,18 +89,19 @@ fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gut
                 let highlight = markdown && source_markup(mut fence, line)
                 let start = row
                 while row < layout.rows.len() && layout.rows[row].line == i { row += 1 }
-                let style = if s.reader.line == i + 1 { active } else { ui.StyleId.none() }
+                let style = if !passive && s.reader.line == i + 1 { active } else { ui.StyleId.none() }
                 let h = (row - start).to_f32() * SOURCE_PITCH
                 v.row_ix(i, ui.Box { h: .Fixed(h), gap: 19.0, style }) { mut v =>
                     if doc.numbers {
                         let number = i + 1
                         v.text_box("number", "${number}", .Fixed(width), .Fixed(SOURCE_PITCH), gutter)
                     }
-                    editable_line(s, doc, layout, offset, start, row, highlight, styles, mut v)
+                    editable_line(s, doc, layout, offset, start, row, highlight, styles, input_state, passive, mut v)
                 }
                 offset += line.len() + 1
             }
         }
+        if passive { return }
         if s.sources.interaction.focused {
             source_cursor(s, doc.buffer, layout, styles.font, mut v)
         }
@@ -115,11 +121,10 @@ fn source_editor(s: State, doc: SourceFile, lines: Vec<str>, markdown: bool, gut
 }
 
 priv fn editable_line(s: State, doc: SourceFile, layout: SourceLayout, offset: u64, start: u64, end: u64,
-                      markdown: bool, styles: SourceStyles, mut v: ui.View<Msg>) {
+                      markdown: bool, styles: SourceStyles, input: SourceInteraction, passive: bool, mut v: ui.View<Msg>) {
     let source = doc.buffer.value()
     let sel = doc.buffer.selection
-    let input = s.sources.interaction
-    let match_at: Option<FindHit> = if s.find.source && find_open(s) && s.find.current is .Some(i) && i < s.find.hits.len() {
+    let match_at: Option<FindHit> = if !passive && s.find.source && find_open(s) && s.find.current is .Some(i) && i < s.find.hits.len() {
         .Some(s.find.hits[i])
     } else { .None }
     let clip = v.style(ui.Style { clip_children: true })

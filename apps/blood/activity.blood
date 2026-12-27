@@ -119,11 +119,11 @@ fn finish_activity(mut a: Activity) {
 
 fn worked_section(s: State, mut v: ui.View<Msg>, line: Line, width: f32) {
     let colors = s.colors
-    let current = work_index(s.activity, line.detail)
+    let current = work_index(visible_work(s), line.detail)
     let expanded = false
     let can_open = !line.detail.is_empty()
     if current is .Some(i) {
-        let part = s.activity.sections[i]
+        let part = visible_work(s).sections[i]
         can_open = !part.loaded || !part.steps.is_empty() || part.truncated
         expanded = can_open && part.expanded
     }
@@ -140,7 +140,7 @@ fn worked_section(s: State, mut v: ui.View<Msg>, line: Line, width: f32) {
     }
     if expanded && current is .Some(i) {
         v.spacer("before-timeline", .Fill, .Fixed(12.0))
-        timeline(s, mut v, s.activity.sections[i], width)
+        timeline(s, mut v, visible_work(s).sections[i], width)
     }
 }
 
@@ -198,7 +198,7 @@ priv fn work_row(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, w
     let step = part.steps[index]
     let grouped = !step.labels.is_empty()
     let single = !grouped && !step.result.is_empty()
-    let opened = output_index(s.activity.outputs, step.result)
+    let opened = output_index(visible_work(s).outputs, step.result)
     let expanded = (grouped && step.expanded) || (single && opened is .Some)
     v.col_ix(index, ui.Box {}) { mut v =>
         work_heading(s, mut v, part, index, expanded)
@@ -214,7 +214,7 @@ priv fn work_row(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, w
                     if grouped {
                         for i in 0..step.labels.len() { work_call(s, mut v, part, index, i, width) }
                     } else if opened is .Some(i) {
-                        tool_output(s.colors, mut v, s.activity.outputs[i], s.copies)
+                        tool_output(s.colors, mut v, visible_work(s).outputs[i], s.copies)
                     }
                 }
             }
@@ -298,7 +298,7 @@ priv fn work_call(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, 
     let call = step.labels[i]
     let inset = (MARK_COLUMN - TOOL_SIDE) / 2.0
     let room = MARK_COLUMN + MARK_GAP
-    let opened = output_index(s.activity.outputs, call.result)
+    let opened = output_index(visible_work(s).outputs, call.result)
     let pad = ui.Insets { left: inset, top: 2.0, bottom: if opened is .Some { 0.0 } else { WORK_PADDING } }
     v.row("call-${i}", ui.Box { gap: MARK_GAP + inset, pad }) { mut v =>
         let actionable = !call.result.is_empty()
@@ -329,7 +329,7 @@ priv fn work_call(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, 
     if opened is .Some(j) {
         let pad = ui.Insets { left: room, bottom: WORK_PADDING }
         v.col("output-${i}", ui.Box { pad }) { mut v =>
-            tool_output(s.colors, mut v, s.activity.outputs[j], s.copies)
+            tool_output(s.colors, mut v, visible_work(s).outputs[j], s.copies)
         }
     }
 }

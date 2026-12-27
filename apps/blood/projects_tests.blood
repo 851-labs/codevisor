@@ -30,7 +30,7 @@ test "opening project search keeps the chat form fixed and Enter returns to its 
     let shell = ui.FakeShell {}
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     picker_step(mut s, mut scene, mut shell)
-    let form = content_id().child("main").child("form")
+    let form = center_id().child("form")
     let before = scene.rect_of(form.child("card"))
     scene.input_with(mut s, .Activate { id: picker_anchor(.Projects) }, draw, on)
     picker_step(mut s, mut scene, mut shell)
