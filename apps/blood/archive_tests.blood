@@ -1,0 +1,149 @@
+namespace codevisor
+
+priv fn archive_row(rank: u64) -> Workspace {
+    let main = Tab { id: "archive:main-${rank}", title: "Chat" }
+    let terminal = Tab { id: "archive:term-${rank}", title: "Terminal", kind: "terminal" }
+    let other = Tab { id: "archive:side-${rank}", title: "Side Chat" }
+    Workspace {
+        name: "Finished", project: "Project", id: "old-${rank}", section: "archived", heading: "Archived"
+        archived: true, archive_rank: rank, home: .Some(move main), tabs: [move terminal, move other]
+    }
+}
+
+priv fn with_archives(count: u64) -> State {
+    let current = Tab { id: "active", title: "Open", folder: "tree:1" }
+    let rows: Vec<Workspace> = [Workspace { name: "Today", project: "Project", id: "now", home: .Some(move current) }]
+    for i in 0..count { rows.push(archive_row(i + 1)) }
+    State { navigation: Navigation { workspaces: move rows }, draft: Prompt.new("Keep me") }
+}
+
+test "archive heading reveals ten rows at a time and never displays a tab subrow" {
+    let s = with_archives(21)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let list = content_id().child("sidebar").child("workspaces")
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(list.child("old-1")) is .None
+    scene.input_with(mut s, .Activate { id: list.index(1) }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.archive_limit == 10 && scene.rect_of(list.child("old-10")) is .Some
+    assert !workspace_rows(s, 11).visible && !workspace_rows(s, 1).shows(0)
+    scene.input_with(mut s, .Activate { id: list.child("more-archives") }, draw, on)
+    assert workspace_rows(s, 20).visible && !workspace_rows(s, 21).visible
+    let _ = on(mut s, .MoreArchives, ui.Cmds.new<Msg>())
+    assert workspace_rows(s, 21).visible && !more_archives(s)
+    toggle_section(mut s, "archived")
+    assert !more_archives(s) && !workspace_rows(s, 1).visible
+    toggle_section(mut s, "archived")
+    assert s.archive_limit == 10
+}
+
+test "archived tabs remember keyboard selection and preserve the active chat draft" {
+    let s = with_archives(1)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    select_destination(mut s, "now", .None)
+    s.drafts[0].field = Prompt.new("Ordinary draft")
+    toggle_section(mut s, "archived")
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let list = content_id().child("sidebar").child("workspaces")
+    scene.input_with(mut s, .Activate { id: list.child("old-1") }, draw, on)
+    assert is_archive(s) && s.reader.wanted == "archive:main-1" && s.active_draft is .None
+    assert s.files_panel.root.is_empty()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: '2' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert s.reader.wanted == "archive:term-1" && destination_title(s) == "Finished"
+    s.reader.reply = .Some(Reply { route: "archive:term-1", ok: true })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(content_id().child("main").child("archive").child("empty")) is .Some
+    let cmds = ui.Cmds.new<Msg>()
+    navigate(mut s, .Relative { next: true }, mut cmds)
+    assert s.reader.wanted == "archive:side-1"
+    toggle_section(mut s, "archived")
+    assert workspace_rows(s, 1).visible && !workspace_rows(s, 1).shows(1)
+    navigate(mut s, .Sidebar { next: false }, mut cmds)
+    assert s.reader.wanted == "active" && s.active_draft == .Some(0)
+    assert s.drafts[0].field.value() == "Ordinary draft" && s.draft.value() == "Keep me"
+    toggle_section(mut s, "archived")
+    navigate(mut s, .Sidebar { next: true }, mut cmds)
+    assert s.reader.wanted == "archive:main-1" && s.drafts.len() == 1
+    navigate(mut s, .Relative { next: false }, mut cmds)
+    assert s.reader.wanted == "archive:side-1"
+    select_destination(mut s, "now", .None)
+    navigate(mut s, .History { next: false }, mut cmds)
+    assert s.reader.wanted == "archive:side-1"
+}
+
+test "archive admission prevents chat and file actions even with stale writable fields" {
+    let s = with_archives(1)
+    s.navigation.workspaces[1].rename = true
+    s.navigation.workspaces[1].pinnable = true
+    s.navigation.workspaces[1].tabs[1].folder = "tree:1"
+    select_destination(mut s, "old-1", .Some("archive:side-1"))
+    let line = Line { user: false, text: "Earlier answer", detail: "work:side:turn:1" }
+    s.reader.reply = .Some(Reply { route: s.reader.wanted.clone(), ok: true, ticket: "stale", lines: [move line] })
+    switch_draft(mut s)
+    assert s.drafts.is_empty() && !editable(s, .None, .None) && s.files_panel.root.is_empty()
+    toggle_activity(mut s, "work:side:turn:1")
+    assert s.activity.read.wanted.is_empty()
+    change_pin(mut s, "old-1", true)
+    assert s.pin is .None
+    let tabs = 0u64
+    for item in command_catalog(s) {
+        if item.owner == "old-1" {
+            assert item.target is .Tab || item.target is .Adjacent
+            if item.target is .Tab { tabs += 1 }
+        }
+    }
+    assert tabs == 3
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let main = content_id().child("main")
+    assert scene.rect_of(main.child("messages")) is .Some
+    assert scene.rect_of(main.child("draft-0")) is .None
+    assert scene.rect_of(main.child("header").child("inspector")) is .None
+}
+
+test "superseded archive reads cannot replace another tab and a failed page is retryable" {
+    let s = with_archives(1)
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    select_destination(mut s, "old-1", .None)
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(id) && id == "archive:main-1"
+    navigate(mut s, .Number { index: 2 }, mut cmds)
+    assert replies.try_send(Reply { route: "archive:main-1", ok: true }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    assert s.reader.reply is .None
+    assert requests.try_recv() is .Ok(next) && next == "archive:side-1"
+    assert replies.try_send(Reply { route: "archive:side-1", ok: false }) is .Ok
+    pump(mut s.reader, requests, replies, true, mut cmds)
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let retry = content_id().child("main").child("archive").child("retry")
+    scene.input_with(mut s, .Activate { id: retry }, draw, on)
+    assert s.reader.reply is .None && s.reader.wanted == "archive:side-1"
+    pump(mut s.reader, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(again) && again == "archive:side-1"
+}
+
+test "empty archives stay last after a live workspace insertion" {
+    let s = with_archives(1)
+    s.navigation.workspaces[1].home = .None
+    s.navigation.workspaces[1].tabs.clear()
+    select_destination(mut s, "old-1", .None)
+    assert s.reader.wanted.is_empty() && is_archive(s)
+    let next = Workspace { id: "new", name: "New project", project: "Code" }
+    assert insert_workspace(mut s, next, "") == 1
+    assert s.workspace == .Some(2) && s.navigation.workspaces[2].archived
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(content_id().child("main").child("archive").child("empty")) is .Some
+}

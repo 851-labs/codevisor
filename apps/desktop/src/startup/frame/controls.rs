@@ -2,11 +2,26 @@ use super::{Desk, Frame};
 use anyhow::{Result, ensure};
 
 impl Frame {
+    pub(crate) fn uses_snapshot(&self) -> bool {
+        self.bots || self.archive.is_some()
+    }
+
     pub(crate) fn wants_overlay(&self) -> bool {
         self.palette || self.rename
     }
 
     pub(super) fn validate_controls(&self) -> Result<()> {
+        if self.archive.is_some() {
+            ensure!(
+                self.tab.is_none()
+                    && self.file.is_none()
+                    && self.launch.is_none()
+                    && !self.bots
+                    && !self.wants_overlay()
+                    && self.plain_view(),
+                "--tab archive:<pane UUID> requires one archived tab without other controls."
+            );
+        }
         if self.rename {
             let one_tab = self.tab.is_some() != self.file.is_some();
             ensure!(

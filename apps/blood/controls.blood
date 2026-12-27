@@ -240,6 +240,11 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
         if file {
             let reserved: f32 = if can_preview(s) { 93.0 } else { 53.0 }
             file_title(mut v, title, ui.FACE_BOLD, std.num.min(260.0, available - inset - reserved), s.colors.primary)
+        } else if is_archive(s) {
+            v.col("heading", ui.Box { align: .Start }) { mut v =>
+                compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, available - inset, s.colors.title)
+                label(mut v, "subtitle", "Archived", 12.0, ui.FACE_REGULAR, s.colors.secondary_label)
+            }
         } else {
             let color: u32 = if s.workspace is .Some { s.colors.title } else { s.colors.primary }
             compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, available - inset, color)

@@ -36,6 +36,8 @@ if (command === "run")
     effort: frameOptions.effort
   })
 const { values } = parseArgs({ args: options, options: flags })
+if (options.filter((arg) => /^--tab(?:=|$)/.test(arg)).length > 1)
+  throw new Error("Choose one --tab.")
 if (values.attachment && (!values.worktree || values.attachment.length > 10))
   throw new Error("Choose up to ten local --attachment paths with --worktree.")
 if (values.light && values.dark) throw new Error("Choose either --light or --dark.")

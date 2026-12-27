@@ -23,6 +23,8 @@ namespace codevisor
     status: str = ""
     mark: str = ""
     working_since_ms: i64 = 0
+    archived: bool = false
+    archive_rank: u64 = 0
     pinnable: bool = false
     rename: bool = false
     heading: str = ""
@@ -104,7 +106,7 @@ fn opening_title(text: str) -> str {
 fn destination_title(s: State) -> str {
     if s.bots { return "Bots" }
     if s.workspace is .Some(index) {
-        if s.tab is .Some(j) { return s.navigation.workspaces[index].tabs[j].title.clone() }
+        if !is_archive(s) && s.tab is .Some(j) { return s.navigation.workspaces[index].tabs[j].title.clone() }
         return s.navigation.workspaces[index].name.clone()
     }
     if s.opening is .Some(opening) { return opening_title(opening.request.text) }
@@ -154,7 +156,7 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                 last = move key
             }
             if !rows.visible { continue }
-            let current = s.workspace == .Some(i) && s.tab is .None
+            let current = s.workspace == .Some(i) && (rows.archived || s.tab is .None)
             let style = selection(s.colors, mut v, current)
             let badge = !s.navigation.machine.is_empty()
             let room: f32 = if badge { 182.0 } else { 205.0 }
@@ -162,32 +164,50 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                 v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .None })
                 let w = s.navigation.workspaces[i]
                 let status = status_text(w, s.navigation.observed_ms)
-                describe_workspace_row(mut v, w.name, status, w.mark, current)
-                workspace_icon(s, i, mut v)
-                v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
-                    compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_REGULAR, room, s.colors.label)
-                    workspace_subtitle(s.colors, w, status, room, mut v)
+                if w.archived {
+                    v.describe(selection_flags(current), "Archived")
+                    v.describe_click_label(w.name)
+                } else {
+                    describe_workspace_row(mut v, w.name, status, w.mark, current)
                 }
-                if badge {
-                    if s.machine_icon.image.is_none() {
-                        symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, s.colors.subtitle)
-                    } else {
-                        v.image("machine", ui.Size { w: 16.0, h: 16.0 }, s.machine_icon.image)
+                if w.archived {
+                    let faded = v.style(ui.Style { opacity: 0.6 })
+                    v.row("archive", ui.Box { h: .Fill, gap: 7.0, align: .Center, style: faded }) { mut v =>
+                        workspace_label(s, i, room, badge, status, mut v)
                     }
-                    v.describe_image("On ${s.navigation.machine}")
+                } else {
+                    workspace_label(s, i, room, badge, status, mut v)
                 }
             }
             for j in 0..s.navigation.workspaces[i].tabs.len() {
                 if rows.shows(j) { sidebar_tab(s, i, j, mut v) }
             }
         }
+        if more_archives(s) { show_more_archives(s.colors, mut v) }
+    }
+}
+
+priv fn workspace_label(s: State, i: u64, room: f32, badge: bool, status: str, mut v: ui.View<Msg>) {
+    let w = s.navigation.workspaces[i]
+    workspace_icon(s, i, mut v)
+    v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
+        compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_REGULAR, room, s.colors.label)
+        workspace_subtitle(s.colors, w, status, room, mut v)
+    }
+    if badge {
+        if s.machine_icon.image.is_none() {
+            symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, s.colors.subtitle)
+        } else {
+            v.image("machine", ui.Size { w: 16.0, h: 16.0 }, s.machine_icon.image)
+        }
+        v.describe_image("On ${s.navigation.machine}")
     }
 }
 
 fn workspace_icon(s: State, i: u64, mut v: ui.View<Msg>) {
     let w = s.navigation.workspaces[i]
     if indicator(s, w.mark, mut v) { return }
-    if w.home is .Some(home) {
+    if w.home is .Some(home) && (!w.archived || home.kind == "chat" || home.kind == "empty-chat") {
         chat_icon(home, s, mut v)
         return
     }

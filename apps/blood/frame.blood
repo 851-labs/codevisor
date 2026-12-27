@@ -96,6 +96,12 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     if frame.bots is .Some(list) {
         if !bot_frame(mut s, list, frame.page) { return false }
     } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if is_archive(s) {
+        return !frame.palette && !frame.rename && frame.assets.is_empty() && frame.draft.is_empty() &&
+            !frame.opening && !frame.preview && !frame.tools && frame.activity is .None && frame.follow.is_empty() &&
+            frame.folder is .None && frame.info is .None && frame.file is .None && !frame.sidebar_drawer &&
+            frame.above_bottom == 0 && frame.thread.is_empty() && frame.thread_page is .None && frame.lightbox.is_empty()
+    }
     if frame.palette || frame.rename { return prepare_palette(mut s, frame) }
     if !frame.thread.is_empty() || frame.thread_page is .Some {
         if !s.bots || frame.thread.is_empty() { return false }

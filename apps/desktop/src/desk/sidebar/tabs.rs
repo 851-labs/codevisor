@@ -20,6 +20,8 @@ pub(super) struct SidebarTab<'a> {
 }
 
 pub(super) struct WorkspaceTabs<'a> {
+    archived: bool,
+    pub archive_harness: Option<&'a str>,
     pub main: Option<&'a Pane>,
     pub project: &'a str,
     pub side: Vec<SidebarTab<'a>>,
@@ -87,7 +89,9 @@ impl Desk {
 
 impl WorkspaceTabs<'_> {
     pub fn apply_visibility(&mut self, closed: bool, focused: bool) {
-        if closed {
+        if self.archived {
+            self.side.clear();
+        } else if closed {
             self.side.retain(|tab| focused && tab.selected);
         }
     }
@@ -135,8 +139,23 @@ impl<'a> TabIndex<'a> {
             .rfind(|pane| is_primary(ws, pane))
     }
 
+    fn archive_harness(&self, ws: &Workspace) -> Option<&'a str> {
+        if !ws.is_archived {
+            return None;
+        }
+        let id = ws.main_session_id.as_deref()?;
+        let session = self.session(&ws.server_id, id)?;
+        (session.is_archived
+            && session.project_id == ws.project_id
+            && session.workspace_id.as_deref() == Some(&ws.id)
+            && !session.harness_id.is_empty())
+        .then_some(&session.harness_id)
+    }
+
     pub fn tabs(&self, ws: &Workspace, layout: Option<&Layout>) -> WorkspaceTabs<'a> {
         let mut result = WorkspaceTabs {
+            archived: ws.is_archived,
+            archive_harness: self.archive_harness(ws),
             main: None,
             project: self
                 .projects
@@ -337,9 +356,8 @@ mod tests {
     }
 
     #[test]
-    fn archived_tabs_preserve_the_active_split_and_collapse_with_their_group() {
-        let (mut nav, mut layout) = fixture();
-        nav.workspaces[0].is_archived = true;
+    fn active_tabs_preserve_the_active_split_and_collapse_with_their_group() {
+        let (nav, mut layout) = fixture();
         layout.group("file", "side", Direction::Left);
         layout.select("side");
         let index = TabIndex::new(&nav);
@@ -354,6 +372,54 @@ mod tests {
         assert_eq!(tabs.side[0].pane.id, "side");
         tabs.apply_visibility(true, false);
         assert!(tabs.side.is_empty());
+    }
+
+    #[test]
+    fn archive_icon_uses_only_the_matching_archived_main_chat() {
+        let (mut nav, _) = fixture();
+        nav.workspaces[0].is_archived = true;
+        let harness = |nav: &Navigation| {
+            TabIndex::new(nav)
+                .archive_harness(&nav.workspaces[0])
+                .map(str::to_owned)
+        };
+        let main = &mut nav.sessions[0];
+        main.workspace_id = Some("ws".into());
+        main.server_id = Some("server".into());
+        assert_eq!(harness(&nav), None);
+        nav.sessions[0].is_archived = true;
+        assert_eq!(harness(&nav).as_deref(), Some("h"));
+        nav.sessions[0].server_id = Some("guest".into());
+        assert_eq!(harness(&nav), None);
+        nav.sessions[0].server_id = Some("server".into());
+        nav.sessions[0].workspace_id = Some("other".into());
+        assert_eq!(harness(&nav), None);
+        nav.sessions[0].workspace_id = Some("ws".into());
+        nav.sessions.push(nav.sessions[0].clone());
+        assert_eq!(harness(&nav), None);
+    }
+
+    #[test]
+    fn archived_workspace_is_a_single_sidebar_stop_for_every_selected_tab() {
+        let (mut nav, mut layout) = fixture();
+        nav.workspaces[0].is_archived = true;
+        layout.select("term");
+        let index = TabIndex::new(&nav);
+        for closed in [true, false] {
+            for focused in [true, false] {
+                let mut tabs = index.tabs(&nav.workspaces[0], Some(&layout));
+                assert!(
+                    tabs.side
+                        .iter()
+                        .any(|tab| tab.selected && tab.pane.id == "term")
+                );
+                tabs.apply_visibility(closed, focused);
+                assert!(tabs.side.is_empty());
+                assert_eq!(tabs.main.unwrap().id, "main");
+                assert_eq!(tabs.main_selected(focused), focused);
+            }
+        }
+        assert_eq!(layout.focus, "term");
     }
 
     #[test]

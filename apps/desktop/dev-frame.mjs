@@ -71,7 +71,10 @@ export function frameOptions(args, record) {
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
-  if (flags.rename) validateRename(flags, tokens)
+  if (tabs?.some((tab) => tab.startsWith("archive:"))) {
+    validateSingleTab(flags, tokens, "--tab archive:<pane UUID>", archiveFlags)
+  }
+  if (flags.rename) validateSingleTab(flags, tokens, "--rename", renameFlags)
   const palette = paletteRequested(flags)
   const bots = botsRequested(flags)
   const thread = botThread(flags)
@@ -81,7 +84,8 @@ export function frameOptions(args, record) {
   if (models && models.length !== 1) throw new Error("Use --models once.")
   if (models && tabs) throw new Error("--models requires New Chat and cannot be used with --tab.")
   const launch = newChatChoice(values)
-  const file = values.tab?.startsWith("file:") ? values.tab.slice(5) : undefined
+  const target = frameTarget(values.tab)
+  const { file } = target
   const draft = values["draft-stdin"]
   const attachment = draftImage(values, tabs)
   if (
@@ -97,7 +101,7 @@ export function frameOptions(args, record) {
     throw new Error("--draft-stdin requires New Chat or a chat tab.")
   }
   for (const [option, id] of [
-    ["tab", file ?? values.tab],
+    ["tab", target.archive ?? file ?? values.tab],
     ["thread", thread],
     ["worked", values.worked]
   ]) {
@@ -143,7 +147,7 @@ export function frameOptions(args, record) {
       ...(palette ? { palette } : {}),
       ...(values.rename ? { rename: true } : {}),
       ...(thread ? { thread } : {}),
-      ...(file ? { file } : { tab: values.tab }),
+      ...target,
       ...(values.opening ? { opening: true } : {}),
       ...(attachment ? { attachment } : {}),
       ...(values.lightbox ? { lightbox: true } : {}),
@@ -167,6 +171,12 @@ export function frameOptions(args, record) {
   }
 }
 
+function frameTarget(tab) {
+  if (tab?.startsWith("archive:")) return { archive: tab.slice("archive:".length) }
+  if (tab?.startsWith("file:")) return { file: tab.slice("file:".length) }
+  return { tab }
+}
+
 function worktreePort(origin) {
   if (typeof origin !== "string") throw new Error("Invalid worktree origin.")
   const match = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/.exec(origin)
@@ -187,15 +197,16 @@ const overlayFlags = [
   "no-build"
 ]
 
+const archiveFlags = new Set(overlayFlags)
 const renameFlags = new Set([...overlayFlags, "rename"])
 const paletteFlags = new Set([...overlayFlags, "palette", "bots", "harness", "model", "effort"])
 
-function validateRename(flags, tokens) {
-  if (flags.tab?.length !== 1) throw new Error("--rename requires one --tab.")
+function validateSingleTab(flags, tokens, mode, allowed) {
+  if (flags.tab?.length !== 1) throw new Error(`${mode} requires one --tab.`)
   const seen = new Set()
   for (const { kind, name } of tokens) {
     if (kind !== "option") continue
-    if (!renameFlags.has(name)) throw new Error(`--rename cannot be used with --${name}.`)
+    if (!allowed.has(name)) throw new Error(`${mode} cannot be used with --${name}.`)
     if (seen.has(name)) throw new Error(`Use --${name} once.`)
     seen.add(name)
   }

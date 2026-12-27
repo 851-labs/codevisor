@@ -15,7 +15,7 @@ fn workspace_order(nav: Navigation) -> Vec<u64> {
     for id in nav.pinned {
         for i in 0..nav.workspaces.len() {
             let w = nav.workspaces[i]
-            if w.id == id && w.pinnable {
+            if w.id == id && !w.archived && w.pinnable {
                 order.push(i)
                 break
             }
@@ -23,14 +23,14 @@ fn workspace_order(nav: Navigation) -> Vec<u64> {
     }
     for i in 0..nav.workspaces.len() {
         let w = nav.workspaces[i]
-        if !w.pinnable || !has_pin(nav.pinned, w.id) { order.push(i) }
+        if w.archived || !w.pinnable || !has_pin(nav.pinned, w.id) { order.push(i) }
     }
     move order
 }
 
 fn workspace_section(nav: Navigation, i: u64) -> str {
     let w = nav.workspaces[i]
-    if w.pinnable && has_pin(nav.pinned, w.id) { return "pinned" }
+    if !w.archived && w.pinnable && has_pin(nav.pinned, w.id) { return "pinned" }
     w.section.clone()
 }
 
@@ -45,7 +45,7 @@ fn section_title(nav: Navigation, key: str) -> str {
 fn pin_command(s: State, mut items: Vec<CommandChoice>) {
     let .Some(i) = s.workspace else { return }
     let w = s.navigation.workspaces[i]
-    if s.bots || !w.pinnable || w.id.is_empty() || s.pin is .Some { return }
+    if s.bots || w.archived || !w.pinnable || w.id.is_empty() || s.pin is .Some { return }
     let pinned = has_pin(s.navigation.pinned, w.id)
     items.push(CommandChoice {
         group: w.name.clone()
@@ -59,7 +59,7 @@ fn change_pin(mut s: State, id: str, pinned: bool) {
     if s.bots || s.menu != .Closed || s.pin is .Some { return }
     let .Some(i) = s.workspace else { return }
     let w = s.navigation.workspaces[i]
-    if !w.pinnable || id.is_empty() || id != w.id || has_pin(s.navigation.pinned, id) == pinned { return }
+    if w.archived || !w.pinnable || id.is_empty() || id != w.id || has_pin(s.navigation.pinned, id) == pinned { return }
     s.pin = .Some(PinWrite { change: PinChange { id: id.clone(), pinned } })
 }
 

@@ -26,6 +26,7 @@ enum Msg {
     Workspace { id: str, tab: Option<str> }
     Navigate { step: Step }
     ToggleSection { key: str }
+    MoreArchives
     Poll
     CheckChat { generation: u64 }
     Start { revision: u64, ticket: str }
@@ -79,6 +80,7 @@ struct State {
     details_collapsed: bool = false
     sidebar: bool = true
     collapsed: Vec<str> = []
+    archive_limit: u64 = 0
     bots: bool = false
     directory: BotList = BotList {}
     draft: Prompt = Prompt.new("")
@@ -224,6 +226,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Navigate { step } => navigate(mut s, step, mut cmds)
         .ToggleSection { key } => toggle_section(mut s, key)
+        .MoreArchives => if more_archives(s) { s.archive_limit += ARCHIVE_PAGE }
         .Workspace { id, tab } => {
             dismiss_drawer(mut s)
             select_destination(mut s, id, tab)
@@ -328,7 +331,9 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
             } else {
                 header(s, visible, main_width, mut v)
                 if s.workspace is .Some(index) {
-                    if s.tab is .Some(j) && viewing_file(s) {
+                    if is_archive(s) {
+                        archived_view(s, s.navigation.workspaces[index], main_width, mut v)
+                    } else if s.tab is .Some(j) && viewing_file(s) {
                         document_view(s, s.navigation.workspaces[index].tabs[j], main_width, mut v)
                     } else if s.tab is .Some(j) && s.reader.wanted.is_empty() {
                         pane_details(s.navigation.workspaces[index].tabs[j], s, main_width, mut v)

@@ -200,7 +200,7 @@ impl<'a> FrameDesk<'a> {
             self.check()?;
             settled = if ready { settled + 1 } else { 0 };
             if settled >= READY_FRAMES {
-                if spec.bots || spec.wants_overlay() {
+                if spec.uses_snapshot() || spec.wants_overlay() {
                     self.verify_view(app, handle)?;
                 }
                 if spec.wants_overlay() && self.overlay.is_none() {
@@ -225,7 +225,7 @@ impl<'a> FrameDesk<'a> {
             work.tasks += advance.elapsed();
             let delay = frame_delay(ready, pass.elapsed());
             let start = Instant::now();
-            if spec.bots && !ready {
+            if spec.uses_snapshot() && !ready {
                 runtime.block_on(async { tokio::time::sleep(delay).await });
             } else if !delay.is_zero() {
                 std::thread::sleep(delay);

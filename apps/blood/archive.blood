@@ -1,0 +1,69 @@
+namespace codevisor
+
+const ARCHIVE_PAGE: u64 = 10
+
+fn is_archive(s: State) -> bool {
+    !s.bots && s.workspace is .Some(i) && s.navigation.workspaces[i].archived
+}
+
+fn more_archives(s: State) -> bool {
+    if s.archive_limit == 0 || s.bots { return false }
+    for w in s.navigation.workspaces {
+        if w.archived && w.archive_rank > s.archive_limit { return true }
+    }
+    false
+}
+
+fn show_more_archives(colors: Palette, mut v: ui.View<Msg>) {
+    let style = selection(colors, mut v, false)
+    v.row("more-archives", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
+        v.on_click(.MoreArchives)
+        v.describe_click_label("Show More")
+        symbol(mut v, "more", "ellipsis", 13.0, 18.0, colors.secondary_label)
+        label(mut v, "label", "Show More", 13.0, ui.FACE_REGULAR, colors.secondary_label)
+    }
+}
+
+fn archived_tab(w: Workspace, selected: Option<u64>) -> Option<Tab> {
+    if !w.archived { return .None }
+    let tab = if selected is .Some(j) {
+        if j >= w.tabs.len() { return .None }
+        w.tabs[j].clone()
+    } else if w.home is .Some(home) { home.clone() } else { return .None }
+    if !tab.id.starts_with("archive:") || tab.id.len() <= 8 { return .None }
+    .Some(move tab)
+}
+
+fn archived_view(s: State, w: Workspace, width: f32, mut v: ui.View<Msg>) {
+    let selected = archived_tab(w, s.tab)
+    if selected is .Some(tab) && s.reader.wanted == tab.id {
+        if s.reader.reply is .None {
+            reader_status(s.colors, "Loading workspace…", mut v)
+            return
+        }
+        if tab.kind == "chat" && s.reader.reply is .Some(page) && page.ok && page.route == tab.id && !page.lines.is_empty() {
+            conversation(s, width, mut v)
+            return
+        }
+    }
+    v.col("archive", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        let colors = s.colors
+        if selected is .Some(tab) {
+            if !(s.reader.reply is .Some(page) && page.ok && page.route == tab.id && s.reader.wanted == tab.id) {
+                empty_state(colors, mut v, "rectangle.on.rectangle.slash", "Workspace Unavailable", "This workspace is no longer available on its machine.", width)
+                let again = Msg.Workspace { id: w.id.clone(), tab: if s.tab is .Some { .Some(tab.id.clone()) } else { .None } }
+                sheet_button(colors, "retry", "Retry", 96.0, false, move again, mut v)
+            } else if tab.kind == "empty-chat" || tab.kind == "chat" {
+                empty_state(colors, mut v, "bubble.left.and.exclamationmark.bubble.right", "No Chat History", "This chat has nothing to show.", width)
+            } else if tab.kind == "terminal" {
+                empty_state(colors, mut v, "terminal", "Terminal Ended", "This terminal ended when the workspace was archived.", width)
+            } else if tab.kind == "empty-tab" {
+                empty_state(colors, mut v, "rectangle.dashed", "Empty Tab", "Nothing was open in this tab.", width)
+            } else {
+                empty_state(colors, mut v, "archivebox", tab.title, "Restore the workspace to open this tab.", width)
+            }
+        } else {
+            empty_state(colors, mut v, "rectangle.dashed", "No Tabs", "This workspace had no tabs open when it was archived.", width)
+        }
+    }
+}

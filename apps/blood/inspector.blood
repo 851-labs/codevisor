@@ -38,6 +38,7 @@ priv fn selected_root(s: State) -> str {
         return "bot:${s.directory.selected}"
     }
     let .Some(i) = s.workspace else { return "" }
+    if s.navigation.workspaces[i].archived { return "" }
     if s.tab is .Some(j) { return s.navigation.workspaces[i].tabs[j].folder.clone() }
     if s.navigation.workspaces[i].home is .Some(home) { return home.folder.clone() }
     ""

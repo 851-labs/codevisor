@@ -163,6 +163,9 @@ impl Desk {
                     .min_w_0()
                     .text_size(px(if controls.is_some() { 13.5 } else { 15. }))
                     .when(controls.is_none(), |title| title.pb(px(1.)))
+                    .when(self.archived(), |title| {
+                        title.flex().flex_col().line_height(px(18.))
+                    })
                     .when(
                         self.workspace().is_some() && controls.is_none() && !cx.theme().is_dark(),
                         |title| title.text_color(gpui::black().opacity(0.7)),
@@ -182,6 +185,16 @@ impl Desk {
                                 })
                                 .child(title),
                         )
+                    })
+                    .when(self.archived(), |d| {
+                        d.child(
+                            div()
+                                .text_color(desktop_ui::material::secondary(cx))
+                                .text_size(px(12.))
+                                .line_height(px(15.))
+                                .font_weight(FontWeight::NORMAL)
+                                .child("Archived"),
+                        )
                     }),
             )
             .children(header)
@@ -198,29 +211,6 @@ impl Desk {
                 let d = d.children(self.bot_call_controls(cx));
                 d
             })
-            .when_some(
-                self.workspace()
-                    .filter(|ws| ws.is_archived)
-                    .and_then(|ws| self.restore_target(&ws.id, cx)),
-                |d, edit| {
-                    d.child(
-                        crate::controls::pill("restore-workspace", "Restore workspace", cx)
-                            .map(|d| keyboard_button(d, cx))
-                            .map(desktop_ui::titlebar_control)
-                            .child("Restore workspace")
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                if this
-                                    .workspace()
-                                    .is_some_and(|ws| ws.id == edit.workspace.id)
-                                    && this.visible
-                                    && !this.modal_open()
-                                {
-                                    this.restore_workspace(edit.clone(), w, cx);
-                                }
-                            })),
-                    )
-                },
-            )
             .when(
                 !self.docked_inspector() && self.workspace().is_some() && !self.archived(),
                 |d| d.child(self.inspector_toggle(cx)),

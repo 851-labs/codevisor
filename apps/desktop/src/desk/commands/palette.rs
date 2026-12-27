@@ -14,6 +14,7 @@ mod refresh;
 pub(super) enum Target {
     Command(Command),
     Pin(crate::desk::sidebar::WorkspacePin),
+    Restore(Box<crate::desk::workspace::WorkspaceEdit>),
     Rename(String),
     RenameChat(String),
     Inspector(InspectorTab),
@@ -37,7 +38,7 @@ impl Target {
     fn supported_on_runner(&self) -> bool {
         match self {
             Self::Command(command) => command.supported_on_runner(),
-            Self::Rename(_) | Self::Pane(..) => false,
+            Self::Restore(_) | Self::Rename(_) | Self::Pane(..) => false,
             Self::Inspector(tab) => tab.supported_on_runner(),
             Self::Pin(_)
             | Self::RenameChat(_)
@@ -217,6 +218,14 @@ impl Desk {
                     pin.activate(self, window, cx);
                 }
             }
+            Target::Restore(edit) => {
+                if self
+                    .workspace()
+                    .is_some_and(|ws| ws.id == edit.workspace.id)
+                {
+                    self.restore_workspace((**edit).clone(), window, cx);
+                }
+            }
             Target::RenameChat(id) => self.rename_chat(id, window, cx),
             Target::Rename(id) => {
                 if self.nav.workspace(id).is_some_and(|ws| !ws.is_archived) {
@@ -368,8 +377,12 @@ mod tests {
             Target::Command(Command::Archive),
             Target::Workspace("docs".into()),
             Target::Command(Command::CloseTab),
+            Target::Restore(Box::new(
+                crate::desk::workspace::WorkspaceEdit::archived_sample(),
+            )),
         ];
-        for index in [0, 1, 3] {
+        assert!(!targets[4].supported_on_runner());
+        for index in [0, 1, 3, 4] {
             assert!(Target::selected(&targets, &Pick::Selected(index), true).is_some());
             assert!(Target::selected(&targets, &Pick::Selected(index), false).is_none());
         }

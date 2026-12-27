@@ -1,4 +1,4 @@
-use gpui::{App, BoxShadow, Div, ElementId, Hsla, black, prelude::*, px, rgb, white};
+use gpui::{App, BoxShadow, Div, ElementId, Hsla, SharedString, black, prelude::*, px, rgb, white};
 use gpui_component::{
     ActiveTheme, Sizable,
     button::{Button, ButtonCustomVariant, ButtonVariants},
@@ -105,6 +105,42 @@ pub fn message_bubble<T: Styled>(body: T, cx: &App) -> T {
         .py(px(8.))
         .rounded(px(16.))
         .bg(cx.theme().foreground.opacity(0.08))
+}
+
+pub fn empty_state(
+    title: impl Into<SharedString>,
+    description: &'static str,
+    glyph: crate::SystemIcon,
+    cx: &App,
+) -> Div {
+    let secondary = if cx.theme().is_dark() {
+        secondary(cx)
+    } else {
+        black().opacity(0.43)
+    };
+    crate::column()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .px(px(18.))
+        .pb(px(17.))
+        .text_center()
+        .text_size(px(15.))
+        .line_height(px(20.))
+        .text_color(secondary)
+        .child(glyph.color(secondary.opacity(0.75)))
+        .child(
+            gpui::div()
+                .mt(px(22.))
+                .mb(px(5.))
+                .max_w_full()
+                .truncate()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+        .child(gpui::div().w_full().max_w(px(320.)).child(description))
 }
 
 pub fn conversation_name(title: String, cx: &App) -> Div {

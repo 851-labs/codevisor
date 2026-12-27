@@ -180,7 +180,12 @@ impl WorkspaceRow<'_> {
             archived: workspace.is_archived,
             ..Default::default()
         }
-        .render(format!("workspace-{id}"), selected, self.mark(cx), cx)
+        .render(
+            format!("workspace-{id}"),
+            selected,
+            self.mark(tabs.archive_harness, cx),
+            cx,
+        )
         .when_some(self.status, |line, status| {
             line.aria_description(status.title())
         })
@@ -189,15 +194,15 @@ impl WorkspaceRow<'_> {
         })
     }
 
-    fn mark(&self, cx: &App) -> gpui::AnyElement {
+    fn mark(&self, archive_harness: Option<&str>, cx: &App) -> gpui::AnyElement {
+        if let Some(harness) = archive_harness {
+            return desktop_icons::chat(harness);
+        }
         match self.activity.leading_icon(self.status) {
             LeadingIcon::Symbol(status) => status.icon().color(status.color(cx)).into_any_element(),
             LeadingIcon::Indicator(indicator) => Desk::chat_indicator(indicator, cx),
             LeadingIcon::Harness(id) => desktop_icons::chat(id),
             LeadingIcon::WorkingTerminal => super::rows::starting(cx),
-            LeadingIcon::Workspace if self.workspace.is_archived => LEADING
-                .symbol("archivebox", IconName::Archive)
-                .into_any_element(),
             LeadingIcon::Workspace => LEADING
                 .symbol("square.grid.2x2.fill", IconName::Grid2x2)
                 .into_any_element(),

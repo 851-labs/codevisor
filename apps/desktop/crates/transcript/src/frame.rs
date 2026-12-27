@@ -1,9 +1,49 @@
 use super::{Kind, Line, Row, TranscriptPane, bot_thread::Page};
 use anyhow::{Context as _, Result, ensure};
+use desktop_core::Client;
 use gpui::{Context, EntityId, Window, px};
 use std::{cell::OnceCell, sync::Arc};
 
 impl TranscriptPane {
+    pub fn prepare_archive_frame(
+        &mut self,
+        client: &Client,
+        session: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        ensure!(
+            self.client.is_worktree_preview()
+                && self.client.verified_server_id().is_some()
+                && self.client.connection_id() == client.connection_id()
+                && self.session_id == session
+                && self.host.is_none()
+                && self.conversation.is_none()
+                && self.subagent.is_none()
+                && matches!(self.bot_thread, Page::Conversation),
+            "Expected the selected worktree archive reader."
+        );
+        ensure!(
+            self.connection.is_none() && self.errors.is_empty(),
+            "Could not load the archived conversation."
+        );
+        if !self.has_snapshot() || !self.pending.is_empty() {
+            return Ok(false);
+        }
+        ensure!(
+            self.history.turns.iter().all(|turn| {
+                turn.item.session_id.eq_ignore_ascii_case(session)
+                    && turn.item.unavailable.is_empty()
+            }) && self
+                .rows
+                .iter()
+                .filter_map(Line::message)
+                .any(|row| row.kind != Kind::Older),
+            "The archived chat has no verified message history to display."
+        );
+        self.frame_tail_ready(window, cx)
+    }
+
     pub fn prepare_bot_thread_frame(
         &mut self,
         session: &str,
@@ -104,6 +144,10 @@ impl TranscriptPane {
                 }),
             "The requested thread history is unavailable."
         );
+        self.frame_tail_ready(window, cx)
+    }
+
+    fn frame_tail_ready(&mut self, window: &Window, cx: &mut Context<Self>) -> Result<bool> {
         if !self.focus.is_rendered(window) || !self.prepare_frame(None, false, 0, cx)? {
             return Ok(false);
         }
@@ -253,6 +297,81 @@ fn activity<'a>(rows: &'a [Line], item: &str) -> Result<&'a Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        api::Item,
+        feed::Update,
+        model::{History, Turn},
+    };
+    use gpui::{App, TestAppContext};
+    use serde_json::json;
+
+    fn worktree() -> Client {
+        let client = Client::read_only_worktree(1375, 27, "boot".into()).unwrap();
+        let machine = serde_json::from_value(json!({
+            "id":"desk", "machineId":"install", "name":"Studio", "version":"1", "platform":"linux"
+        }))
+        .unwrap();
+        client.bind_local(&machine).unwrap();
+        client
+    }
+
+    fn history(session: &str) -> Update {
+        let item = Item {
+            id: "prompt".into(),
+            session_id: session.into(),
+            role: "user".into(),
+            text: "Read the saved conversation".into(),
+            ..Default::default()
+        };
+        Update::History(History {
+            turns: vec![Arc::new(Turn::new(item))],
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn archived_frames_wait_for_the_selected_sessions_loaded_and_visible_history() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let mut app = TestAppContext::single();
+        app.update(|cx| {
+            gpui_component::init(cx);
+            let defaults = include_str!("../../../dimensions.json");
+            cx.set_global(serde_json::from_str::<desktop_ui::Dimensions>(defaults).unwrap());
+        });
+        let session = "7267a7f6-83cf-485b-b134-e5c41b88da77";
+        let client = worktree();
+        let (view, cx) = app.add_window_view(|window, cx| {
+            TranscriptPane::archived(client.clone(), session.into(), window, cx)
+        });
+        let ready = |client: &Client, session: &str, window: &Window, cx: &mut App| {
+            view.update(cx, |pane, cx| {
+                pane.prepare_archive_frame(client, session, window, cx)
+            })
+        };
+        cx.update(|window, cx| {
+            assert!(!ready(&client, session, window, cx).unwrap());
+            for invalid in [Update::History(History::default()), history("other")] {
+                view.update(cx, |pane, cx| pane.receive(invalid, cx));
+                assert!(ready(&client, session, window, cx).is_err());
+            }
+
+            view.update(cx, |pane, cx| pane.receive(history(session), cx));
+            assert!(!ready(&client, session, window, cx).unwrap());
+            window.refresh();
+            window.draw(cx).clear(cx);
+            assert!(ready(&client, session, window, cx).unwrap());
+            assert!(ready(&worktree(), session, window, cx).is_err());
+            assert!(ready(&client, "other", window, cx).is_err());
+
+            view.update(cx, |pane, cx| {
+                pane.receive(Update::Connection(Some("offline".into())), cx)
+            });
+            assert!(ready(&client, session, window, cx).is_err());
+        });
+    }
 
     #[test]
     fn reading_distance_is_relative_to_the_latest_measured_bottom() {

@@ -139,6 +139,17 @@ pub(in crate::desk) struct WorkspaceEdit {
 }
 
 impl WorkspaceEdit {
+    #[cfg(test)]
+    pub(in crate::desk) fn archived_sample() -> Self {
+        Self {
+            workspace: crate::desk::archived::archived_helper()
+                .workspaces
+                .remove(1),
+            machine: "Local".into(),
+            bot: Some("primary".into()),
+        }
+    }
+
     pub(in crate::desk) fn matches(&self, host: &Desk, cx: &gpui::App) -> bool {
         host.editable_workspace(&self.workspace.id, cx)
             .is_some_and(|next| self.same_target(&next))

@@ -54,12 +54,14 @@ pub(crate) struct Frame {
     pub palette: bool,
     #[serde(default)]
     pub rename: bool,
-    #[serde(default, deserialize_with = "thread_id")]
+    #[serde(default, deserialize_with = "target_uuid")]
     pub thread: Option<uuid::Uuid>,
     #[serde(skip)]
     pub thread_reader: OnceCell<gpui::EntityId>,
     pub tab: Option<uuid::Uuid>,
     pub file: Option<uuid::Uuid>,
+    #[serde(default, deserialize_with = "target_uuid")]
+    pub archive: Option<uuid::Uuid>,
     #[serde(default)]
     pub models: bool,
     #[serde(default)]
@@ -100,7 +102,7 @@ impl EventCursor {
     fn verify(self, expected: u64) -> Result<()> {
         ensure!(
             self.cursor == expected,
-            "The worktree changed while loading Bots. Capture the frame again."
+            "The worktree changed during capture. Capture the frame again."
         );
         Ok(())
     }
@@ -118,11 +120,11 @@ fn draft_text<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Strin
     String::deserialize(input).map(Some)
 }
 
-fn thread_id<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<uuid::Uuid>, D::Error> {
+fn target_uuid<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<uuid::Uuid>, D::Error> {
     let value = String::deserialize(input)?;
     let id = uuid::Uuid::try_parse(&value).map_err(serde::de::Error::custom)?;
     if !value.eq_ignore_ascii_case(&id.to_string()) {
-        return Err(serde::de::Error::custom("Expected a UUID for --thread."));
+        return Err(serde::de::Error::custom("Expected a hyphenated UUID."));
     }
     Ok(Some(id))
 }
@@ -133,7 +135,7 @@ pub fn render() -> Result<()> {
     let runtime = spec.runtime()?;
     let connection = runtime.block_on(spec.connection())?;
     let client = connection.client.clone();
-    let navigation = if spec.bots {
+    let navigation = if spec.uses_snapshot() {
         Some(runtime.block_on(verified_navigation(client.clone(), &connection.machine))?)
     } else {
         None
@@ -157,7 +159,7 @@ pub fn render() -> Result<()> {
                 client
                     .get::<EventCursor>("/v1/events/cursor")
                     .await
-                    .context("Cannot confirm the worktree revision for Bots.")?
+                    .context("Cannot confirm the worktree revision.")?
                     .verify(expected)?;
             }
             client
@@ -170,7 +172,7 @@ pub fn render() -> Result<()> {
 
 impl Frame {
     fn runtime(&self) -> Result<Runtime> {
-        if self.bots {
+        if self.uses_snapshot() {
             return Ok(Builder::new_current_thread().enable_all().build()?);
         }
         Ok(Builder::new_multi_thread()
@@ -390,9 +392,9 @@ impl Frame {
             });
             let observed = FrameDesk::observe(view.clone(), self, cx);
             let setup = match navigation {
-                Some(nav) => {
-                    view.update(cx, |desk, cx| desk.begin_bots_frame(self, nav, window, cx))
-                }
+                Some(nav) => view.update(cx, |desk, cx| {
+                    desk.begin_snapshot_frame(self, nav, window, cx)
+                }),
                 None => Ok(()),
             };
             desk = Some(setup.map(|_| observed));

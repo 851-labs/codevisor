@@ -54,7 +54,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
     }
     for i in workspace_order(s.navigation) {
         let w = s.navigation.workspaces[i]
-        if w.id.is_empty() { continue }
+        if w.archived || w.id.is_empty() { continue }
         items.push(CommandChoice {
             group: "Go to Workspace", title: w.name.clone(), glyph: "square.grid.2x2.fill"
             detail: if w.project != w.name { w.project.clone() } else { "" }
@@ -129,7 +129,8 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
     }
     for n in 0..count {
         let home = n < first
-        let title = if home { w.name.clone() } else { w.tabs[n - first].title.clone() }
+        let title = if home && w.archived && w.home is .Some(main) { main.title.clone() }
+            else if home { w.name.clone() } else { w.tabs[n - first].title.clone() }
         let route = if home { "" } else { w.tabs[n - first].id.clone() }
         if !home && route.is_empty() { continue }
         items.push(CommandChoice {

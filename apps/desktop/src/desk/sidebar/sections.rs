@@ -77,7 +77,7 @@ impl Desk {
         self.resume_sections(cx);
     }
 
-    fn load_sections(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_sections(&mut self, cx: &mut Context<Self>) {
         let client = self.client.clone();
         self.sections.refresh_pending = false;
         self.sections.read = Some(run(

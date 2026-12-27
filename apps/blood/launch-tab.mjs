@@ -1,13 +1,25 @@
+import { validId } from "./records.mjs"
+
 export function selectedTab(values, navigation) {
   if (!values.worktree || !values.tab)
     throw new Error("Choose a worktree tab with --worktree --tab")
-  const candidates = navigation.workspaces
-    .flatMap((workspace) => [workspace.home, ...workspace.tabs])
-    .filter((tab) => tab?.id === values.tab)
-  const [tab] = candidates
-  if (candidates.length !== 1 || !["file", "chat"].includes(tab.kind ?? "chat"))
+  const candidates = navigation.workspaces.flatMap((workspace) =>
+    [workspace.home, ...workspace.tabs]
+      .filter((tab) => tab?.id === values.tab)
+      .map((tab) => ({ tab, archived: workspace.archived === true }))
+  )
+  if (candidates.length !== 1) throw new Error("Choose one active chat or file, or an archived tab")
+  const [{ tab, archived }] = candidates
+  if (archived !== values.tab.startsWith("archive:")) throw new Error("This tab is unavailable")
+  if (archived) {
+    if (
+      !validId(tab.id.slice(8)) ||
+      !["chat", "empty-chat", "empty-tab", "terminal", "closed"].includes(tab.kind)
+    )
+      throw new Error("Choose an archived tab")
+  } else if (!["file", "chat"].includes(tab.kind ?? "chat"))
     throw new Error("Choose one active chat or file")
-  if (tab.kind === "file" && values.attachment)
+  if ((tab.kind === "file" || archived) && values.attachment)
     throw new Error("Attachments need a visible composer.")
   return tab
 }

@@ -27,6 +27,7 @@ fn symbol(icon: I, title: &str) -> Symbol {
         I::PinOff => "pin.slash",
         I::Pencil => "pencil",
         I::Archive => "archivebox",
+        I::ArchiveRestore => "arrow.uturn.backward",
         I::SquarePen => "square.and.pencil",
         I::Bot if title == "New Bot…" => return Symbol::NewBot,
         I::FolderPlus => "folder.badge.plus",

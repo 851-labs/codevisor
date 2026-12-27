@@ -12,14 +12,21 @@ impl Reveal {
     }
 
     pub(super) fn update(&self, scroll: &ScrollHandle, selected: Option<usize>) {
-        let target = self.target(selected, |old| {
-            scroll
-                .bounds_for_item(old)
-                .is_some_and(|item| visible(scroll.bounds(), item, scroll.offset().y))
-        });
+        let target = self.target(selected, |old| row_visible(scroll, old));
         if let Some(index) = target {
             scroll.scroll_to_item(index);
         }
+    }
+
+    #[cfg(all(
+        debug_assertions,
+        feature = "ui-frames",
+        any(target_os = "macos", target_os = "linux")
+    ))]
+    pub(super) fn selected_visible(&self, scroll: &ScrollHandle) -> bool {
+        self.previous
+            .get()
+            .is_some_and(|index| row_visible(scroll, index))
     }
 
     fn target(
@@ -30,6 +37,12 @@ impl Reveal {
         let previous = self.previous.replace(selected);
         selected.filter(|_| previous.is_none_or(was_visible))
     }
+}
+
+fn row_visible(scroll: &ScrollHandle, index: usize) -> bool {
+    scroll
+        .bounds_for_item(index)
+        .is_some_and(|item| visible(scroll.bounds(), item, scroll.offset().y))
 }
 
 fn visible(viewport: Bounds<Pixels>, row: Bounds<Pixels>, offset: Pixels) -> bool {

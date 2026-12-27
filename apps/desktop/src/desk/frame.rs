@@ -1,21 +1,18 @@
+mod archive;
 mod bots;
 mod conversation;
 mod inspector;
 mod palette;
+mod snapshot;
 
 use super::{Content, Desk, Destination, panels::Side};
-use crate::{
-    shell::Routes,
-    startup::frame::{Frame, FrameOverlay, FramePalette},
-};
+use crate::startup::frame::{Frame, FrameOverlay, FramePalette};
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::FrameDraft;
-use desktop_core::{
-    Client,
-    navigation::{Machine, Navigation, Workspace},
-};
+use desktop_core::navigation::{Navigation, Pane, Session, Workspace};
 use gpui::{App, Context, Window};
 use gpui_component::WindowExt;
+use snapshot::worktree_routes;
 use std::path::{Component, Path};
 use uuid::Uuid;
 
@@ -35,13 +32,21 @@ impl Desk {
             if !self.frame_overlay_visible(overlay, window, cx)? {
                 return Ok(false);
             }
-        } else if spec.bots || (spec.wants_overlay() && self.visible) {
+        } else if spec.uses_snapshot() || (spec.wants_overlay() && self.visible) {
             ensure!(
                 self.frame_unobscured(window, cx),
                 "The requested view is obscured."
             );
         }
-        let ready = if spec.bots {
+        if spec.uses_snapshot() {
+            self.verify_frame_snapshot(spec)?;
+            if !self.reload.is_closed() || !self.focus.is_rendered(window) {
+                return Ok(false);
+            }
+        }
+        let ready = if let Some(id) = spec.archive {
+            self.archive_frame_ready(spec, id, window, cx)?
+        } else if spec.bots {
             self.bots_frame_ready(spec, window, cx)? && self.bot_draft_ready(draft, window, cx)?
         } else {
             self.frame_content_ready(spec, draft, window, cx)?
@@ -163,26 +168,16 @@ impl Desk {
     }
 }
 
-fn worktree_routes(client: &Client, machine: &Machine) -> Result<Routes> {
-    ensure!(
-        client.is_worktree_preview()
-            && client.verified_server_id() == Some(machine.id.as_str())
-            && client.machine_scope(machine).is_some(),
-        "Expected the verified worktree machine."
-    );
-    Ok(Routes {
-        local: Some(client.clone()),
-        peers: vec![(machine.id.clone(), client.clone())],
-        ..Default::default()
-    })
-}
-
-fn file_destination(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destination> {
-    let pane = one(nav
+fn worktree_pane(nav: &Navigation, id: Uuid) -> Result<&Pane> {
+    one(nav
         .panes
         .iter()
         .filter(|pane| Uuid::try_parse(&pane.id).ok() == Some(id)))
-    .context("Expected one matching worktree pane.")?;
+    .context("Expected one matching worktree pane.")
+}
+
+fn file_destination(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destination> {
+    let pane = worktree_pane(nav, id)?;
     ensure!(
         pane.provider_id == "codevisor"
             && pane.pane_type == "file"
@@ -193,7 +188,7 @@ fn file_destination(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destina
                 .is_none_or(|v| v == machine),
         "Choose a local file tab."
     );
-    let ws = workspace(nav, machine, Some(&pane.workspace_id))?;
+    let ws = active_workspace(nav, machine, &pane.workspace_id)?;
     let checkout = |id: &str| {
         one(nav
             .checkouts
@@ -257,8 +252,13 @@ fn regular_document(path: &Path) -> std::io::Result<bool> {
     Ok(meta.is_file() && meta.nlink() == 1 && meta.len() <= 128 * 1024)
 }
 
-fn workspace<'a>(nav: &'a Navigation, machine: &str, id: Option<&str>) -> Result<&'a Workspace> {
-    let id = id.context("Missing workspace for the selected tab.")?;
+fn active_workspace<'a>(nav: &'a Navigation, machine: &str, id: &str) -> Result<&'a Workspace> {
+    let ws = ordinary_workspace(nav, machine, id)?;
+    ensure!(!ws.is_archived, "Expected an active worktree workspace.");
+    Ok(ws)
+}
+
+fn ordinary_workspace<'a>(nav: &'a Navigation, machine: &str, id: &str) -> Result<&'a Workspace> {
     let ws = one(nav
         .workspaces
         .iter()
@@ -270,25 +270,31 @@ fn workspace<'a>(nav: &'a Navigation, machine: &str, id: Option<&str>) -> Result
         .iter()
         .filter(|p| p.id.eq_ignore_ascii_case(&ws.project_id)));
     ensure!(
-        !ws.is_archived
-            && ws.server_id == machine
-            && project.is_some_and(|p| p.id == ws.project_id && !p.is_bot),
-        "Expected an active, ordinary worktree workspace."
+        ws.server_id == machine && project.is_some_and(|p| p.id == ws.project_id && !p.is_bot),
+        "Expected an ordinary workspace on the worktree machine."
     );
     Ok(ws)
 }
 
-fn destination(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destination> {
-    let session = one(nav
+fn worktree_chat(nav: &Navigation, id: Uuid) -> Result<&Session> {
+    one(nav
         .sessions
         .iter()
         .filter(|s| Uuid::try_parse(&s.id).ok() == Some(id)))
-    .context("Expected one matching worktree chat.")?;
+    .context("Expected one matching worktree chat.")
+}
+
+fn destination(nav: &Navigation, machine: &str, id: Uuid) -> Result<Destination> {
+    let session = worktree_chat(nav, id)?;
     ensure!(
         !session.is_archived && session.server_id.as_deref() == Some(machine),
         "The chat is archived or belongs to another machine."
     );
-    let workspace = workspace(nav, machine, session.workspace_id.as_deref())?;
+    let workspace_id = session
+        .workspace_id
+        .as_deref()
+        .context("Missing workspace for the selected tab.")?;
+    let workspace = active_workspace(nav, machine, workspace_id)?;
     ensure!(
         workspace.project_id == session.project_id,
         "The selected chat moved to another project."
@@ -356,30 +362,6 @@ mod tests {
             "panes":[{"id":"page","workspaceId":"w","providerId":"codevisor","paneType":"chat",
                 "title":"Tab","resourceKind":"session","resourceId":Uuid::nil(),"revision":1,"createdAt":"1"}]
         })).unwrap()
-    }
-
-    #[test]
-    fn frames_route_only_the_bound_read_only_worktree_installation() {
-        let mut machine: Machine = serde_json::from_value(json!({
-            "id":"dev", "machineId":"installation", "name":"Studio", "version":"1", "platform":"linux"
-        })).unwrap();
-        let preview = Client::read_only_worktree(1375, 27, "boot".into()).unwrap();
-        assert!(worktree_routes(&preview, &machine).is_err());
-        preview.bind_local(&machine).unwrap();
-        let routes = worktree_routes(&preview, &machine).unwrap();
-        assert_eq!(routes.peers.len(), 1);
-        assert!(routes.approved("dev", &preview));
-        assert!(routes.lookup("dev").unwrap().is_worktree_preview());
-        assert_eq!(
-            routes.local.unwrap().connection_id(),
-            preview.connection_id()
-        );
-
-        let writable = Client::worktree(1375, 27, "boot".into()).unwrap();
-        writable.bind_local(&machine).unwrap();
-        assert!(worktree_routes(&writable, &machine).is_err());
-        machine.machine_id = Some("replacement".into());
-        assert!(worktree_routes(&preview, &machine).is_err());
     }
 
     #[test]
