@@ -89,7 +89,11 @@ The panel is read-only by default. Run `node apps/blood/dev.mjs run --worktree -
 
 ## Start or continue a development chat
 
-Run `node apps/blood/dev.mjs run --worktree --live` to permit workspace renames and sending messages and attachments to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
+Run `node apps/blood/dev.mjs run --worktree --live` to permit workspace renames, archiving, restoring and sending messages and attachments to a real harness. Optionally add `--tab "$SESSION_ID"` to start in a particular local chat. Only use trusted development projects. Sending can start real work in the selected checkout.
+
+Use Command-Shift-A or **Archive Workspace** in Command-K on an eligible local workspace. Choose **Restore Workspace** from Command-K while viewing an archive. Both actions require review. Return and Escape cancel. Archiving closes terminals and may remove a managed worktree and its branch. Copy any Git-ignored files you need elsewhere first. Restore cannot recover those files.
+
+Blood currently supports an ordinary local workspace with one verified checkout and no attached agents. Send or save unsent edits elsewhere and wait for chats to finish before archiving. If the change is unconfirmed, check the workspace before trying again. Blood never retries it automatically.
 
 In New Chat, choose a model and optionally a reasoning level. You can also pass `--harness <id> --model <id>` and optional `--effort <id>` to start with those choices. Choose an existing local project to work in its project directory, or leave No project selected to create a scratch folder. Blood verifies the chosen configuration in that directory before creating the workspace. You can type a follow-up during setup. Retry keeps the original identifiers if a creation response is lost. A successful creation adds a real workspace to the sidebar.
 
@@ -127,6 +131,8 @@ mkdir -p tmp/evidence
 node apps/blood/dev.mjs frame --output tmp/evidence/new.png
 node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply.png
 ```
+
+Add `--archive` to a worktree frame with a selected eligible tab to show its Archive or Restore confirmation. Frames can only request a review. They cannot submit it.
 
 Capture the focused name field with `frame --worktree --tab "$SESSION_ID" --rename` and a fresh `--output` path. A file pane ID with the `file:` prefix also works. A frame can show live commands and dialogs without submitting edits.
 

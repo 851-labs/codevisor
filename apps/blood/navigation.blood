@@ -14,6 +14,7 @@ namespace codevisor
     folder: str = ""
     preview: bool = false
     temporary: bool = false
+    previous: str = ""
 }
 @derive(std.Json) struct Workspace {
     id: str
@@ -27,6 +28,7 @@ namespace codevisor
     archive_rank: u64 = 0
     pinnable: bool = false
     rename: bool = false
+    archive_control: bool = false
     heading: str = ""
     section: str = ""
     home: Option<Tab> = .None

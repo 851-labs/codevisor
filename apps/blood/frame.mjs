@@ -19,6 +19,7 @@ export const frameOptions = {
   models: { type: "boolean" },
   palette: { type: "boolean", multiple: true },
   rename: { type: "boolean", multiple: true },
+  archive: { type: "boolean", multiple: true },
   bots: { type: "boolean", multiple: true },
   thread: { type: "string", multiple: true },
   harnesses: { type: "boolean", multiple: true },
@@ -120,12 +121,12 @@ function singleFlag(value) {
   return value.length === 1 && value[0] === true
 }
 
-function validateRename(values) {
-  if (!singleFlag(values.rename) || !singleFlag(values.worktree) || !values.tab)
-    throw new Error("Use --rename once with --worktree and --tab.")
-  const allowed = new Set([...sharedFlags, "no-build", "tab", "rename"])
+function validateAction(values, action) {
+  if (!singleFlag(values[action]) || !singleFlag(values.worktree) || !values.tab)
+    throw new Error("Use --" + action + " once with --worktree and --tab.")
+  const allowed = new Set([...sharedFlags, "no-build", "tab", action])
   const conflict = Object.keys(values).find((flag) => !allowed.has(flag) && values[flag] != null)
-  if (conflict) throw new Error(`--rename cannot be used with --${conflict}.`)
+  if (conflict) throw new Error(`--${action} cannot be used with --${conflict}.`)
 }
 
 function validatePalette(values) {
@@ -226,7 +227,26 @@ export async function frameData(values, navigation, open, input = process.stdin)
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
   }
-  if (values.tab?.startsWith("archive:")) {
+  if (values.archive) {
+    validateAction(values, "archive")
+    const tab = selectedTab(values, navigation)
+    const row = navigation.workspaces.find(
+      (entry) => entry.archive_control && (entry.home === tab || entry.tabs.includes(tab))
+    )
+    if (!row) throw new Error("Archive review unavailable.")
+    const review = await open("@archive-review:" + row.id)
+    if (
+      !review?.ok ||
+      review.route !== "@archive" ||
+      review.key !== row.id ||
+      review.archived !== !!row.archived ||
+      review.name !== row.name ||
+      review.delivery !== "review" ||
+      review.ticket !== "read-only"
+    )
+      throw new Error("Unverified archive review.")
+    frame.archive = review
+  } else if (values.tab?.startsWith("archive:")) {
     const allowed = new Set([...sharedFlags, "no-build", "tab"])
     if (
       !singleFlag(values.worktree) ||
@@ -235,7 +255,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
       throw new Error("Open a read-only archived tab with --worktree and --tab alone.")
   }
   if (values.rename) {
-    validateRename(values)
+    validateAction(values, "rename")
     const tab = selectedTab(values, navigation)
     if (
       !navigation.workspaces.some(
@@ -426,7 +446,7 @@ export async function publishFrame(output, verify, render) {
 }
 
 export async function renderFrame(binary, cwd, values, navigation, { open, metal, verify }) {
-  if (values.palette || values.rename) {
+  if (values.palette || values.rename || values.archive) {
     const tabs = process.argv.slice(2).filter((arg) => /^--tab(?:=|$)/.test(arg))
     if (tabs.length > 1) throw new Error("Choose one --tab for this dialog.")
   }

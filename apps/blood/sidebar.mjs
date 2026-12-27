@@ -87,6 +87,10 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
     if (record) known.set(row.id, record)
     refresh()
   }
+  function remove(id) {
+    known.delete(id)
+    refresh()
+  }
   function refresh(renamed) {
     if (known.has(renamed)) known.get(renamed).name = undefined
     generation++
@@ -188,5 +192,5 @@ export function watchSidebar({ navigation, info, view, routes, verifyTab, get, c
     }
     return reply
   }
-  return { poll, register, refresh }
+  return { poll, register, remove, refresh }
 }

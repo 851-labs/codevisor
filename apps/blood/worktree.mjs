@@ -204,9 +204,9 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
       redirect: "error"
     }
     const response = await fetch("http://127.0.0.1:" + record.port + "/v1/" + path, request)
-    const prompt = path.startsWith("sessions/")
+    const prompt = path.startsWith("sessions/") && path.endsWith("/prompt")
     let allowed = [200, 201]
-    if (method === "PATCH") allowed = [200]
+    if (method === "PATCH" || path === "sessions/wait" || path.endsWith("/archive")) allowed = [200]
     else if (prompt) allowed = [202]
     if (!allowed.includes(response.status)) {
       await response.body?.cancel()
@@ -234,6 +234,33 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
           refresh: (id) => sidebar?.refresh(id)
         })
       : undefined
+  const archives = archiveViews(after, navigation)
+  const archived = archives.workspaces.map((row, index) => ({ ...row, archive_rank: index + 1 }))
+  async function evidence(from, through, workspace) {
+    const { restoreEvidence } = await import("./restore-events.mjs")
+    await checkMachine()
+    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(5000)])
+    const response = await fetch("http://127.0.0.1:" + record.port + "/v1/events?since=" + from, {
+      headers: { Accept: "text/event-stream" },
+      signal,
+      redirect: "error"
+    })
+    const result = await restoreEvidence(response, from, through, workspace)
+    await checkMachine()
+    return result
+  }
+  const archiveRows = [...view.workspaces, ...archived]
+  let review
+  if (frame?.archive || frame?.palette) {
+    const { workspaceArchive } = await import("./archive-change.mjs")
+    review = workspaceArchive({
+      info: after,
+      navigation,
+      rows: archiveRows,
+      repo,
+      get: checkedRead
+    })
+  }
   let catalog
   let actions
   if (live) {
@@ -253,11 +280,11 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
       catalog: () => catalog,
       get: checkedRead,
       rename,
+      retired: archives.routes,
+      archiveOptions: { rows: archiveRows, repo, write, evidence },
       post: (path, body) => write("POST", path, body)
     })
   }
-  const archives = archiveViews(after, navigation)
-  const archived = archives.workspaces.map((row, index) => ({ ...row, archive_rank: index + 1 }))
   const delivery = actions?.delivery
   const models = frame
     ? undefined
@@ -300,6 +327,18 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     return read(record.port, "sessions/" + expected.id)
   })
   async function open(id) {
+    if (frame?.archive && id.startsWith("@archive-review:")) {
+      const key = id.slice("@archive-review:".length)
+      const row = archiveRows.find((w) => w.id === key && w.archive_control)
+      if (!row) throw new Error("Archive review unavailable")
+      const result = await review.change(
+        "@archive:" +
+          JSON.stringify({ id: key, name: row.name, archived: !!row.archived, ticket: "" })
+      )
+      if (!result.ok || result.delivery !== "review")
+        throw new Error("Workspace not eligible for review")
+      return { ...result, ticket: "read-only" }
+    }
     if (id.startsWith("archive:")) {
       const expected = archives.routes.get(id)
       if (!expected) throw new Error("Archived tab unavailable")
@@ -378,7 +417,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     return read(record.port, "browser/state/favicons/" + reference, 192 * 1024)
   }
   return {
-    snapshot: { ...view, workspaces: [...view.workspaces, ...archived] },
+    snapshot: { ...view, workspaces: archiveRows },
     files,
     verify: checkMachine,
     picture: pictures.load,
@@ -387,6 +426,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     favicon,
     submit: delivery?.submit.bind(delivery),
     start: actions?.start,
+    archive: actions?.archive,
     rename: live ? rename.change : undefined,
     pin: frame ? undefined : pins.change,
     toggle: manageHarnesses ? harnesses.change : undefined,

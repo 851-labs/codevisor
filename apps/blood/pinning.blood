@@ -64,15 +64,17 @@ fn change_pin(mut s: State, id: str, pinned: bool) {
 }
 
 fn profile_queued(s: State) -> bool {
-    s.favorite is .Some || s.pin is .Some || rename_queued(s)
+    s.favorite is .Some || s.pin is .Some || rename_queued(s) || archive_queued(s)
 }
 
 fn profile_pending(s: State) -> bool {
-    s.rename.phase == .Saving || (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
+    s.archive.pending || s.rename.phase == .Saving || (s.favorite is .Some(f) && f.pending) || (s.pin is .Some(p) && p.pending)
 }
 
 fn profile_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
-    if s.rename.phase == .Saving || (rename_queued(s) && s.pin is .None && s.favorite is .None) {
+    if s.archive.pending || (archive_queued(s) && !rename_queued(s) && s.pin is .None && s.favorite is .None) {
+        archive_tick(mut s, requests, replies, tick, mut cmds)
+    } else if s.rename.phase == .Saving || (rename_queued(s) && s.pin is .None && s.favorite is .None) {
         rename_tick(mut s, requests, replies, tick, mut cmds)
     } else if s.pin is .Some(write) && (write.pending || s.favorite is .None) {
         pin_tick(mut s, requests, replies, tick, mut cmds)
@@ -84,14 +86,18 @@ fn profile_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync
 
 priv fn confirm_pin(nav: Navigation, change: PinChange, reply: Reply) -> bool {
     if !reply.ok || reply.route != "@pin" || reply.key != change.id || reply.enabled != .Some(change.pinned) { return false }
-    if has_pin(reply.pinned, change.id) != change.pinned || reply.pinned.len() > nav.workspaces.len() { return false }
-    for i in 0..reply.pinned.len() {
-        let id = reply.pinned[i]
+    has_pin(reply.pinned, change.id) == change.pinned && valid_pins(nav, reply.pinned)
+}
+
+fn valid_pins(nav: Navigation, pinned: Vec<str>) -> bool {
+    if pinned.len() > nav.workspaces.len() { return false }
+    for i in 0..pinned.len() {
+        let id = pinned[i]
         let .Some(row) = workspace_stop(nav, id, .None, false) else { return false }
         let .Some(k) = row.workspace else { return false }
         if !nav.workspaces[k].pinnable { return false }
         for j in 0..i {
-            if id == reply.pinned[j] { return false }
+            if id == pinned[j] { return false }
         }
     }
     true

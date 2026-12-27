@@ -1,0 +1,158 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum ArchivePhase { Checking, Review, Saving, Rejected, Draft, Unknown, Incomplete, Unverified }
+
+struct ArchiveDialog {
+    id: str = ""
+    name: str = ""
+    machine: str = ""
+    archived: bool = false
+    worktree: bool = false
+    origin: ui.Id = ui.Id.none()
+    phase: ArchivePhase = .Checking
+    pending: bool = false
+    generation: u64 = 0
+    ticket: str = ""
+}
+
+@derive(std.Json) struct ArchiveRequest {
+    id: str
+    name: str
+    archived: bool
+    ticket: str
+}
+
+fn archive_allows(m: Msg) -> bool {
+    m is .ConfirmArchive || (!(m is .Commands) && command_allows(m))
+}
+
+fn archive_queued(s: State) -> bool {
+    s.archive.pending || (s.menu == .Archive && (s.archive.phase == .Checking || s.archive.phase == .Saving))
+}
+
+fn archive_command(s: State, mut items: Vec<CommandChoice>) {
+    let .Some(i) = s.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    if s.bots || !w.archive_control || w.id.is_empty() || w.name.is_empty() || archive_queued(s) { return }
+    items.push(CommandChoice {
+        group: w.name.clone(), title: if w.archived { "Restore Workspace" } else { "Archive Workspace" }
+        keys: if w.archived { "" } else { "⇧⌘A" }
+        glyph: if w.archived { "arrow.uturn.backward" } else { "archivebox" }
+        target: .Archive { archived: w.archived }, owner: w.id.clone()
+    })
+}
+
+fn archive_shortcut(s: State, mut v: ui.View<Msg>) {
+    if s.menu != .Closed || s.drawer != .Closed || s.bots || showing_picture(s) || s.opening is .Some { return }
+    let .Some(i) = s.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    if w.archived || !w.archive_control || w.id.is_empty() { return }
+    v.key(.Char { ch: 'a' }, ui.Mods { cmd: true, shift: true }, .ArchiveWorkspace { id: w.id.clone(), generation: s.generation })
+}
+
+priv fn unsent(s: State, w: Workspace) -> bool {
+    if w.archived { return false }
+    for i in 0..s.drafts.len() {
+        let d = s.drafts[i]
+        let linked = (w.home is .Some(t) && t.id == d.route) || for tab in w.tabs {
+            if tab.id == d.route { break true }
+        } else { false }
+        if d.workspace != w.id && !linked { continue }
+        if d.field.doc.len() > 0 || !d.field.files.is_empty() || d.delivery is .Some || preparing_files(s, .Some(i)) { return true }
+    }
+    false
+}
+
+fn begin_archive(mut s: State, owner: str, archived: bool, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.bots || s.opening is .Some || owner.is_empty() || archive_queued(s) { return }
+    let .Some(i) = s.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    if !w.archive_control || w.id != owner || w.name.is_empty() || w.archived != archived || s.navigation.machine.is_empty() { return }
+    s.archive = ArchiveDialog {
+        id: w.id.clone(), name: w.name.clone(), archived, origin
+        phase: if unsent(s, w) { .Draft } else { .Checking }
+        machine: s.navigation.machine.clone(), generation: s.generation
+    }
+    s.menu = .Archive
+    cmds.focus(archive_cancel())
+}
+
+fn dismiss_archive(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Archive || s.archive.phase == .Saving { return }
+    let origin = s.archive.origin
+    let same = s.archive.generation == s.generation
+    s.menu = .Closed
+    s.archive = ArchiveDialog { pending: s.archive.pending }
+    restore_command_focus(s, origin, same, mut cmds)
+}
+
+fn archive_current(s: State) -> bool {
+    if s.menu != .Archive || s.generation != s.archive.generation || s.bots || s.opening is .Some { return false }
+    let .Some(i) = s.workspace else { return false }
+    if i >= s.navigation.workspaces.len() { return false }
+    let w = s.navigation.workspaces[i]
+    w.archive_control && w.id == s.archive.id && w.name == s.archive.name && w.archived == s.archive.archived &&
+        s.navigation.machine == s.archive.machine && !unsent(s, w)
+}
+
+fn confirm_archive(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Archive || s.archive.pending || s.archive.phase != .Review { return }
+    if !archive_current(s) || s.archive.ticket.is_empty() {
+        s.archive.phase = .Rejected
+        cmds.focus(archive_cancel())
+        return
+    }
+    s.archive.phase = .Saving
+    cmds.focus(ui.Id.none())
+}
+
+fn archive_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.archive.pending {
+        if !tick { return }
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        s.archive.pending = false
+        if s.menu != .Archive { return }
+        install_archive_reply(mut s, move reply, mut cmds)
+        return
+    }
+    if !archive_queued(s) { return }
+    if archive_current(s) {
+        let data = ArchiveRequest {
+            id: s.archive.id.clone(), name: s.archive.name.clone(), archived: s.archive.archived
+            ticket: s.archive.ticket.clone()
+        }
+        let json = std.json.encode<ArchiveRequest>(data)
+        if requests.try_send("@archive:${json}") is .Ok {
+            s.archive.pending = true
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+    }
+    s.archive.phase = .Rejected
+    cmds.focus(archive_cancel())
+}
+
+fn install_archive_reply(mut s: State, move reply: Reply, mut cmds: ui.Cmds<Msg>) {
+    let checking = s.archive.phase == .Checking
+    if !checking && s.archive.phase != .Saving { return }
+    let explicit = reply.route == "@archive" && !reply.ok && reply.delivery == "rejected"
+    s.archive.phase = if checking || explicit { .Rejected } else { .Unknown }
+    cmds.focus(archive_cancel())
+    if !reply.ok || reply.route != "@archive" || !archive_current(s) { return }
+    if reply.key != s.archive.id || reply.archived != s.archive.archived || reply.name != s.archive.name { return }
+    if checking {
+        if reply.delivery != "review" || reply.ticket.is_empty() || reply.workspace is .Some { return }
+        s.archive.ticket = move reply.ticket
+        s.archive.worktree = reply.worktree
+        s.archive.phase = .Review
+        return
+    }
+    let incomplete = reply.delivery == "incomplete" && s.archive.archived
+    if !incomplete && reply.delivery != "complete" && reply.delivery != "unverified" { return }
+    if !replace_archived_workspace(mut s, reply) { return }
+    if reply.delivery == "complete" { dismiss_archive(mut s, mut cmds) }
+    else { s.archive.phase = if incomplete { .Incomplete } else { .Unverified } }
+}

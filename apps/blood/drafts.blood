@@ -2,6 +2,7 @@ namespace codevisor
 
 struct ChatDraft {
     route: str
+    workspace: str = ""
     bot_scope: str = ""
     field: Prompt = Prompt.new("")
     delivery: Option<Outgoing> = .None
@@ -27,7 +28,8 @@ fn switch_draft(mut s: State) {
         }
     }
     s.active_draft = .Some(s.drafts.len())
-    s.drafts.push(ChatDraft { route: s.reader.wanted.clone(), bot_scope: move scope })
+    let workspace = if !s.bots && s.workspace is .Some(i) { s.navigation.workspaces[i].id.clone() } else { "" }
+    s.drafts.push(ChatDraft { route: s.reader.wanted.clone(), workspace: move workspace, bot_scope: move scope })
 }
 
 fn editable(s: State, target: Option<u64>, revision: Option<u64>) -> bool {

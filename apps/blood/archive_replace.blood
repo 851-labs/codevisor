@@ -1,0 +1,59 @@
+namespace codevisor
+
+priv fn remove_workspace(mut nav: Navigation, i: u64) {
+    let removed = nav.workspaces.remove(i) ?? Workspace { id: "", name: "", project: "" }
+    if removed.archived || removed.heading.is_empty() { return }
+    for j in 0..nav.workspaces.len() {
+        if nav.workspaces[j].section == removed.section {
+            nav.workspaces[j].heading = removed.heading.clone()
+            return
+        }
+    }
+}
+
+priv fn next_archive_tab(s: State, row: Workspace) -> Option<u64> {
+    let .Some(i) = s.workspace else { return .None }
+    let .Some(j) = s.tab else { return .None }
+    if j >= s.navigation.workspaces[i].tabs.len() { return .None }
+    let previous = s.navigation.workspaces[i].tabs[j].id
+    if previous.is_empty() { return .None }
+    let result: Option<u64> = .None
+    for k in 0..row.tabs.len() {
+        if row.tabs[k].previous == previous {
+            if result is .Some { return .None }
+            result = .Some(k)
+        }
+    }
+    result
+}
+
+fn replace_archived_workspace(mut s: State, reply: Reply) -> bool {
+    let .Some(row) = reply.workspace else { return false }
+    let .Some(i) = s.workspace else { return false }
+    if i >= s.navigation.workspaces.len() || row.id != s.archive.id || row.name != s.archive.name ||
+        row.archived == s.archive.archived || row.project != s.navigation.workspaces[i].project { return false }
+    if row.archived != (row.section == "archived") || row.id == reply.before { return false }
+    let selected = next_archive_tab(s, row)
+    s.workspace = .None
+    remove_workspace(mut s.navigation, i)
+    let index = insert_workspace(mut s, row, reply.before)
+    let rank = 0u64
+    for j in 0..s.navigation.workspaces.len() {
+        if s.navigation.workspaces[j].archived {
+            rank += 1
+            s.navigation.workspaces[j].archive_rank = rank
+        }
+    }
+    if reply.pin_error || !valid_pins(s.navigation, reply.pinned) { s.navigation.pin_error = true }
+    else {
+        s.navigation.pinned = reply.pinned.clone()
+        s.navigation.pin_error = false
+    }
+    s.workspace = .Some(index)
+    s.tab = selected
+    s.pulse.due = 0
+    s.focus_launch = .None
+    request(mut s)
+    if !row.archived { s.focus_launch = .Some(s.generation) }
+    true
+}

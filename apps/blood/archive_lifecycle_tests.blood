@@ -1,0 +1,219 @@
+namespace codevisor
+
+priv fn ordinary_review() -> Workspace {
+    Workspace {
+        id: "tools", name: "Tools", project: "Projects", section: "list", heading: "Workspaces"
+        archive_control: true, pinnable: true, rename: true
+        home: .Some(Tab { id: "main", title: "First" })
+        tabs: [Tab { id: "side", title: "Other", previous: "archive:two" }]
+    }
+}
+
+priv fn retired_review() -> Workspace {
+    Workspace {
+        id: "tools", name: "Tools", project: "Projects", section: "archived", heading: "Archived"
+        archive_control: true, archived: true, archive_rank: 1
+        home: .Some(Tab { id: "archive:one", title: "First" })
+        tabs: [Tab { id: "archive:two", title: "Other", previous: "side" }]
+    }
+}
+
+priv fn review_state() -> State {
+    let next = Workspace {
+        id: "other", name: "Other", project: "Projects", section: "list"
+        home: .Some(Tab { id: "scratch", title: "New" })
+    }
+    let last = Workspace { id: "last", name: "Past", archived: true, archive_rank: 1, project: "Projects", section: "archived", heading: "Archived" }
+    let rows: Vec<Workspace> = [ordinary_review(), move next, move last]
+    let s = State { navigation: Navigation { workspaces: move rows, machine: "Local", pinned: ["tools"] } }
+    select_destination(mut s, "other", .None)
+    s.drafts[0].field = Prompt.new("A draft on another workspace")
+    select_destination(mut s, "tools", .Some("side"))
+    s.reader.reply = .Some(Reply { route: "side", ok: true })
+    move s
+}
+
+priv fn run_archive(mut s: State, archived: bool) {
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    let query = if archived { "Restore Workspace" } else { "Archive Workspace" }
+    let _ = on(mut s, .Commands { action: .Filter { query } }, ui.Cmds.new<Msg>())
+    assert s.commands.visible.len() == 1
+    let action = CommandAction.Run { index: 0, version: s.commands.version }
+    let _ = on(mut s, .Commands { action: move action }, ui.Cmds.new<Msg>())
+    assert s.menu == .Archive
+}
+
+priv fn archive_reviewed(archived: bool) -> Reply {
+    Reply { route: "@archive", ok: true, key: "tools", name: "Tools", ticket: "once", delivery: "review", archived }
+}
+
+priv fn archive_result_page(archived: bool, delivery: str) -> Reply {
+    let row = if archived { ordinary_review() } else { retired_review() }
+    let before = if archived { "other" } else { "last" }
+    let pinned: Vec<str> = if archived { ["tools"] } else { [] }
+    Reply {
+        route: "@archive", ok: true, key: "tools", name: "Tools", archived
+        workspace: .Some(move row), delivery: delivery.clone(), before, pinned: move pinned
+    }
+}
+
+test "archive and restore retain the selected side chat, other draft, section, pin and Back destination" {
+    let s = review_state()
+    let commands = ui.Cmds.new<Msg>()
+    let through = s.visits.through
+    for archived in [false, true] {
+        run_archive(mut s, archived)
+        assert s.archive.phase == .Checking
+        let _ = on(mut s, .ConfirmArchive, ui.Cmds.new<Msg>())
+        assert s.archive.phase == .Checking
+        install_archive_reply(mut s, archive_reviewed(archived), mut commands)
+        assert s.archive.phase == .Review && !profile_queued(s)
+        let _ = on(mut s, .ConfirmArchive, ui.Cmds.new<Msg>())
+        assert s.archive.phase == .Saving
+        let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+        assert s.menu == .Archive
+        install_archive_reply(mut s, archive_result_page(archived, "complete"), mut commands)
+        assert s.menu == .Closed && !profile_queued(s)
+        assert s.visits.through == through && s.tab == .Some(0)
+        assert s.drafts[0].field.value() == "A draft on another workspace"
+        assert s.navigation.workspaces[0].heading == "Workspaces"
+        if !archived {
+            assert is_archive(s) && s.workspace == .Some(1) && s.reader.wanted == "archive:two"
+            assert s.navigation.workspaces[2].archive_rank == 2 && s.active_draft is .None
+            assert s.navigation.pinned.is_empty()
+        } else {
+            assert !is_archive(s) && s.workspace == .Some(0) && s.reader.wanted == "side"
+            assert s.navigation.workspaces[2].archive_rank == 1 && s.active_draft == .Some(1)
+            assert s.navigation.workspaces[1].heading.is_empty() && workspace_section(s.navigation, 0) == "pinned"
+        }
+    }
+    assert s.visits.revisit(s.navigation, false) is .Some(stop) && stop.workspace == .Some(1)
+}
+
+test "review never sends changes until a deliberate confirmation and a consumed ticket cannot replay" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = review_state()
+    let cmds = ui.Cmds.new<Msg>()
+    run_archive(mut s, false)
+    for confirm in [false, true] {
+        if confirm { confirm_archive(mut s, mut cmds) }
+        read_views(mut s, requests, replies, false, mut cmds)
+        let token = if confirm { "once" } else { "" }
+        let payload = std.json.encode<ArchiveRequest>(ArchiveRequest { id: "tools", name: "Tools", archived: false, ticket: token })
+        assert requests.try_recv() is .Ok(txt) && txt == "@archive:${payload}"
+        assert s.archive.pending
+        confirm_archive(mut s, mut cmds)
+        read_views(mut s, requests, replies, false, mut cmds)
+        assert requests.try_recv() is .Err
+        let result = if confirm { Reply { route: "@archive", ok: false } } else { archive_reviewed(false) }
+        assert replies.try_send(move result) is .Ok
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert !s.archive.pending && !profile_queued(s)
+    }
+    assert s.archive.phase == .Unknown && !is_archive(s)
+    confirm_archive(mut s, mut cmds)
+    assert !profile_queued(s)
+}
+
+test "cancelling discovery drains the old reply without exposing a confirmation or blocking subsequent commands" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = review_state()
+    let cmds = ui.Cmds.new<Msg>()
+    run_archive(mut s, false)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+    assert profile_pending(s) && s.menu == .Closed
+    assert replies.try_send(archive_reviewed(false)) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.menu == .Closed && !profile_pending(s) && !profile_queued(s)
+    assert s.archive.ticket.is_empty()
+    run_archive(mut s, false)
+    assert s.archive.phase == .Checking
+}
+
+test "workspace archive refuses unsent main chat changes even when invoked in a different tab" {
+    for kind in ["text", "file", "delivery"] {
+        let s = review_state()
+        let d = ChatDraft { route: "main" }
+        if kind == "text" { d.field = Prompt.new("unfinished") }
+        else if kind == "file" { d.field.files.push("picture") }
+        else { d.delivery = .Some(Outgoing {
+            progress: .Unknown
+            request: Submission { session: "main", ticket: "original", text: "keep", retry: false }
+        }) }
+        s.drafts.push(move d)
+        run_archive(mut s, false)
+        let _ = on(mut s, .ConfirmArchive, ui.Cmds.new<Msg>())
+        assert s.archive.phase == .Draft && !profile_queued(s)
+    }
+}
+
+test "a changed review or foreign receipt cannot redirect the workspace" {
+    for change in ["name","ticket","generation","draft","receipt"] {
+        let s = review_state()
+        let cmds = ui.Cmds.new<Msg>()
+        run_archive(mut s, false)
+        let review = archive_reviewed(false)
+        if change == "ticket" { review.ticket = "" }
+        install_archive_reply(mut s, move review, mut cmds)
+        if change == "name" { s.navigation.workspaces[0].name = "Renamed" }
+        if change == "generation" { s.generation += 1 }
+        if change == "draft" { s.drafts[1].field = Prompt.new("new") }
+        confirm_archive(mut s, mut cmds)
+        if change == "receipt" {
+            assert s.archive.phase == .Saving
+            let reply = archive_result_page(false, "complete")
+            reply.key = "other"
+            install_archive_reply(mut s, move reply, mut cmds)
+            assert s.archive.phase == .Unknown
+        } else { assert s.archive.phase == .Rejected }
+        assert !is_archive(s) && !archive_queued(s)
+    }
+}
+
+test "restore warnings stay in front of the reopened workspace until dismissed" {
+    for result in ["incomplete", "unverified"] {
+        let s = review_state()
+        let cmds = ui.Cmds.new<Msg>()
+        s.navigation.workspaces[0] = retired_review()
+        s.tab = .None
+        request(mut s)
+        run_archive(mut s, true)
+        install_archive_reply(mut s, archive_reviewed(true), mut cmds)
+        confirm_archive(mut s, mut cmds)
+        install_archive_reply(mut s, archive_result_page(true, result), mut cmds)
+        assert s.menu == .Archive && !is_archive(s)
+        if result == "incomplete" { assert s.archive.phase == .Incomplete }
+        else { assert s.archive.phase == .Unverified }
+        let _ = on(mut s, .Dismiss, ui.Cmds.new<Msg>())
+        assert s.menu == .Closed && s.reader.wanted == "main"
+    }
+}
+
+test "Shift Command A opens a review only on the current live workspace" {
+    let s = review_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true, shift: true } }, draw, on)
+    assert s.menu == .Archive && s.archive.phase == .Checking && s.archive.id == "tools"
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert s.menu == .Closed
+    let old = s.generation
+    request(mut s)
+    let _ = on(mut s, .ArchiveWorkspace { id: "tools", generation: old }, ui.Cmds.new<Msg>())
+    assert s.menu == .Closed
+    s.navigation.workspaces[0].archive_control = false
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'a' }, mods: ui.Mods { cmd: true, shift: true } }, draw, on)
+    assert s.menu == .Closed
+}

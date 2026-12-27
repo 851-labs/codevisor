@@ -115,6 +115,7 @@ priv fn current_command(s: State, choice: CommandChoice) -> Option<CommandChoice
 priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
     match item.target {
         .Rename => begin_rename(mut s, item.owner, origin, mut cmds)
+        .Archive { archived } => begin_archive(mut s, item.owner, archived, origin, mut cmds)
         .Pin { pinned } => change_pin(mut s, item.owner, pinned)
         .NewChat => show_composer(mut s, mut cmds)
         .Sidebar => toggle_sidebar(mut s)
