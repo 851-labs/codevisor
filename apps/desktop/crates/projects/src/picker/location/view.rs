@@ -33,8 +33,8 @@ impl RunLocation {
         let busy = self.saving();
         let menu = menu::bindings(menu_sheet(), cx)
             .child(
-                search(&self.search, cx)
-                    .aria_label("Search run locations")
+                desktop_ui::choices::search_field(&self.search, "Search run locations", cx)
+                    .pl(px(29.))
                     .disabled(busy),
             )
             .child(self.locations(cx));
@@ -69,7 +69,7 @@ impl RunLocation {
             row()
                 .border_t_1()
                 .border_color(cx.theme().border)
-                .pt(px(5.))
+                .pt(px(4.))
                 .child(
                     menu_action(
                         "manage-project",

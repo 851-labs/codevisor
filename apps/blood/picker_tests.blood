@@ -19,7 +19,7 @@ fn picker_sample() -> State {
 fn picker_step(mut s: State, mut scene: ui.Scene<Msg>, mut shell: ui.FakeShell) {
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
     if place_picker(mut s, mut scene) { let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw) }
-    if follow_model(mut s, mut scene) { let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw) }
+    if follow_model(mut s, mut scene) || follow_project(mut s, mut scene) { let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw) }
 }
 
 test "a chooser follows its trigger and leaves the heading and editor fixed at all sizes" {

@@ -65,6 +65,10 @@ pub(crate) struct Frame {
     #[serde(default)]
     pub models: bool,
     #[serde(default)]
+    pub projects: bool,
+    #[serde(skip)]
+    pub project_picker: OnceCell<gpui::EntityId>,
+    #[serde(default)]
     pub opening: bool,
     pub attachment: Option<PathBuf>,
     #[serde(default)]
@@ -282,7 +286,7 @@ impl Frame {
         }
         if self.opening {
             ensure!(
-                !self.models
+                !self.wants_picker()
                     && self.launch.is_some()
                     && (self.attachment.is_some()
                         || self
@@ -292,10 +296,10 @@ impl Frame {
                 "Opening needs a New Chat draft and model selection."
             );
         }
-        if self.models || self.launch.is_some() {
+        if self.wants_picker() || self.launch.is_some() {
             ensure!(
                 self.tab.is_none() && self.file.is_none(),
-                "Model options require New Chat."
+                "Pickers and model options require New Chat."
             );
         }
         if let Some(choice) = &self.launch {

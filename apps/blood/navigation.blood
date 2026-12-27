@@ -1,6 +1,13 @@
 namespace codevisor
 
-@derive(std.Json) struct Project { id: str, name: str, unavailable: bool = false }
+@derive(std.Json) struct Project {
+    id: str
+    name: str
+    unavailable: bool = false
+    git: bool = false
+    worktree: bool = false
+    locations: u64 = 1
+}
 @derive(std.Json) struct Tab {
     id: str
     title: str
@@ -59,6 +66,9 @@ namespace codevisor
     has_sandbox_choices: bool = false
     symbol: str = "desktopcomputer"
     projects: Vec<Project> = []
+    project_stars: Vec<str> = []
+    project_star_error: bool = false
+    can_star_projects: bool = false
     workspaces: Vec<Workspace> = []
 }
 
@@ -216,26 +226,6 @@ fn workspace_icon(s: State, i: u64, mut v: ui.View<Msg>) {
         return
     }
     symbol(mut v, "workspace", "square.grid.2x2.fill", 13.0, 18.0, s.colors.subtitle)
-}
-
-fn project_item(colors: Palette, mut v: ui.View<Msg>, key: str, title: str, index: Option<u64>, selected: bool) {
-    let style = selection(colors, mut v, selected)
-    v.row(key, ui.Box { h: .Fixed(26.0), style, pad: ui.Insets.xy(8.0, 0.0), align: .Center }) { mut v =>
-        v.on_click(.Project { index })
-        v.describe_click_label(title)
-        single_line(mut v, "item", title, 13.0, 228.0, colors.body)
-    }
-}
-
-fn project_menu(s: State, height: f32, mut v: ui.View<Msg>) {
-    let style = picker_panel(s.colors, mut v, 12.0)
-    v.scroll("projects", ui.Box { w: .Fixed(260.0), h: .Fixed(height), pad: ui.Insets.all(6.0), style }) { mut v =>
-        project_item(s.colors, mut v, "no-project", "No project", .None, s.project is .None)
-        for i in 0..s.navigation.projects.len() {
-            if s.navigation.projects[i].unavailable { continue }
-            project_item(s.colors, mut v, s.navigation.projects[i].id, s.navigation.projects[i].name, .Some(i), s.project == .Some(i))
-        }
-    }
 }
 
 priv fn sidebar_tab(s: State, i: u64, j: u64, mut v: ui.View<Msg>) {

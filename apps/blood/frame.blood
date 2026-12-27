@@ -6,6 +6,7 @@ namespace codevisor
     harness: str = ""
     model: str = ""
     models: bool = false
+    projects: bool = false
     palette: bool = false
     updates: bool = false
     rename: bool = false
@@ -93,6 +94,11 @@ fn preset(mut s: State, harness: str, model: str, effort: str) -> bool {
 fn prepare_frame(mut s: State, frame: Frame) -> bool {
     s.sidebar = frame.sidebar
     resize_panels(mut s, frame.width.to_f32())
+    if frame.projects && (
+        frame.models || frame.opening || frame.palette || frame.rename || frame.updates || frame.archive is .Some ||
+        frame.harnesses is .Some || frame.page is .Some || frame.bots is .Some || frame.sidebar_drawer ||
+        frame.folder is .Some || frame.info is .Some || frame.preview || !frame.assets.is_empty()
+    ) { return false }
     if frame.page is .Some && !frame.harness.is_empty() { return false }
     if !preset(mut s, frame.harness, frame.model, frame.effort) { return false }
     if frame.bots is .Some(list) {
@@ -129,6 +135,11 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         let .Some(choice) = s.model else { return false }
         if frame.models || frame.page is .Some || !s.navigation.launch.is_empty() || !ready_opening_draft(s) { return false }
         if !begin_opening(mut s, choice, "") { return false }
+    }
+    if frame.projects {
+        if s.menu != .Closed { return false }
+        let _ = on(mut s, .Open { menu: .Projects }, ui.Cmds.new<Msg>())
+        if s.menu != .Projects { return false }
     }
     if frame.models {
         if frame.page is .Some || filtered_models(s.navigation.catalog, "").is_empty() { return false }
@@ -241,6 +252,7 @@ priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
 
 fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
     let scene = ui.Scene.new<Msg>(frame.width.to_f32(), frame.height.to_f32())
+    if frame.projects { let _ = scene.eph.focus_to(project_search()) }
     if frame.models { let _ = scene.eph.focus_to(model_search()) }
     if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }
     if frame.palette { let _ = scene.eph.focus_to(command_search()) }

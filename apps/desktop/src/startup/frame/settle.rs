@@ -203,7 +203,7 @@ impl<'a> FrameDesk<'a> {
                 if spec.uses_snapshot() || spec.wants_overlay() {
                     self.verify_view(app, handle)?;
                 }
-                if spec.wants_overlay() && self.overlay.is_none() {
+                if spec.opens_desk_overlay() && self.overlay.is_none() {
                     self.overlay = Some(app.update_window(handle.into(), |_, window, cx| {
                         self.view
                             .update(cx, |desk, cx| desk.open_frame_overlay(spec, window, cx))

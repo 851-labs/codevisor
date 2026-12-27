@@ -58,7 +58,7 @@ impl RunLocation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = field("Search run locations", window, cx);
+        let search = field("Search", window, cx);
         let branch_search = field("Search branches", window, cx);
         cx.subscribe_in(&search, window, Self::on_input).detach();
         cx.subscribe_in(&branch_search, window, Self::on_input)

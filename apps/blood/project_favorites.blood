@@ -1,0 +1,70 @@
+namespace codevisor
+
+@derive(std.Json) struct ProjectStarChange { id: str, favorite: bool }
+struct ProjectWrite { change: ProjectStarChange, pending: bool = false }
+
+fn focus_project_star(s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Projects || !s.navigation.can_star_projects || s.project_star is .Some { return }
+    let .Some(choice) = ordered_projects(s.navigation, s.query).keys(s).active else { return }
+    cmds.focus(project_port(s.query).child(choice.key(s.navigation)).child("favorite").child("button"))
+}
+
+fn change_project_star(mut s: State, id: str, favorite: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Projects || !s.navigation.can_star_projects || s.project_star is .Some || s.opening is .Some { return }
+    if favorite == has_pin(s.navigation.project_stars, id) { return }
+    let rows = ordered_projects(s.navigation, s.query)
+    for i in 0..rows.choices.len() {
+        if rows.choices[i].id(s.navigation) != id { continue }
+        s.picker.active = .Some(i)
+        s.project_star = .Some(ProjectWrite { change: ProjectStarChange { id: id.clone(), favorite } })
+        cmds.focus(project_search())
+        cmds.after(std.time.millis(1), .Poll)
+        return
+    }
+}
+
+priv fn confirmed_stars(nav: Navigation, change: ProjectStarChange, reply: Reply) -> bool {
+    if !reply.ok || reply.route != "@project-star" || reply.key != change.id || reply.enabled != .Some(change.favorite) { return false }
+    let ids = reply.project_stars
+    if ids.len() > nav.projects.len() + 1 || has_pin(ids, change.id) != change.favorite { return false }
+    for i in 0..ids.len() {
+        if project_option(nav, ids[i]) is .None { return false }
+        for j in 0..i { if ids[i] == ids[j] { return false } }
+    }
+    true
+}
+
+fn project_star_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(write) = s.project_star else { return }
+    if !write.pending {
+        let json = std.json.encode<ProjectStarChange>(write.change)
+        if requests.try_send("@project-star:${json}") is .Ok {
+            s.project_star = .Some(ProjectWrite { change: write.change.clone(), pending: true })
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        s.navigation.project_star_error = true
+        s.project_star = .None
+        return
+    }
+    if !tick { return }
+    let .Ok(reply) = replies.try_recv() else {
+        cmds.after(std.time.millis(32), .Poll)
+        return
+    }
+    let ok = confirmed_stars(s.navigation, write.change, reply)
+    s.project_star = .None
+    s.navigation.project_star_error = !ok
+    if !ok { return }
+    let active = ordered_projects(s.navigation, s.query).keys(s).active
+    s.navigation.project_stars = move reply.project_stars
+    if s.menu != .Projects || active is .None { return }
+    let rows = ordered_projects(s.navigation, s.query)
+    for i in 0..rows.choices.len() {
+        if active == .Some(rows.choices[i]) {
+            s.picker.active = .Some(i)
+            s.picker.reveal = true
+            return
+        }
+    }
+}

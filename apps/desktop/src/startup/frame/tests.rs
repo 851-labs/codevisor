@@ -140,6 +140,7 @@ fn bots_rejects_code_controls_in_direct_renderer_requests() {
         ("file", json!(uuid::Uuid::nil())),
         ("launch", json!({"harness":"studio","model":"small"})),
         ("models", json!(true)),
+        ("projects", json!(true)),
         ("opening", json!(true)),
         ("lightbox", json!(true)),
         ("preview", json!(true)),
@@ -238,6 +239,7 @@ fn direct_drawer_requests_reject_docked_widths_hidden_sidebars_and_competing_vie
         ("width", json!(1280)),
         ("sidebar", json!(false)),
         ("models", json!(true)),
+        ("projects", json!(true)),
         ("sidebarDrawer", json!("true")),
         ("sidebarDrawer", Value::Null),
     ] {
@@ -280,36 +282,69 @@ fn a_verified_frame_round_trips_every_channel_and_cannot_replace_an_existing_fil
 }
 
 #[test]
-fn the_model_chooser_is_opt_in_and_requires_new_chat_even_without_a_choice() {
+fn new_chat_pickers_are_opt_in_and_work_with_or_without_a_draft_and_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let plain = read(&request(&dir)).unwrap();
+    assert!(!plain.models && !plain.projects);
+    for picker in ["models", "projects"] {
+        let mut input = request(&dir);
+        input[picker] = json!(true);
+        let expected = (picker == "models", picker == "projects");
+        let frame = read(&input).unwrap();
+        assert_eq!((frame.models, frame.projects), expected);
+        assert!(frame.launch.is_none());
+
+        for (key, value) in [
+            ("tab", json!(uuid::Uuid::nil())),
+            ("file", json!(uuid::Uuid::nil())),
+            ("inspector", json!(true)),
+            ("preview", json!(true)),
+            ("worked", json!(uuid::Uuid::nil())),
+            ("tools", json!(true)),
+            ("aboveBottom", json!(1)),
+            (picker, json!("true")),
+            (picker, Value::Null),
+        ] {
+            let mut conflict = input.clone();
+            conflict[key] = value;
+            assert!(read(&conflict).is_err(), "{picker} with {key}");
+        }
+
+        input["draft"] = json!("message");
+        input["launch"] = json!({"harness":"studio","model":"small","effort":"max"});
+        let frame = read(&input).unwrap();
+        assert_eq!((frame.models, frame.projects), expected);
+        let choice = frame.launch.unwrap();
+        assert_eq!(choice.model, "small");
+        assert_eq!(choice.effort.as_deref(), Some("max"));
+        assert_eq!(frame.draft.as_deref(), Some("message"));
+    }
+}
+
+#[test]
+fn project_frames_reject_other_views_and_caller_supplied_picker_state() {
     let dir = tempfile::tempdir().unwrap();
     let mut input = request(&dir);
-    assert!(!read(&input).unwrap().models);
-    input["models"] = json!(true);
-    let frame = read(&input).unwrap();
-    assert!(frame.models && frame.launch.is_none());
-
+    input["projects"] = json!(true);
+    let encoded = serde_json::to_string(&input).unwrap();
+    let duplicate = format!(r#"{{"projects":true,{}"#, &encoded[1..]);
+    assert!(Frame::read(duplicate.as_bytes()).is_err());
     for (key, value) in [
-        ("tab", json!(uuid::Uuid::nil())),
-        ("file", json!(uuid::Uuid::nil())),
-        ("inspector", json!(true)),
-        ("preview", json!(true)),
-        ("worked", json!(uuid::Uuid::nil())),
-        ("tools", json!(true)),
-        ("aboveBottom", json!(1)),
-        ("models", json!("true")),
-        ("models", Value::Null),
+        ("archive", json!(uuid::Uuid::nil())),
+        ("palette", json!(true)),
+        ("models", json!(true)),
+        ("projects", json!([])),
+        ("projectPicker", json!(1)),
+        ("projectId", json!("other")),
     ] {
         let mut conflict = input.clone();
         conflict[key] = value;
         assert!(read(&conflict).is_err(), "{key}");
     }
 
-    input["draft"] = json!("message");
-    input["launch"] = json!({"harness":"studio","model":"small"});
-    let frame = read(&input).unwrap();
-    assert!(frame.models);
-    assert_eq!(frame.launch.unwrap().model, "small");
-    assert_eq!(frame.draft.as_deref(), Some("message"));
+    input["attachment"] = json!(dir.path().join("missing.png"));
+    let reason = read(&input).err().unwrap().to_string();
+    assert!(reason.contains("--projects"), "{reason}");
 }
 
 #[test]
@@ -408,6 +443,7 @@ fn opening_requires_a_nonblank_new_chat_draft_and_selected_model() {
     assert!(read(&input).unwrap().opening);
     for bad in [
         json!({"models":true}),
+        json!({"projects":true}),
         json!({"draft":"  \n"}),
         json!({"tab":uuid::Uuid::nil()}),
     ] {

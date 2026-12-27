@@ -47,7 +47,7 @@ test "the draft and selected project survive a trip through a workspace" {
     scene.input_with(mut state, .Activate { id: form.child("options").child("project") }, draw, on)
     assert state.menu == .Projects
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    scene.input_with(mut state, .Activate { id: picker_id().child("projects").child("p") }, draw, on)
+    scene.input_with(mut state, .Activate { id: project_port("").child("project:p") }, draw, on)
     assert state.project == .Some(0)
     assert state.menu == .Closed
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)

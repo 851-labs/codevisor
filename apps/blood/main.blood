@@ -44,7 +44,7 @@ enum Msg {
     SelectModel { choice: Choice }
     Reasoning { index: u64 }
     Filter { query: str }
-    MoveModel { next: bool }
+    MovePicker { next: bool }
     Favorite { choice: Choice, harness: str, model: str, favorite: bool }
     FocusFavorite
     ManageHarnesses
@@ -53,6 +53,10 @@ enum Msg {
     ChangeHarness { id: str, revision: str }
     ConfirmHarness { revision: str }
     Project { index: Option<u64> }
+    ProjectStar { id: str, favorite: bool }
+    FocusProjectStar
+    ManageProjects
+    FilterProjects { query: str }
     Dismiss
     Edit { target: Option<u64>, change: ui.FieldChange }
     PasteDraft { line: DraftLine }
@@ -101,8 +105,8 @@ struct State {
     files: Vec<ui.ImageId> = []
     folder: ui.ImageId = ui.ImageId.none()
     section_icons: SectionIcons = SectionIcons {}
-    machine_icon: SidebarImage = SidebarImage {}
-    update_icon: SidebarImage = SidebarImage {}
+    machine_icon: TemplateImage = TemplateImage {}
+    update_icon: TemplateImage = TemplateImage {}
     updates: UpdatesPanel = UpdatesPanel {}
     command_icons: CommandImages = CommandImages {}
     density: f32 = 1.0
@@ -119,6 +123,9 @@ struct State {
     jump_requested: bool = false
     link_target: str = ""
     project: Option<u64> = .None
+    project_query: str = ""
+    project_star: Option<ProjectWrite> = .None
+    project_icons: ProjectIcons = ProjectIcons {}
     commands: CommandMenu = CommandMenu {}
     menu: Menu = .Closed
     picker: Picker = Picker {}
@@ -199,10 +206,12 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Mode { bots } => switch_mode(mut s, bots, mut cmds)
         .Open { menu } => open_menu(mut s, menu, mut cmds)
         .Filter { query } => {
-            s.query = move query
-            highlight_model(mut s, .None)
+            if s.menu == .Projects || s.menu == .Models {
+                s.query = move query
+                highlight_picker(mut s, .None)
+            }
         }
-        .MoveModel { next } => highlight_model(mut s, .Some(next))
+        .MovePicker { next } => highlight_picker(mut s, .Some(next))
         .Favorite { choice, harness, model, favorite } => save_favorite(mut s, choice, harness, model, favorite, mut cmds)
         .FocusFavorite => focus_favorite(s, mut cmds)
         .ManageHarnesses => manage_harnesses(mut s, mut cmds)
@@ -230,8 +239,18 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             dismiss_menu(mut s, mut cmds)
         }
         .Dismiss => dismiss_menu(mut s, mut cmds)
+        .ProjectStar { id, favorite } => change_project_star(mut s, id, favorite, mut cmds)
+        .FocusProjectStar => focus_project_star(s, mut cmds)
+        .ManageProjects => {
+            if s.menu != .Projects || s.opening is .Some { return move cmds }
+            s.picker = Picker {}
+            s.menu = .ProjectOverview
+            s.project_query = ""
+            cmds.focus(overview_search())
+        }
+        .FilterProjects { query } => if s.menu == .ProjectOverview { s.project_query = move query }
         .Project { index } => {
-            if s.opening is .Some { return move cmds }
+            if s.menu != .Projects || s.opening is .Some { return move cmds }
             if index is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return move cmds }
             s.project = index
             dismiss_menu(mut s, mut cmds)
@@ -296,6 +315,10 @@ fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
     if s.menu == menu { dismiss_menu(mut s, mut cmds); return }
     s.picker = Picker {}
     s.menu = menu
+    if s.menu is .Projects {
+        s.query = ""
+        cmds.focus(project_search())
+    }
     if s.menu is .Models {
         s.query = ""
         check_models(mut s)
@@ -312,6 +335,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         content(s, mut v)
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .Commands { command_panel(s, mut v) }
+        if s.menu == .ProjectOverview { project_overview(s, mut v) }
         if s.menu == .Rename { rename_dialog(s, mut v) }
         if s.menu == .Archive { archive_alert(s, mut v) }
         if s.menu == .Updates { updates_dialog(s, mut v) }

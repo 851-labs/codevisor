@@ -1,6 +1,8 @@
 mod add;
 mod checkout;
 mod choices;
+#[cfg(feature = "ui-frames")]
+mod frame;
 mod loading;
 mod location;
 mod navigation;
@@ -241,7 +243,7 @@ impl ProjectPicker {
         cx: &mut Context<Self>,
     ) -> Self {
         crate::menu::install(cx);
-        let search = field("Search projects", window, cx);
+        let search = field("Search", window, cx);
         cx.subscribe_in(&search, window, Self::on_input).detach();
         let opening_focus = cx.focus_handle();
         let page = if !entry.shows_projects() {

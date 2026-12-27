@@ -26,7 +26,7 @@ fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
     if s.menu == .Harnesses {
         if !leave_harnesses(mut s, mut cmds) { return }
         cmds.focus(draft_id(s.active_draft))
-    } else if has_picker(s.menu) { cmds.focus(draft_id(s.active_draft)) }
+    } else if has_picker(s.menu) || s.menu == .ProjectOverview { cmds.focus(draft_id(s.active_draft)) }
     s.menu = .Closed
     s.picker = Picker {}
 }
@@ -64,15 +64,15 @@ fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     true
 }
 
-fn picker_bounds(anchor: Option<ui.Rect>, size: ui.Size, desired: ui.Size) -> ui.Rect {
+fn picker_bounds(anchor: Option<ui.Rect>, size: ui.Size, desired: ui.Size, gap: f32) -> ui.Rect {
     let chip = if anchor is .Some(a) { a } else { ui.Rect { x: size.w * 0.5, y: size.h * 0.5, w: 0.0, h: 0.0 } }
     let w = std.num.min(size.w - 16.0, desired.w)
     let x = std.num.clamp(chip.x + (chip.w - w) * 0.5, 8.0, size.w - w - 8.0)
-    let below = size.h - chip.y - chip.h - 20.0
-    let above = chip.y - 20.0
+    let below = size.h - chip.y - chip.h - gap - 8.0
+    let above = chip.y - gap - 8.0
     let up = below < std.num.min(desired.h, 340.0) && above > below
     let h = std.num.min(desired.h, std.num.max(128.0, if up { above } else { below }))
-    let origin = if up { chip.y - 12.0 - h } else { chip.y + chip.h + 12.0 }
+    let origin = if up { chip.y - gap - h } else { chip.y + chip.h + gap }
     let y = std.num.clamp(origin, 8.0, size.h - h - 8.0)
     ui.Rect { x, y, w, h }
 }
@@ -83,11 +83,7 @@ fn preferred_picker(s: State) -> ui.Size {
         let count = s.navigation.catalog[choice.provider].efforts.len()
         return ui.Size { w: 190.0, h: count.to_f32() * 26.0 + 12.0 }
     }
-    if s.menu == .Projects {
-        let count: u64 = 1
-        for p in s.navigation.projects { if !p.unavailable { count += 1 } }
-        return ui.Size { w: 260.0, h: std.num.min(430.0, count.to_f32() * 26.0 + 12.0) }
-    }
+
     let rows = ordered_models(s.navigation, "")
     let height: f32 = if rows.choices.is_empty() { 106.0 } else { 42.0 + rows.choices.len().to_f32() * 24.0 }
     for i in 0..rows.choices.len() {
@@ -99,7 +95,10 @@ fn preferred_picker(s: State) -> ui.Size {
 }
 
 fn show_picker(s: State, mut v: ui.View<Msg>) {
-    let rect = picker_bounds(s.picker.anchor, ui.Size { w: v.width(), h: v.height() }, preferred_picker(s))
+    let preferred = if s.menu == .Projects { project_size(s.navigation, mut v) } else { preferred_picker(s) }
+    let gap: f32 = if s.menu == .Projects { 13.0 } else { 12.0 }
+    let rect = picker_bounds(s.picker.anchor, ui.Size { w: v.width(), h: v.height() }, preferred, gap)
+    if s.menu == .Projects { rect.x = std.f32.floor(rect.x) }
     let cover = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("picker", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Dismiss)
@@ -112,7 +111,7 @@ fn show_picker(s: State, mut v: ui.View<Msg>) {
             match s.menu {
                 .Models => model_menu(s, rect.h, rect.w, mut v)
                 .Effort => effort_menu(s, rect.h, mut v)
-                .Projects => project_menu(s, rect.h, mut v)
+                .Projects => project_menu(s, rect, mut v)
                 .Attach => attachment_menu(s, mut v)
                 _ => {}
             }
@@ -150,10 +149,21 @@ fn picker_panel(colors: Palette, mut v: ui.View<Msg>, radius: f32) -> ui.StyleId
     })
 }
 
+fn highlight_picker(mut s: State, direction: Option<bool>) {
+    if s.menu == .Projects {
+        let count = ordered_projects(s.navigation, s.query).choices.len()
+        highlight_results(mut s, count, true, direction)
+    } else { highlight_model(mut s, direction) }
+}
+
 fn highlight_model(mut s: State, direction: Option<bool>) {
     if s.menu != .Models { return }
     let results = filtered_models(s.navigation.catalog, s.query).len()
-    let count = results + if s.navigation.has_harnesses { 1u64 } else { 0u64 }
+    highlight_results(mut s, results, s.navigation.has_harnesses, direction)
+}
+
+priv fn highlight_results(mut s: State, results: u64, footer: bool, direction: Option<bool>) {
+    let count = results + if footer { 1u64 } else { 0u64 }
     let active = s.picker.active
     s.picker.active = if count == 0 { .None }
     else if direction is .Some(next) {

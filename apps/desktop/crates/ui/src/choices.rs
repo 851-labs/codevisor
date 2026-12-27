@@ -9,6 +9,8 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
     scroll::Scrollbar,
 };
+mod popover;
+pub use popover::{PopupPicker, anchored};
 mod movement;
 pub use movement::Movement;
 mod trigger;

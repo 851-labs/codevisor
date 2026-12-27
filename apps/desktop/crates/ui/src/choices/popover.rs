@@ -6,7 +6,21 @@ use gpui::{
 };
 use gpui_component::popover::Popover;
 
-use super::ModelPicker;
+pub trait PopupPicker: Render + Focusable {
+    fn popup_width(&self, window: &Window, cx: &App) -> Pixels;
+
+    fn popup_gap(&self) -> Pixels {
+        GAP
+    }
+
+    fn popup_height(&self, _cx: &App) -> Option<Pixels> {
+        None
+    }
+
+    fn constrain_height(&mut self, _height: Option<Pixels>) {}
+
+    fn reveal_after_layout(&mut self, _window: &Window) {}
+}
 
 #[cfg(test)]
 mod tests;
@@ -15,10 +29,10 @@ const GAP: Pixels = px(12.);
 const INSET: Pixels = px(8.);
 const PREFERRED_BELOW_HEIGHT: Pixels = px(340.);
 
-pub(super) fn anchored(
+pub fn anchored<P: PopupPicker>(
     id: ElementId,
     popover: Popover,
-    picker: Option<Entity<ModelPicker>>,
+    picker: Option<Entity<P>>,
 ) -> impl IntoElement {
     PickerPopover {
         id,
@@ -27,10 +41,10 @@ pub(super) fn anchored(
     }
 }
 
-struct PickerPopover {
+struct PickerPopover<P: PopupPicker> {
     id: ElementId,
     popover: Option<Popover>,
-    picker: Option<Entity<ModelPicker>>,
+    picker: Option<Entity<P>>,
 }
 
 struct Placement {
@@ -39,11 +53,19 @@ struct Placement {
 }
 
 impl Placement {
-    fn new(viewport_height: Pixels, trigger: Range<Pixels>) -> Self {
+    fn new(
+        viewport_height: Pixels,
+        trigger: Range<Pixels>,
+        desired: Option<Pixels>,
+        gap: Pixels,
+    ) -> Self {
         let limit = (viewport_height - INSET * 2.).max(px(0.));
-        let above = (trigger.start - GAP - INSET).clamp(px(0.), limit);
-        let below = (viewport_height - INSET - trigger.end - GAP).clamp(px(0.), limit);
-        let prefer_below = below >= PREFERRED_BELOW_HEIGHT || below >= above;
+        let above = (trigger.start - gap - INSET).clamp(px(0.), limit);
+        let below = (viewport_height - INSET - trigger.end - gap).clamp(px(0.), limit);
+        let threshold = desired
+            .unwrap_or(PREFERRED_BELOW_HEIGHT)
+            .min(PREFERRED_BELOW_HEIGHT);
+        let prefer_below = below >= threshold || below >= above;
         if prefer_below {
             return Self {
                 anchor: Anchor::TopCenter,
@@ -57,39 +79,50 @@ impl Placement {
     }
 }
 
-fn position(
+fn position<P: PopupPicker>(
     popover: Popover,
-    picker: &Entity<ModelPicker>,
+    picker: &Entity<P>,
     trigger: Option<Bounds<Pixels>>,
     window: &Window,
     cx: &mut App,
 ) -> Popover {
     let viewport = window.viewport_size();
     let boundary = Bounds::new(Point::default(), viewport).inset(INSET);
-    let placement =
-        trigger.map(|bounds| Placement::new(viewport.height, bounds.top()..bounds.bottom()));
-    let width = picker.update(cx, |picker, _| {
-        picker.available_height = placement.as_ref().map(|p| p.available_height);
-        picker.width.min(boundary.size.width).max(px(1.))
+    let height = picker.read(cx).popup_height(cx);
+    let gap = picker.read(cx).popup_gap();
+    let placement = trigger
+        .map(|bounds| Placement::new(viewport.height, bounds.top()..bounds.bottom(), height, gap));
+    let available = placement.as_ref().map(|p| p.available_height);
+    let width = picker.update(cx, |picker, cx| {
+        picker.constrain_height(available);
+        picker
+            .popup_width(window, cx)
+            .min(boundary.size.width)
+            .max(px(1.))
     });
 
     popover
-        .offset(tip_gap(window.rem_size()))
+        .offset(tip_gap(window.rem_size(), gap))
         .anchor(placement.map_or(Anchor::TopCenter, |p| p.anchor))
         .boundary(boundary)
         .w(width)
+        .when_some(height, |view, height| {
+            view.h(height
+                .min(available.unwrap_or(boundary.size.height))
+                .max(px(1.)))
+        })
         .track_focus(&picker.focus_handle(cx))
         .child(picker.clone())
 }
 
-fn tip_gap(rem: Pixels) -> Pixels {
+fn tip_gap(rem: Pixels, gap: Pixels) -> Pixels {
     let arrow_depth = rem * 0.375;
-    (GAP - arrow_depth).max(px(0.))
+    (gap - arrow_depth).max(px(0.))
 }
 
 type TriggerBounds = Entity<Cell<Option<Bounds<Pixels>>>>;
 
-impl Element for PickerPopover {
+impl<P: PopupPicker> Element for PickerPopover<P> {
     type RequestLayoutState = (AnyElement, TriggerBounds);
     type PrepaintState = ();
 
@@ -131,8 +164,8 @@ impl Element for PickerPopover {
         cx: &mut App,
     ) {
         let previous = trigger.read(cx).replace(Some(bounds));
-        let moved = previous
-            .is_some_and(|old| old.top() != bounds.top() || old.bottom() != bounds.bottom());
+        let moved =
+            previous.is_none_or(|old| old.top() != bounds.top() || old.bottom() != bounds.bottom());
         if self.picker.is_some() && moved {
             window.request_animation_frame();
         }
