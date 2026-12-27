@@ -1,0 +1,182 @@
+namespace codevisor
+
+priv fn example_harness(id: str, revision: str) -> HarnessStatus {
+    HarnessStatus {
+        id: id.clone(), name: id.clone(), enabled: true, installed: true
+        ready: true, status: "Ready", revision: revision.clone()
+    }
+}
+
+priv fn settings_sample() -> State {
+    let s = picker_sample()
+    s.discovery = .Ready
+    s.navigation.has_harnesses = true
+    s.model = .Some(Choice { provider: 0, model: 1 })
+    s.navigation.catalog[0].efforts = [OptionItem { id: "low", name: "Low" }, OptionItem { id: "high", name: "High" }]
+    s.effort = .Some(1)
+    s.draft.select(4, 4)
+    move s
+}
+
+priv fn managed() -> State {
+    let s = settings_sample()
+    s.menu = .Models
+    let cmds = ui.Cmds.new<Msg>()
+    manage_harnesses(mut s, mut cmds)
+    s.reader.reply = .Some(Reply { route: "@harnesses", ok: true, harnesses: [example_harness("Garden", "r1")] })
+    finish_harnesses(mut s)
+    move s
+}
+
+test "the fixed footer opens Harnesses below an unmatched search and restores the draft" {
+    let s = settings_sample()
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Activate { id: picker_anchor(.Models) }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    let footer = picker_id().child("models").child("manage")
+    let .Some(before) = scene.rect_of(footer) else { assert false; return }
+    assert before.y + before.h <= 312.0
+    scene.input_with(mut s, .Commit { text: "unmatched" }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.rect_of(footer) == .Some(before)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .Models
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.menu == .Harnesses && s.reader.wanted == "@harnesses"
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "local" }, draw, on)
+    assert s.management.query == "local"
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.opening is .None && s.menu == .Harnesses
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.menu == .Closed && s.reader.wanted.is_empty()
+    assert s.model == .Some(Choice { provider: 0, model: 1 }) && s.effort == .Some(1)
+    scene.input_with(mut s, .Commit { text: "!" }, draw, on)
+    assert s.draft.value() == "Keep! this"
+}
+
+test "a late model discovery reply cannot replace a harness report" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = settings_sample()
+    s.discovery = .Idle
+    open_menu(mut s, .Models, mut cmds)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(name) && name == "@models"
+    manage_harnesses(mut s, mut cmds)
+    assert replies.try_send(Reply { route: "@models", ok: true }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(next) && next == "@harnesses"
+    assert s.management.phase == .Loading
+    assert replies.try_send(Reply { route: "@harnesses", ok: false }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.management.phase == .Failed
+    refresh_harnesses(mut s)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(refresh) && refresh == "@harness-refresh"
+    assert replies.try_send(Reply { route: "@harness-refresh", ok: true, harnesses: [example_harness("Garden", "")] }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.management.phase == .Ready && s.management.entries[0].id == "Garden"
+    change_harness(mut s, "Garden", "")
+    assert s.management.change is .None
+}
+
+test "reordered model catalogs restore raw IDs and drop unavailable choices" {
+    let s = managed()
+    let p = s.navigation.catalog[0].clone()
+    let other = s.navigation.catalog[1].clone()
+    p.models = [OptionItem { id: "two", name: "Renamed" }]
+    p.efforts = [OptionItem { id: "high", name: "Highest" }]
+    refresh_harnesses(mut s)
+    assert s.model is .None && s.effort is .None
+    s.reader.reply = .Some(Reply { route: "@harness-refresh", ok: true })
+    finish_harnesses(mut s)
+    let cmds = ui.Cmds.new<Msg>()
+    dismiss_menu(mut s, mut cmds)
+    assert s.reader.wanted == "@models"
+    s.reader.reply = .Some(Reply { route: "@models", ok: true, catalog: [other.clone(), move p] })
+    finish_catalog(mut s, mut cmds)
+    assert s.model == .Some(Choice { provider: 1, model: 0 }) && s.effort == .Some(0)
+    take_catalog(mut s)
+    replace_catalog(mut s, [move other])
+    assert s.model is .None && s.effort is .None && s.model_hint is .None
+    assert s.draft.value() == "Keep this"
+}
+
+test "the confirmation focuses Cancel and shields the active draft and menu" {
+    let s = managed()
+    let scene = ui.Scene.new<Msg>(640.0, 480.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    let id = harness_sheet().child("list:").child("rows").child("Garden").child("enabled")
+    scene.input_with(mut s, .Activate { id }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.management.change is .Some
+    let _ = on(mut s, .Compose, ui.Cmds.new<Msg>())
+    assert s.menu == .Harnesses && s.management.change is .Some
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    picker_step(mut s, mut scene, mut shell)
+    assert s.management.change is .None && s.menu == .Harnesses
+    assert s.draft.value() == "Keep this" && s.management.entries[0].enabled
+}
+
+test "explicit confirmation is required and cancellation preserves the selected harness" {
+    let s = managed()
+    let cmds = ui.Cmds.new<Msg>()
+    change_harness(mut s, "Garden", "r0")
+    assert s.management.change is .None
+    change_harness(mut s, "Garden", "r1")
+    confirm_harness(mut s, "r2")
+    assert s.management.change is .Some(req) && req.phase == .Confirm && !req.request.enabled
+    dismiss_menu(mut s, mut cmds)
+    assert s.menu == .Harnesses && s.management.change is .None
+    assert s.management.entries[0].enabled && s.effort == .Some(1)
+}
+
+test "a confirmed change consumes one reply and reloads read-only data without repeating a write" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = managed()
+    let cmds = ui.Cmds.new<Msg>()
+    change_harness(mut s, "Garden", "r1")
+    confirm_harness(mut s, "r1")
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(req) && req.starts_with("@toggle:")
+    dismiss_menu(mut s, mut cmds)
+    confirm_harness(mut s, "r1")
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert changing_harness(s) && !(requests.try_recv() is .Ok)
+    assert replies.try_send(Reply { route: "@toggle", ok: true, harness: "Garden", enabled: .Some(false), revision: "r2" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(refresh) && refresh == "@harnesses"
+    assert !changing_harness(s) && s.management.phase == .Loading && s.model is .None
+}
+
+test "unconfirmed changes never retry without a fresh report" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = managed()
+    let cmds = ui.Cmds.new<Msg>()
+    change_harness(mut s, "Garden", "r1")
+    confirm_harness(mut s, "r1")
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    assert replies.try_send(Reply { route: "@toggle", ok: true, harness: "Garden", revision: "r2" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.management.phase == .Failed && s.management.unconfirmed
+    change_harness(mut s, "Garden", "r1")
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !(requests.try_recv() is .Ok) && s.management.change is .None
+}

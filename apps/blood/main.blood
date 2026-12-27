@@ -25,6 +25,11 @@ enum Msg {
     MoveModel { next: bool }
     Favorite { choice: Choice, harness: str, model: str, favorite: bool }
     FocusFavorite
+    ManageHarnesses
+    RefreshHarnesses
+    FilterHarnesses { query: str }
+    ChangeHarness { id: str, revision: str }
+    ConfirmHarness { revision: str }
     Project { index: Option<u64> }
     Dismiss
     Edit { target: Option<u64>, change: ui.FieldChange }
@@ -75,6 +80,8 @@ struct State {
     menu: Menu = .Closed
     picker: Picker = Picker {}
     favorite: Option<FavoriteWrite> = .None
+    management: HarnessPanel = HarnessPanel {}
+    model_hint: Option<ModelHint> = .None
     discovery: Discovery = .Offline
     query: str = ""
     model: Option<Choice> = .None
@@ -82,6 +89,7 @@ struct State {
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if s.menu == .Harnesses && !harness_action(msg) { return move cmds }
     match move msg {
         .ToggleWorked { key } => toggle_activity(mut s, key)
         .ToggleTools { key, index } => toggle_tools(mut s.activity, key, index)
@@ -135,6 +143,18 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .MoveModel { next } => highlight_model(mut s, .Some(next))
         .Favorite { choice, harness, model, favorite } => save_favorite(mut s, choice, harness, model, favorite, mut cmds)
         .FocusFavorite => focus_favorite(s, mut cmds)
+        .ManageHarnesses => manage_harnesses(mut s, mut cmds)
+        .ChangeHarness { id, revision } => {
+            change_harness(mut s, id, revision)
+            if s.management.change is .Some && !changing_harness(s) {
+                cmds.focus(harness_sheet().child("confirmation").child("buttons").child("cancel"))
+            }
+        }
+        .ConfirmHarness { revision } => confirm_harness(mut s, revision)
+        .RefreshHarnesses => refresh_harnesses(mut s)
+        .FilterHarnesses { query } => {
+            if s.menu == .Harnesses { s.management.query = move query }
+        }
         .SelectModel { choice } => {
             if s.opening is .Some { return move cmds }
             select_model(mut s, choice)
@@ -215,6 +235,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
         content(s, mut v)
         if has_picker(s.menu) { show_picker(s, mut v) }
+        if s.menu == .Harnesses { harness_dialog(s, mut v) }
     }
 }
 

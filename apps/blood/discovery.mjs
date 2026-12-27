@@ -1,22 +1,26 @@
 export function discoverModels(load) {
   const route = "@models"
   let result
+  let generation = 0
   function begin() {
+    const id = ++generation
     result = { route, ok: true, waiting: true }
     load().then(
       (catalog) => {
-        result = { route, ok: true, catalog }
+        if (generation === id) result = { route, ok: true, catalog }
       },
       () => {
-        result = { route, ok: false }
+        if (generation === id) result = { route, ok: false }
       }
     )
   }
   begin()
-  return () => {
+  function lookup() {
     if (!result) begin()
     const reply = result
     if (!reply.ok) result = undefined
     return reply
   }
+  lookup.refresh = begin
+  return lookup
 }

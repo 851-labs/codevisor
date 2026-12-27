@@ -13,6 +13,7 @@ export const frameOptions = {
   harness: { type: "string" },
   model: { type: "string" },
   models: { type: "boolean" },
+  harnesses: { type: "boolean", multiple: true },
   opening: { type: "boolean", multiple: true },
   effort: { type: "string" },
   "draft-stdin": { type: "boolean" },
@@ -132,6 +133,24 @@ export async function frameData(values, navigation, open, input = process.stdin)
   }
   if (values.tools && !values.worked)
     throw new Error("Choose an activity with --worked before expanding its tools.")
+  if (values.harnesses) {
+    if (
+      values.harnesses.length !== 1 ||
+      values.models ||
+      values.opening ||
+      !values.worktree ||
+      values.tab != null ||
+      values.inspector ||
+      values.preview ||
+      values.follow != null ||
+      values.worked != null
+    )
+      throw new Error("Use --harnesses once on worktree New Chat without other panels.")
+    const reply = await open("@harnesses")
+    if (!reply?.ok || reply.route !== "@harnesses" || !Array.isArray(reply.harnesses))
+      throw new Error("The worktree harnesses are unavailable.")
+    frame.harnesses = reply
+  }
   await selectModel(values, frame, open)
   if (
     values.tab == null &&

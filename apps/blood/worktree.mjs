@@ -3,6 +3,7 @@ import { conversation } from "./conversation.mjs"
 import { following } from "./delivery.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRoute, documentTab, documentRequest } from "./documents.mjs"
+import { harnessPanel } from "./harness-panel.mjs"
 import { chatCheckout, Inspector } from "./inspector.mjs"
 import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
@@ -257,7 +258,7 @@ export function hasSandboxChoices(listing) {
   })
 }
 
-export async function worktree(repo, { live = false } = {}) {
+export async function worktree(repo, { live = false, manageHarnesses = false } = {}) {
   const record = worktreeRecord(repo)
   const before = await verify(record)
   const [navigation, sections, profiles] = await Promise.all([
@@ -337,13 +338,46 @@ export async function worktree(repo, { live = false } = {}) {
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(45000)])
     const capabilities = await read(record.port, "capabilities", 16 * 1024 * 1024, signal)
     await checkMachine()
-    catalog = projectCatalog(capabilities)
-    return catalog
+    return projectCatalog(capabilities)
   })
+  function refresh() {
+    catalog = undefined
+    models.refresh()
+  }
+  async function saveHarness(path, body) {
+    if (!manageHarnesses || path !== "sync/harnesses") throw new Error("Read-only worktree")
+    const response = await fetch("http://127.0.0.1:" + record.port + "/v1/sync/harnesses", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(7000)]),
+      redirect: "error"
+    })
+    if (response.status !== 200) throw new Error("Could not confirm the change")
+    return readJson(response, 2 * 1024 * 1024)
+  }
+  const harnesses = harnessPanel({
+    serverId: after.id,
+    verify: checkMachine,
+    get: (path) =>
+      read(
+        record.port,
+        path,
+        2 * 1024 * 1024,
+        AbortSignal.any([stop.signal, AbortSignal.timeout(7000)])
+      ),
+    put: manageHarnesses ? saveHarness : undefined,
+    refresh
+  })
+  view.has_harnesses = true
   async function open(id) {
+    if (id === "@harnesses" || id === "@harness-refresh") return harnesses.list(id)
     if (id === "@models") {
       const reply = models()
-      if (!reply.waiting && reply.ok) await checkMachine()
+      if (!reply.waiting && reply.ok) {
+        await checkMachine()
+        catalog = reply.catalog
+      }
       return reply
     }
     if (/^(?:tree|preview|media|links):/.test(id)) {
@@ -405,6 +439,7 @@ export async function worktree(repo, { live = false } = {}) {
     favicon,
     submit: delivery?.submit.bind(delivery),
     start: actions?.start,
+    toggle: manageHarnesses ? harnesses.change : undefined,
     close: () => stop.abort()
   }
 }

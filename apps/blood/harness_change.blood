@@ -1,0 +1,91 @@
+namespace codevisor
+
+@derive(std.Json) struct HarnessRequest {
+    id: str
+    enabled: bool
+    revision: str
+}
+
+@derive(Copy, Eq) enum ChangePhase { Confirm, Queued, Writing }
+
+struct HarnessChange {
+    request: HarnessRequest
+    name: str
+    phase: ChangePhase = .Confirm
+}
+
+fn change_harness(mut s: State, id: str, revision: str) {
+    if s.menu != .Harnesses || s.management.phase != .Ready || s.management.change is .Some { return }
+    if revision.is_empty() || s.reader.pending || s.flight is .Some || s.favorite is .Some || s.opening is .Some { return }
+    for h in s.management.entries {
+        if h.id != id || !h.installed || h.revision != revision { continue }
+        let request = HarnessRequest { id: id.clone(), enabled: !h.enabled, revision: revision.clone() }
+        s.management.change = .Some(HarnessChange { request: move request, name: h.name.clone() })
+        return
+    }
+}
+
+fn confirm_harness(mut s: State, revision: str) {
+    let .Some(change) = s.management.change else { return }
+    if s.menu != .Harnesses || change.phase != .Confirm || change.request.revision != revision { return }
+    s.management.change = .Some(HarnessChange {
+        name: change.name.clone(), request: change.request.clone(), phase: .Queued
+    })
+}
+
+fn changing_harness(s: State) -> bool {
+    s.management.change is .Some(change) && change.phase != .Confirm
+}
+
+fn harness_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(change) = s.management.change else { return }
+    let request = change.request
+    let confirmed = false
+    if change.phase == .Queued {
+        let json = std.json.encode<HarnessRequest>(request)
+        if requests.try_send("@toggle:${json}") is .Ok {
+            s.management.change = .Some(HarnessChange {
+                name: change.name.clone(), request: request.clone(), phase: .Writing
+            })
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+    } else if change.phase == .Writing {
+        if !tick { return }
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        confirmed = reply.ok && reply.route == "@toggle" && reply.harness == request.id &&
+            reply.enabled == .Some(request.enabled) && !reply.revision.is_empty() && reply.revision != request.revision
+    } else { return }
+    take_catalog(mut s)
+    s.management.change = .None
+    s.management.entries = []
+    s.management.unconfirmed = !confirmed
+    if confirmed {
+        s.management.phase = .Loading
+        s.reader = Reader { wanted: "@harnesses" }
+    } else {
+        s.management.phase = .Failed
+    }
+    cmds.focus(harness_search())
+}
+
+fn harness_confirmation(s: State, change: HarnessChange, width: f32, mut v: ui.View<Msg>) {
+    let verb = if change.request.enabled { "Enable" } else { "Disable" }
+    v.col("confirmation", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+        compact(mut v, "heading", "${verb} ${change.name}?", 16.0, ui.FACE_SEMIBOLD, width - 28.0, s.colors.primary)
+        label(mut v, "scope", "This preference syncs across your machines.", 13.0, ui.FACE_REGULAR, s.colors.body)
+        let text = if change.request.enabled { "Other machines may start installing this harness." } else { "The harness stays installed." }
+        label(mut v, "detail", text, 12.0, ui.FACE_REGULAR, s.colors.muted)
+        if change.phase == .Confirm {
+            v.row("buttons", ui.Box { h: .Fixed(28.0), align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+                sheet_button(s.colors, "cancel", "Cancel", 82.0, false, .Dismiss, mut v)
+                sheet_button(s.colors, "confirm", verb, 82.0, true, .ConfirmHarness { revision: change.request.revision.clone() }, mut v)
+            }
+        } else {
+            label(mut v, "wait", "Saving…", 13.0, ui.FACE_REGULAR, s.colors.muted)
+        }
+    }
+}

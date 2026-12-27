@@ -38,7 +38,7 @@ struct Palette {
     send: u32 = 0x1987ff
     disabled: u32 = 0xf4f4f4
     disabled_label: u32 = 0xc6c6c6
-    search: u32 = 0xdedede
+    search: u32 = 0xe2e2e2
     search_icon: u32 = 0x454545
     search_hint: u32 = 0x555555
     search_text: u32 = 0x191919
@@ -71,7 +71,7 @@ struct Palette {
     callable: u32 = 0x6f42c1
     comment: u32 = 0x6a737d
     quote_edge: u32 = 0xcccccc
-    popover: u32 = 0xfefefe
+    popover: u32 = 0xffffff
     link: u32 = 0x032f62
 }
 
