@@ -37,8 +37,8 @@ fn edit_draft(mut s: State, target: Option<u64>, change: ui.FieldChange) {
 fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
     let .Some(i) = s.active_draft else { return }
     if s.drafts[i].route != reply.route { return }
-    let pad = ui.Insets { top: 24.0, bottom: 15.0 }
-    v.col("draft-${i}", ui.Box { w: .Fixed(width + 2.0), h: .Fixed(129.0), pad }) { mut v =>
+    let pad = ui.Insets { bottom: 15.0 }
+    v.col("draft-${i}", ui.Box { w: .Fixed(width + 2.0), h: .Fixed(105.0), pad }) { mut v =>
         composer(s, s.drafts[i].field, mut v)
     }
 }

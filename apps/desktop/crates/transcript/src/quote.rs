@@ -1,4 +1,5 @@
 mod alignment;
+pub(crate) mod badge;
 mod clipboard;
 mod locator;
 mod projection;

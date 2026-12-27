@@ -68,7 +68,7 @@ fn turn_gap(lines: Vec<Line>, i: u64) -> f32 {
 }
 
 fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, activity: Activity, highlight: Option<Highlight>) {
-    let padding = ui.Insets { top: 28.0, bottom: if reply.lines[reply.lines.len() - 1].user { 28.0 } else { 54.0 } }
+    let padding = ui.Insets { top: 28.0, bottom: if reply.lines[reply.lines.len() - 1].user { 52.0 } else { 78.0 } }
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(width), h: .Fill, pad: padding }) { mut v =>
         for i in 0..reply.lines.len() {
             let align = if reply.lines[i].user { ui.Justify.End } else { ui.Justify.Start }
@@ -83,10 +83,24 @@ fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, activity: Activity, hi
     }
 }
 
+fn latest_button(mut v: ui.View<Msg>, route: str) {
+    v.col("jump", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
+        let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xf7f7f7, 0.95)), ..toolbar_surface(13.0) })
+        v.row("latest", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0), align: .Center, justify: .Center, style }) { mut v =>
+            v.on_click(.Latest { route: route.clone() })
+            v.describe_click_label("Scroll to bottom")
+            symbol(mut v, "arrow", "arrow.down", 13.0, 16.0, 0x757575)
+        }
+    }
+}
+
 fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
     let width = transcript_width(available)
     if s.reader.reply is .Some(reply) && reply.ok && !reply.lines.is_empty() {
-        history(mut v, reply, width, s.activity, s.highlight)
+        v.stack("messages", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
+            history(mut v, reply, width, s.activity, s.highlight)
+            if s.jump_visible { latest_button(mut v, reply.route) }
+        }
     } else {
         let status = if s.reader.reply is .Some(result) {
             if result.ok { "No text to preview" } else { "Chat unavailable" }

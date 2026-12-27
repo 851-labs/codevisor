@@ -158,7 +158,7 @@ pub(super) fn line(node: impl IntoElement, disclosure: Option<bool>, cx: &App) -
         .min_h(px(LINE_HEIGHT))
         .line_height(px(LINE_HEIGHT))
         .gap(px(SPACING))
-        .text_color(cx.theme().muted_foreground)
+        .text_color(secondary(cx))
         .when(disclosure.is_some(), |line| line.group("worked-tool"))
         .child(slot)
 }

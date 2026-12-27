@@ -240,7 +240,14 @@ impl Builder<'_> {
             turn: self.turn.clone(),
             kind,
             depth,
-            gap: if !self.first {
+            gap: if !self.first
+                && self
+                    .rows
+                    .last()
+                    .is_some_and(|row| matches!(row.kind, Kind::Plugin(_)))
+            {
+                14.
+            } else if !self.first {
                 12.
             } else if self.turn.item.role == "user"
                 && !self.turn.is_marker()

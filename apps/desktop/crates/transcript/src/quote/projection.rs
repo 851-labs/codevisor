@@ -25,11 +25,17 @@ pub(super) fn markdown<'a>(
     for (index, tag) in tags(source).enumerate() {
         escape(&mut output, &source[cursor..tag.range.start]);
         cursor = tag.range.end;
-        let label = snippet(tag.text);
+        let title = snippet(tag.text);
         output.push('[');
         let start = output.len();
-        escape(&mut output, &label);
-        link(start..output.len(), &source[tag.range], &label);
+        output.push_str(super::badge::LEADING);
+        escape(&mut output, &title);
+        output.push_str(super::badge::TRAILING);
+        link(
+            start..output.len(),
+            &source[tag.range],
+            &format!("“{title}”"),
+        );
         output.push_str("](");
         output.push_str(PREFIX);
         output.push_str(&index.to_string());
@@ -81,7 +87,9 @@ fn display(source: &str) -> (String, Vec<Label<'_>>) {
         output.push_str(&source[cursor..tag.range.start]);
         cursor = tag.range.end;
         let start = output.len();
+        output.push('“');
         output.push_str(&snippet(tag.text));
+        output.push('”');
         labels.push(Label {
             range: start..output.len(),
             markup: &source[tag.range],
@@ -124,12 +132,10 @@ fn snippet(text: &str) -> String {
         .split_whitespace()
         .flat_map(|word| std::iter::once(' ').chain(word.chars()))
         .skip(1);
-    let mut label = String::from("“");
-    label.extend(chars.by_ref().take(80));
+    let mut label: String = chars.by_ref().take(80).collect();
     if chars.next().is_some() {
         label.push('…');
     }
-    label.push('”');
     label
 }
 

@@ -5,6 +5,9 @@ version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+ui-frames = ["gpui/test-support"]
+
 [dependencies]
 gpui.workspace = true
 gpui-base.workspace = true

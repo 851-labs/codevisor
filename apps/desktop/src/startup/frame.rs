@@ -23,6 +23,9 @@ pub(crate) struct Frame {
     pid: u32,
     boot_id: String,
     pub tab: Option<uuid::Uuid>,
+    pub worked: Option<uuid::Uuid>,
+    pub tools: bool,
+    pub above_bottom: u16,
     pub sidebar: bool,
     pub inspector: bool,
     dark: bool,
@@ -61,9 +64,15 @@ impl Frame {
         );
         ensure!(self.dimensions.valid(), "Invalid desktop dimensions.");
         ensure!(
-            !self.inspector || self.tab.is_some(),
-            "The inspector needs a tab."
+            self.tab.is_some()
+                || (!self.inspector && self.worked.is_none() && self.above_bottom == 0),
+            "The inspector and reading controls need a tab."
         );
+        ensure!(
+            self.worked.is_some() || !self.tools,
+            "Choose a Worked section first."
+        );
+        ensure!(self.above_bottom <= 4096, "Invalid scroll distance.");
         ensure!(
             self.output.extension().is_some_and(|e| e == "png") && !self.output.try_exists()?,
             "Expected a new PNG file."
@@ -102,6 +111,7 @@ impl Frame {
             crate::confirm::prompt::install(cx);
             crate::desk::menu::install(cx);
             crate::appearance::set(if self.dark { "dark" } else { "light" }, cx);
+            desktop_ui::material::settle_scrollbars(cx);
         });
         let mut desk = None;
         let bounds = size(px(f32::from(self.width)), px(f32::from(self.height)));

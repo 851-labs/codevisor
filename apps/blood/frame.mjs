@@ -9,6 +9,7 @@ export const frameOptions = {
   tab: { type: "string" },
   follow: { type: "string" },
   worked: { type: "string" },
+  "above-bottom": { type: "string" },
   tools: { type: "boolean" },
   size: { type: "string", default: "1280x820" },
   scale: { type: "string", default: "1" },
@@ -30,6 +31,13 @@ export async function frameData(values, navigation, open) {
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
   }
+  const offset = values["above-bottom"]
+  if (offset != null) {
+    if (!/^\d{1,4}$/.test(offset) || Number(offset) > 4096)
+      throw new Error("Choose --above-bottom between 0 and 4096 points.")
+    if (!values.tab || values.follow != null) throw new Error("Scrolling needs a chat tab.")
+    frame.above_bottom = Number(offset)
+  }
   if (values.tools && !values.worked)
     throw new Error("Choose an activity with --worked before expanding its tools.")
   if (values.tab == null && !values.inspector && values.follow == null && values.worked == null)
@@ -44,6 +52,7 @@ export async function frameData(values, navigation, open) {
   const [tab] = candidates
   if (candidates.length !== 1 || !["file", "chat"].includes(tab.kind ?? "chat"))
     throw new Error("Choose one active chat or file")
+  if (offset != null && tab.kind === "file") throw new Error("Scrolling needs a chat tab.")
   if (values.inspector && !tab.folder) throw new Error("This tab has no local checkout")
   frame.page = await open(tab.id)
   if (!frame.page.ok || frame.page.route !== tab.id) throw new Error("This tab is unavailable")

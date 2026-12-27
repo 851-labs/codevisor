@@ -1,14 +1,27 @@
 use crate::{markdown::markdown_source, rows::Row};
-use gpui_base::text::editor_host::{BlockNode, Paragraph, parse_markdown};
+use gpui_base::text::{
+    MarkdownExtensions,
+    editor_host::{BlockNode, Paragraph, parse_markdown},
+};
 use std::sync::Arc;
 
 pub(super) fn row_text(row: &Row, text: &str) -> String {
     let source = markdown_source(row, text);
-    std::panic::catch_unwind(|| rendered(&source)).unwrap_or_default()
+    let badges = crate::quote::badge::enabled(row);
+    std::panic::catch_unwind(move || {
+        project(
+            &source,
+            badges
+                .then(crate::quote::badge::extensions)
+                .unwrap_or_default()
+                .into(),
+        )
+    })
+    .unwrap_or_default()
 }
 
-fn rendered(source: &str) -> String {
-    let Ok(blocks) = parse_markdown(source, Arc::default()) else {
+fn project(source: &str, extensions: Arc<MarkdownExtensions>) -> String {
+    let Ok(blocks) = parse_markdown(source, extensions) else {
         return String::new();
     };
     let mut result = String::with_capacity(source.len());
@@ -65,6 +78,10 @@ fn append_text(text: &Paragraph, output: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rendered(source: &str) -> String {
+        project(source, Arc::default())
+    }
 
     #[test]
     fn wrapped_prose_follows_the_same_line_breaks_as_the_renderer() {

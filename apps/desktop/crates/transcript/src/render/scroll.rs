@@ -54,7 +54,7 @@ impl TranscriptPane {
         }
         let mut controls = row()
             .absolute()
-            .bottom(px(10.))
+            .bottom(px(8.))
             .w_full()
             .justify_center()
             .gap(px(6.));
@@ -76,8 +76,12 @@ impl TranscriptPane {
         if jump {
             controls = controls.child(
                 scroll_button("jump-to-latest", "Scroll to bottom", cx)
-                    .w(px(30.))
-                    .child(icon(IconName::ArrowDown, 15.))
+                    .size(px(26.))
+                    .text_color(desktop_ui::material::label(cx).opacity(0.55))
+                    .bg(cx.theme().background.opacity(0.95))
+                    .child(
+                        desktop_ui::system_icon("arrow.down", IconName::ArrowDown, 16).points(13),
+                    )
                     .on_click(cx.listener(|pane, _, _, cx| pane.follow_latest(cx))),
             );
         }

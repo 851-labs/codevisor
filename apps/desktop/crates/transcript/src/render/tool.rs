@@ -95,7 +95,9 @@ impl TranscriptPane {
                 .when_some(disclosure.filter(|_| r.depth > 0), |label, open| {
                     label.child(worked::indicator(open))
                 });
-            worked::line(self.tool_node(tool), leading, cx).child(label)
+            worked::line(self.tool_node(tool), leading, cx)
+                .when(r.depth > 0, |line| line.min_h(px(16.)).line_height(px(16.)))
+                .child(label)
         };
         match disclosure {
             Some(expanded) => tool_button(r, title, &tool.title, expanded, cx),

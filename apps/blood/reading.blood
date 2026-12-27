@@ -13,7 +13,7 @@ struct Reading {
 }
 
 fn history_id(route: str) -> ui.Id {
-    ui.key("root").child("main").child("history-${route}")
+    ui.key("root").child("main").child("messages").child("history-${route}")
 }
 
 fn position(mut r: Reading, route: str, y: f32, bottom: f32) -> f32 {
@@ -43,7 +43,7 @@ fn position(mut r: Reading, route: str, y: f32, bottom: f32) -> f32 {
     next
 }
 
-fn follow_history(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
+fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if !(s.reader.reply is .Some(reply) && reply.ok && !reply.route.is_empty() && reply.route == s.reader.wanted && !reply.lines.is_empty()) {
         reading.visible = false
         return false
@@ -61,16 +61,23 @@ fn follow_history(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> b
         if top < 0.0 || row.y + row.h > port.y + port.h {
             target = std.num.clamp(y + top - 24.0, 0.0, limits.most)
         } else { target = y }
-        reading.pages[reading.pages.len() - 1].offset = target
         reading.revealed = s.reveal_generation
     }
-    if target == y || !scene.eph.scroll_by(id, target - y, limits.most, 0u64) { return false }
+    if s.jump_requested {
+        target = limits.most
+        s.jump_requested = false
+    }
+    reading.pages[reading.pages.len() - 1].offset = target
+    let visible = limits.most - target > 1.0
+    let changed = visible != s.jump_visible
+    s.jump_visible = visible
+    if (target == y || !scene.eph.scroll_by(id, target - y, limits.most, 0u64)) && !changed { return false }
     scene.invalidate()
     true
 }
 
-fn draw_page(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
+fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window) -> ui.engine.FrameKind needs { ui.WindowHost } {
     let kind = scene.step_host_with(s, mut window, draw)
-    if follow_history(mut reading, s, mut scene) { return scene.step_host_with(s, mut window, draw) }
+    if follow_history(mut reading, mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }
     kind
 }

@@ -62,6 +62,8 @@ Choose an open local chat by its session UUID. Add `--inspector` to include File
 
 Use `--layout tmp/variant.json` with a copy of `apps/desktop/dimensions.json` to compare layouts without changing the running client's settings.
 
+For a conversation, use `--worked "$ITEM_ID"` to expand a visible assistant turn and `--tools` to show individual calls in its groups. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Blood accepts the same options. The distance is clamped at the start of the loaded conversation.
+
 Capture each window at the same size and display scale with matching focus, selections and appearance. Compare original PNG files from the repository root.
 
 ```sh

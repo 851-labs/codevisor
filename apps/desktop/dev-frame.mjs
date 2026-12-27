@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { existsSync, linkSync, lstatSync, readFileSync, renameSync, rmSync } from "node:fs"
-import { dirname, extname, join, resolve } from "node:path"
+import { basename, dirname, extname, join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
 export function frameOptions(args, record) {
@@ -9,6 +9,9 @@ export function frameOptions(args, record) {
     options: {
       worktree: { type: "boolean" },
       tab: { type: "string" },
+      worked: { type: "string" },
+      tools: { type: "boolean" },
+      "above-bottom": { type: "string" },
       "hide-sidebar": { type: "boolean" },
       inspector: { type: "boolean" },
       dark: { type: "boolean" },
@@ -22,10 +25,23 @@ export function frameOptions(args, record) {
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
-  if (values.tab !== undefined && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(values.tab)) {
-    throw new Error("Expected a chat UUID for --tab.")
+  for (const option of ["tab", "worked"]) {
+    if (
+      values[option] !== undefined &&
+      !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(values[option])
+    ) {
+      throw new Error(`Expected a UUID for --${option}.`)
+    }
   }
   if (values.inspector && !values.tab) throw new Error("--inspector needs --tab.")
+  if (!values.tab && (values.worked || values["above-bottom"] !== undefined)) {
+    throw new Error("Chat reading controls need --tab.")
+  }
+  if (values.tools && !values.worked) throw new Error("--tools needs --worked.")
+  const offset = values["above-bottom"] ?? "0"
+  if (!/^\d{1,4}$/.test(offset) || Number(offset) > 4096) {
+    throw new Error("Choose --above-bottom between 0 and 4096 points.")
+  }
   const size = /^(\d{3,4})x(\d{3,4})$/.exec(values.size)
   const width = Number(size?.[1])
   const height = Number(size?.[2])
@@ -48,6 +64,9 @@ export function frameOptions(args, record) {
       pid,
       bootId,
       tab: values.tab,
+      worked: values.worked,
+      tools: !!values.tools,
+      aboveBottom: Number(offset),
       sidebar: !values["hide-sidebar"],
       inspector: !!values.inspector,
       dark: !!values.dark,
@@ -86,6 +105,7 @@ export function renderFrame(args, record, cwd, binary, compile) {
       PATH: process.env.PATH,
       HOME: process.env.HOME,
       TMPDIR: process.env.TMPDIR,
+      CODEVISOR_DESKTOP_WORKTREE: basename(resolve(cwd, "../..")) || "Development",
       LANG: process.env.LANG
     },
     input: JSON.stringify({ ...spec, dimensions }),

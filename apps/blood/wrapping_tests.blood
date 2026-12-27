@@ -1,0 +1,104 @@
+namespace codevisor
+
+priv fn expect_prompt_rows(mut v: ui.View<Msg>, text: str, width: f32, expected: Vec<str>) {
+    let font = quote_font()
+    let rows = prompt_rows(mut v, text, font, width)
+    assert rows.len() == expected.len()
+    for i in 0..rows.len() {
+        let body = text[rows[i].start..rows[i].end]
+        assert body == expected[i]
+        assert v.measure_text(body, font) <= width
+    }
+}
+
+test "a prompt can break between a literal link label and its destination" {
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let width = v.measure_text("any files. [Review]", quote_font())
+    expect_prompt_rows(mut v, "any files. [Review](Review.md)", width, ["any files. [Review]", "(Review.md)"])
+}
+
+test "long prompt words fill successive rows and leave room for the next word" {
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let width = v.measure_text("mmmm", quote_font())
+    expect_prompt_rows(mut v, "go mmmmmmmmm x", width, ["go", "mmmm", "mmmm", "m x"])
+}
+
+test "prompt breaks keep combining marks and joined emoji with their base" {
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let clusters: Vec<str> = ["界", "é", "👩🏽‍💻", "🇯🇵"]
+    for i in 0..clusters.len() {
+        let glyph = clusters[i]
+        let width = v.measure_text(glyph, quote_font())
+        expect_prompt_rows(mut v, "${glyph}${glyph}", width, [glyph.clone(), glyph.clone()])
+    }
+    let tiny = prompt_rows(mut v, "👩🏽‍💻é", quote_font(), 1.0)
+    assert tiny.len() == 2 && tiny[0].end == "👩🏽‍💻".len() && tiny[1].start == tiny[0].end
+}
+
+test "soft wrapping keeps indentation repeated spaces and trailing whitespace" {
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let width = v.measure_text("  a  b", quote_font())
+    expect_prompt_rows(mut v, "  a  b b  ", width, ["  a  b", "b  "])
+    let spaces = v.measure_text("      ", quote_font())
+    expect_prompt_rows(mut v, "         ", spaces, ["      ", "   "])
+    expect_prompt_rows(mut v, "", width, [""])
+}
+
+test "a long word touching a badge wraps without losing the surrounding Unicode text" {
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let width = v.measure_text("mmmm", quote_font())
+    let mark = QuoteMark { start: 4, end: 17, label: "example" }
+    let line = Line { user: true, text: "🌿“example”mmmmmmmmmm", quotes: [move mark] }
+    let rows = quote_lines(mut v, line, width)
+    let expected: Vec<str> = ["🌿", "“example”", "mmmm", "mmmm", "mm"]
+    assert rows.len() == expected.len()
+    for i in 0..rows.len() {
+        assert visible_text(line.text, rows[i].spans) == expected[i]
+        assert rows[i].width <= width
+    }
+    assert rows[1].spans[0].style is .Badge { index } && index == 0
+}
+
+test "quoted prompts preserve blank rows tabs and spaces around badges" {
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let first = QuoteMark { start: 2, end: 9, label: "A" }
+    let second = QuoteMark { start: 18, end: 25, label: "B" }
+    let line = Line { user: true, text: "\t “A”  \n\n    \n“B”\t\n", quotes: [move first, move second] }
+    let rows = quote_lines(mut v, line, 320.0)
+    assert rows.len() == 5
+    assert visible_text(line.text, rows[0].spans) == "\t “A”  "
+    assert rows[1].spans.is_empty()
+    assert visible_text(line.text, rows[2].spans) == "    "
+    assert visible_text(line.text, rows[3].spans) == "“B”\t"
+    assert rows[3].spans[0].style is .Badge { index } && index == 1
+    assert rows[4].spans.is_empty()
+}
+
+priv fn draw_narrow_prompt(s: State, mut v: ui.View<Msg>) {
+    let .Some(page) = s.reader.reply else { return }
+    let width = v.width()
+    v.col("root", ui.Box {}) { mut v =>
+        message_row(mut v, page.lines[2], width, page.route, s.activity, 2)
+    }
+}
+
+test "adjacent badges wrap away from attached words and still reveal the right source" {
+    let first = QuoteMark { start: 1, end: 12, label: "alpha", source: "first" }
+    let second = QuoteMark { start: 12, end: 23, label: "bravo", source: "second" }
+    let lines = Vec.new<Line>()
+    lines.push(Line { user: false, text: "alpha", message: "first" })
+    lines.push(Line { user: false, text: "bravo", message: "second" })
+    lines.push(Line { user: true, text: "a“alpha”“bravo”b", quotes: [move first, move second] })
+    let page = Reply { route: "chat", ok: true, lines: move lines }
+    let s = State { reader: Reader { wanted: "chat", reply: .Some(move page) } }
+    let scene = ui.Scene.new<Msg>(104.0, 160.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw_narrow_prompt)
+    let bubble = ui.key("root").child("bubble")
+    let badge = bubble.index(2).child("badge-1")
+    assert scene.rect_of(bubble.index(1).child("badge-0")) is .Some
+    assert scene.rect_of(badge) is .Some(box) && box.w <= 40.0
+    assert scene.rect_of(bubble.index(3).child("text-0")) is .Some
+    scene.input_with(mut s, .Activate { id: badge }, draw_narrow_prompt, on)
+    assert s.highlight is .Some(h) && h.source == "second"
+}

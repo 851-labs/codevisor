@@ -144,7 +144,6 @@ impl Render for ChatPane {
             .w_full()
             .max_w(px(880.))
             .px(px(24.))
-            .pt(px(desktop_ui::dimensions(cx).dock_top))
             .pb(px(16.))
             .gap(px(8.))
             .children(self.panels(cx))

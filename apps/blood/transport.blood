@@ -63,7 +63,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
         let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
         let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
         while window.is_open() {
-            let kind = draw_page(mut reading, state, mut scene, mut window)
+            let kind = draw_page(mut reading, mut state, mut scene, mut window)
             let active = scene.wants_frame()
             if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
                 let _ = window.present(mut scene, kind, active)
@@ -124,6 +124,8 @@ fn request(mut s: State) {
     s.activity = Activity { read: Reader { pending, superseded: pending } }
     s.link_target = ""
     s.highlight = .None
+    s.jump_visible = false
+    s.jump_requested = false
     s.reader.line = 0
     s.reader.superseded = s.reader.pending
     s.reader.wanted = ""

@@ -168,6 +168,7 @@ fn preview_label(app: &PluginApp, cx: &gpui::App) -> Div {
         .w_full()
         .h(px(80.))
         .p(px(12.))
+        .line_height(px(16.))
         .gap(px(4.))
         .rounded(px(8.))
         .bg(cx.theme().foreground.opacity(0.08))

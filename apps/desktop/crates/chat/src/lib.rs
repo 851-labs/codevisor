@@ -353,8 +353,25 @@ impl ChatPane {
         pane
     }
 
-    pub fn has_loaded_history(&self, cx: &gpui::App) -> bool {
-        self.detail.is_some() && self.transcript.read(cx).has_snapshot()
+    #[cfg(feature = "ui-frames")]
+    pub fn prepare_frame(
+        &self,
+        worked: Option<uuid::Uuid>,
+        tools: bool,
+        above_bottom: u16,
+        cx: &mut gpui::App,
+    ) -> anyhow::Result<bool> {
+        if self.detail.is_none() {
+            return Ok(false);
+        }
+        self.transcript.update(cx, |view, cx| {
+            view.prepare_frame(
+                worked.map(|id| id.to_string()).as_deref(),
+                tools,
+                above_bottom,
+                cx,
+            )
+        })
     }
 
     pub fn has_open_bot_thread(&self, cx: &gpui::App) -> bool {
