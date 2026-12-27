@@ -46,18 +46,26 @@ namespace codevisor
 }
 
 fn select_destination(mut s: State, id: str, tab: Option<str>) {
-    let i = for k in 0..s.navigation.workspaces.len() {
-        if s.navigation.workspaces[k].id == id { break k }
-    } else { return }
-    let selected: Option<u64> = .None
-    if tab is .Some(t) {
-        let j = for k in 0..s.navigation.workspaces[i].tabs.len() {
-            if s.navigation.workspaces[i].tabs[k].id == t { break k }
-        } else { return }
-        selected = .Some(j)
-    }
+    let .Some(stop) = workspace_stop(s.navigation, id, tab, false) else { return }
+    let .Some(i) = stop.workspace else { return }
+    let selected = stop.tab
     if s.workspace == .Some(i) && s.tab == selected && viewing_file(s) && !file_read_failed(s) { return }
     show_workspace(mut s, i, selected)
+}
+
+fn workspace_stop(nav: Navigation, id: str, tab: Option<str>, fallback: bool) -> Option<Stop> {
+    for i in 0..nav.workspaces.len() {
+        let w = nav.workspaces[i]
+        if w.id != id { continue }
+        if tab is .Some(t) {
+            for j in 0..w.tabs.len() {
+                if w.tabs[j].id == t { return .Some(Stop { workspace: .Some(i), tab: .Some(j) }) }
+            }
+            if !fallback { return .None }
+        }
+        return .Some(Stop { workspace: .Some(i) })
+    }
+    .None
 }
 
 fn show_workspace(mut s: State, i: u64, selected: Option<u64>) {
@@ -117,6 +125,7 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
         let active = selection(s.colors, mut v, s.workspace is .None)
         v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
             v.on_click(.Compose)
+            describe_choice(mut v, "New chat", s.workspace is .None)
             symbol(mut v, "compose", "square.and.pencil", 13.0, 18.0, s.colors.start_status)
             label(mut v, "label", "New chat", 13.0, ui.FACE_REGULAR, s.colors.label)
         }
@@ -124,12 +133,13 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
             let rows = workspace_rows(s, i)
             if !s.navigation.workspaces[i].heading.is_empty() { section_header(s, i, rows.expanded, mut v) }
             if !rows.visible { continue }
-            let style = selection(s.colors, mut v, s.workspace == .Some(i) && s.tab is .None)
+            let current = s.workspace == .Some(i) && s.tab is .None
+            let style = selection(s.colors, mut v, current)
             let badge = !s.navigation.machine.is_empty()
             let room: f32 = if badge { 182.0 } else { 205.0 }
             v.row(s.navigation.workspaces[i].id, ui.Box { h: .Fixed(41.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
                 v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .None })
-                v.describe_click_label(s.navigation.workspaces[i].name)
+                describe_choice(mut v, s.navigation.workspaces[i].name, current)
                 workspace_icon(s, i, mut v)
                 v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
                     compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_REGULAR, room, s.colors.label)
@@ -187,8 +197,7 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, mut v: ui.View<Msg>) {
     let close = tab.kind == "file" && v.hover_within(v.scope_id().child(tab.id))
     v.row(tab.id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
         v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(tab.id.clone()) })
-        v.describe(if current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.describe_click_label(tab.title)
+        describe_choice(mut v, tab.title, current)
         v.row("tab", ui.Box { h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
             tab_icon(tab, s, mut v)
             if close {

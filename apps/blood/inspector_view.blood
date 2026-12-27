@@ -76,7 +76,7 @@ priv fn file_row(row: FileRow, i: u64, s: State, width: f32, mut v: ui.View<Msg>
     let target = TreeRow { port, key: port.child(row.tab.id), index: .Some(i), compact: width > 260.0 }
     v.row(row.tab.id, ui.Box { h: .Fixed(22.0), pad, align: .Center, style }) { mut v =>
         v.on_click(.Tree { row: target, action: .Preview })
-        let flags = if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
+        let flags = selection_flags(active)
         v.describe(if row.expanded { flags | ui.EXPANDED } else { flags }, "")
         v.describe_click_label(row.tab.title)
         let accent = if strong { 0xffffffu32 } else { s.colors.file_disclosure }

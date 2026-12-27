@@ -2,6 +2,7 @@ namespace codevisor
 
 @derive(Copy) enum Step {
     Sidebar { next: bool }
+    History { next: bool }
     Relative { next: bool }
     Number { index: u64 }
 }
@@ -58,12 +59,19 @@ fn section_header(s: State, i: u64, expanded: bool, mut v: ui.View<Msg>) {
     }
 }
 
-fn mode_keys(mut v: ui.View<Msg>, field: bool) {
+fn workspace_keys(mut v: ui.View<Msg>, field: bool) {
+    let command = ui.Mods { cmd: true }
+    let back = ui.KeyIn.Char { ch: '[' }
+    let forward = ui.KeyIn.Char { ch: ']' }
     let arrows = ui.Mods { cmd: true, opt: true }
     if field {
+        v.on_key(back, command, .Navigate { step: .History { next: false } })
+        v.on_key(forward, command, .Navigate { step: .History { next: true } })
         v.on_key(.Left, arrows, .Mode { bots: true })
         v.on_key(.Right, arrows, .Mode { bots: false })
     } else {
+        v.key(back, command, .Navigate { step: .History { next: false } })
+        v.key(forward, command, .Navigate { step: .History { next: true } })
         v.key(.Left, arrows, .Mode { bots: true })
         v.key(.Right, arrows, .Mode { bots: false })
     }
@@ -73,7 +81,7 @@ fn navigation_keys(s: State, visible: bool, mut v: ui.View<Msg>) {
     if s.menu != .Closed { return }
     let command = ui.Mods { cmd: true }
     let arrows = ui.Mods { cmd: true, opt: true }
-    mode_keys(mut v, false)
+    workspace_keys(mut v, false)
     if s.bots { return }
     let brackets = ui.Mods { cmd: true, shift: true }
     v.key(.Up, arrows, .Navigate { step: .Sidebar { next: false } })
@@ -134,9 +142,13 @@ priv fn target(s: State, step: Step) -> Option<Stop> {
 }
 
 fn navigate(mut s: State, step: Step, mut cmds: ui.Cmds<Msg>) {
-    if s.menu != .Closed || s.bots { return }
-    let .Some(to) = target(s, step) else { return }
-    if s.workspace == to.workspace && s.tab == to.tab { return }
+    if s.menu != .Closed || showing_picture(s) { return }
+    let route: Option<Stop> = if step is .History { next } {
+        s.visits.revisit(s.navigation, next)
+    } else if s.bots { .None } else { target(s, step) }
+    let .Some(to) = route else { return }
+    if !s.bots && s.workspace == to.workspace && s.tab == to.tab { return }
+    s.bots = false
     if to.workspace is .Some(i) {
         dismiss_drawer(mut s)
         show_workspace(mut s, i, to.tab)

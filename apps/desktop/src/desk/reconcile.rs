@@ -1,16 +1,19 @@
 mod picker;
 
-use super::{Content, Desk, ServerState, chats, documents, workspace};
+use super::{Content, Desk, ServerState, chats, documents, sidebar::visible_side_tab, workspace};
 use crate::layout::{
     Layout, LocalTab,
     bindings::{Bindings, Resource},
 };
 use desktop_core::{
     ConnectionId,
-    navigation::{Navigation, Pane, Workspace},
+    navigation::{Navigation, Pane, Session, Workspace},
 };
 use gpui::{Context, Window};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    cell::LazyCell,
+    collections::{BTreeMap, HashMap, HashSet},
+};
 use uuid::Uuid;
 
 impl Desk {
@@ -249,28 +252,50 @@ fn reconcile_layouts(
             .or_insert(project.is_bot);
     }
     layouts.retain(|id, _| panes.contains_key(id.as_str()));
+    let sessions = LazyCell::new(|| session_index(&nav.sessions));
+    let session = |id: &str| sessions.get(&id.to_ascii_lowercase()).copied().flatten();
     let mut replaced = false;
     for (id, tabs) in panes {
+        let ws = workspaces[id];
         let layout = layouts.entry(id.into()).or_default();
-        let bindings = workspaces
-            .get(id)
-            .filter(|ws| unique && !ws.is_archived && Some(ws.server_id.as_str()) == server)
-            .and_then(|ws| identities(ws, &tabs.panes, &peer));
+        let bindings = if unique && !ws.is_archived && Some(ws.server_id.as_str()) == server {
+            identities(ws, &tabs.panes, &peer)
+        } else {
+            None
+        };
         for (old, new) in layout.bind_resources(bindings, &live) {
             remap(id, &old, &new);
             replaced = true;
         }
         let ids = tabs.panes.iter().map(|pane| pane.id.as_str());
-        let bot = workspaces
-            .get(id)
-            .and_then(|ws| projects.get(&ws.project_id.to_ascii_lowercase()));
-        if bot == Some(&true) {
+        if projects.get(&ws.project_id.to_ascii_lowercase()) == Some(&true) {
             layout.reconcile_bot(ids, tabs.main);
-        } else {
+        } else if server.is_some_and(|host| host != ws.server_id) {
             layout.reconcile(ids);
+        } else {
+            let by_id = LazyCell::new(|| {
+                tabs.panes
+                    .iter()
+                    .map(|&p| (p.id.as_str(), p))
+                    .collect::<HashMap<_, _>>()
+            });
+            layout.reconcile_visible(ids, tabs.main, |tab| {
+                visible_side_tab(ws, tab, &by_id, session)
+            });
         }
     }
     replaced
+}
+
+fn session_index(sessions: &[Session]) -> HashMap<String, Option<&Session>> {
+    let mut index = HashMap::with_capacity(sessions.len());
+    for session in sessions {
+        index
+            .entry(session.id.to_ascii_lowercase())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(session));
+    }
+    index
 }
 
 fn identities(

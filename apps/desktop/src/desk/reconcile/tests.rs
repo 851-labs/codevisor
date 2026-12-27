@@ -2,6 +2,7 @@ use super::*;
 use serde_json::{from_value, json};
 
 mod empty;
+mod neighbors;
 
 fn reconcile_layouts(nav: &Navigation, layouts: &mut BTreeMap<String, Layout>) {
     super::reconcile_layouts(nav, layouts, Some("host"), |_| None, |_, _, _| {});

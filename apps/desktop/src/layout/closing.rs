@@ -1,12 +1,18 @@
 use super::{Layout, Tree};
 use std::collections::{HashMap, HashSet};
 
-pub(super) struct ClosedTab {
-    successor: Option<String>,
+pub(super) struct ClosedTab<'a> {
+    order: Vec<&'a str>,
+    index: usize,
+    main: Option<&'a str>,
 }
 
 impl Layout {
-    pub(super) fn prepare_close(&mut self, positions: &HashMap<&str, usize>) -> Option<ClosedTab> {
+    pub(super) fn prepare_close<'a>(
+        &mut self,
+        positions: &HashMap<&'a str, usize>,
+        main: Option<&str>,
+    ) -> Option<ClosedTab<'a>> {
         let mut removed = HashSet::new();
         self.last_active.retain(|id| {
             let keep = positions.contains_key(id.as_str());
@@ -43,17 +49,39 @@ impl Layout {
                     new_focus = Some(pane.to_owned());
                 }
             } else if focused {
-                let successor = self.tabs[tab_index + 1..]
-                    .iter()
-                    .find_map(|tree| tree.survivor(positions))
-                    .map(str::to_owned);
-                closed = Some(ClosedTab { successor });
+                closed = Some(self.closed_tab(tab_index, positions, main));
             }
         }
         if let Some(pane) = new_focus {
             self.focus = pane;
         }
         closed
+    }
+
+    fn closed_tab<'a>(
+        &self,
+        selected: usize,
+        positions: &HashMap<&'a str, usize>,
+        main: Option<&str>,
+    ) -> ClosedTab<'a> {
+        let primary = main
+            .and_then(|id| self.tabs.iter().position(|tab| tab.contains(id)))
+            .unwrap_or(0);
+        let main = self.tabs[primary].survivor(positions);
+        let mut order = Vec::with_capacity(self.tabs.len());
+        order.extend(main);
+        let mut index = 0;
+        for (i, tab) in self.tabs.iter().enumerate() {
+            if i == primary {
+                continue;
+            }
+            if i == selected {
+                index = order.len();
+            } else {
+                order.extend(tab.survivor(positions));
+            }
+        }
+        ClosedTab { order, index, main }
     }
 
     fn surviving_neighbor<'a>(
@@ -82,22 +110,29 @@ impl Layout {
             .or(first)
     }
 
-    pub(super) fn fallback_tab(&self, closed: Option<ClosedTab>) -> Option<&Tree> {
+    pub(super) fn fallback_tab(
+        &self,
+        closed: Option<ClosedTab<'_>>,
+        visible: impl Fn(&Tree) -> bool,
+    ) -> Option<&Tree> {
         let Some(closed) = closed else {
             return self.tabs.first();
         };
-        let index = closed
-            .successor
-            .and_then(|pane| self.tabs.iter().position(|tree| tree.contains(&pane)))
-            .unwrap_or(self.tabs.len());
-        self.tabs.get(index.saturating_sub(1))
+        let (left, right) = closed.order.split_at(closed.index);
+        let tabs: HashMap<_, _> = self.tabs.iter().map(|tab| (tab.first(), tab)).collect();
+        left.iter()
+            .rev()
+            .chain(right)
+            .filter_map(|id| tabs.get(id).copied())
+            .find(|tab| Some(tab.first()) == closed.main || visible(tab))
+            .or_else(|| self.tabs.first())
     }
 }
 
 impl Tree {
-    fn survivor(&self, positions: &HashMap<&str, usize>) -> Option<&str> {
+    fn survivor<'a>(&self, positions: &HashMap<&'a str, usize>) -> Option<&'a str> {
         match self {
-            Self::Leaf(id) => positions.contains_key(id.as_str()).then_some(id),
+            Self::Leaf(id) => positions.get_key_value(id.as_str()).map(|(&id, _)| id),
             Self::Split { first, second, .. } => first
                 .survivor(positions)
                 .or_else(|| second.survivor(positions)),

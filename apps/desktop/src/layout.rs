@@ -61,9 +61,15 @@ impl Tree {
     }
 
     pub fn contains(&self, pane: &str) -> bool {
+        self.any_pane(&|id| id == pane)
+    }
+
+    pub(crate) fn any_pane(&self, matches: &impl Fn(&str) -> bool) -> bool {
         match self {
-            Self::Leaf(id) => id == pane,
-            Self::Split { first, second, .. } => first.contains(pane) || second.contains(pane),
+            Self::Leaf(id) => matches(id),
+            Self::Split { first, second, .. } => {
+                first.any_pane(matches) || second.any_pane(matches)
+            }
         }
     }
 
@@ -124,9 +130,9 @@ pub struct Layout {
     bindings: Option<Box<bindings::Bindings>>,
 }
 
-enum TabMode<'a> {
+enum TabMode {
     Separate,
-    Bot { main: Option<&'a str> },
+    Bot,
 }
 
 impl Layout {
@@ -135,7 +141,16 @@ impl Layout {
     }
 
     pub fn reconcile<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
-        self.reconcile_tabs(ids, TabMode::Separate);
+        self.reconcile_visible(ids, None, |_| true);
+    }
+
+    pub(crate) fn reconcile_visible<'a>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'a str>,
+        main: Option<&str>,
+        visible: impl Fn(&Tree) -> bool,
+    ) {
+        self.reconcile_tabs(ids, TabMode::Separate, main, visible);
     }
 
     pub fn reconcile_bot<'a>(
@@ -143,23 +158,29 @@ impl Layout {
         ids: impl IntoIterator<Item = &'a str>,
         main: Option<&str>,
     ) {
-        self.reconcile_tabs(ids, TabMode::Bot { main });
+        self.reconcile_tabs(ids, TabMode::Bot, main, |_| true);
     }
 
-    fn reconcile_tabs<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>, mode: TabMode<'_>) {
+    fn reconcile_tabs<'a>(
+        &mut self,
+        ids: impl IntoIterator<Item = &'a str>,
+        mode: TabMode,
+        main: Option<&str>,
+        visible: impl Fn(&Tree) -> bool,
+    ) {
         let ids: Vec<_> = ids.into_iter().filter(|id| !id.is_empty()).collect();
         let mut positions = HashMap::new();
         for (index, id) in ids.iter().enumerate() {
             positions.entry(*id).or_insert(index);
         }
-        let closed = self.prepare_close(&positions);
+        let closed = self.prepare_close(&positions, main);
         let mut tabs = self.surviving_tabs(&ids, &positions);
         match mode {
             TabMode::Separate => {
                 self.repair_tab_ids(&tabs);
                 self.sort_tabs(&mut tabs, &positions);
             }
-            TabMode::Bot { main } => {
+            TabMode::Bot => {
                 self.sort_tabs(&mut tabs, &positions);
                 tabs = self.fold_bot_tabs(tabs, main);
                 self.repair_tab_ids(&tabs);
@@ -178,7 +199,7 @@ impl Layout {
         });
         if self.active().is_none() {
             self.focus = self
-                .fallback_tab(closed)
+                .fallback_tab(closed, visible)
                 .map(|t| self.tab_focus(t).to_owned())
                 .unwrap_or_default();
         }

@@ -15,14 +15,18 @@ fn closing_a_tab_prefers_its_left_neighbor_unless_it_was_the_first() {
 }
 
 #[test]
-fn closing_a_tab_during_a_batch_selects_before_the_first_surviving_successor() {
+fn closing_a_tab_uses_previous_neighbors_even_when_a_batch_adds_or_moves_tabs() {
     let mut layout = Layout::default();
     layout.reconcile(["chat", "terminal", "file", "browser", "last"]);
     layout.select("terminal");
     layout.reconcile(["chat", "new", "browser", "last"]);
-    assert_eq!(layout.focus, "new");
+    assert_eq!(layout.focus, "chat");
+    layout.select("new");
     layout.reconcile(["browser", "last", "chat"]);
-    assert_eq!(layout.focus, "browser");
+    assert_eq!(layout.focus, "chat");
+    layout.select("browser");
+    layout.reconcile(["inserted", "chat", "last"]);
+    assert_eq!(layout.focus, "last");
 }
 
 #[test]

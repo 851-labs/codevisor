@@ -182,13 +182,21 @@ fn panel_button(colors: Palette, mut v: ui.View<Msg>, control: PanelControl) {
     icon_button(mut v, "toggle", button, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
 }
 
+fn selection_flags(active: bool) -> u8 {
+    if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
+}
+
+fn describe_choice(mut v: ui.View<Msg>, label: str, active: bool) {
+    v.describe(selection_flags(active), "")
+    v.describe_click_label(label)
+}
+
 priv fn mode_option(colors: Palette, mut v: ui.View<Msg>, title: str, bots: bool, selected: bool) {
     let bg = if selected { ink(colors.segment) } else { ui.Color.clear() }
     let style = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if selected { bg } else { ink(colors.hover) }), radius: 15.0 })
     v.row(title, ui.Box { h: .Fill, align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(.Mode { bots })
-        v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        v.describe_click_label(title)
+        describe_choice(mut v, title, selected)
         let weight = if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
         label(mut v, "name", title, 13.0, weight, colors.label)
     }

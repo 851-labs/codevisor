@@ -194,6 +194,7 @@ struct Reader {
 }
 
 fn request(mut s: State) {
+    record_destination(mut s)
     close_picture(mut s)
     if s.menu is .File { s.menu = .Closed }
     let pending = s.activity.read.pending
