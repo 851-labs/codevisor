@@ -22,6 +22,99 @@ fn compact_request(dir: &tempfile::TempDir) -> Value {
 }
 
 #[test]
+fn bots_is_opt_in_with_the_same_compact_and_docked_sidebar_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    assert!(!read(&input).unwrap().bots);
+    input["bots"] = json!(true);
+    let hidden = read(&input).unwrap();
+    assert!(hidden.bots && !hidden.sidebar_visible());
+    input["sidebar"] = json!(true);
+    input["width"] = json!(720);
+    assert!(read(&input).unwrap().sidebar_visible());
+    input["sidebarDrawer"] = json!(true);
+    assert!(read(&input).is_err());
+    input["width"] = json!(719);
+    assert!(read(&input).unwrap().sidebar_visible());
+    input["sidebar"] = json!(false);
+    assert!(read(&input).is_err());
+    input["sidebar"] = json!(true);
+    input["sidebarDrawer"] = json!(false);
+    assert!(!read(&input).unwrap().sidebar_visible());
+    for invalid in [json!("true"), Value::Null, json!(1)] {
+        input["bots"] = invalid;
+        assert!(read(&input).is_err());
+    }
+}
+
+#[test]
+fn bots_rejects_code_controls_in_direct_renderer_requests() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    input["bots"] = json!(true);
+    for (key, value) in [
+        ("tab", json!(uuid::Uuid::nil())),
+        ("file", json!(uuid::Uuid::nil())),
+        ("draft", json!("text")),
+        ("attachment", json!(dir.path().join("missing.png"))),
+        ("launch", json!({"harness":"studio","model":"small"})),
+        ("models", json!(true)),
+        ("opening", json!(true)),
+        ("lightbox", json!(true)),
+        ("preview", json!(true)),
+        ("worked", json!(uuid::Uuid::nil())),
+        ("tools", json!(true)),
+        ("aboveBottom", json!(1)),
+        ("inspector", json!(true)),
+    ] {
+        let mut conflict = input.clone();
+        conflict[key] = value;
+        let reason = read(&conflict).err().unwrap().to_string();
+        assert!(reason.contains("Bots"), "{key} produced {reason}");
+    }
+}
+
+#[test]
+fn a_bots_frame_is_bound_to_one_read_only_port_process_and_boot() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    input["bots"] = json!(true);
+    let frame = read(&input).unwrap();
+    let preview =
+        |port, pid, boot: &str| Client::read_only_worktree(port, pid, boot.to_owned()).unwrap();
+    assert!(frame.matches_worktree(&preview(1375, 27, "boot")));
+    for other in [
+        preview(1376, 27, "boot"),
+        preview(1375, 28, "boot"),
+        preview(1375, 27, "replacement"),
+        Client::worktree(1375, 27, "boot".into()).unwrap(),
+    ] {
+        assert!(!frame.matches_worktree(&other));
+    }
+}
+
+#[test]
+fn bots_cannot_publish_after_an_event_or_a_revision_rollback() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    input["bots"] = json!(true);
+    let frame = read(&input).unwrap();
+    let pixels = image::RgbaImage::new(980, 670);
+    for cursor in [8, 10] {
+        assert!(
+            frame
+                .publish(&pixels, || EventCursor { cursor }.verify(9))
+                .is_err()
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+    assert!(serde_json::from_value::<EventCursor>(json!({})).is_err());
+    let current: EventCursor = serde_json::from_value(json!({"cursor":9})).unwrap();
+    frame.publish(&pixels, || current.verify(9)).unwrap();
+    assert!(frame.output.is_file());
+}
+
+#[test]
 fn compact_frames_keep_the_sidebar_drawer_opt_in_for_new_chat_and_local_tabs() {
     let dir = tempfile::tempdir().unwrap();
     let mut input = compact_request(&dir);

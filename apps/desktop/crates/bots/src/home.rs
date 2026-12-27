@@ -63,6 +63,13 @@ impl BotsHome {
         });
     }
 
+    #[cfg(feature = "ui-frames")]
+    pub fn frame_crew_ready(&self, window: &mut Window, cx: &mut gpui::App) -> bool {
+        self.crew.iter().all(|image| {
+            image.is_asset_cached(cx) && image.clone().get_render_image(window, cx).is_some()
+        })
+    }
+
     fn empty(&self, cx: &Context<Self>) -> Div {
         column().items_center().text_center()
             .child(self.crew())

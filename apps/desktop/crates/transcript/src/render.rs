@@ -1,3 +1,4 @@
+mod bubble;
 mod cached;
 mod cards;
 mod delivery;
@@ -7,6 +8,7 @@ mod scroll;
 mod tool;
 pub(crate) mod worked;
 
+pub(crate) use bubble::MessageStyle;
 pub(crate) use scroll::EarlierSteps;
 
 use crate::{
@@ -64,7 +66,7 @@ impl Render for TranscriptPane {
                 .when(self.interactive(), |body| {
                     body.pb(px(desktop_ui::dimensions(cx).dock_top))
                 })
-                .child(display.view(self.connection.is_some(), cx));
+                .child(display.view(self, cx));
         }
         self.plugins.begin_draw();
         if let Some(viewer) = self.bot_thread.viewer() {

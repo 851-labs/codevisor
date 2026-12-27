@@ -1,3 +1,5 @@
+#[cfg(all(test, feature = "ui-frames"))]
+mod bubble_tests;
 mod fence;
 mod links;
 mod menu;
@@ -8,7 +10,7 @@ pub(crate) use menu::web_menu;
 use crate::quote::readable;
 use crate::{
     TranscriptPane, pictures,
-    render::worked,
+    render::{MessageStyle, worked},
     rows::{Kind, Row},
 };
 use ::markdown::{ParseOptions, mdast::Node, to_mdast};
@@ -58,6 +60,7 @@ struct Document {
 
 #[derive(PartialEq)]
 struct Highlights {
+    style: MessageStyle,
     search: u64,
     selection: Option<Range<usize>>,
     quote: Option<Range<usize>>,
@@ -141,7 +144,8 @@ impl Documents {
 impl Document {
     fn highlight(
         &mut self,
-        row: &Row,
+        id: &str,
+        style: MessageStyle,
         selection: Option<Range<usize>>,
         search: &mut crate::search::Search,
         quote: &mut crate::quote::Reveal,
@@ -152,9 +156,9 @@ impl Document {
             return;
         }
         let rendered = state.rendered_text();
-        let id = row.id.as_str();
         let (range, scroll) = quote.highlight(id, &rendered);
         let generation = Highlights {
+            style,
             search: search.generation,
             selection: selection.clone(),
             quote: range.clone(),
@@ -168,33 +172,28 @@ impl Document {
         }
         self.generation = Some(generation);
 
-        let mut highlights = self
-            .links
-            .highlights(row.kind == Kind::User, cx)
-            .collect::<Vec<_>>();
+        let mut highlights = self.links.highlights(style, cx).collect::<Vec<_>>();
         let mut reveal = None;
         if search.results.count > 0 {
             for (range, active) in search.results.highlights(id, rendered.as_str()) {
                 if active && search.take_reveal() {
                     reveal = Some(range.clone());
                 }
-                highlights.push(RangeHighlight::new(
-                    range,
-                    crate::search::match_color(active, cx),
-                ));
+                highlights.push(style.search_hit(range, active, cx));
             }
         }
         if let Some(range) = range {
             if scroll {
                 reveal = Some(range.clone());
             }
-            highlights.push(RangeHighlight::new(range, cx.theme().primary.opacity(0.28)));
+            let tint = style.quote_highlight(cx.theme());
+            highlights.push(RangeHighlight::new(range, tint));
         }
         if let Some(range) = selection {
             let text = rendered.as_str();
             let range = text.floor_char_boundary(range.start)..text.floor_char_boundary(range.end);
             if !range.is_empty() {
-                highlights.push(RangeHighlight::new(range, cx.theme().selection));
+                highlights.push(RangeHighlight::new(range, style.selection(cx.theme())));
             }
         }
         self.state.update(cx, |state, cx| {
@@ -208,21 +207,19 @@ impl Document {
             }
         });
     }
+}
 
-    fn style(&self, user: bool, cx: &App) -> rich::TextViewStyle {
+impl MessageStyle {
+    fn markdown(self, links: &links::Links, cx: &App) -> rich::TextViewStyle {
         let theme = cx.theme();
         let block = StyleRefinement::default().rounded(theme.radius);
         let mut table = block.clone();
         table.overflow.x = Some(Overflow::Scroll);
-        let text = if user && !theme.is_dark() {
-            gpui::rgb(0x242424).into()
-        } else {
-            theme.foreground
-        };
+        let text = self.foreground(theme);
         let style = rich::TextViewStyle::from_theme(&gpui_base::Theme::global(cx))
             .with_foreground(text)
-            .with_link(self.links.native_color(cx))
-            .with_selection(theme.selection)
+            .with_link(links.native_color(self, cx))
+            .with_selection(self.selection(theme))
             .with_paragraph_gap(rems(0.))
             .with_code_background(theme.muted)
             .with_code_block(block)
@@ -233,11 +230,11 @@ impl Document {
                     .text_color(theme.table_head_foreground),
             )
             .with_table_row_hover(theme.table_hover);
-        if user {
+        if self.is_user() {
             return style;
         }
         let metrics = desktop_ui::dimensions(cx).transcript;
-        fence::style(style, cx)
+        fence::for_message(style, self, cx)
             .with_paragraph_gap(rems(metrics.paragraph_gap / f32::from(theme.font_size)))
             .with_heading(move |level| {
                 desktop_ui::typography::heading(level)
@@ -324,19 +321,25 @@ impl TranscriptPane {
     ) -> impl IntoElement + use<> {
         let doc = self.documents.state(r, cx);
         let state = doc.state.clone();
-        let user = r.kind == Kind::User;
+        let style = MessageStyle::for_row(r);
+        let user = style.is_user();
         let pitch = desktop_ui::dimensions(cx).transcript.line_height;
-        let bot = r.turn.bubble.as_ref();
-        let bubble_text = bot.is_some_and(|bubble| !bubble.block(&r.kind));
-        let full_width = !user && bot.is_none();
+        let full_width = style == MessageStyle::Plain;
         let selection = self
             .selection
             .extent
             .as_ref()
             .and_then(|span| span.range(index));
-        doc.highlight(r, selection, &mut self.search, &mut self.quote, cx);
-        let badges = doc.links.badges(user, &state);
-        let underline = doc.links.underline(&state);
+        doc.highlight(
+            &r.id,
+            style,
+            selection,
+            &mut self.search,
+            &mut self.quote,
+            cx,
+        );
+        let badges = doc.links.badges(style, &state);
+        let underline = doc.links.underline(style, &state);
         let thumbnails = self.media.thumbnails.clone();
         let turn = Arc::downgrade(&r.turn);
         let row_id = r.id.clone();
@@ -344,12 +347,12 @@ impl TranscriptPane {
         let links = menu.clone();
         let view = rich::TextView::new(&state)
             .when(crate::quote::badge::enabled(r), |v| {
-                v.markdown_extensions(crate::quote::badge::extensions())
+                v.markdown_extensions(crate::quote::badge::for_message(style))
             })
             .selectable(true)
             .scrollable(false)
             .motion(stream_motion(r.turn.item.is_generating))
-            .style(doc.style(user, cx))
+            .style(style.markdown(&doc.links, cx))
             .code_block_actions(move |block, _, cx| {
                 if user {
                     copy_button(block.code(), cx).into_any_element()
@@ -435,19 +438,14 @@ impl TranscriptPane {
                 )
             });
         let mouse_menu = menu.clone();
-        let body = column()
+        let body = style
+            .frame(column(), cx)
             .min_w_0()
             .max_w_full()
-            .when(user || bubble_text, |d| {
-                desktop_ui::material::message_bubble(d, cx).line_height(px(if user {
-                    TEXT_HEIGHT
-                } else {
-                    pitch
-                }))
+            .when(style != MessageStyle::BotBlock, |d| {
+                d.line_height(px(if user { TEXT_HEIGHT } else { pitch }))
             })
-            .when(full_width, |d| {
-                d.w_full().line_height(px(pitch)).my(px(-line_inset(pitch)))
-            })
+            .when(full_width, |d| d.w_full().my(px(-line_inset(pitch))))
             .child(view)
             .children(badges)
             .children(underline);

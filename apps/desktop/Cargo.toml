@@ -58,7 +58,12 @@ license.workspace = true
 
 [features]
 default = []
-ui-frames = ["gpui_platform/test-support", "desktop-chat/ui-frames", "dep:image"]
+ui-frames = [
+  "gpui_platform/test-support",
+  "desktop-bots/ui-frames",
+  "desktop-chat/ui-frames",
+  "dep:image"
+]
 relay = ["desktop-account/relay"]
 screen = ["dep:desktop-screen", "desktop-chat/screen"]
 voice = ["dep:desktop-voice"]

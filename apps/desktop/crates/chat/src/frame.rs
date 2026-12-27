@@ -65,6 +65,18 @@ impl<'a> FrameDraft<'a> {
 }
 
 impl ChatPane {
+    pub fn prepare_bot_frame(&self, cx: &mut gpui::App) -> Result<bool> {
+        ensure!(
+            self.api.client.is_worktree_preview()
+                && !self.api.client.is_runner()
+                && self.bot == BotState::Active
+                && self.writable_session(cx)
+                && !self.has_open_bot_thread(cx),
+            "Expected the selected worktree bot conversation."
+        );
+        self.prepare_frame(None, false, 0, cx)
+    }
+
     pub fn prepare_frame_draft(
         &self,
         draft: &mut FrameDraft<'_>,

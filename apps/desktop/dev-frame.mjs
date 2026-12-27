@@ -22,6 +22,7 @@ function parseFrameArgs(args) {
     args,
     options: {
       worktree: { type: "boolean" },
+      bots: { type: "boolean", multiple: true },
       tab: { type: "string", multiple: true },
       opening: { type: "boolean", multiple: true },
       attachment: { type: "string", multiple: true },
@@ -65,6 +66,8 @@ export function frameOptions(args, record) {
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
+  const bots = botsRequested(flags)
+  const port = worktreePort(record.origin)
   const sidebarDrawer = sidebarDrawerRequested(values)
   if (models && models.length !== 1) throw new Error("Use --models once.")
   if (models && tabs) throw new Error("--models requires New Chat and cannot be used with --tab.")
@@ -117,8 +120,7 @@ export function frameOptions(args, record) {
     throw new Error("Choose a new --output PNG.")
   if (!lstatSync(dirname(output)).isDirectory())
     throw new Error("Choose an existing output directory.")
-  const { origin, pid, bootId } = record
-  const port = Number(new URL(origin).port)
+  const { pid, bootId } = record
   return {
     build: !values["no-build"],
     ...(draft ? { draftStdin: true } : {}),
@@ -127,6 +129,7 @@ export function frameOptions(args, record) {
       port,
       pid,
       bootId,
+      ...(bots ? { bots } : {}),
       ...(file ? { file } : { tab: values.tab }),
       ...(values.opening ? { opening: true } : {}),
       ...(attachment ? { attachment } : {}),
@@ -148,6 +151,38 @@ export function frameOptions(args, record) {
       output
     }
   }
+}
+
+function worktreePort(origin) {
+  if (typeof origin !== "string") throw new Error("Invalid worktree origin.")
+  const match = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/.exec(origin)
+  if (!match || Number(match[1]) > 65535 || new URL(origin).origin !== origin)
+    throw new Error("Invalid worktree origin.")
+  return Number(match[1])
+}
+
+function botsRequested(flags) {
+  if (!flags.bots) return false
+  if (flags.bots.length !== 1) throw new Error("Use --bots once.")
+  for (const flag of [
+    "tab",
+    "opening",
+    "attachment",
+    "lightbox",
+    "models",
+    "harness",
+    "model",
+    "effort",
+    "draft-stdin",
+    "preview",
+    "worked",
+    "tools",
+    "above-bottom",
+    "inspector"
+  ]) {
+    if (flags[flag] !== undefined) throw new Error(`--bots cannot be used with --${flag}.`)
+  }
+  return true
 }
 
 function sidebarDrawerRequested(values) {

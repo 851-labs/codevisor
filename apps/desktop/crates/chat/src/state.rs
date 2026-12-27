@@ -153,6 +153,9 @@ impl ChatPane {
     }
 
     pub(crate) fn load_capabilities(&mut self, cx: &mut Context<Self>) {
+        if self.api.client.is_worktree_preview() && self.bot != crate::BotState::Ordinary {
+            return;
+        }
         let Some(scope) = self.scope.clone() else {
             return;
         };

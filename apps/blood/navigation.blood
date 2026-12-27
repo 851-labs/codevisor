@@ -41,6 +41,7 @@ namespace codevisor
     can_favorite: bool = false
     favorite_error: bool = false
     has_harnesses: bool = false
+    bot_access: bool = false
     checkout: str = ""
     launch: str = ""
     machine: str = ""
@@ -118,15 +119,19 @@ fn selection(colors: Palette, mut v: ui.View<Msg>, active: bool) -> ui.StyleId {
     v.style(ui.Style { radius: 8.5, bg: .Some(bg), hover_bg: .Some(ink(colors.hover)), clip_children: true })
 }
 
+fn checkout_badge(s: State, mut v: ui.View<Msg>) {
+    if !s.navigation.checkout.is_empty() {
+        let badge = v.style(ui.Style { radius: 9.0, bg: .Some(ink(0xd6b429)) })
+        v.row("checkout", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: badge }) { mut v =>
+            symbol(mut v, "bug", "ladybug.fill", 16.0, 18.0, 0x000000)
+            label(mut v, "name", s.navigation.checkout, 13.0, ui.FACE_MEDIUM, 0x000000)
+        }
+    }
+}
+
 fn workspace_list(s: State, mut v: ui.View<Msg>) {
     v.scroll("workspaces", ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 8.0), gap: 1.0 }) { mut v =>
-        if !s.navigation.checkout.is_empty() {
-            let badge = v.style(ui.Style { radius: 9.0, bg: .Some(ink(0xd6b429)) })
-            v.row("checkout", ui.Box { h: .Fixed(30.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: badge }) { mut v =>
-                symbol(mut v, "bug", "ladybug.fill", 16.0, 18.0, 0x000000)
-                label(mut v, "name", s.navigation.checkout, 13.0, ui.FACE_MEDIUM, 0x000000)
-            }
-        }
+        checkout_badge(s, mut v)
         let active = selection(s.colors, mut v, s.workspace is .None)
         v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
             v.on_click(.Compose)

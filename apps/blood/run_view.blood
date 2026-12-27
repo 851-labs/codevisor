@@ -50,12 +50,7 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
         v.spacer("blank", .Fill, .Fixed(pitch))
         return
     }
-    let length: f32 = 0.0
-    for i in 0..spans.len() {
-        let span = spans[i]
-        let slice = text[span.start..span.end]
-        length += v.measure_text(slice, run_font(kind, level, span.style))
-    }
+    let length = run_width(mut v, text, spans, kind, level)
     if length <= width {
         run_row(colors, mut v, text, spans, kind, level, pitch, route)
         return
@@ -69,6 +64,20 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
     }
     let pieces = measured_pieces(mut v, text, spans, kind, level)
     let rows = wrap(pieces, width)
+    wrapped_runs(colors, mut v, text, rows, width, kind, level, pitch, route)
+}
+
+fn run_width(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64) -> f32 {
+    let length: f32 = 0.0
+    for i in 0..spans.len() {
+        let span = spans[i]
+        let slice = text[span.start..span.end]
+        length += v.measure_text(slice, run_font(kind, level, span.style))
+    }
+    length
+}
+
+priv fn wrapped_runs(colors: Palette, mut v: ui.View<Msg>, text: str, rows: Vec<RowRuns>, width: f32, kind: Role, level: u64, pitch: f32, route: str) {
     v.col("wrapped", ui.Box {}) { mut v =>
         for i in 0..rows.len() {
             v.col_ix(i, ui.Box {}) { mut v =>

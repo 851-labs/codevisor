@@ -1,5 +1,5 @@
 use super::*;
-use crate::{model::History, rows::Disclosure};
+use crate::{model::History, render::MessageStyle, rows::Disclosure};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -46,6 +46,9 @@ fn pending_bubbles_keep_send_order_until_confirmed_and_disappear_in_archives() {
     let disclosure = Disclosure::default();
     let rows = log.rows(&context, &disclosure, Some(&outbox), false);
     let messages: Vec<_> = rows.iter().filter_map(Line::message).collect();
+    let mut theme = gpui_component::Theme::default();
+    theme.foreground = gpui::black();
+    let ink = |row: &Row| MessageStyle::for_row(row).foreground(&theme);
     assert_eq!(
         messages
             .iter()
@@ -53,6 +56,10 @@ fn pending_bubbles_keep_send_order_until_confirmed_and_disappear_in_archives() {
             .collect::<Vec<_>>(),
         ["sent", "ID-3", "ID-4", "reply"]
     );
+    for message in &messages[..3] {
+        assert_eq!(ink(message), gpui::white());
+    }
+    assert_eq!(ink(messages[3]), theme.foreground);
     assert_eq!(
         messages[1].turn.bubble.as_ref().unwrap().delivery,
         Some(BotDelivery::Sending)
@@ -64,6 +71,7 @@ fn pending_bubbles_keep_send_order_until_confirmed_and_disappear_in_archives() {
     assert!(matches!(rows.last(), Some(Line::BotTyping)));
     let archive = log.rows(&context, &disclosure, Some(&outbox), true);
     assert_eq!(archive.len(), 2);
+    assert_eq!(ink(archive[0].message().unwrap()), gpui::white());
     assert_eq!(archive[1].message().unwrap().text(), Some("reply"));
 
     log.posted(
@@ -79,6 +87,7 @@ fn pending_bubbles_keep_send_order_until_confirmed_and_disappear_in_archives() {
         .collect::<Vec<_>>();
     assert_eq!(confirmed.len(), 1);
     assert_eq!(confirmed[0].text(), Some("confirmed"));
+    assert_eq!(ink(confirmed[0]), gpui::white());
     assert!(
         confirmed[0]
             .turn

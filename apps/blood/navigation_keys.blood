@@ -44,14 +44,19 @@ fn toggle_section(mut s: State, key: str) {
 
 fn section_header(s: State, i: u64, expanded: bool, mut v: ui.View<Msg>) {
     let w = s.navigation.workspaces[i]
-    let hover = !w.section.is_empty() && v.hover_within(workspace_list_id(s).index(i))
+    sidebar_heading(s, i, w.heading, w.section, expanded, mut v)
+}
+
+fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, mut v: ui.View<Msg>) {
+    let hover = !section.is_empty() && v.hover_within(workspace_list_id(s).index(i))
     let pad = ui.Insets { left: 12.0, right: 12.0, top: 11.0, bottom: 5.0 }
     v.row_ix(i, ui.Box { h: .Fixed(31.0), align: .Center, pad }) { mut v =>
-        if !w.section.is_empty() {
-            v.on_click(.ToggleSection { key: w.section.clone() })
-            v.describe_click_label(if expanded { "Collapse ${w.heading}" } else { "Expand ${w.heading}" })
+        if !section.is_empty() {
+            if s.bots { v.on_click(.Bot { action: .Toggle { section: section.clone() } }) }
+            else { v.on_click(.ToggleSection { key: section.clone() }) }
+            v.describe_click_label(if expanded { "Collapse ${title}" } else { "Expand ${title}" })
         }
-        compact(mut v, "name", w.heading, 11.0, ui.FACE_SEMIBOLD, 204.0, s.colors.panel_heading)
+        compact(mut v, "name", title, 11.0, ui.FACE_SEMIBOLD, 204.0, s.colors.panel_heading)
         if hover {
             v.spacer("gap", .Fill, .Fill)
             weighted_symbol(mut v, "chevron", if expanded { "chevron.down" } else { "chevron.right" }, 11.0, 16.0, 2, s.colors.subtitle)
@@ -82,7 +87,10 @@ fn navigation_keys(s: State, visible: bool, mut v: ui.View<Msg>) {
     let command = ui.Mods { cmd: true }
     let arrows = ui.Mods { cmd: true, opt: true }
     workspace_keys(mut v, false)
-    if s.bots { return }
+    if s.bots {
+        bot_keys(mut v)
+        return
+    }
     let brackets = ui.Mods { cmd: true, shift: true }
     v.key(.Up, arrows, .Navigate { step: .Sidebar { next: false } })
     v.key(.Down, arrows, .Navigate { step: .Sidebar { next: true } })

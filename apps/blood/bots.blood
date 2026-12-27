@@ -1,0 +1,176 @@
+namespace codevisor
+
+@derive(std.Json) struct BotRow {
+    id: str
+    name: str
+    symbol: str = "sparkles"
+    side: u64 = 0
+    figure: str = ""
+    status: str = ""
+    preview: str = ""
+    unread: bool = false
+    archived: bool = false
+    section: str = ""
+    heading: str = ""
+}
+
+enum BotAction {
+    Select { id: str }
+    Step { next: bool }
+    Toggle { section: str }
+    Reload
+}
+
+@derive(Copy, Eq) enum BotPhase { Unavailable, Loading, Failed, Ready }
+
+struct BotList {
+    phase: BotPhase = .Unavailable
+    rows: Vec<BotRow> = []
+    images: BotImages = BotImages {}
+    crew: str = ""
+    selected: str = ""
+    collapsed: Vec<str> = ["archived"]
+}
+
+fn load_bots(mut list: BotList, available: bool) {
+    list.phase = if available { .Loading } else { .Unavailable }
+    list.rows.clear()
+    list.crew = ""
+    list.images.dirty = true
+}
+
+fn bot_index(list: BotList, id: str) -> Option<u64> {
+    for i in 0..list.rows.len() {
+        if list.rows[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn bot_target(s: State) -> str {
+    if !s.navigation.bot_access { return "" }
+    if s.directory.phase == .Loading { return "@bots" }
+    if s.directory.phase != .Ready || bot_index(s.directory, s.directory.selected) is .None { return "" }
+    "bot:${s.directory.selected}"
+}
+
+fn finish_bots(mut s: State) -> bool {
+    if !s.bots || s.directory.phase != .Loading || s.reader.wanted != "@bots" || s.reader.pending { return false }
+    let .Some(reply) = s.reader.reply else { return false }
+    if reply.ok && reply.route == "@bots" {
+        adopt_bots(mut s.directory, reply.bots)
+        if reply.bots.is_empty() { s.directory.crew = reply.crew.clone() }
+        s.directory.images.dirty = true
+    } else { s.directory.phase = .Failed }
+    request(mut s)
+    !s.reader.wanted.is_empty()
+}
+
+priv fn adopt_bots(mut list: BotList, rows: Vec<BotRow>) {
+    list.phase = .Failed
+    if rows.len() > 128 { return }
+    for i in 0..rows.len() {
+        if rows[i].id.is_empty() || rows[i].name.is_empty() { return }
+        for j in 0..i {
+            if rows[i].id == rows[j].id { return }
+        }
+    }
+    list.rows = rows.clone()
+    list.phase = .Ready
+    if bot_index(list, list.selected) is .Some { return }
+    list.selected = ""
+    for bot in rows {
+        if !bot.archived {
+            list.selected = bot.id.clone()
+            break
+        }
+    }
+}
+
+fn bot_expanded(list: BotList, key: str) -> bool {
+    for group in list.collapsed {
+        if group == key { return false }
+    }
+    true
+}
+
+fn bot_visible(list: BotList, i: u64) -> bool {
+    let bot = list.rows[i]
+    list.selected == bot.id || bot_expanded(list, bot.section)
+}
+
+priv fn toggle_bots(mut list: BotList, section: str) {
+    if section.is_empty() { return }
+    for i in 0..list.collapsed.len() {
+        if list.collapsed[i] == section {
+            let _ = list.collapsed.remove(i) ?? ""
+            return
+        }
+    }
+    for row in list.rows {
+        if row.section == section && !row.heading.is_empty() {
+            list.collapsed.push(section.clone())
+            return
+        }
+    }
+}
+
+priv fn step_bot(list: BotList, next: bool) -> Option<u64> {
+    let count = list.rows.len()
+    if count == 0 { return .None }
+    let current = bot_index(list, list.selected)
+    let i = current ?? (if next { count - 1 } else { 0u64 })
+    for _ in 0..count {
+        i = (i + (if next { 1u64 } else { count - 1 })) % count
+        if current == .Some(i) { return .None }
+        if bot_visible(list, i) { return .Some(i) }
+    }
+    .None
+}
+
+fn bot_action(mut s: State, move action: BotAction) {
+    if !s.bots || !s.navigation.bot_access || s.menu != .Closed { return }
+    if action is .Reload {
+        if s.directory.phase == .Loading { return }
+        load_bots(mut s.directory, true)
+        request(mut s)
+        return
+    }
+    if s.directory.phase != .Ready { return }
+    if action is .Toggle { section } {
+        toggle_bots(mut s.directory, section)
+        return
+    }
+    let target: Option<u64> = match action {
+        .Select { id } => bot_index(s.directory, id)
+        .Step { next } => step_bot(s.directory, next)
+        _ => .None
+    }
+    let .Some(i) = target else { return }
+    if !bot_visible(s.directory, i) { return }
+    dismiss_drawer(mut s)
+    if s.directory.rows[i].id == s.directory.selected && s.reader.reply is .Some(reply) && reply.ok { return }
+    s.directory.selected = s.directory.rows[i].id.clone()
+    request(mut s)
+}
+
+fn bot_keys(mut v: ui.View<Msg>) {
+    let arrows = ui.Mods { cmd: true, opt: true }
+    let brackets = ui.Mods { cmd: true, shift: true }
+    v.key(.Up, arrows, .Bot { action: .Step { next: false } })
+    v.key(.Down, arrows, .Bot { action: .Step { next: true } })
+    v.key(.Char { ch: '[' }, brackets, .Bot { action: .Step { next: false } })
+    v.key(.Char { ch: ']' }, brackets, .Bot { action: .Step { next: true } })
+    v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Bot { action: .Reload })
+}
+
+fn bot_frame(mut s: State, list: Reply, page: Option<Reply>) -> bool {
+    let _ = on(mut s, .Mode { bots: true }, ui.Cmds.new<Msg>())
+    if s.reader.wanted != "@bots" { return false }
+    s.reader.reply = .Some(list.clone())
+    let selected = finish_bots(mut s)
+    if s.directory.phase != .Ready { return false }
+    let .Some(reply) = page else { return !selected }
+    if !selected || !reply.ok || reply.route != s.reader.wanted { return false }
+    s.reader.reply = .Some(reply.clone())
+    true
+}

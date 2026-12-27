@@ -7,6 +7,7 @@ namespace codevisor
     model: str = ""
     models: bool = false
     harnesses: Option<Reply> = .None
+    bots: Option<Reply> = .None
     assets: Vec<SelectedFile> = []
     opening: bool = false
     lightbox: str = ""
@@ -87,7 +88,9 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     resize_panels(mut s, frame.width.to_f32())
     if frame.page is .Some && !frame.harness.is_empty() { return false }
     if !preset(mut s, frame.harness, frame.model, frame.effort) { return false }
-    if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if frame.bots is .Some(list) {
+        if !bot_frame(mut s, list, frame.page) { return false }
+    } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
     for file in frame.assets {
         if !frame.follow.is_empty() || !editable(s, s.active_draft, .None) { return false }
         let target = s.active_draft

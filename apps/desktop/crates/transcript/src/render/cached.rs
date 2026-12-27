@@ -1,3 +1,4 @@
+use super::MessageStyle;
 use crate::{
     TranscriptPane,
     cache::{Display, Jump, Message, Snapshot},
@@ -7,16 +8,19 @@ use gpui::{
     AnyElement, App, Context, HighlightStyle, InteractiveText, Role, StyledText, UnderlineStyle,
     WeakEntity, combine_highlights, div, list, prelude::*, px,
 };
-use gpui_component::{ActiveTheme, scroll::Scrollbar};
-use std::{rc::Rc, sync::Arc};
+use gpui_component::{ActiveTheme, Theme, scroll::Scrollbar};
+use std::{ops::Range, rc::Rc, sync::Arc};
+
+const OPPOSITE_GAP: f32 = 40.;
 
 impl Display {
     pub(super) fn view(
         &self,
-        offline: bool,
+        transcript: &TranscriptPane,
         cx: &Context<TranscriptPane>,
     ) -> impl IntoElement + use<> {
-        let status = if offline {
+        let bot = transcript.conversation.is_some();
+        let status = if transcript.connection.is_some() {
             "Offline · Cached messages · Retrying…"
         } else {
             "Cached messages · Updating…"
@@ -28,6 +32,7 @@ impl Display {
             message(
                 &snapshot,
                 index,
+                bot,
                 jump.as_ref().filter(|j| j.target == index),
                 pane.clone(),
                 cx,
@@ -65,13 +70,15 @@ impl Display {
 fn message(
     snapshot: &Arc<Snapshot>,
     index: usize,
+    bot: bool,
     jump: Option<&Rc<Jump>>,
     pane: WeakEntity<TranscriptPane>,
     cx: &App,
 ) -> AnyElement {
     let message = &snapshot.messages[index];
+    let style = MessageStyle::text(message.user, bot);
     let highlighted = jump.and_then(|jump| jump.passage.clone());
-    let text = styled(message, highlighted.clone(), cx);
+    let text = styled(message, style, highlighted.clone(), cx);
     let layout = text.layout().clone();
     let content = if message.links.is_empty() {
         text.into_any_element()
@@ -93,16 +100,18 @@ fn message(
             })
             .into_any_element()
     };
-    let text = div()
+    let text = style
+        .frame(div(), cx)
         .max_w_full()
         .min_w_0()
         .line_height(px(20.))
         .whitespace_normal()
-        .when(message.user, |d| {
-            desktop_ui::material::message_bubble(d, cx)
-        })
         .when(jump.is_some() && highlighted.is_none(), |d| {
-            d.rounded_md().bg(cx.theme().primary.opacity(0.22))
+            if style == MessageStyle::BotOutgoing {
+                d.bg(cx.theme().primary.blend(style.quote_highlight(cx.theme())))
+            } else {
+                d.rounded_md().bg(cx.theme().primary.opacity(0.22))
+            }
         })
         .when_some(jump.cloned().zip(highlighted), |d, (jump, range)| {
             d.on_children_prepainted(move |_, _, cx| {
@@ -129,22 +138,39 @@ fn message(
                 .w_full()
                 .max_w(px(832.))
                 .min_w_0()
-                .when(message.user, |d| d.items_end().pl(px(40.)))
+                .when(message.user, |d| d.items_end().pl(px(OPPOSITE_GAP)))
+                .when(style == MessageStyle::BotIncoming, |d| {
+                    d.items_start().pr(px(OPPOSITE_GAP))
+                })
                 .child(text),
         )
         .into_any_element()
 }
 
-fn styled(message: &Message, highlight: Option<std::ops::Range<usize>>, cx: &App) -> StyledText {
+fn styled(
+    message: &Message,
+    style: MessageStyle,
+    highlight: Option<Range<usize>>,
+    cx: &App,
+) -> StyledText {
     let text = StyledText::new(message.text.to_string());
     if message.links.is_empty() && highlight.is_none() {
         return text;
     }
-    let links = message.links.iter().map(|link| {
+    text.with_highlights(quote_highlights(message, style, highlight, cx.theme()))
+}
+
+fn quote_highlights(
+    message: &Message,
+    style: MessageStyle,
+    highlight: Option<Range<usize>>,
+    theme: &Theme,
+) -> impl Iterator<Item = (Range<usize>, HighlightStyle)> {
+    let links = message.links.iter().map(move |link| {
         (
             link.label.clone(),
             HighlightStyle {
-                color: Some(cx.theme().link),
+                color: Some(style.ink(theme.link)),
                 underline: Some(UnderlineStyle {
                     thickness: px(1.),
                     ..Default::default()
@@ -157,10 +183,58 @@ fn styled(message: &Message, highlight: Option<std::ops::Range<usize>>, cx: &App
         (
             range,
             HighlightStyle {
-                background_color: Some(cx.theme().primary.opacity(0.28)),
+                background_color: Some(style.quote_highlight(theme)),
                 ..Default::default()
             },
         )
     });
-    text.with_highlights(combine_highlights(links, passage))
+    combine_highlights(links, passage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{api::Item, tests::page};
+
+    #[test]
+    fn cached_quote_links_keep_their_ink_and_underline_during_a_reveal() {
+        let mut history = page(Vec::new(), 1, None);
+        history.items = vec![
+            Item {
+                id: "first".into(),
+                role: "assistant".into(),
+                text: "Hello".into(),
+                ..Item::default()
+            },
+            Item {
+                id: "second".into(),
+                role: "user".into(),
+                text:
+                    r#"<codevisor-quote role="assistant" message="first">Hello</codevisor-quote>"#
+                        .into(),
+                ..Item::default()
+            },
+        ];
+        let saved = Snapshot::capture(&history);
+        let reply = &saved.messages[1];
+        let mut theme = Theme::default();
+        theme.primary = gpui::rgb(0x1374ef).into();
+        theme.link = gpui::rgb(0x1155cc).into();
+        for (bot, ink) in [(true, gpui::white()), (false, theme.link)] {
+            let style = MessageStyle::text(reply.user, bot);
+            let passage = Some(0..reply.text.len());
+            let (range, mark) = quote_highlights(reply, style, passage, &theme)
+                .next()
+                .unwrap();
+            assert_eq!(&reply.text[range], "“Hello”");
+            assert_eq!(mark.color, Some(ink));
+            assert!(mark.underline.is_some());
+            let tint = mark.background_color.unwrap();
+            if bot {
+                assert!(theme.primary.blend(tint).l < theme.primary.l);
+            } else {
+                assert_eq!(tint, theme.primary.opacity(0.28));
+            }
+        }
+    }
 }

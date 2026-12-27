@@ -68,7 +68,12 @@ export function launchPacket(settings, metal) {
       throw new Error("Invalid thumbnail")
     return size + rgba.length
   }, 0)
-  const limit = 2 ** 20 + allowance
+  const crew = settings.bots?.crew
+  const extra =
+    typeof crew === "string" && crew.length === Math.ceil((608 * 304 * 4) / 3) * 4 && !assets.length
+      ? crew.length
+      : 0
+  const limit = 2 ** 20 + allowance + extra
   const packet = JSON.stringify({ ...settings, metal })
   if (Buffer.byteLength(packet) + 1 < limit) return packet
   if (settings.navigation?.dark_files?.length) {

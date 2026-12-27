@@ -1,0 +1,164 @@
+namespace codevisor
+
+priv fn garden() -> Reply {
+    let rows: Vec<BotRow> = [
+        BotRow { id: "a", name: "Garden", unread: true, preview: "A quieter home for all your ideas and notes." },
+        BotRow { id: "b", name: "Helper", section: "desk", heading: "Work", status: "working" },
+        BotRow { id: "c", name: "Writer", section: "desk", status: "waiting" },
+        BotRow { id: "d", name: "Old", archived: true, section: "archived", heading: "Archived" }
+    ]
+    Reply { route: "@bots", ok: true, bots: move rows }
+}
+
+priv fn garden_state() -> State {
+    let s = State { navigation: Navigation { bot_access: true } }
+    let page = Reply { route: "bot:a", ok: true, lines: [Line { user: true, text: "Hi" }, Line { user: false, text: "Hello" }] }
+    assert bot_frame(mut s, garden(), .Some(move page))
+    move s
+}
+
+test "a new bot list loads the selected page, and a late bot reply cannot overwrite Code" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let main = Tab { id: "main", title: "Main" }
+    let ws = Workspace { id: "work", name: "Work", project: "Garden", home: .Some(move main) }
+    let s = State { navigation: Navigation { bot_access: true, workspaces: [move ws] } }
+    assert place_page(mut s, Reply { route: "main", ok: true })
+    s.drafts[0].field = Prompt.new("unsent")
+    let _ = on(mut s, .Mode { bots: true }, ui.Cmds.new<Msg>())
+    assert s.bots && s.reader.wanted == "@bots" && s.active_draft is .None
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(route) && route == "@bots"
+    assert replies.try_send(garden()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(read) && read == "bot:a"
+    assert s.directory.selected == "a" && !editable(s, .None, .None)
+    let _ = on(mut s, .Mode { bots: false }, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "main" && s.reader.superseded
+    assert replies.try_send(Reply { route: "bot:a", ok: true }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.reader.reply is .None && s.reader.pending
+    assert requests.try_recv() is .Ok(original) && original == "main"
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "unsent"
+    assert s.workspace == .Some(0) && s.drafts.len() == 1
+}
+
+test "bot arrow shortcuts wrap around visible conversations and keep a collapsed selection" {
+    let s = garden_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let arrows = ui.Mods { cmd: true, opt: true }
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let port = workspace_list_id(s)
+    assert scene.rect_of(port.child("bot:a")) is .Some(row) && row.w == 254.0 && row.h == 80.0
+    assert scene.rect_of(port.child("bot:a").child("unread")) is .None
+    assert scene.rect_of(port.child("bot:b").child("avatar")) is .Some(icon) && icon.w == 40.0
+    assert scene.rect_of(port.child("bot:d")) is .None
+    assert scene.rect_of(history_id("bot:a")) is .Some
+    scene.input_with(mut s, .Key { key: .Up, mods: arrows }, draw, on)
+    assert s.directory.selected == "c" && s.reader.wanted == "bot:c" && s.reader.reply is .None
+    scene.input_with(mut s, .Activate { id: port.index(1) }, draw, on)
+    assert !bot_visible(s.directory, 1) && bot_visible(s.directory, 2)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(port.child("bot:b")) is .None
+    assert scene.rect_of(port.child("bot:c")) is .Some
+    assert scene.rect_of(port.child("bot:a").child("unread")) is .Some(unread) && unread.w == 10.0
+    scene.input_with(mut s, .Key { key: .Down, mods: arrows }, draw, on)
+    assert s.directory.selected == "a"
+    bot_action(mut s, .Select { id: "b" })
+    assert s.directory.selected == "a"
+    scene.input_with(mut s, .Activate { id: port.index(3) }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: ']' }, mods: ui.Mods { cmd: true, shift: true } }, draw, on)
+    assert s.directory.selected == "d" && s.reader.wanted == "bot:d"
+}
+
+test "bot roster refresh keeps an exact selection, falls back on removal and supports retry" {
+    let s = garden_state()
+    bot_action(mut s, .Select { id: "b" })
+    bot_action(mut s, .Reload)
+    assert s.reader.wanted == "@bots" && s.directory.rows.is_empty()
+    s.reader.reply = .Some(garden())
+    assert finish_bots(mut s) && s.reader.wanted == "bot:b"
+    bot_action(mut s, .Reload)
+    s.reader.reply = .Some(Reply { route: "@bots", ok: false })
+    assert !finish_bots(mut s) && s.directory.phase == .Failed && s.reader.wanted.is_empty()
+    bot_action(mut s, .Reload)
+    let rows = garden()
+    let _ = rows.bots.remove(1) ?? BotRow { id: "", name: "" }
+    s.reader.reply = .Some(move rows)
+    assert finish_bots(mut s) && s.directory.selected == "a"
+    bot_action(mut s, .Reload)
+    s.reader.reply = .Some(Reply { route: "@bots", ok: true })
+    assert !finish_bots(mut s) && s.directory.selected.is_empty() && s.reader.wanted.is_empty()
+}
+
+test "bot frames reject mismatched conversations and unavailable or duplicate directories" {
+    let offline = State {}
+    assert !bot_frame(mut offline, garden(), .None)
+    let active = State { navigation: Navigation { bot_access: true } }
+    assert !bot_frame(mut active, garden(), .Some(Reply { route: "bot:b", ok: true }))
+    assert active.reader.reply is .None
+    let s = State { navigation: Navigation { bot_access: true } }
+    let duplicate = garden()
+    duplicate.bots[1].id = "a"
+    assert !bot_frame(mut s, duplicate, .None) && s.directory.phase == .Failed
+    let archived = State { navigation: Navigation { bot_access: true } }
+    let empty = Reply { route: "@bots", ok: true, bots: [BotRow { id: "c", name: "Earlier", archived: true, section: "archived", heading: "Archived" }] }
+    assert bot_frame(mut archived, empty, .None)
+    assert archived.directory.phase == .Ready && archived.reader.wanted.is_empty()
+    bot_action(mut archived, .Toggle { section: "archived" })
+    bot_action(mut archived, .Step { next: true })
+    assert archived.reader.wanted == "bot:c"
+}
+
+test "bot summaries, accent bubbles and artwork lengths preserve display contracts" {
+    let bot = BotRow { id: "id", name: "Bot" }
+    assert bot_summary(bot) == "No messages yet"
+    bot.preview = "Previous reply"
+    bot.status = "waiting"
+    assert bot_summary(bot) == "Needs your input"
+    bot.status = "failed"
+    assert bot_summary(bot) == "Something went wrong"
+    for dark in [false, true] {
+        let colors = bot_outgoing_palette(dark)
+        assert colors.body == 0xffffff && colors.bubble == palette(dark).action
+        assert colors.bubble != palette(dark).bubble
+    }
+    assert bot_pixels("AQIDBA==", 4).len() == 4
+    assert bot_pixels("AQIDBA==", 8).is_empty()
+    assert bot_pixels("AQIDBA==", 5).is_empty()
+    assert bot_pixels("invalid!", 4).is_empty()
+    assert bot_pixels("", 0).is_empty()
+}
+
+test "time labels and notices split consecutive bubbles without changing ordinary chat spacing" {
+    let rows: Vec<Line> = [
+        Line { user: true, text: "Hello", stamp: "Today 1:15 PM" },
+        Line { user: true, text: "World" },
+        Line { user: false, text: "Here" },
+        Line { user: false, text: "Later", stamp: "Today 2:00 PM" },
+        Line { user: false, text: "Again" },
+        Line { user: false, text: "Stopped", notice: true },
+        Line { user: false, text: "Resumed" }
+    ]
+    assert bot_gap(rows, 0) == 0.0 && bot_gap(rows, 1) == 2.0
+    assert bot_gap(rows, 2) == 12.0 && bot_gap(rows, 3) == 12.0
+    assert bot_gap(rows, 4) == 2.0 && bot_gap(rows, 5) == 12.0 && bot_gap(rows, 6) == 12.0
+    assert turn_gap(rows, 1) == 23.5
+}
+
+test "the selected bot portrait appears only when the sidebar is hidden" {
+    let s = garden_state()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let portrait = content_id().child("main").child("bot").child("portrait")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(portrait) is .None
+    scene.input_with(mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(portrait) is .Some(rect) && rect.h == 74.0
+}

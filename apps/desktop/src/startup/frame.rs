@@ -1,27 +1,28 @@
+mod settle;
+
 use crate::{
-    desk::{Connection, Desk, DeskEvent},
+    desk::{Connection, Desk},
     profile::Profile,
     shell::frame_machine,
 };
 use anyhow::{Context as _, Result, ensure};
-use desktop_chat::FrameDraft;
-use desktop_core::Client;
+use desktop_core::{Client, navigation::Navigation, sync::verified_navigation};
 use desktop_notifications::ChatNotificationManager;
-use gpui::{AppContext as _, Entity, HeadlessAppContext, WindowHandle, px, size};
+use gpui::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_component::Root;
 use image::{
     ImageEncoder as _,
     codecs::png::{CompressionType, FilterType, PngEncoder},
 };
 use serde::Deserialize;
+use settle::FrameDesk;
 use std::{
-    cell::Cell,
     io::{self, Read},
     path::PathBuf,
-    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
+use tokio::runtime::{Builder, Runtime};
 
 const FRAME_STEP: Duration = Duration::from_millis(32);
 const MAX_FRAME_BYTES: usize = 8 * 1024;
@@ -42,6 +43,8 @@ pub(crate) struct Frame {
     port: u16,
     pid: u32,
     boot_id: String,
+    #[serde(default)]
+    pub bots: bool,
     pub tab: Option<uuid::Uuid>,
     pub file: Option<uuid::Uuid>,
     #[serde(default)]
@@ -73,25 +76,18 @@ pub(crate) struct Frame {
     dimensions: desktop_ui::Dimensions,
 }
 
-#[derive(Default)]
-struct FrameWork {
-    passes: u32,
-    tasks: Duration,
-    check: Duration,
-    paint: Duration,
-    wait: Duration,
+#[derive(Deserialize)]
+struct EventCursor {
+    cursor: u64,
 }
 
-impl FrameWork {
-    fn report(&self) {
-        eprintln!(
-            "frame passes {} tasks {}ms check {}ms paint {}ms wait {}ms",
-            self.passes,
-            self.tasks.as_millis(),
-            self.check.as_millis(),
-            self.paint.as_millis(),
-            self.wait.as_millis(),
+impl EventCursor {
+    fn verify(self, expected: u64) -> Result<()> {
+        ensure!(
+            self.cursor == expected,
+            "The worktree changed while loading Bots. Capture the frame again."
         );
+        Ok(())
     }
 }
 
@@ -110,29 +106,65 @@ fn draft_text<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Strin
 pub fn render() -> Result<()> {
     let start = Instant::now();
     let spec = Frame::read(io::stdin().lock())?;
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()?;
+    let runtime = spec.runtime()?;
     let connection = runtime.block_on(spec.connection())?;
     let client = connection.client.clone();
+    let navigation = if spec.bots {
+        Some(runtime.block_on(verified_navigation(client.clone(), &connection.machine))?)
+    } else {
+        None
+    };
+    let cursor = navigation.as_ref().map(|nav| nav.event_cursor);
     spec.timing("connect", start);
     let scratch = tempfile::tempdir()?;
     let (result, writer) = {
         let _guard = runtime.enter();
         let (mut profile, writer) = Profile::open(scratch.path().join("client"))?;
         profile.drafts.isolate_for_frame();
-        (spec.render(profile, connection), writer)
+        (
+            spec.render(profile, connection, navigation, &runtime),
+            writer,
+        )
     };
     runtime.block_on(writer.finish());
     spec.publish(&result?, || {
-        runtime
-            .block_on(client.verify_connection())
-            .context("The worktree machine changed before capture finished.")
+        runtime.block_on(async {
+            if let Some(expected) = cursor {
+                client
+                    .get::<EventCursor>("/v1/events/cursor")
+                    .await
+                    .context("Cannot confirm the worktree revision for Bots.")?
+                    .verify(expected)?;
+            }
+            client
+                .verify_connection()
+                .await
+                .context("The worktree machine changed before capture finished.")
+        })
     })
 }
 
 impl Frame {
+    fn runtime(&self) -> Result<Runtime> {
+        if self.bots {
+            return Ok(Builder::new_current_thread().enable_all().build()?);
+        }
+        Ok(Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?)
+    }
+
+    pub(crate) fn matches_worktree(&self, client: &Client) -> bool {
+        client.is_worktree_preview()
+            && client.base_url() == format!("http://127.0.0.1:{}", self.port)
+            && client.development_boot() == Some((self.pid, self.boot_id.as_str()))
+    }
+
+    pub(crate) fn sidebar_visible(&self) -> bool {
+        self.sidebar && (self.width >= Desk::SIDEBAR_DOCK_WIDTH || self.sidebar_drawer)
+    }
+
     fn timing(&self, step: &str, since: Instant) {
         if self.timings {
             eprintln!("frame {step} {}ms", since.elapsed().as_millis());
@@ -163,6 +195,24 @@ impl Frame {
             "Invalid frame dimensions."
         );
         ensure!(self.dimensions.valid(), "Invalid desktop dimensions.");
+        if self.bots {
+            ensure!(
+                self.tab.is_none()
+                    && self.file.is_none()
+                    && self.launch.is_none()
+                    && self.draft.is_none()
+                    && self.attachment.is_none()
+                    && self.worked.is_none()
+                    && self.above_bottom == 0
+                    && !self.tools
+                    && !self.models
+                    && !self.opening
+                    && !self.lightbox
+                    && !self.preview
+                    && !self.inspector,
+                "Bots cannot be combined with Code frame controls."
+            );
+        }
         if self.sidebar_drawer {
             ensure!(
                 self.width < Desk::SIDEBAR_DOCK_WIDTH,
@@ -277,7 +327,13 @@ impl Frame {
         })
     }
 
-    fn render(&self, profile: Profile, connection: Connection) -> Result<image::RgbaImage> {
+    fn render(
+        &self,
+        profile: Profile,
+        connection: Connection,
+        navigation: Option<Navigation>,
+        runtime: &Runtime,
+    ) -> Result<image::RgbaImage> {
         let start = Instant::now();
         let mut app = HeadlessAppContext::with_platform(
             gpui_platform::current_platform(true).text_system(),
@@ -315,19 +371,28 @@ impl Frame {
                     cx,
                 )
             });
-            desk = Some(view.clone());
+            let observed = FrameDesk::observe(view.clone(), self.bots, cx);
+            let setup = match navigation {
+                Some(nav) => {
+                    view.update(cx, |desk, cx| desk.begin_bots_frame(self, nav, window, cx))
+                }
+                None => Ok(()),
+            };
+            desk = Some(setup.map(|_| observed));
             cx.new(|cx| Root::new(view, window, cx))
         })?;
+        let desk = desk.context("Missing worktree window")??;
         app.simulate_window_scale_factor_change(window.into(), f32::from(self.scale));
         app.update_window(window.into(), |_, window, cx| {
             window.simulate_mouse_move(gpui::point(px(-1.), px(-1.)), cx);
         })?;
         self.timing("initialize", start);
         let start = Instant::now();
-        self.settle(&mut app, window, desk.context("Missing worktree window")?)?;
+        desk.settle(self, &mut app, window, runtime)?;
         self.timing("settle", start);
         let start = Instant::now();
         let image = app.capture_screenshot(window.into())?;
+        desk.check()?;
         self.timing("render", start);
         Ok(image)
     }
@@ -358,71 +423,6 @@ impl Frame {
         file.persist_noclobber(&self.output)?;
         self.timing("save", start);
         Ok(())
-    }
-
-    fn settle(
-        &self,
-        app: &mut HeadlessAppContext,
-        handle: WindowHandle<Root>,
-        desk: Entity<Desk>,
-    ) -> Result<()> {
-        let started = Instant::now();
-        let mut draft = self.draft.as_deref().map(FrameDraft::new);
-        let mut settled = 0;
-        let mismatch = Rc::new(Cell::new(false));
-        let _watch = app.update(|cx| {
-            let mismatch = mismatch.clone();
-            cx.subscribe(&desk, move |_, event: &DeskEvent, _| {
-                if matches!(event, DeskEvent::IdentityMismatch) {
-                    mismatch.set(true);
-                }
-            })
-        });
-        let mut work = FrameWork::default();
-        loop {
-            work.passes += 1;
-            let pass = Instant::now();
-            app.run_until_parked();
-            let parked = Instant::now();
-            work.tasks += parked - pass;
-            ensure!(!mismatch.get(), "The worktree machine changed.");
-            let ready = app.update_window(handle.into(), |_, window, cx| {
-                let ready = desk.update(cx, |desk, cx| {
-                    desk.frame_ready(self, draft.as_mut(), window, cx)
-                })?;
-                let checked = Instant::now();
-                work.check += checked - parked;
-                window.simulate_next_frame(cx);
-                window.refresh();
-                window.draw(cx).clear(cx);
-                work.paint += checked.elapsed();
-                Ok::<_, anyhow::Error>(ready)
-            })??;
-            if ready {
-                settled += 1;
-                if settled >= 4 {
-                    if self.timings {
-                        work.report();
-                    }
-                    return Ok(());
-                }
-            } else {
-                settled = 0;
-            }
-            ensure!(
-                started.elapsed() < Duration::from_secs(45),
-                "The requested view did not finish loading."
-            );
-            let advance = Instant::now();
-            app.advance_clock(FRAME_STEP);
-            work.tasks += advance.elapsed();
-            let delay = frame_delay(ready, pass.elapsed());
-            if !delay.is_zero() {
-                let start = Instant::now();
-                std::thread::sleep(delay);
-                work.wait += start.elapsed();
-            }
-        }
     }
 }
 
