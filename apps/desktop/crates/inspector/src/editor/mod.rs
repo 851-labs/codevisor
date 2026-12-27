@@ -12,6 +12,7 @@ mod rename;
 mod session;
 mod shared;
 mod store;
+mod syntax;
 mod view;
 
 pub use lightbox::WorkspaceFile;
@@ -45,6 +46,7 @@ pub(super) struct Source {
     focus: FocusHandle,
     line: Entity<InputState>,
     search: Option<find::Find>,
+    syntax: syntax::Syntax,
     pub(crate) document: Entity<SharedDocument>,
     applied: Option<u64>,
     pending_viewport: Option<session::Viewport>,
@@ -103,6 +105,7 @@ impl Source {
             focus: cx.focus_handle(),
             line,
             search: None,
+            syntax: syntax::Syntax::default(),
             applied: None,
             pending_viewport: session.viewport,
             covered: false,
@@ -146,6 +149,8 @@ impl Source {
         })
         .detach();
         cx.observe(&self.editor, |_, _, cx| cx.notify()).detach();
+        cx.observe_global::<gpui_component::Theme>(|this, cx| this.syntax.recolor(cx))
+            .detach();
         cx.subscribe_in(
             &self.line,
             window,
@@ -201,6 +206,7 @@ impl Source {
             .document
             .update(cx, |doc, cx| doc.edit(text, event, cx));
         self.applied = Some(revision);
+        self.refresh_syntax(cx);
         self.refresh_find(cx);
         if matches!(self.viewer, Some(Rendered::Html { .. })) {
             self.update_media(window, cx);
@@ -279,11 +285,13 @@ impl Source {
 
     fn retarget(&mut self, location: Location, cx: &mut Context<Self>) {
         let syntax = language(location.name());
-        if language(self.location.name()) != syntax {
+        let changed = language(self.location.name()) != syntax;
+        self.location = location;
+        if changed {
             self.editor
                 .update(cx, |editor, cx| editor.set_highlighter(syntax, cx));
+            self.refresh_syntax(cx);
         }
-        self.location = location;
         self.message = None;
         self.kind = Kind::media(self.location.name());
         if !self.can_preview() {

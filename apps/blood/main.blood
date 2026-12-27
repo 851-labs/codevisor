@@ -65,6 +65,7 @@ struct State {
     attachments: Attachments = Attachments {}
     lightbox: Lightbox = Lightbox {}
     colors: Palette = Palette {}
+    typefaces: Typefaces = Typefaces {}
     automatic_appearance: bool = false
     compact_inspector: bool = false
     compact_sidebar: bool = false
@@ -335,6 +336,7 @@ fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discov
     let folder = folder_icon(mut window, scale, ui.ImageId.none())
     State {
         colors: palette(dark)
+        typefaces: typefaces(mut window)
         navigation: move navigation
         icons: move icons
         files: move files

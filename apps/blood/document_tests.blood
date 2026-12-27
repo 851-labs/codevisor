@@ -26,7 +26,7 @@ test "a file-only workspace never automatically requests a document" {
     let .Some(marker) = scene.rect_of(syntax.child("plain-0")) else { assert false; return }
     let .Some(title) = scene.rect_of(syntax.child("accent-0")) else { assert false; return }
     let .Some(last) = scene.rect_of(source.index(3).child("number")) else { assert false; return }
-    assert marker.x == number.x + number.w + 18.0
+    assert marker.x == number.x + number.w + 19.0
     assert title.x == marker.x + marker.w
     assert last.y == number.y + 48.0
     let preview = main.child("header").child("actions").child("preview").child("button")
@@ -120,4 +120,34 @@ test "source accents leave markup punctuation and literal code intact" {
     assert accents("`[literal](file)`").is_empty()
     assert accents("\\[escaped](name)").is_empty()
     assert accents("unfinished [a](").is_empty()
+}
+
+test "source number columns follow the tabular digits with a minimum gutter and whole point edges" {
+    assert source_number_width(7.0) == 24.0
+    assert source_number_width(20.0) == 24.0
+    assert source_number_width(20.25) == 25.0
+    assert source_number_width(27.01) == 32.0
+    let fallback = Typefaces {}
+    assert fallback.mono_bold == ui.FACE_MONO
+    assert fallback.italic == ui.FACE_REGULAR
+}
+
+test "Markdown source respects indentation, fence lengths and trailing info text" {
+    let fence = SourceFence {}
+    assert source_markup(mut fence, "## Before")
+    assert !source_markup(mut fence, "    ~~~")
+    assert source_markup(mut fence, "After indentation")
+    assert !source_markup(mut fence, "  ````md")
+    assert !source_markup(mut fence, "~~~")
+    assert !source_markup(mut fence, "```")
+    assert !source_markup(mut fence, "# heading inside a fence")
+    assert !source_markup(mut fence, "```` not a closer")
+    assert !source_markup(mut fence, "[still inside](link)")
+    assert !source_markup(mut fence, "   `````  \r")
+    assert source_markup(mut fence, "[outside](link)")
+    assert source_markup(mut fence, "```a`b")
+    assert !source_markup(mut fence, "~~~text")
+    assert !source_markup(mut fence, "~")
+    assert !source_markup(mut fence, "~~~")
+    assert source_markup(mut fence, "## After")
 }

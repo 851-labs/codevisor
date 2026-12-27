@@ -18,6 +18,7 @@ impl FilePane {
 
         let editor = source.editor.read(cx);
         Ok(source.pending_viewport.is_none()
+            && !source.syntax.pending()
             && editor.focus_handle(cx).is_rendered(window)
             && editor
                 .text_bounds()

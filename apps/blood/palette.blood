@@ -53,7 +53,7 @@ struct Palette {
     blank_icon: u32 = 0xa0a0a0
     empty_folder: u32 = 0x999999
     file_symbol: u32 = 0x393939
-    file_detail: u32 = 0x898989
+    file_detail: u32 = 0x808080
     file_disclosure: u32 = 0x838383
     file_line: u32 = 0xe5f1ff
     overflow: u32 = 0xa8a8a8

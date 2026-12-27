@@ -1,0 +1,20 @@
+namespace codevisor
+
+@derive(Copy) struct Typefaces {
+    mono_bold: u8 = ui.FACE_MONO
+    italic: u8 = ui.FACE_REGULAR
+}
+
+fn typefaces(mut window: ui.Window) -> Typefaces needs { ui.WindowHost } {
+    let faces = Typefaces {}
+    if std.os.macos() {
+        if window.font(ui.FACE_USER, ".AppleSystemUIFontMonospaced", ui.FACE_BOLD) {
+            faces.mono_bold = ui.FACE_USER
+        }
+        let italic = ui.FACE_USER + 1u8
+        if window.font(italic, "/System/Library/Fonts/SFNSItalic.ttf", ui.FACE_REGULAR) {
+            faces.italic = italic
+        }
+    }
+    faces
+}

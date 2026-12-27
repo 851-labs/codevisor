@@ -1,0 +1,94 @@
+namespace codevisor
+
+priv fn expect_source_heading(text: str, expected: str) {
+    let spans = accents(text)
+    assert spans.len() == 1
+    assert spans[0].tone is .Heading
+    assert text[spans[0].start..spans[0].end] == expected
+}
+
+priv fn expect_source_links(text: str, expected: Vec<str>) {
+    let spans = accents(text)
+    assert spans.len() == expected.len()
+    let previous = 0u64
+    for i in 0..spans.len() {
+        let span = spans[i]
+        assert span.tone is .Link
+        assert previous <= span.start && span.start < span.end && span.end <= text.len()
+        assert text[span.start..span.end] == expected[i]
+        previous = span.end
+    }
+}
+
+test "ATX headings exclude indentation, padding and only separated closing hashes" {
+    expect_source_heading("   ######\t  Café 👩🏽‍💻 東京\t###  \t\r", "Café 👩🏽‍💻 東京")
+    expect_source_heading(" #  C#\t  ", "C#")
+    expect_source_heading("## Version \\###  ", "Version \\###")
+    expect_source_heading("### Issue #42 \\# #", "Issue #42 \\#")
+}
+
+test "empty headings, missing separators and indented code have no accents" {
+    for text in ["", "  ", "#", "### \t", "#  ###  ", "##topic", "\\# topic", "    # Topic", "\t[docs](a.md)"] {
+        assert accents(text).is_empty()
+    }
+}
+
+test "heading text yields to link spans and leaves inline code and the title plain" {
+    let text = "## Read [手順](guide.md \"Steps\") or `run` locally ###"
+    let spans = accents(text)
+    let expected: Vec<str> = ["Read ", "手順", "guide.md", " or ", " locally"]
+    assert spans.len() == expected.len()
+    for i in 0..spans.len() {
+        let span = spans[i]
+        assert text[span.start..span.end] == expected[i]
+        if i == 1 || i == 2 { assert span.tone is .Link }
+        else { assert span.tone is .Heading }
+    }
+}
+
+test "source links and images preserve Unicode, nested labels and balanced paths" {
+    let text = "📚 [Guide [β]](  https://ex.org/編(v2(α))#L3\t) ![新 🌿](\t<art/Seed (1).png> 'Photo' )"
+    expect_source_links(text, ["Guide [β]", "https://ex.org/編(v2(α))#L3", "新 🌿", "art/Seed (1).png"])
+}
+
+test "escaped delimiters stay in source ranges while titles and their contents stay plain" {
+    let text = "[a\\]b](<docs/one\\> two.md> \"See \\\"[hidden](x)\\\"\") [c](a\\(b\\).md (try \\) here))"
+    expect_source_links(text, ["a\\]b", "docs/one\\> two.md", "c", "a\\(b\\).md"])
+}
+
+test "code runs and escaped openers cannot introduce links or hide the next real link" {
+    let text = "`` ` ![fake](x) ` `` \\[escaped](no) \\\\[use `[x](y)` now](a\\ b)"
+    expect_source_links(text, ["use ", " now", "a\\ b"])
+}
+
+test "empty labels and destinations emit only nonempty source spans" {
+    expect_source_links("![](<icons/new.svg> \"Add\")[Home]()[]()", ["icons/new.svg", "Home"])
+}
+
+test "incomplete and malformed links cannot leave partial highlights" {
+    for text in [
+        "[a] (b)", "[a\\](b)", "[a](two words)", "[a](b(c)", "[a](b\\)", "[a](<open)",
+        "[a](<x<y>)", "[a](<x>\"title\")", "[a](x 'title)", "[a](x (title)", "[a](x \"ok\" extra)",
+        "[🌿](\\界\\", "[🌿](<界>", "[🌿](a\t", "[🌿](a \"title\"", "[one](a)\n[two](b)"
+    ] {
+        assert accents(text).is_empty()
+    }
+    expect_source_links("[unfinished [bad](x y) then [good](ok.md)", ["good", "ok.md"])
+}
+
+test "the byte limit applies before scanning and never truncates a Unicode line" {
+    let text = "# ok"
+    for _ in 0..255 { text.push("🌿") }
+    let spans = accents(text)
+    assert spans.len() == 1 && spans[0].end == 1024
+    text.push("é")
+    assert accents(text).is_empty()
+}
+
+test "a final link cannot exceed the fragment limit when only one slot is left" {
+    let text = "![](icon.svg)"
+    for _ in 0..16 { text.push("[item](item.md)") }
+    let spans = accents(text)
+    assert spans.len() == 32
+    assert text[spans[31].start..spans[31].end] == "item"
+}
