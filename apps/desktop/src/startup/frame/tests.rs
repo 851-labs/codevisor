@@ -266,3 +266,14 @@ fn a_local_attachment_can_open_the_real_preview_without_a_text_draft() {
     input["draft"] = json!("text");
     assert!(read(&input).is_err());
 }
+
+#[test]
+fn frame_polling_only_waits_for_unused_time_while_data_is_pending() {
+    let used = Duration::from_millis(10);
+    assert_eq!(frame_delay(false, Duration::ZERO), FRAME_STEP);
+    assert_eq!(frame_delay(false, used), FRAME_STEP - used);
+    assert_eq!(frame_delay(false, FRAME_STEP), Duration::ZERO);
+    assert_eq!(frame_delay(false, FRAME_STEP * 2), Duration::ZERO);
+    assert_eq!(frame_delay(true, Duration::ZERO), Duration::ZERO);
+    assert_eq!(frame_delay(true, used), Duration::ZERO);
+}

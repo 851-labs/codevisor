@@ -1,0 +1,236 @@
+use super::{Preview, Rendered, SharedBuffer, Source};
+use crate::FilePane;
+use anyhow::{Context as _, Result, ensure};
+use desktop_core::Client;
+use gpui::{App, Focusable, Pixels, Size, Window, px};
+use gpui_component::input::Rope;
+
+impl FilePane {
+    pub fn prepare_source_frame(&self, path: &str, window: &Window, cx: &App) -> Result<bool> {
+        let source = self.frame_source(path, cx)?.read(cx);
+        ensure!(
+            !source.preview && source.viewer.is_none(),
+            "Expected the file editor in source mode."
+        );
+        if !Frame::Source.ready(source, path, window, cx)? {
+            return Ok(false);
+        }
+
+        let editor = source.editor.read(cx);
+        Ok(source.pending_viewport.is_none()
+            && editor.focus_handle(cx).is_rendered(window)
+            && editor
+                .text_bounds()
+                .is_some_and(|bounds| has_area(bounds.size))
+            && editor
+                .visible_row_range()
+                .is_some_and(|rows| !rows.is_empty()))
+    }
+
+    pub fn prepare_markdown_frame(
+        &self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<bool> {
+        self.frame_source(path, cx)?.update(cx, |source, cx| {
+            if !Frame::Markdown.ready(source, path, window, cx)? {
+                return Ok(false);
+            }
+
+            let activating = !source.preview;
+            if activating {
+                source.reveal(None, true, window, cx);
+            }
+            ensure!(
+                source.preview && matches!(source.viewer, Some(Rendered::Markdown(_))),
+                "The editor could not show the Markdown preview."
+            );
+            Ok(!activating && has_area(source.markup_scroll.bounds().size))
+        })
+    }
+}
+
+impl Source {
+    pub(crate) fn matches_frame(&self, client: &Client, path: &str, cx: &App) -> bool {
+        let doc = self.document.read(cx);
+        doc.active()
+            && doc.client.connection_id() == client.connection_id()
+            && doc.location.path == path
+            && self.location.path == path
+            && self.reviewing.is_none()
+    }
+}
+
+enum Frame {
+    Source,
+    Markdown,
+}
+
+impl Frame {
+    fn ready(self, source: &Source, path: &str, window: &Window, cx: &App) -> Result<bool> {
+        let doc = source.document.read(cx);
+        ensure!(
+            doc.backup_error.is_none(),
+            "Could not load the file backup."
+        );
+        let installed = self.text_ready(
+            &doc.content,
+            path,
+            doc.loading.is_some(),
+            source.applied,
+            source.editor.read(cx).text(),
+        )?;
+        Ok(installed && source.focus.is_rendered(window))
+    }
+
+    fn text_ready(
+        &self,
+        content: &SharedBuffer,
+        path: &str,
+        loading: bool,
+        applied: Option<u64>,
+        editor: &Rope,
+    ) -> Result<bool> {
+        let buffer = &content.buffer;
+        ensure!(buffer.issue.is_none(), "Could not load the requested file.");
+        if loading {
+            return Ok(false);
+        }
+
+        let base = buffer.base.as_deref().context("Missing file document.")?;
+        ensure!(
+            content.seen && base.path == path,
+            "The file path changed during rendering."
+        );
+        let text = base
+            .content
+            .as_deref()
+            .context("Expected a text document.")?;
+        ensure!(
+            !buffer.dirty && !buffer.saving && content.text == text,
+            "The file has local changes."
+        );
+        if let Self::Markdown = self {
+            ensure!(
+                Preview::for_snapshot(path, base, true) == Some(Preview::Markdown),
+                "Expected a Markdown text document."
+            );
+        }
+        if applied != Some(content.revision) {
+            return Ok(false);
+        }
+        ensure!(
+            editor == &content.text,
+            "The editor text changed during rendering."
+        );
+        Ok(true)
+    }
+}
+
+fn has_area(size: Size<Pixels>) -> bool {
+    size.width > px(0.) && size.height > px(0.)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Frame, Rope, SharedBuffer};
+    use crate::{document::Issue, editor::media::file_snapshot};
+
+    #[test]
+    fn source_frames_wait_for_loading_but_fail_on_missing_or_unsupported_documents() {
+        let path = "/repo/main.rs";
+        let mut file = SharedBuffer::default();
+        let editor = Rope::new();
+        let ready = |file: &SharedBuffer, loading| {
+            Frame::Source.text_ready(file, path, loading, None, &editor)
+        };
+        assert!(!ready(&file, true).unwrap());
+        assert!(ready(&file, false).is_err());
+
+        file.receive(None, Err(Issue::Failure("offline".into())), false);
+        assert!(ready(&file, true).is_err());
+        file.receive(None, Ok(Some(file_snapshot(path, "1", None))), false);
+        assert!(ready(&file, false).is_err());
+    }
+
+    #[test]
+    fn frames_wait_for_the_current_revision_and_reject_failed_reloads() {
+        let path = "/repo/note.MDX";
+        for frame in [Frame::Source, Frame::Markdown] {
+            let ready = |file: &SharedBuffer, applied, editor: &Rope| {
+                frame.text_ready(file, path, false, applied, editor)
+            };
+            let mut file = SharedBuffer::default();
+            let mut first = file_snapshot(path, "1", Some(""));
+            first.writable = false;
+            file.receive(None, Ok(Some(first)), false);
+            let empty = Rope::new();
+            let applied = Some(file.revision);
+            assert!(!ready(&file, None, &empty).unwrap());
+            assert!(ready(&file, applied, &empty).unwrap());
+            assert!(
+                !frame
+                    .text_ready(&file, path, true, applied, &empty)
+                    .unwrap()
+            );
+            assert!(
+                frame
+                    .text_ready(&file, "/repo/other.md", false, applied, &empty)
+                    .is_err()
+            );
+
+            let next = file_snapshot(path, "2", Some("# Updated"));
+            file.receive(file.buffer.version(), Ok(Some(next)), false);
+            assert!(!ready(&file, applied, &empty).unwrap());
+            let applied = Some(file.revision);
+            assert!(ready(&file, applied, &empty).is_err());
+            let updated = Rope::from("# Updated");
+            assert!(ready(&file, applied, &updated).unwrap());
+
+            file.receive(file.buffer.version(), Err(Issue::Missing), false);
+            assert!(ready(&file, applied, &updated).is_err());
+        }
+    }
+
+    #[test]
+    fn matching_editor_text_is_insufficient_for_an_unconfirmed_rename_or_local_edit() {
+        let mut file = SharedBuffer::default();
+        let first = file_snapshot("/repo/first.rs", "1", Some("original"));
+        file.receive(None, Ok(Some(first)), false);
+        let path = "/repo/renamed.rs";
+        let ready = |file: &SharedBuffer, editor: &Rope| {
+            Frame::Source.text_ready(file, path, false, Some(file.revision), editor)
+        };
+        let original = Rope::from("original");
+        file.retarget(path, false);
+        assert!(ready(&file, &original).is_err());
+        file.receive(
+            file.buffer.version(),
+            Ok(Some(file_snapshot(path, "1", Some("original")))),
+            false,
+        );
+        assert!(ready(&file, &original).unwrap());
+
+        let draft = Rope::from("local edit");
+        file.edit(draft.clone(), &[]);
+        assert!(ready(&file, &draft).is_err());
+    }
+
+    #[test]
+    fn plain_text_and_html_can_render_as_source_only() {
+        for path in ["/repo/main.rs", "/repo/index.html"] {
+            let mut file = SharedBuffer::default();
+            file.receive(
+                None,
+                Ok(Some(file_snapshot(path, "1", Some("λ\r\n")))),
+                false,
+            );
+            let editor = Rope::from("λ\r\n");
+            let ready =
+                |frame: Frame| frame.text_ready(&file, path, false, Some(file.revision), &editor);
+            assert!(ready(Frame::Source).unwrap());
+            assert!(ready(Frame::Markdown).is_err());
+        }
+    }
+}
