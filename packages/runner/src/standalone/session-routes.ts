@@ -134,7 +134,7 @@ interface SessionRoutes extends MachineSessionRoutes {
 
 const postRoute =
   /^\/v1\/sessions\/([a-f0-9-]+)\/(open|prompt|config|cancel|read|questions\/[^/]+\/answer)$/i
-const getRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/(transcript|queue)$/i
+const getRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/(transcript(?:\/[^/]+\/(?:details|body))?|queue)$/i
 const queueRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/queue(?:\/([^/]+)(\/send-now)?)?$/i
 
 const workspaceRoute = /^\/v1\/workspaces\/([a-f0-9-]+)$/i

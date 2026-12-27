@@ -1,5 +1,9 @@
 import type { EventKind, TranscriptBodyPage } from "@codevisor/api"
-import { mergeTranscriptFields, type JsonRecord } from "@codevisor/chat-store"
+import {
+  inlineTranscriptFields,
+  mergeTranscriptFields,
+  type JsonRecord
+} from "@codevisor/chat-store"
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 
@@ -7,11 +11,7 @@ import type { SessionEventRow } from "./rows.js"
 import { projectSetupState, sessionSetupState } from "./setup-state.js"
 import { sqliteChatRows } from "./sqlite-chat-rows.js"
 import { memoryDatabase, run } from "./test-support.js"
-import {
-  readToolSnapshot,
-  transcriptTextResource,
-  inlineTranscriptFields
-} from "./transcript-bodies.js"
+import { readToolSnapshot, transcriptTextResource } from "./transcript-bodies.js"
 import {
   projectTranscriptState,
   readTranscriptText,
