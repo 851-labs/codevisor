@@ -74,7 +74,7 @@ fn session_options(s: State, reply: Reply, mut v: ui.View<Msg>) {
     }
     if !reply.effort.is_empty() {
         v.row("reasoning", model_box(true)) { mut v =>
-            compact(mut v, "effort", reply.effort, 12.0, ui.FACE_REGULAR, 70.0, s.colors.inactive)
+            parameter_label(s, reply.effort, 70.0, mut v)
         }
     }
 }

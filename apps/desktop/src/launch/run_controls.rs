@@ -142,20 +142,9 @@ impl Launcher {
 
 fn run_label(image: IconName, value: SharedString, cx: &App) -> Div {
     let name = desktop_projects::project_symbol(image);
-    material::control(cx)
-        .gap(px(6.))
-        .child(
-            row()
-                .w(px(14.))
-                .flex_none()
-                .justify_center()
-                .pb(px(2.))
-                .child(
-                    system_icon(name, image, 16)
-                        .points(12)
-                        .natural_size()
-                        .color(material::secondary(cx)),
-                ),
-        )
-        .child(div().min_w_0().truncate().child(value))
+    let symbol = system_icon(name, image, 16)
+        .points(12)
+        .natural_size()
+        .color(material::secondary(cx));
+    material::location_label(value, symbol, cx)
 }

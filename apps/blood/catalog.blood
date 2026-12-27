@@ -70,10 +70,18 @@ fn select_model(mut s: State, choice: Choice) {
 }
 
 fn model_label(s: State, harness: str, name: str, mut v: ui.View<Msg>) {
-    if harness_index(s, harness) is .Some(i) {
-        v.image("harness", ui.Size { w: 16.0, h: 16.0 }, s.icons[i])
+    let chosen = !harness.is_empty()
+    if chosen && harness_index(s, harness) is .Some(i) {
+        v.row("harness", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .End }) { mut v =>
+            v.image("glyph", ui.Size { w: 15.0, h: 15.0 }, s.icons[i])
+        }
     }
-    compact(mut v, "label", name, 12.0, ui.FACE_REGULAR, 148.0, s.colors.label)
+    let tint = if chosen { s.colors.label } else { s.colors.inactive }
+    compact(mut v, "label", name, 12.0, ui.FACE_REGULAR, 148.0, tint)
+}
+
+fn parameter_label(s: State, title: str, width: f32, mut v: ui.View<Msg>) {
+    compact(mut v, "effort", title, 12.0, ui.FACE_REGULAR, width, s.colors.inactive)
 }
 
 fn model_box(settings: bool = false) -> ui.Box {
@@ -88,7 +96,7 @@ fn model_controls(s: State, mut v: ui.View<Msg>) {
             let provider = s.navigation.catalog[current.provider]
             model_label(s, provider.id, provider.models[current.model].name, mut v)
         } else {
-            label(mut v, "label", "Select a model", 12.0, ui.FACE_MEDIUM, s.colors.body)
+            model_label(s, "", "Select a model", mut v)
         }
     }
     if s.inspection.status == .Failed {
@@ -105,7 +113,7 @@ fn model_controls(s: State, mut v: ui.View<Msg>) {
             v.on_click(.Open { menu: .Parameters })
             v.describe_click_label("Model parameters")
             v.describe(0u8, "Model parameters, ${summary}")
-            compact(mut v, "effort", summary, 12.0, ui.FACE_REGULAR, 124.0, s.colors.inactive)
+            parameter_label(s, summary, 124.0, mut v)
         }
     }
 }

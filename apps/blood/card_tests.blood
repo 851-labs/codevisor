@@ -1,0 +1,40 @@
+namespace codevisor
+
+test "the optical rim stays one physical pixel outside the face at both densities" {
+    for density in [1.0f32, 2.0f32] {
+        let home = card_face(720.0, 90.0, false)
+        let chat = card_face(834.0, 154.0, true)
+        assert home.w == 720.0 && chat.w == 832.0
+        assert home.h == 88.0 && chat.h == 152.0
+        for face in [home, chat] {
+            let rim = card_rim(face, density)
+            assert (face.x - rim.x) * density == 1.0
+            assert (face.y - rim.y) * density == 1.0
+            assert (rim.right() - face.right()) * density == 1.0
+            assert (rim.bottom() - face.bottom()) * density == 1.0
+        }
+    }
+}
+
+test "density changes keep the model control clickable at the same point in a growing draft" {
+    for width in [420.0f32, 1280.0f32] {
+        let s = picker_sample()
+        s.draft.insert("\nSecond line\nThird line")
+        let scene = ui.Scene.new<Msg>(width, 600.0)
+        let shell = ui.FakeShell {}
+        picker_step(mut s, mut scene, mut shell)
+        let id = picker_anchor(.Models)
+        let .Some(rect) = scene.rect_of(id) else { assert false; return }
+        let x = rect.x + rect.w * 0.5
+        let y = rect.y + rect.h * 0.5
+        s.density = 2.0
+        scene.invalidate()
+        picker_step(mut s, mut scene, mut shell)
+        assert scene.rect_of(id) == .Some(rect)
+        scene.input_with(mut s, .Down { x, y }, draw, on)
+        scene.input_with(mut s, .Up { x, y }, draw, on)
+        picker_step(mut s, mut scene, mut shell)
+        assert s.menu == .Models
+        assert s.draft.value() == "Keep this\nSecond line\nThird line"
+    }
+}

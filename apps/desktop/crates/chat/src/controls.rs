@@ -4,48 +4,14 @@ use gpui_component::{ActiveTheme, Icon, Sizable, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
 pub fn surface(cx: &App) -> Div {
-    let background = cx.theme().background;
-    let ink = cx.theme().foreground;
     let radius = desktop_ui::dimensions(cx).composer_radius;
-    let edge = |angle| {
-        div()
-            .w(px(radius * 2.))
-            .h_full()
-            .rounded(px(radius))
-            .bg(gpui::linear_gradient(
-                angle,
-                gpui::linear_color_stop(ink.opacity(0.026), 0.),
-                gpui::linear_color_stop(ink.opacity(0.), 0.28),
-            ))
-    };
-    let sides = row()
-        .absolute()
-        .inset_0()
-        .justify_between()
-        .child(edge(90.))
-        .child(edge(270.));
-    let sheen = div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .h(px(radius.max(24.)))
-        .rounded_t(px(radius))
-        .bg(gpui::linear_gradient(
-            180.,
-            gpui::linear_color_stop(ink.opacity(0.025), 0.32),
-            gpui::linear_color_stop(ink.opacity(0.), 0.95),
-        ));
-    material::elevated(column(), cx)
+    material::raised_card(column(), cx)
         .w_full()
         .min_w_0()
         .rounded(px(radius))
         .border_1()
-        .border_color(background)
-        .bg(background.blend(ink.opacity(0.004)))
+        .border_color(cx.theme().background)
         .relative()
-        .child(sides)
-        .child(sheen)
 }
 
 pub fn attach_icon(cx: &App) -> desktop_ui::SystemIcon {
