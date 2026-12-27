@@ -66,16 +66,7 @@ sandboxRoutes.get("/api/sandboxes", (c) =>
   settledSandboxRequest(c, async () => {
     const { caller, services, context } = await openSandboxRequest(c)
     const joined = await withJoinedDevices(context.deps.account, await context.deps.records.list())
-    const failures = (await services.transcripts?.failures(caller.userId)) ?? []
-    const listed = joined.map((box) =>
-      failures.some((row) => row.deviceId === box.deviceId || row.workspaceId === box.workspaceId)
-        ? {
-            ...box,
-            backupError: "The latest chat backup failed. Codevisor will retry automatically."
-          }
-        : box
-    )
-    return c.json(await withKeptPackages(() => services.store.archivedIds(caller.userId), listed))
+    return c.json(await withKeptPackages(() => services.store.archivedIds(caller.userId), joined))
   })
 )
 

@@ -232,13 +232,6 @@ const finishSetup = async (
     await record.replace({ ...withAgent, ...started })
   }
   const restoring = record.current()
-  if (
-    restoring.runner &&
-    restoring.workspaceId &&
-    (restoring.restoreFrom || restoring.replacingDevice)
-  ) {
-    await deps.services.transcripts?.restoreWorkspace(deps.userId, restoring.workspaceId)
-  }
   if (restoring.restoreFrom !== undefined && !(restoring.runner && restoring.cloudRecovery)) {
     if (restoring.setupAction !== "restored") {
       await restoreFromPackage(

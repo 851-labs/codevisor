@@ -134,3 +134,18 @@ export const runnerWorkspace = pgTable(
     uniqueIndex("runner_workspace_placement").on(table.userId, table.sandboxId)
   ]
 )
+
+export const runnerFile = pgTable(
+  "runner_file",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+    projectId: text("project_id").notNull(),
+    sealed: text("sealed").notNull(),
+    parts: text("parts").array().notNull().default([]),
+    expected: integer("expected").notNull(),
+    received: integer("received").notNull().default(0),
+    createdAt: epochMilliseconds("created_at").notNull()
+  },
+  (table) => [index("runner_file_owner").on(table.userId, table.projectId)]
+)

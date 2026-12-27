@@ -94,3 +94,14 @@ it("checks out the pushed branch of a fresh replacement before launching the run
   expect((await git("branch", "--show-current")).stdout.trim()).toBe(branch)
   expect((await git("log", "-1", "--format=%s")).stdout.trim()).toBe("base")
 })
+
+it("verifies the media archive with core and network packages for installs and updates", () => {
+  const base = "https://example.org/runner"
+  for (const request of [
+    installRunnerRequest(base),
+    updateRunnerRequest({ archiveBase: base, version: "1" }, "device", true)
+  ]) {
+    expect(request.script).toContain('download "-media" & media=$!')
+    expect(request.script).toContain('for pid in "$core" "$net" "$media"')
+  }
+})

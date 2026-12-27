@@ -39,6 +39,7 @@ import {
   sessionTranscript,
   type SessionAccess
 } from "./machine-session.js"
+import { promptAttachments } from "./prompt-attachments.js"
 import { runnerAgents, claudeToken } from "./runner-agents.js"
 
 type SessionContext = Context<MachineEnv>
@@ -274,18 +275,26 @@ machineSessionRoutes.post(`${sessionPath}/prompt`, (c) =>
   respond(c, async (access): Promise<PromptAcceptedResponse> => {
     const body = await bodyOf(c, PromptRequest)
     const promptId = body.messageId ?? body.clientActionId ?? crypto.randomUUID()
-    if (!promptId || promptId.length > 200 || !body.text.trim() || body.text.length > 1_000_000) {
+    if (
+      !promptId ||
+      promptId.length > 200 ||
+      (!body.text.trim() && !body.attachments?.length) ||
+      body.text.length > 1_000_000
+    ) {
       throw new SandboxFailure(400, "Invalid prompt")
     }
-    if (body.attachments?.length)
-      throw new SandboxFailure(422, "The runner can't send attachments yet")
+    const refs = promptAttachments.safeParse(body.attachments ?? [])
+    if (!refs.success) throw new SandboxFailure(400, "Invalid attachments")
     const { chatId, cipher } = access
     const result = await c.env.DB.transaction(async (tx) => {
       const { chat } = await loadSession(tx, access, "update")
       const previous = await previousDelivery(tx, chatId, promptId)
       if (previous) return { delivered: previous }
       const sent = await Effect.runPromise(
-        sendChatPrompt(tx, cipher, chat, promptId, { text: body.text })
+        sendChatPrompt(tx, cipher, chat, promptId, {
+          text: body.text,
+          ...(refs.data.length ? { attachments: refs.data } : {})
+        })
       )
       const delivered: "sent" | "queued" = sent.command?.promptId === promptId ? "sent" : "queued"
       return { delivered, sent }

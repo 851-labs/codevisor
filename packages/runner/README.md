@@ -31,7 +31,7 @@ Use a glibc Linux image. Install the chosen agent CLI separately. Start `bin/cod
 
 With the network archive installed, the Swift client can open a session, send text, stream and replay events, page through history, mark messages read, cancel and answer questions. Open a new session with a project whose folder is already on the sandbox. The first prompt launches the agent. Cloud stores the session metadata and transcript encrypted with the chat key.
 
-This path is experimental. The managed runner starts new chats with Codex in one project. Attachments and full app navigation still need the server. A steering request queues the message if a turn is active.
+This path is experimental. The managed runner starts new chats with Codex in one project. Managed installs and updates include the media archive. The runner uploads encrypted attachment bytes and previews separately. Transcript pages carry file references. Opening a preview fetches only the thumbnail and the native client caches it. The runner downloads originals for agent prompts and explicit file requests. Full app navigation still needs the server. A steering request queues the message if a turn is active.
 
 ## Claude Code subagents
 

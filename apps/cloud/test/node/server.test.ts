@@ -1,3 +1,4 @@
+import { cloudChat, runnerWorkspace, sandboxArchivePart, user } from "@codevisor/cloud-db/schema"
 import {
   DEV_REALTIME_PUBLIC_KEYS,
   DEV_REALTIME_SIGNING_KEY,
@@ -69,6 +70,36 @@ describe("cloud on Node", () => {
     ).toMatchObject({
       kind: "app"
     })
+  })
+
+  it("leaves existing runner chats in Postgres when starting with archive storage enabled", async () => {
+    const { url, connection } = await freshDatabase()
+    const { db } = connection
+    const userId = crypto.randomUUID()
+    const workspaceId = crypto.randomUUID()
+    await db.insert(user).values({ id: userId, name: "Owner", email: "owner@example.test" })
+    await db.insert(runnerWorkspace).values({
+      userId,
+      id: workspaceId,
+      sandboxId: "runner",
+      keyVersion: 1,
+      sealed: "key"
+    })
+    const chat = { userId, workspaceId, chatId: "existing", deviceId: "runner", updatedAt: 1 }
+    await db.insert(cloudChat).values(chat)
+
+    const config = nodeServerConfig({
+      CLOUD_DATABASE_URL: url,
+      PUBLIC_BASE_URL: "http://127.0.0.1:1",
+      HOST: "127.0.0.1",
+      DEV_AUTH: "1",
+      SANDBOX_SECRETS_KEY: `1:${Buffer.alloc(32, 7).toString("base64url")}`
+    })
+    const cloud = await startCloudServer({ ...config, port: 0 })
+    await cloud.stop()
+
+    expect(await db.select().from(cloudChat)).toMatchObject([chat])
+    expect(await db.select().from(sandboxArchivePart)).toEqual([])
   })
 
   it("rate limits sign-in attempts in Postgres when dev auth is off", async () => {

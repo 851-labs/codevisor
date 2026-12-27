@@ -1,9 +1,9 @@
-import { AttachmentRef, CHAT_KEY_HEADER } from "@codevisor/api"
+import { CHAT_KEY_HEADER } from "@codevisor/api"
 import { chatCipher, ChatKeyRejected, type ChatCipher } from "@codevisor/cloud-crypto/chat-cipher"
 import type { CloudQueries } from "@codevisor/cloud-db"
 import * as schema from "@codevisor/cloud-db/schema"
 import { eq } from "drizzle-orm"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { Hono } from "hono"
 import { bodyLimit } from "hono/body-limit"
 import { z } from "zod"
@@ -22,13 +22,12 @@ import { renderTouchedItems } from "./chat-render.js"
 import { afterCommit, decodedKey, saveTurnState } from "./chat-routes.js"
 import { followSandbox } from "./follow-sandbox.js"
 import { postgresChatRows } from "./postgres-chat-rows.js"
-
-const isAttachmentRefs = Schema.is(Schema.Array(AttachmentRef))
+import { promptAttachments } from "./prompt-attachments.js"
 
 const PromptBody = z.object({
   promptId: z.uuid().optional(),
-  text: z.string().min(1).max(1_000_000),
-  attachments: z.array(z.unknown()).max(64).optional()
+  text: z.string().max(1_000_000),
+  attachments: promptAttachments.optional()
 })
 
 type PromptResult =
@@ -77,7 +76,7 @@ chatPromptRoutes.post(
       if (key === undefined) return c.json({ error: "this chat's key is missing" }, 400)
       const parsed = PromptBody.safeParse(await c.req.json().catch(() => undefined))
       const attachments = parsed.data?.attachments ?? []
-      if (!parsed.success || !isAttachmentRefs(attachments)) {
+      if (!parsed.success || (!parsed.data.text.trim() && !attachments.length)) {
         return c.json({ error: "that isn't a prompt" }, 400)
       }
       const chatId = c.req.param("chatId")

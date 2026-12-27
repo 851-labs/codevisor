@@ -1,19 +1,8 @@
-import { connectPool } from "@codevisor/cloud-db"
-import {
-  cloudChat,
-  cloudChatItem,
-  cloudChatBodyChunk,
-  runnerWorkspace,
-  user
-} from "@codevisor/cloud-db/schema"
-import { eq, gt } from "drizzle-orm"
-import { expect, it, onTestFinished } from "vitest"
+import { cloudChat, cloudChatBodyChunk, sandboxArchivePart } from "@codevisor/cloud-db/schema"
+import { expect, it } from "vitest"
 
-import { transcriptBackups } from "../../src/chats/transcript-backups.ts"
 import { collectArchiveParts, type ArchiveObjects } from "../../src/sandboxes/archive-parts.ts"
 import { retainInlineChats, restoreInlineBody } from "../../src/sandboxes/inline-archive.ts"
-import { parseMasterKeys, secretBox } from "../../src/sandboxes/secret-box.ts"
-import { freshDatabase } from "./node-database.ts"
 import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
 
 const storage = () => {
@@ -94,137 +83,7 @@ it("reports failed automatic backups on a live sandbox until the next successful
   expect((await world.deps.records.existing(box.id)).backupError).toBeUndefined()
 })
 
-it("backs up existing managed transcripts, retries a failed write and restores missing tool bodies", async () => {
-  const {
-    db,
-    deps: { userId }
-  } = await fakeSandboxWorld()
-  const { objects, data } = storage()
-  const box = secretBox(parseMasterKeys("1:" + "A".repeat(43)))
-  const backups = transcriptBackups(db, objects, box)
-  const chatId = "chat"
-  const workspaceId = "workspace"
-  const deviceId = "runner"
-  await db
-    .insert(runnerWorkspace)
-    .values({ userId, id: workspaceId, sandboxId: "runner", keyVersion: 1, sealed: "key" })
-  await db
-    .insert(cloudChat)
-    .values({ userId, chatId, workspaceId, deviceId, updatedAt: 1, sealedValues: "chat settings" })
-  const item = {
-    chatId,
-    itemId: "message",
-    role: "assistant",
-    position: 1,
-    revision: 1,
-    status: "done",
-    updatedAt: "2026",
-    sealed: "first message",
-    renderable: true,
-    rendered: "response"
-  }
-  await db.insert(cloudChatItem).values(item)
-  const body = {
-    chatId,
-    itemId: item.itemId,
-    entryKey: "entry",
-    field: "output",
-    position: 0,
-    sealed: "tool payload".repeat(150_000)
-  }
-  await db.insert(cloudChatBodyChunk).values(body)
-  await backups.savePending()
-  const current = async () =>
-    (await db.select().from(cloudChat).where(eq(cloudChat.chatId, chatId)))[0]!
-  const original = await current()
-  expect(original.backupKey).toBeTruthy()
-  expect(data.size).toBeGreaterThan(1)
-  for (const bytes of data.values()) {
-    expect(bytes.byteLength).toBeLessThan(1.5 * 1024 * 1024)
-    expect(new TextDecoder().decode(bytes)).not.toContain("tool payload")
-  }
-  const count = data.size
-  await backups.saveWorkspace(userId, workspaceId, deviceId)
-  expect(data.size).toBe(count)
-  await db.update(cloudChat).set({ revision: 2 }).where(eq(cloudChat.chatId, chatId))
-  const offline = transcriptBackups(
-    db,
-    {
-      ...objects,
-      put: async () => {
-        throw new Error("offline")
-      }
-    },
-    box
-  )
-  await expect(offline.saveWorkspace(userId, workspaceId, deviceId)).rejects.toThrow("offline")
-  expect((await current()).backupKey).toBe(original.backupKey)
-  expect(await backups.failures(userId)).toHaveLength(1)
-  await backups.saveWorkspace(userId, workspaceId, deviceId)
-  expect(await backups.failures(userId)).toHaveLength(0)
-  expect(data.size).toBe(count + 2)
-  await collectArchiveParts(db, objects, Number.MAX_SAFE_INTEGER)
-  expect(data.size).toBe(count)
-  await db.delete(cloudChatBodyChunk).where(eq(cloudChatBodyChunk.chatId, chatId))
-  await db.delete(cloudChatItem).where(eq(cloudChatItem.chatId, chatId))
-  const damaged = transcriptBackups(db, { ...objects, get: async () => Uint8Array.of(0) }, box)
-  await expect(damaged.restoreWorkspace(userId, workspaceId)).rejects.toThrow()
-  expect(await db.select().from(cloudChatItem)).toEqual([])
-  await backups.restoreWorkspace(userId, workspaceId)
-  expect(await db.select().from(cloudChatItem)).toMatchObject([item])
-  expect(await db.select().from(cloudChatBodyChunk)).toEqual([body])
-  await db.delete(cloudChat).where(eq(cloudChat.chatId, chatId))
-  await collectArchiveParts(db, objects, Number.MAX_SAFE_INTEGER)
-  expect(data.size).toBe(0)
-})
-
-it("gives new chats priority and lets a second cloud instance back up a different chat", async () => {
-  const { connection, url } = await freshDatabase()
-  const { db } = connection
-  const peer = connectPool(url, { max: 2 })
-  onTestFinished(() => peer.close())
-  const { objects } = storage()
-  const box = secretBox(parseMasterKeys("1:" + "A".repeat(43)))
-  const { savePending } = transcriptBackups(peer.db, objects, box)
-  const owner = { userId: "owner", deviceId: "device", workspaceId: "workspace" }
-  await db.insert(user).values({ id: owner.userId, name: "Owner", email: "owner@example.test" })
-  await db.insert(runnerWorkspace).values({
-    userId: owner.userId,
-    id: owner.workspaceId,
-    sandboxId: "runner",
-    keyVersion: 1,
-    sealed: "key"
-  })
-  await db.insert(cloudChat).values({ ...owner, chatId: "active", updatedAt: 1 })
-  await savePending()
-  await db.update(cloudChat).set({ revision: 2 }).where(eq(cloudChat.chatId, "active"))
-  await db.insert(cloudChat).values({ ...owner, chatId: "new", updatedAt: 2, backupRetryAt: 1 })
-  const pending = () =>
-    db
-      .select({ id: cloudChat.chatId })
-      .from(cloudChat)
-      .where(gt(cloudChat.backupVersion, cloudChat.savedVersion))
-  let duringUpload: { id: string }[] | undefined
-  const primary = transcriptBackups(
-    db,
-    {
-      ...objects,
-      put: async (key, bytes) => {
-        if (!duringUpload) {
-          await savePending()
-          duringUpload = await pending()
-        }
-        await objects.put(key, bytes)
-      }
-    },
-    box
-  )
-  await primary.savePending()
-  expect(duringUpload).toEqual([{ id: "new" }])
-  expect(await pending()).toEqual([])
-})
-
-it("keeps the managed runner until its last messages have reached storage", async () => {
+it("keeps chats started after the runner claimed its workspace without object storage", async () => {
   const world = await fakeSandboxWorld()
   const { db, deps, manager } = world
   const { userId, services } = deps
@@ -234,36 +93,43 @@ it("keeps the managed runner until its last messages have reached storage", asyn
   const runner = { projectId: "project", accountId: "account", archiveBase: "https://example.test" }
   await deps.records.put({ ...ready, runner })
   await services.store.putSecret(userId, "runner-key", ready.id, "key")
-  await db.insert(cloudChat).values({ userId, deviceId, chatId: "unassigned", updatedAt: 1 })
-  const { objects, data } = storage()
-  let online = false
-  const box = secretBox(parseMasterKeys("1:" + "A".repeat(43)))
-  const transcripts = transcriptBackups(
-    db,
-    {
-      ...objects,
-      put: async (key, bytes) => {
-        if (!online) throw new Error("offline")
-        await objects.put(key, bytes)
-      }
-    },
-    box
-  )
-  Object.assign(services, { transcripts })
-  const archive = () => manager.archiveRunnerWorkspace(ready.id, deviceId, workspaceId)
-  await archive()
+  await manager.claimWorkspace(ready.id, workspaceId)
+  const owner = { userId, deviceId, updatedAt: 1 }
+  await db.insert(cloudChat).values([
+    { ...owner, chatId: "late" },
+    { ...owner, chatId: "assigned", workspaceId: "other" },
+    { ...owner, chatId: "unrelated", deviceId: "other" }
+  ])
+  const body = {
+    chatId: "late",
+    itemId: "message",
+    entryKey: "entry",
+    field: "output",
+    position: 0,
+    sealed: "tool output"
+  }
+  await db.insert(cloudChatBodyChunk).values(body)
+
+  await manager.archiveRunnerWorkspace(ready.id, deviceId, workspaceId)
   await world.settled()
-  expect((await deps.records.existing(ready.id)).error).toContain("offline")
-  expect(world.provider.machines.has(ready.providerMachineId!)).toBe(true)
-  expect((await deps.records.existing(ready.id)).state).toBe("ready")
-  online = true
-  await archive()
-  await world.settled()
-  expect((await deps.records.existing(ready.id)).state).toBe("archived")
+
+  expect(await deps.records.existing(ready.id)).toMatchObject({
+    state: "archived",
+    hasSavedChats: true,
+    cloudRecovery: true
+  })
   expect(world.provider.machines.has(ready.providerMachineId!)).toBe(false)
-  const [chat] = await db.select().from(cloudChat)
-  expect(chat?.workspaceId).toBe(workspaceId)
-  expect(data.has(chat!.backupKey!)).toBe(true)
+  const chats = await db
+    .select({ id: cloudChat.chatId, workspaceId: cloudChat.workspaceId })
+    .from(cloudChat)
+    .orderBy(cloudChat.chatId)
+  expect(chats).toEqual([
+    { id: "assigned", workspaceId: "other" },
+    { id: "late", workspaceId },
+    { id: "unrelated", workspaceId: null }
+  ])
+  expect(await db.select().from(cloudChatBodyChunk)).toEqual([body])
+  expect(await db.select().from(sandboxArchivePart)).toEqual([])
 })
 
 it("moves a confirmed inline chat body to storage without changing its device keys", async () => {

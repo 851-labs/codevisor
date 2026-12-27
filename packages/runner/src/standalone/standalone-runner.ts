@@ -26,6 +26,8 @@ import { chatRecoveryClient } from "./chat-recovery.js"
 import { uploadChatEvents, type ChatUploads } from "./chat-uploads.js"
 import { claudeInstaller } from "./claude-install.js"
 import { managedProject } from "./managed-project.js"
+import { makeRunnerFiles } from "./runner-files.js"
+import { withGeneratedImages } from "./runner-generated-images.js"
 import { sessionRoutes, sessionRequest } from "./session-routes.js"
 import {
   discoverEndpoints,
@@ -68,6 +70,8 @@ export const startStandaloneRunner = async (
   const keys = runnerKeys(config, bindings)
   const cloud = { api: () => endpoints.api, apiKey: config.apiKey, keyFor: keys.keyFor }
   const { project } = config
+  const files =
+    project && makeRunnerFiles(cloud, project.sandboxId, config.chatKey, options.dataDir)
   const managed = project
     ? managedProject(project, services.runtime, cloud, options.dataDir, device)
     : undefined
@@ -90,6 +94,7 @@ export const startStandaloneRunner = async (
           }
         : undefined,
     tools: agents?.tools,
+    attachments: files?.attachments,
     forget: agents?.forget,
     activity: branches?.activity,
     runtime: services.runtime,
@@ -111,7 +116,7 @@ export const startStandaloneRunner = async (
   )
   const uploads: ChatUploads = uploadChatEvents({
     journal,
-    post: sessions.post,
+    post: files ? withGeneratedImages(files, sessions.post) : sessions.post,
     log
   })
   const routes = await serveMachineRoutes(
@@ -122,7 +127,13 @@ export const startStandaloneRunner = async (
       sessionCwd: async (sessionId) => bindings.cwdOf(sessionId),
       ownedBranch: async () => undefined
     },
-    sessions
+    files
+      ? {
+          ...sessions,
+          request: async (req, res, url) =>
+            (await files.request(req, res, url)) || sessions.request(req, res, url)
+        }
+      : sessions
   )
   let connection: CloudMachineConnection | undefined = undefined
   const credentialsPath = join(options.dataDir, STANDALONE_CONFIG_FILE)
