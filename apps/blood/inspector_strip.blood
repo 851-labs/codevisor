@@ -1,0 +1,212 @@
+namespace codevisor
+
+@derive(Copy) struct StripPress {
+    left: f32
+    reloading: bool
+}
+
+@derive(Copy) enum StripTrigger {
+    Activate
+    Arrow
+    Press { left: f32 }
+    Drag
+}
+
+@derive(Copy) enum StripAction {
+    Page { position: StripPosition }
+    Pick { tab: SectionFrame, view: StripViewport, trigger: StripTrigger }
+    Release { inside: bool }
+}
+
+priv fn refresh_root(mut panel: FilesPanel) {
+    if panel.section == .Files && panel.read.wanted.is_empty() { reload_files(mut panel) }
+}
+
+fn inspect_action(mut s: State, action: StripAction, mut cmds: ui.Cmds<Msg>) {
+    if !s.files_panel.visible || s.menu != .Closed { return }
+    match action {
+        .Page { position } => {
+            s.files_panel.strip = .Some(position)
+            s.files_panel.press = .None
+        }
+        .Release { inside } => {
+            if inside && s.files_panel.press is .Some(press) && press.reloading { refresh_root(mut s.files_panel) }
+            s.files_panel.press = .None
+        }
+        .Pick { tab, view, trigger } => {
+            if tab.section == .Harness && inspector_chat(s) is .None { return }
+            let same = s.files_panel.section == tab.section
+            if trigger is .Press { left } {
+                s.files_panel.press = .Some(StripPress { left, reloading: same && tab.section == .Files })
+            } else if trigger is .Drag {
+                let .Some(start) = s.files_panel.press else { return }
+                s.files_panel.press = .Some(StripPress { left: start.left, reloading: false })
+            } else {
+                s.files_panel.press = .None
+                if same && trigger is .Activate { refresh_root(mut s.files_panel) }
+            }
+            if !same { select_section(mut s.files_panel, tab.section) }
+            let target = view.reveal(tab.frame)
+            s.files_panel.strip = .Some(StripPosition { target, manual: trigger is .Arrow })
+            cmds.focus(tab.key)
+        }
+    }
+}
+
+priv fn inspector_chat(s: State) -> Option<str> {
+    let .Some(i) = s.workspace else { return .None }
+    let w = s.navigation.workspaces[i]
+    if s.tab is .Some(j) {
+        let pane = w.tabs[j]
+        if pane.kind == "chat" && !pane.id.is_empty() { return .Some(pane.harness.clone()) }
+        return .None
+    }
+    if w.home is .Some(h) && h.kind == "chat" && !h.id.is_empty() { return .Some(h.harness.clone()) }
+    .None
+}
+
+fn shown_section(s: State) -> Section {
+    let tab = s.files_panel.section
+    if tab == .Harness && inspector_chat(s) is .None { return .Info }
+    tab
+}
+
+priv fn Section.title(tab: Section) -> str {
+    match tab {
+        .Info => "Info"
+        .Harness => "Harness"
+        .Machine => "Machine"
+        .Media => "Media"
+        .Links => "Links"
+        .Files => "Files"
+    }
+}
+
+priv fn Section.symbol(tab: Section) -> str {
+    match tab {
+        .Info => "info.circle"
+        .Harness => "sparkle"
+        .Machine => "desktopcomputer"
+        .Media => "photo.on.rectangle"
+        .Links => "link"
+        .Files => "folder"
+    }
+}
+
+@derive(Copy) struct SectionFrame {
+    section: Section
+    frame: Segment
+    key: ui.Id
+    icon: f32
+}
+
+struct SectionStrip {
+    tabs: Vec<SectionFrame> = []
+    current: u64 = 0
+    view: StripViewport
+}
+
+fn section_strip(mut v: ui.View<Msg>, active: Section, harness: bool, width: f32, rail: ui.Id) -> SectionStrip {
+    let tabs = Vec.new<SectionFrame>()
+    let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
+    let current = 0u64
+    let x = 10.0f32
+    for section in [Section.Info, Section.Harness, Section.Machine, Section.Media, Section.Links, Section.Files] {
+        if section == .Harness && !harness { continue }
+        if section == active { current = tabs.len() }
+        let title = section.title()
+        let icon: f32 = if section == .Links { 14.0 } else { 15.0 }
+        let w = v.measure_text(title, font) + icon + 4.0 + 20.0
+        tabs.push(SectionFrame { section, frame: Segment { x, w }, key: rail.child(title), icon })
+        x += w
+    }
+    SectionStrip { tabs: move tabs, current, view: StripViewport { extent: x + 10.0, width } }
+}
+
+priv fn pick(tab: SectionFrame, view: StripViewport, trigger: StripTrigger) -> Msg {
+    .Inspect { action: .Pick { tab, view, trigger } }
+}
+
+priv fn pan(view: StripViewport, manual: bool) -> Msg {
+    let position = StripPosition { target: view, manual }
+    .Inspect { action: .Page { position } }
+}
+
+priv fn strip_wheel(move ev: ui.InputEvent, view: StripViewport) -> ui.Reply<Msg> {
+    let .Wheel { dx, dy, .. } = ev.kind else { return .Pass }
+    if ev.mods.cmd || ev.mods.ctrl || view.limit() <= 0.0 { return .Pass }
+    let delta = if dx != 0.0 { dx } else { dy }
+    let next = view.scroll(view.offset + delta)
+    if next.offset == view.offset { return .Take }
+    .Send(pan(next, true))
+}
+
+priv fn strip_drag(ev: ui.DragEvent, strip: SectionStrip, index: u64, press: Option<StripPress>) -> Option<Msg> {
+    let tab = strip.tabs[index]
+    if ev.kind == .Start {
+        let left = ev.rect.x - tab.frame.x + strip.view.offset
+        return .Some(pick(tab, strip.view, .Press { left }))
+    }
+    let .Some(start) = press else { return .None }
+    let local = ev.x - start.left
+    let inside = ev.y >= ev.rect.y && ev.y < ev.rect.y + ev.rect.h && local >= 0.0 && local < strip.view.width
+    let x = local + strip.view.offset
+    if ev.kind != .Move {
+        let released = ev.kind == .End && inside && x >= tab.frame.x && x < tab.frame.x + tab.frame.w
+        return .Some(.Inspect { action: .Release { inside: released } })
+    }
+    if !inside { return .None }
+    for i in 0..strip.tabs.len() {
+        let next = strip.tabs[i]
+        if x >= next.frame.x && x < next.frame.x + next.frame.w && i != strip.current {
+            return .Some(pick(next, strip.view, .Drag))
+        }
+    }
+    .None
+}
+
+priv fn section_button(s: State, strip: SectionStrip, i: u64, mut v: ui.View<Msg>) {
+    let tab = strip.tabs[i]
+    let active = strip.current == i
+    let title = tab.section.title()
+    let color: u32 = if active { s.colors.label } else { s.colors.secondary_label }
+    let row = ui.Box { w: .Fixed(tab.frame.w), h: .Fixed(27.0), gap: 4.0, align: .Center, justify: .Center }
+    v.row(title, row) { mut v =>
+        v.on_click(pick(tab, strip.view, .Activate))
+        v.on_drag(|ev| strip_drag(ev, strip, i, s.files_panel.press))
+        v.describe_click_label(title)
+        v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        if i > 0 { v.on_key(.Left, ui.Mods {}, pick(strip.tabs[i - 1], strip.view, .Arrow)) }
+        if i + 1 < strip.tabs.len() { v.on_key(.Right, ui.Mods {}, pick(strip.tabs[i + 1], strip.view, .Arrow)) }
+        if tab.section == .Harness && inspector_chat(s) is .Some(name) && harness_index(s, name) is .Some(index) {
+            v.image("icon", ui.Size { w: tab.icon, h: tab.icon }, s.icons[index])
+        } else {
+            weighted_symbol(mut v, "icon", tab.section.symbol(), 10.0, tab.icon, if active { 2 } else { 0 }, color)
+        }
+        label(mut v, "label", title, 11.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, color)
+    }
+    v.on_input(|move ev| strip_wheel(move ev, strip.view))
+}
+
+fn sections(s: State, width: f32, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("sections", ui.Box { h: .Fixed(44.0), style: clip }) { mut v =>
+        let rail = v.scope_id().child("track").child("body").child("labels")
+        let strip = section_strip(mut v, shown_section(s), inspector_chat(s) is .Some, width, rail)
+        let selected = strip.tabs[strip.current].frame
+        let position = strip.view.resolve(selected, s.files_panel.strip)
+        strip.view = strip_present(mut v, position)
+        v.col("track", ui.Box { h: .Fill, align: .End }) { mut v =>
+            v.stack("body", ui.Box { w: .Fixed(width + strip.view.offset), h: .Fill }) { mut v =>
+                strip_indicator(mut v, selected, s.colors)
+                let pad = ui.Insets { left: 10.0, top: 8.0 }
+                v.row("labels", ui.Box { w: .Fixed(strip.view.extent), h: .Fill, pad }) { mut v =>
+                    for i in 0..strip.tabs.len() { section_button(s, strip, i, mut v) }
+                }
+            }
+        }
+        for trailing in [false, true] {
+            strip_edge(mut v, s.colors, strip.view, trailing, pan(position.target.page(trailing), false))
+        }
+    }
+}

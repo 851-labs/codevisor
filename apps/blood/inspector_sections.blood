@@ -1,67 +1,10 @@
 namespace codevisor
 
-fn sections(colors: Palette, panel: FilesPanel, width: f32, mut v: ui.View<Msg>) {
-    let leading: f32 = 62.0 + 78.0 + 78.0
-    let trailing: f32 = 68.0 + 66.0 + 64.0
-    let fits = width >= leading + trailing + 20.0
-    let pad = ui.Insets { left: if panel.leading || fits { 10.0 } else { 5.0 }, right: 10.0 }
-    v.row("sections", ui.Box { h: .Fixed(44.0), align: .Center, pad, justify: .Center }) { mut v =>
-        if panel.leading || fits {
-            section_button(colors, panel, .Info, "Info", "info.circle", 62.0, mut v)
-            section_button(colors, panel, .Harness, "Harness", "sparkle", 78.0, mut v)
-            section_button(colors, panel, .Machine, "Machine", "desktopcomputer", 78.0, mut v)
-        }
-        if !fits {
-            if panel.leading { v.space() }
-            v.row("scroll", ui.Box { w: .Fixed(22.0), h: .Fixed(27.0), align: .Center, justify: .Center }) { mut v =>
-                v.on_click(.ScrollSections)
-                v.describe_click_label(if panel.leading { "More inspector sections" } else { "Previous inspector sections" })
-                weighted_symbol(mut v, "arrow", if panel.leading { "chevron.right" } else { "chevron.left" }, 12.0, 16.0, 2, colors.label)
-            }
-            if !panel.leading {
-                machine_hint(colors, mut v, width - trailing - 37.0)
-            }
-        }
-        if !panel.leading || fits {
-            section_button(colors, panel, .Media, "Media", "photo.on.rectangle", 68.0, mut v)
-            section_button(colors, panel, .Links, "Links", "link", 66.0, mut v)
-            section_button(colors, panel, .Files, "Files", "folder", 64.0, mut v)
-        }
-    }
-}
-
-priv fn machine_hint(colors: Palette, mut v: ui.View<Msg>, width: f32) {
-    let title = "Machine"
-    let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
-    let start = 0u64
-    while start < title.len() && v.measure_text(title[start..], font) > width - 8.0 {
-        start += 1
-    }
-    v.row("previous", ui.Box { h: .Fixed(27.0), align: .Center, justify: .End, pad: ui.Insets { right: 8.0 } }) { mut v =>
-        v.on_click(.ScrollSections)
-        v.describe_click_label("Previous inspector sections")
-        let style = v.style(ui.Style { font, color: .Some(ink(colors.overflow)) })
-        v.text_box("title", title[start..], .Fixed(width - 8.0), .Fixed(15.0), style)
-    }
-}
-
-priv fn section_button(colors: Palette, panel: FilesPanel, section: Section, title: str, glyph: str, width: f32, mut v: ui.View<Msg>) {
-    let active = panel.section == section
-    let style = v.style(if active { toolbar_surface(colors, 13.5) } else { ui.Style {} })
-    let color: u32 = if active { colors.label } else { colors.secondary_label }
-    v.row(title, ui.Box { w: .Fixed(width), h: .Fixed(27.0), gap: 3.0, align: .Center, justify: .Center, style }) { mut v =>
-        v.on_click(if active && section == .Files { Msg.ReloadFiles } else { Msg.Inspect { section } })
-        v.describe_click_label(title)
-        weighted_symbol(mut v, "icon", glyph, 13.0, 17.0, if active { 2 } else { 1 }, color)
-        label(mut v, "label", title, 11.0, if active { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, color)
-    }
-}
-
 fn workspace_summary(s: State, width: f32, mut v: ui.View<Msg>) {
     let .Some(i) = s.workspace else { return }
     let w = s.navigation.workspaces[i]
     v.col("overview", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.all(14.0) }) { mut v =>
-        if s.files_panel.section == .Info {
+        if shown_section(s) == .Info {
             compact(mut v, "workspace", w.name, 14.0, ui.FACE_SEMIBOLD, width - 28.0, s.colors.body)
             compact(mut v, "project", w.project, 13.0, ui.FACE_REGULAR, width - 28.0, s.colors.muted)
             compact(mut v, "handle", w.handle, 13.0, ui.FACE_REGULAR, width - 28.0, s.colors.muted)

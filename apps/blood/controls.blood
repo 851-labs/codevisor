@@ -49,6 +49,38 @@ fn glass(colors: Palette, radius: f32) -> ui.Style {
     }
 }
 
+const SLIDING_EDGE: f32 = 0.75
+
+fn sliding_selection(mut v: ui.View<Msg>, key: str, colors: Palette, width: f32, height: f32) {
+    let edge = ui.Color.from_rgb(0, if colors.dark { 0.55 } else { 0.26 })
+    let rim = v.style(ui.Style {
+        radius: height / 2.0 + SLIDING_EDGE
+        bg: .Some(edge)
+        shadow_alpha: if colors.dark { 0.16 } else { 0.045 }
+        shadow_blur: 10.0
+        shadow_dy: 4.0
+    })
+    let base = ink(colors.panel)
+    let white = ink(0xffffff)
+    let light = ui.Gradient {
+        from: base.over_srgb(white, if colors.dark { 0.09 } else { 0.23 })
+        to: base.over_srgb(white, if colors.dark { 0.11 } else { 0.52 })
+        vertical: true
+    }
+    let surface = v.style(ui.Style {
+        radius: height / 2.0
+        gradient: .Some(light)
+        border: .Some(ui.Color.from_rgb(0xffffff, if colors.dark { 0.10 } else { 0.83 }))
+        border_w: 1.0
+    })
+    let w = width + 2.0 * SLIDING_EDGE
+    let h = height + 2.0 * SLIDING_EDGE
+    v.col(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: rim, pad: ui.Insets.all(SLIDING_EDGE) }) { mut v =>
+        v.rect("face", ui.Box { w: .Fill, h: .Fill, style: surface })
+        v.decorative()
+    }
+}
+
 fn toolbar_surface(colors: Palette, radius: f32) -> ui.Style {
     ui.Style {
         radius

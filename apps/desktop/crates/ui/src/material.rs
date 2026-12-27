@@ -121,6 +121,45 @@ pub fn toolbar_surface<T: Styled>(body: T, backdrop: Option<Hsla>, cx: &App) -> 
         ])
 }
 
+pub fn sliding_selection(body: Div, backdrop: Hsla, cx: &App) -> Div {
+    let dark = cx.theme().is_dark();
+    let highlight = |opacity| backdrop.blend(white().opacity(opacity));
+    let (top, center, bottom) = if dark {
+        (0.06, 0.085, 0.105)
+    } else {
+        (0.46, 0.20, 0.53)
+    };
+    let gradient = gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(highlight(center), 0.38),
+        gpui::linear_color_stop(highlight(bottom), 1.),
+    );
+    let sheen = gpui::linear_gradient(
+        180.,
+        gpui::linear_color_stop(white().opacity(top), 0.),
+        gpui::linear_color_stop(white().opacity(0.), 0.36),
+    );
+    let edge = black().opacity(if dark { 0.36 } else { 0.09 });
+    let halo = black().opacity(if dark { 0.16 } else { 0.026 });
+    let rim = white().opacity(if dark { 0.13 } else { 0.88 });
+    body.rounded_full()
+        .overflow_hidden()
+        .bg(gradient)
+        .shadow(vec![
+            BoxShadow::new(px(0.), px(4.), halo).blur_radius(px(8.)),
+            BoxShadow::new(px(0.), px(0.), edge).spread_radius(px(0.75)),
+        ])
+        .child(
+            gpui::div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .bg(sheen)
+                .border_1()
+                .border_color(rim),
+        )
+}
+
 pub fn toolbar_rim(cx: &App) -> Hsla {
     label(cx).opacity(if cx.theme().is_dark() { 0.14 } else { 0.19 })
 }

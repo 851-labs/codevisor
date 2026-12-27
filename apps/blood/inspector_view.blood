@@ -9,8 +9,8 @@ fn files_panel(s: State, width: f32, mut v: ui.View<Msg>) {
                 panel_button(s.colors, mut v, .HideInspector)
             }
         }
-        sections(s.colors, s.files_panel, width, mut v)
-        match s.files_panel.section {
+        sections(s, width, mut v)
+        match shown_section(s) {
             .Files => file_list(s, width, mut v)
             .Media | .Links => gallery(s.colors, s.files_panel, width, mut v)
             _ => workspace_summary(s, width, mut v)

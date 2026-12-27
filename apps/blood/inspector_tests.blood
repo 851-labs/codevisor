@@ -25,31 +25,31 @@ test "the inspector takes the trailing 260 points and keeps the selected chat" {
     assert s.files_panel.read.wanted.is_empty()
 }
 
-test "inspector keeps its section position when moving into a drawer" {
+test "changing the viewport reveals the selected inspector section after manual scrolling" {
     let s = inspecting()
     let host = ui.FakeShell {}
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let strip = content_id().child("inspector").child("sections")
+    let labels = strip.child("track").child("body").child("labels")
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert scene.rect_of(strip.child("Files")) is .Some
-    assert scene.rect_of(strip.child("Machine")) is .None
-    let .Some(label) = scene.rect_of(strip.child("previous").child("title")) else { assert false; return }
-    assert label.h == 15.0 && label.w > 0.0
-    scene.input_with(mut s, .Activate { id: strip.child("previous") }, draw, on)
+    let .Some(first) = scene.rect_of(labels.child("Info")) else { assert false; return }
+    let .Some(last) = scene.rect_of(labels.child("Files")) else { assert false; return }
+    assert first.x < 1020.0 && last.x + last.w == 1270.0
+    assert scene.rect_of(strip.child("next")) is .None
+    scene.input_with(mut s, .Activate { id: strip.child("previous").child("edge").child("inset").child("scroll").child("button") }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert s.files_panel.leading && s.files_panel.section == .Files
-    assert scene.rect_of(strip.child("Machine")) is .Some
-    assert scene.rect_of(strip.child("Files")) is .None
+    let .Some(position) = s.files_panel.strip else { assert false; return }
+    assert position.target.offset < position.target.limit() && s.files_panel.section == .Files
     resize_panels(mut s, 500.0)
     assert !s.files_panel.visible && s.drawer == .Closed
     toggle_files(mut s)
     let whole = ui.Scene.new<Msg>(500.0, 820.0)
     let _ = whole.step_with(s, mut host, ui.OutlineText {}, draw)
     let strip = ui.key("root").child("drawer").child("place").child("inspector").child("sections")
-    assert whole.rect_of(strip.child("Info")) is .Some
-    assert whole.rect_of(strip.child("Files")) is .None
-    assert whole.rect_of(strip.child("Machine")) is .Some
-    assert whole.rect_of(strip.child("scroll")) is .Some
+    let labels = strip.child("track").child("body").child("labels")
+    let .Some(file) = whole.rect_of(labels.child("Files")) else { assert false; return }
+    assert file.x + file.w == 482.0
+    assert whole.rect_of(strip.child("previous")) is .Some && whole.rect_of(strip.child("next")) is .None
 }
 
 test "expanded folders survive hiding and a matching open file is selected only once" {

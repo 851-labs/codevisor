@@ -1,7 +1,7 @@
 mod scroll;
 
 use super::{Inspector, Tab};
-use desktop_ui::{Activate, icon, material, row, system_icon};
+use desktop_ui::{Activate, material, row, system_icon};
 use gpui::{prelude::*, *};
 use gpui_component::{ActiveTheme, WindowExt, input::Search};
 use gpui_kit_assets::IconName as I;
@@ -57,6 +57,7 @@ impl Available {
             "right" => index + 1,
             "home" => 0,
             "end" => return self.iter().last(),
+            "enter" | "space" => return Some(tab),
             _ => return None,
         };
         self.iter().nth(next)
@@ -81,10 +82,14 @@ impl Tab {
 }
 
 impl TabStrip {
+    pub(super) fn reveal_selected(&mut self) {
+        self.scroll = Scroll::default();
+    }
+
     pub(super) fn remeasure(&mut self) {
         let previous = std::mem::take(&mut self.handle);
         self.handle.set_offset(previous.offset());
-        self.scroll.interrupt();
+        self.reveal_selected();
         self.pressed = false;
     }
 
@@ -134,6 +139,7 @@ impl TabStrip {
 
 impl Inspector {
     pub(super) fn tab_bar(&mut self, window: &Window, cx: &Context<Self>) -> Div {
+        let pixel = px(1. / window.scale_factor());
         let tabs = self.available();
         let index = tabs.index(self.tab).unwrap_or_default();
         let viewport = Viewport::read(&self.tabs.handle);
@@ -175,7 +181,7 @@ impl Inspector {
             .on_key_down(cx.listener(Self::tab_key))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_press))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_press))
-            .children(tabs.iter().map(|tab| self.tab_button(tab, cx)));
+            .children(tabs.iter().map(|tab| self.tab_button(tab, pixel, cx)));
 
         div()
             .relative()
@@ -185,14 +191,15 @@ impl Inspector {
             .overflow_hidden()
             .child(strip)
             .when_some(indicator, |bar, frame| {
-                bar.child(self.indicator(frame, offset, cx)).children(
-                    [Edge::Leading, Edge::Trailing]
-                        .map(|edge| self.overflow(edge, viewport.overflow(offset, edge), cx)),
-                )
+                bar.child(self.indicator(frame, offset, pixel, cx))
+                    .children(
+                        [Edge::Leading, Edge::Trailing]
+                            .map(|edge| self.overflow(edge, viewport.overflow(offset, edge), cx)),
+                    )
             })
     }
 
-    fn indicator(&self, frame: Frame, offset: Pixels, cx: &App) -> Div {
+    fn indicator(&self, frame: Frame, offset: Pixels, pixel: Pixels, cx: &App) -> Div {
         let pressed = self.tabs.pressed || self.tabs.scroll.moving_indicator();
         let labels = self
             .available()
@@ -205,9 +212,10 @@ impl Inspector {
                     return None;
                 }
                 Some(
-                    self.tab_label(tab, FontWeight::SEMIBOLD)
+                    self.tab_label(tab, FontWeight::SEMIBOLD, pixel)
                         .absolute()
                         .left(x)
+                        .pl(px(1.))
                         .w(bounds.width)
                         .h_full()
                         .justify_center(),
@@ -219,46 +227,42 @@ impl Inspector {
             .top(VERTICAL_PADDING)
             .w(frame.width)
             .h(TAB_HEIGHT)
-            .rounded_full()
-            .overflow_hidden()
-            .map(|pill| material::toolbar_surface(pill, Some(cx.theme().sidebar), cx))
+            .map(|pill| material::sliding_selection(pill, cx.theme().sidebar, cx))
             .when(pressed, |d| {
                 d.child(div().size_full().rounded_full().bg(white().opacity(0.12)))
             })
             .text_color(material::label(cx))
             .font_weight(FontWeight::SEMIBOLD)
             .children(labels)
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(material::toolbar_rim(cx)),
-            )
     }
 
-    fn tab_label(&self, tab: Tab, weight: FontWeight) -> Div {
+    fn tab_label(&self, tab: Tab, weight: FontWeight, pixel: Pixels) -> Div {
         let (name, symbol, glyph) = tab.label();
         let image = if tab == Tab::Harness
             && let Some(chat) = self.data.session(self.session_id.as_deref())
         {
             desktop_icons::harness(&chat.harness_id, ICON_SIZE.into()).into_any_element()
         } else {
-            system_icon(symbol, glyph, ICON_SIZE)
-                .points(10)
-                .weight(weight)
-                .into_any_element()
+            system_icon(
+                symbol,
+                glyph,
+                if tab == Tab::Links { 13 } else { ICON_SIZE },
+            )
+            .points(10)
+            .natural_size()
+            .weight(weight)
+            .into_any_element()
         };
         row()
             .text_size(px(11.))
             .whitespace_nowrap()
             .gap(px(4.))
+            .pt(pixel)
             .child(image)
-            .child(div().pt(px(2.)).child(name))
+            .child(name)
     }
 
-    fn tab_button(&self, tab: Tab, cx: &Context<Self>) -> Stateful<Div> {
+    fn tab_button(&self, tab: Tab, pixel: Pixels, cx: &Context<Self>) -> Stateful<Div> {
         let selected = self.tab == tab;
         let (name, ..) = tab.label();
         row()
@@ -274,19 +278,18 @@ impl Inspector {
             .px(px(10.))
             .cursor_pointer()
             .text_color(material::secondary(cx))
-            .child(self.tab_label(tab, FontWeight::NORMAL))
+            .child(self.tab_label(tab, FontWeight::NORMAL, pixel))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, win, cx| {
-                    this.tabs.pressed = true;
-                    this.focus.focus(win, cx);
-                    this.select(tab, win, cx);
-                    cx.notify();
+                    win.prevent_default();
+                    this.tabs.pressed = this.activate_tab(tab, win, cx);
                 }),
             )
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, win, cx| {
-                if this.tabs.pressed && event.dragging() {
-                    this.select(tab, win, cx);
+                let crossed_tab = this.tabs.pressed && event.dragging() && this.tab != tab;
+                if crossed_tab {
+                    this.activate_tab(tab, win, cx);
                 }
             }))
             .on_activate(cx.listener(move |this, event: &ClickEvent, win, cx| {
@@ -296,17 +299,16 @@ impl Inspector {
             }))
     }
 
-    fn activate_tab(&mut self, tab: Tab, win: &mut Window, cx: &mut Context<Self>) {
-        if !self.available().contains(&tab) || !self.can_activate(cx) || win.has_active_dialog(cx) {
-            return;
+    fn activate_tab(&mut self, tab: Tab, win: &mut Window, cx: &mut Context<Self>) -> bool {
+        let allowed =
+            self.available().contains(&tab) && self.can_activate(cx) && !win.has_active_dialog(cx);
+        if !allowed {
+            return false;
         }
+
         self.focus.focus(win, cx);
-        if self.tab == tab {
-            self.tabs.scroll = Scroll::default();
-            cx.notify();
-        } else {
-            self.select(tab, win, cx);
-        }
+        self.select(tab, win, cx);
+        true
     }
 
     fn end_press(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -326,9 +328,9 @@ impl Inspector {
     }
 
     fn overflow(&self, edge: Edge, active: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let (name, glyph, angle) = match edge {
-            Edge::Leading => ("Scroll Tabs Left", I::ChevronLeft, 90.),
-            Edge::Trailing => ("Scroll Tabs Right", I::ChevronRight, 270.),
+        let (name, symbol, glyph, angle) = match edge {
+            Edge::Leading => ("Scroll Tabs Left", "chevron.left", I::ChevronLeft, 90.),
+            Edge::Trailing => ("Scroll Tabs Right", "chevron.right", I::ChevronRight, 270.),
         };
         let fade = |start: f32, end: f32| {
             let background = cx.theme().sidebar;
@@ -346,8 +348,13 @@ impl Inspector {
             .when(edge == Edge::Leading, |d| d.left(px(6.)))
             .when(edge == Edge::Trailing, |d| d.right(px(6.)))
             .justify_center()
-            .text_color(cx.theme().foreground)
-            .child(icon(glyph, 15.))
+            .text_color(material::label(cx))
+            .child(
+                system_icon(symbol, glyph, 15)
+                    .points(11)
+                    .natural_size()
+                    .weight(FontWeight::SEMIBOLD),
+            )
             .when(active, |button| {
                 button
                     .role(Role::Button)
