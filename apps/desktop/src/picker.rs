@@ -1,6 +1,7 @@
 mod palette;
 mod results;
 mod shortcuts;
+mod symbols;
 mod view;
 
 pub(crate) use palette::{Palette, PaletteScope, RefreshWorkspaces};

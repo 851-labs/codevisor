@@ -10,12 +10,14 @@ import { Selections } from "./staging.mjs"
 import { launchPacket } from "./typography.mjs"
 
 export const frameOptions = {
+  worktree: { type: "boolean", multiple: true },
   dark: { type: "boolean" },
   tab: { type: "string" },
   timings: { type: "boolean" },
   harness: { type: "string" },
   model: { type: "string" },
   models: { type: "boolean" },
+  palette: { type: "boolean", multiple: true },
   bots: { type: "boolean", multiple: true },
   thread: { type: "string", multiple: true },
   harnesses: { type: "boolean", multiple: true },
@@ -100,21 +102,44 @@ export async function selectModel(values, frame, open) {
   }
 }
 
+const sharedFlags = ["worktree", "dark", "size", "scale", "hide-sidebar", "timings", "output"]
+const paletteFlags = new Set([
+  ...sharedFlags,
+  "no-build",
+  "palette",
+  "bots",
+  "tab",
+  "harness",
+  "model",
+  "effort"
+])
+
+function singleFlag(value) {
+  if (!Array.isArray(value)) return value === true
+  return value.length === 1 && value[0] === true
+}
+
+function validatePalette(values) {
+  if (!singleFlag(values.palette)) throw new Error("Use --palette once.")
+  if (!singleFlag(values.worktree)) throw new Error("Use --worktree once with --palette.")
+
+  const conflict = Object.keys(values).find(
+    (flag) => !paletteFlags.has(flag) && values[flag] != null
+  )
+  if (conflict) throw new Error(`--palette cannot be used with --${conflict}.`)
+}
+
 async function botFrame(values, frame, open) {
   const allowed = new Set([
-    "dark",
-    "size",
-    "scale",
+    ...sharedFlags,
     "bots",
+    "palette",
     "thread",
     "info",
     "attachment",
     "lightbox",
     "draft-stdin",
-    "hide-sidebar",
-    "sidebar-drawer",
-    "timings",
-    "output"
+    "sidebar-drawer"
   ])
   const conflict = Object.keys(frameOptions).some(
     (flag) => !allowed.has(flag) && values[flag] != null
@@ -131,8 +156,9 @@ async function botFrame(values, frame, open) {
   const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
   if (values.thread && (values.thread.length !== 1 || !uuid.test(thread)))
     throw new Error("Use --thread once with a thread UUID.")
-  const { checkout, machine, symbol, harnesses, artwork, branch_art } = frame.navigation
+  const { checkout, machine, symbol, harnesses, artwork, branch_art, workspaces } = frame.navigation
   frame.navigation = { checkout, machine, symbol, harnesses, artwork, branch_art, bot_access: true }
+  if (frame.palette) frame.navigation.workspaces = workspaces
   const bots = await open("@bots")
   if (!bots.ok || bots.route !== "@bots" || !Array.isArray(bots.bots))
     throw new Error("The bot list is unavailable.")
@@ -190,6 +216,10 @@ export async function frameData(values, navigation, open, input = process.stdin)
     height: h,
     scale: Number(values.scale),
     sidebar: !values["hide-sidebar"]
+  }
+  if (values.palette) {
+    validatePalette(values)
+    frame.palette = true
   }
   if (
     values.info &&
@@ -368,6 +398,10 @@ export async function publishFrame(output, verify, render) {
 }
 
 export async function renderFrame(binary, cwd, values, navigation, { open, metal, verify }) {
+  if (values.palette) {
+    const tabs = process.argv.slice(2).filter((arg) => /^--tab(?:=|$)/.test(arg))
+    if (tabs.length > 1) throw new Error("Choose one --tab for --palette.")
+  }
   if (values.worktree && !verify) throw new Error("The worktree must be verified before saving.")
   if (!values.output?.endsWith(".png") || lstatSync(values.output, { throwIfNoEntry: false }))
     throw new Error("Specify a new PNG file with --output")

@@ -1,16 +1,20 @@
 mod bots;
 mod conversation;
 mod inspector;
+mod palette;
 
 use super::{Content, Desk, Destination, panels::Side};
-use crate::{shell::Routes, startup::frame::Frame};
+use crate::{
+    shell::Routes,
+    startup::frame::{Frame, FramePalette},
+};
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::FrameDraft;
 use desktop_core::{
     Client,
     navigation::{Machine, Navigation, Workspace},
 };
-use gpui::{Context, Window};
+use gpui::{App, Context, Window};
 use gpui_component::WindowExt;
 use std::path::{Component, Path};
 use uuid::Uuid;
@@ -23,9 +27,20 @@ impl Desk {
         &mut self,
         spec: &Frame,
         draft: Option<&mut FrameDraft<'_>>,
+        palette: Option<&FramePalette>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<bool> {
+        if let Some(palette) = palette {
+            if !self.frame_palette_visible(palette, window, cx)? {
+                return Ok(false);
+            }
+        } else if spec.bots || (spec.palette && self.visible) {
+            ensure!(
+                self.frame_unobscured(window, cx),
+                "The requested view is obscured."
+            );
+        }
         let ready = if spec.bots {
             self.bots_frame_ready(spec, window, cx)? && self.bot_draft_ready(draft, window, cx)?
         } else {
@@ -38,13 +53,14 @@ impl Desk {
         if !self.frame_inspector_ready(spec, window, cx)? {
             return Ok(false);
         }
+        if spec.palette {
+            return self.palette_content_ready(spec, window, cx);
+        }
         if !spec.sidebar_drawer {
             return Ok(true);
         }
         ensure!(
-            self.can_use_sidebar(cx)
-                && !window.has_active_prompt()
-                && !window.has_active_dialog(cx),
+            self.frame_unobscured(window, cx),
             "The sidebar drawer is blocked."
         );
         let was_visible = self.panels.visible(Side::Sidebar, &self.state);
@@ -56,6 +72,10 @@ impl Desk {
             "The sidebar drawer is not visible."
         );
         Ok(was_visible)
+    }
+
+    fn frame_unobscured(&self, window: &mut Window, cx: &mut App) -> bool {
+        self.can_use_sidebar(cx) && !window.has_active_prompt() && !window.has_active_dialog(cx)
     }
 
     fn frame_content_ready(
@@ -86,7 +106,7 @@ impl Desk {
             self.select_frame_destination(spec, target, window, cx);
             return Ok(false);
         }
-        if spec.sidebar && self.sections.awaiting_order() {
+        if (spec.sidebar || spec.palette) && self.sections.awaiting_order() {
             return Ok(false);
         }
         let Some(target) = target else {
@@ -104,7 +124,7 @@ impl Desk {
         );
         match self.views.get(&target.pane) {
             Some(Content::Chat(_, view)) if spec.tab.is_some() => view.update(cx, |view, cx| {
-                if spec.info || draft.is_some() {
+                if spec.info || spec.palette || draft.is_some() {
                     ensure!(
                         view.connection_id() == self.client.connection_id()
                             && Uuid::try_parse(view.session_id()).ok() == spec.tab,

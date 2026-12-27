@@ -34,7 +34,7 @@ fn harness_dialog(s: State, mut v: ui.View<Msg>) {
                 icon_button(mut v, "refresh", reload, .RefreshHarnesses)
                 sheet_button(s.colors, "done", "Done", 62.0, true, .Dismiss, mut v)
             }
-            chooser_search(s, s.management.query, .None, mut v)
+            chooser_search(s, s.management.query, .Harnesses, mut v)
             harness_list(s, width - 38.0, mut v)
             label(mut v, "note", "Showing the latest report from this machine.", 11.0, ui.FACE_REGULAR, s.colors.muted)
         }

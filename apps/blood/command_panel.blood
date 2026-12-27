@@ -1,0 +1,158 @@
+namespace codevisor
+
+fn command_id() -> ui.Id {
+    ui.key("root").child("commands").child("place").child("panel")
+}
+
+fn command_search() -> ui.Id {
+    command_id().child("filter").child("search")
+}
+
+fn command_keys(menu: CommandMenu, mut v: ui.View<Msg>) {
+    chooser_keys(mut v, true)
+    v.on_key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle })
+    if menu.cursor < menu.visible.len() {
+        v.on_key(.Enter, ui.Mods {}, .Commands { action: .Run { index: menu.cursor, version: menu.version } })
+    }
+}
+
+fn follow_commands(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.menu != .Commands || !s.commands.reveal { return false }
+    s.commands.reveal = false
+    let i = s.commands.cursor
+    if i >= s.commands.visible.len() { return false }
+    reveal_row(command_id().child("results"), "row-${i}", 0.0, i == 0, mut scene) ?? false
+}
+
+fn CommandMenu.heading(menu: CommandMenu, i: u64) -> bool {
+    i == 0 || menu.choices[menu.visible[i - 1]].group != menu.choices[menu.visible[i]].group
+}
+
+fn command_bounds(menu: CommandMenu, size: ui.Size) -> ui.Rect {
+    let w = std.num.min(size.w - 16.0, 440.0)
+    let top = std.num.min(116.0, size.h - 160.0)
+    let maximum = std.num.min(460.0, size.h - top - 8.0)
+    let h = 41.0f32 + menu.visible.len().to_f32() * 24.0
+    if menu.visible.is_empty() { h += 64.0 }
+    for i in 0..menu.visible.len() {
+        if h >= maximum { break }
+        if menu.heading(i) { h += if i == 0 { 27.0 } else { 38.0 } }
+    }
+    ui.Rect { x: (size.w - w) * 0.5, y: top, w, h: std.num.min(maximum, h) }
+}
+
+fn command_panel(s: State, mut v: ui.View<Msg>) {
+    let frame = command_bounds(s.commands, ui.Size { w: v.width(), h: v.height() })
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("commands", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle })
+        v.rect("outside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.Dismiss)
+        v.decorative()
+        let offset = ui.Insets { left: frame.x, top: frame.y }
+        v.stack("place", ui.Box { w: .Fill, h: .Fill, pad: offset }) { mut v =>
+            let shadow = v.style(ui.Style { radius: 18.0, shadow_alpha: soft_shadow(ink(s.colors.surface), 0.1), shadow_blur: 46.0, shadow_dy: 8.0 })
+            v.rect("shadow", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), style: shadow })
+            let rim = if s.colors.dark { ink(s.colors.separator) } else { ui.Color.from_rgb(s.colors.label, 0.59) }
+            let style = v.style(ui.Style {
+                overlay: true, blocks_input: true, clip_children: true
+                radius: 18.0, border: .Some(rim), border_w: 1.0
+                bg: .Some(ink(s.colors.card))
+                frost: 1.0
+            })
+            let pad = ui.Insets { top: 5.0, left: 5.0, right: 5.0 }
+            v.col("panel", ui.Box { w: .Fixed(frame.w), h: .Fixed(frame.h), pad, style }) { mut v =>
+                chooser_search(s, s.commands.query, .Commands, mut v)
+                v.spacer("gap", .Fill, .Fixed(4.0))
+                command_list(s, frame.w - 10.0, mut v)
+            }
+        }
+    }
+}
+
+priv fn command_list(s: State, width: f32, mut v: ui.View<Msg>) {
+    let menu = s.commands
+    if menu.visible.is_empty() {
+        v.row("empty", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
+            label(mut v, "label", "No matching commands or workspaces", 13.0, ui.FACE_REGULAR, s.colors.choice_hint)
+        }
+        return
+    }
+    v.scroll("results", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..menu.visible.len() {
+            let choice = menu.choices[menu.visible[i]]
+            if menu.heading(i) {
+                if i > 0 {
+                    v.col("divider-${i}", ui.Box { h: .Fixed(11.0), pad: ui.Insets { left: 11.0, right: 11.0, top: 5.0 } }) { mut v =>
+                        let divider = if s.colors.dark { ink(s.colors.segment) } else { ui.Color.from_rgb(s.colors.label, 0.17) }
+                        let line = v.style(ui.Style { bg: .Some(divider) })
+                        v.rect("line", ui.Box { h: .Fixed(1.0), style: line })
+                    }
+                }
+                v.row("group-${i}", ui.Box { h: .Fixed(27.0), align: .Center, pad: ui.Insets { left: 35.0, top: 4.0 } }) { mut v =>
+                    compact(mut v, "name", choice.group, 12.0, ui.FACE_REGULAR, width - 47.0, s.colors.inactive)
+                }
+            }
+            command_row(s, choice, i, width, mut v)
+        }
+        v.spacer("end", .Fill, .Fixed(4.0))
+    }
+}
+
+priv fn command_row(s: State, item: CommandChoice, index: u64, width: f32, mut v: ui.View<Msg>) {
+    let active = index == s.commands.cursor
+    let primary = if active { 0xffffff } else { s.colors.label }
+    let hint = if active { 0xffffff } else { s.colors.inactive }
+    let key = "row-${index}"
+    let version = s.commands.version
+    let accent = if s.colors.dark { s.colors.action } else { 0x0278fc }
+    let style = v.style(ui.Style {
+        bg: .Some(if active { ink(accent) } else { ui.Color.clear() })
+        radius: 5.0, clip_children: true
+    })
+    let pad = ui.Insets { left: 10.0, right: 12.0 }
+    v.row(key, ui.Box { h: .Fixed(24.0), align: .Center, pad, style }) { mut v =>
+        v.on_click(.Commands { action: .Run { index, version } })
+        let name = if item.detail.is_empty() { item.title.clone() } else { "${item.title}, ${item.detail}" }
+        describe_choice(mut v, name, active)
+        command_glyph(s, item, hint, mut v)
+        v.spacer("gap", .Fixed(7.0), .Fill)
+        let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+        let room = width - 47.0
+        if !item.keys.is_empty() { room -= 8.0 + v.measure_text(item.keys, font) }
+        compact(mut v, "title", item.title, 13.0, ui.FACE_REGULAR, room, primary)
+        if !item.detail.is_empty() {
+            let rest = room - v.measure_text(item.title, font) - 6.0
+            if rest >= 16.0 {
+                v.spacer("separation", .Fixed(6.0), .Fill)
+                compact(mut v, "detail", item.detail, 13.0, ui.FACE_REGULAR, rest, hint)
+            }
+        }
+        if !item.keys.is_empty() {
+            v.spacer("right", .Fill, .Fill)
+            label(mut v, "keys", item.keys, 13.0, ui.FACE_REGULAR, hint)
+        }
+    }
+    v.on_input(|move event| {
+        if event.kind is .Move && !active { return .Send(.Commands { action: .Hover { index, version } }) }
+        .Pass
+    })
+}
+
+priv fn command_glyph(s: State, item: CommandChoice, tint: u32, mut v: ui.View<Msg>) {
+    if item.icon is .Some(i) {
+        if item.target == .Workspace && i < s.navigation.workspaces.len() && s.navigation.workspaces[i].id == item.owner {
+            workspace_icon(s, i, mut v)
+            return
+        }
+        if item.target == .Bot && i < s.directory.rows.len() && s.directory.rows[i].id == item.route {
+            bot_avatar(s.directory.rows[i], 18.0, mut v)
+            return
+        }
+    }
+    if item.target is .Panel { section } && section == .Harness && inspector_chat(s) is .Some(harness) {
+        if harness_index(s, harness) is .Some(i) && tab_art(i + 1, s.icons, 15.0, mut v) { return }
+    }
+    symbol(mut v, "icon", item.glyph, 13.0, 18.0, tint)
+}

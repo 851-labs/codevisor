@@ -75,6 +75,8 @@ Use `--layout tmp/variant.json` with a copy of `apps/desktop/dimensions.json` to
 
 Pass `--timings` to `frame` to print elapsed milliseconds for connection, initialization, settling, rendering and saving. Settling includes worktree data loads. Its breakdown counts redraw passes and time spent running GPUI tasks, checking readiness, drawing the window and waiting between passes. Background requests can overlap these phases. Cargo build time is reported separately.
 
+Use `--palette` in either client's worktree frame to open the real command palette over New Chat, a local chat, a file or the Bots view. The capture waits for the underlying content and never activates a result. Omit draft, thread, drawer, inspector and other overlay options.
+
 For matching New Chat frames in both clients, pass `--harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the worktree server. A missing or ambiguous choice fails the render. Omit all three flags to keep the initial selection.
 
 If the frame specifies a model, the renderer can inspect only its harness. Add `--models` to open the picker and discover all available harnesses. The renderer checks that the selected option or first available row is visible. You can combine it with a draft or a model choice.

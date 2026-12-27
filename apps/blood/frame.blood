@@ -6,6 +6,7 @@ namespace codevisor
     harness: str = ""
     model: str = ""
     models: bool = false
+    palette: bool = false
     harnesses: Option<Reply> = .None
     bots: Option<Reply> = .None
     thread: str = ""
@@ -94,6 +95,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     if frame.bots is .Some(list) {
         if !bot_frame(mut s, list, frame.page) { return false }
     } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if frame.palette { return prepare_palette(mut s, frame) }
     if !frame.thread.is_empty() || frame.thread_page is .Some {
         if !s.bots || frame.thread.is_empty() { return false }
         let .Some(thread) = frame.thread_page else { return false }
@@ -180,6 +182,31 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     true
 }
 
+priv fn prepare_palette(mut s: State, frame: Frame) -> bool {
+    if frame.sidebar_drawer || frame.info is .Some || frame.folder is .Some { return false }
+    if frame.models || frame.harnesses is .Some || frame.opening || frame.preview { return false }
+    if !frame.draft.is_empty() || !frame.assets.is_empty() || !frame.lightbox.is_empty() { return false }
+    if !frame.thread.is_empty() || frame.thread_page is .Some { return false }
+    if frame.activity is .Some || frame.tools || frame.above_bottom > 0 { return false }
+    if !frame.follow.is_empty() || frame.file is .Some { return false }
+    if frame.bots is .Some(list) && (list.waiting || !frame.harness.is_empty()) { return false }
+    if s.reader.pending || s.reader.superseded { return false }
+    if frame.page is .Some(page) {
+        let document = page.document is .Some
+        if page.waiting || document != viewing_file(s) { return false }
+    }
+    let _ = on(mut s, .Commands { action: .Toggle }, ui.Cmds.new<Msg>())
+    s.menu == .Commands
+}
+
+fn frame_scene(frame: Frame) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(frame.width.to_f32(), frame.height.to_f32())
+    if frame.models { let _ = scene.eph.focus_to(model_search()) }
+    if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }
+    if frame.palette { let _ = scene.eph.focus_to(command_search()) }
+    move scene
+}
+
 fn ready_type(mut window: ui.Window, source: str) -> bool needs { ui.WindowHost, std.sys.Clock } {
     if source.is_empty() { return true }
     if !window.reload_shaders(source) { return false }
@@ -216,11 +243,13 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 n
         update_picture(mut state, mut window)
         if state.lightbox.image.is_none() { return 3u8 }
     }
-    let scene = ui.Scene.new<Msg>(width, height)
-    if frame.models { let _ = scene.eph.focus_to(model_search()) }
-    if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }
+    let scene = frame_scene(frame)
     let reading = Reading {}
     let kind = draw_page(mut reading, mut state, mut scene, mut window)
+    if frame.palette {
+        let search = command_search()
+        if scene.focused() != search || scene.rect_of(search) is .None { return 3u8 }
+    }
     if frame.above_bottom > 0 {
         if reading.pages.is_empty() { return 3u8 }
         let id = history_id(state.reader.wanted)

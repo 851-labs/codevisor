@@ -18,6 +18,7 @@ use image::{
 };
 use serde::Deserialize;
 use settle::FrameDesk;
+pub(crate) use settle::FramePalette;
 use std::{
     cell::OnceCell,
     io::{self, Read},
@@ -48,6 +49,8 @@ pub(crate) struct Frame {
     boot_id: String,
     #[serde(default)]
     pub bots: bool,
+    #[serde(default)]
+    pub palette: bool,
     #[serde(default, deserialize_with = "thread_id")]
     pub thread: Option<uuid::Uuid>,
     #[serde(skip)]
@@ -238,6 +241,24 @@ impl Frame {
             "Invalid frame dimensions."
         );
         ensure!(self.dimensions.valid(), "Invalid desktop dimensions.");
+        let code_controls = self.worked.is_some()
+            || self.above_bottom != 0
+            || self.tools
+            || self.models
+            || self.opening
+            || self.lightbox
+            || self.preview
+            || self.inspector;
+        if self.palette {
+            ensure!(
+                !code_controls
+                    && self.thread.is_none()
+                    && !self.has_draft()
+                    && !self.info
+                    && !self.sidebar_drawer,
+                "--palette requires a plain chat, file, New Chat or Bots frame."
+            );
+        }
         ensure!(
             self.thread.is_none() || self.bots,
             "--thread requires --worktree --bots."
@@ -247,18 +268,9 @@ impl Frame {
                 self.thread.is_none() || !self.has_draft(),
                 "--thread cannot be used with --draft-stdin or --attachment."
             );
+            let code_target = self.tab.is_some() || self.file.is_some() || self.launch.is_some();
             ensure!(
-                self.tab.is_none()
-                    && self.file.is_none()
-                    && self.launch.is_none()
-                    && self.worked.is_none()
-                    && self.above_bottom == 0
-                    && !self.tools
-                    && !self.models
-                    && !self.opening
-                    && !self.lightbox
-                    && !self.preview
-                    && !self.inspector,
+                !code_target && !code_controls,
                 "Bots cannot be combined with Code frame controls."
             );
         }

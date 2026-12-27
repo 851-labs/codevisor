@@ -1,8 +1,8 @@
 use crate::picker::Palette;
 use desktop_ui::column;
 use gpui::{
-    AnyView, App, Context, Div, Entity, IntoElement, MouseButton, Styled, Subscription, Window,
-    div, prelude::*, px, rgba,
+    AnyView, App, BoxShadow, Context, Div, Entity, IntoElement, MouseButton, Styled, Subscription,
+    Window, div, prelude::*, px, rgba,
 };
 use gpui_component::{ActiveTheme, FocusTrapElement};
 
@@ -88,18 +88,26 @@ impl Overlay {
                 .inset_0()
                 .items_center()
                 .pt(px(crate::appearance::TITLEBAR_HEIGHT + 64.))
+                .px(px(8.))
+                .pb(px(8.))
                 .child(
                     panel(440., picker.read(cx).height(), cx)
-                        .bg(cx.theme().background.opacity(0.97))
-                        .child(picker.clone())
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(18.))
-                                .border_1()
-                                .border_color(cx.theme().border),
-                        ),
+                        .bg(if cx.theme().is_dark() {
+                            cx.theme().background.opacity(0.97)
+                        } else {
+                            gpui::rgb(0xfefefe).into()
+                        })
+                        .shadow(vec![
+                            BoxShadow::new(px(0.), px(8.), gpui::black().opacity(0.1))
+                                .blur_radius(px(24.)),
+                            BoxShadow::new(
+                                px(0.),
+                                px(0.),
+                                desktop_ui::material::label(cx).opacity(0.29),
+                            )
+                            .spread_radius(px(1.)),
+                        ])
+                        .child(picker.clone()),
                 ),
             Surface::Dialog {
                 view,

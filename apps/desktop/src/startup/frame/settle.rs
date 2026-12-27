@@ -4,7 +4,9 @@ use anyhow::{Result, ensure};
 use desktop_bots::{BotAttentionChange, BotEvent, BotListUpdate};
 use desktop_chat::FrameDraft;
 use desktop_core::Client;
-use gpui::{App, Entity, HeadlessAppContext, Subscription, Window, WindowHandle};
+use gpui::{
+    App, Entity, EntityId, FocusHandle, HeadlessAppContext, Subscription, Window, WindowHandle,
+};
 use gpui_component::Root;
 use std::{
     cell::Cell,
@@ -12,6 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::runtime::Runtime;
+
+const READY_FRAMES: u8 = 4;
 
 #[derive(Default)]
 struct FrameWork {
@@ -35,10 +39,17 @@ impl FrameWork {
     }
 }
 
+pub(crate) struct FramePalette {
+    pub picker: EntityId,
+    pub input: FocusHandle,
+    pub content: FocusHandle,
+}
+
 pub(super) struct FrameDesk<'a> {
     view: Entity<Desk>,
     spec: &'a Frame,
     draft: Option<FrameDraft<'a>>,
+    palette: Option<FramePalette>,
     status: Rc<Cell<Capture>>,
     _watches: Vec<Subscription>,
 }
@@ -106,6 +117,7 @@ impl<'a> FrameDesk<'a> {
             view,
             spec,
             draft,
+            palette: None,
             status,
             _watches: watches,
         }
@@ -120,11 +132,17 @@ impl<'a> FrameDesk<'a> {
 
     fn ready(&mut self, window: &mut Window, cx: &mut App) -> Result<bool> {
         self.view.update(cx, |desk, cx| {
-            desk.frame_ready(self.spec, self.draft.as_mut(), window, cx)
+            desk.frame_ready(
+                self.spec,
+                self.draft.as_mut(),
+                self.palette.as_ref(),
+                window,
+                cx,
+            )
         })
     }
 
-    fn verify_bots(
+    fn verify_view(
         &mut self,
         app: &mut HeadlessAppContext,
         handle: WindowHandle<Root>,
@@ -137,7 +155,7 @@ impl<'a> FrameDesk<'a> {
         );
         let current =
             app.update_window(handle.into(), |_, window, cx| self.ready(window, cx))??;
-        ensure!(current, "The Bots view changed during capture.");
+        ensure!(current, "The requested view changed during capture.");
         self.check()
     }
 
@@ -170,9 +188,17 @@ impl<'a> FrameDesk<'a> {
             })??;
             self.check()?;
             settled = if ready { settled + 1 } else { 0 };
-            if settled >= 4 {
-                if spec.bots {
-                    self.verify_bots(app, handle)?;
+            if settled >= READY_FRAMES {
+                if spec.bots || spec.palette {
+                    self.verify_view(app, handle)?;
+                }
+                if spec.palette && self.palette.is_none() {
+                    self.palette = Some(app.update_window(handle.into(), |_, window, cx| {
+                        self.view
+                            .update(cx, |desk, cx| desk.open_frame_palette(window, cx))
+                    })??);
+                    settled = 0;
+                    continue;
                 }
                 if spec.timings {
                     work.report();

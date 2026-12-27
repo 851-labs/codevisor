@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum Menu { Closed, Projects, Models, Effort, File, Harnesses, Attach }
+@derive(Copy, Eq) enum Menu { Closed, Projects, Models, Effort, File, Harnesses, Attach, Commands }
 @derive(Copy, Eq) struct Choice { provider: u64, model: u64 }
 @derive(std.Json) struct Provider {
     id: str
@@ -130,7 +130,7 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
     let rows = ordered_models(s.navigation, s.query)
     let results = rows.choices
     v.col("models", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets { left: 5.0, right: 5.0, top: 6.0, bottom: 4.0 }, style: panel }) { mut v =>
-        chooser_search(s, s.query, .Some(ModelKeys { active: rows.active(s), count: results.len() }), mut v)
+        chooser_search(s, s.query, .Models { rows: ModelKeys { active: rows.active(s), count: results.len() } }, mut v)
         v.spacer("before", .Fill, .Fixed(4.0))
         if s.navigation.favorite_error {
             v.row("error", ui.Box { h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>

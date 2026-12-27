@@ -6,9 +6,9 @@ use super::{
     },
     shortcuts,
 };
-use desktop_ui::{Spinner, column, icon, muted, row};
+use desktop_ui::{Spinner, choices, column, icon, material, muted, row};
 use gpui::{App, Context, Div, IntoElement, Render, Role, Window, div, list, prelude::*, px};
-use gpui_component::{ActiveTheme, Sizable, input::Input, scroll::Scrollbar};
+use gpui_component::{ActiveTheme, Sizable, scroll::Scrollbar};
 use gpui_kit_assets::IconName;
 
 const LABEL: &str = "Command palette";
@@ -21,28 +21,18 @@ impl Render for Palette {
         column()
             .size_full()
             .text_size(px(13.))
+            .text_color(material::label(cx))
             .pt(px(INPUT_INSET))
             .px(px(INPUT_INSET))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(Pick::Cancel)))
             .child(
                 div().w_full().flex_none().h(px(INPUT_HEIGHT)).child(
-                    Input::new(&self.input)
-                        .aria_label(LABEL)
-                        .cleanable(true)
-                        .appearance(false)
-                        .prefix(
-                            icon(IconName::Search, ICON_SIZE)
-                                .text_color(cx.theme().muted_foreground),
-                        )
+                    choices::search_field(&self.input, LABEL, cx)
                         .size_full()
-                        .text_size(px(13.))
-                        .px(px(ITEM_INSET - 0.5))
-                        .py_0()
-                        .gap(px(GAP))
-                        .rounded_full()
-                        .border(px(0.5))
-                        .border_color(cx.theme().border)
-                        .bg(cx.theme().foreground.opacity(0.08)),
+                        .pl(px(9.))
+                        .pb(px(1.))
+                        .border_color(material::label(cx).opacity(0.04))
+                        .bg(material::label(cx).opacity(0.11)),
                 ),
             )
             .child(self.list(cx))
@@ -108,20 +98,21 @@ impl Palette {
                     .h(px(ITEM_HEIGHT))
                     .px(px(ITEM_INSET))
                     .gap(px(GAP))
-                    .rounded(px(6.))
+                    .rounded(px(5.))
                     .when(last, |item| item.rounded_b(px(14.)))
                     .when(active, |item| {
-                        item.bg(cx.theme().primary)
+                        item.bg(selection(cx))
                             .text_color(gpui::white())
                             .aria_active_descendant()
                     })
-                    .child(glyph(&choice.glyph, active, cx))
+                    .child(glyph(choice, active, cx))
                     .child(label(choice, active, cx))
                     .when_some(choice.status, |item, status| {
                         item.child(
                             div()
                                 .flex_none()
                                 .text_color(secondary(active, cx))
+                                .pt(px(2.))
                                 .child(status),
                         )
                     })
@@ -131,6 +122,7 @@ impl Palette {
                             div()
                                 .flex_none()
                                 .text_color(secondary(active, cx))
+                                .pt(px(2.))
                                 .child(text),
                         )
                     })
@@ -165,11 +157,12 @@ fn heading(title: &str, first: bool, cx: &App) -> Div {
                 column()
                     .h(px(DIVIDER))
                     .justify_center()
-                    .child(div().h(px(1.)).bg(cx.theme().border)),
+                    .child(div().h(px(1.)).bg(material::label(cx).opacity(0.08))),
             )
         })
         .child(
             muted(title.to_owned(), cx)
+                .text_color(material::secondary(cx))
                 .ml(px(ICON_SIZE + GAP))
                 .mt(px(HEADING_TOP))
                 .mb(px(HEADING_BOTTOM))
@@ -184,6 +177,7 @@ fn label(choice: &Choice, active: bool, cx: &App) -> Div {
     row()
         .min_w_0()
         .flex_1()
+        .pt(px(2.))
         .gap(px(6.))
         .overflow_hidden()
         .child(
@@ -204,15 +198,23 @@ fn label(choice: &Choice, active: bool, cx: &App) -> Div {
         })
 }
 
+fn selection(cx: &App) -> gpui::Hsla {
+    if cx.theme().is_dark() {
+        cx.theme().primary
+    } else {
+        gpui::rgb(0x0278fc).into()
+    }
+}
+
 fn secondary(active: bool, cx: &App) -> gpui::Hsla {
     if active {
         gpui::white()
     } else {
-        cx.theme().muted_foreground
+        material::secondary(cx)
     }
 }
 
-fn glyph(glyph: &Glyph, active: bool, cx: &App) -> Div {
+fn glyph(choice: &Choice, active: bool, cx: &App) -> Div {
     let slot = row()
         .size(px(ICON_SIZE))
         .flex_none()
@@ -228,7 +230,7 @@ fn glyph(glyph: &Glyph, active: bool, cx: &App) -> Div {
     } else {
         cx.theme().primary
     };
-    match glyph {
+    match &choice.glyph {
         Glyph::Working => slot.child(
             Spinner::new()
                 .with_size(px(13.))
@@ -244,7 +246,7 @@ fn glyph(glyph: &Glyph, active: bool, cx: &App) -> Div {
         ),
         Glyph::Error => slot.child(div().rounded_full().size(px(8.)).bg(red)),
         Glyph::Unread => slot.child(div().rounded_full().size(px(10.)).bg(blue)),
-        Glyph::Symbol(name) => slot.child(icon(*name, ICON_SIZE)),
+        Glyph::Symbol(name) => slot.child(super::symbols::render(*name, &choice.title, ICON_SIZE)),
         Glyph::Harness(id) => slot.child(desktop_icons::harness(id, 13.)),
         Glyph::Bot => slot.child(
             row()

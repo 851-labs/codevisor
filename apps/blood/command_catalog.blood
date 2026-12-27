@@ -1,0 +1,161 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum CommandTarget {
+    NewChat
+    Sidebar
+    Inspector
+    Panel { section: Section }
+    Preview
+    Keep
+    Close
+    Mode { bots: bool }
+    History { next: bool }
+    Adjacent { next: bool }
+    Tab
+    Workspace
+    Bot
+}
+
+struct CommandChoice {
+    group: str
+    title: str
+    glyph: str
+    target: CommandTarget
+    keys: str = ""
+    detail: str = ""
+    alias: str = ""
+    owner: str = ""
+    route: str = ""
+    icon: Option<u64> = .None
+}
+
+fn command_catalog(s: State) -> Vec<CommandChoice> {
+    let items = Vec.new<CommandChoice>()
+    items.push(CommandChoice {
+        group: "General", title: "New Chat", glyph: "square.and.pencil"
+        keys: "⌘N", target: .NewChat
+    })
+    panel_commands(s, mut items)
+    tab_commands(s, mut items)
+    navigation_commands(s, mut items)
+    if s.bots && s.directory.phase == .Ready && s.navigation.bot_access {
+        for i in 0..s.directory.rows.len() {
+            let bot = s.directory.rows[i]
+            if bot.archived || bot.id.is_empty() || !bot_visible(s.directory, i) { continue }
+            items.push(CommandChoice {
+                group: "Go to Bot", title: bot.name.clone(), glyph: bot.symbol.clone()
+                target: .Bot, route: bot.id.clone(), icon: .Some(i)
+            })
+        }
+    }
+    for i in 0..s.navigation.workspaces.len() {
+        let w = s.navigation.workspaces[i]
+        if w.id.is_empty() { continue }
+        items.push(CommandChoice {
+            group: "Go to Workspace", title: w.name.clone(), glyph: "square.grid.2x2.fill"
+            detail: if w.project != w.name { w.project.clone() } else { "" }
+            target: .Workspace, owner: w.id.clone(), icon: .Some(i)
+        })
+    }
+    move items
+}
+
+priv fn panel_commands(s: State, mut items: Vec<CommandChoice>) {
+    let side = if s.compact_sidebar { s.drawer == .Sidebar } else { s.sidebar }
+    items.push(CommandChoice {
+        group: "View", title: if side { "Hide Sidebar" } else { "Show Sidebar" }
+        glyph: "sidebar.leading", alias: "Toggle Sidebar", keys: "⌘B", target: .Sidebar
+    })
+    let panel = s.files_panel
+    if panel.root.is_empty() { return }
+    items.push(CommandChoice {
+        group: "View", title: if panel.visible { "Hide Inspector" } else { "Show Inspector" }
+        glyph: "sidebar.trailing", alias: "Toggle Inspector", keys: "⌥⌘B"
+        target: .Inspector, owner: panel.root.clone()
+    })
+    for section in SECTIONS {
+        if !section.available(s) { continue }
+        let title = "Show ${section.title()}"
+        items.push(CommandChoice {
+            group: "Inspector", title: title.clone(), glyph: section.symbol()
+            alias: "${title} Inspector", target: .Panel { section }, owner: panel.root.clone()
+        })
+    }
+}
+
+priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
+    let .Some(i) = s.workspace else { return }
+    if s.bots { return }
+    let w = s.navigation.workspaces[i]
+    if viewing_file(s) && s.tab is .Some(j) {
+        let tab = w.tabs[j]
+        if can_preview(s) {
+            let reading = previewing(s)
+            items.push(CommandChoice {
+                group: "File", title: if reading { "Show Source" } else { "Show Preview" }
+                glyph: if reading { "chevron.left.forwardslash.chevron.right" } else { "eye" }
+                target: .Preview, owner: w.id.clone(), route: tab.id.clone()
+            })
+        }
+        if tab.temporary {
+            items.push(CommandChoice {
+                group: "File", title: "Keep File Open", glyph: "pin"
+                target: .Keep, owner: w.id.clone(), route: tab.id.clone()
+            })
+        }
+        if !tab.id.is_empty() {
+            items.push(CommandChoice {
+                group: "Tabs & Splits", title: "Close Tab", keys: "⌘W", glyph: "xmark"
+                target: .Close, owner: w.id.clone(), route: tab.id.clone()
+            })
+        }
+    }
+    let first: u64 = if w.home is .Some { 1 } else { 0 }
+    let count = first + w.tabs.len()
+    if count < 2 { return }
+    let shortcuts = s.compact_sidebar || !s.sidebar
+    for next in [false, true] {
+        let key = if next { "⇧⌘]" } else { "⇧⌘[" }
+        items.push(CommandChoice {
+            group: "Tabs & Splits"
+            title: if next { "Next Tab in Workspace" } else { "Previous Tab in Workspace" }
+            glyph: if next { "chevron.right.square" } else { "chevron.left.square" }
+            keys: if shortcuts { key } else { "" }, target: .Adjacent { next }, owner: w.id.clone()
+        })
+    }
+    for n in 0..count {
+        let home = n < first
+        let title = if home { w.name.clone() } else { w.tabs[n - first].title.clone() }
+        let route = if home { "" } else { w.tabs[n - first].id.clone() }
+        if !home && route.is_empty() { continue }
+        items.push(CommandChoice {
+            group: "Go to Tab", title: move title
+            glyph: if !home && w.tabs[n - first].kind == "file" { "doc" } else { "bubble.left" }
+            keys: if n < 9 { "⌘${n + 1}" } else { "" }
+            target: .Tab, owner: w.id.clone(), route: move route
+        })
+    }
+}
+
+priv fn navigation_commands(s: State, mut items: Vec<CommandChoice>) {
+    let h = s.visits
+    if h.through > 1 || (h.away && h.through > 0) {
+        items.push(CommandChoice {
+            group: "Navigation", title: "Back", glyph: "chevron.left"
+            keys: "⌘[", target: .History { next: false }
+        })
+    }
+    if !h.away && h.through < h.items.len() {
+        items.push(CommandChoice {
+            group: "Navigation", title: "Forward", glyph: "chevron.right"
+            keys: "⌘]", target: .History { next: true }
+        })
+    }
+    if s.bots || s.navigation.bot_access {
+        items.push(CommandChoice {
+            group: "Navigation", title: if s.bots { "Switch to Code" } else { "Switch to Bots" }
+            glyph: if s.bots { "chevron.left.forwardslash.chevron.right" } else { "sparkles" }
+            keys: if s.bots { "⌥⌘→" } else { "⌥⌘←" }, target: .Mode { bots: !s.bots }
+        })
+    }
+}

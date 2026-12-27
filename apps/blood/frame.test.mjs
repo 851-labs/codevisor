@@ -12,8 +12,9 @@ import { tmpdir } from "node:os"
 import { isAbsolute, join, relative } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
+import { parseArgs } from "node:util"
 
-import { frameData, publishFrame } from "./frame.mjs"
+import { frameData, frameOptions, publishFrame, renderFrame } from "./frame.mjs"
 import { launchPacket } from "./typography.mjs"
 
 test("frame publication rechecks the server after rendering and never replaces a file", async (t) => {
@@ -56,6 +57,92 @@ const navigation = {
   workspaces: [{ home: tab, tabs: [{ id: "file:pane", kind: "file" }] }]
 }
 const values = { size: "1280x820", scale: "1" }
+
+function paletteArgs(...args) {
+  const options = { ...frameOptions, "no-build": { type: "boolean" } }
+  return parseArgs({ args: ["--worktree", "--palette", ...args], options }).values
+}
+
+test("the frame CLI rejects repeated palette targets even across both tab syntaxes", async (t) => {
+  const original = process.argv
+  t.after(() => {
+    process.argv = original
+  })
+  const args = ["--tab", tab.id, "--tab=file:pane", "--output", "palette.png"]
+  process.argv = [...original.slice(0, 2), "frame", "--worktree", "--palette", ...args]
+  const client = { open: assert.fail, verify: assert.fail }
+  await assert.rejects(renderFrame("", "", paletteArgs(...args), navigation, client), /one --tab/)
+})
+
+test("palette frames keep the selected chat or file and display settings", async () => {
+  const display = ["--size", "640x520", "--hide-sidebar", "--scale", "2", "--dark", "--no-build"]
+  for (const page of [
+    { route: tab.id, ok: true, lines: [] },
+    { route: "file:pane", ok: true, document: "" }
+  ]) {
+    const reads = []
+    const args = paletteArgs("--tab", page.route, ...display)
+    const frame = await frameData(args, navigation, (route) => {
+      reads.push(route)
+      return page
+    })
+    assert.deepEqual(reads, [page.route])
+    const settings = { width: 640, height: 520, sidebar: false, scale: 2, dark: true }
+    assert.deepEqual(frame, { ...settings, navigation, palette: true, page })
+  }
+})
+
+test("the Bots palette retains workspace destinations without copying unrelated fields", async () => {
+  const workspace = { id: "w", name: "Work", project: "Garden", tabs: [] }
+  const nav = {
+    bot_access: true,
+    workspaces: [workspace],
+    projects: [{ id: "garden", name: "Garden" }]
+  }
+  const list = { route: "@bots", ok: true, bots: [{ id: "echo", name: "Echo" }] }
+  const page = { route: "bot:echo", ok: true, lines: [] }
+  const reads = []
+  const frame = await frameData(paletteArgs("--bots"), nav, (route) => {
+    reads.push(route)
+    return route === "@bots" ? list : page
+  })
+  assert.deepEqual(reads, ["@bots", "bot:echo"])
+  assert.equal(frame.palette, true)
+  assert.deepEqual(frame.page, page)
+  assert.deepEqual(frame.navigation.workspaces, [workspace])
+  assert.equal(frame.navigation.projects, undefined)
+})
+
+test("the palette requires one worktree and rejects competing flows before any reads", async () => {
+  const nav = { ...navigation, bot_access: true }
+  const reject = (args, message) =>
+    assert.rejects(frameData(args, nav, assert.fail, { isTTY: true }), message)
+  await reject({ ...paletteArgs(), worktree: undefined }, /--worktree/)
+  for (const flags of [
+    ["--worktree"],
+    ["--palette"],
+    ["--bots", "--thread", "10000000-0000-4000-8000-000000000000"],
+    ["--sidebar-drawer", "--size", "640x520"],
+    ["--tab", tab.id, "--info"],
+    ["--tab", tab.id, "--inspector"],
+    ["--draft-stdin"],
+    ["--attachment", "photo.png"],
+    ["--models"],
+    ["--harnesses"],
+    ["--tab", "file:pane", "--preview"],
+    ["--lightbox"],
+    ["--opening"],
+    ["--follow", "guide.md"],
+    ["--worked", "turn"],
+    ["--tools"],
+    ["--above-bottom", "0"]
+  ])
+    await reject(paletteArgs(...flags), /--palette/)
+  await reject(paletteArgs("--bots", "--tab", tab.id), /--bots/)
+  await reject(paletteArgs("--bots", "--harness", "garden", "--model", "rose"), /--bots/)
+  await reject(paletteArgs("--tab", tab.id, "--harness", "garden", "--model", "rose"), /New Chat/)
+  assert.throws(() => paletteArgs("--layout", "layout.json"), /--layout/)
+})
 
 test("compact frames must explicitly request a single sidebar drawer", async () => {
   const compact = { ...values, size: "719x600" }
@@ -158,6 +245,15 @@ test("explicit New Chat frames use a verified discovery result without silently 
   assert.equal(frame.effort, args.effort)
   assert.equal(frame.navigation.catalog, catalog)
   assert.equal(navigation.catalog, undefined)
+  const fresh = await frameData(paletteArgs(), navigation, assert.fail)
+  assert.equal(fresh.palette, true)
+  assert.equal(fresh.model, undefined)
+  const choice = paletteArgs("--harness", "gardener", "--model", "rose", "--effort", "max")
+  const preset = await frameData(choice, navigation, open)
+  assert.equal(preset.palette, true)
+  assert.equal(preset.model, args.model)
+  assert.equal(preset.effort, args.effort)
+  assert.equal(preset.models, undefined)
   for (const change of [
     { tab: "chat" },
     { worktree: false },

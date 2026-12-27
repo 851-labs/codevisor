@@ -10,6 +10,7 @@ enum Msg {
     ChooseFiles { target: Option<u64>, images: bool }
     RemoveAttachment { target: Option<u64>, id: str }
     HideFileWarning
+    Commands { action: CommandAction }
     ToggleSidebar
     ResizePanels { width: f32 }
     ToggleFiles
@@ -107,6 +108,7 @@ struct State {
     jump_requested: bool = false
     link_target: str = ""
     project: Option<u64> = .None
+    commands: CommandMenu = CommandMenu {}
     menu: Menu = .Closed
     picker: Picker = Picker {}
     favorite: Option<FavoriteWrite> = .None
@@ -119,6 +121,7 @@ struct State {
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if s.menu == .Commands && !command_allows(msg) { return move cmds }
     if !(msg is .ResizePanels) {
         if showing_picture(s) && !gallery_allows(msg) { return move cmds }
         if s.menu == .Harnesses && !harness_action(msg) && !(msg is .ClearFenceCopy) { return move cmds }
@@ -154,6 +157,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .EntireFile { route } => {
             if viewing_file(s) && s.reader.wanted == route { s.reader.line = 0 }
         }
+        .Commands { action } => command_action(mut s, move action, mut cmds)
         .ToggleSidebar => toggle_sidebar(mut s)
         .ToggleFiles => toggle_files(mut s)
         .ToggleDetails => {
@@ -171,16 +175,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Tree { row, action } => tree_action(mut s, row, move action, mut cmds)
         .ReloadFiles => reload_files(mut s.files_panel)
         .Bot { action } => bot_action(mut s, move action)
-        .Mode { bots } => {
-            if s.menu != .Closed || bots == s.bots { return move cmds }
-            s.bots = bots
-            if bots { load_bots(mut s.directory, s.navigation.bot_access) }
-            request(mut s)
-            if !bots && s.drawer == .Closed {
-                if s.workspace is .None { cmds.focus(draft_id(.None)) }
-                else { s.focus_launch = .Some(s.generation) }
-            }
-        }
+        .Mode { bots } => switch_mode(mut s, bots, mut cmds)
         .Open { menu } => open_menu(mut s, menu, mut cmds)
         .Filter { query } => {
             s.query = move query
@@ -293,6 +288,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { h: .Fill }) { mut v =>
         content(s, mut v)
         if has_picker(s.menu) { show_picker(s, mut v) }
+        if s.menu == .Commands { command_panel(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }
         if showing_picture(s) { lightbox(s, mut v) }
     }
@@ -340,6 +336,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     }
     if !s.bots && !showing_picture(s) { document_close_key(s, mut v) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
+    if s.menu == .Closed { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle }) }
     if s.drawer == .Closed { navigation_keys(s, visible, mut v) }
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
 }

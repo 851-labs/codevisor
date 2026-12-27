@@ -9,7 +9,6 @@ use desktop_core::{
     navigation::{Machine, Navigation},
 };
 use gpui::{Context, Task, Window};
-use gpui_component::WindowExt;
 
 impl Desk {
     pub(crate) fn begin_bots_frame(
@@ -75,11 +74,8 @@ impl Desk {
                 && self.selected_launch().is_none()
                 && !self.restoring_selection()
                 && self.inspector.is_some() == showing_info
-                && self.notice.is_none()
-                && self.can_use_sidebar(cx)
-                && !window.has_active_prompt()
-                && !window.has_active_dialog(cx),
-            "The Bots view is no longer active or is obscured."
+                && self.notice.is_none(),
+            "The Bots view is no longer active."
         );
         ensure!(
             self.state.sidebar == spec.sidebar

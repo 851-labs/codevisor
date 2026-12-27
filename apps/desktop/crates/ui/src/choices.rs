@@ -27,6 +27,7 @@ pub fn search_field(input: &Entity<InputState>, label: &'static str, cx: &gpui::
         .prefix(
             system_icon("magnifyingglass", IconName::Search, 16)
                 .points(13)
+                .natural_size()
                 .color(group_label(cx)),
         )
         .aria_label(label)
