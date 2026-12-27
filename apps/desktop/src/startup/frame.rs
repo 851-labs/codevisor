@@ -10,6 +10,8 @@ use crate::{
     shell::frame_machine,
 };
 use anyhow::{Context as _, Result, ensure};
+pub(crate) use controls::NewTab;
+use controls::target_uuid;
 use desktop_chat::FrameDraft;
 use desktop_core::{Client, navigation::Navigation, sync::verified_navigation};
 use desktop_inspector::InspectorTab;
@@ -69,8 +71,12 @@ pub(crate) struct Frame {
     pub file: Option<uuid::Uuid>,
     #[serde(default, deserialize_with = "target_uuid")]
     pub split_with: Option<uuid::Uuid>,
+    #[serde(default, deserialize_with = "controls::new_tab")]
+    pub new_tab: Option<NewTab>,
     #[serde(skip)]
-    pub split_focus: OnceCell<gpui::FocusHandle>,
+    pub new_tab_view: OnceCell<gpui::EntityId>,
+    #[serde(skip)]
+    pub pane_focus: OnceCell<gpui::FocusHandle>,
     #[serde(default, deserialize_with = "target_uuid")]
     pub archive: Option<uuid::Uuid>,
     #[serde(default)]
@@ -149,15 +155,6 @@ fn frame_delay(ready: bool, elapsed: Duration) -> Duration {
 
 fn input_text<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
     String::deserialize(input).map(Some)
-}
-
-fn target_uuid<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<uuid::Uuid>, D::Error> {
-    let value = String::deserialize(input)?;
-    let id = uuid::Uuid::try_parse(&value).map_err(serde::de::Error::custom)?;
-    if !value.eq_ignore_ascii_case(&id.to_string()) {
-        return Err(serde::de::Error::custom("Expected a hyphenated UUID."));
-    }
-    Ok(Some(id))
 }
 
 pub fn render() -> Result<()> {
@@ -478,7 +475,7 @@ impl Frame {
         })?;
         let mut desk = desk.context("Missing worktree window")??;
         app.simulate_window_scale_factor_change(window.into(), f32::from(self.scale));
-        if self.wants_picker() || self.opens_desk_overlay() || self.split_with.is_some() {
+        if self.wants_picker() || self.opens_desk_overlay() || self.changes_layout() {
             app.update_window(window.into(), |_, window, _| window.activate_window())?;
             app.run_until_parked();
         }

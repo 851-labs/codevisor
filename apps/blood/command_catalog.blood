@@ -2,6 +2,7 @@ namespace codevisor
 
 @derive(Copy, Eq) enum CommandTarget {
     NewChat
+    NewTab { placement: TabPlacement }
     Settings
     Updates
     Pin { pinned: bool }
@@ -71,6 +72,7 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
         })
     }
     panel_commands(s, mut items)
+    new_tab_commands(s, mut items)
     tab_commands(s, mut items)
     split_commands(s, mut items)
     find_command(s, mut items)
@@ -125,7 +127,7 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
     let .Some(i) = s.workspace else { return }
     if s.bots { return }
     let w = s.navigation.workspaces[i]
-    if viewing_file(s) && s.tab is .Some(j) {
+    if (viewing_file(s) || choosing_tab(s)) && s.tab is .Some(j) {
         let tab = w.tabs[j]
         if can_preview(s) {
             let reading = previewing(s)

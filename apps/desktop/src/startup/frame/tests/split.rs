@@ -90,9 +90,12 @@ fn renderer_accepts_only_one_distinct_hyphenated_split_file_uuid() {
 }
 
 #[test]
-fn direct_split_requests_reject_conflicts_before_loading_private_inputs() {
+fn split_and_new_tab_requests_reject_conflicts_before_loading_private_inputs() {
     let dir = tempfile::tempdir().unwrap();
     let input = split(&dir, "tab");
+    let mut new_tab = request(&dir);
+    new_tab["tab"] = json!(PRIMARY);
+    new_tab["newTab"] = json!("below");
     for conflict in [
         json!({"tab":null}),
         json!({"file":Uuid::from_u128(3)}),
@@ -121,15 +124,17 @@ fn direct_split_requests_reject_conflicts_before_loading_private_inputs() {
         json!({"toolResult":1}),
         json!({"aboveBottom":1}),
     ] {
-        let mut bad = input.clone();
-        bad.as_object_mut()
-            .unwrap()
-            .extend(conflict.as_object().unwrap().clone());
-        let reason = read(&bad).err().unwrap().to_string();
-        assert!(
-            reason.contains("--split-with") && !reason.contains("private"),
-            "{conflict} produced {reason}"
-        );
+        for (base, mode) in [(&input, "--split-with"), (&new_tab, "--new-tab")] {
+            let mut bad = base.clone();
+            bad.as_object_mut()
+                .unwrap()
+                .extend(conflict.as_object().unwrap().clone());
+            let reason = read(&bad).err().unwrap().to_string();
+            assert!(
+                reason.contains(mode) && !reason.contains("private"),
+                "{conflict} produced {reason}"
+            );
+        }
     }
     for key in [
         "splitFocus",
@@ -139,6 +144,71 @@ fn direct_split_requests_reject_conflicts_before_loading_private_inputs() {
     ] {
         let mut bad = input.clone();
         bad[key] = json!(PRIMARY);
+        assert!(read(&bad).is_err(), "{key}");
+    }
+}
+
+#[test]
+fn new_tab_uses_one_snapshot_for_each_placement_and_display() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, placement) in [
+        ("tab", NewTab::Tab),
+        ("right", NewTab::Right),
+        ("below", NewTab::Below),
+    ] {
+        for target in ["tab", "file"] {
+            let mut input = request(&dir);
+            input[target] = json!(PRIMARY);
+            input["newTab"] = json!(name);
+            input["inspector"] = json!(true);
+            input["timings"] = json!(true);
+            input["variants"] = json!([{
+                "width":640, "height":520, "scale":2, "dark":true,
+                "output":dir.path().join("frame-640x520-2x-dark.png")
+            }]);
+            let frame = read(&input).unwrap();
+            assert_eq!(frame.new_tab, Some(placement));
+            assert!(frame.uses_snapshot() && frame.timings && !frame.sidebar_visible());
+            assert_eq!(frame.inspector_tab(), Some(InspectorTab::Files));
+            assert!(!frame.wants_picker() && !frame.wants_overlay());
+
+            input["variants"][0]["newTab"] = json!("right");
+            assert!(read(&input).is_err());
+        }
+    }
+}
+
+#[test]
+fn new_tab_accepts_only_a_single_placement_without_client_supplied_picker_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut input = request(&dir);
+    input["tab"] = json!(PRIMARY);
+    for invalid in [
+        Value::Null,
+        json!(true),
+        json!(1),
+        json!(""),
+        json!("down"),
+        json!("Right"),
+        json!(["tab"]),
+        json!({"right":null}),
+    ] {
+        input["newTab"] = invalid;
+        assert!(read(&input).is_err());
+    }
+    input["newTab"] = json!("right");
+    let encoded = serde_json::to_string(&input).unwrap();
+    let duplicate = format!(r#"{{"newTab":"below",{}"#, &encoded[1..]);
+    assert!(Frame::read(duplicate.as_bytes()).is_err());
+    for key in [
+        "splitWith",
+        "newTabView",
+        "paneFocus",
+        "localTabs",
+        "workspace",
+    ] {
+        let mut bad = input.clone();
+        bad[key] = json!(RIGHT);
         assert!(read(&bad).is_err(), "{key}");
     }
 }

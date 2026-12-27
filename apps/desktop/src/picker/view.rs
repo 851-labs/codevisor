@@ -26,30 +26,11 @@ impl Render for Palette {
             .px(px(INPUT_INSET))
             .on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(Pick::Cancel)))
             .child(
-                div().w_full().flex_none().h(px(INPUT_HEIGHT)).child(
-                    choices::search_field(&self.input, LABEL, cx)
-                        .size_full()
-                        .prefix(
-                            desktop_ui::system_icon("magnifyingglass", IconName::Search, 15)
-                                .points(12)
-                                .natural_size()
-                                .color(material::label(cx).opacity(0.58)),
-                        )
-                        .pl(px(11.))
-                        .gap(px(8.))
-                        .pb(px(1.))
-                        .border_color(material::label(cx).opacity(0.04))
-                        .bg(material::label(cx).opacity(0.11))
-                        .when(!cx.theme().is_dark(), |input| {
-                            input.border_color(material::label(cx).opacity(0.012)).bg(
-                                gpui::linear_gradient(
-                                    180.,
-                                    gpui::linear_color_stop(gpui::rgb(0xe0e0e0), 0.22),
-                                    gpui::linear_color_stop(gpui::rgb(0xe5e5e5), 0.62),
-                                ),
-                            )
-                        }),
-                ),
+                div()
+                    .w_full()
+                    .flex_none()
+                    .h(px(INPUT_HEIGHT))
+                    .child(choices::inline_search(&self.input, LABEL, cx).size_full()),
             )
             .child(self.list(cx))
     }
@@ -117,7 +98,7 @@ impl Palette {
                     .rounded(px(5.))
                     .when(last, |item| item.rounded_b(px(14.)))
                     .when(active, |item| {
-                        item.bg(selection(cx))
+                        item.bg(choices::highlight(cx))
                             .text_color(gpui::white())
                             .aria_active_descendant()
                     })
@@ -212,14 +193,6 @@ fn label(choice: &Choice, active: bool, cx: &App) -> Div {
                     .child(choice.subtitle.clone()),
             )
         })
-}
-
-fn selection(cx: &App) -> gpui::Hsla {
-    if cx.theme().is_dark() {
-        cx.theme().primary
-    } else {
-        gpui::rgb(0x0278fc).into()
-    }
 }
 
 fn secondary(active: bool, cx: &App) -> gpui::Hsla {

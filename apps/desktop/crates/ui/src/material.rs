@@ -273,23 +273,36 @@ pub fn elevated(panel: Div, cx: &App) -> Div {
 }
 
 fn elevation(cx: &App) -> Vec<BoxShadow> {
+    let alpha = if cx.theme().is_dark() { 0.18 } else { 0.045 };
+    surface_shadows(cx, 6., alpha)
+}
+
+fn surface_shadows(cx: &App, blur: f32, opacity: f32) -> Vec<BoxShadow> {
     let dark = cx.theme().is_dark();
     let rim = label(cx).opacity(if dark { 0.15 } else { 0.08 });
     let edge = label(cx).opacity(if dark { 0.08 } else { 0.20 });
-    let shade = black().opacity(if dark { 0.18 } else { 0.045 });
+    let shade = black().opacity(opacity);
     let hairline = px(0.5);
     vec![
-        BoxShadow::new(px(0.), px(6.), shade).blur_radius(px(6.)),
+        BoxShadow::new(px(0.), px(6.), shade).blur_radius(px(blur)),
         BoxShadow::new(px(0.), px(0.), rim).spread_radius(hairline),
         BoxShadow::new(-hairline, px(0.), edge),
         BoxShadow::new(hairline, px(0.), edge),
     ]
 }
 
+pub fn inline_card(panel: Div, cx: &App) -> Div {
+    let alpha = if cx.theme().is_dark() { 0.35 } else { 0.115 };
+    card_surface(panel, surface_shadows(cx, 18., alpha), cx)
+}
+
 pub fn raised_card(panel: Div, cx: &App) -> Div {
+    card_surface(panel, elevation(cx), cx)
+}
+
+fn card_surface(panel: Div, mut shadows: Vec<BoxShadow>, cx: &App) -> Div {
     let theme = cx.theme();
     let paper = theme.background.blend(theme.foreground.opacity(0.004));
-    let mut shadows = elevation(cx);
     let wash = theme.foreground.opacity(0.032);
     shadows.extend([
         BoxShadow::new(px(0.), px(9.), wash)

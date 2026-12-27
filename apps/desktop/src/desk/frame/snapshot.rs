@@ -45,6 +45,9 @@ impl Desk {
         if let Some(right) = spec.split_with {
             return self.open_split_frame(spec, right, window, cx);
         }
+        if let Some(placement) = spec.new_tab {
+            return self.open_new_tab_frame(spec, placement, window, cx);
+        }
 
         self.select_destination(None, window, cx);
         if spec.sidebar_drawer {

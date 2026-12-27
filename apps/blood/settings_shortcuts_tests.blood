@@ -32,10 +32,11 @@ test "Shortcuts matches the Swift form insets, row heights and spacing between g
     assert scene.rect_of(archive) == .Some(ui.Rect.new(215.0, 146.0, 655.0, 34.0))
 
     expect_shortcut_heading(scene, "Tabs & Splits", 220.0)
-    let close = shortcut_id("Tabs & Splits", "Close File Tab")
+    let close = shortcut_id("Tabs & Splits", "Close Tab")
     let tabs = shortcut_id("Tabs & Splits", "Select Tab 1–9")
-    assert scene.rect_of(close) == .Some(ui.Rect.new(215.0, 255.0, 655.0, 34.0))
-    assert scene.rect_of(tabs) == .Some(ui.Rect.new(215.0, 309.0, 655.0, 19.0))
+    assert scene.rect_of(shortcut_id("Tabs & Splits", "New Tab")) == .Some(ui.Rect.new(215.0, 255.0, 655.0, 19.0))
+    assert scene.rect_of(close) == .Some(ui.Rect.new(215.0, 294.0, 655.0, 34.0))
+    assert scene.rect_of(tabs) == .Some(ui.Rect.new(215.0, 426.0, 655.0, 19.0))
     assert declared_text(scene, tabs.child("cap").child("keys")) == "⌘1–⌘9"
 }
 
@@ -148,8 +149,10 @@ test "Shortcuts documents Blood commands without advertising unsupported Swift a
     assert declared_text(scene, view.child("Forward").child("cap").child("keys")) == "⌘]"
     assert declared_text(scene, find.child("cap").child("keys")) == "⌘F"
     assert scene.rect_of(find) is .Some(search) && scene.rect_of(send) is .Some(composer) && search.y < composer.y
-    let close = shortcut_id("Tabs & Splits", "Close File Tab")
+    let close = shortcut_id("Tabs & Splits", "Close Tab")
     assert shortcut_speech(scene, close).contains("closes the window")
+    assert shortcut_speech(scene, shortcut_id("Tabs & Splits", "Split Right")) == "Split Right, text, Command-D"
+    assert shortcut_speech(scene, shortcut_id("Tabs & Splits", "Split Below")) == "Split Below, text, Shift-Command-D"
     assert scene.rect_of(shortcut_id("Tabs & Splits", "Close Split")) is .None
     assert scene.rect_of(shortcut_id("Composer", "Queue Message")) is .None
     assert scene.rect_of(shortcuts_form().child("Browser")) is .None

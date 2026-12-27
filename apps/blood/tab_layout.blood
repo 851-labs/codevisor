@@ -1,0 +1,138 @@
+namespace codevisor
+
+fn tab_folder(s: State) -> str {
+    if !s.files_panel.root.is_empty() { return s.files_panel.root.clone() }
+    let .Some(i) = s.workspace else { return "" }
+    let w = s.navigation.workspaces[i]
+    if w.home is .Some(home) && !home.folder.is_empty() { return home.folder.clone() }
+    for tab in w.tabs {
+        if !tab.folder.is_empty() { return tab.folder.clone() }
+    }
+    ""
+}
+
+fn tab_available(s: State, placement: TabPlacement) -> bool {
+    let .Some(i) = s.workspace else { return false }
+    let w = s.navigation.workspaces[i]
+    if s.bots || w.archived || w.id.is_empty() || w.tabs.len() >= 128 || s.opening is .Some { return false }
+    if placement == .Tab { return !tab_folder(s).is_empty() || !new_tab_page(w, "", "").choices.is_empty() }
+    can_split(s) && !choosing_tab(s)
+}
+
+fn add_new_tab(mut s: State, placement: TabPlacement) -> bool {
+    if s.menu != .Closed || !tab_available(s, placement) { return false }
+    let .Some(i) = s.workspace else { return false }
+    let id = "new-tab:${s.generation + 1}"
+    let w = s.navigation.workspaces[i]
+    let workspace = w.id.clone()
+    let index = w.tabs.len()
+    let folder = tab_folder(s)
+    let return_to = if s.tab is .Some(j) { w.tabs[j].id.clone() } else { "" }
+    let tab = Tab { id: id.clone(), kind: "new-tab", title: "New tab", folder: move folder, return_to: move return_to }
+    s.navigation.workspaces[i].tabs.push(move tab)
+    if placement == .Tab {
+        show_workspace(mut s, i, .Some(index))
+    } else {
+        let axis = if placement == .Right { SplitAxis.Across } else { SplitAxis.Down }
+        if !start_split(mut s, workspace, id, axis) {
+            let _ = s.navigation.workspaces[i].tabs.remove(index) ?? Tab { id: "", title: "" }
+            return false
+        }
+    }
+    choosing_tab(s)
+}
+
+fn install_tab_page(mut s: State) {
+    let .Some(i) = s.workspace else { return }
+    let .Some(j) = s.tab else { return }
+    let w = s.navigation.workspaces[i]
+    let tab = w.tabs[j]
+    if w.archived || tab.kind != "new-tab" || tab.id != s.reader.wanted { return }
+    let other = if s.split is .Some(pair) { pair.peer.wanted.clone() } else { "" }
+    s.reader.blank = .Some(new_tab_page(w, tab.folder, other))
+}
+
+fn convert_tab(mut s: State, move target: Tab, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.workspace else { return }
+    let .Some(j) = s.tab else { return }
+    let w = s.navigation.workspaces[i]
+    let route = s.reader.wanted.clone()
+    if !choosing_tab(s) || (s.reader.pending && !s.reader.superseded) || s.peer_load.pending || target.id.is_empty() { return }
+    if w.tabs[j].id != route || w.tabs[j].kind != "new-tab" || target.id == route { return }
+    if s.split is .Some(pair) {
+        if target.id == pair.peer.wanted || target.folder != pair.folder || split_peer(s) is .None ||
+            split_plan(s, w, target.id) is .Some { return }
+    }
+    let existing: Option<u64> = .None
+    for k in 0..w.tabs.len() {
+        let tab = w.tabs[k]
+        if tab.id != target.id { continue }
+        if existing is .Some || tab.kind != target.kind || target.folder != tab.folder { return }
+        existing = .Some(k)
+    }
+    if existing is .None && (target.kind != "file" || target.folder != w.tabs[j].folder) { return }
+    let workspace = w.id.clone()
+    let previous = std.mem.replace(mut s.split, .None)
+    forget_split(mut s.layouts, workspace, route)
+    let selected = target.id.clone()
+    if existing is .Some(k) {
+        s.navigation.workspaces[i].tabs[k].temporary = false
+        let _ = s.navigation.workspaces[i].tabs.remove(j) ?? Tab { id: "", title: "" }
+        s.tab = .Some(if k > j { k - 1 } else { k })
+    } else {
+        target.temporary = false
+        s.navigation.workspaces[i].tabs[j] = move target
+    }
+    request(mut s)
+    if previous is .Some(pair) {
+        pair.selected = move selected
+        s.split = .Some(move pair)
+        if split_peer(s) is .Some { record_split(mut s) }
+        else { leave_split(mut s) }
+    }
+    s.focus_launch = .Some(s.generation)
+    cmds.after(std.time.millis(0), .Poll)
+}
+
+fn tab_frame(mut s: State, frame: Frame) -> bool {
+    if frame.page is .None || frame.split is .Some || frame.preview || frame.models || frame.palette ||
+        frame.bots is .Some || frame.archive is .Some || frame.find is .Some || frame.go_to_line ||
+        !frame.draft.is_empty() || frame.tools || !frame.follow.is_empty() || frame.activity is .Some ||
+        frame.sidebar_drawer || frame.settings || frame.rename || frame.updates { return false }
+    let placement = match frame.new_tab {
+        "tab" => TabPlacement.Tab
+        "right" => TabPlacement.Right
+        "below" => TabPlacement.Below
+        _ => return false
+    }
+    add_new_tab(mut s, placement)
+}
+
+fn new_tab_keys(s: State, mut v: ui.View<Msg>) {
+    if s.workspace is .None || showing_picture(s) { return }
+    let generation = s.generation
+    if tab_available(s, .Tab) {
+        v.key(.Char { ch: 't' }, ui.Mods { cmd: true }, .NewTab { generation, action: .Open { placement: .Tab } })
+    }
+    if tab_available(s, .Right) {
+        v.key(.Char { ch: 'd' }, ui.Mods { cmd: true }, .NewTab { generation, action: .Open { placement: .Right } })
+        v.key(.Char { ch: 'd' }, ui.Mods { cmd: true, shift: true }, .NewTab { generation, action: .Open { placement: .Below } })
+    }
+}
+
+fn new_tab_commands(s: State, mut items: Vec<CommandChoice>) {
+    let .Some(i) = s.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    for placement in [TabPlacement.Tab, TabPlacement.Right, TabPlacement.Below] {
+        if !tab_available(s, placement) { continue }
+        let (title, keys, glyph) = match placement {
+            .Tab => ("New Tab", "⌘T", "plus")
+            .Right => ("Split Right", "⌘D", "rectangle.split.2x1")
+            .Below => ("Split Below", "⇧⌘D", "rectangle.split.1x2")
+        }
+        items.push(CommandChoice {
+            group: "Tabs & Splits", title: move title, glyph: move glyph, keys: move keys
+            target: .NewTab { placement }, owner: w.id.clone(), route: s.reader.wanted.clone()
+        })
+    }
+}

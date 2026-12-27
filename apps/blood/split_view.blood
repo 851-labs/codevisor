@@ -87,7 +87,9 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
     let generation = s.generation
     v.stack("body", ui.Box { h: .Fill }) { mut v =>
         v.scope("display", |move _: Msg| -> Msg { .Tile { generation, action: .Switch } }) { mut v =>
-            if pair.peer.reply is .Some(page) && page.ok && page.route == tab.id {
+            if pair.peer.blank is .Some(picker) {
+                tab_page(s, picker, width, true, mut v)
+            } else if pair.peer.reply is .Some(page) && page.ok && page.route == tab.id {
                 if tab.kind == "file" {
                     if peer_source(s, pair, page) is .Some(i) {
                         let source = s.sources.docs[i].buffer.doc.to_str()
@@ -122,11 +124,6 @@ fn pane_draft(s: State, route: str) -> Option<u64> {
         }
     }
     .None
-}
-
-fn visible_work(s: State) -> view Activity from { s } {
-    if s.split is .Some(pair) && viewing_file(s) { return pair.activity }
-    s.activity
 }
 
 priv fn peer_chat(s: State, page: Reply, width: f32, mut v: ui.View<Msg>) {

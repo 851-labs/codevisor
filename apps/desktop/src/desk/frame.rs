@@ -4,6 +4,7 @@ mod conversation;
 mod file;
 mod find;
 mod inspector;
+mod new_tab;
 mod palette;
 mod snapshot;
 mod split;
@@ -51,6 +52,8 @@ impl Desk {
             self.archive_frame_ready(spec, id, window, cx)?
         } else if let Some(right) = spec.split_with {
             self.split_frame_ready(spec, right, window, cx)?
+        } else if let Some(placement) = spec.new_tab {
+            self.new_tab_frame_ready(spec, placement, window, cx)?
         } else if spec.bots {
             self.bots_frame_ready(spec, window, cx)? && self.bot_draft_ready(draft, window, cx)?
         } else {
@@ -287,7 +290,7 @@ mod tests {
         assert!(!active(&nav));
     }
 
-    fn ordinary() -> Navigation {
+    pub(super) fn ordinary() -> Navigation {
         serde_json::from_value(json!({
             "eventCursor": 1,
             "checkouts": [],

@@ -2,7 +2,7 @@ use gpui::{
     Context, Entity, Focusable, InputPreference, Keystroke, KeystrokeEvent, Modifiers,
     Subscription, Window,
 };
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::InputState;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Movement {
@@ -18,30 +18,24 @@ impl Movement {
         cx: &mut Context<T>,
         apply: fn(&mut T, Self, &mut Window, &mut Context<T>) -> bool,
     ) -> Subscription {
-        let mut keys = None;
-        cx.subscribe(input, move |_, input, event: &InputEvent, cx| match event {
-            InputEvent::Focus if keys.is_none() => {
-                let input = input.downgrade();
-                let listener = cx.listener(move |view, event: &KeystrokeEvent, window, cx| {
-                    let Some(movement) = Self::inline(&event.keystroke, cfg!(target_os = "macos"))
-                    else {
-                        return;
-                    };
-                    let Some(input) = input.upgrade() else { return };
-                    let input = input.read(cx);
-                    if event.input_preference != InputPreference::CharacterInput
-                        && input.focus_handle(cx).is_focused(window)
-                        && !input.is_composing()
-                        && apply(view, movement, window, cx)
-                    {
-                        cx.stop_propagation();
-                        window.prevent_default();
-                    }
-                });
-                keys = Some(cx.intercept_keystrokes(listener));
+        let input = input.downgrade();
+        let target = cx.weak_entity();
+        cx.intercept_keystrokes(move |event: &KeystrokeEvent, window, cx| {
+            let Some(movement) = Self::inline(&event.keystroke, cfg!(target_os = "macos")) else {
+                return;
+            };
+            let Some(input) = input.upgrade() else { return };
+            let input = input.read(cx);
+            if event.input_preference != InputPreference::CharacterInput
+                && input.focus_handle(cx).is_focused(window)
+                && !input.is_composing()
+                && target
+                    .update(cx, |view, cx| apply(view, movement, window, cx))
+                    .unwrap_or(false)
+            {
+                cx.stop_propagation();
+                window.prevent_default();
             }
-            InputEvent::Blur => keys = None,
-            _ => {}
         })
     }
 

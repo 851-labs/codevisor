@@ -21,7 +21,7 @@ priv fn SplitTab.resolves(plan: SplitTab, w: Workspace) -> bool {
     let .Some(other) = split_index(w, plan.companion) else { return false }
     let .Some(j) = other.tab else { return false }
     let peer = w.tabs[j]
-    peer.kind == "file" && peer.folder == plan.folder && split_tab(w, anchor) is .Some(tab) && tab.folder == plan.folder
+    peer.folder == plan.folder && split_tab(w, anchor) is .Some(tab) && tab.folder == plan.folder
 }
 
 fn split_plan(s: State, w: Workspace, route: str) -> Option<u64> {
@@ -72,14 +72,16 @@ fn reopen_split(mut s: State) {
     let active = s.reader.wanted
     let other = if plan.anchor == active { plan.companion.clone() } else { plan.anchor.clone() }
     let second = if plan.selected == active { plan.second } else { !plan.second }
+    let blank: Option<TabPage> = if other.starts_with("new-tab:") { .Some(new_tab_page(w, plan.folder, active)) } else { .None }
     s.split = .Some(PanePair {
         workspace: w.id.clone(), folder: plan.folder.clone(), selected: active.clone()
-        anchor: plan.anchor.clone(), peer: Reader { wanted: move other }, activity: Activity {}
+        anchor: plan.anchor.clone(), peer: Reader { wanted: move other, blank }, activity: Activity {}
         second, axis: plan.axis, fraction: plan.fraction
     })
     if split_peer(s) is .None { s.split = .None; return }
     s.layouts[index].selected = active.clone()
     s.layouts[index].second = second
+    if choosing_tab(s) { install_tab_page(mut s) }
 }
 
 @derive(Copy) struct TabSeat {
@@ -130,7 +132,7 @@ fn pane_at(s: State, i: u64, step: Step) -> Option<Stop> {
 fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
     if !s.peer_load.pending {
         let .Some(pair) = s.split else { return false }
-        if pair.peer.reply is .Some || split_peer(s) is .None || !resting_pair(s) { return false }
+        if pair.peer.blank is .Some || pair.peer.reply is .Some || split_peer(s) is .None || !resting_pair(s) { return false }
         s.peer_load = Reader { wanted: pair.peer.wanted.clone() }
     }
     pump(mut s.peer_load, requests, replies, tick, mut cmds)
@@ -155,6 +157,9 @@ fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sy
 }
 
 priv fn resting_pair(s: State) -> bool {
-    !s.reader.pending && !s.reader.superseded && s.reader.reply is .Some(page) &&
-        page.ok && page.route == s.reader.wanted && !page.archived && page.bot_scope.is_empty()
+    !s.reader.pending && !s.reader.superseded && ready_pane(s.reader)
+}
+
+fn ready_pane(r: Reader) -> bool {
+    r.blank is .Some || (r.reply is .Some(page) && page.ok && page.route == r.wanted && !page.archived && page.bot_scope.is_empty())
 }

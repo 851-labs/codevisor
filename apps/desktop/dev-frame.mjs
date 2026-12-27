@@ -40,6 +40,7 @@ const frameFlags = {
   thread: { type: "string", multiple: true },
   tab: { type: "string", multiple: true },
   "split-with": { type: "string" },
+  "new-tab": { type: "string" },
   opening: { type: "boolean", multiple: true },
   attachment: { type: "string", multiple: true },
   lightbox: { type: "boolean", multiple: true },
@@ -69,6 +70,12 @@ const frameFlags = {
 export function frameOptions(args, server) {
   const { values, tokens } = parseFrameArgs({ args, options: frameFlags })
   if (values.settings) return settingsFrame(values)
+  const placement = values["new-tab"]
+  if (placement !== undefined) {
+    validateSingleTab(values, tokens, "--new-tab", newTabFlags)
+    if (!["tab", "right", "below"].includes(placement))
+      throw new Error("Choose --new-tab tab, right or below.")
+  }
 
   let record = server
   if (values.worktree && typeof server === "function") record = server()
@@ -79,7 +86,7 @@ export function frameOptions(args, server) {
 }
 
 function worktreeFrame(flags, tokens, record) {
-  const { tab: tabs, models, "find-stdin": find } = flags
+  const { tab: tabs, models, "find-stdin": find, "new-tab": newTab } = flags
   const values = { ...flags, tab: tabs?.at(-1) }
   const split = flags["split-with"]
   if (split !== undefined) validateSingleTab(flags, tokens, "--split-with", splitFlags)
@@ -161,6 +168,7 @@ function worktreeFrame(flags, tokens, record) {
       ...(line ? { goToLine: true } : {}),
       ...(thread ? { thread } : {}),
       ...target,
+      ...(newTab ? { newTab } : {}),
       ...(values.opening ? { opening: true } : {}),
       ...(attachment ? { attachment } : {}),
       ...(values.lightbox ? { lightbox: true } : {}),
@@ -241,7 +249,9 @@ const parameterPickerFlags = new Set([...newChatFlags, "parameters"])
 const projectPickerFlags = new Set([...newChatFlags, "projects"])
 const locationPickerFlags = new Set([...newChatFlags, "locations"])
 const archiveFlags = new Set(overlayFlags)
-const splitFlags = new Set([...overlayFlags, "split-with", "inspector"])
+const layoutFlags = [...overlayFlags, "inspector"]
+const splitFlags = new Set([...layoutFlags, "split-with"])
+const newTabFlags = new Set([...layoutFlags, "new-tab"])
 const findFlags = new Set([...overlayFlags, "find-stdin"])
 const lineFlags = new Set([...overlayFlags, "go-to-line"])
 const renameFlags = new Set([...overlayFlags, "rename"])

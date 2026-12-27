@@ -23,6 +23,7 @@ namespace codevisor
     temporary: bool = false
     unsupported: bool = false
     previous: str = ""
+    return_to: str = ""
 }
 @derive(std.Json) struct Workspace {
     id: str
@@ -242,7 +243,7 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, split: bool, mut v: ui.View<Msg>) 
     let tab = s.navigation.workspaces[i].tabs[j]
     let current = s.workspace == .Some(i) && s.tab == .Some(j)
     let active = selection(s.colors, mut v, current)
-    let close = tab.kind == "file" && v.hover_within(v.scope_id().child(tab.id))
+    let close = (tab.kind == "file" || tab.kind == "new-tab") && v.hover_within(v.scope_id().child(tab.id))
     v.row(tab.id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
         v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(tab.id.clone()) })
         describe_workspace_row(mut v, tab.title, "", tab_mark(tab), current)

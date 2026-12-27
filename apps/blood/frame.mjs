@@ -12,7 +12,7 @@ import { frameVariants } from "../desktop/dev-variants.mjs"
 import { frameActions, openFolder, sharedFlags, showsUpdates } from "./frame-actions.mjs"
 import { frameActivity, validateToolResult } from "./frame-activity.mjs"
 import { editorFrame, validateEditorCommand } from "./frame-find.mjs"
-import { splitFrame, validateSplit } from "./frame-split.mjs"
+import { newTabFrame, splitFrame, validateNewTab, validateSplit } from "./frame-split.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { selectModel } from "./model-selection.mjs"
 import { imagePacket } from "./picture-wire.mjs"
@@ -26,6 +26,7 @@ export const frameOptions = {
   worktree: { type: "boolean", multiple: true },
   tab: { type: "string" },
   "split-with": { type: "string", multiple: true },
+  "new-tab": { type: "string", multiple: true },
   harness: { type: "string" },
   model: { type: "string" },
   models: { type: "boolean" },
@@ -62,6 +63,7 @@ export const frameOptions = {
 const defaultSize = "1280x820"
 
 function validateFrameOptions(values, tokens) {
+  validateNewTab(values, tokens)
   validateSplit(values, tokens)
   validateToolResult(values, tokens)
 }
@@ -216,6 +218,7 @@ export async function frameData(values, navigation, open, input) {
     return { navigation: blank, ...display, settings: true, sidebar: false }
   }
   const frame = { navigation, ...frameDisplay(values), sidebar: !values["hide-sidebar"] }
+  if (values["new-tab"]) return newTabFrame(values, frame, open)
   if (values["split-with"]) return splitFrame(values, frame, open)
   if (values["find-stdin"] || values["go-to-line"])
     return editorFrame(values, frame, open, input ?? process.stdin)
