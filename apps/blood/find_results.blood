@@ -1,0 +1,136 @@
+namespace codevisor
+
+fn refresh_find(mut s: State, typing: bool) {
+    if !find_open(s) { return }
+    let .Some(reply) = s.reader.reply else { return }
+    let panel = std.mem.replace(mut s.find, FindPanel {})
+    let previous = panel.anchor
+    let retain = panel.current is .Some
+    panel.dirty = false
+    panel.reveal = false
+    panel.hits.clear()
+    panel.current = .None
+    let query = panel.query.value.clone()
+    if !query.is_empty() && !query.contains("\n") && !query.contains("\r") {
+        if panel.source && reply.document is .Some(doc) {
+            panel.hits = source_matches(doc, query)
+        } else {
+            panel.hits = transcript_matches(reply.lines, query)
+        }
+    }
+    if !panel.hits.is_empty() {
+        if panel.source {
+            if retain && !typing && previous is .Some(hit) {
+                let i = find_after(panel.hits, hit)
+                if i > 0 && same_hit(panel.hits[i - 1], hit) {
+                    panel.current = .Some(i - 1)
+                }
+            }
+        } else {
+            let start = if previous is .Some(hit) { hit.row } else { panel.first }
+            let first = hit_for_row(panel.hits, start)
+            let i = if first == panel.hits.len() { first - 1 } else { first }
+            if !typing && previous is .Some(hit) {
+                let after = find_after(panel.hits, hit)
+                if after > 0 && same_hit(panel.hits[after - 1], hit) { i = after - 1 }
+            }
+            panel.current = .Some(i)
+            panel.anchor = .Some(panel.hits[i])
+            panel.reveal = typing || previous is .None || !retain
+        }
+    } else if !panel.source && query.is_empty() { panel.anchor = .None }
+    s.find = move panel
+}
+
+fn source_matches(source: str, query: str) -> Vec<FindHit> {
+    let ranges = find_matches(source, query)
+    let results = Vec.with_capacity<FindHit>(ranges.len())
+    let at = 0u64
+    let row = 0u64
+    let first = 0u64
+    for range in ranges {
+        while at < range.start {
+            if source.byte(at) == 10u8 { row += 1; first = at + 1 }
+            at += 1
+        }
+        let span = FindRange { start: range.start - first, end: range.end - first }
+        results.push(FindHit { row, span })
+    }
+    move results
+}
+
+fn transcript_matches(lines: Vec<Line>, query: str) -> Vec<FindHit> {
+    let results = Vec.new<FindHit>()
+    for row in 0..lines.len() {
+        let line = lines[row]
+        if line.user || line.notice || line.text.is_empty() { continue }
+        let blocks = answer_blocks(line.text)
+        for block in 0..blocks.len() {
+            let part = blocks[block]
+            if part.kind is .Rule { continue }
+            if part.kind is .Fence {
+                let code = part.text.split("\n")
+                for i in 0..code.len() {
+                    for span in find_matches(code[i], query) {
+                        results.push(FindHit { row, block, part: i, span, role: part.kind })
+                    }
+                }
+            } else {
+                let rendered = visible_text(part.text, inline_runs(part.text))
+                for span in find_matches(rendered, query) {
+                    results.push(FindHit { row, block, span, role: part.kind })
+                }
+            }
+        }
+    }
+    move results
+}
+
+fn hit_for_row(hits: Vec<FindHit>, row: u64) -> u64 {
+    first_hit(hits, row, 0, 0)
+}
+
+fn first_hit(hits: Vec<FindHit>, row: u64, block: u64, part: u64) -> u64 {
+    let low = 0u64
+    let high = hits.len()
+    while low < high {
+        let mid = low + (high - low) / 2
+        let hit = hits[mid]
+        let earlier = hit.row < row || (hit.row == row && (hit.block < block || (hit.block == block && hit.part < part)))
+        if earlier { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+priv fn find_after(hits: Vec<FindHit>, anchor: FindHit) -> u64 {
+    let i = first_hit(hits, anchor.row, anchor.block, anchor.part)
+    while i < hits.len() && hits[i].row == anchor.row {
+        let hit = hits[i]
+        if hit.block > anchor.block { break }
+        if hit.block == anchor.block && hit.part > anchor.part { break }
+        if hit.block == anchor.block && hit.part == anchor.part && hit.span.start > anchor.span.start { break }
+        i += 1
+    }
+    i
+}
+
+priv fn same_hit(left: FindHit, right: FindHit) -> bool {
+    left.row == right.row && left.block == right.block && left.part == right.part &&
+        left.span.start == right.span.start && left.span.end == right.span.end
+}
+
+fn step_find(mut panel: FindPanel, next: bool) {
+    let count = panel.hits.len()
+    if count == 0 { return }
+    let i = if panel.current is .Some(current) && current < count {
+        if next { (current + 1) % count } else if current == 0 { count - 1 } else { current - 1 }
+    } else if panel.anchor is .Some(anchor) {
+        let after = find_after(panel.hits, anchor)
+        if next { after % count } else if after == 0 { count - 1 } else { after - 1 }
+    } else if next {
+        hit_for_row(panel.hits, panel.first) % count
+    } else { count - 1 }
+    panel.current = .Some(i)
+    panel.anchor = .Some(panel.hits[i])
+    panel.reveal = true
+}

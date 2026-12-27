@@ -1,0 +1,39 @@
+namespace codevisor
+
+fn find_capture(s: State, frame: Frame, query: str) -> bool {
+    if !can_find(s) || s.bots || is_archive(s) || frame.bots is .Some || frame.page is .None { return false }
+    if frame.archive is .Some || frame.harnesses is .Some || frame.models || frame.palette || frame.rename || frame.updates ||
+       frame.opening || !frame.draft.is_empty() || !frame.assets.is_empty() || !frame.lightbox.is_empty() ||
+       frame.preview || !frame.follow.is_empty() || frame.activity is .Some || frame.tools || frame.file is .Some ||
+       frame.info is .Some || frame.folder is .Some || frame.above_bottom != 0 || frame.sidebar_drawer ||
+       !frame.thread.is_empty() || frame.thread_page is .Some || !frame.effort.is_empty() { return false }
+    if query.len() > 512 || std.text.trim(query).is_empty() { return false }
+    for i in 0..query.len() {
+        let b = query.byte(i)
+        if b < 32u8 || b == 127u8 || (b == 194u8 && query.byte(i + 1) < 160u8) { return false }
+        if b == 226u8 && query.byte(i + 1) == 128u8 && (query.byte(i + 2) == 168u8 || query.byte(i + 2) == 169u8) {
+            return false
+        }
+    }
+    true
+}
+
+fn open_frame_find(mut s: State, mut scene: ui.Scene<Msg>, query: str) -> bool {
+    let open = Msg.Find { generation: s.generation, action: .Open { replace: false } }
+    ui.dispatch_with(mut scene, mut s, move open, draw, on)
+    if !find_open(s) { return false }
+    let port = if s.find.source { source_port(s.reader.wanted, 0) } else { history_id(s.reader.wanted) }
+    if scene.rect_of(port) is .Some(rect) { s.find.first = first_visible(scene, port, rect.y, 0) }
+    s.find.query.set(query)
+    refresh_find(mut s, true)
+    if s.find.source && !s.find.hits.is_empty() { step_find(mut s.find, true) }
+    scene.invalidate()
+    true
+}
+
+fn find_presented(s: State, scene: ui.Scene<Msg>, query: str) -> bool {
+    let field = find_field(s.find.source)
+    if !find_open(s) || scene.focused() != field || s.find.query.value != query || s.find.dirty { return false }
+    let .Some(frame) = scene.rect_of(field) else { return false }
+    frame.w > 0.0 && frame.h > 0.0 && (s.find.hits.is_empty() || (s.find.current is .Some && !s.find.reveal))
+}

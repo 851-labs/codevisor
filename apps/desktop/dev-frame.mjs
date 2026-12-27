@@ -17,6 +17,7 @@ import { frameVariants } from "./dev-variants.mjs"
 
 const maxChoiceLength = 512
 const maxDraftBytes = 16 * 1024
+const maxFindBytes = 512
 const sidebarDockWidth = 720
 
 function parseFrameArgs(args) {
@@ -42,6 +43,7 @@ function parseFrameArgs(args) {
       model: { type: "string", multiple: true },
       effort: { type: "string", multiple: true },
       "draft-stdin": { type: "boolean", multiple: true },
+      "find-stdin": { type: "boolean" },
       preview: { type: "boolean" },
       worked: { type: "string" },
       tools: { type: "boolean" },
@@ -63,21 +65,25 @@ function parseFrameArgs(args) {
 }
 
 function frameFlags(args) {
-  if (!args.some((arg) => arg.startsWith("--draft"))) return parseFrameArgs(args)
+  const find = args.some((arg) => arg.startsWith("--find"))
+  const privateInput = find || args.some((arg) => arg.startsWith("--draft"))
+  if (!privateInput) return parseFrameArgs(args)
   try {
     return parseFrameArgs(args)
   } catch {
+    if (find) throw new Error("Invalid frame arguments. Pass the query only through --find-stdin.")
     throw new Error("Invalid frame arguments. Pass draft text only through --draft-stdin.")
   }
 }
 
 export function frameOptions(args, record) {
   const { values: flags, tokens } = frameFlags(args)
-  const { tab: tabs, models } = flags
+  const { tab: tabs, models, "find-stdin": find } = flags
   const values = { ...flags, tab: tabs?.at(-1) }
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
+  if (find) validateSingleTab(flags, tokens, "--find-stdin", findFlags)
   validateNewChatFlags(flags, tokens)
   if (tabs?.some((tab) => tab.startsWith("archive:"))) {
     validateSingleTab(flags, tokens, "--tab archive:<pane UUID>", archiveFlags)
@@ -148,6 +154,7 @@ export function frameOptions(args, record) {
   const options = {
     build: !values["no-build"],
     ...(draft ? { draftStdin: true } : {}),
+    ...(find ? { findStdin: true } : {}),
     layout: values.layout == null ? undefined : resolve(values.layout),
     spec: {
       port,
@@ -223,6 +230,7 @@ const parameterPickerFlags = new Set([...newChatFlags, "parameters"])
 const projectPickerFlags = new Set([...newChatFlags, "projects"])
 const locationPickerFlags = new Set([...newChatFlags, "locations"])
 const archiveFlags = new Set(overlayFlags)
+const findFlags = new Set([...overlayFlags, "find-stdin"])
 const renameFlags = new Set([...overlayFlags, "rename"])
 const paletteFlags = new Set([...overlayFlags, "palette", "bots", ...choiceFlags])
 
@@ -334,9 +342,10 @@ function draftImage(values, tabs) {
   return path
 }
 
-export function frameInput({ spec, draftStdin }, dimensions, stdin) {
+export function frameInput({ spec, draftStdin, findStdin }, dimensions, stdin) {
   const request = { ...spec, dimensions }
-  if (draftStdin) request.draft = readDraft(stdin)
+  if (draftStdin) request.draft = readText(stdin, "--draft-stdin", maxDraftBytes)
+  if (findStdin) request.find = readFind(stdin)
   return JSON.stringify(request)
 }
 
@@ -390,22 +399,30 @@ export function frameBinary(binary, compile) {
   return renderer
 }
 
-function readDraft(stdin) {
-  if (isatty(stdin)) throw new Error("Pipe or redirect UTF-8 text into --draft-stdin.")
-  const buffer = Buffer.alloc(maxDraftBytes + 1)
+function readFind(stdin) {
+  const query = readText(stdin, "--find-stdin", maxFindBytes)
+  const invalid = !query.trim() || /[\p{Cc}\u2028\u2029]/u.test(query)
+  if (invalid) throw new Error("--find-stdin requires a nonblank single line without controls.")
+  return query
+}
+
+function readText(stdin, flag, maxBytes) {
+  if (isatty(stdin)) throw new Error(`Pipe or redirect UTF-8 text into ${flag}.`)
+
+  const buffer = Buffer.alloc(maxBytes + 1)
   let size = 0
   while (size < buffer.length) {
     const count = readSync(stdin, buffer, size, buffer.length - size, null)
     if (count === 0) break
     size += count
   }
-  if (size === 0 || size > maxDraftBytes) {
-    throw new Error(`Expected 1 to ${maxDraftBytes} bytes on --draft-stdin.`)
-  }
+
+  const invalidSize = size === 0 || size > maxBytes
+  if (invalidSize) throw new Error(`Expected 1 to ${maxBytes} bytes on ${flag}.`)
+
   const bytes = buffer.subarray(0, size)
-  if (!isUtf8(bytes) || bytes.includes(0)) {
-    throw new Error("--draft-stdin requires valid UTF-8 text without NUL.")
-  }
+  const invalidText = !isUtf8(bytes) || bytes.includes(0)
+  if (invalidText) throw new Error(`${flag} requires valid UTF-8 text without NUL.`)
   return bytes.toString("utf8")
 }
 

@@ -176,7 +176,9 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         if s.files_panel.read.pending { return }
     }
     let inspecting = s.reader.wanted.starts_with("@parameters:")
+    let reading = s.reader.pending
     pump(mut s.reader, requests, replies, tick, mut cmds)
+    if reading && !s.reader.pending && s.find.open { s.find.dirty = true }
     finish_parameters(mut s, mut cmds)
     finish_catalog(mut s, mut cmds)
     finish_harnesses(mut s)
@@ -266,6 +268,7 @@ fn request(mut s: State) {
     s.reader.superseded = s.reader.pending
     s.reader.wanted = ""
     s.reader.reply = .None
+    defer switch_find(mut s)
     defer switch_draft(mut s)
     defer sync_files(mut s)
     if s.bots {
@@ -322,6 +325,12 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
         if !r.pending { r.reply = .Some(Reply { route: r.wanted.clone(), ok: false }) }
     }
     if r.pending { cmds.after(std.time.millis(32), .Poll) }
+}
+
+fn composition_blocks(m: Msg) -> bool {
+    if m is .Find { action, .. } { return !(action is .Edit) }
+    m is .Send || m is .Start || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||
+    command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }
 
 fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool) needs { ui.WindowHost, GestureHost, SystemAppearance, ui.desktop.Host } {
@@ -392,7 +401,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         if state.menu == .Closed { state.commands.origin = scene.focused() }
         let gestures = begin_gestures(window, state)
         let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
-            if marked && (m is .Send || m is .Start || m is .Navigate || m is .Compose || m is .Mode || m is .Bot || command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }) { return move cmds }
+            if marked && composition_blocks(m) { return move cmds }
             if !dialog_allows(s.menu, m) { return move cmds }
             if showing_picture(s) && !gallery_allows(m) { return move cmds }
             let payload = copy_text(m)

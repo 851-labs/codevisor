@@ -67,6 +67,8 @@ Media and Links show the first 60 items at most. They display file metadata and 
 
 To launch directly into an open file, use `node apps/blood/dev.mjs run --worktree --tab "file:$PANE_ID"`. Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.
 
+Press ⌘F in a chat to search the assistant replies loaded in that tab, including visible link labels and code. In a file, ⌘F searches the entire source, including lines above a link destination. Return and ⌘G move forward. Hold Shift to go back. Escape dismisses Find. Each of the last 16 tabs keeps its own query in memory. The viewer can show the replacement field, but Replace is disabled for read-only files.
+
 Use the eye button to switch a Markdown file between numbered source and a formatted preview. Short source lines highlight heading text and inline links outside code fences. Longer lines wrap as plain text. Selecting a relative text link opens its document on the same checkout. A line fragment like `#L3` opens the source and highlights that line. The preview never fetches embedded resources. File Actions lets you copy the name or text. Files remain read-only.
 
 Use Command-B for the sidebar and Command-N to return to your draft. Type to filter projects or models, then use the arrow keys, Control-N/J or Control-P/K to highlight a result. Return accepts the highlighted choice. Escape dismisses the menu and returns to the draft. Each loaded chat has an independent local draft, selection and undo history. The composer displays that session's current model and reasoning level. Drafts and selections last for the current run. Reopen a chat or file for fresh text and restart the client to refresh the workspace list.
@@ -163,6 +165,12 @@ For matching New Chat frames in both clients, pass `--worktree --harness <id> --
 Use `node apps/blood/dev.mjs frame --worktree --harnesses --output tmp/evidence/harnesses.png` to capture the read-only Harnesses panel.
 
 Add `--opening` with `--draft-stdin --harness <id> --model <id>` to see the first message and the follow-up composer during setup. Supply a plain prompt of up to 8 KiB. No chat is created or prompt sent. Use a separate frame for `--models`.
+
+To capture Find, pipe one nonblank UTF-8 line of up to 512 bytes without a trailing newline. Use an active chat ID or `--tab "file:$PANE_ID"`. A file capture selects the first match when available. The query appears in the PNG.
+
+```sh
+printf '%s' 'ready' | node apps/blood/dev.mjs frame --worktree --tab "$SESSION_ID" --find-stdin --output tmp/evidence/find-blood.png
+```
 
 Use `--preview` for a Markdown file. To exercise an assistant or Markdown link, add `--follow 'Guide.md#L42'` with its exact destination from the chat or preview. Rendering fails without a matching verified file link.
 

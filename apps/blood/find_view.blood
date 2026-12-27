@@ -1,0 +1,227 @@
+namespace codevisor
+
+priv const FIND_MIN_FIELD: f32 = 32.0
+priv const FILE_FIND_INSET: f32 = 10.0
+priv const FILE_FIND_GAP: f32 = 8.0
+priv const FILE_FIND_ROW_HEIGHT: f32 = 24.0
+priv const FILE_FIND_CLOSE: f32 = 39.0
+priv const FILE_FIND_NEXT: f32 = 53.0
+priv const FILE_FIND_REPLACE: f32 = 73.0
+priv const CHAT_FIND_BUTTON: f32 = 26.0
+priv const CHAT_FIND_GAP: f32 = 6.0
+priv const CHAT_FIND_LENS: f32 = 18.0
+
+fn file_find_bar(s: State, available: f32, mut v: ui.View<Msg>) {
+    let inset = std.num.min(FILE_FIND_INSET, available * 0.1)
+    let room = available - 2.0 * inset - FIND_MIN_FIELD
+    let edge = 1.0 / std.num.max(1.0, s.density)
+    let pad = ui.Insets.xy(inset, FILE_FIND_INSET - edge)
+    let background = v.style(ui.Style { bg: .Some(ink(s.colors.card_top)) })
+    let line = v.style(ui.Style { bg: .Some(ink(s.colors.rule)) })
+    let divider = ui.Box { h: .Fixed(edge), style: line }
+    let row = ui.Box { h: .Fixed(FILE_FIND_ROW_HEIGHT), gap: FILE_FIND_GAP, align: .Center }
+
+    v.col("find", ui.Box { w: .Fixed(available), style: background }) { mut v =>
+        v.rect("top", divider)
+        v.decorative()
+        v.col("rows", ui.Box { pad, gap: FILE_FIND_GAP }) { mut v =>
+            v.row("query", row) { mut v => file_find_query(s, room, mut v) }
+            if s.find.replace {
+                v.row("replacement", row) { mut v => file_find_replacement(s, room, mut v) }
+            }
+        }
+        v.rect("bottom", divider)
+        v.decorative()
+    }
+}
+
+fn chat_find_bar(s: State, available: f32, mut v: ui.View<Msg>) {
+    let trailing = std.num.min(16.0, available * 0.1)
+    let width = std.num.min(340.0, available - trailing)
+    let offset = ui.Insets { top: 12.0, right: trailing }
+    let pad = ui.Insets { left: std.num.min(12.0, width * 0.2), right: std.num.min(4.0, width * 0.1) }
+    let style = v.style(ui.Style {
+        overlay: true, blocks_input: true, frost: 1.0
+        bg: .Some(ui.Color.from_rgb(s.colors.glass, 0.9))
+        ..glass(s.colors, 18.0)
+    })
+    v.col("find", ui.Box { w: .Fixed(available), align: .End, pad: offset }) { mut v =>
+        v.row("bar", ui.Box { w: .Fixed(width), h: .Fixed(36.0), pad, align: .Center, style }) { mut v =>
+            chat_find_content(s, width - pad.left - pad.right - FIND_MIN_FIELD, mut v)
+        }
+    }
+}
+
+fn find_field(source: bool) -> ui.Id {
+    let main = content_id().child("main")
+    if !source { return main.child("messages").child("find").child("bar").child("input") }
+    main.child("find").child("rows").child("query").child("input")
+}
+
+fn replacement_field() -> ui.Id {
+    content_id().child("main").child("find").child("rows").child("replacement").child("input")
+}
+
+priv fn file_find_query(s: State, room: f32, mut v: ui.View<Msg>) {
+    let width: f32 = if s.find.replace { 40.0 } else { 34.0 }
+    let close = FILE_FIND_CLOSE + FILE_FIND_GAP
+    let icons = close + width + FILE_FIND_GAP
+    if room >= icons { find_disclosure(s, width, mut v) }
+    find_input(s, s.find.query, "Find in file", false, mut v)
+
+    let generation = s.generation
+    if room >= icons + FILE_FIND_GAP + FILE_FIND_NEXT {
+        let id = v.scope_id().child("next")
+        let style = v.style(file_button_style(s.colors, true).with_focus_for(id))
+        v.button_box("next", "Next", .Fixed(FILE_FIND_NEXT), .Fill, style, .Find { generation, action: .Step { next: true } })
+    }
+    if room < close { return }
+    let surface = find_icon_surface("close", file_button_style(s.colors, true), mut v)
+    let button = IconButton {
+        title: "Close Find", glyph: "xmark", size: 21.0, width: FILE_FIND_CLOSE
+        face: 13.0, side: 16.0, color: s.colors.body, surface, image: s.find_icons.close.image
+    }
+    icon_button(mut v, "close", button, .Find { generation, action: .Dismiss })
+}
+
+priv fn file_find_replacement(s: State, room: f32, mut v: ui.View<Msg>) {
+    find_input(s, s.find.replacement, "Replace with", true, mut v)
+    if room < FILE_FIND_REPLACE + FILE_FIND_GAP { return }
+    let generation = s.generation
+    let style = v.style(file_button_style(s.colors, false))
+    v.button_box("replace", "Replace", .Fixed(FILE_FIND_REPLACE), .Fill, style, .Find { generation, action: .Open { replace: true } })
+    v.describe(ui.DISABLED, "")
+}
+
+priv fn file_button_style(colors: Palette, enabled: bool) -> ui.Style {
+    ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_REGULAR, .Center)
+        pad: ui.Insets.all(4.0), corners: .Capsule
+        color: .Some(ink(if enabled { colors.body } else { colors.disabled_label }))
+        bg: .Some(ink(if !enabled { colors.disabled } else if colors.dark { colors.toolbar } else { colors.surface }))
+        border: .Some(ink(colors.location_border)), border_w: 1.0, shadow_blur: 2.0, shadow_alpha: 0.06, shadow_dy: 1.0
+        hover_bg: .Some(ink(colors.hover)), pressed_bg: .Some(ink(colors.selected))
+    }
+}
+
+priv fn find_disclosure(s: State, width: f32, mut v: ui.View<Msg>) {
+    let expanded = s.find.replace
+    let generation = s.generation
+    let id = v.scope_id().child("disclosure").child("button")
+    let style = v.style(ui.Style {
+        color: .Some(ui.Color.clear()), clip_children: true, focus_for: id
+        ..file_button_style(s.colors, true)
+    })
+    v.stack("disclosure", ui.Box { w: .Fixed(width), h: .Fixed(22.0) }) { mut v =>
+        v.button_box("button", "Show Replace", .Fill, .Fill, style, .Find { generation, action: .ToggleReplace })
+        v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
+        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let glyph = if expanded { "chevron.down" } else { "chevron.right" }
+            s.find_icons.disclosure.draw(mut v, "icon", 18.0, glyph, s.colors.body)
+        }
+        v.decorative()
+    }
+}
+
+priv fn chat_find_content(s: State, room: f32, mut v: ui.View<Msg>) {
+    let close = CHAT_FIND_BUTTON + CHAT_FIND_GAP
+    let buttons = close + 2.0 * CHAT_FIND_BUTTON + CHAT_FIND_GAP
+    let lens_gap = CHAT_FIND_GAP * 0.5
+    let with_lens = buttons + CHAT_FIND_LENS + lens_gap
+    if room >= with_lens {
+        s.find_icons.search.draw(mut v, "lens", CHAT_FIND_LENS, "magnifyingglass", s.colors.secondary_label)
+        v.decorative()
+        v.spacer("after-lens", .Fixed(lens_gap), .Fill)
+    }
+    find_input(s, s.find.query, "Find in chat", false, mut v)
+    if room < close { return }
+
+    if room >= buttons {
+        if room > with_lens { chat_find_status(s, room - with_lens, mut v) }
+        v.spacer("before-steps", .Fixed(CHAT_FIND_GAP), .Fill)
+        let enabled = !s.find.hits.is_empty()
+        chat_find_button(s, "previous", "Previous match", "chevron.up", enabled, .Step { next: false }, mut v)
+        chat_find_button(s, "next", "Next match", "chevron.down", enabled, .Step { next: true }, mut v)
+    }
+    v.spacer("before-close", .Fixed(CHAT_FIND_GAP), .Fill)
+    chat_find_button(s, "close", "Close find", "xmark", true, .Dismiss, mut v)
+}
+
+priv fn chat_find_status(s: State, room: f32, mut v: ui.View<Msg>) {
+    let status = find_status(s.find)
+    if status.is_empty() { return }
+    let font = ui.Font.sized(12.0, ui.FACE_TABULAR_MONO)
+    let width = std.f32.ceil(v.measure_text(status, font))
+    if width + CHAT_FIND_GAP > room { return }
+
+    v.spacer("before-status", .Fixed(CHAT_FIND_GAP), .Fill)
+    let style = v.style(ui.Style { font, color: .Some(ink(s.colors.secondary_label)) })
+    v.text_box("status", status, .Fixed(width), .Fixed(15.0), style)
+    if !s.find.hits.is_empty() { v.describe(0u8, "Match ${status}") }
+    v.describe_live_polite()
+}
+
+priv fn chat_find_button(s: State, key: str, title: str, glyph: str, enabled: bool, move action: FindAction, mut v: ui.View<Msg>) {
+    let color = if action is .Dismiss { s.colors.secondary_label } else { s.colors.body }
+    let image = if action is .Dismiss { s.find_icons.close.image }
+        else if action is .Step { next: true } { s.find_icons.next.image }
+        else { s.find_icons.previous.image }
+    let style = ui.Style { corners: .Circle, hover_bg: .Some(ink(s.colors.button_hover)) }
+    let button = IconButton {
+        title: title.clone(), glyph: glyph.clone(), size: CHAT_FIND_BUTTON
+        face: 12.0, side: 16.0, weight: 2, enabled, image
+        color: if enabled { color } else { s.colors.disabled_label }
+        surface: if enabled { find_icon_surface(key, style, mut v) } else { ui.StyleId.none() }
+    }
+    icon_button(mut v, key, button, .Find { generation: s.generation, action: move action })
+}
+
+priv fn find_icon_surface(key: str, style: ui.Style, mut v: ui.View<Msg>) -> ui.StyleId {
+    let id = v.scope_id().child(key).child("button")
+    let bg = if v.is_hovered(id) { style.hover_bg } else { style.bg }
+    v.style(ui.Style { bg, focus_for: id, pad: ui.Insets.zero(), ..style })
+}
+
+priv fn find_input(s: State, field: ui.TextField, prompt: str, replacement: bool, mut v: ui.View<Msg>) {
+    let generation = s.generation
+    let source = s.find.source
+    let empty = field.value.is_empty() && field.marked_line.is_empty()
+    let spec = find_input_style(s.colors, source, empty, mut v)
+    v.text_field("input", prompt, field, spec, |move change| .Find {
+        generation, action: .Edit { replacement, change: move change }
+    })
+    if !field.marked_line.is_empty() { return }
+    if source && s.find.replace {
+        let switch = FindAction.SwitchField { replacement: !replacement }
+        v.on_key(.Tab, ui.Mods { shift: replacement }, .Find { generation, action: move switch })
+    }
+    v.on_key(.Escape, ui.Mods {}, .Find { generation, action: .Dismiss })
+    v.on_key(.Enter, ui.Mods {}, .Find { generation, action: .Step { next: true } })
+    v.on_key(.Enter, ui.Mods { shift: true }, .Find { generation, action: .Step { next: false } })
+    let command = ui.Mods { cmd: true }
+    v.on_key(.Char { ch: 'g' }, command, .Find { generation, action: .Step { next: true } })
+    v.on_key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, .Find { generation, action: .Step { next: false } })
+    v.on_key(.Char { ch: 'f' }, command, .Find { generation, action: .Open { replace: false } })
+    if source {
+        v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Find { generation, action: .Open { replace: true } })
+    }
+}
+
+priv fn find_input_style(colors: Palette, source: bool, empty: bool, mut v: ui.View<Msg>) -> ui.FieldSpec {
+    let base = ui.Style {
+        font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+        color: .Some(ink(if empty { colors.placeholder } else { colors.search_text }))
+        caret_ink: .Some(ink(colors.accent))
+        bg: .Some(ui.Color.clear()), pad: ui.Insets.zero()
+    }
+    if !source { return ui.FieldSpec { h: .Fixed(16.0), style: v.style(base) } }
+
+    let style = v.style(ui.Style {
+        bg: .Some(ink(colors.surface)), radius: 7.0
+        border: .Some(ink(colors.location_border)), border_w: 1.0
+        pressed_border: .Some(ink(colors.action))
+        pad: ui.Insets { left: 8.0, right: 8.0, top: 3.0, bottom: 5.0 }
+        ..base
+    })
+    ui.FieldSpec { h: .Fixed(FILE_FIND_ROW_HEIGHT), style }
+}

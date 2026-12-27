@@ -1,0 +1,97 @@
+namespace codevisor
+
+test "find skips empty inputs but searches whitespace literally" {
+    assert find_matches("text", "").is_empty()
+    assert find_matches("", "x").is_empty()
+    assert find_matches("x \t \t\n ", " \t") == [
+        FindRange { start: 1, end: 3 },
+        FindRange { start: 3, end: 5 }
+    ]
+}
+
+test "find treats punctuation literally and accepts substrings of words" {
+    assert find_matches("aXb a.*b aXXb A.*B", "a.*b") == [
+        FindRange { start: 4, end: 8 },
+        FindRange { start: 14, end: 18 }
+    ]
+    assert find_matches("reFindMe", "find") == [FindRange { start: 2, end: 6 }]
+}
+
+test "find takes the leftmost match and resumes at its end" {
+    assert find_matches("aAAaa", "Aa") == [
+        FindRange { start: 0, end: 2 },
+        FindRange { start: 2, end: 4 }
+    ]
+    assert find_matches("bananana", "ANA") == [
+        FindRange { start: 1, end: 4 },
+        FindRange { start: 5, end: 8 }
+    ]
+}
+
+test "find recovers a shared prefix after a mismatch and ignores an unfinished suffix" {
+    assert find_matches("abababacaABABA", "ABABACA") == [FindRange { start: 2, end: 9 }]
+    assert find_matches("prefix", "prefixes").is_empty()
+}
+
+test "find keeps accents and width distinct while folding case" {
+    let text = "Café ＣＡＦＥ cafe"
+    assert find_matches(text, "CAFÉ") == [FindRange { start: 0, end: 5 }]
+    assert find_matches(text, "cafe") == [FindRange { start: 19, end: 23 }]
+    assert find_matches(text, "ｃａｆｅ") == [FindRange { start: 6, end: 18 }]
+}
+
+test "find reports original UTF-8 offsets for symbols and folds that change byte length" {
+    assert find_matches("🌿KkK", "k") == [
+        FindRange { start: 4, end: 7 },
+        FindRange { start: 7, end: 8 },
+        FindRange { start: 8, end: 9 }
+    ]
+    assert find_matches("k", "K") == [FindRange { start: 0, end: 1 }]
+    assert find_matches("乙👩🏽‍💻→👩🏽‍💻", "👩🏽‍💻") == [
+        FindRange { start: 3, end: 18 },
+        FindRange { start: 21, end: 36 }
+    ]
+}
+
+test "find folds final sigma and supplementary letters" {
+    assert find_matches("ΟΣ𐐀ος𐐨", "οσ𐐨") == [
+        FindRange { start: 0, end: 8 },
+        FindRange { start: 8, end: 16 }
+    ]
+}
+
+test "find expands whole ligatures in either the text or the query" {
+    assert find_matches("ﬁFIﬃ", "fi") == [
+        FindRange { start: 0, end: 3 },
+        FindRange { start: 3, end: 5 }
+    ]
+    assert find_matches("FI", "ﬁ") == [FindRange { start: 0, end: 2 }]
+    assert find_matches("oﬃce", "OFFICE") == [FindRange { start: 0, end: 6 }]
+    assert find_matches("StraßeSTRASSE", "STRAẞE") == [
+        FindRange { start: 0, end: 7 },
+        FindRange { start: 7, end: 14 }
+    ]
+}
+
+test "find maps Greek iota subscripts and Armenian ligatures back to their source bytes" {
+    assert find_matches("ᾈῼﬓ", "ἀιωιմն") == [FindRange { start: 0, end: 9 }]
+}
+
+test "find rejects partial expansions and preserves the next complete candidate" {
+    for query in ["f", "ff", "fi", "i"] {
+        assert find_matches("ﬃ", query).is_empty()
+    }
+    assert find_matches("ßßss", "sss") == [FindRange { start: 2, end: 5 }]
+    assert find_matches("İI", "i") == [FindRange { start: 2, end: 3 }]
+    assert find_matches("İ", "i̇") == [FindRange { start: 0, end: 2 }]
+}
+
+test "find reaches the end of a 128 KiB source with long repeated prefixes" {
+    let size = 128u64 * 1024
+    let width = 4096u64
+    let text = std.text.repeat("a", size - 1)
+    text.push("B")
+    let query = std.text.repeat("A", width - 1)
+    query.push("b")
+    assert find_matches(text, query) == [FindRange { start: size - width, end: size }]
+}

@@ -1,0 +1,154 @@
+namespace codevisor
+
+fn find_fixture(reply: Reply) -> State {
+    let file = Tab { id: "file:notes", title: "Notes.md", kind: "file", format: "md" }
+    let w = Workspace {
+        id: "w", name: "Work", project: "Paper"
+        home: .Some(Tab { id: "chat", title: "Conversation" }), tabs: [move file]
+    }
+    let s = State { sidebar: false, navigation: Navigation { workspaces: [move w] } }
+    assert place_page(mut s, reply)
+    move s
+}
+
+fn find_chat_fixture(text: str) -> State {
+    let line = Line { user: false, text: text.clone() }
+    find_fixture(Reply { route: "chat", ok: true, lines: [move line] })
+}
+
+fn find_file_fixture(text: str) -> State {
+    find_fixture(Reply { route: "file:notes", ok: true, document: .Some(text.clone()) })
+}
+
+fn find_query(mut s: State, value: str) {
+    let cmds = ui.Cmds.new<Msg>()
+    if !find_open(s) { open_find(mut s, false, ui.Id.none(), mut cmds) }
+    s.find.query.set(value)
+    refresh_find(mut s, true)
+}
+
+test "Find walks the displayed answer and code without indexing metadata or hidden markup" {
+    let lines: Vec<Line> = [
+        Line { user: true, text: "needle" },
+        Line { user: false, text: "needle", notice: true },
+        Line { user: false, detail: "needle", text: "# Heading\n\n[Needle](needle.txt) **needle**\n\n```text\nblank\nneedle\n```" }
+    ]
+    let hits = transcript_matches(lines, "needle")
+    assert hits.len() == 3
+    assert hits[0].row == 2 && hits[0].block == 1 && hits[0].span.start == 0
+    assert hits[1].span == FindRange { start: 7, end: 13 }
+    assert hits[2].role == .Fence && hits[2].block == 2 && hits[2].part == 1
+    assert transcript_matches(lines, "needle.txt").is_empty()
+    assert transcript_matches(lines, "needle needle").len() == 1
+}
+
+test "Find maps UTF-8 terms through adjacent styles without changing text or links" {
+    let text = "π **Brave** [new](task.md) world"
+    let spans = inline_runs(text)
+    let label = visible_text(text, spans)
+    assert label == "π Brave new world"
+    let marks: Vec<FindMark> = [
+        FindMark { span: FindRange { start: 3, end: 12 }, current: true },
+        FindMark { span: FindRange { start: 13, end: 18 }, current: false }
+    ]
+    let source = raw_marks(marks, spans)
+    assert source.len() == 2
+    assert text[source[0].span.start..source[0].span.end] == "Brave** [new"
+    assert text[source[1].span.start..source[1].span.end] == "world"
+    assert current_row(source, 0, 17)
+    assert !current_row(source, 17, text.len())
+    assert visible_text(text, spans) == label
+}
+
+test "Find translates source bytes to the right row after blank lines and Unicode" {
+    let hits = source_matches("π\n\nxéß MARK\nmarker\n", "mark")
+    assert hits.len() == 2
+    assert hits[0].span == FindRange { start: 6, end: 10 }
+    assert hits[0].row == 2 && hits[1].row == 3 && hits[1].span.start == 0
+    assert source_matches("one\ntwo", "one two").is_empty()
+}
+
+test "file search waits for Next and wraps in both directions from the current text selection" {
+    let s = find_file_fixture("ß prefix\nsecond\nß final")
+    s.find.first = 1
+    find_query(mut s, "ss")
+    assert s.find.current is .None && !s.find.reveal
+    step_find(mut s.find, true)
+    assert s.find.current == .Some(1) && s.find.reveal
+    step_find(mut s.find, true)
+    assert s.find.current == .Some(0)
+    step_find(mut s.find, false)
+    assert s.find.current == .Some(1)
+    find_query(mut s, "prefix")
+    assert s.find.current is .None
+    step_find(mut s.find, true)
+    assert s.find.current == .Some(0) && s.find.anchor is .Some(hit) && hit.row == 0
+    find_query(mut s, "")
+    assert s.find.current is .None && s.find.hits.is_empty()
+}
+
+test "refining a result stays on the same answer across empty intermediate results" {
+    let lines: Vec<Line> = [
+        Line { user: false, text: "theater" }, Line { user: true, text: "theater" },
+        Line { user: false, text: "theater and theater" }
+    ]
+    let s = find_fixture(Reply { route: "chat", ok: true, lines: lines.clone() })
+    find_query(mut s, "the")
+    assert find_status(s.find) == "1 of 3"
+    step_find(mut s.find, true)
+    find_query(mut s, "thez")
+    assert find_status(s.find) == "No results"
+    find_query(mut s, "theater")
+    assert find_status(s.find) == "2 of 3"
+    step_find(mut s.find, true)
+    refresh_find(mut s, false)
+    assert find_status(s.find) == "3 of 3"
+    assert !s.find.reveal
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, lines: [lines[0].clone()] })
+    refresh_find(mut s, false)
+    assert find_status(s.find) == "1 of 1"
+    find_query(mut s, "")
+    assert find_status(s.find).is_empty() && s.find.anchor is .None
+}
+
+test "separate destinations never reuse another document's query and restore their own disclosure" {
+    let s = find_chat_fixture("red red")
+    find_query(mut s, "red")
+    step_find(mut s.find, true)
+    s.tab = .Some(0)
+    request(mut s)
+    s.reader.reply = .Some(Reply { route: "file:notes", ok: true, document: .Some("blue blue") })
+    assert !find_open(s)
+    find_query(mut s, "blue")
+    step_find(mut s.find, false)
+    s.find.replace = true
+    s.find.replacement.set("cyan")
+    s.tab = .None
+    request(mut s)
+    assert s.find.query.value == "red" && s.find.hits.is_empty()
+    assert !can_find(s)
+    s.reader.reply = .Some(Reply { route: "chat", ok: true, lines: [Line { user: false, text: "red red" }] })
+    refresh_find(mut s, false)
+    assert find_status(s.find) == "2 of 2" && !s.find.replace
+    s.tab = .Some(0)
+    request(mut s)
+    s.reader.reply = .Some(Reply { route: "file:notes", ok: true, document: .Some("blue blue") })
+    refresh_find(mut s, false)
+    assert s.find.replace && s.find.query.value == "blue" && s.find.replacement.value == "cyan"
+    assert s.find.current == .Some(1)
+}
+
+test "loaded page and isolated single line input are required for a Find comparison" {
+    let s = find_chat_fixture("A")
+    let frame = Frame { navigation: s.navigation.clone(), page: s.reader.reply.clone() }
+    assert find_capture(s, frame, "🌱")
+    assert find_capture(s, frame, std.text.repeat("é", 256))
+    for query in ["", "\n", " ", "a\tb", "a\nb", std.text.repeat("é", 257)] {
+        assert !find_capture(s, frame, query)
+    }
+    frame.palette = true
+    assert !find_capture(s, frame, "A")
+    frame.palette = false
+    s.reader.wanted = "different"
+    assert !find_capture(s, frame, "A")
+}

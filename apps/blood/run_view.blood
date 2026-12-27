@@ -1,8 +1,8 @@
 namespace codevisor
 
-fn rich_line(colors: Palette, mut v: ui.View<Msg>, text: str, width: f32, kind: Role, level: u64, route: str) {
+fn rich_line(colors: Palette, mut v: ui.View<Msg>, text: str, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>) {
     let spans = inline_runs(text)
-    styled_line(colors, mut v, text, spans, width, kind, level, route)
+    styled_line(colors, mut v, text, spans, width, kind, level, route, marks)
 }
 
 fn run_font(kind: Role, level: u64, style: StyleRun) -> ui.Font {
@@ -43,7 +43,7 @@ fn run_style(colors: Palette, kind: Role, level: u64, style: StyleRun) -> ui.Sty
     base
 }
 
-fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str) {
+fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, width: f32, kind: Role, level: u64, route: str, marks: Vec<FindMark>) {
     let font = run_font(kind, level, .Plain)
     let pitch = font.line_height
     if spans.is_empty() {
@@ -51,6 +51,10 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
         return
     }
     let length = run_width(mut v, text, spans, kind, level)
+    if !marks.is_empty() {
+        marked_runs(colors, mut v, text, spans, width, kind, level, route, marks, length)
+        return
+    }
     if length <= width {
         run_row(colors, mut v, text, spans, kind, level, pitch, route)
         return
@@ -96,13 +100,17 @@ priv fn wrapped_runs(colors: Palette, mut v: ui.View<Msg>, text: str, rows: Vec<
 fn run_row(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, pitch: f32, route: str) {
     let align = if kind is .Heading { ui.Align.Start } else { ui.Align.Center }
     v.row("row", ui.Box { h: .Fixed(pitch), align }) { mut v =>
-        for i in 0..spans.len() {
-            let span = spans[i]
-            let style = v.style(run_style(colors, kind, level, span.style))
-            v.text("run-${i}", text[span.start..span.end], style)
-            link_action(mut v, text, span.style, route)
-            if kind is .Heading { v.describe_heading() }
-        }
+        render_runs(colors, mut v, text, spans, kind, level, route)
+    }
+}
+
+fn render_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, route: str) {
+    for i in 0..spans.len() {
+        let span = spans[i]
+        let style = v.style(run_style(colors, kind, level, span.style))
+        v.text("run-${i}", text[span.start..span.end], style)
+        link_action(mut v, text, span.style, route)
+        if kind is .Heading { v.describe_heading() }
     }
 }
 

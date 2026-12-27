@@ -1,0 +1,167 @@
+namespace codevisor
+
+@derive(Copy, Eq) struct FindRange { start: u64, end: u64 }
+
+fn find_matches(text: str, query: str) -> Vec<FindRange> {
+    if query.is_empty() || !find_query_can_fit(text, query) { return [] }
+
+    let pattern = find_pattern(query)
+    let window = FindWindow { starts: Vec.filled<Option<u64>>(pattern.len(), .None) }
+    let ranges = Vec.new<FindRange>()
+    let at = 0u64
+    while at < text.len() {
+        let start = at
+        let fold = next_find_fold(text, mut at)
+        if window.consume(pattern, fold, start) is .Some(first) {
+            ranges.push(FindRange { start: first, end: at })
+        }
+    }
+    move ranges
+}
+
+priv fn find_query_can_fit(text: str, query: str) -> bool {
+    let max_fold_scalars = 3u64
+    let max_utf8_bytes = 4u64
+    let most_scalars = text.len() * max_fold_scalars
+    query.len() <= most_scalars * max_utf8_bytes
+}
+
+@derive(Copy) priv struct FindStep {
+    scalar: u32
+    prefix: u64
+}
+
+priv fn find_pattern(query: str) -> Vec<FindStep> {
+    let pattern = Vec.with_capacity<FindStep>(query.len())
+    let prefix = 0u64
+    let at = 0u64
+    while at < query.len() {
+        let fold = next_find_fold(query, mut at)
+        for i in 0..fold.count {
+            let scalar = fold.values[i]
+            if !pattern.is_empty() { prefix = extend_find_prefix(pattern, prefix, scalar) }
+            pattern.push(FindStep { scalar, prefix })
+        }
+    }
+    move pattern
+}
+
+priv fn extend_find_prefix(pattern: Vec<FindStep>, matched: u64, scalar: u32) -> u64 {
+    let length = matched
+    while pattern[length].scalar != scalar {
+        if length == 0 { return 0 }
+        length = pattern[length - 1].prefix
+    }
+    length + 1
+}
+
+priv struct FindWindow {
+    starts: Vec<Option<u64>>
+    next: u64 = 0
+    matched: u64 = 0
+}
+
+priv fn FindWindow.consume(mut window: FindWindow, pattern: Vec<FindStep>, fold: FindFold, start: u64) -> Option<u64> {
+    for i in 0..fold.count {
+        window.starts[window.next] = if i == 0 { .Some(start) } else { .None }
+        window.next += 1
+        if window.next == pattern.len() { window.next = 0 }
+
+        window.matched = extend_find_prefix(pattern, window.matched, fold.values[i])
+        if window.matched < pattern.len() { continue }
+
+        if window.starts[window.next] is .Some(first) && i + 1 == fold.count {
+            window.matched = 0
+            return .Some(first)
+        }
+        window.matched = pattern[window.matched - 1].prefix
+    }
+    .None
+}
+
+@derive(Copy) priv struct FindFold {
+    values: [u32; 3]
+    count: u64
+}
+
+priv fn next_find_fold(text: str, mut at: u64) -> FindFold {
+    let decoded = std.text.decode_char(text, at)
+    at += decoded.len
+    let c = decoded.c
+    if c < 0x00df { return simple_find_fold(c) }
+    if c >= 0x1f50 && c <= 0x1ffc { return greek_find_fold(c) }
+
+    match c {
+        0x00df | 0x1e9e => find_expansion('s', 's')
+        0x0130 => find_expansion('i', 0x0307)
+        0x0149 => find_expansion(0x02bc, 'n')
+        0x01f0 => find_expansion('j', 0x030c)
+        0x0390 => find_expansion(0x03b9, 0x0308, 0x0301)
+        0x03b0 => find_expansion(0x03c5, 0x0308, 0x0301)
+        0x0587 => find_expansion(0x0565, 0x0582)
+        0x1e96 => find_expansion('h', 0x0331)
+        0x1e97 => find_expansion('t', 0x0308)
+        0x1e98 => find_expansion('w', 0x030a)
+        0x1e99 => find_expansion('y', 0x030a)
+        0x1e9a => find_expansion('a', 0x02be)
+        0xfb00 => find_expansion('f', 'f')
+        0xfb01 => find_expansion('f', 'i')
+        0xfb02 => find_expansion('f', 'l')
+        0xfb03 => find_expansion('f', 'f', 'i')
+        0xfb04 => find_expansion('f', 'f', 'l')
+        0xfb05 | 0xfb06 => find_expansion('s', 't')
+        0xfb13 => find_expansion(0x0574, 0x0576)
+        0xfb14 => find_expansion(0x0574, 0x0565)
+        0xfb15 => find_expansion(0x0574, 0x056b)
+        0xfb16 => find_expansion(0x057e, 0x0576)
+        0xfb17 => find_expansion(0x0574, 0x056d)
+        _ => simple_find_fold(c)
+    }
+}
+
+priv fn simple_find_fold(c: std.text.Char) -> FindFold {
+    FindFold { values: [std.text.fold_char(c), 0, 0], count: 1 }
+}
+
+priv fn find_expansion(first: u32, second: u32, third: u32 = 0) -> FindFold {
+    FindFold { values: [first, second, third], count: if third == 0 { 2 } else { 3 } }
+}
+
+priv fn greek_find_fold(c: std.text.Char) -> FindFold {
+    if c >= 0x1f80 && c <= 0x1faf {
+        let base: u32 = if c < 0x1f90 { 0x1f00 } else if c < 0x1fa0 { 0x1f20 } else { 0x1f60 }
+        return find_expansion(base + c % 8, 0x03b9)
+    }
+
+    match c {
+        0x1f50 => find_expansion(0x03c5, 0x0313)
+        0x1f52 => find_expansion(0x03c5, 0x0313, 0x0300)
+        0x1f54 => find_expansion(0x03c5, 0x0313, 0x0301)
+        0x1f56 => find_expansion(0x03c5, 0x0313, 0x0342)
+        0x1fb2 => find_expansion(0x1f70, 0x03b9)
+        0x1fb3 | 0x1fbc => find_expansion(0x03b1, 0x03b9)
+        0x1fb4 => find_expansion(0x03ac, 0x03b9)
+        0x1fb6 => find_expansion(0x03b1, 0x0342)
+        0x1fb7 => find_expansion(0x03b1, 0x0342, 0x03b9)
+        0x1fc2 => find_expansion(0x1f74, 0x03b9)
+        0x1fc3 | 0x1fcc => find_expansion(0x03b7, 0x03b9)
+        0x1fc4 => find_expansion(0x03ae, 0x03b9)
+        0x1fc6 => find_expansion(0x03b7, 0x0342)
+        0x1fc7 => find_expansion(0x03b7, 0x0342, 0x03b9)
+        0x1fd2 => find_expansion(0x03b9, 0x0308, 0x0300)
+        0x1fd3 => find_expansion(0x03b9, 0x0308, 0x0301)
+        0x1fd6 => find_expansion(0x03b9, 0x0342)
+        0x1fd7 => find_expansion(0x03b9, 0x0308, 0x0342)
+        0x1fe2 => find_expansion(0x03c5, 0x0308, 0x0300)
+        0x1fe3 => find_expansion(0x03c5, 0x0308, 0x0301)
+        0x1fe4 => find_expansion(0x03c1, 0x0313)
+        0x1fe6 => find_expansion(0x03c5, 0x0342)
+        0x1fe7 => find_expansion(0x03c5, 0x0308, 0x0342)
+        0x1ff2 => find_expansion(0x1f7c, 0x03b9)
+        0x1ff3 | 0x1ffc => find_expansion(0x03c9, 0x03b9)
+        0x1ff4 => find_expansion(0x03ce, 0x03b9)
+        0x1ff6 => find_expansion(0x03c9, 0x0342)
+        0x1ff7 => find_expansion(0x03c9, 0x0342, 0x03b9)
+        _ => simple_find_fold(c)
+    }
+}

@@ -23,6 +23,7 @@ namespace codevisor
     lightbox: str = ""
     effort: str = ""
     draft: str = ""
+    find: Option<str> = .None
     metal: str = ""
     page: Option<Reply> = .None
     preview: bool = false
@@ -111,6 +112,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
     if frame.bots is .Some(list) {
         if !bot_frame(mut s, list, frame.page) { return false }
     } else if frame.page is .Some(page) && !place_page(mut s, page) { return false }
+    if frame.find is .Some(query) { return find_capture(s, frame, query) }
     if frame.archive is .Some { return prepare_palette(mut s, frame) }
     if is_archive(s) {
         return !frame.palette && !frame.rename && !frame.updates && frame.assets.is_empty() && frame.draft.is_empty() &&
@@ -320,6 +322,12 @@ fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 n
     let scene = frame_scene(frame)
     let reading = Reading {}
     let kind = draw_page(mut reading, mut state, mut scene, mut window)
+    if frame.find is .Some(query) {
+        if !open_frame_find(mut state, mut scene, query) { return 3u8 }
+        let _ = prepare_find_icons(mut state, mut window)
+        kind = draw_page(mut reading, mut state, mut scene, mut window)
+        if !find_presented(state, scene, query) { return 3u8 }
+    }
     if frame.updates && (scene.focused() != updates_done() || scene.rect_of(updates_done()) is .None) { return 3u8 }
     if frame.palette {
         let search = command_search()

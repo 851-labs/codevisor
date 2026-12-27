@@ -1,12 +1,13 @@
 mod archive;
 mod bots;
 mod conversation;
+mod find;
 mod inspector;
 mod palette;
 mod snapshot;
 
 use super::{Content, Desk, Destination, panels::Side};
-use crate::startup::frame::{Frame, FrameOverlay, FramePalette};
+use crate::startup::frame::{Frame, FrameFind, FrameOverlay, FramePalette};
 use anyhow::{Context as _, Result, ensure};
 use desktop_chat::FrameDraft;
 use desktop_core::navigation::{Navigation, Pane, Session, Workspace};
@@ -49,7 +50,7 @@ impl Desk {
         } else if spec.bots {
             self.bots_frame_ready(spec, window, cx)? && self.bot_draft_ready(draft, window, cx)?
         } else {
-            self.frame_content_ready(spec, draft, window, cx)?
+            self.frame_content_ready(spec, draft, overlay, window, cx)?
         };
         let sidebar = spec.sidebar_drawer || self.panels.visible(Side::Sidebar, &self.state);
         if !ready || (sidebar && self.update_fetch.is_some()) {
@@ -87,6 +88,7 @@ impl Desk {
         &mut self,
         spec: &Frame,
         draft: Option<&mut FrameDraft<'_>>,
+        overlay: Option<&FrameOverlay>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<bool> {
@@ -127,6 +129,9 @@ impl Desk {
             self.destination().as_ref() == Some(&target),
             "The selected tab changed during rendering."
         );
+        if let Some(FrameOverlay::Find(find)) = overlay {
+            return self.frame_find_ready(spec, find, &target, window, cx);
+        }
         match self.views.get(&target.pane) {
             Some(Content::Chat(_, view)) if spec.tab.is_some() => view.update(cx, |view, cx| {
                 if spec.info || spec.wants_overlay() || draft.is_some() {

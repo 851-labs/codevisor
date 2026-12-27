@@ -1,5 +1,5 @@
-use super::{Desk, Frame, FrameOverlay, FramePalette, Side};
-use crate::{overlay::Overlay, picker::Palette};
+use super::{Desk, Frame, FrameFind, FrameOverlay, FramePalette, Side};
+use crate::{desk::Command, overlay::Overlay, picker::Palette};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{App, Context, Entity, FocusHandle, Window};
 use gpui_component::WindowExt;
@@ -16,6 +16,10 @@ impl Desk {
             "The worktree cannot open the requested overlay."
         );
         let content = window.focused(cx).context("Missing worktree focus.")?;
+        if spec.wants_find() {
+            self.perform(Command::Find, window, cx);
+            return FrameFind::opened(content, window, cx).map(FrameOverlay::Find);
+        }
         if spec.rename {
             return self
                 .open_frame_rename(content, window, cx)
@@ -41,6 +45,10 @@ impl Desk {
             "The requested overlay is obscured."
         );
         match overlay {
+            FrameOverlay::Find(find) => {
+                ensure!(self.frame_unobscured(window, cx), "Find is obscured.");
+                find.visible(window)
+            }
             FrameOverlay::Palette(palette) => palette.visible(self.overlay.as_ref(), window, cx),
             FrameOverlay::Rename(rename) => {
                 rename.visible(self.overlay.as_ref(), self.workspace(), window, cx)

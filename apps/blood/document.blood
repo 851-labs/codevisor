@@ -42,7 +42,7 @@ fn document_view(s: State, tab: Tab, available: f32, mut v: ui.View<Msg>) {
                 let inset = (available - width) * 0.5
                 v.scroll("preview-${reply.route}", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 28.0) }) { mut v =>
                     let owner = ui.key("preview").child(reply.route)
-                    answer(s, mut v, source, width, reply.route, owner)
+                    answer(s, mut v, source, width, reply.route, owner, .None)
                 }
             } else {
                 source_view(s, reply.route, source, markdown_file(tab), s.reader.line, available, mut v)
@@ -94,7 +94,10 @@ fn source_view(state: State, route: str, source: str, markdown: bool, line: u64,
             v.row_ix(i, ui.Box { gap: 19.0, style }) { mut v =>
                 let number = i + 1
                 v.text_box("number", "${number}", .Fixed(width), .Fixed(16.0), gutter)
-                source_line(mut v, lines[i], highlight, available - width - 37.0, styles)
+                let body = std.num.max(1.0, available - width - 37.0)
+                if state.find.open && state.find.current is .Some(index) && index < state.find.hits.len() && state.find.hits[index].row == i {
+                    marked_source_line(colors, mut v, lines[i], highlight, body, styles, state.find.hits[index].span)
+                } else { source_line(mut v, lines[i], highlight, body, styles) }
             }
         }
     }

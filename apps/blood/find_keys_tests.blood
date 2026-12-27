@@ -1,0 +1,298 @@
+namespace codevisor
+
+priv struct FindKeys {
+    state: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+}
+
+priv fn find_keys(move state: State, width: f32 = 960.0) -> FindKeys {
+    let app = FindKeys { state: move state, scene: ui.Scene.new<Msg>(width, 620.0) }
+    app.step()
+    move app
+}
+
+priv fn FindKeys.step(mut app: FindKeys) {
+    command_step(mut app.state, mut app.scene, mut app.shell)
+    if app.state.menu == .Closed { app.state.commands.origin = app.scene.focused() }
+}
+
+priv fn FindKeys.input(mut app: FindKeys, event: ui.Input) {
+    app.scene.input_with(mut app.state, event, draw, on)
+    app.step()
+}
+
+priv fn FindKeys.dispatch(mut app: FindKeys, move msg: Msg) {
+    ui.dispatch_with(mut app.scene, mut app.state, move msg, draw, on)
+    app.step()
+}
+
+priv fn FindKeys.command(mut app: FindKeys, ch: u32) {
+    app.input(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true } })
+}
+
+priv fn FindKeys.click(mut app: FindKeys, x: f32, y: f32) {
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+}
+
+priv fn FindKeys.click_control(mut app: FindKeys, id: ui.Id) {
+    let .Some(rect) = app.scene.rect_of(id) else { assert false; return }
+    assert rect.w > 0.0 && rect.h > 0.0
+    app.click(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
+}
+
+priv fn chat_find_bar_id() -> ui.Id {
+    content_id().child("main").child("messages").child("find").child("bar")
+}
+
+priv fn file_actions_button() -> ui.Id {
+    content_id().child("main").child("header").child("actions").child("more").child("button")
+}
+
+test "Command F edits the chat query and Escape restores the selected draft text" {
+    let app = find_keys(find_chat_fixture("seed leaf"))
+    let draft = draft_id(app.state.active_draft)
+    app.input(.Focus { id: draft })
+    app.input(.Commit { text: "Draft?" })
+    app.input(.Key { key: .Left, mods: ui.Mods { shift: true } })
+    assert app.state.drafts[0].field.selected() == "?"
+
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true, opt: true } })
+    assert app.scene.focused() == draft && !app.state.find.open
+    app.command('f')
+    assert app.scene.focused() == find_field(false)
+    app.input(.Commit { text: "sead" })
+    app.input(.Key { key: .Left })
+    app.input(.Key { key: .Backspace })
+    app.input(.Key { key: .Char { ch: 'e' } })
+    assert app.state.find.query.value == "seed"
+
+    app.command('f')
+    assert app.state.find.query.selected() == "seed"
+    app.input(.Commit { text: "leaf" })
+    assert app.state.find.query.value == "leaf"
+
+    app.input(.Key { key: .Escape })
+    assert app.scene.rect_of(find_field(false)) is .None
+    assert app.scene.focused() == draft && app.state.drafts[0].field.value() == "Draft?"
+    app.input(.Commit { text: "!" })
+    assert app.state.drafts[0].field.value() == "Draft!"
+}
+
+test "Enter and Command G advance one match and Shift reverses each shortcut" {
+    let app = find_keys(find_chat_fixture("red red red"))
+    let status = chat_find_bar_id().child("status")
+    app.command('f')
+    app.input(.Commit { text: "red" })
+    assert declared_text(app.scene, status) == "1 of 3"
+
+    app.input(.Key { key: .Enter })
+    assert declared_text(app.scene, status) == "2 of 3"
+    app.input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+    assert declared_text(app.scene, status) == "1 of 3"
+    app.input(.Key { key: .Char { ch: 'g' }, mods: ui.Mods { cmd: true, shift: true } })
+    assert declared_text(app.scene, status) == "3 of 3"
+    app.command('g')
+    assert declared_text(app.scene, status) == "1 of 3"
+
+    let draft = draft_id(app.state.active_draft)
+    app.input(.Focus { id: draft })
+    assert app.scene.focused() == draft
+    app.command('g')
+    assert app.scene.focused() == find_field(false)
+    assert declared_text(app.scene, status) == "2 of 3"
+    assert app.state.drafts[0].field.value().is_empty()
+}
+
+test "Command Option F opens both file fields and Escape in Replace restores File Actions" {
+    let app = find_keys(find_file_fixture("red red red"))
+    let origin = file_actions_button()
+    app.input(.Focus { id: origin })
+    assert app.scene.focused() == origin
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true, opt: true } })
+    assert app.scene.focused() == find_field(true)
+    app.input(.Commit { text: "red" })
+    app.click_control(replacement_field())
+    assert app.scene.focused() == replacement_field()
+    app.input(.Commit { text: "blue" })
+    assert app.state.find.query.value == "red" && app.state.find.replacement.value == "blue"
+
+    app.input(.Key { key: .Enter })
+    assert app.scene.focused() == find_field(true) && app.state.find.current == .Some(0)
+    app.input(.Focus { id: replacement_field() })
+    assert app.scene.focused() == replacement_field()
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == origin
+    assert app.scene.rect_of(find_field(true)) is .None
+    assert app.scene.rect_of(replacement_field()) is .None
+}
+
+test "the file disclosure toggles Replace but the read-only action cannot be activated" {
+    let app = find_keys(find_file_fixture("red"))
+    let rows = content_id().child("main").child("find").child("rows")
+    let disclosure = rows.child("query").child("disclosure").child("button")
+    let replace = rows.child("replacement").child("replace")
+    app.command('f')
+    assert app.scene.focused() == find_field(true)
+    assert app.scene.rect_of(replacement_field()) is .None
+    app.input(.Commit { text: "red" })
+
+    app.click_control(disclosure)
+    assert app.scene.a11y.node(disclosure) is .Some(open) && open.flags & ui.EXPANDED != 0
+    assert app.scene.focused() == find_field(true)
+    app.input(.Focus { id: replacement_field() })
+    app.input(.Commit { text: "blue" })
+    assert app.state.find.replacement.value == "blue"
+    assert app.scene.a11y.node(replace) is .Some(button) && button.flags & ui.DISABLED != 0
+    assert app.scene.control(replace) is .None
+    app.input(.Activate { id: replace })
+    assert app.scene.focused() == replacement_field()
+    app.click_control(replace)
+    assert app.state.find.query.selected().is_empty()
+    assert app.state.reader.reply is .Some(page) && page.document == .Some("red")
+
+    app.click_control(disclosure)
+    assert app.scene.a11y.node(disclosure) is .Some(closed) && closed.flags & ui.EXPANDED == 0
+    assert app.scene.focused() == find_field(true)
+    assert app.scene.rect_of(replacement_field()) is .None
+    assert app.scene.rect_of(replace) is .None
+}
+
+test "the chat Find bar blocks clicks on a link beneath its noninteractive area" {
+    let app = find_keys(find_chat_fixture("[Open project notes](notes.md)"), 420.0)
+    app.command('f')
+    let body = history_id("chat").index(0).child("answer").child("body")
+    let link = body.index(0).child("row").child("run-0")
+    let .Some(target) = app.scene.rect_of(link) else { assert false; return }
+    let bar = chat_find_bar_id()
+    let .Some(bounds) = app.scene.rect_of(bar) else { assert false; return }
+    let .Some(field) = app.scene.rect_of(find_field(false)) else { assert false; return }
+    let x = (bounds.x + field.x) * 0.5
+    let y = target.y + target.h * 0.5
+    assert bounds.contains(x, y) && target.contains(x, y)
+
+    app.click(x, y)
+    assert app.state.link_target.is_empty() && app.state.find.open
+
+    app.click_control(bar.child("close").child("button"))
+    assert app.scene.rect_of(bar) is .None
+    app.click(x, y)
+    assert app.state.link_target == "notes.md"
+}
+
+test "Command K routes Find in Chat and Find in File to the corresponding query field" {
+    for source in [false, true] {
+        let state = if source { find_file_fixture("red") } else { find_chat_fixture("red") }
+        let app = find_keys(move state)
+        let origin = if source { file_actions_button() } else { draft_id(app.state.active_draft) }
+        app.input(.Focus { id: origin })
+        assert app.scene.focused() == origin
+
+        app.command('k')
+        assert app.scene.focused() == command_search()
+        let title = if source { "Find in File" } else { "Find in Chat" }
+        app.input(.Commit { text: title.clone() })
+        assert app.state.commands.visible.len() == 1
+        let row = command_id().child("results").child("row-0")
+        assert declared_text(app.scene, row.child("title")) == "${title}…"
+
+        app.input(.Key { key: .Enter })
+        assert app.state.menu == .Closed && app.scene.focused() == find_field(source)
+        app.input(.Commit { text: "red" })
+        assert app.state.find.query.value == "red"
+        app.input(.Key { key: .Escape })
+        assert app.scene.focused() == origin
+    }
+}
+
+test "File Actions blocks Find shortcuts and a queued request until Escape" {
+    let app = find_keys(find_file_fixture("red"))
+    let generation = app.state.generation
+    app.input(.Activate { id: file_actions_button() })
+    assert app.state.menu == .File
+
+    app.command('f')
+    app.command('g')
+    app.input(.Key { key: .Char { ch: 'f' }, mods: ui.Mods { cmd: true, opt: true } })
+    app.dispatch(.Find { generation, action: .Open { replace: false } })
+    assert app.state.menu == .File && !app.state.find.open
+
+    app.input(.Key { key: .Escape })
+    app.command('f')
+    assert app.scene.focused() == find_field(true)
+}
+
+test "the sidebar drawer takes Escape and blocks navigation in the open Find bar" {
+    let width = 420.0f32
+    let app = find_keys(find_chat_fixture("red red red"), width)
+    app.dispatch(.ResizePanels { width })
+    app.command('f')
+    app.input(.Commit { text: "red" })
+    let generation = app.state.generation
+    let status = chat_find_bar_id().child("status")
+    assert declared_text(app.scene, status) == "1 of 3"
+
+    app.command('b')
+    assert app.state.drawer == .Sidebar
+    app.command('g')
+    app.dispatch(.Find { generation, action: .Step { next: true } })
+    app.input(.Key { key: .Escape })
+    assert app.state.drawer == .Closed && app.state.find.open
+    assert declared_text(app.scene, status) == "1 of 3"
+    app.command('g')
+    assert declared_text(app.scene, status) == "2 of 3"
+}
+
+test "a picture modal keeps Find closed until the chat has focus again" {
+    let state = find_chat_fixture("red")
+    let draft = state.active_draft
+    assert attach_card(mut state, draft, photo_file(first_picture()))
+    let app = find_keys(move state)
+    app.dispatch(.Picture { action: .Open { key: first_picture(), delivered: false } })
+    assert app.scene.rect_of(lightbox_id()) is .Some
+
+    app.command('f')
+    app.command('g')
+    assert showing_picture(app.state) && !app.state.find.open
+
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == draft_id(draft)
+    app.command('f')
+    assert app.scene.focused() == find_field(false)
+}
+
+test "Find ignores edits and dismissal from an earlier generation of the same page" {
+    let app = find_keys(find_chat_fixture("red"))
+    app.command('f')
+    assert app.scene.focused() == find_field(false)
+    let generation = app.state.generation
+    let .Some(page) = app.state.reader.reply.clone() else { assert false; return }
+    assert place_page(mut app.state, page)
+    assert app.state.generation != generation
+
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == find_field(false)
+
+    let edit = FindAction.Edit { replacement: false, change: type_change("late") }
+    app.dispatch(.Find { generation, action: move edit })
+    assert app.state.find.query.value.is_empty()
+    app.input(.Commit { text: "red" })
+    assert app.state.find.query.value == "red"
+    app.input(.Key { key: .Escape })
+    assert app.scene.rect_of(find_field(false)) is .None
+}
+
+test "IME preedit stays in the focused query until a composed commit replaces the selection" {
+    let app = find_keys(find_chat_fixture("猫"))
+    app.command('f')
+    app.input(.Commit { text: "cat" })
+    app.command('f')
+    app.input(.Preedit { text: "ねこ", cursor_start: 0u32, cursor_end: 6u32 })
+    assert app.scene.eph.preedit is .Some(mark) && mark.field == find_field(false)
+    assert app.state.find.query.value == "cat"
+    app.input(.Commit { text: "猫", composed: true })
+    assert app.scene.eph.preedit is .None && app.state.find.query.value == "猫"
+    app.command('z')
+    assert app.state.find.query.value == "cat" && app.state.drafts[0].field.value().is_empty()
+}

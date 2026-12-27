@@ -1,0 +1,99 @@
+namespace codevisor
+
+@derive(Copy) struct FindMark {
+    span: FindRange
+    current: bool
+}
+
+fn find_marks(panel: FindPanel, row: Option<u64>, block: u64, part: u64) -> Vec<FindMark> {
+    let .Some(index) = row else { return [] }
+    if !panel.open || panel.hits.is_empty() { return [] }
+    let i = first_hit(panel.hits, index, block, part)
+    let marks = Vec.new<FindMark>()
+    while i < panel.hits.len() {
+        let hit = panel.hits[i]
+        if hit.row != index || hit.block != block || hit.part != part { break }
+        marks.push(FindMark { span: hit.span, current: panel.current == .Some(i) })
+        i += 1
+    }
+    move marks
+}
+
+fn raw_marks(rendered: Vec<FindMark>, spans: Vec<Run>) -> Vec<FindMark> {
+    let marks = Vec.with_capacity<FindMark>(rendered.len())
+    let offset = 0u64
+    let i = 0u64
+    for mark in rendered {
+        let end = mark.span.end
+        while i < spans.len() && mark.span.start >= offset + spans[i].end - spans[i].start {
+            offset += spans[i].end - spans[i].start
+            i += 1
+        }
+        if i >= spans.len() { break }
+        let start = spans[i].start + mark.span.start - offset
+        while i < spans.len() && end > offset + spans[i].end - spans[i].start {
+            offset += spans[i].end - spans[i].start
+            i += 1
+        }
+        if i >= spans.len() { break }
+        let span = FindRange { start, end: spans[i].start + end - offset }
+        marks.push(FindMark { span, current: mark.current })
+    }
+    move marks
+}
+
+priv fn intersecting(marks: Vec<FindMark>, start: u64) -> u64 {
+    let first = 0u64
+    let last = marks.len()
+    while first < last {
+        let mid = first + (last - first) / 2
+        if marks[mid].span.end <= start { first = mid + 1 } else { last = mid }
+    }
+    first
+}
+
+fn current_row(marks: Vec<FindMark>, start: u64, end: u64) -> bool {
+    let i = intersecting(marks, start)
+    while i < marks.len() && marks[i].span.start < end {
+        if marks[i].current && marks[i].span.start >= start { return true }
+        i += 1
+    }
+    false
+}
+
+fn paint_marks(colors: Palette, mut v: ui.View<Msg>, text: str, run: Run, marks: Vec<FindMark>, font: ui.Font, x: f32, pitch: f32, source: bool) {
+    let i = intersecting(marks, run.start)
+    while i < marks.len() && marks[i].span.start < run.end {
+        let mark = marks[i]
+        let start = std.num.max(run.start, mark.span.start)
+        let end = std.num.min(run.end, mark.span.end)
+        let left = v.measure_text(text[run.start..start], font)
+        let right = v.measure_text(text[run.start..end], font)
+        let fill = if source {
+            ui.Color.from_rgb(colors.action, if colors.dark { 0.46 } else { 0.28 })
+        } else if mark.current {
+            ui.Color.from_rgb(if colors.dark { 0xff9f0a } else { 0xff9500 }, if colors.dark { 0.75 } else { 0.85 })
+        } else { ui.Color.from_rgb(if colors.dark { 0xffd60a } else { 0xffcc00 }, if colors.dark { 0.35 } else { 0.5 }) }
+        let inset: f32 = if source { 0.0 } else { 1.0 }
+        let at = ui.Rect { x: x + left - inset, y: 0.0, w: std.num.max(1.0, right - left) + inset * 2.0, h: pitch }
+        let _ = v.paint_rect(ui.PaintRect { at, fill, radius: if source { 0.0 } else { 3.0 } })
+        i += 1
+    }
+}
+
+fn marked_source_line(colors: Palette, mut v: ui.View<Msg>, text: str, markdown: bool, width: f32, styles: SourceStyles, span: FindRange) {
+    let marks: Vec<FindMark> = [FindMark { span, current: true }]
+    let rows = prompt_rows(mut v, text, styles.font, width)
+    v.col("marked", ui.Box {}) { mut v =>
+        for i in 0..rows.len() {
+            let run = rows[i]
+            let b = ui.Box { h: .Fixed(16.0) }
+            let lower = if i == 0 { 0u64 } else { rows[i - 1].end }
+            let group = if current_row(marks, lower, run.end) { v.open_col("current", b) } else { v.open_col_ix(i, b) }
+            paint_marks(colors, mut v, text, run, marks, styles.font, 0.0, 16.0, true)
+            if rows.len() == 1 { source_line(mut v, text, markdown, width, styles) }
+            else { v.text("source", text[run.start..run.end], styles.plain) }
+            v.end(move group)
+        }
+    }
+}
