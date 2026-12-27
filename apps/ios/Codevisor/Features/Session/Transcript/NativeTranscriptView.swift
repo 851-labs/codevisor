@@ -5,7 +5,6 @@ import SwiftUI
 import UIKit
 
 struct NativeTranscriptView: UIViewControllerRepresentable {
-  @Environment(\.hasGlassChatTitle) private var hasGlassChatTitle
   let presentationSurface: TranscriptPresentationSurface
   let input: TranscriptSurfaceInput
   let callbacks: TranscriptSurfaceCallbacks
@@ -24,8 +23,7 @@ struct NativeTranscriptView: UIViewControllerRepresentable {
   }
 
   private func configure(_ container: TranscriptContainerViewController) {
-    container.attach(presentationSurface)?.configure(
-      input, callbacks: callbacks, hidesTopEdgeEffect: hasGlassChatTitle)
+    container.attach(presentationSurface)?.configure(input, callbacks: callbacks)
   }
 
   static func dismantleUIViewController(
