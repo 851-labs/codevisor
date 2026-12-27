@@ -1,0 +1,50 @@
+namespace codevisor
+
+fn chooser_search(s: State, query: str, results: Option<ModelKeys>, mut v: ui.View<Msg>) {
+    let field = v.style(ui.Style { radius: 14.0, bg: .Some(ink(s.colors.search)) })
+    v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: field }) { mut v =>
+        symbol(mut v, "icon", "magnifyingglass", 17.0, 15.0, s.colors.search_icon)
+        let search = v.style(ui.Style {
+            bg: .Some(ui.Color.clear())
+            color: .Some(ink(if query.is_empty() { s.colors.search_hint } else { s.colors.search_text }))
+            caret_ink: .Some(ink(s.colors.accent))
+            pad: ui.Insets { left: 1.0, bottom: 2.0 }
+            font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+        })
+        let spec = ui.FieldSpec { h: .Fixed(18.0), style: search }
+        if results is .Some(rows) {
+            v.field("search", "Search", query, spec, |move text| .Filter { query: move text })
+            model_keys(mut v, s, rows)
+        } else {
+            v.field("search", "Search harnesses", query, spec, |move text| .FilterHarnesses { query: move text })
+        }
+    }
+}
+
+fn sheet_backdrop(colors: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        overlay: true, blocks_input: true
+        bg: .Some(ui.Color.from_rgb(0x000000, if colors.dark { 0.43 } else { 0.18 }))
+    })
+}
+
+fn sheet_button(colors: Palette, key: str, title: str, width: f32, accent: bool, move msg: Msg, mut v: ui.View<Msg>) {
+    let color = if accent { 0xffffff } else { colors.body }
+    let style = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+        color: .Some(ink(color))
+        bg: .Some(ink(if accent { colors.action } else { colors.segment }))
+        radius: 8.0, pad: ui.Insets.zero()
+        hover_bg: .Some(ink(if accent { colors.accent } else { colors.hover }))
+    })
+    v.button_box(key, title, .Fixed(width), .Fixed(26.0), style, move msg)
+}
+
+fn sheet_panel(colors: Palette, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style {
+        overlay: true, blocks_input: true, clip_children: true
+        shadow_alpha: 0.18, shadow_blur: 25.0, shadow_dy: 12.0
+        bg: .Some(ink(colors.toolbar))
+        ..glass(colors, 18.0)
+    })
+}

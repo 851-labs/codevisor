@@ -35,7 +35,7 @@ export async function opening(line, start) {
   }
 }
 
-export async function runReader(program, cwd, input, open, submit, start, favorite) {
+export async function runReader(program, cwd, input, open, { submit, start, favorite, toggle }) {
   const child = spawn(program, ["--reader"], { cwd, stdio: ["pipe", "pipe", "inherit"] })
   const done = once(child, "close")
   const ids = createInterface({ input: child.stdout, crlfDelay: Infinity })
@@ -45,6 +45,12 @@ export async function runReader(program, cwd, input, open, submit, start, favori
   child.stdin.write(input + "\n")
   async function read() {
     for await (const route of ids) {
+      if (route.startsWith("@toggle:")) {
+        const reply = (await toggle?.(route)) ?? { route: "@toggle", ok: false }
+        if (child.stdin.destroyed) break
+        child.stdin.write(JSON.stringify(reply) + "\n")
+        continue
+      }
       if (route.startsWith("@favorite:")) {
         const reply = favorite?.(route) ?? { route: "@favorite", ok: false }
         if (child.stdin.destroyed) break
@@ -62,6 +68,8 @@ export async function runReader(program, cwd, input, open, submit, start, favori
       }
       if (
         route !== "@models" &&
+        route !== "@harnesses" &&
+        route !== "@harness-refresh" &&
         !/^work:[a-z0-9_-]{1,128}:[a-z0-9_-]{1,128}:\d{1,16}$/i.test(route) &&
         !/^(?:(?:file|tree|preview):)?[a-z0-9_-]{1,128}$/i.test(route) &&
         !/^(?:links|media):tree:\d+$/.test(route)

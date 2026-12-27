@@ -1,0 +1,96 @@
+namespace codevisor
+
+fn harness_sheet() -> ui.Id {
+    ui.key("root").child("manage").child("sheet")
+}
+
+fn harness_search() -> ui.Id {
+    harness_sheet().child("filter").child("search")
+}
+
+fn harness_dialog(s: State, mut v: ui.View<Msg>) {
+    let width = std.num.min(v.width() - 32.0, 520.0)
+    let height = std.num.min(v.height() - 32.0, 420.0)
+    let shade = sheet_backdrop(s.colors, mut v)
+    v.col("manage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: shade }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Dismiss)
+        v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .RefreshHarnesses)
+        let panel = sheet_panel(s.colors, mut v)
+        v.col("sheet", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(18.0), gap: 14.0, style: panel }) { mut v =>
+            if s.management.change is .Some(change) {
+                harness_confirmation(s, change, width, mut v)
+                return
+            }
+            v.row("top", ui.Box { h: .Fixed(28.0), align: .Center, gap: 12.0 }) { mut v =>
+                label(mut v, "heading", "Harnesses", 17.0, ui.FACE_SEMIBOLD, s.colors.primary)
+                v.spacer("space", .Fill, .Fill)
+                let busy = s.management.phase == .Loading
+                let reload = IconButton {
+                    title: "Refresh harnesses", glyph: "arrow.clockwise", side: 16.0, face: 14.0
+                    color: if busy { s.colors.disabled_label } else { s.colors.body }
+                    enabled: !busy
+                }
+                icon_button(mut v, "refresh", reload, .RefreshHarnesses)
+                sheet_button(s.colors, "done", "Done", 62.0, true, .Dismiss, mut v)
+            }
+            chooser_search(s, s.management.query, .None, mut v)
+            harness_list(s, width - 38.0, mut v)
+            label(mut v, "note", "Showing the latest report from this machine.", 11.0, ui.FACE_REGULAR, s.colors.muted)
+        }
+    }
+}
+
+priv fn harness_list(s: State, width: f32, mut v: ui.View<Msg>) {
+    let panel = s.management
+    let filtered = Vec.new<u64>()
+    if panel.phase == .Ready {
+        for i in 0..panel.entries.len() {
+            let h = panel.entries[i]
+            if matches(h.name, panel.query) || matches(h.id, panel.query) { filtered.push(i) }
+        }
+    }
+    if filtered.is_empty() {
+        let text = match panel.phase {
+            .Loading => "Loading harnesses…"
+            .Failed => if panel.unconfirmed { "Couldn’t confirm the change. Refresh to check." } else { "Couldn’t load harnesses" }
+            _ => if panel.entries.is_empty() { "No harnesses reported" } else { "No matching harnesses" }
+        }
+        v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+            label(mut v, "message", text, 13.0, ui.FACE_REGULAR, s.colors.muted)
+            if panel.phase == .Failed { sheet_button(s.colors, "retry", "Refresh", 74.0, false, .RefreshHarnesses, mut v) }
+        }
+        return
+    }
+    let surface = v.style(ui.Style { radius: 12.0, bg: .Some(ink(s.colors.surface)), clip_children: true })
+    let clip = v.style(ui.Style { radius: 12.0, clip_children: true })
+    v.scroll("list:${panel.query}", ui.Box { h: .Fill, style: clip }) { mut v =>
+        v.col("rows", ui.Box { style: surface }) { mut v =>
+            for i in 0..filtered.len() {
+                if i != 0 {
+                    let line = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
+                    v.rect("divider-${i}", ui.Box { h: .Fixed(1.0), style: line })
+                }
+                harness_row(s, panel.entries[filtered[i]], width, mut v)
+            }
+        }
+    }
+}
+
+priv fn harness_row(s: State, h: HarnessStatus, width: f32, mut v: ui.View<Msg>) {
+    v.row(h.id, ui.Box { h: .Fixed(54.0), gap: 12.0, pad: ui.Insets.xy(14.0, 0.0), align: .Center }) { mut v =>
+        if harness_index(s, h.id) is .Some(i) {
+            v.image("icon", ui.Size { w: 18.0, h: 18.0 }, s.icons[i])
+        } else { symbol(mut v, "icon", "terminal", 16.0, 18.0, s.colors.muted) }
+        v.col("info", ui.Box { w: .Fill, justify: .Center, gap: 2.0 }) { mut v =>
+            single_line(mut v, "name", h.name, 13.0, width - 148.0, s.colors.body)
+            single_line(mut v, "status", h.status, 11.0, width - 148.0, s.colors.muted)
+        }
+        if h.revision.is_empty() {
+            label(mut v, "enabled", if h.enabled { "On" } else { "Off" }, 12.0, ui.FACE_REGULAR, s.colors.secondary_label)
+        } else {
+            let change = Msg.ChangeHarness { id: h.id.clone(), revision: h.revision.clone() }
+            sheet_button(s.colors, "enabled", if h.enabled { "Disable…" } else { "Enable…" }, 84.0, false, move change, mut v)
+        }
+    }
+}

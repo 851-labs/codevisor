@@ -31,6 +31,9 @@ namespace codevisor
     catalog: Vec<Provider> = []
     favorites: Vec<Favorite> = []
     favorite: bool = false
+    harnesses: Vec<HarnessStatus> = []
+    enabled: Option<bool> = .None
+    revision: str = ""
     waiting: bool = false
     entries: Vec<Tab> = []
     links: Vec<FileLink> = []
@@ -59,7 +62,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
         let route = requests.recv() ?? ""
         if route.is_empty() { break }
         let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" }
-            else if route.starts_with("@favorite:") { "@favorite" } else { route.clone() }
+            else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
         let reply = query(route) ?? Reply { route: move fallback, ok: false }
         let _ = replies.send(move reply)
     }
@@ -84,6 +87,10 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if changing_harness(s) {
+        harness_tick(mut s, requests, replies, tick, mut cmds)
+        if changing_harness(s) { return }
+    }
     if s.favorite is .Some(write) && (write.pending || (!busy_start(s) && s.flight is .None)) &&
         !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
         favorite_tick(mut s, requests, replies, tick, mut cmds)
@@ -109,6 +116,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     }
     pump(mut s.reader, requests, replies, tick, mut cmds)
     finish_catalog(mut s, mut cmds)
+    finish_harnesses(mut s)
     if !s.reader.pending {
         if s.favorite is .Some {
             favorite_tick(mut s, requests, replies, false, mut cmds)

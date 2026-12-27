@@ -1,7 +1,7 @@
 use desktop_ui::{Spinner, choices, column, icon, row, system_icon};
 use gpui::{
-    Context, Div, ElementId, FontWeight, Pixels, Render, Role, Stateful, Window, div, list,
-    prelude::*, px, relative,
+    Context, Div, ElementId, FontWeight, Pixels, Render, Role, SharedString, Stateful, Window, div,
+    list, prelude::*, px, relative,
 };
 use gpui_component::{
     ActiveTheme, Sizable,
@@ -12,8 +12,8 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 
 use super::{
-    ModelPicker, PickerEvent, PickerKind, keys, picker::Discovery, preferences::ModelKey,
-    results::Section,
+    ModelPicker, PickerEvent, PickerKind, choices::Row, keys, picker::Discovery,
+    preferences::ModelKey,
 };
 
 const ROW: f32 = 24.;
@@ -26,7 +26,35 @@ const MAX_WIDTH: f32 = 402.;
 const ROW_PADDING_AND_CHECK: f32 = 68.;
 const STAR_WIDTH: f32 = 22.;
 
+impl Row {
+    pub(super) fn subtitle(&self) -> Option<&str> {
+        if matches!(self.action, PickerEvent::Model(_)) || self.detail.is_empty() {
+            return None;
+        }
+        Some(&self.detail)
+    }
+
+    pub(super) fn accessible_label(&self) -> SharedString {
+        [self.title.as_str(), &self.group, &self.detail]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
+            .into()
+    }
+}
+
 impl super::results::Results {
+    pub(super) fn list_height(&self) -> Pixels {
+        if self.menu.rows.is_empty() {
+            return px(EMPTY_HEIGHT);
+        }
+        let height = ROW * self.menu.rows.len() as f32
+            + HEADING * self.full_heading_count as f32
+            + DIVIDER * self.full_divider_count as f32;
+        px(height.min(MAX_HEIGHT))
+    }
+
     pub(super) fn popup_width(&self, window: &Window) -> Pixels {
         let style = window.text_style();
         let measure = |text: &str, size| {
@@ -38,19 +66,20 @@ impl super::results::Results {
         };
         let limit = (window.viewport_size().width - px(24.)).clamp(px(1.), px(MAX_WIDTH));
         let mut width = px(MIN_WIDTH);
-        for item in &self.visible {
-            let row = &self.menu.rows[item.index];
-            let mut fit = px(ROW_PADDING_AND_CHECK) + measure(&row.title, 13.);
+        let mut last_group = None;
+        for row in &self.menu.rows {
+            let mut text = measure(&row.title, 13.);
+            if let Some(subtitle) = row.subtitle() {
+                text += measure(subtitle, 12.);
+            }
             if row.key.is_some() {
-                fit += px(STAR_WIDTH);
+                if last_group != Some(&row.group) {
+                    text = text.max(measure(&row.group, 13.));
+                    last_group = Some(&row.group);
+                }
+                text += px(STAR_WIDTH);
             }
-            if item.section != Section::Regular {
-                fit += measure(&row.group, 12.);
-            }
-            if !row.detail.is_empty() {
-                fit += measure(&row.detail, 12.);
-            }
-            width = width.max(fit);
+            width = width.max(px(ROW_PADDING_AND_CHECK) + text);
             if width >= limit {
                 return limit;
             }
@@ -111,15 +140,6 @@ impl Render for ModelPicker {
 impl ModelPicker {
     fn list(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let count = self.results.visible.len();
-        let total = self.results.menu.rows.len();
-        let heading_count = self.results.full_heading_count;
-        let height = if total == 0 {
-            EMPTY_HEIGHT
-        } else {
-            ROW * total as f32
-                + HEADING * heading_count as f32
-                + DIVIDER * heading_count.saturating_sub(1) as f32
-        };
         let list = list(
             self.scroll.clone(),
             cx.processor(|this, index, _, cx| this.item(index, cx).into_any_element()),
@@ -138,7 +158,7 @@ impl ModelPicker {
             .aria_value(format!("{count} results"))
             .relative()
             .w_full()
-            .h(px(height.min(MAX_HEIGHT)))
+            .h(self.results.list_height())
             .min_h_0()
             .overflow_hidden()
             .justify_center()
@@ -159,21 +179,11 @@ impl ModelPicker {
         let Some(entry) = self.results.row(index) else {
             return div();
         };
-        let section = self.results.visible[index].section;
-        let source = match section {
-            Section::Regular => entry.detail.clone(),
-            _ if entry.detail.is_empty() => entry.group.clone(),
-            _ => format!("{} · {}", entry.group, entry.detail),
-        };
-        let favorite = section == Section::Favorite;
+        let favorite = self.results.visible[index].favorite;
         let active = self.results.index() == Some(index);
-        let label = [entry.title.as_str(), &entry.group, &entry.detail]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let label = entry.accessible_label();
         let option = self
-            .option(index, label, cx)
+            .option(index, label.clone(), cx)
             .aria_selected(entry.selected)
             .aria_value(if favorite { "Favorite" } else { "" })
             .child(div().w(px(14.)).flex_none().when(entry.selected, |d| {
@@ -186,14 +196,14 @@ impl ModelPicker {
             }))
             .child(div().min_w_0().truncate().child(entry.title.clone()))
             .child(div().flex_1())
-            .when(!source.is_empty(), |d| {
+            .when_some(entry.subtitle(), |d, subtitle| {
                 d.child(
                     div()
                         .max_w(relative(0.44))
                         .truncate()
                         .text_size(px(12.))
                         .text_color(cx.theme().muted_foreground)
-                        .child(source),
+                        .child(subtitle.to_owned()),
                 )
             });
         let option = if let Some(key) = &entry.key {
@@ -207,7 +217,7 @@ impl ModelPicker {
             option
                 .child(
                     self.star(key.clone(), active, image, action, cx)
-                        .aria_description(format!("{}, {}", entry.title, entry.group)),
+                        .aria_description(label),
                 )
                 .context_menu(move |menu, _, _| {
                     let weak = weak.clone();
@@ -222,18 +232,18 @@ impl ModelPicker {
         };
         column()
             .w_full()
+            .when(self.results.divider(index), |d| {
+                d.child(
+                    div()
+                        .h(px(DIVIDER))
+                        .pl(px(31.))
+                        .pr(px(11.))
+                        .py(px(5.))
+                        .child(div().h(px(1.)).bg(cx.theme().foreground.opacity(0.12))),
+                )
+            })
             .when_some(self.results.heading(index), |d, heading| {
-                d.when(index > 0, |d| {
-                    d.child(
-                        div()
-                            .h(px(DIVIDER))
-                            .pl(px(31.))
-                            .pr(px(11.))
-                            .py(px(5.))
-                            .child(div().h(px(1.)).bg(cx.theme().foreground.opacity(0.12))),
-                    )
-                })
-                .child(
+                d.child(
                     div()
                         .h(px(HEADING))
                         .pl(px(31.))
@@ -248,7 +258,7 @@ impl ModelPicker {
             .child(option)
     }
 
-    fn option(&self, index: usize, label: String, cx: &Context<Self>) -> Stateful<Div> {
+    fn option(&self, index: usize, label: SharedString, cx: &Context<Self>) -> Stateful<Div> {
         let active = self.results.index() == Some(index);
         let action = self.results.action(index);
         let id = match self.results.row(index).map(|row| &row.action) {

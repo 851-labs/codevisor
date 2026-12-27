@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(Copy, Eq) enum Menu { Closed, Projects, Models, Effort, File }
+@derive(Copy, Eq) enum Menu { Closed, Projects, Models, Effort, File, Harnesses }
 @derive(Copy, Eq) struct Choice { provider: u64, model: u64 }
 @derive(std.Json) struct Provider {
     id: str
@@ -15,7 +15,7 @@ namespace codevisor
 @derive(Copy, Eq) enum Discovery { Offline, Idle, Loading, Ready, Failed }
 
 fn check_models(mut s: State) {
-    if s.menu != .Models || s.bots || s.workspace is .Some { return }
+    if (s.menu != .Models && s.model_hint is .None) || s.bots || s.workspace is .Some { return }
     if s.discovery == .Offline || s.discovery == .Ready || !s.reader.wanted.is_empty() { return }
     s.discovery = .Loading
     s.reader.wanted = "@models"
@@ -30,7 +30,7 @@ fn finish_catalog(mut s: State, mut cmds: ui.Cmds<Msg>) {
     } else if reply.waiting {
         cmds.after(std.time.millis(160), .CheckModels)
     } else {
-        s.navigation.catalog = reply.catalog.clone()
+        replace_catalog(mut s, reply.catalog)
         s.discovery = .Ready
         highlight_model(mut s, .None)
     }
@@ -129,14 +129,8 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
     let panel = picker_panel(s.colors, mut v, 14.0)
     let rows = ordered_models(s.navigation, s.query)
     let results = rows.choices
-    v.col("models", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets { left: 4.0, right: 6.0, top: 6.0, bottom: 4.0 }, style: panel }) { mut v =>
-        let field = v.style(ui.Style { radius: 14.0, bg: .Some(ink(s.colors.search)) })
-        v.row("filter", ui.Box { h: .Fixed(28.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(8.0, 0.0), style: field }) { mut v =>
-            symbol(mut v, "icon", "magnifyingglass", 15.0, 15.0, s.colors.search_icon)
-            let search = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ink(if s.query.is_empty() { s.colors.search_hint } else { s.colors.search_text })), caret_ink: .Some(ink(s.colors.accent)), pad: ui.Insets.zero(), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-            v.field("search", "Search", s.query, ui.FieldSpec { h: .Fixed(16.0), style: search }, |move query| .Filter { query: move query })
-            model_keys(mut v, s, rows)
-        }
+    v.col("models", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets { left: 5.0, right: 5.0, top: 6.0, bottom: 4.0 }, style: panel }) { mut v =>
+        chooser_search(s, s.query, .Some(ModelKeys { active: rows.active(s), count: results.len() }), mut v)
         v.spacer("before", .Fill, .Fixed(4.0))
         if s.navigation.favorite_error {
             v.row("error", ui.Box { h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
@@ -144,7 +138,7 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
             }
         }
         if results.is_empty() {
-            v.row("empty", ui.Box { h: .Fixed(52.0), justify: .Center, align: .Center }) { mut v =>
+            v.row("empty", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
                 let hint = match s.discovery {
                     .Loading => "Loading models…"
                     .Failed => "Reopen to retry loading models"
@@ -167,6 +161,7 @@ fn model_menu(s: State, height: f32, width: f32, mut v: ui.View<Msg>) {
                 }
             }
         }
+        if s.navigation.has_harnesses { harness_footer(s, rows.choices.len(), mut v) }
     }
 }
 

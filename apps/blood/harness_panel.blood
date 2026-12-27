@@ -1,0 +1,115 @@
+namespace codevisor
+
+@derive(std.Json) struct HarnessStatus {
+    id: str
+    name: str
+    enabled: bool
+    installed: bool
+    status: str
+    ready: bool
+    revision: str = ""
+}
+
+struct HarnessPanel {
+    phase: Discovery = .Idle
+    query: str = ""
+    entries: Vec<HarnessStatus> = []
+    unconfirmed: bool = false
+    change: Option<HarnessChange> = .None
+}
+
+struct ModelHint { harness: str, model: str, effort: str }
+
+fn harness_action(msg: Msg) -> bool {
+    match msg {
+        .Dismiss | .Poll | .RefreshHarnesses | .ChangeHarness { .. } | .ConfirmHarness { .. } | .FilterHarnesses { .. } => true
+        _ => false
+    }
+}
+
+fn take_catalog(mut s: State) {
+    if s.model is .Some(choice) {
+        let p = s.navigation.catalog[choice.provider]
+        let value = if s.effort is .Some(index) && index < p.efforts.len() { p.efforts[index].id.clone() } else { "" }
+        s.model_hint = .Some(ModelHint { harness: p.id.clone(), model: p.models[choice.model].id.clone(), effort: move value })
+    }
+    s.navigation.catalog = []
+    s.model = .None
+    s.effort = .None
+    s.discovery = .Idle
+}
+
+fn replace_catalog(mut s: State, catalog: Vec<Provider>) {
+    if s.model is .Some { take_catalog(mut s) }
+    s.navigation.catalog = catalog.clone()
+    let .Some(saved) = std.mem.replace(mut s.model_hint, .None) else { return }
+    for i in 0..catalog.len() {
+        let p = catalog[i]
+        if p.id != saved.harness { continue }
+        for j in 0..p.models.len() {
+            if p.models[j].id != saved.model { continue }
+            select_model(mut s, Choice { provider: i, model: j })
+            for k in 0..p.efforts.len() {
+                if p.efforts[k].id == saved.effort { s.effort = .Some(k); break }
+            }
+            return
+        }
+    }
+}
+
+fn manage_harnesses(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Models || !s.navigation.has_harnesses || s.workspace is .Some || s.bots || s.opening is .Some { return }
+    s.menu = .Harnesses
+    s.picker = Picker {}
+    s.management = HarnessPanel { phase: .Loading }
+    if s.discovery == .Loading { s.discovery = .Idle }
+    s.reader = Reader { wanted: "@harnesses", pending: s.reader.pending, superseded: s.reader.pending }
+    cmds.focus(harness_search())
+}
+
+fn refresh_harnesses(mut s: State) {
+    if s.menu != .Harnesses || s.management.phase == .Loading || !s.navigation.has_harnesses || s.management.change is .Some { return }
+    s.management.unconfirmed = false
+    s.management.phase = .Loading
+    s.reader = Reader { wanted: "@harness-refresh", pending: s.reader.pending, superseded: s.reader.pending }
+    take_catalog(mut s)
+}
+
+fn finish_harnesses(mut s: State) {
+    if s.menu != .Harnesses || (s.reader.wanted != "@harnesses" && s.reader.wanted != "@harness-refresh") { return }
+    let .Some(reply) = s.reader.reply else { return }
+    if reply.route == s.reader.wanted && reply.ok {
+        s.management.entries = reply.harnesses.clone()
+        s.management.phase = .Ready
+    } else {
+        s.management.phase = .Failed
+    }
+    s.reader = Reader {}
+}
+
+fn leave_harnesses(mut s: State, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.management.change is .Some {
+        if !changing_harness(s) {
+            s.management.change = .None
+            cmds.focus(harness_search())
+        }
+        return false
+    }
+    s.reader = Reader { pending: s.reader.pending, superseded: s.reader.pending }
+    s.management = HarnessPanel {}
+    if s.model_hint is .Some { check_models(mut s) }
+    true
+}
+
+fn harness_footer(s: State, index: u64, mut v: ui.View<Msg>) {
+    v.spacer("list-end", .Fill, .Fixed(4.0))
+    let line = v.style(ui.Style { bg: .Some(ink(s.colors.separator)) })
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: line })
+    v.spacer("bottom-gap", .Fill, .Fixed(4.0))
+    let item = selection(s.colors, mut v, s.picker.active == .Some(index))
+    v.row("manage", ui.Box { h: .Fixed(24.0), align: .Center, pad: ui.Insets { left: 31.0 }, style: item }) { mut v =>
+        v.on_click(.ManageHarnesses)
+        v.describe_click_label("Manage Harnesses…")
+        label(mut v, "title", "Manage Harnesses…", 13.0, ui.FACE_REGULAR, s.colors.title)
+    }
+}

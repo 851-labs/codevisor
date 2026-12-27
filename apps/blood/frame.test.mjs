@@ -79,6 +79,31 @@ test("frame drafts require explicit bounded UTF-8 input and an editable destinat
   )
 })
 
+test("Harnesses frames request only the verified local reports and reject other surfaces", async () => {
+  const args = { ...values, worktree: true, harnesses: [true] }
+  const report = { route: "@harnesses", ok: true, harnesses: [] }
+  const reads = []
+  const frame = await frameData(args, navigation, (name) => {
+    reads.push(name)
+    return report
+  })
+  assert.deepEqual(reads, ["@harnesses"])
+  assert.equal(frame.harnesses, report)
+  for (const change of [
+    { tab: "tab" },
+    { models: true },
+    { preview: true },
+    { worktree: false },
+    { harnesses: [true, true] }
+  ])
+    await assert.rejects(frameData({ ...args, ...change }, navigation, assert.fail), /--harnesses/)
+  for (const change of [{ route: "@models" }, { ok: false }, { harnesses: null }])
+    await assert.rejects(
+      frameData(args, navigation, () => ({ ...report, ...change })),
+      /unavailable/
+    )
+})
+
 test("a visible model chooser uses live worktree choices and leaves a fresh draft unselected", async () => {
   const args = { ...values, worktree: true, models: true }
   const catalog = [{ id: "gardener", models: [{ id: "rose" }] }]

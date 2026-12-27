@@ -70,6 +70,8 @@ For matching New Chat frames in both clients, pass `--harness <id> --model <id>`
 
 Add `--models` to open the model picker on a New Chat frame. The renderer waits for discovery and checks that the selected option or first available row is visible. You can combine it with a draft or a model choice.
 
+In the app, starred models appear first. Other models keep their provider order. Type `is:recent` in the search field to find recently selected models, optionally followed by a model name.
+
 To exercise draft layout, pipe up to 16 KiB of UTF-8 text to `frame --draft-stdin` with New Chat or an open local chat. The renderer fills the existing composer and waits for its layout. It does not submit the draft. A capture includes the visible draft text.
 
 ```sh

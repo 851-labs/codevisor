@@ -6,30 +6,24 @@ use icu_properties::{CodePointSetData, props::Diacritic};
 use crate::navigation::{Cursor, Move, Navigation};
 
 use super::{
-    PickerEvent, PickerMenu,
+    PickerEvent, PickerKind, PickerMenu,
     choices::Row,
     preferences::{ModelKey, Saved},
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Section {
-    Favorite,
-    Recent,
-    Regular,
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct Item {
     pub index: usize,
-    pub section: Section,
+    pub favorite: bool,
+    recent: bool,
 }
 
 pub(super) struct Results {
     pub menu: PickerMenu,
-    browsing: Vec<Item>,
-    searching: Option<Vec<Item>>,
+    ordered: Vec<Item>,
     pub visible: Vec<Item>,
     pub full_heading_count: usize,
+    pub full_divider_count: usize,
     query: String,
     cursor: Cursor,
     pub star_focused: bool,
@@ -39,10 +33,10 @@ impl Results {
     pub fn new(menu: PickerMenu, prefs: &Saved) -> Self {
         let mut results = Self {
             menu,
-            browsing: Vec::new(),
-            searching: None,
+            ordered: Vec::new(),
             visible: Vec::new(),
             full_heading_count: 0,
+            full_divider_count: 0,
             query: String::new(),
             cursor: Cursor::default(),
             star_focused: false,
@@ -58,16 +52,8 @@ impl Results {
             .copied();
         let footer = self.footer_active();
         let old_menu = menu.map(|menu| std::mem::replace(&mut self.menu, menu));
-        self.browsing = self.menu.ordered(&prefs.favorites, &prefs.recent);
-        self.searching = self
-            .browsing
-            .iter()
-            .any(|item| item.section == Section::Recent)
-            .then(|| self.menu.ordered(&prefs.favorites, &[]));
-        self.full_heading_count = self.heading_count(&self.browsing);
-        if let Some(order) = &self.searching {
-            self.full_heading_count = self.full_heading_count.max(self.heading_count(order));
-        }
+        self.ordered = self.menu.ordered(prefs);
+        self.measure_sections();
         self.filter();
 
         if footer && self.has_footer() {
@@ -96,16 +82,20 @@ impl Results {
         self.visible.clear();
         self.cursor.reset();
         if self.query.is_empty() {
-            self.visible.extend_from_slice(&self.browsing);
+            self.visible.extend_from_slice(&self.ordered);
             return;
         }
         let query = fold(&self.query);
         let terms: Vec<_> = query.split_whitespace().collect();
-        let order = self.searching.as_ref().unwrap_or(&self.browsing);
-        self.visible.extend(order.iter().copied().filter(|item| {
-            let row = &self.menu.rows[item.index];
-            terms.iter().all(|term| row.search.contains(term))
-        }));
+        let models = self.menu.kind == PickerKind::Models;
+        self.visible
+            .extend(self.ordered.iter().copied().filter(|item| {
+                let row = &self.menu.rows[item.index];
+                terms.iter().all(|&term| match term {
+                    "is:recent" if models => item.recent,
+                    _ => row.search.contains(term),
+                })
+            }));
         self.cursor
             .reconcile(Navigation::Menu, self.visible.len(), true);
     }
@@ -177,31 +167,29 @@ impl Results {
     }
 
     pub fn heading(&self, index: usize) -> Option<&str> {
-        self.heading_in(&self.visible, index)
-    }
-
-    fn heading_count(&self, items: &[Item]) -> usize {
-        (0..items.len())
-            .filter(|&index| self.heading_in(items, index).is_some())
-            .count()
-    }
-
-    fn heading_in(&self, items: &[Item], index: usize) -> Option<&str> {
-        let item = items.get(index)?;
-        let row = &self.menu.rows[item.index];
-        if index > 0 {
-            let prev = items[index - 1];
-            let same_group =
-                item.section != Section::Regular || self.menu.rows[prev.index].same_group(row);
-            if prev.section == item.section && same_group {
-                return None;
-            }
+        let item = self.visible.get(index)?;
+        if index > 0 && !self.divider(index) {
+            return None;
         }
-        Some(match item.section {
-            Section::Favorite => "Favorites",
-            Section::Recent => "Recent",
-            Section::Regular => &row.group,
-        })
+        self.menu.heading(item)
+    }
+
+    pub fn divider(&self, index: usize) -> bool {
+        index > 0
+            && index < self.visible.len()
+            && !self
+                .menu
+                .same_section(&self.visible[index - 1], &self.visible[index])
+    }
+
+    fn measure_sections(&mut self) {
+        self.full_heading_count = 0;
+        self.full_divider_count = 0;
+        let sections = self.ordered.chunk_by(|a, b| self.menu.same_section(a, b));
+        for (index, section) in sections.enumerate() {
+            self.full_heading_count += usize::from(self.menu.heading(&section[0]).is_some());
+            self.full_divider_count += usize::from(index > 0);
+        }
     }
 
     fn count(&self) -> usize {
@@ -210,32 +198,43 @@ impl Results {
 }
 
 impl PickerMenu {
-    fn ordered(&self, favorites: &[ModelKey], recent: &[ModelKey]) -> Vec<Item> {
+    fn same_section(&self, a: &Item, b: &Item) -> bool {
+        if a.favorite || b.favorite {
+            return a.favorite && b.favorite;
+        }
+        self.rows[a.index].same_group(&self.rows[b.index])
+    }
+
+    fn heading(&self, item: &Item) -> Option<&str> {
+        let group = &self.rows[item.index].group;
+        (!item.favorite && !group.is_empty()).then_some(group.as_str())
+    }
+
+    fn ordered(&self, prefs: &Saved) -> Vec<Item> {
         let mut ranks = HashMap::new();
-        for (section, keys) in [(Section::Favorite, favorites), (Section::Recent, recent)] {
-            for (rank, key) in keys.iter().enumerate() {
-                ranks.entry(key).or_insert((section, rank));
-            }
+        for (rank, key) in prefs.favorites.iter().enumerate() {
+            ranks.entry(key).or_insert(rank);
         }
         let mut promoted = Vec::new();
         let mut rows = Vec::with_capacity(self.rows.len());
         for (index, row) in self.rows.iter().enumerate() {
-            if let Some(&(section, rank)) = row.key.as_ref().and_then(|key| ranks.get(key)) {
-                promoted.push((section, rank, index));
+            let rank = row.key.as_ref().and_then(|key| ranks.get(key));
+            let item = Item {
+                index,
+                favorite: rank.is_some(),
+                recent: row
+                    .key
+                    .as_ref()
+                    .is_some_and(|key| prefs.recent.contains(key)),
+            };
+            if let Some(&rank) = rank {
+                promoted.push((rank, item));
             } else {
-                rows.push(Item {
-                    index,
-                    section: Section::Regular,
-                });
+                rows.push(item);
             }
         }
-        promoted.sort_unstable();
-        rows.splice(
-            0..0,
-            promoted
-                .into_iter()
-                .map(|(section, _, index)| Item { index, section }),
-        );
+        promoted.sort_by_key(|(rank, _)| *rank);
+        rows.splice(0..0, promoted.into_iter().map(|(_, item)| item));
         rows
     }
 }

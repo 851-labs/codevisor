@@ -31,6 +31,7 @@ namespace codevisor
     favorites: Vec<Favorite> = []
     can_favorite: bool = false
     favorite_error: bool = false
+    has_harnesses: bool = false
     checkout: str = ""
     launch: str = ""
     machine: str = ""

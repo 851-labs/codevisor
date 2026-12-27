@@ -28,6 +28,7 @@ if (command === "run")
     light: { type: "boolean" },
     dark: frameOptions.dark,
     live: { type: "boolean" },
+    "manage-harnesses": { type: "boolean" },
     tab: frameOptions.tab,
     harness: frameOptions.harness,
     model: frameOptions.model,
@@ -35,6 +36,8 @@ if (command === "run")
   })
 const { values } = parseArgs({ args: options, options: flags })
 if (values.light && values.dark) throw new Error("Choose either --light or --dark.")
+if (values["manage-harnesses"] && !values.worktree)
+  throw new Error("Use --manage-harnesses only with --worktree.")
 if (command === "run" && (values.live || values.tab !== undefined) && !values.worktree)
   throw new Error("Use --worktree to open a chat or enable live sends.")
 const repo = resolve(cwd, "../..")
@@ -105,7 +108,10 @@ if (["check", "test", "lint"].includes(command)) {
     const started = performance.now()
     let client
     if (values.worktree)
-      client = await worktree(repo, { live: command === "run" && values.live === true })
+      client = await worktree(repo, {
+        live: command === "run" && values.live === true,
+        manageHarnesses: command === "run" && values["manage-harnesses"] === true
+      })
     try {
       const snapshot = client?.snapshot ?? { workspaces: [] }
       const picker = client && pickerSettings(modelFavorites(repo), command === "run")
@@ -152,7 +158,12 @@ if (["check", "test", "lint"].includes(command)) {
         await selectModel(values, launchOptions, open)
         const input = launchPacket(launchOptions, metal)
         if (client)
-          await runReader(binary, cwd, input, open, client.submit, client.start, picker.change)
+          await runReader(binary, cwd, input, open, {
+            submit: client.submit,
+            start: client.start,
+            favorite: picker.change,
+            toggle: client.toggle
+          })
         else run(binary, ["--snapshot"], input)
       }
     } finally {
