@@ -81,6 +81,7 @@ struct State {
     flight: Option<Flight> = .None
     generation: u64 = 0
     navigation: Navigation = Navigation {}
+    visits: SidebarHistory = SidebarHistory {}
     icons: Vec<ui.ImageId> = []
     files: Vec<ui.ImageId> = []
     folder: ui.ImageId = ui.ImageId.none()

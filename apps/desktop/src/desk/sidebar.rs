@@ -40,6 +40,7 @@ use gpui::{Context, Div, FontWeight, Role, div, prelude::*, px, rgb};
 use gpui_component::{ActiveTheme, menu::ContextMenuExt};
 use gpui_kit_assets::IconName;
 use tabs::TabIndex;
+pub(super) use tabs::visible_side_tab;
 
 impl Desk {
     pub(super) fn sidebar(

@@ -73,7 +73,7 @@ fn projected_change(line: DraftLine, selection: ui.FieldSelection, move change: 
 
 fn bind_editor_keys(mut v: ui.View<Msg>, p: Prompt, line: DraftLine) {
     let cmd = ui.Mods { cmd: true }
-    mode_keys(mut v, true)
+    workspace_keys(mut v, true)
     v.on_key(.Enter, ui.Mods { shift: true }, .DraftKey { line, key: .Insert { text: "\n" } })
     v.on_key(.Enter, ui.Mods { opt: true }, .DraftKey { line, key: .Insert { text: "\n" } })
     v.on_key(.Char { ch: 'v' }, cmd, .PasteDraft { line })

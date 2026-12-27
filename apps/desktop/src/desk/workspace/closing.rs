@@ -277,25 +277,16 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.nav.pane(&original.id) else {
+        let Some((pane, closed)) = ClosedPane::deleted_file(self, &original, cx) else {
             return;
         };
-        let Some(ws) = self.nav.workspace(&pane.workspace_id) else {
-            return;
-        };
-        if !can_close(ws, &original, pane)
-            || !matches!(pane.pane_type.as_str(), "file" | "markdown")
-        {
-            return;
-        }
-        let pane = pane.clone();
         if self.client.is_runner() {
-            if ws.server_id == self.machine.id && self.close_runner_pane(&pane, None, cx) {
+            if self.close_runner_pane(&pane, Some(closed), cx) {
                 self.finish_close(window, cx);
             }
             return;
         }
-        self.close_server_pane(pane, None, None, window, cx);
+        self.close_server_pane(pane, None, Some(closed), window, cx);
     }
 
     pub(super) fn close_server_pane(
@@ -354,16 +345,7 @@ impl Desk {
                     this.notice =
                         Some("The pane closed. Check the chat to see whether the agent is still working.".into());
                 }
-                if this.nav.pane(&pane.id).is_some_and(|current| {
-                    this.nav
-                        .workspace(&pane.workspace_id)
-                        .is_none_or(|ws| {
-                            !can_close(ws, &pane, current)
-                                && !closed.as_ref().is_some_and(|saved| {
-                                    saved.promoted_during_close(ws, current, &this.machine.id)
-                                })
-                        })
-                }) {
+                if !this.accepts_server_close(&pane, closed.as_ref()) {
                     this.refresh();
                     return;
                 }
@@ -377,7 +359,23 @@ impl Desk {
         )
         .detach();
     }
+
+    fn accepts_server_close(&self, pane: &Pane, closed: Option<&ClosedPane>) -> bool {
+        if closed.is_some_and(|saved| !saved.accepts_file_close(self)) {
+            return false;
+        }
+        let Some(current) = self.nav.pane(&pane.id) else {
+            return true;
+        };
+        let Some(ws) = self.nav.workspace(&pane.workspace_id) else {
+            return false;
+        };
+        can_close(ws, pane, current)
+            || closed
+                .is_some_and(|saved| saved.promoted_during_close(ws, current, &self.machine.id))
+    }
 }
+
 pub(super) fn can_close(
     ws: &desktop_core::navigation::Workspace,
     original: &Pane,
@@ -386,7 +384,11 @@ pub(super) fn can_close(
     !ws.is_archived
         && !is_primary(ws, current)
         && ws.id == current.workspace_id
-        && current.resource_kind == original.resource_kind
+        && same_pane(original, current)
+}
+
+pub(super) fn same_pane(original: &Pane, current: &Pane) -> bool {
+    current.resource_kind == original.resource_kind
         && current.resource_server_id == original.resource_server_id
         && current.workspace_id == original.workspace_id
         && current.id == original.id

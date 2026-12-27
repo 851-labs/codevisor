@@ -1,0 +1,59 @@
+namespace codevisor
+
+priv const HISTORY_LIMIT: u64 = 100
+
+struct Visit {
+    workspace: str
+    tab: Option<str> = .None
+}
+
+struct SidebarHistory {
+    items: Vec<Visit> = []
+    through: u64 = 0
+    away: bool = false
+}
+
+fn record_destination(mut s: State) {
+    if !s.bots && s.workspace is .Some(i) {
+        let w = s.navigation.workspaces[i]
+        let tab: Option<str> = if s.tab is .Some(j) { .Some(w.tabs[j].id.clone()) } else { .None }
+        s.visits.visit(Visit { workspace: w.id.clone(), tab: move tab })
+    } else {
+        s.visits.leave()
+    }
+}
+
+fn SidebarHistory.leave(mut h: SidebarHistory) {
+    h.items.truncate(h.through)
+    h.away = true
+}
+
+fn SidebarHistory.visit(mut h: SidebarHistory, move item: Visit) {
+    h.away = false
+    if h.through > 0 && h.items[h.through - 1].workspace == item.workspace {
+        h.items[h.through - 1] = move item
+        return
+    }
+    h.items.truncate(h.through)
+    if h.through == HISTORY_LIMIT {
+        let _ = h.items.remove(0) ?? Visit { workspace: "" }
+    }
+    h.items.push(move item)
+    h.through = h.items.len()
+}
+
+fn SidebarHistory.revisit(mut h: SidebarHistory, navigation: Navigation, next: bool) -> Option<Stop> {
+    if h.through == 0 || (h.away && next) { return .None }
+    let i = if h.away || next { h.through } else { h.through - 1 }
+    while (next && i < h.items.len()) || (!next && i > 0) {
+        if !next { i -= 1 }
+        let item = h.items[i]
+        if workspace_stop(navigation, item.workspace, item.tab, true) is .Some(stop) {
+            h.through = i + 1
+            h.away = false
+            return .Some(stop)
+        }
+        if next { i += 1 }
+    }
+    .None
+}

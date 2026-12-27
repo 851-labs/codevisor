@@ -1,12 +1,15 @@
 use super::{Desk, activity::ActivityIndex};
-use crate::layout::{Layout, Tree};
+use crate::{
+    desk::workspace::is_primary,
+    layout::{Layout, Tree},
+};
 use desktop_core::navigation::{Navigation, Pane, Session, Workspace};
 use std::collections::HashMap;
 
 pub(super) struct TabIndex<'a> {
     panes: HashMap<&'a str, &'a Pane>,
     projects: HashMap<&'a str, &'a str>,
-    chats: HashMap<(&'a str, &'a str), &'a Pane>,
+    chats: HashMap<&'a str, Vec<&'a Pane>>,
     pub activity: ActivityIndex<'a>,
 }
 
@@ -20,6 +23,47 @@ pub(super) struct WorkspaceTabs<'a> {
     pub main: Option<&'a Pane>,
     pub project: &'a str,
     pub side: Vec<SidebarTab<'a>>,
+}
+
+pub(in crate::desk) fn visible_side_tab<'a>(
+    ws: &Workspace,
+    tab: &Tree,
+    panes: &HashMap<&str, &Pane>,
+    session: impl Fn(&str) -> Option<&'a Session>,
+) -> bool {
+    tab.any_pane(&|id| {
+        panes
+            .get(id)
+            .is_none_or(|pane| !agent_chat(ws, pane, &session))
+    })
+}
+
+fn agent_chat<'a>(
+    ws: &Workspace,
+    pane: &Pane,
+    session: &impl Fn(&str) -> Option<&'a Session>,
+) -> bool {
+    if pane.workspace_id != ws.id
+        || pane
+            .resource_server_id
+            .as_deref()
+            .is_some_and(|id| id != ws.server_id)
+    {
+        return false;
+    }
+    let Some(chat) = pane.session_id().and_then(session) else {
+        return false;
+    };
+    chat.created_by_agent_id.is_some()
+        && !chat.is_detached
+        && chat
+            .server_id
+            .as_deref()
+            .is_none_or(|id| id == ws.server_id)
+        && chat
+            .workspace_id
+            .as_deref()
+            .is_none_or(|id| id.eq_ignore_ascii_case(&ws.id))
 }
 
 impl Desk {
@@ -55,18 +99,25 @@ impl WorkspaceTabs<'_> {
 
 impl<'a> TabIndex<'a> {
     pub fn new(nav: &'a Navigation) -> Self {
+        let mut panes = HashMap::with_capacity(nav.panes.len());
+        let mut chats = HashMap::<_, Vec<_>>::new();
+        for pane in &nav.panes {
+            panes.insert(pane.id.as_str(), pane);
+            if pane.session_id().is_some() {
+                chats
+                    .entry(pane.workspace_id.as_str())
+                    .or_default()
+                    .push(pane);
+            }
+        }
         Self {
             projects: nav
                 .projects
                 .iter()
                 .map(|p| (p.id.as_str(), p.name.as_str()))
                 .collect(),
-            panes: nav.panes.iter().map(|p| (p.id.as_str(), p)).collect(),
-            chats: nav
-                .panes
-                .iter()
-                .filter_map(|p| Some(((p.workspace_id.as_str(), p.session_id()?), p)))
-                .collect(),
+            panes,
+            chats,
             activity: ActivityIndex::new(nav),
         }
     }
@@ -75,22 +126,13 @@ impl<'a> TabIndex<'a> {
         self.activity.session(server, id)
     }
 
-    fn agent_chat(&self, server: &str, id: &str) -> bool {
-        self.panes
-            .get(id)
-            .filter(|p| {
-                p.resource_server_id
-                    .as_deref()
-                    .is_none_or(|id| id == server)
-            })
-            .and_then(|p| p.session_id())
-            .and_then(|id| self.session(server, id))
-            .is_some_and(|s| s.created_by_agent_id.is_some() && !s.is_detached)
-    }
-
     pub fn main_chat(&self, ws: &Workspace) -> Option<&'a Pane> {
-        let id = ws.main_session_id.as_deref()?;
-        self.chats.get(&(ws.id.as_str(), id)).copied()
+        ws.main_session_id.as_ref()?;
+        self.chats
+            .get(ws.id.as_str())?
+            .iter()
+            .copied()
+            .rfind(|pane| is_primary(ws, pane))
     }
 
     pub fn tabs(&self, ws: &Workspace, layout: Option<&Layout>) -> WorkspaceTabs<'a> {
@@ -107,7 +149,6 @@ impl<'a> TabIndex<'a> {
             return result;
         };
         let main = self.main_chat(ws);
-        let mut leaves = Vec::new();
         for (index, tab) in layout
             .main_first(main.map(|pane| pane.id.as_str()))
             .enumerate()
@@ -121,12 +162,10 @@ impl<'a> TabIndex<'a> {
                 continue;
             }
             let selected = tab.contains(&layout.focus);
-            if !selected {
-                leaves.clear();
-                tab.leaves(&mut leaves);
-                if leaves.iter().all(|id| self.agent_chat(&ws.server_id, id)) {
-                    continue;
-                }
+            if !selected
+                && !visible_side_tab(ws, tab, &self.panes, |id| self.session(&ws.server_id, id))
+            {
+                continue;
             }
             if let Some(&pane) = self.panes.get(layout.tab_focus(tab))
                 && pane.workspace_id == ws.id
@@ -220,6 +259,19 @@ mod tests {
                 .iter()
                 .any(|t| t.pane.id == "agent")
         );
+    }
+
+    #[test]
+    fn a_guest_chat_with_the_main_session_id_stays_in_the_sidebar_as_a_side_tab() {
+        let (mut nav, mut layout) = fixture();
+        let guest = nav.panes.iter_mut().find(|p| p.id == "side").unwrap();
+        guest.resource_server_id = Some("guest".into());
+        guest.resource_id = Some("main".into());
+        layout.reconcile(["side", "main"]);
+
+        let tabs = TabIndex::new(&nav).tabs(&nav.workspaces[0], Some(&layout));
+        assert_eq!(tabs.main.unwrap().id, "main");
+        assert_eq!(tabs.side[0].pane.id, "side");
     }
 
     #[test]

@@ -27,6 +27,10 @@ enum Command<'a> {
 }
 
 impl<'a> Command<'a> {
+    fn accepts_repeat(&self) -> bool {
+        !matches!(self, Self::Delete | Self::Type(_))
+    }
+
     fn key(stroke: &'a Keystroke, shortcut: bool) -> Option<Self> {
         let key = stroke.key.as_str();
         let mods = stroke.modifiers;
@@ -182,7 +186,7 @@ impl Tree {
             }
             return;
         } else if let Some(command) = Command::key(stroke, stroke.modifiers.secondary(cx)) {
-            if !event.is_held || command != Command::Delete {
+            if !event.is_held || command.accepts_repeat() {
                 self.perform_key(command, window, cx);
             }
         } else {
@@ -256,6 +260,14 @@ mod tests {
                 None
             );
         }
+    }
+
+    #[test]
+    fn holding_a_key_repeats_navigation_but_not_deletion_or_type_selection() {
+        assert!(Command::Navigate("down", true).accepts_repeat());
+        assert!(Command::Step("right").accepts_repeat());
+        assert!(!Command::Type("f").accepts_repeat());
+        assert!(!Command::Delete.accepts_repeat());
     }
 
     #[test]

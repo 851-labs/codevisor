@@ -1,4 +1,5 @@
 mod chat;
+mod deleted;
 mod reservation;
 mod subagent;
 
@@ -22,6 +23,7 @@ pub(in crate::desk) struct ClosedPane {
     tab: String,
     index: usize,
     sequence: u64,
+    deleted_file: Option<Box<deleted::File>>,
     chat_connection: Option<ConnectionId>,
     subagent: Option<subagent::Saved>,
     reservation: Option<reservation::Reservation>,
@@ -79,6 +81,7 @@ impl ClosedPane {
             tab: layout.tab_id(&layout.tabs[index]).to_owned(),
             index,
             sequence: NEXT_CLOSE.fetch_add(1, Ordering::Relaxed),
+            deleted_file: None,
             chat_connection: None,
             subagent: None,
             reservation: None,
@@ -87,6 +90,12 @@ impl ClosedPane {
     }
 
     fn remember(self, history: &mut Vec<Self>) {
+        if history.iter().any(|saved| {
+            (self.deleted_file.is_some() || saved.deleted_file.is_some())
+                && super::closing::same_pane(&self.pane, &saved.pane)
+        }) {
+            return;
+        }
         let at = history.partition_point(|saved| saved.sequence < self.sequence);
         history.insert(at, self);
         let workspace = &history[at].pane.workspace_id;
@@ -106,6 +115,10 @@ impl ClosedPane {
     }
 
     fn target(&self, desk: &Desk, cx: &App) -> Option<Target> {
+        if let Some(file) = &self.deleted_file {
+            let ws = desk.tab_workspace(&desk.workspace()?.id)?;
+            return file.target(&self.pane, ws, desk.state.layouts.get(&ws.id)?, &desk.nav);
+        }
         let local = LocalTab::matches(&self.pane);
         let connection = if local {
             desk.session_client(self.pane.resource_server_id.as_deref())?
@@ -173,6 +186,11 @@ impl ClosedPane {
         {
             return;
         }
+        if let Some(file) = &self.deleted_file
+            && !file.matches(&self.pane, workspace, &desk.nav)
+        {
+            return;
+        }
         if let Some(connection) = self.chat_connection
             && desk
                 .session_client(pane.resource_server_id.as_deref())
@@ -196,6 +214,9 @@ impl ClosedPane {
             || self.pane.pane_type != pane.pane_type
         {
             return false;
+        }
+        if let Some(file) = &self.deleted_file {
+            return file.same_document(&self.pane, pane, host);
         }
         if self.reservation.is_some() {
             return pane.id == self.pane.id

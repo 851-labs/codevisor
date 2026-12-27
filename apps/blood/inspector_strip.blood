@@ -178,8 +178,7 @@ priv fn section_button(s: State, strip: SectionStrip, i: u64, mut v: ui.View<Msg
     v.row(title, row) { mut v =>
         v.on_click(pick(tab, strip.view, .Activate))
         v.on_drag(|ev| strip_drag(ev, strip, i, s.files_panel.press))
-        v.describe_click_label(title)
-        v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        describe_choice(mut v, title, active)
         if i > 0 { v.on_key(.Left, ui.Mods {}, pick(strip.tabs[i - 1], strip.view, .Arrow)) }
         if i + 1 < strip.tabs.len() { v.on_key(.Right, ui.Mods {}, pick(strip.tabs[i + 1], strip.view, .Arrow)) }
         if tab.section == .Harness && inspector_chat(s) is .Some(name) && harness_index(s, name) is .Some(index) {

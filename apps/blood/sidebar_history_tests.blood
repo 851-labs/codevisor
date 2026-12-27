@@ -1,0 +1,195 @@
+namespace codevisor
+
+priv fn history_workspace(id: str) -> Workspace {
+    let home = Tab { id: "home-${id}", title: id.clone(), folder: "tree:${id}" }
+    Workspace {
+        id: id.clone(), name: id.clone(), project: "Docs", home: .Some(move home)
+        tabs: [
+            Tab { id: "file:${id}", title: "Notes", folder: "tree:${id}", kind: "file" },
+            Tab { id: "side-${id}", title: "Side" }
+        ]
+    }
+}
+
+priv fn history_client() -> State {
+    State { navigation: Navigation { workspaces: [history_workspace("a"), history_workspace("b"), history_workspace("c")] } }
+}
+
+priv fn revisit(mut s: State, next: bool) {
+    let _ = on(mut s, .Navigate { step: .History { next } }, ui.Cmds.new<Msg>())
+}
+
+test "Back restores the last tab, changing tabs preserves Forward, and a new workspace branches" {
+    let s = history_client()
+    assert place_page(mut s, Reply { route: "home-a", ok: true })
+    select_destination(mut s, "a", .Some("file:a"))
+    select_destination(mut s, "b", .None)
+    revisit(mut s, false)
+    assert s.reader.wanted == "file:a"
+    let generation = s.generation
+    revisit(mut s, false)
+    assert s.generation == generation
+    select_destination(mut s, "a", .Some("side-a"))
+    revisit(mut s, true)
+    assert s.reader.wanted == "home-b"
+    revisit(mut s, false)
+    assert s.reader.wanted == "side-a"
+    select_destination(mut s, "c", .None)
+    revisit(mut s, true)
+    assert s.reader.wanted == "home-c"
+    revisit(mut s, false)
+    assert s.reader.wanted == "side-a"
+    revisit(mut s, true)
+    assert s.reader.wanted == "home-c"
+}
+
+test "leaving for New Chat discards Forward and Back returns to the last real destination" {
+    let s = history_client()
+    select_destination(mut s, "a", .Some("side-a"))
+    s.drafts[0].field = Prompt.new("keep this")
+    select_destination(mut s, "b", .None)
+    revisit(mut s, false)
+    let _ = on(mut s, .Compose, ui.Cmds.new<Msg>())
+    revisit(mut s, true)
+    assert s.workspace is .None
+    revisit(mut s, false)
+    assert s.reader.wanted == "side-a" && s.active_draft == .Some(0)
+    assert s.drafts[0].field.value() == "keep this"
+    revisit(mut s, true)
+    assert s.reader.wanted == "side-a"
+}
+
+test "history follows IDs across moved rows and inactive tab removal then falls back for a closed file" {
+    let s = history_client()
+    select_destination(mut s, "a", .Some("side-a"))
+    select_destination(mut s, "b", .Some("file:b"))
+    let _ = on(mut s, .CloseDocument { workspace: "a", route: "file:a" }, ui.Cmds.new<Msg>())
+    s.navigation.workspaces.swap(0, 2)
+    revisit(mut s, false)
+    assert s.workspace == .Some(2) && s.tab == .Some(0) && s.reader.wanted == "side-a"
+    let _ = on(mut s, .CloseDocument { workspace: "b", route: "file:b" }, ui.Cmds.new<Msg>())
+    select_destination(mut s, "b", .Some("file:b"))
+    assert s.reader.wanted == "side-a"
+    revisit(mut s, true)
+    assert s.workspace == .Some(1) && s.tab is .None && s.reader.wanted == "home-b"
+}
+
+test "Back tracks preview replacement and closing the active file without duplicating its workspace" {
+    let s = history_client()
+    select_destination(mut s, "a", .None)
+    for id in ["preview:old", "preview:new"] {
+        let tab = Tab { id: id.clone(), title: "Preview", kind: "file", folder: "tree:a" }
+        assert open_document(mut s, move tab, .Preview, false)
+    }
+    select_destination(mut s, "b", .None)
+    revisit(mut s, false)
+    assert s.reader.wanted == "preview:new"
+    let _ = on(mut s, .CloseDocument { workspace: "a", route: "preview:new" }, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "side-a"
+    revisit(mut s, true)
+    assert s.reader.wanted == "home-b"
+    revisit(mut s, false)
+    assert s.reader.wanted == "side-a"
+    assert s.visits.items.len() == 2
+}
+
+test "a temporarily unavailable destination is skipped in either direction and becomes reachable when restored" {
+    let s = history_client()
+    select_destination(mut s, "a", .None)
+    select_destination(mut s, "b", .None)
+    select_destination(mut s, "c", .None)
+    s.navigation.workspaces[1].id = "different"
+    revisit(mut s, false)
+    assert s.reader.wanted == "home-a"
+    revisit(mut s, true)
+    assert s.reader.wanted == "home-c"
+    s.navigation.workspaces[1].id = "b"
+    revisit(mut s, false)
+    assert s.reader.wanted == "home-b"
+}
+
+test "workspace history retains only the most recent hundred visits" {
+    let s = history_client()
+    for i in 0..110 {
+        select_destination(mut s, if i % 2 == 0 { "a" } else { "b" }, .None)
+    }
+    assert s.visits.items.len() == 100
+    let generation = s.generation
+    for _ in 0..105 { revisit(mut s, false) }
+    assert s.generation == generation + 99 && s.reader.wanted == "home-a"
+    for _ in 0..105 { revisit(mut s, true) }
+    assert s.generation == generation + 198 && s.reader.wanted == "home-b"
+}
+
+priv fn history_key(mut s: State, mut scene: ui.Scene<Msg>, ch: u32) {
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch }, mods: ui.Mods { cmd: true } }, draw, on)
+}
+
+test "command brackets navigate from focused drafts and Bots while leaving New Chat intact" {
+    let s = history_client()
+    s.sidebar = false
+    select_destination(mut s, "a", .Some("side-a"))
+    select_destination(mut s, "b", .None)
+    let _ = on(mut s, .Compose, ui.Cmds.new<Msg>())
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: draft_id(.None) }, draw, on)
+    scene.input_with(mut s, .Commit { text: "still here" }, draw, on)
+    history_key(mut s, mut scene, '[')
+    assert s.reader.wanted == "home-b" && s.draft.value() == "still here"
+    s.reader.reply = .Some(Reply { route: "home-b", ok: true })
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: draft_id(s.active_draft) }, draw, on)
+    history_key(mut s, mut scene, '[')
+    assert s.reader.wanted == "side-a"
+    history_key(mut s, mut scene, ']')
+    assert s.reader.wanted == "home-b" && !s.sidebar
+    let _ = on(mut s, .Mode { bots: true }, ui.Cmds.new<Msg>())
+    scene.invalidate()
+    history_key(mut s, mut scene, '[')
+    assert !s.bots && s.reader.wanted == "home-b"
+    history_key(mut s, mut scene, '[')
+    assert s.reader.wanted == "side-a"
+}
+
+test "history honors blocking menus and dismisses a compact sidebar only on navigation" {
+    let s = history_client()
+    select_destination(mut s, "a", .None)
+    select_destination(mut s, "b", .None)
+    let scene = ui.Scene.new<Msg>(640.0, 580.0)
+    s.menu = .Models
+    history_key(mut s, mut scene, '[')
+    assert s.reader.wanted == "home-b" && s.menu == .Models
+    s.menu = .Closed
+    s.compact_sidebar = true
+    s.drawer = .Sidebar
+    scene.invalidate()
+    history_key(mut s, mut scene, ']')
+    assert s.reader.wanted == "home-b" && s.drawer == .Sidebar
+    history_key(mut s, mut scene, '[')
+    assert s.reader.wanted == "home-a" && s.drawer == .Closed
+}
+
+test "assistive selection follows history on rows, tabs and New chat" {
+    let s = history_client()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let rows = workspace_list_id(s)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.a11y.node(rows.child("new")) is .Some(start) && start.flags & ui.SELECTED != 0
+    select_destination(mut s, "a", .Some("side-a"))
+    select_destination(mut s, "b", .None)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.a11y.node(rows.child("new")) is .Some(create) && create.flags & ui.SELECTED == 0
+    assert scene.a11y.node(rows.child("b")) is .Some(current) && current.flags & ui.SELECTED != 0
+    history_key(mut s, mut scene, '[')
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.a11y.node(rows.child("b")) is .Some(old) && old.flags & ui.SELECTED == 0
+    assert scene.a11y.node(rows.child("a")) is .Some(parent) && parent.flags & ui.SELECTED == 0
+    assert scene.a11y.node(rows.child("side-a")) is .Some(tab) && tab.flags & ui.SELECTED != 0
+}
