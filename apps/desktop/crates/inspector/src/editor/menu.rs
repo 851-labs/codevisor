@@ -43,6 +43,7 @@ impl Toggle {
             .justify_center()
             .rounded_full()
             .hover(|s| s.bg(cx.theme().foreground.opacity(0.08)))
+            .when(matches!(self, Self::Preview), |row| row.pb(px(2.)))
             .child(system_icon(symbol, glyph, 28).points(18))
             .tooltip(move |win, cx| {
                 Tooltip::new(title)

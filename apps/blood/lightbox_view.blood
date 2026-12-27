@@ -88,7 +88,7 @@ priv fn picture_view(s: State, view: ui.Size, mut v: ui.View<Msg>) {
         if !g.image.is_none() {
             let frame = zoom_frame(g.zoom, view, picture_size(g))
             let zoom = v.style(ui.Style { scale: frame.scale, anchor_x: frame.anchor_x, anchor_y: frame.anchor_y })
-            v.image_styled("picture", frame.fit, picture_texture(g, frame), zoom)
+            v.image_styled("picture", frame.fit, picture_texture(s, frame), zoom)
             v.describe_image(g.items[g.index].name)
         } else if g.failed {
             label(mut v, "message", "Couldn’t open this image", 13.0, ui.FACE_REGULAR, s.colors.secondary)
@@ -117,8 +117,9 @@ priv fn zoom_input(move event: ui.InputEvent, view: ui.Size, revision: u64) -> u
     .Send(.Picture { action: .Zoom { action, view, revision } })
 }
 
-fn picture_texture(g: Lightbox, frame: ZoomFrame) -> ui.ImageId {
-    let target = std.num.max(frame.fit.w, frame.fit.h) * frame.scale * g.density
+fn picture_texture(s: State, frame: ZoomFrame) -> ui.ImageId {
+    let g = s.lightbox
+    let target = std.num.max(frame.fit.w, frame.fit.h) * frame.scale * s.density
     let edge = std.num.max(g.data.width, g.data.height).to_f32()
     let image = g.image
     for layer in g.levels {

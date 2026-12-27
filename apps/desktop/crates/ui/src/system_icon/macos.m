@@ -1,4 +1,46 @@
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <math.h>
+
+static NSRect CenteredRect(NSSize size, CGFloat factor, CGFloat side) {
+    CGFloat width = size.width * factor;
+    CGFloat height = size.height * factor;
+    return NSMakeRect((side - width) * 0.5, (side - height) * 0.5, width, height);
+}
+
+static bool DrawIcon(NSImage *icon, uint8_t *pixels, uint32_t edge, CGFloat scale, NSRect target) {
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!rgb) return false;
+    CGContextRef bitmap = CGBitmapContextCreate(pixels, edge, edge, 8, edge * 4, rgb,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(rgb);
+    if (!bitmap) return false;
+    CGContextScaleCTM(bitmap, scale, scale);
+    NSGraphicsContext *context = [NSGraphicsContext graphicsContextWithCGContext:bitmap flipped:NO];
+    if (context) {
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext.currentContext = context;
+        [icon drawInRect:target fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
+        [NSGraphicsContext restoreGraphicsState];
+    }
+    CGContextRelease(bitmap);
+    return context != nil;
+}
+
+bool CVDrawFolderIcon(uint8_t *pixels, uint32_t edge, double scale) {
+    if (![NSThread isMainThread] || !pixels || !edge || !isfinite(scale) || scale <= 0) return false;
+    if (@available(macOS 11.0, *)) {
+        @autoreleasepool {
+            NSImage *icon = [NSWorkspace.sharedWorkspace iconForContentType:UTTypeFolder];
+            NSSize size = icon.size;
+            if (size.width <= 0 || size.height <= 0) return false;
+            CGFloat side = edge / scale;
+            CGFloat factor = side / MAX(size.width, size.height);
+            return DrawIcon(icon, pixels, edge, scale, CenteredRect(size, factor, side));
+        }
+    }
+    return false;
+}
 
 bool CVDrawSystemIcon(const char *name, uint8_t *pixels, uint32_t edge,
                       double points, double scale, uint16_t weight) {
@@ -17,21 +59,7 @@ bool CVDrawSystemIcon(const char *name, uint8_t *pixels, uint32_t edge,
             NSSize size = icon.size;
             if (size.width <= 0 || size.height <= 0) return false;
             CGFloat factor = MIN(scale, edge / MAX(size.width, size.height));
-            CGFloat width = size.width * factor;
-            CGFloat height = size.height * factor;
-            NSRect target = NSMakeRect((edge - width) * 0.5, (edge - height) * 0.5, width, height);
-            CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-            CGContextRef bitmap = CGBitmapContextCreate(pixels, edge, edge, 8, edge * 4, rgb,
-                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-            CGColorSpaceRelease(rgb);
-            if (!bitmap) return false;
-            [NSGraphicsContext saveGraphicsState];
-            NSGraphicsContext.currentContext =
-                [NSGraphicsContext graphicsContextWithCGContext:bitmap flipped:NO];
-            [icon drawInRect:target fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
-            [NSGraphicsContext restoreGraphicsState];
-            CGContextRelease(bitmap);
-            return true;
+            return DrawIcon(icon, pixels, edge, 1, CenteredRect(size, factor, edge));
         }
     }
     return false;

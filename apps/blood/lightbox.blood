@@ -44,7 +44,6 @@ struct Lightbox {
     image: ui.ImageId = ui.ImageId.none()
     levels: Vec<PhotoLayer> = []
     area: ui.Size = ui.Size { w: 0.0, h: 0.0 }
-    density: f32 = 1.0
     zoom: ImageZoom = ImageZoom {}
 }
 

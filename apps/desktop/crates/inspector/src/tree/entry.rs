@@ -60,7 +60,11 @@ impl Tree {
             .relative()
             .w_full()
             .h(ROW_STEP)
-            .pt(ROW_GAP)
+            .when_else(
+                scale.round() == 1.,
+                |row| row.pt(ROW_GAP),
+                |row| row.pb(ROW_GAP),
+            )
             .min_w_0()
             .pl(px(4. + 14. * item.depth as f32))
             .pr(px(6.))
@@ -144,8 +148,8 @@ fn background(selection: Option<Selection>, cx: &App) -> Div {
     let Some(look) = selection else {
         return background
             .bottom(ROW_GAP)
-            .rounded(px(6.))
-            .group_hover("file-entry", |s| s.bg(cx.theme().foreground.opacity(0.05)));
+            .rounded(px(8.5))
+            .group_hover("file-entry", |s| s.bg(material::label(cx).opacity(0.06)));
     };
     let fill = material::list_selection(look.emphasized, cx);
     let divider = if look.emphasized {
@@ -175,45 +179,60 @@ pub(super) fn file_icon(entry: &Entry, size: f32, cx: &App) -> AnyElement {
     if !entry.is_directory {
         return desktop_icons::file(&entry.name, size, cx);
     }
+    FolderIcon { size }.into_any_element()
+}
+
+#[derive(IntoElement)]
+struct FolderIcon {
+    size: f32,
+}
+
+impl RenderOnce for FolderIcon {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let slot = div().size(px(self.size)).relative();
+        if let Some(image) = desktop_ui::folder_icon(self.size, window.scale_factor(), cx) {
+            return slot.child(img(image).absolute().size_full());
+        }
+        fallback_folder(slot)
+    }
+}
+
+fn fallback_folder(slot: Div) -> Div {
     let face = linear_gradient(
         180.,
         linear_color_stop(rgb(0x7dd2f6), 0.),
         linear_color_stop(rgb(0x46a5d1), 1.),
     );
-    div()
-        .size(px(size))
-        .relative()
-        .child(
-            div()
-                .absolute()
-                .left(px(1.))
-                .top(px(2.))
-                .w(relative(0.4))
-                .h(px(3.))
-                .rounded_t(px(1.))
-                .bg(rgb(0x70c7ee)),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(1.))
-                .right(px(1.))
-                .top(px(3.))
-                .bottom(px(2.))
-                .rounded(px(1.))
-                .bg(rgb(0x50b5e3))
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .top(px(2.))
-                        .bottom_0()
-                        .rounded(px(1.))
-                        .bg(face),
-                ),
-        )
-        .into_any_element()
+    slot.child(
+        div()
+            .absolute()
+            .left(px(1.))
+            .top(px(2.))
+            .w(relative(0.4))
+            .h(px(3.))
+            .rounded_t(px(1.))
+            .bg(rgb(0x70c7ee)),
+    )
+    .child(
+        div()
+            .absolute()
+            .left(px(1.))
+            .right(px(1.))
+            .top(px(3.))
+            .bottom(px(2.))
+            .rounded(px(1.))
+            .bg(rgb(0x50b5e3))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(2.))
+                    .bottom_0()
+                    .rounded(px(1.))
+                    .bg(face),
+            ),
+    )
 }
 
 #[cfg(test)]

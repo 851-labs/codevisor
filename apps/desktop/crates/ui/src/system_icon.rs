@@ -1,8 +1,9 @@
 #[cfg(target_os = "macos")]
 mod macos;
 
-use gpui::{App, FontWeight, Hsla, Window, prelude::*};
+use gpui::{App, FontWeight, Hsla, RenderImage, Window, prelude::*};
 use gpui_component::{Icon, IconNamed};
+use std::sync::Arc;
 
 #[derive(IntoElement)]
 pub struct SystemIcon {
@@ -22,6 +23,18 @@ pub fn system_icon(name: &'static str, fallback: impl IconNamed, side: u8) -> Sy
         points: side,
         weight: FontWeight::NORMAL,
         color: None,
+    }
+}
+
+pub fn folder_icon(size: f32, scale: f32, cx: &mut App) -> Option<Arc<RenderImage>> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::folder(size, scale, cx)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (size, scale, cx);
+        None
     }
 }
 

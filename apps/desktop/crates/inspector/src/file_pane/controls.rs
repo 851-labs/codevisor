@@ -31,10 +31,11 @@ impl FilePane {
                 Button::new("file-actions")
                     .ghost()
                     .rounded_full()
-                    .w(px(38.))
+                    .w(px(37.))
                     .h(px(32.))
+                    .pt(px(1.))
                     .child(
-                        system_icon("ellipsis.circle", I::CircleEllipsis, 22)
+                        system_icon("ellipsis.circle", I::CircleEllipsis, 21)
                             .points(17)
                             .color(cx.theme().foreground),
                     )

@@ -171,3 +171,29 @@ test "a narrow inspector overlays the content until the restore threshold and di
     scene.input_with(mut s, .Activate { id: ui.key("root").child("drawer").child("dismiss") }, draw, on)
     assert !s.files_panel.visible && s.reader.wanted == "home"
 }
+
+test "the Files tree separates its hit targets and opens from the far edge of a row" {
+    let s = inspecting()
+    let folder = Tab { id: "tree:2", title: "Sources", kind: "folder" }
+    let file = Tab { id: "file:f", title: "Source", kind: "file" }
+    s.files_panel.read.reply = .Some(Reply { route: "tree:1", ok: true, entries: [move folder, move file] })
+    finish_files(mut s.files_panel)
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let tree = content_id().child("inspector").child("tree:1")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(first) = scene.rect_of(tree.child("tree:2")) else { assert false; return }
+    let .Some(row) = scene.rect_of(tree.child("file:f")) else { assert false; return }
+    assert row.x == 1030.0 && row.w == 240.0
+    assert first.h == 22.0 && row.h == 22.0 && row.y == first.y + first.h + 1.0
+    assert row.y == 124.0
+    let x = row.x + row.w - 2.0
+    let y = row.y - 0.5
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert s.reader.wanted == "home" && s.files_panel.read.wanted.is_empty()
+    let y = row.y + 11.0
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert s.reader.wanted == "file:f" && s.files_panel.read.wanted.is_empty()
+}

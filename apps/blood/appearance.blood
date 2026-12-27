@@ -3,6 +3,17 @@ namespace codevisor
 extern service SystemAppearance {
     fn scale(host: u64) -> f32 = "codevisor_backing_scale"
     fn dark() -> u64 = "codevisor_dark_appearance"
+    fn folder(mut pixels: [u8]) -> u64 = "codevisor_folder_icon"
+}
+
+fn folder_icon(mut window: ui.Window, scale: f32, previous: ui.ImageId) -> ui.ImageId needs { ui.WindowHost, SystemAppearance } {
+    let side = if scale > 1.0 { 30u64 } else { 15u64 }
+    let length = side * side * 4
+    let buffer = std.buf.filled<u8>(length, 0u8)
+    let pixels = std.buf.slice_mut<u8>(mut buffer, 0, length)
+    if SystemAppearance.folder(mut pixels) == 0 { return previous }
+    let image = window.replace_image(previous, pixels, side, side)
+    if image.is_none() { previous } else { image }
 }
 
 fn apply_appearance(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, dark: bool) needs { ui.WindowHost } {
