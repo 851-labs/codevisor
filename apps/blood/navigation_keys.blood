@@ -18,7 +18,7 @@ fn WorkspaceRows.shows(rows: WorkspaceRows, j: u64) -> bool {
 }
 
 fn workspace_rows(s: State, i: u64) -> WorkspaceRows {
-    let key = s.navigation.workspaces[i].section
+    let key = workspace_section(s.navigation, i)
     let expanded = for item in s.collapsed {
         if item == key { break false }
     } else { true }
@@ -34,17 +34,13 @@ fn toggle_section(mut s: State, key: str) {
             return
         }
     }
-    for w in s.navigation.workspaces {
-        if w.section == key && !w.heading.is_empty() {
+    if section_title(s.navigation, key).is_empty() { return }
+    for i in 0..s.navigation.workspaces.len() {
+        if workspace_section(s.navigation, i) == key {
             s.collapsed.push(key.clone())
             return
         }
     }
-}
-
-fn section_header(s: State, i: u64, expanded: bool, mut v: ui.View<Msg>) {
-    let w = s.navigation.workspaces[i]
-    sidebar_heading(s, i, w.heading, w.section, expanded, mut v)
 }
 
 fn sidebar_heading(s: State, i: u64, title: str, section: str, expanded: bool, mut v: ui.View<Msg>) {
@@ -115,7 +111,7 @@ priv fn sidebar_step(s: State, next: bool) -> Stop {
     let current = Stop { workspace: s.workspace, tab: s.tab }
     let last = Stop {}
     let found = s.workspace is .None
-    for i in 0..s.navigation.workspaces.len() {
+    for i in workspace_order(s.navigation) {
         let rows = workspace_rows(s, i)
         if !rows.visible { continue }
         for n in 0..(s.navigation.workspaces[i].tabs.len() + 1) {

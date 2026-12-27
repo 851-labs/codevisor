@@ -23,6 +23,7 @@ namespace codevisor
     status: str = ""
     mark: str = ""
     working_since_ms: i64 = 0
+    pinnable: bool = false
     heading: str = ""
     section: str = ""
     home: Option<Tab> = .None
@@ -39,6 +40,8 @@ namespace codevisor
     pages: Vec<Vec<u8>> = []
     catalog: Vec<Provider> = []
     favorites: Vec<Favorite> = []
+    pinned: Vec<str> = []
+    pin_error: bool = false
     can_favorite: bool = false
     favorite_error: bool = false
     has_harnesses: bool = false
@@ -140,9 +143,15 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
             symbol(mut v, "compose", "square.and.pencil", 13.0, 18.0, s.colors.start_status)
             label(mut v, "label", "New chat", 13.0, ui.FACE_REGULAR, s.colors.label)
         }
-        for i in 0..s.navigation.workspaces.len() {
+        let last = ""
+        for i in workspace_order(s.navigation) {
             let rows = workspace_rows(s, i)
-            if !s.navigation.workspaces[i].heading.is_empty() { section_header(s, i, rows.expanded, mut v) }
+            let key = workspace_section(s.navigation, i)
+            if key != last {
+                let title = section_title(s.navigation, key)
+                if !title.is_empty() { sidebar_heading(s, i, title, key, rows.expanded, mut v) }
+                last = move key
+            }
             if !rows.visible { continue }
             let current = s.workspace == .Some(i) && s.tab is .None
             let style = selection(s.colors, mut v, current)

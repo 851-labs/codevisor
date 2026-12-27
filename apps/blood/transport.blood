@@ -43,6 +43,7 @@ namespace codevisor
     catalog: Vec<Provider> = []
     favorites: Vec<Favorite> = []
     favorite: bool = false
+    pinned: Vec<str> = []
     harnesses: Vec<HarnessStatus> = []
     bots: Vec<BotRow> = []
     crew: str = ""
@@ -94,6 +95,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
             continue
         }
         let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" }
+            else if route.starts_with("@pin:") { "@pin" }
             else if route.starts_with("@save-picture:") { "@save-picture" }
             else if route.starts_with("@stage:") { "@stage" } else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
         let reply = query(route) ?? Reply { route: move fallback, ok: false }
@@ -134,10 +136,10 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         harness_tick(mut s, requests, replies, tick, mut cmds)
         if changing_harness(s) { return }
     }
-    if s.favorite is .Some(write) && (write.pending || (!busy_start(s) && s.flight is .None)) &&
+    if profile_queued(s) && (profile_pending(s) || (!busy_start(s) && s.flight is .None)) &&
         !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
-        favorite_tick(mut s, requests, replies, tick, mut cmds)
-        if s.favorite is .Some { return }
+        profile_tick(mut s, requests, replies, tick, mut cmds)
+        if profile_queued(s) { return }
     }
     if busy_start(s) && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
         opening_tick(mut s, requests, replies, tick, mut cmds)
@@ -179,8 +181,8 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             stage_tick(mut s, requests, replies, false, mut cmds)
             if s.attachments.pending { return }
         }
-        if s.favorite is .Some {
-            favorite_tick(mut s, requests, replies, false, mut cmds)
+        if profile_queued(s) {
+            profile_tick(mut s, requests, replies, false, mut cmds)
             return
         }
         focus_opened(mut s, mut cmds)

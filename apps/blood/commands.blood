@@ -100,7 +100,7 @@ priv fn current_command(s: State, choice: CommandChoice) -> Option<CommandChoice
     let result: Option<CommandChoice> = .None
     for item in command_catalog(s) {
         if item.target != choice.target || item.owner != choice.owner || item.route != choice.route { continue }
-        if result is .Some || item.title != choice.title || item.detail != choice.detail { return .None }
+        if result is .Some || item.title != choice.title || item.detail != choice.detail || item.group != choice.group { return .None }
         result = .Some(item.clone())
     }
     move result
@@ -108,6 +108,7 @@ priv fn current_command(s: State, choice: CommandChoice) -> Option<CommandChoice
 
 priv fn run_command(mut s: State, item: CommandChoice, mut cmds: ui.Cmds<Msg>) {
     match item.target {
+        .Pin { pinned } => change_pin(mut s, item.owner, pinned)
         .NewChat => show_composer(mut s, mut cmds)
         .Sidebar => toggle_sidebar(mut s)
         .Inspector => toggle_files(mut s)

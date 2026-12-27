@@ -107,7 +107,7 @@ priv fn redraw_activity(s: State, before: i64, animate: bool) -> bool {
 priv fn ready_for_sidebar(s: State) -> bool {
     !s.reader.pending && !s.activity.read.pending && !s.files_panel.read.pending &&
         !s.attachments.pending && s.lightbox.pending is .None && !exporting(s) && !changing_harness(s) &&
-        s.favorite is .None && s.flight is .None && !busy_start(s)
+        !profile_queued(s) && s.flight is .None && !busy_start(s)
 }
 
 fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64) -> bool {

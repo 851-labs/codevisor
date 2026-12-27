@@ -16,7 +16,7 @@ struct HarnessChange {
 
 fn change_harness(mut s: State, id: str, revision: str) {
     if s.menu != .Harnesses || s.management.phase != .Ready || s.management.change is .Some { return }
-    if revision.is_empty() || s.reader.pending || s.flight is .Some || s.favorite is .Some || s.opening is .Some { return }
+    if revision.is_empty() || s.reader.pending || s.flight is .Some || profile_queued(s) || s.opening is .Some { return }
     for h in s.management.entries {
         if h.id != id || !h.installed || h.revision != revision { continue }
         let request = HarnessRequest { id: id.clone(), enabled: !h.enabled, revision: revision.clone() }

@@ -41,6 +41,8 @@ On macOS the launcher uses Blood's shader reload API to tune glyph coverage for 
 
 Press Command-K to search commands and workspaces. Type a command, section, workspace or project name. Use the arrow keys or Control-N/J and Control-P/K to move, then Return to choose. Escape or a second Command-K dismisses the palette. Opening a workspace returns to its last visited tab in this window.
 
+In a workspace, choose Pin Workspace or Unpin Workspace from Command-K. Blood picks up the worktree server’s pins on launch. Your changes stay in `tmp/blood/profile/workspace-pins.json` for this checkout and take precedence over that workspace’s synced preference. Unpinning returns a row to its original section. The active tab stays selected.
+
 Use Command-[ and Command-] to go Back and Forward through the last 100 workspace visits in this window. Each visit remembers its latest tab. Switching tabs preserves Forward history. Press Back from New Chat to return to the last workspace without losing the draft.
 
 Press Command-Option-Up or Command-Option-Down to step through New Chat, workspaces and visible tabs. With the sidebar visible, Command-Shift-[ and Command-Shift-] follow the same order. With it hidden, they cycle through tabs in the current workspace. Command-1 through Command-9 select tabs directly, starting with the main chat. Click a section heading to collapse or expand it. The active workspace and selected tab stay visible.

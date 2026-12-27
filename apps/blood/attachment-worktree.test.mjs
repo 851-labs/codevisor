@@ -32,6 +32,7 @@ async function localServer(t) {
     ["/v1/navigation", navigation],
     ["/v1/capabilities", { harnesses: [] }],
     ["/v1/sync/workspace-sections", {}],
+    ["/v1/sync/client-preferences", { namespace: "client-preferences", entries: [] }],
     ["/v1/sandbox-profiles", {}],
     [session, detail],
     [session + "/queue", []]
