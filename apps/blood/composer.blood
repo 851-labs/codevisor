@@ -50,6 +50,7 @@ fn project_bar(s: State, width: f32, mut v: ui.View<Msg>) {
 }
 
 fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
+    let send = composer_ticket(s)
     let gradient = ui.Gradient { from: ink(s.colors.card_top), to: ink(s.colors.card), vertical: true }
     let card = v.style(ui.Style { bg: .Some(ink(s.colors.card)), shadow_alpha: 0.10, clip_children: true, ..glass(s.colors, 25.0) })
     let sheen = v.style(ui.Style { gradient: .Some(gradient) })
@@ -57,49 +58,71 @@ fn composer(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
         v.rect("sheen", ui.Box { h: .Fixed(25.0), style: sheen })
         let inset: f32 = if s.active_draft is .Some { 13.0 } else { 12.0 }
         v.col("content", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 12.0) }) { mut v =>
-            attachment_strip(s, field, layout, mut v)
-            let color = if field.value().is_empty() { ink(s.colors.placeholder) } else { ink(s.colors.input) }
-            let input = v.style(ui.Style {
-                bg: .Some(ui.Color.clear())
-                pad: ui.Insets.zero()
-                color: .Some(color)
-                caret_ink: .Some(ink(s.colors.accent))
-                font: ui.Font.sized(13.0, ui.FACE_REGULAR)
-            })
-            let target = s.active_draft
-            let send = if target is .Some(i) && ready_prompt(s, i) && s.reader.reply is .Some(r) { r.ticket.clone() }
-            else if target is .None && ready_start(s) { s.navigation.launch.clone() } else { "" }
-            prompt_view(mut v, target, field, layout, input, send)
-            v.spacer("to-controls", .Fill, .Fixed(9.0))
-            v.row("tools", ui.Box { h: .Fixed(26.0), gap: 10.0, align: .Center }) { mut v =>
-                pick_control(s, mut v)
-                if target is .Some && s.reader.reply is .Some(reply) {
-                    session_options(s, reply, mut v)
-                } else {
-                    model_controls(s, mut v)
-                }
-                v.space()
-                if !s.attachments.warning.is_empty() && s.attachments.owner == target {
-                    compact(mut v, "warning", s.attachments.warning, 11.0, ui.FACE_REGULAR, std.num.min(220.0, std.num.max(50.0, layout.width - 360.0)), s.colors.destructive)
-                    v.on_click(.HideFileWarning)
-                    v.describe_click_label(s.attachments.warning)
-                } else if (!field.value().is_empty() || !field.files.is_empty()) && send.is_empty() && s.opening is .None {
-                    let caption = if (target is .Some || !s.navigation.launch.is_empty()) && field.doc.len() > 8192 { "Over 8 KiB" } else { "Draft only" }
-                    label(mut v, "notice", caption, 11.0, ui.FACE_REGULAR, s.colors.muted)
-                }
-                let fill = if send.is_empty() { ink(s.colors.disabled) } else { ink(s.colors.send) }
-                let button = IconButton {
-                    title: "Send message"
-                    glyph: "arrow.up"
-                    face: 12.0
-                    side: 16.0
-                    weight: 3
-                    color: if send.is_empty() { s.colors.disabled_label } else { 0xffffff }
-                    surface: v.style(ui.Style { radius: 13.0, bg: .Some(fill) })
-                    enabled: !send.is_empty()
-                }
-                icon_button(mut v, "send", button, send_action(target, field.doc.rev(), send))
+            if layout.strip > 0.0 {
+                attachment_strip(s, field, layout.width - 26.0, layout.strip, mut v)
+                v.spacer("below-files", .Fill, .Fixed(4.0))
             }
+            v.spacer("top-inset", .Fill, .Fixed(7.0))
+            prompt_view(s, field, layout, "Do something", send, mut v)
+            v.spacer("bottom-inset", .Fill, .Fixed(7.0))
+            v.spacer("to-controls", .Fill, .Fixed(9.0))
+            composer_tools(s, field, layout.width, send, mut v)
         }
+    }
+}
+
+fn composer_ticket(s: State) -> str {
+    if s.active_draft is .Some(i) && ready_prompt(s, i) && s.reader.reply is .Some(reply) {
+        return reply.ticket.clone()
+    }
+    if s.active_draft is .None && ready_start(s) { return s.navigation.launch.clone() }
+    ""
+}
+
+@derive(Copy) enum ComposerNotice { Hidden, FileWarning, DraftOnly, OverLimit }
+
+fn composer_notice(s: State, field: Prompt, send: str) -> ComposerNotice {
+    if !s.attachments.warning.is_empty() && s.attachments.owner == s.active_draft { return .FileWarning }
+    if !send.is_empty() || s.opening is .Some { return .Hidden }
+    if field.value().is_empty() && field.files.is_empty() { return .Hidden }
+    let limited = s.active_draft is .Some || !s.navigation.launch.is_empty()
+    if limited && field.doc.len() > 8192 { .OverLimit } else { .DraftOnly }
+}
+
+fn show_composer_notice(s: State, notice: ComposerNotice, limit: f32, mut v: ui.View<Msg>) {
+    if notice is .Hidden { return }
+    if notice is .FileWarning {
+        compact(mut v, "warning", s.attachments.warning, 11.0, ui.FACE_REGULAR, limit, s.colors.destructive)
+        v.on_click(.HideFileWarning)
+        v.describe_click_label(s.attachments.warning)
+        return
+    }
+    let caption = if notice is .OverLimit { "Over 8 KiB" } else { "Draft only" }
+    label(mut v, "notice", caption, 11.0, ui.FACE_REGULAR, s.colors.muted)
+}
+
+priv fn composer_tools(s: State, field: Prompt, width: f32, send: str, mut v: ui.View<Msg>) {
+    v.row("tools", ui.Box { h: .Fixed(26.0), gap: 10.0, align: .Center }) { mut v =>
+        pick_control(s, mut v)
+        if s.active_draft is .Some && s.reader.reply is .Some(reply) {
+            session_options(s, reply, mut v)
+        } else {
+            model_controls(s, mut v)
+        }
+        v.space()
+        let limit = std.num.clamp(width - 360.0, 50.0, 220.0)
+        show_composer_notice(s, composer_notice(s, field, send), limit, mut v)
+        let fill = if send.is_empty() { ink(s.colors.disabled) } else { ink(s.colors.send) }
+        let button = IconButton {
+            title: "Send message"
+            glyph: "arrow.up"
+            face: 12.0
+            side: 16.0
+            weight: 3
+            color: if send.is_empty() { s.colors.disabled_label } else { 0xffffff }
+            surface: v.style(ui.Style { radius: 13.0, bg: .Some(fill) })
+            enabled: !send.is_empty()
+        }
+        icon_button(mut v, "send", button, send_action(s.active_draft, field.doc.rev(), send))
     }
 }

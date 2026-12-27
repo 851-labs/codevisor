@@ -1,12 +1,16 @@
+mod attachment;
+
 use crate::{BotState, ChatPane, composer, session::Detail};
 use anyhow::{Result, ensure};
+use attachment::FrameImage;
 use gpui::{Bounds, Context, Entity, EntityId, Focusable, Pixels, Window, px};
 use gpui_component::input::{InputContent, TextareaState};
-use std::cell::OnceCell;
+use std::{cell::OnceCell, path::Path};
 
 pub struct FrameDraft<'a> {
     text: &'a str,
     applied: Option<Applied>,
+    image: Option<FrameImage<'a>>,
 }
 
 struct Applied {
@@ -15,10 +19,20 @@ struct Applied {
 }
 
 impl<'a> FrameDraft<'a> {
+    pub const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+
     pub fn new(text: &'a str) -> Self {
         Self {
             text,
             applied: None,
+            image: None,
+        }
+    }
+
+    pub fn with_image(text: Option<&'a str>, path: &'a Path) -> Self {
+        Self {
+            image: Some(FrameImage::Selected(path)),
+            ..Self::new(text.unwrap_or_default())
         }
     }
 
@@ -54,8 +68,10 @@ impl<'a> FrameDraft<'a> {
         }
 
         ensure!(input.value().is_empty(), "The draft composer is occupied.");
-        let content = InputContent::new(self.text.to_owned());
-        composer::set_editor_content(editor, content, false, window, cx);
+        if !self.text.is_empty() {
+            let content = InputContent::new(self.text.to_owned());
+            composer::set_editor_content(editor, content, false, window, cx);
+        }
         self.applied = Some(Applied {
             editor: editor.entity_id(),
             bounds: None,
@@ -83,23 +99,7 @@ impl ChatPane {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> Result<bool> {
-        self.verify_bot_frame(cx)?;
-        ensure!(
-            self.load_error.is_none(),
-            "Could not load the bot conversation for --thread."
-        );
-        let Some(detail) = &self.detail else {
-            return Ok(false);
-        };
-        ensure!(
-            !self.is_side_chat
-                && !detail.runner
-                && detail.belongs_to(&self.session_id)
-                && detail.session.is_archived != Some(true)
-                && self.api.client.verified_server_id() == Some(detail.session.server_id.as_str()),
-            "The requested thread needs the active local bot session."
-        );
-        if self.refresh_task.is_some() || !self.pane_focus.is_rendered(window) {
+        if !self.bot_session_ready(window, cx)? {
             return Ok(false);
         }
         self.transcript.update(cx, |pane, cx| {
@@ -112,6 +112,61 @@ impl ChatPane {
                 cx,
             )
         })
+    }
+
+    pub fn prepare_bot_frame_draft(
+        &mut self,
+        draft: &mut FrameDraft<'_>,
+        directory: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        if !self.bot_session_ready(window, cx)? {
+            return Ok(false);
+        }
+        ensure!(
+            self.capability_error.is_none()
+                && self.retention.active()
+                && self.outbox.read(cx).active()
+                && self.busy.is_none()
+                && self.error.is_none()
+                && !self.transcript.read(cx).plugin_obscured()
+                && self.editor.focus_handle(cx).is_rendered(window),
+            "The bot composer is unavailable."
+        );
+        if !self.composer_ready(cx)? {
+            return Ok(false);
+        }
+        if draft.applied.is_none() {
+            ensure!(!self.has_unsent_work(cx), "The bot composer is occupied.");
+        }
+
+        let ready = draft.prepare(&self.editor, window, cx)?;
+        if let Some(image) = &mut draft.image {
+            return Ok(image.prepare(self, directory, cx)? && ready);
+        }
+        ensure!(self.files.is_empty(), "The bot draft gained an attachment.");
+        Ok(ready)
+    }
+
+    fn bot_session_ready(&self, window: &Window, cx: &gpui::App) -> Result<bool> {
+        self.verify_bot_frame(cx)?;
+        ensure!(
+            self.load_error.is_none(),
+            "Could not load the bot conversation."
+        );
+        let Some(detail) = &self.detail else {
+            return Ok(false);
+        };
+        ensure!(
+            !self.is_side_chat
+                && !detail.runner
+                && detail.belongs_to(&self.session_id)
+                && detail.session.is_archived != Some(true)
+                && self.api.client.verified_server_id() == Some(detail.session.server_id.as_str()),
+            "Expected the active local bot session."
+        );
+        Ok(self.refresh_task.is_none() && self.pane_focus.is_rendered(window))
     }
 
     fn verify_bot_frame(&self, cx: &gpui::App) -> Result<()> {
@@ -141,7 +196,15 @@ impl ChatPane {
         );
         let server = self.api.client.verified_server_id();
         if !draft_session_ready(self.bot, self.detail.as_ref(), server)?
-            || self.refresh_task.is_some()
+            || !self.composer_ready(cx)?
+        {
+            return Ok(false);
+        }
+        draft.prepare(&self.editor, window, cx)
+    }
+
+    fn composer_ready(&self, cx: &gpui::App) -> Result<bool> {
+        if self.refresh_task.is_some()
             || self.capabilities.is_some()
             || self.skills_task.is_some()
             || !self.transcript.read(cx).has_snapshot()
@@ -155,9 +218,9 @@ impl ChatPane {
                 && !self.showing_approval()
                 && self.setup.is_none()
                 && self.plugin.is_none(),
-            "Expected an open ordinary chat with an editable composer."
+            "Expected a chat with an editable composer."
         );
-        draft.prepare(&self.editor, window, cx)
+        Ok(true)
     }
 }
 

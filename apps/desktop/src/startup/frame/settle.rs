@@ -4,7 +4,7 @@ use anyhow::{Result, ensure};
 use desktop_bots::{BotAttentionChange, BotEvent, BotListUpdate};
 use desktop_chat::FrameDraft;
 use desktop_core::Client;
-use gpui::{App, Entity, HeadlessAppContext, Subscription, WindowHandle};
+use gpui::{App, Entity, HeadlessAppContext, Subscription, Window, WindowHandle};
 use gpui_component::Root;
 use std::{
     cell::Cell,
@@ -35,40 +35,48 @@ impl FrameWork {
     }
 }
 
-pub(super) struct FrameDesk {
+pub(super) struct FrameDesk<'a> {
     view: Entity<Desk>,
+    spec: &'a Frame,
+    draft: Option<FrameDraft<'a>>,
     status: Rc<Cell<Capture>>,
     _watches: Vec<Subscription>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Capture {
-    AwaitingRoster,
+    AwaitingRoster { needs_composer: bool },
     Ready,
     Failed(&'static str),
 }
 
 impl Capture {
     fn receive(self, client: &Client, update: &BotListUpdate) -> Self {
-        if self != Self::AwaitingRoster {
+        let Self::AwaitingRoster { needs_composer } = self else {
             return Self::Failed("The bot roster changed during capture.");
-        }
+        };
         let list = &update.list;
         if client.is_worktree_preview()
             && client.connection_id() == update.connection
             && client.matches_server(&list.server, Some(&list.installation), None)
             && list.valid()
         {
+            if needs_composer && list.is_empty() {
+                return Self::Failed("A Bots draft requires an active bot in this worktree.");
+            }
             return Self::Ready;
         }
         Self::Failed("The bot roster did not come from the verified worktree.")
     }
 }
 
-impl FrameDesk {
-    pub(super) fn observe(view: Entity<Desk>, bots: bool, cx: &mut App) -> Self {
-        let status = Rc::new(Cell::new(if bots {
-            Capture::AwaitingRoster
+impl<'a> FrameDesk<'a> {
+    pub(super) fn observe(view: Entity<Desk>, spec: &'a Frame, cx: &mut App) -> Self {
+        let draft = spec.frame_draft();
+        let status = Rc::new(Cell::new(if spec.bots {
+            Capture::AwaitingRoster {
+                needs_composer: draft.is_some(),
+            }
         } else {
             Capture::Ready
         }));
@@ -78,7 +86,7 @@ impl FrameDesk {
                 identity.set(Capture::Failed("The worktree machine changed."));
             }
         })];
-        if bots {
+        if spec.bots {
             let sidebar = view.read(cx).bot_list();
             let client = view.read(cx).connected_client();
             let roster = status.clone();
@@ -96,6 +104,8 @@ impl FrameDesk {
         }
         Self {
             view,
+            spec,
+            draft,
             status,
             _watches: watches,
         }
@@ -108,9 +118,14 @@ impl FrameDesk {
         Ok(())
     }
 
+    fn ready(&mut self, window: &mut Window, cx: &mut App) -> Result<bool> {
+        self.view.update(cx, |desk, cx| {
+            desk.frame_ready(self.spec, self.draft.as_mut(), window, cx)
+        })
+    }
+
     fn verify_bots(
-        &self,
-        spec: &Frame,
+        &mut self,
         app: &mut HeadlessAppContext,
         handle: WindowHandle<Root>,
     ) -> Result<()> {
@@ -120,23 +135,20 @@ impl FrameDesk {
             self.status.get() == Capture::Ready,
             "No verified bot roster was received."
         );
-        let current = app.update_window(handle.into(), |_, window, cx| {
-            self.view
-                .update(cx, |desk, cx| desk.bots_frame_ready(spec, window, cx))
-        })??;
+        let current =
+            app.update_window(handle.into(), |_, window, cx| self.ready(window, cx))??;
         ensure!(current, "The Bots view changed during capture.");
         self.check()
     }
 
     pub(super) fn settle(
-        &self,
-        spec: &Frame,
+        &mut self,
         app: &mut HeadlessAppContext,
         handle: WindowHandle<Root>,
         runtime: &Runtime,
     ) -> Result<()> {
         let started = Instant::now();
-        let mut draft = spec.draft.as_deref().map(FrameDraft::new);
+        let spec = self.spec;
         let mut settled = 0;
         let mut work = FrameWork::default();
         loop {
@@ -147,9 +159,7 @@ impl FrameDesk {
             work.tasks += parked - pass;
             self.check()?;
             let ready = app.update_window(handle.into(), |_, window, cx| {
-                let ready = self.view.update(cx, |desk, cx| {
-                    desk.frame_ready(spec, draft.as_mut(), window, cx)
-                })?;
+                let ready = self.ready(window, cx)?;
                 let checked = Instant::now();
                 work.check += checked - parked;
                 window.simulate_next_frame(cx);
@@ -162,7 +172,7 @@ impl FrameDesk {
             settled = if ready { settled + 1 } else { 0 };
             if settled >= 4 {
                 if spec.bots {
-                    self.verify_bots(spec, app, handle)?;
+                    self.verify_bots(app, handle)?;
                 }
                 if spec.timings {
                     work.report();
@@ -208,7 +218,9 @@ mod tests {
             }))
             .unwrap(),
         };
-        let waiting = Capture::AwaitingRoster;
+        let waiting = Capture::AwaitingRoster {
+            needs_composer: false,
+        };
         assert!(matches!(
             waiting.receive(&client, &update),
             Capture::Failed(_)
@@ -216,6 +228,13 @@ mod tests {
         client.bind_local(&machine).unwrap();
         let loaded = waiting.receive(&client, &update);
         assert_eq!(loaded, Capture::Ready);
+        let draft = Capture::AwaitingRoster {
+            needs_composer: true,
+        };
+        assert!(matches!(
+            draft.receive(&client, &update),
+            Capture::Failed(_)
+        ));
         assert!(matches!(
             loaded.receive(&client, &update),
             Capture::Failed(_)

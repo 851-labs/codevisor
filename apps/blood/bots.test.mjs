@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { Readable } from "node:stream"
 import { test } from "node:test"
 
 import { botDirectory } from "./bots.mjs"
@@ -263,4 +264,38 @@ test("thread frames require an exact event and the corresponding transcript head
     /unavailable/
   )
   await assert.rejects(frameData({ ...options, bots: undefined }, nav, open), /--bots/)
+})
+
+test("the bot editor follows the original active session across list refresh only", async () => {
+  const { directory, navigation } = fixture()
+  await directory.load()
+  const one = await directory.open("bot:echo")
+  assert.ok(one.bot_scope)
+  assert.equal(one.ticket, undefined)
+  await directory.load()
+  assert.equal((await directory.open("bot:echo")).bot_scope, one.bot_scope)
+  navigation.sessions[0].createdAt = "2026-02-02T02:00:00Z"
+  await assert.rejects(directory.open("bot:echo"))
+  await directory.load()
+  assert.notEqual((await directory.open("bot:echo")).bot_scope, one.bot_scope)
+})
+
+test("bot frame drafts require a verified active home and are isolated from thread navigation", async () => {
+  const { directory } = fixture()
+  const open = (id) => (id === "@bots" ? directory.load() : directory.open(id))
+  const nav = { bot_access: true }
+  const options = { ...frame, worktree: true, "draft-stdin": true }
+  const draft = "First draft\n  second line  "
+  const result = await frameData(options, nav, open, Readable.from(Buffer.from(draft)))
+  assert.equal(result.draft, draft)
+  assert.ok(result.page.bot_scope)
+  assert.equal(result.page.ticket, undefined)
+
+  const invalid = async (id) => ({ ...(await open(id)), bot_scope: undefined })
+  await assert.rejects(frameData(options, nav, invalid), /active bot composer/)
+  await assert.rejects(frameData({ ...options, thread: [thread] }, nav, open), /--bots/)
+  await assert.rejects(
+    frameData({ ...frame, worktree: true, thread: [thread], attachment: ["missing"] }, nav, open),
+    /--bots/
+  )
 })

@@ -99,3 +99,19 @@ test "new workspace activation reveals its row once, then leaves sidebar scrolli
     select_destination(mut s, "w0", .None)
     assert follow_sidebar(mut r, s, mut scene)
 }
+
+test "the entire transcript accepts scrolling while message content stays centered" {
+    let s = long_chat()
+    let id = history_id("chat")
+    let scene = ui.Scene.new<Msg>(1280.0, 620.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(id) is .Some(port) && port.x == 0.0 && port.w == 1280.0
+    assert scene.rect_of(id.index(0)) is .Some(row) && row.x == 224.0 && row.w == 832.0
+    for x in [12.0f32, 1268.0] {
+        let before = scene.scroll_of(id)
+        scene.input_with(mut s, .Wheel { x, y: 132.0, dy: 80.0 }, draw, on)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        assert scene.scroll_of(id) > before
+    }
+}

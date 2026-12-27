@@ -249,7 +249,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false, fr
     refresh
   })
   view.has_harnesses = true
-  const bots = botDirectory(after, checkedRead)
+  const bots = botDirectory(after, checkedRead, delivery)
   view.bot_access = true
   const pictures = chatPictures(record.port, stop.signal, checkMachine, async (expected) => {
     const fresh = projectNavigation(after, await read(record.port, "navigation"))

@@ -92,10 +92,12 @@ fn turn_gap(lines: Vec<Line>, i: u64) -> f32 {
     23.5
 }
 
-fn history(mut v: ui.View<Msg>, reply: Reply, width: f32, s: State) {
-    let pending = !s.bots && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
-    let padding = ui.Insets { top: if s.bots { bot_clearance(s, reply, v.width()) } else { 28.0 }, bottom: if s.bots { 28.0 } else if pending || reply.lines.is_empty() || reply.lines[reply.lines.len() - 1].user { 52.0 } else { 78.0 } }
-    v.scroll("history-${reply.route}", ui.Box { w: .Fixed(width), h: .Fill, pad: padding }) { mut v =>
+fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State) {
+    let width = transcript_width(available)
+    let gutter = (available - width) * 0.5
+    let pending = s.active_draft is .Some(i) && editable(s, .Some(i), .None) && s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
+    let padding = ui.Insets { left: gutter, right: gutter, top: 28.0, bottom: if s.bots { 28.0 } else if pending || reply.lines.is_empty() || reply.lines[reply.lines.len() - 1].user { 52.0 } else { 78.0 } }
+    v.scroll("history-${reply.route}", ui.Box { w: .Fixed(available), h: .Fill, pad: padding }) { mut v =>
         if s.bots && !s.directory.thread.is_empty() && !reply.before.is_empty() {
             thread_earlier(s, reply, mut v)
         }
@@ -143,8 +145,8 @@ fn conversation(s: State, available: f32, mut v: ui.View<Msg>) {
     let width = transcript_width(available)
     let pending = s.active_draft is .Some(i) && s.drafts[i].delivery is .Some
     if s.reader.reply is .Some(reply) && reply.ok && (pending || !reply.lines.is_empty() || reply.following) {
-        v.stack("messages", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
-            history(mut v, reply, width, s)
+        v.stack("messages", ui.Box { w: .Fixed(available), h: .Fill }) { mut v =>
+            history(mut v, reply, available, s)
             if s.jump_visible { latest_button(s.colors, mut v, reply.route) }
         }
     } else {

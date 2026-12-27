@@ -11,17 +11,18 @@ fn has_picture(item: Attachment) -> bool {
     item.file.width > 0 && item.file.height > 0 && (!item.file.rgba.is_empty() || !item.image.is_none())
 }
 
-fn attached_layout(s: State, mut v: ui.View<Msg>, p: Prompt, width: f32, room: f32) -> DraftLayout {
-    let strip: f32 = 0.0
-    if !p.files.is_empty() || preparing_files(s, s.active_draft) {
-        strip = 56.0
-        for id in p.files {
-            if card_index(s.attachments, id) is .Some(i) && has_picture(s.attachments.cards[i]) { strip = 96.0 }
-        }
-        strip = std.num.min(strip, std.num.max(20.0, room - 4.0))
+fn attachment_height(s: State, p: Prompt) -> f32 {
+    if p.files.is_empty() && !preparing_files(s, s.active_draft) { return 0.0 }
+    for id in p.files {
+        if card_index(s.attachments, id) is .Some(i) && has_picture(s.attachments.cards[i]) { return 96.0 }
     }
+    56.0
+}
+
+fn attached_layout(s: State, mut v: ui.View<Msg>, p: Prompt, width: f32, room: f32) -> DraftLayout {
+    let strip = std.num.min(attachment_height(s, p), std.num.max(20.0, room - 4.0))
     let needed = if strip > 0.0 { strip + 4.0 } else { 0.0 }
-    let result = draft_layout(mut v, p, width, room - needed)
+    let result = draft_layout(mut v, p, width - 30.0, room - needed)
     result.strip = strip
     result.width = width
     result.extra += needed
@@ -156,13 +157,12 @@ fn page_button(colors: Palette, next: bool, target: Option<u64>, mut v: ui.View<
     icon_button(mut v, if next { "next" } else { "previous" }, button, .PageFiles { target, next })
 }
 
-fn attachment_strip(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View<Msg>) {
-    let h = layout.strip
+fn attachment_strip(s: State, field: Prompt, content_width: f32, h: f32, mut v: ui.View<Msg>) {
     if h <= 0.0 { return }
     let target = s.active_draft
     let loading = preparing_files(s, target)
     let lead = if field.files.is_empty() { 0u64 } else { std.num.min(field.lead, field.files.len() - 1) }
-    let available = layout.width - 26.0 - (if loading { 32.0 } else { 0.0 })
+    let available = content_width - (if loading { 32.0 } else { 0.0 })
     let room = available - (if lead > 0 { 32.0 } else { 0.0 })
     let cells = Vec.new<(u64, f32)>()
     for i in lead..field.files.len() {
@@ -191,5 +191,4 @@ fn attachment_strip(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View
             }
         }
     }
-    v.spacer("below-files", .Fill, .Fixed(4.0))
 }

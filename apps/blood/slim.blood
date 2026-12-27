@@ -1,0 +1,75 @@
+namespace codevisor
+
+priv const SLIM_DIAMETER: f32 = 36.0
+priv const SLIM_GAP: f32 = 10.0
+priv const SLIM_BOTTOM: f32 = 16.0
+priv const SLIM_INSET: f32 = 14.0
+priv const SLIM_TEXT_INSET: f32 = 10.0
+priv const SLIM_MAX_HEIGHT: f32 = 240.0
+
+fn slim_dock(s: State, width: f32, mut v: ui.View<Msg>) {
+    let .Some(i) = s.active_draft else { return }
+    let pad = ui.Insets { bottom: SLIM_BOTTOM }
+    let bar = ui.Box { w: .Fixed(width), h: .Hug, pad, gap: SLIM_GAP, align: .End }
+    v.row("draft-${i}", bar) { mut v =>
+        slim_attach(s, mut v)
+        slim_field(s, s.drafts[i].field, width - SLIM_DIAMETER - SLIM_GAP, mut v)
+    }
+}
+
+priv fn slim_attach(s: State, mut v: ui.View<Msg>) {
+    let button = IconButton {
+        title: "Attach files"
+        glyph: "plus"
+        size: SLIM_DIAMETER
+        face: 15.0
+        side: 20.0
+        weight: 2
+        color: s.colors.primary
+        surface: v.style(glass(s.colors, SLIM_DIAMETER * 0.5))
+        enabled: can_pick(s, s.active_draft)
+    }
+    icon_button(mut v, "attach", button, .Open { menu: .Attach })
+}
+
+priv fn slim_field(s: State, field: Prompt, width: f32, mut v: ui.View<Msg>) {
+    let send = composer_ticket(s)
+    let notice = composer_notice(s, field, send)
+    let status: f32 = if notice is .Hidden { 0.0 } else { 20.0 }
+    let text_width = width - SLIM_INSET * 2.0
+    let strip = attachment_height(s, field)
+    let room = slim_room(s, v.width(), v.height(), strip, status)
+    let layout = draft_layout(mut v, field, text_width, room)
+    let pad = slim_padding(layout.count, strip)
+    let style = v.style(glass(s.colors, SLIM_DIAMETER * 0.5))
+
+    v.col("card", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+        if status > 0.0 {
+            v.row("status", ui.Box { h: .Fixed(status), justify: .End, pad: ui.Insets.xy(SLIM_INSET, 0.0) }) { mut v =>
+                show_composer_notice(s, notice, text_width, mut v)
+            }
+        }
+        v.col("content", ui.Box { pad, style }) { mut v =>
+            if strip > 0.0 {
+                attachment_strip(s, field, text_width, strip, mut v)
+                v.spacer("below-files", .Fill, .Fixed(SLIM_GAP))
+            }
+            prompt_view(s, field, layout, "Message", send, mut v)
+        }
+    }
+}
+
+priv fn slim_room(s: State, width: f32, height: f32, strip: f32, status: f32) -> f32 {
+    let header = if s.reader.reply is .Some(page) { bot_header_height(s, page, width) } else { 0.0 }
+    let files = if strip > 0.0 { SLIM_INSET + strip } else { 0.0 }
+    let transcript = 48.0
+    height - header - transcript - SLIM_BOTTOM - status - files - SLIM_DIAMETER
+}
+
+priv fn slim_padding(lines: u64, strip: f32) -> ui.Insets {
+    let body = lines.to_f32() * PROMPT_LINE_HEIGHT
+    let inset = std.num.min(SLIM_TEXT_INSET, (SLIM_MAX_HEIGHT - body) * 0.5)
+    let pad = ui.Insets.xy(SLIM_INSET, inset)
+    if strip > 0.0 { pad.top = SLIM_INSET }
+    pad
+}

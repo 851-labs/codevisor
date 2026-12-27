@@ -55,7 +55,7 @@ const identities = {
 const pageFields = ["messages", "working", "hasMore"]
 const messageFields = ["id", "sequence", "sender", "text", "attachments", "createdAt"]
 
-function verifyPage(route, page) {
+export function verifyPage(route, page) {
   if (!validRoute(route)) throw new Error("Invalid bot route")
   if (!matchesRoute(route, page, pageFields)) throw new Error("Unexpected bot conversation source")
   if (!validWindow(page)) throw new Error("Invalid bot conversation")

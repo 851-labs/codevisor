@@ -163,7 +163,8 @@ fn check_picture(mut s: State) {
 fn picture_action(mut s: State, move event: PictureAction, mut cmds: ui.Cmds<Msg>) {
     match move event {
         .Open { key, delivered } => {
-            if showing_picture(s) || s.menu != .Closed || s.bots || s.drawer != .Closed { return }
+            if showing_picture(s) || s.menu != .Closed || s.drawer != .Closed { return }
+            if s.bots && (delivered || !editable(s, s.active_draft, .None)) { return }
             let group = picture_group(s, key, delivered)
             let selected = for i in 0..group.len() {
                 if group[i].key == key { break i }

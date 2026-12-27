@@ -38,10 +38,17 @@ fn attachment_anchor(target: Option<u64>) -> ui.Id {
     content_id().child("main").child(key).child("card").child("content").child("tools").child("attach")
 }
 
+priv fn attachment_trigger(s: State) -> ui.Id {
+    if s.bots && s.active_draft is .Some(i) {
+        return content_id().child("main").child("draft-${i}").child("attach")
+    }
+    attachment_anchor(s.active_draft)
+}
+
 fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     if !has_picker(s.menu) { return false }
     let anchor = if s.menu == .Attach {
-        scene.rect_of(attachment_anchor(s.active_draft))
+        scene.rect_of(attachment_trigger(s))
     } else { scene.rect_of(picker_anchor(s.menu)) }
     if s.menu == .Models && anchor is .Some(chip) {
         anchor = .Some(ui.Rect { w: chip.w - 2.0, ..chip })

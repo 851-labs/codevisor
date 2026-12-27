@@ -1,0 +1,194 @@
+namespace codevisor
+
+priv fn slim_test_dock() -> ui.Id {
+    content_id().child("main").child("draft-0")
+}
+
+priv fn slim_test_ticket(mut s: State, ticket: str) {
+    let .Some(page) = s.reader.reply else { assert false; return }
+    let next = page.clone()
+    next.ticket = ticket.clone()
+    s.reader.reply = .Some(move next)
+}
+
+test "the bot dock spans the centered transcript and leaves the full inset width for typing" {
+    for size in [ui.Size { w: 1280.0, h: 820.0 }, ui.Size { w: 420.0, h: 320.0 }] {
+        let s = slim_test_state()
+        let scene = ui.Scene.new<Msg>(size.w, size.h)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let dock = slim_test_dock()
+        let .Some(port) = scene.rect_of(history_id("bot:a")) else { assert false; return }
+        let .Some(plus) = scene.rect_of(dock.child("attach")) else { assert false; return }
+        let .Some(field) = scene.rect_of(dock.child("card")) else { assert false; return }
+        let .Some(input) = scene.rect_of(draft_id(.Some(0))) else { assert false; return }
+
+        let .Some(row) = scene.rect_of(history_id("bot:a").index(0)) else { assert false; return }
+        assert row.w == transcript_width(port.w)
+        assert plus.x == row.x && plus.y == port.y + port.h
+        assert plus.w == 36.0 && plus.h == 36.0 && plus.y + plus.h == size.h - 16.0
+        assert field.x == plus.x + plus.w + 10.0 && field.x + field.w == row.x + row.w
+        assert field.y == plus.y && field.h == 36.0
+        assert input.x == field.x + 14.0 && input.w == field.w - 28.0
+        assert input.y == field.y + 10.0 && input.h == 16.0
+    }
+}
+
+test "a bot line break grows upwards and Return sends the focused draft with the live ticket" {
+    let s = slim_test_state()
+    let scene = ui.Scene.new<Msg>(820.0, 620.0)
+    let shell = ui.FakeShell {}
+    let id = draft_id(.Some(0))
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id }, draw, on)
+    scene.input_with(mut s, .Commit { text: "one" }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Enter, mods: ui.Mods { shift: true } }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Commit { text: "two" }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+
+    let dock = slim_test_dock()
+    assert scene.rect_of(dock.child("card")) is .Some(field) && field.h == 52.0 && field.y == 552.0
+    assert scene.rect_of(dock.child("attach")) is .Some(plus) && plus.y == 568.0
+    assert scene.rect_of(id) is .Some(input) && input.y == 578.0
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let .Some(out) = s.drafts[0].delivery else { assert false; return }
+    assert out.request.session == "bot:a" && out.request.ticket == "ticket"
+    assert out.request.text == "one\ntwo" && s.drafts[0].field.value().is_empty()
+}
+
+test "the slim editor keeps the last fourteen lines and the caret inside its height limit" {
+    let s = slim_test_state()
+    s.drafts[0].field.insert("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15")
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let content = slim_test_dock().child("card").child("content")
+    let .Some(field) = scene.rect_of(content) else { assert false; return }
+    let .Some(first) = scene.rect_of(content.child("draft-line-1")) else { assert false; return }
+    let .Some(last) = scene.rect_of(draft_id(.Some(0))) else { assert false; return }
+
+    assert field.h == 240.0 && field.y + field.h == 804.0
+    assert scene.rect_of(content.child("draft-line-0")) is .None
+    assert first.y >= field.y && last.y - first.y == 208.0
+    assert last.y + last.h <= field.y + field.h
+}
+
+test "bot attachment strips leave fourteen points above the tiles and ten before the editor" {
+    for photo in [false, true] {
+        let s = slim_test_state()
+        let file = if photo {
+            SelectedFile { id: "item", name: "photo.png", width: 1, height: 1, rgba: "/////w==" }
+        } else { SelectedFile { id: "item", name: "notes.txt" } }
+        assert attach_card(mut s, .Some(0), move file)
+        let scene = ui.Scene.new<Msg>(420.0, 320.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let dock = slim_test_dock()
+        let content = dock.child("card").child("content")
+        let .Some(field) = scene.rect_of(content) else { assert false; return }
+        let .Some(tile) = scene.rect_of(content.child("attachments").child("item")) else { assert false; return }
+        let .Some(input) = scene.rect_of(draft_id(.Some(0))) else { assert false; return }
+        let height: f32 = if photo { 96.0 } else { 56.0 }
+
+        assert tile.h == height && tile.x == field.x + 14.0 && tile.y == field.y + 14.0
+        if photo { assert tile.w == 96.0 }
+        assert input.x == tile.x && input.y == tile.y + tile.h + 10.0
+        assert input.y + input.h + 10.0 == field.y + field.h
+        assert scene.rect_of(dock.child("attach")) is .Some(plus) && plus.y + plus.h == field.y + field.h
+    }
+}
+
+test "Photos and Files open from the bot plus and keep the active draft as their target" {
+    for photos in [true, false] {
+        let s = slim_test_state()
+        let scene = ui.Scene.new<Msg>(820.0, 620.0)
+        let shell = ui.FakeShell {}
+        let attach = slim_test_dock().child("attach")
+        picker_step(mut s, mut scene, mut shell)
+        let .Some(plus) = scene.rect_of(attach) else { assert false; return }
+        scene.input_with(mut s, .Activate { id: attach.child("button") }, draw, on)
+        picker_step(mut s, mut scene, mut shell)
+
+        let menu = picker_id().child("attach")
+        assert s.picker.anchor == .Some(plus)
+        assert scene.rect_of(menu) is .Some(panel) && panel.y + panel.h <= plus.y
+        let choice = menu.child(if photos { "Photos" } else { "Files" })
+        scene.input_with(mut s, .Activate { id: choice }, draw, on)
+        assert s.menu == .Closed
+        assert s.attachments.batch is .Some(batch) && batch.target == .Some(0) && batch.images == photos
+    }
+}
+
+test "dismissing a bot attachment warning restores the unsendable draft notice without narrowing the editor" {
+    let s = slim_test_state()
+    slim_test_ticket(mut s, "")
+    let scene = ui.Scene.new<Msg>(420.0, 320.0)
+    let shell = ui.FakeShell {}
+    let id = draft_id(.Some(0))
+    let status = slim_test_dock().child("card").child("status")
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let .Some(before) = scene.rect_of(id) else { assert false; return }
+    assert scene.rect_of(status) is .None
+
+    s.attachments.owner = .Some(0)
+    s.attachments.warning = "Couldn’t add the file"
+    s.drafts[0].field.insert("Keep this")
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(status.child("warning")) is .Some
+    scene.input_with(mut s, .Activate { id: status.child("warning") }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert s.attachments.warning.is_empty() && scene.rect_of(status.child("notice")) is .Some
+    assert scene.rect_of(id) == .Some(before)
+    scene.input_with(mut s, .Focus { id }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.drafts[0].delivery is .None && s.drafts[0].field.value() == "Keep this"
+}
+
+test "a bot file stays local until the conversation offers a send ticket" {
+    let s = slim_test_state()
+    slim_test_ticket(mut s, "")
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "notes", name: "notes.txt" })
+    let scene = ui.Scene.new<Msg>(820.0, 620.0)
+    let shell = ui.FakeShell {}
+    let status = slim_test_dock().child("card").child("status")
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(status.child("notice")) is .Some
+    scene.input_with(mut s, .Focus { id: draft_id(.Some(0)) }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.flight is .None && s.drafts[0].field.files.len() == 1
+
+    slim_test_ticket(mut s, "fresh")
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(status) is .None
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let .Some(out) = s.drafts[0].delivery else { assert false; return }
+    assert out.request.session == "bot:a" && out.request.ticket == "fresh"
+    assert out.request.text.is_empty() && out.request.files.len() == 1 && out.request.files[0] == "notes"
+}
+
+test "a small bot window keeps history and the active line visible with an image and a long draft" {
+    for ticket in ["", "ready"] {
+        let s = slim_test_state()
+        slim_test_ticket(mut s, ticket)
+        let image = SelectedFile { id: "photo", name: "sky.png", width: 1, height: 1, rgba: "/////w==" }
+        assert attach_card(mut s, .Some(0), move image)
+        for _ in 0..16 { s.drafts[0].field.insert("a longer draft\n") }
+        let scene = ui.Scene.new<Msg>(420.0, 320.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let .Some(port) = scene.rect_of(history_id("bot:a")) else { assert false; return }
+        let .Some(field) = scene.rect_of(slim_test_dock().child("card")) else { assert false; return }
+        assert port.y == 74.0 && port.h >= 48.0 && port.y + port.h == field.y
+        assert field.y + field.h == 304.0
+        assert scene.rect_of(draft_id(.Some(0))) is .Some(input) && input.y + input.h == 294.0
+        let content = slim_test_dock().child("card").child("content")
+        let first = if ticket.is_empty() { "draft-line-15" } else { "draft-line-14" }
+        let .Some(top) = scene.rect_of(content.child(first)) else { assert false; return }
+        let .Some(last) = scene.rect_of(draft_id(.Some(0))) else { assert false; return }
+        assert last.y - top.y == if ticket.is_empty() { 16.0 } else { 32.0 }
+    }
+}

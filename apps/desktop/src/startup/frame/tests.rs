@@ -84,6 +84,48 @@ fn only_bots_accepts_one_hyphenated_thread_uuid_without_caller_supplied_state() 
 }
 
 #[test]
+fn bot_drafts_accept_text_images_or_both_and_never_target_a_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = dir.path().join("picture.JPEG");
+    std::fs::write(&image, b"selected").unwrap();
+    let mut input = compact_request(&dir);
+    input["bots"] = json!(true);
+    input["sidebarDrawer"] = json!(true);
+    let text = "  first\t🌿\r\nsecond\n";
+    for (draft, attachment) in [
+        (Some(text), None),
+        (None, Some(&image)),
+        (Some(text), Some(&image)),
+    ] {
+        let mut request = input.clone();
+        if let Some(text) = draft {
+            request["draft"] = json!(text);
+        }
+        if let Some(path) = attachment {
+            request["attachment"] = json!(path);
+        }
+        let frame = read(&request).unwrap();
+        assert!(frame.bots && frame.sidebar_visible() && frame.frame_draft().is_some());
+        assert_eq!(frame.draft.as_deref(), draft);
+        assert_eq!(frame.attachment.as_ref(), attachment);
+
+        request["thread"] = json!(uuid::Uuid::from_u128(1));
+        assert!(
+            read(&request)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("--thread")
+        );
+    }
+
+    input["attachment"] = json!(dir.path().join("missing.png"));
+    assert!(read(&input).err().unwrap().to_string().contains("PNG"));
+    input["thread"] = json!(uuid::Uuid::from_u128(1));
+    assert!(read(&input).err().unwrap().to_string().contains("--thread"));
+}
+
+#[test]
 fn bots_rejects_code_controls_in_direct_renderer_requests() {
     let dir = tempfile::tempdir().unwrap();
     let mut input = request(&dir);
@@ -91,8 +133,6 @@ fn bots_rejects_code_controls_in_direct_renderer_requests() {
     for (key, value) in [
         ("tab", json!(uuid::Uuid::nil())),
         ("file", json!(uuid::Uuid::nil())),
-        ("draft", json!("text")),
-        ("attachment", json!(dir.path().join("missing.png"))),
         ("launch", json!({"harness":"studio","model":"small"})),
         ("models", json!(true)),
         ("opening", json!(true)),
