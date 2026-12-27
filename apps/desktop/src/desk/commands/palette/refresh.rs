@@ -23,18 +23,29 @@ impl Desk {
             &picker,
             window,
             move |desk, picker, _: &crate::picker::RefreshWorkspaces, window, cx| {
-                if desk.overlay.as_ref().and_then(Overlay::palette_picker) != Some(picker) {
+                if picker.read(cx).committed()
+                    || desk.overlay.as_ref().and_then(Overlay::palette_picker) != Some(picker)
+                {
                     return;
                 }
                 let mut replacement = Catalog::new(desk.client.is_runner());
                 desk.workspace_destinations(&mut replacement, cx);
                 let mut old = active.take();
                 let selected = picker.read(cx).selected_index();
-                let keep = preserved(start, selected, &old, &replacement.targets);
+                let update = refresh_pin(&mut old, |pin| pin.membership(desk, cx));
+                let keep = preserved(
+                    start,
+                    after_update(selected, update),
+                    &old,
+                    &replacement.targets,
+                );
                 old.truncate(start);
                 old.extend(replacement.targets);
                 active.set(old);
                 picker.update(cx, |picker, cx| {
+                    if let Some((index, pinned)) = update {
+                        picker.replace_choice(index, super::super::catalog::pin_choice(pinned, cx));
+                    }
                     picker.update_workspaces(prefix, replacement.sections, keep, window, cx)
                 });
             },
@@ -42,6 +53,29 @@ impl Desk {
         .detach();
         (picker, targets)
     }
+}
+
+fn after_update(selected: Option<usize>, update: Option<(usize, bool)>) -> Option<usize> {
+    selected.filter(|index| update.is_none_or(|(changed, _)| *index != changed))
+}
+
+fn refresh_pin(
+    targets: &mut [Target],
+    membership: impl FnOnce(&crate::desk::sidebar::WorkspacePin) -> Option<bool>,
+) -> Option<(usize, bool)> {
+    let (index, pin) = targets.iter_mut().enumerate().find_map(|(index, target)| {
+        if let Target::Pin(pin) = target {
+            Some((index, pin))
+        } else {
+            None
+        }
+    })?;
+    let pinned = membership(pin)?;
+    if pin.was_pinned == pinned {
+        return None;
+    }
+    pin.was_pinned = pinned;
+    Some((index, pinned))
 }
 
 fn preserved(
@@ -70,9 +104,28 @@ fn preserved(
 #[cfg(test)]
 mod tests {
     use super::super::Target;
-    use super::preserved;
+    use super::{after_update, preserved, refresh_pin};
     use crate::desk::fleet::{PeerAction, PeerTarget};
+    use crate::desk::sidebar::WorkspacePin;
     use desktop_core::Client;
+
+    #[test]
+    fn reversing_a_pin_command_requires_fresh_selection_without_moving_other_targets() {
+        let mut catalog = [
+            Target::Rename("ws".into()),
+            Target::Pin(WorkspacePin::sample(false)),
+        ];
+        let update = refresh_pin(&mut catalog, |_| Some(true));
+        assert_eq!(update, Some((1, true)));
+        assert_eq!(after_update(Some(1), update), None);
+        assert_eq!(after_update(Some(0), update), Some(0));
+        assert_eq!(after_update(None, update), None);
+        assert!(matches!(&catalog[1],Target::Pin(pin) if pin.was_pinned));
+        assert_eq!(refresh_pin(&mut catalog, |_| Some(true)), None);
+        assert_eq!(refresh_pin(&mut catalog, |_| None), None);
+        assert_eq!(after_update(Some(1), None), Some(1));
+        assert_eq!(refresh_pin(&mut catalog, |_| Some(false)), Some((1, false)));
+    }
 
     #[test]
     fn workspaces_that_move_retain_focus_and_disappearing_rows_never_choose_a_neighbor() {

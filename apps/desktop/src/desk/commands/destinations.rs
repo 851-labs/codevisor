@@ -57,6 +57,16 @@ impl Desk {
         );
     }
 
+    pub(in crate::desk) fn refresh_palette_workspaces(&self, cx: &mut Context<Self>) {
+        if let Some(picker) = self
+            .overlay
+            .as_ref()
+            .and_then(crate::overlay::Overlay::palette_picker)
+        {
+            picker.update(cx, |_, cx| cx.emit(crate::picker::RefreshWorkspaces));
+        }
+    }
+
     pub(in crate::desk) fn refresh_palette_activity(&self, cx: &mut Context<Self>) {
         let Some(picker) = self
             .overlay

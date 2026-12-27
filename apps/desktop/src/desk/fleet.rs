@@ -110,7 +110,7 @@ impl Peer {
                 match update {
                     PeerUpdate::Sidebar => {
                         if this.visible {
-                            this.refresh_palette_activity(cx);
+                            this.refresh_palette_workspaces(cx);
                             cx.notify();
                         }
                     }

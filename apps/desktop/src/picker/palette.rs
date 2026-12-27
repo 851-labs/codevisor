@@ -21,6 +21,7 @@ pub(crate) struct Palette {
     pub(super) results: Results,
     pub(super) cursor: Option<usize>,
     pub(super) revision: u64,
+    committed: bool,
     pub(super) scroll: ListState,
     query: String,
     parked: Point<Pixels>,
@@ -70,6 +71,7 @@ impl Palette {
             results,
             cursor: Some(0),
             revision: 0,
+            committed: false,
             query: String::new(),
             parked: window.mouse_position(),
             _keys: keys,
@@ -82,6 +84,28 @@ impl Palette {
 
     pub(crate) fn selected_index(&self) -> Option<usize> {
         self.results.selected(self.cursor?)
+    }
+
+    pub(crate) fn committed(&self) -> bool {
+        self.committed
+    }
+
+    pub(super) fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.committed {
+            self.committed = true;
+            cx.emit(Pick::Selected(index));
+        }
+    }
+
+    pub(crate) fn replace_choice(&mut self, index: usize, next: super::Choice) {
+        if let Some(choice) = self
+            .sections
+            .iter_mut()
+            .flat_map(|s| &mut s.choices)
+            .nth(index)
+        {
+            *choice = next;
+        }
     }
 
     pub(crate) fn update_workspaces(
@@ -162,10 +186,10 @@ impl Palette {
         window.prevent_default();
         match key {
             Key::Cancel => cx.emit(Pick::Cancel),
-            Key::Select(index) => cx.emit(Pick::Selected(index)),
+            Key::Select(index) => self.select(index, cx),
             Key::Accept => {
                 if let Some(index) = self.selected_index() {
-                    cx.emit(Pick::Selected(index));
+                    self.select(index, cx);
                 }
             }
             Key::Move(movement) => {

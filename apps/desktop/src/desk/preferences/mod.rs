@@ -76,6 +76,7 @@ impl Desk {
             self.record_preferences(values, cx);
         }
         self.sync_preferences(true, cx);
+        self.refresh_palette_workspaces(cx);
         cx.emit(super::fleet::PeerUpdate::Sidebar);
     }
 
@@ -210,6 +211,7 @@ impl Desk {
         let changed = replica.local != local;
         if changed {
             replica.local = local;
+            self.refresh_palette_workspaces(cx);
             cx.emit(super::fleet::PeerUpdate::Sidebar);
             cx.notify();
         }

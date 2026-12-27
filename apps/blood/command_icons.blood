@@ -1,0 +1,94 @@
+namespace codevisor
+
+struct ChoiceImages {
+    name: str
+    primary: ui.ImageId
+    highlighted: ui.ImageId
+}
+
+struct CommandImages {
+    scale: u64 = 0
+    dark: bool = false
+    search: ui.ImageId = ui.ImageId.none()
+    glyphs: Vec<ChoiceImages> = []
+    visible: bool = false
+}
+
+fn CommandImages.lookup(images: CommandImages, name: str, active: bool) -> Option<ui.ImageId> {
+    for entry in images.glyphs {
+        if entry.name != name { continue }
+        let image = if active { entry.highlighted } else { entry.primary }
+        if !image.is_none() { return .Some(image) }
+    }
+    .None
+}
+
+fn command_accent(colors: Palette) -> u32 {
+    if colors.dark { colors.action } else { 0x0278fc }
+}
+
+priv fn collect_glyphs(choices: Vec<CommandChoice>, images: CommandImages) -> Vec<str> {
+    let names = Vec.new<str>()
+    for choice in choices {
+        if images.glyphs.len() + names.len() >= 48 { break }
+        if choice.icon is .Some || choice.glyph.is_empty() { continue }
+        let exists = for glyph in images.glyphs {
+            if glyph.name == choice.glyph { break true }
+        } else { false }
+        if exists { continue }
+        let duplicate = for name in names {
+            if name == choice.glyph { break true }
+        } else { false }
+        if !duplicate { names.push(choice.glyph.clone()) }
+    }
+    move names
+}
+
+fn prepare_command_images(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    if s.menu != .Commands {
+        s.command_icons.visible = false
+        return false
+    }
+    let scale = if s.density > 1.0 { 2u64 } else { 1u64 }
+    let colors = s.colors
+    let replaced = s.command_icons.scale != scale || s.command_icons.dark != colors.dark
+    if replaced {
+        for entry in s.command_icons.glyphs {
+            if !entry.primary.is_none() { window.release_image(entry.primary) }
+            if !entry.highlighted.is_none() { window.release_image(entry.highlighted) }
+        }
+        let style = SymbolStyle { scale, side: 18, points: 13.0, weight: 0u8 }
+        let coverage = template_coverage(ink(colors.search), ink(colors.search_hint))
+        let search = template_image(mut window, "magnifyingglass", style, colors.search_hint, coverage, s.command_icons.search)
+        s.command_icons = CommandImages { scale, dark: colors.dark, search }
+    }
+    if s.command_icons.visible { return false }
+    s.command_icons.visible = true
+    let names = collect_glyphs(s.commands.choices, s.command_icons)
+    if names.is_empty() { return replaced }
+    let plain = template_coverage(ink(colors.card), ink(colors.inactive))
+    let active = template_coverage(ink(command_accent(colors)), ink(0xffffff))
+    let style = SymbolStyle { scale, side: 18, points: 13.0, weight: 0u8 }
+    for name in names {
+        let primary = template_image(mut window, name, style, colors.inactive, plain, ui.ImageId.none())
+        let highlighted = template_image(mut window, name, style, 0xffffff, active, ui.ImageId.none())
+        s.command_icons.glyphs.push(ChoiceImages { name: name.clone(), primary, highlighted })
+    }
+    true
+}
+
+test "command symbol preparation reuses artwork and keeps custom destinations outside the cache" {
+    let pin = CommandChoice { title: "Pin", glyph: "pin", target: .Pin { pinned: true }, group: "Workspace" }
+    let menu: Vec<CommandChoice> = [
+        pin.clone(), pin.clone(),
+        CommandChoice { title: "Chat", group: "Open", glyph: "custom", target: .Workspace, icon: .Some(0) },
+        CommandChoice { title: "Open", group: "General", glyph: "folder", target: .NewChat }
+    ]
+    let cache = CommandImages {}
+    let names = collect_glyphs(menu, cache)
+    assert names.len() == 2 && names[0] == "pin" && names[1] == "folder"
+    cache.glyphs.push(ChoiceImages { name: "pin", primary: ui.ImageId.none(), highlighted: ui.ImageId.none() })
+    let missing = collect_glyphs(menu, cache)
+    assert missing.len() == 1 && missing[0] == "folder"
+    assert cache.lookup("pin", false) is .None && cache.lookup("pin", true) is .None
+}

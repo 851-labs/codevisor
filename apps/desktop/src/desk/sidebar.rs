@@ -8,6 +8,8 @@ mod keyboard;
 mod menu;
 mod navigation;
 pub(super) mod order;
+mod pins;
+pub(super) use pins::WorkspacePin;
 mod reveal;
 mod rows;
 mod sources;
@@ -231,8 +233,9 @@ impl Desk {
             .rounded(px(6.))
             .cursor_pointer()
             .w_full()
-            .h(px(25.))
-            .mt(px(8.))
+            .h(px(33.))
+            .pt(px(12.))
+            .pb(px(4.))
             .px(px(12.))
             .gap(px(6.))
             .flex_none()

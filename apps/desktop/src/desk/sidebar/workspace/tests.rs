@@ -1,5 +1,6 @@
-use super::{Button, Lifecycle};
-use crate::desk::sidebar::keyboard::Slot;
+use super::{Button, Lifecycle, Reveal, Slot, Trailing, pin_menu_item};
+use gpui::{Overflow, Position, div, prelude::*, px};
+use gpui_kit_assets::IconName;
 
 fn labels(lifecycle: Lifecycle) -> Vec<&'static str> {
     lifecycle
@@ -20,6 +21,74 @@ fn pinning_preserves_the_control_while_changing_its_label() {
     assert_eq!(labels(active(None)), ["Rename", "Archive"]);
     assert_eq!(Button::Pin(false).appearance().0, Slot::Pin);
     assert_eq!(Button::Pin(true).appearance().0, Slot::Pin);
+    assert_eq!(pin_menu_item(false), ("Pin", IconName::Pin));
+    assert_eq!(pin_menu_item(true), ("Unpin", IconName::PinOff));
+}
+
+#[test]
+fn pointer_hover_removes_only_rename_from_the_layout_including_its_gap() {
+    let mut clip = Button::Rename.clip(Reveal::Pointer).unwrap();
+    let style = clip.style();
+    assert_eq!(style.position, Some(Position::Absolute));
+    assert_eq!(style.size.width, Some(px(0.).into()));
+    assert_eq!(style.overflow.x, Some(Overflow::Hidden));
+
+    for button in [
+        Button::Pin(false),
+        Button::Pin(true),
+        Button::Archive,
+        Button::Restore,
+    ] {
+        assert!(button.clip(Reveal::Pointer).is_none(), "{button:?}");
+        assert!(button.clip(Reveal::Keyboard).is_none(), "{button:?}");
+    }
+    assert!(Button::Rename.clip(Reveal::Keyboard).is_none());
+}
+
+#[test]
+fn hover_and_keyboard_focus_keep_the_same_action_slots_in_order() {
+    let active = Lifecycle::Active {
+        pin: Some(true),
+        rename: true,
+        archive: true,
+    };
+    for requested in [Reveal::Idle, Reveal::Pointer, Reveal::Keyboard] {
+        let mut slots = Vec::new();
+        let mut trailing = Trailing::default();
+        let reveal = active.add_actions(&mut trailing, requested, |button| {
+            let (slot, label, _, _) = button.appearance();
+            slots.push(slot);
+            div().id(label)
+        });
+        assert_eq!(slots, [Slot::Pin, Slot::Rename, Slot::Archive]);
+        assert_eq!(reveal, requested);
+    }
+}
+
+#[test]
+fn a_rename_only_row_keeps_its_details_on_hover_and_its_link_in_both_modes() {
+    let active = Lifecycle::Active {
+        pin: None,
+        rename: true,
+        archive: false,
+    };
+    for (requested, show_details) in [(Reveal::Pointer, true), (Reveal::Keyboard, false)] {
+        let mut trailing = Trailing::default();
+        trailing.link(div().id("pr"));
+        trailing.property(div());
+        let reveal = active.add_actions(&mut trailing, requested, |button| {
+            div().id(button.appearance().1)
+        });
+        let in_flow = trailing
+            .layout(reveal, false)
+            .map(|mut group| group.style().position != Some(Position::Absolute))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            in_flow,
+            [true, show_details, !show_details],
+            "{requested:?}"
+        );
+    }
 }
 
 #[test]

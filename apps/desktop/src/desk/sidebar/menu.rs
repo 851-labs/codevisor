@@ -1,4 +1,4 @@
-use super::{Action, Row, groups::Id};
+use super::{Action, Row, groups::Id, workspace::pin_menu_item};
 use crate::profile::{Grouping, RowDetail};
 use gpui::{Context, Window};
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
@@ -206,14 +206,11 @@ impl Menu {
             sections,
         } = placement;
         if can_pin || !row.is_agent() {
+            let (label, icon) = pin_menu_item(pinned);
             menu = menu.item(
-                self.row_item(
-                    if pinned { "Unpin" } else { "Pin" },
-                    row,
-                    Action::Pin { was_pinned: pinned },
-                )
-                .icon(IconName::Pin)
-                .disabled(!can_pin),
+                self.row_item(label, row, Action::Pin { was_pinned: pinned })
+                    .icon(icon)
+                    .disabled(!can_pin),
             );
         }
         if let Some(data) = sections {

@@ -68,6 +68,7 @@ impl<'a> Tree<'a> {
         }
         tree.archived
             .sort_by_cached_key(|ws| (ws.archive_sort_key(), ws.server_id.as_str()));
+
         let links = parent_links(sources);
         let shown: HashSet<_> = active.iter().map(|ws| key(ws)).collect();
         let mut parents = HashMap::new();
@@ -76,22 +77,24 @@ impl<'a> Tree<'a> {
             if !shown.contains(&id) {
                 continue;
             }
-            if link.quiet {
-                tree.quiet.insert(id);
-            }
-            if shown.contains(&link.parent)
-                && (link.quiet || !pinned.contains(&id) || pinned.contains(&link.parent))
-            {
+            if shown.contains(&link.parent) {
                 parents.insert(id, link.parent);
             }
-            if link.quiet && selected != Some(id) {
-                hidden.insert(id);
+            if link.quiet {
+                tree.quiet.insert(id);
+                if selected != Some(id) {
+                    hidden.insert(id);
+                }
             }
         }
+
+        pinned.retain(|&(server, id)| tree.can_pin(server, id));
+        parents.retain(|id, parent| !pinned.contains(id) || pinned.contains(parent));
         for id in cyclic(&parents) {
             parents.remove(&id);
             hidden.remove(&id);
         }
+
         for ws in active {
             let id = key(ws);
             if hidden.contains(&id) {
