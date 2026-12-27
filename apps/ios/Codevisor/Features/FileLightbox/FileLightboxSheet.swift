@@ -14,8 +14,8 @@ private struct FileLightboxSheetPresenter: ViewModifier {
     content.sheet(isPresented: isPresented) {
       FileLightboxSheet(lightbox: lightbox)
         .presentationDetents([.large])
-        .presentationDragIndicator(lightbox.isMarkingUp ? .hidden : .visible)
-        .interactiveDismissDisabled(lightbox.isMarkingUp)
+        .presentationDragIndicator(.hidden)
+        .interactiveDismissDisabled()
     }
   }
 
