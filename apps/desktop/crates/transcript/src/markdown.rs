@@ -31,6 +31,10 @@ use std::{
 const TEXT_HEIGHT: f32 = 16.;
 const MESSAGE_ACTION_HEIGHT: f32 = 22.;
 
+pub(crate) fn line_inset(pitch: f32) -> f32 {
+    (pitch - TEXT_HEIGHT) / 2.
+}
+
 pub(crate) fn parse(source: &str) -> Option<Node> {
     std::panic::catch_unwind(|| to_mdast(source, &ParseOptions::gfm()))
         .ok()?
@@ -219,7 +223,7 @@ impl Document {
             .with_foreground(text)
             .with_link(self.links.native_color(cx))
             .with_selection(theme.selection)
-            .with_paragraph_gap(rems(if user { 0. } else { 1. }))
+            .with_paragraph_gap(rems(0.))
             .with_code_background(theme.muted)
             .with_code_block(block)
             .with_table(table)
@@ -234,9 +238,12 @@ impl Document {
         }
         let metrics = desktop_ui::dimensions(cx).transcript;
         fence::style(style, cx)
+            .with_paragraph_gap(rems(metrics.paragraph_gap / f32::from(theme.font_size)))
             .with_heading(move |_| StyleRefinement::default().pb(px(metrics.heading_gap)))
             .with_list_style(
                 StyleRefinement::default()
+                    .min_h(px(metrics.line_height))
+                    .text_color(worked::secondary(cx))
                     .min_w(px(metrics.list_indent))
                     .pr(px(metrics.list_indent * 0.5)),
             )
@@ -431,9 +438,7 @@ impl TranscriptPane {
                 }))
             })
             .when(full_width, |d| {
-                d.w_full()
-                    .line_height(px(pitch))
-                    .my(px((TEXT_HEIGHT - pitch) / 2.))
+                d.w_full().line_height(px(pitch)).my(px(-line_inset(pitch)))
             })
             .child(view)
             .children(badges)

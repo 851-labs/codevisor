@@ -194,7 +194,6 @@ impl Inspector {
 
     fn indicator(&self, frame: Frame, offset: Pixels, cx: &App) -> Div {
         let pressed = self.tabs.pressed || self.tabs.scroll.moving_indicator();
-        let tint = if cx.theme().is_dark() { 0.12 } else { 0.6 };
         let labels = self
             .available()
             .iter()
@@ -222,8 +221,7 @@ impl Inspector {
             .h(TAB_HEIGHT)
             .rounded_full()
             .overflow_hidden()
-            .bg(cx.theme().sidebar.blend(white().opacity(tint)))
-            .shadow_sm()
+            .map(|pill| material::toolbar_surface(pill, Some(cx.theme().sidebar), cx))
             .when(pressed, |d| {
                 d.child(div().size_full().rounded_full().bg(white().opacity(0.12)))
             })
@@ -236,7 +234,7 @@ impl Inspector {
                     .inset_0()
                     .rounded_full()
                     .border_1()
-                    .border_color(cx.theme().foreground.opacity(0.08)),
+                    .border_color(material::toolbar_rim(cx)),
             )
     }
 

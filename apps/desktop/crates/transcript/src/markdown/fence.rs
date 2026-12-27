@@ -13,9 +13,11 @@ pub(super) fn style(view: TextViewStyle, cx: &App) -> TextViewStyle {
         .border_0()
         .rounded(px(metrics.code_radius))
         .px(px(metrics.code_padding))
-        .mt(px(metrics.line_height - 16.))
-        .pt(px(metrics.code_header + metrics.code_padding))
-        .pb(px(metrics.code_padding + 1.))
+        .mt(px(metrics.code_gap))
+        .pt(px(metrics.code_header + metrics.code_padding + 1.))
+        .pb(px(metrics.code_padding))
+        .font_family(desktop_ui::source::family(cx))
+        .font_features(desktop_ui::source::TABULAR_DIGITS.clone())
         .text_size(px(metrics.code_size))
         .line_height(px(metrics.code_line_height));
     frame.overflow.x = Some(Overflow::Hidden);

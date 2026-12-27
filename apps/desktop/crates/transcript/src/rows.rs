@@ -319,7 +319,6 @@ impl Builder<'_> {
                 && let Some(row) = self.rows.last_mut()
             {
                 row.gap = match segments[ordinal - 1] {
-                    Segment::Markdown(_) if matches!(segment, Segment::Markdown(_)) => 10.5,
                     Segment::Markdown(_) => 10.,
                     Segment::File(..) | Segment::Pending(_) => 8.,
                 };

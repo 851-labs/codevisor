@@ -5,7 +5,9 @@ fn answer(mut v: ui.View<Msg>, source: str, width: f32, route: str) {
     v.col("body", ui.Box {}) { mut v =>
         let list_index = 0u64
         for i in 0..blocks.len() {
-            let top: f32 = if i > 0 { block_gap(blocks[i - 1].kind, blocks[i], list_index) } else { 0.0 }
+            let top: f32 = if i > 0 {
+                block_gap(blocks[i - 1].kind, blocks[i], list_index)
+            } else if blocks[i].kind is .Heading { 1.0 } else { 0.0 }
             list_index = if blocks[i].kind is .List { list_index + 1 } else { 0 }
             v.col_ix(i, ui.Box { pad: ui.Insets { top } }) { mut v =>
                 answer_block(mut v, blocks[i], width, route)

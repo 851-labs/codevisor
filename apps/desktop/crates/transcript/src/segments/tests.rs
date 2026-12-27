@@ -6,8 +6,12 @@ fn a_list_following_prose_has_a_separate_layout_without_changing_its_contents() 
         let list = format!("{marker} Choice\n   - Nested");
         let text = format!("## Intro\nPick one\n{list}");
         let first = text.find(&list).unwrap();
+        let settled = answer(&text, &[], false);
+        assert_eq!(settled.break_before(first), Some(Break::List));
+        assert_eq!(settled.break_before(0), None);
+        assert_eq!(answer(&text, &[], true).break_before(first), None);
         assert_eq!(
-            answer(&text, &[], false).parts,
+            settled.parts,
             [
                 Segment::Markdown(0..first - 1),
                 Segment::Markdown(first..text.len())
@@ -22,6 +26,20 @@ fn a_list_following_prose_has_a_separate_layout_without_changing_its_contents() 
             [Segment::Markdown(0..text.len())]
         );
     }
+}
+
+#[test]
+fn adjacent_fragments_keep_prose_and_list_breaks_in_source_coordinates() {
+    let paragraph = "🌿".repeat(CHUNK_BYTES / 4);
+    let text = format!("{paragraph}\r\n\r\nFollow-up\r\n\r\n- Next");
+    let answer = answer(&text, &[], false);
+    let middle = text.find("Follow-up").unwrap();
+    let list = text.find("- Next").unwrap();
+    assert_eq!(answer.parts.len(), 3);
+    assert_eq!(answer.break_before(middle), Some(Break::Paragraph));
+    assert_eq!(answer.break_before(list), Some(Break::List));
+    assert_eq!(answer.break_before(list + 2), None);
+    assert_eq!(answer.break_before(0), None);
 }
 
 #[test]

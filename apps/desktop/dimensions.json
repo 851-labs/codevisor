@@ -10,9 +10,12 @@
   "panelSymbol": 20,
   "modeWidth": 114,
   "transcript": {
-    "lineHeight": 20,
+    "lineHeight": 20.15,
+    "paragraphGap": 13,
     "headingGap": 4,
+    "listGap": 6.5,
     "listIndent": 24,
+    "codeGap": 4,
     "codeHeader": 27,
     "codePadding": 10,
     "codeSize": 12,

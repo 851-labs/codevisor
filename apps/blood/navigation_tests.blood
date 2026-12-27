@@ -17,6 +17,23 @@ test "new chat centers the card and keeps it inside narrow windows" {
     assert form_width(20.0) == 0.0
 }
 
+test "a named machine reserves a badge slot without hiding long workspace titles" {
+    let workspace = Workspace { name: "A long workspace title that should truncate in one line", project: "Code", id: "w" }
+    let nav = Navigation { machine: "Studio", symbol: "macmini", workspaces: [move workspace] }
+    let s = State { navigation: move nav }
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let row = ui.key("root").child("sidebar").child("workspaces").child("w")
+    let .Some(mark) = scene.rect_of(row.child("machine")) else { assert false; return }
+    let .Some(title) = scene.rect_of(row.child("detail").child("name")) else { assert false; return }
+    assert title.x + title.w <= mark.x && mark.x + mark.w <= 260.0
+    s.navigation.machine = ""
+    scene.invalidate()
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(row.child("machine")) is .None
+}
+
 test "the draft and selected project survive a trip through a workspace" {
     let workspace = Workspace { name: "Build", project: "Code", id: "w" }
     let project = Project { name: "Code", id: "p" }

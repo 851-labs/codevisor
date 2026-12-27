@@ -46,7 +46,7 @@ The notification tests run independently of GPUI and Settings. The inspector rec
 
 Run `node apps/desktop/dev.mjs run --live-layout` to adjust layout without rebuilding. Edit `apps/desktop/dimensions.json` while the debug client is running. The watcher applies all fields together and keeps the last valid values through missing, incomplete or out-of-range saves. Ordinary builds embed these defaults. Release builds disable the watcher.
 
-The `transcript` group adjusts line height, heading spacing, list indentation and code panels. Keep a conversation open while editing those values. The client remeasures its transcript rows with each accepted change.
+The `transcript` group adjusts line height, paragraph and heading spacing, the gap before a list, list indentation and code panels. Spacing supports fractional logical pixels. Keep a conversation open while editing those values. The client remeasures its transcript rows with each accepted change.
 
 Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, chat, transcript, browser and inspector suites with a consistent Cargo feature set. Add a test filter to narrow execution while keeping the same dependencies built.
 
