@@ -1,11 +1,14 @@
 use super::{CONTENT_INSET, header};
 use crate::SettingsPane;
-use desktop_ui::{ActionButton, material, row, system_icon, titlebar_control};
+use desktop_ui::{
+    ActionButton, choices::search_field, material, row, system_icon, titlebar_control,
+};
 use gpui::{Context, Div, FontWeight, Pixels, div, prelude::*, px};
 use gpui_component::{Disableable, IconName, button::ButtonVariants};
 
 const BUTTON_SIZE: Pixels = px(36.);
 const DIVIDER_WIDTH: Pixels = px(1.);
+const SEARCH_WIDTH: Pixels = px(200.);
 
 impl SettingsPane {
     pub(super) fn toolbar(&self, cx: &Context<Self>) -> Div {
@@ -20,12 +23,21 @@ impl SettingsPane {
     fn toolbar_actions(&self, dialog: bool, cx: &Context<Self>) -> Div {
         let native_close = cfg!(target_os = "macos") && !dialog;
         let local_page = matches!(self.current_tab(), super::General | super::Shortcuts);
+        let search = !dialog && self.current_tab() == super::Shortcuts;
         let refresh = !dialog && !self.machine_page.active() && !(native_close && local_page);
         let close = if dialog { "Cancel" } else { "Close" };
         row()
             .flex_none()
             .gap(px(4.))
             .map(titlebar_control)
+            .when(search, |actions| {
+                actions.child(
+                    search_field(&self.search, "Search shortcuts", cx)
+                        .w(SEARCH_WIDTH)
+                        .bordered(true)
+                        .focus_bordered(true),
+                )
+            })
             .when(refresh, |actions| {
                 actions.child(
                     ActionButton::new("reload", cx.listener(|pane, _, _, cx| pane.refresh(cx)))

@@ -35,6 +35,18 @@ struct CommandChoice {
     icon: Option<u64> = .None
 }
 
+const NEW_CHAT_KEYS: str = "⌘N"
+const SETTINGS_KEYS: str = "⌘,"
+const SIDEBAR_KEYS: str = "⌘B"
+const INSPECTOR_KEYS: str = "⌥⌘B"
+const CLOSE_KEYS: str = "⌘W"
+const PREVIOUS_ITEM_KEYS: str = "⇧⌘["
+const NEXT_ITEM_KEYS: str = "⇧⌘]"
+const BACK_KEYS: str = "⌘["
+const FORWARD_KEYS: str = "⌘]"
+const SWITCH_TO_BOTS_KEYS: str = "⌥⌘←"
+const SWITCH_TO_CODE_KEYS: str = "⌥⌘→"
+
 fn command_catalog(s: State) -> Vec<CommandChoice> {
     let items = Vec.new<CommandChoice>()
     pin_command(s, mut items)
@@ -42,11 +54,11 @@ fn command_catalog(s: State) -> Vec<CommandChoice> {
     archive_command(s, mut items)
     items.push(CommandChoice {
         group: "General", title: "New Chat", glyph: "square.and.pencil"
-        keys: "⌘N", target: .NewChat
+        keys: NEW_CHAT_KEYS, target: .NewChat
     })
     items.push(CommandChoice {
         group: "General", title: "Settings…", glyph: "gearshape"
-        alias: "Preferences", keys: "⌘,", target: .Settings
+        alias: "Preferences", keys: SETTINGS_KEYS, target: .Settings
     })
     if s.navigation.has_updates {
         items.push(CommandChoice {
@@ -84,13 +96,13 @@ priv fn panel_commands(s: State, mut items: Vec<CommandChoice>) {
     let side = if s.compact_sidebar { s.drawer == .Sidebar } else { s.sidebar }
     items.push(CommandChoice {
         group: "View", title: if side { "Hide Sidebar" } else { "Show Sidebar" }
-        glyph: "sidebar.leading", alias: "Toggle Sidebar", keys: "⌘B", target: .Sidebar
+        glyph: "sidebar.leading", alias: "Toggle Sidebar", keys: SIDEBAR_KEYS, target: .Sidebar
     })
     let panel = s.files_panel
     if panel.root.is_empty() { return }
     items.push(CommandChoice {
         group: "View", title: if panel.visible { "Hide Inspector" } else { "Show Inspector" }
-        glyph: "sidebar.trailing", alias: "Toggle Inspector", keys: "⌥⌘B"
+        glyph: "sidebar.trailing", alias: "Toggle Inspector", keys: INSPECTOR_KEYS
         target: .Inspector, owner: panel.root.clone()
     })
     for section in SECTIONS {
@@ -125,7 +137,7 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
         }
         if !tab.id.is_empty() {
             items.push(CommandChoice {
-                group: "Tabs & Splits", title: "Close Tab", keys: "⌘W", glyph: "xmark"
+                group: "Tabs & Splits", title: "Close Tab", keys: CLOSE_KEYS, glyph: "xmark"
                 target: .Close, owner: w.id.clone(), route: tab.id.clone()
             })
         }
@@ -135,7 +147,7 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
     if count < 2 { return }
     let shortcuts = s.compact_sidebar || !s.sidebar
     for next in [false, true] {
-        let key = if next { "⇧⌘]" } else { "⇧⌘[" }
+        let key = if next { NEXT_ITEM_KEYS } else { PREVIOUS_ITEM_KEYS }
         items.push(CommandChoice {
             group: "Tabs & Splits"
             title: if next { "Next Tab in Workspace" } else { "Previous Tab in Workspace" }
@@ -163,20 +175,20 @@ priv fn navigation_commands(s: State, mut items: Vec<CommandChoice>) {
     if h.through > 1 || (h.away && h.through > 0) {
         items.push(CommandChoice {
             group: "Navigation", title: "Back", glyph: "chevron.left"
-            keys: "⌘[", target: .History { next: false }
+            keys: BACK_KEYS, target: .History { next: false }
         })
     }
     if !h.away && h.through < h.items.len() {
         items.push(CommandChoice {
             group: "Navigation", title: "Forward", glyph: "chevron.right"
-            keys: "⌘]", target: .History { next: true }
+            keys: FORWARD_KEYS, target: .History { next: true }
         })
     }
     if s.bots || s.navigation.bot_access {
         items.push(CommandChoice {
             group: "Navigation", title: if s.bots { "Switch to Code" } else { "Switch to Bots" }
             glyph: if s.bots { "chevron.left.forwardslash.chevron.right" } else { "sparkles" }
-            keys: if s.bots { "⌥⌘→" } else { "⌥⌘←" }, target: .Mode { bots: !s.bots }
+            keys: if s.bots { SWITCH_TO_CODE_KEYS } else { SWITCH_TO_BOTS_KEYS }, target: .Mode { bots: !s.bots }
         })
     }
 }

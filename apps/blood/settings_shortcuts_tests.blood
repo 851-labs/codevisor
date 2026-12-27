@@ -1,0 +1,157 @@
+namespace codevisor
+
+priv fn shortcuts_scene(mut s: State, width: f32 = 900.0, height: f32 = 612.0) -> ui.Scene<Msg> {
+    settings_navigate(mut s.settings.history, .Shortcuts)
+    let scene = ui.Scene.new<Msg>(width, height)
+    settings_render(mut s, mut scene)
+    move scene
+}
+
+priv fn shortcuts_form() -> ui.Id {
+    settings_detail().child("scroll").child("form")
+}
+
+priv fn shortcut_id(group: str, title: str) -> ui.Id {
+    shortcuts_form().child(group).child("list").child(title)
+}
+
+priv fn expect_shortcut_heading(scene: ui.Scene<Msg>, name: str, y: f32) {
+    let id = shortcuts_form().child(name).child("heading").child("name")
+    assert scene.a11y.node(id) is .Some(node) && node.role == .Heading
+    assert declared_text(scene, id) == name
+    assert scene.rect_of(id) is .Some(rect) && rect.x == 215.0 && rect.y == y && rect.h == 16.0
+}
+
+test "Shortcuts matches the Swift form insets, row heights and spacing between groups" {
+    let s = State {}
+    let scene = shortcuts_scene(mut s)
+    expect_shortcut_heading(scene, "Chats", 72.0)
+    let first = shortcut_id("Chats", "New Chat")
+    let archive = shortcut_id("Chats", "Archive Workspace")
+    assert scene.rect_of(first) == .Some(ui.Rect.new(215.0, 107.0, 655.0, 19.0))
+    assert scene.rect_of(archive) == .Some(ui.Rect.new(215.0, 146.0, 655.0, 34.0))
+
+    expect_shortcut_heading(scene, "Tabs & Splits", 220.0)
+    let close = shortcut_id("Tabs & Splits", "Close File Tab")
+    let tabs = shortcut_id("Tabs & Splits", "Select Tab 1–9")
+    assert scene.rect_of(close) == .Some(ui.Rect.new(215.0, 255.0, 655.0, 34.0))
+    assert scene.rect_of(tabs) == .Some(ui.Rect.new(215.0, 309.0, 655.0, 19.0))
+    assert declared_text(scene, tabs.child("cap").child("keys")) == "⌘1–⌘9"
+}
+
+test "Shortcuts aligns the padded keycap with both lines at the minimum window width in both themes" {
+    for dark in [false, true] {
+        let s = State { colors: palette(dark) }
+        let scene = shortcuts_scene(mut s, 780.0, 560.0)
+        let row = shortcut_id("Chats", "Archive Workspace")
+        let title = row.child("label").child("title")
+        let context = row.child("label").child("context")
+        let cap = row.child("cap")
+        let keys = cap.child("keys")
+        let .Some(top) = scene.rect_of(title) else { assert false; return }
+        let .Some(note) = scene.rect_of(context) else { assert false; return }
+        let .Some(box) = scene.rect_of(cap) else { assert false; return }
+        assert top.x == note.x && note.y == top.bottom() + 2.0 && note.right() < box.x
+        assert box.right() == 750.0 && box.h == 19.0 && box.y == 153.5
+        assert scene.rect_of(keys) is .Some(text) && text.x == box.x + 6.0 && text.y == box.y + 2.0
+        assert appearance_node(scene, title).font.size_pt == 13.0
+        assert appearance_node(scene, context).font.size_pt == 12.0
+        assert appearance_node(scene, keys).font.face == ui.FACE_TABULAR_MONO
+        let style = appearance_node(scene, cap)
+        assert style.radius == 5.0 && style.border_w == 0.5
+        assert style.bg == .Some(ui.Color.from_rgb(s.colors.primary, 0.06))
+        assert style.border == .Some(ui.Color.from_rgb(s.colors.primary, 0.12))
+    }
+}
+
+priv fn shortcut_speech(scene: ui.Scene<Msg>, row: ui.Id) -> str {
+    let label = row.child("label")
+    assert scene.a11y.node(label.child("context")) is .None
+    assert scene.a11y.node(row.child("cap")) is .None
+    assert scene.a11y.node(row.child("cap").child("keys")) is .None
+    scene.a11y.speak(label.child("title"))
+}
+
+test "Shortcuts speaks one title with readable keys and context, including alternatives below the fold" {
+    let s = State {}
+    let scene = shortcuts_scene(mut s)
+    assert shortcut_speech(scene, shortcut_id("Chats", "New Chat")) == "New Chat, text, Command-N"
+    let archive = shortcut_id("Chats", "Archive Workspace")
+    let note = declared_text(scene, archive.child("label").child("context"))
+    assert note.contains("review") && note.contains("local")
+    assert shortcut_speech(scene, archive) == "Archive Workspace, text, Shift-Command-A. ${note}"
+    let previous = shortcut_id("Tabs & Splits", "Previous Sidebar Item")
+    let spoken = shortcut_speech(scene, previous)
+    assert spoken.contains("Shift-Command-Left Bracket") && spoken.contains("tab") && spoken.contains("sidebar is hidden")
+
+    setting_key(mut s, mut scene, .End, false)
+    let send = shortcut_id("Composer", "Send Message")
+    assert declared_text(scene, send.child("cap").child("keys")) == "↩ / ⌘↩"
+    assert shortcut_speech(scene, send) == "Send Message, text, Return or Command-Return. While the composer has focus and Send is available"
+    let newline = shortcut_id("Composer", "Insert Line Break")
+    assert shortcut_speech(scene, newline).contains("Shift-Return or Option-Return")
+}
+
+priv fn shortcuts_inventory(mut s: State) -> Vec<str> {
+    let scene = shortcuts_scene(mut s)
+    let decl = scene.slab.v.decl
+    let .Some(form) = decl.find(shortcuts_form()) else { assert false; return [] }
+    let entries = Vec.new<str>()
+    for i in form.to_u64()..decl.end[form.to_u64()].to_u64() {
+        if decl.text_len[i] > 0 { entries.push(declared_text(scene, decl.id[i])) }
+    }
+    move entries
+}
+
+priv fn palette_keys(s: State, target: CommandTarget) -> Option<str> {
+    for item in command_catalog(s) {
+        if item.target == target { return .Some(item.keys.clone()) }
+    }
+    .None
+}
+
+test "Shortcuts stays fixed as the palette gains file, archive, history and bot commands" {
+    let offline = State {}
+    let reference = shortcuts_inventory(mut offline)
+    assert palette_keys(offline, .Find) is .None
+    assert palette_keys(offline, .Close) is .None
+
+    let file = find_file_fixture("Notes")
+    let next = CommandTarget.Adjacent { next: true }
+    assert palette_keys(file, .Find) == .Some("⌘F")
+    assert palette_keys(file, .Close) == .Some("⌘W")
+    assert palette_keys(file, next) == .Some("⇧⌘]")
+    assert shortcuts_inventory(mut file) == reference
+    file.sidebar = true
+    assert palette_keys(file, next) == .Some("")
+    assert shortcuts_inventory(mut file) == reference
+
+    let workspace = review_state()
+    assert palette_keys(workspace, .Archive { archived: false }) == .Some("⇧⌘A")
+    assert palette_keys(workspace, .History { next: false }) == .Some("⌘[")
+    assert shortcuts_inventory(mut workspace) == reference
+    let bots = garden_state()
+    assert palette_keys(bots, .Mode { bots: false }) == .Some("⌥⌘→")
+    assert shortcuts_inventory(mut bots) == reference
+}
+
+test "Shortcuts documents Blood commands without advertising unsupported Swift actions" {
+    let s = State {}
+    let scene = shortcuts_scene(mut s)
+    let view = shortcuts_form().child("View").child("list")
+    let find = shortcut_id("Transcript", "Find…")
+    let send = shortcut_id("Composer", "Send Message")
+    assert declared_text(scene, view.child("Command Palette…").child("cap").child("keys")) == "⌘K"
+    assert declared_text(scene, view.child("Switch to Bots").child("cap").child("keys")) == "⌥⌘←"
+    assert declared_text(scene, view.child("Switch to Code").child("cap").child("keys")) == "⌥⌘→"
+    assert declared_text(scene, view.child("Back").child("cap").child("keys")) == "⌘["
+    assert declared_text(scene, view.child("Forward").child("cap").child("keys")) == "⌘]"
+    assert declared_text(scene, find.child("cap").child("keys")) == "⌘F"
+    assert scene.rect_of(find) is .Some(search) && scene.rect_of(send) is .Some(composer) && search.y < composer.y
+    let close = shortcut_id("Tabs & Splits", "Close File Tab")
+    assert shortcut_speech(scene, close).contains("closes the window")
+    assert scene.rect_of(shortcut_id("Tabs & Splits", "Close Split")) is .None
+    assert scene.rect_of(shortcut_id("Composer", "Queue Message")) is .None
+    assert scene.rect_of(shortcuts_form().child("Browser")) is .None
+    assert scene.rect_of(shortcuts_form().child("Question Picker")) is .None
+}

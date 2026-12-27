@@ -62,7 +62,7 @@ The focused command accepts the default packages, `desktop-media` and `desktop-c
 
 On macOS and Linux, the debug frame command uses GPUI's offscreen renderer with a temporary profile. It opens no app window and requests no screen recording permission. Native window controls, backdrop materials, focus and hover can differ from a visible app.
 
-To render Settings → General offline, use `node apps/desktop/dev.mjs frame --settings --output tmp/evidence/settings-rust.png --variant 780x560:dark`. The default is 900×612. Settings accepts sizes from 780×560 through 2560×1600. Choose a fresh output path and omit worktree and composer options.
+To render Settings → General offline, use `node apps/desktop/dev.mjs frame --settings --output tmp/evidence/settings-rust.png --variant 780x560:dark`. Add `--section shortcuts` to check the keyboard reference. Its toolbar search accepts action names, context, key symbols and written chord names like `command-t`. The default is 900×612. Settings accepts sizes from 780×560 through 2560×1600. Choose a fresh output path and omit worktree and composer options.
 
 Worktree captures use a read-only connection to the checkout's running `bun run dev` server. Interactive plugins remain unloaded. Their cards show the plugin and tool names from the transcript.
 

@@ -6,6 +6,7 @@ import { frameVariants } from "./dev-variants.mjs"
 
 export const settingsOptions = {
   settings: { type: "boolean", multiple: true },
+  section: { type: "string" },
   "no-build": { type: "boolean" },
   size: { type: "string" },
   dark: { type: "boolean" },
@@ -25,6 +26,8 @@ const settingsFlags = new Set(Object.keys(settingsOptions))
 export function parseFrameArgs({ args, options }) {
   const parsed = frameFlags(args, options)
   if (parsed.values.settings) validateFlags(parsed.tokens, "--settings", settingsFlags)
+  if (parsed.values.section !== undefined && !parsed.values.settings)
+    throw new Error("Use --section with --settings.")
   return parsed
 }
 
@@ -53,7 +56,11 @@ export function settingsDisplay(values) {
 
   const scale = values.scale ?? "1"
   if (!["1", "2"].includes(scale)) throw new Error("Choose --scale 1 or 2.")
-  return { width, height, scale: Number(scale), dark: !!values.dark }
+  const display = { width, height, scale: Number(scale), dark: !!values.dark }
+  if (values.section === undefined) return display
+  if (!["general", "shortcuts"].includes(values.section))
+    throw new Error("Choose --section general or shortcuts.")
+  return { ...display, section: values.section }
 }
 
 export function settingsTargets(values) {
@@ -80,7 +87,9 @@ function frameFlags(args, options) {
       throw new Error("Invalid frame arguments. Pass draft text only through --draft-stdin.")
     if (args.some((arg) => /^--layout(?:=|$)/.test(arg)))
       throw new Error("--settings cannot be used with --layout.")
-    throw new Error("Invalid --settings frame arguments. Use only display flags and --output.")
+    throw new Error(
+      "Invalid --settings frame arguments. Use --section, display flags and --output."
+    )
   }
 }
 

@@ -33,6 +33,9 @@ fn settings_draw(s: State, mut v: ui.View<Msg>) {
     v.stack("settings", ui.Box { h: .Fill, style }) { mut v =>
         v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Settings { action: .Close })
         v.key(.Escape, ui.Mods {}, .Settings { action: .Close })
+        if s.settings.history.current == .General && s.settings.server.connected {
+            v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Settings { action: .RefreshServer })
+        }
         settings_scroll_keys(s, mut v)
         settings_layout(s, mut v)
     }
@@ -41,6 +44,8 @@ fn settings_draw(s: State, mut v: ui.View<Msg>) {
 fn settings_frame(frame: Frame, path: str, mut s: State, mut window: ui.Window) -> u8 needs { ui.WindowHost } {
     if frame.width < 780 || frame.height < 560 || frame.sidebar || frame.page is .Some ||
         !frame.navigation.workspaces.is_empty() || !frame.assets.is_empty() || !frame.draft.is_empty() { return 2u8 }
+    if frame.section == "shortcuts" { settings_navigate(mut s.settings.history, .Shortcuts) }
+    else if !frame.section.is_empty() && frame.section != "general" { return 2u8 }
     let scene = ui.Scene.new<Msg>(frame.width.to_f32(), frame.height.to_f32())
     let kind = scene.step_host_with(s, mut window, settings_draw)
     let _ = window.present_offscreen(mut scene, kind, false)
@@ -69,6 +74,7 @@ fn settings_menu(mut panel: SettingsWindow, mut s: State, main: ui.Window) needs
 
 fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, metal: str) needs { ui.WindowHost, SettingsHost } {
     settings_menu(mut panel, mut s, main)
+    let entering = s.settings.requested || panel.tab != s.settings.history.current
     if s.settings.requested {
         s.settings.requested = false
         if panel.window.host_handle() == 0 {
@@ -84,6 +90,7 @@ fn settings_present(mut panel: SettingsWindow, mut s: State, main: ui.Window, me
         }
     }
     if panel.window.host_handle() == 0 { return }
+    if entering { refresh_server(mut s.settings) }
     if panel.dark != s.colors.dark {
         panel.dark = s.colors.dark
         let _ = panel.window.set_theme(if panel.dark { .Dark } else { .Light })
@@ -132,6 +139,7 @@ fn settings_poll(mut panel: SettingsWindow, mut s: State, host: u64, mut events:
     }
     if s.settings.dismiss || (!alive && !application_quit(events)) {
         s.settings.dismiss = false
+        retire_server_read(mut s.settings.server)
         SettingsHost.restore(host, panel.window.host_handle())
         panel.window.close()
     }

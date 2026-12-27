@@ -7,6 +7,7 @@ mod features;
 mod fleet;
 mod form;
 mod general;
+mod grouped;
 mod harnesses;
 mod loading;
 mod login;

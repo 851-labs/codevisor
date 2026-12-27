@@ -149,6 +149,7 @@ export async function runReader(
         !(route.startsWith("@parameters:") && Buffer.byteLength(route) <= 4096) &&
         route !== "@harnesses" &&
         route !== "@updates" &&
+        route !== "@server-preferences" &&
         route !== "@harness-refresh" &&
         !/^work:[a-z0-9_-]{1,128}:[a-z0-9_-]{1,128}:\d{1,16}$/i.test(route) &&
         !/^(?:(?:file|tree|preview|archive):)?[a-z0-9_-]{1,128}$/i.test(route) &&

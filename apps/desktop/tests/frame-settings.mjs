@@ -43,6 +43,21 @@ function mockBuiltin(t, target, name, implementation) {
   return method
 }
 
+test("only known settings sections can be requested, before server discovery", (t) => {
+  const { options, output } = fixture(t)
+  for (const section of ["general", "shortcuts"]) {
+    const spec = options("--section", section, "--variant", "780x560:dark").spec
+    assert.equal(spec.section, section)
+    assert.equal(spec.variants.length, 1)
+  }
+  assert.throws(() => options("--section", "unknown"), /--section/)
+  assert.throws(() => options("--section", "general", "--section", "shortcuts"), /once/)
+  assert.throws(
+    () => frameOptions(["--worktree", "--section=general", "--output", output], assert.fail),
+    /--section/
+  )
+})
+
 test("settings defaults stay offline and leave the next worktree frame unchanged", (t) => {
   const { output, options } = fixture(t)
   const frame = options()
