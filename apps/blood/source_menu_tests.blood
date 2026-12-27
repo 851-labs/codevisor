@@ -1,0 +1,142 @@
+namespace codevisor
+
+priv fn source_menu_id() -> ui.Id {
+    content_id().child("main").child("document").child("popover").child("file-menu")
+}
+
+priv fn compact_menu_app(move s: State) -> EditorApp {
+    resize_panels(mut s, 420.0)
+    let field = source_editor_id(s).child("input")
+    let app = EditorApp { s: move s, field, scene: ui.Scene.new<Msg>(420.0, 320.0) }
+    app.step()
+    move app
+}
+
+priv fn open_source_menu(mut app: EditorApp) {
+    app.input(.Activate { id: file_actions_button() })
+    assert app.s.menu == .File
+}
+
+priv fn expect_source_toggle(scene: ui.Scene<Msg>, title: str, glyph: str, checked: bool) {
+    let item = source_menu_id().child(title)
+    let face = item.child("face")
+    assert declared_text(scene, face.child("title")) == title
+    assert declared_text(scene, face.child("symbol")) == glyph
+    let .Some(node) = scene.a11y.node(item.child("button")) else { assert false; return }
+    assert node.role == .Switch && (node.flags & ui.CHECKED != 0) == checked
+    if !checked { assert scene.rect_of(face.child("check")) is .None; return }
+
+    assert declared_text(scene, face.child("check")) == "checkmark"
+    let .Some(text) = scene.rect_of(face.child("title")) else { assert false; return }
+    let .Some(mark) = scene.rect_of(face.child("check")) else { assert false; return }
+    let .Some(button) = scene.rect_of(item.child("button")) else { assert false; return }
+    assert text.right() < mark.x && mark.right() <= button.right()
+}
+
+test "File Actions reflects both source switches and a click changes only the requested setting" {
+    let app = editing_app("unchanged", false)
+    let menu = source_menu_id()
+    open_source_menu(mut app)
+    expect_source_toggle(app.scene, "Wrap Lines", "arrow.turn.down.left", false)
+    expect_source_toggle(app.scene, "Show Line Numbers", "list.number", true)
+
+    let .Some(wrap) = app.scene.rect_of(menu.child("Wrap Lines")) else { assert false; return }
+    let x = wrap.x + wrap.w * 0.5
+    let y = wrap.y + wrap.h * 0.5
+    app.input(.Down { x, y })
+    app.input(.Up { x, y })
+    assert app.s.menu == .Closed && app.scene.focused() == app.field
+    assert app.s.sources.docs[0].wrap && app.s.sources.docs[0].numbers
+
+    open_source_menu(mut app)
+    app.input(.Activate { id: menu.child("Show Line Numbers").child("button") })
+    assert app.s.menu == .Closed && app.s.sources.docs[0].wrap && !app.s.sources.docs[0].numbers
+    open_source_menu(mut app)
+    expect_source_toggle(app.scene, "Wrap Lines", "arrow.turn.down.left", true)
+    expect_source_toggle(app.scene, "Show Line Numbers", "list.number", false)
+    assert app.value() == "unchanged" && !unsaved_sources(app.s, "")
+}
+
+test "the full File Actions menu fits below expanded Find at the minimum window size" {
+    let s = source_fixture("red")
+    edit_source(mut s, "draft ")
+    let app = compact_menu_app(move s)
+    app.command('f', true)
+    app.input(.Commit { text: "red" })
+    app.input(.Focus { id: replacement_field() })
+    app.input(.Commit { text: "blue" })
+    open_source_menu(mut app)
+
+    let menu = source_menu_id()
+    let .Some(find) = app.scene.rect_of(content_id().child("main").child("find")) else { assert false; return }
+    let .Some(box) = app.scene.rect_of(menu) else { assert false; return }
+    assert box.x >= 0.0 && box.right() <= 420.0 && box.y >= find.bottom() && box.bottom() <= 320.0
+    let bottom = box.y
+    for title in ["Go to Line…", "Wrap Lines", "Show Line Numbers", "Save a Copy…", "Discard Changes…", "Copy File Name", "Copy Contents"] {
+        let .Some(row) = app.scene.rect_of(menu.child(title)) else { assert false; return }
+        assert row.y >= bottom && row.h > 0.0 && row.bottom() <= box.bottom()
+        bottom = row.bottom()
+    }
+
+    app.input(.Activate { id: menu.child("Wrap Lines").child("button") })
+    assert app.s.menu == .Closed && app.s.sources.docs[0].wrap && find_open(app.s) && app.s.find.replace
+    assert app.s.find.query.value == "red" && app.s.find.replacement.value == "blue"
+    assert app.value() == "draft red" && app.s.sources.save is .None && app.s.sources.closing is .None
+}
+
+priv fn filter_source_command(mut app: EditorApp, query: str, title: str, detail: str) {
+    app.command('k')
+    assert app.scene.focused() == command_search()
+    app.input(.Commit { text: query.clone() })
+    assert app.s.commands.visible.len() == 1
+    let row = command_id().child("results").child("row-0")
+    assert declared_text(app.scene, row.child("title")) == title
+    assert declared_text(app.scene, row.child("detail")) == detail
+}
+
+test "Command K reports the active file settings and Enter toggles each without losing the selection" {
+    let app = editing_app("selected")
+    app.command('a')
+    filter_source_command(mut app, "word wrap", "Wrap Lines", "Off")
+    app.input(.Key { key: .Enter })
+    assert app.s.menu == .Closed && app.scene.focused() == app.field
+    assert app.s.sources.docs[0].wrap && app.s.sources.docs[0].numbers
+
+    filter_source_command(mut app, "line numbers", "Show Line Numbers", "On")
+    app.input(.Key { key: .Enter })
+    assert app.s.menu == .Closed && app.scene.focused() == app.field
+    assert app.s.sources.docs[0].wrap && !app.s.sources.docs[0].numbers
+    assert app.s.sources.docs[0].buffer.selected() == "selected" && !unsaved_sources(app.s, "")
+    filter_source_command(mut app, "Wrap Lines", "Wrap Lines", "On")
+}
+
+test "a palette result cannot toggle a replacement source at the same route" {
+    let app = editing_app("first")
+    filter_source_command(mut app, "line numbers", "Show Line Numbers", "On")
+    app.s.reader.reply = .Some(versioned_reply("replacement", true, "two"))
+    accept_source(mut app.s)
+    app.input(.Key { key: .Enter })
+    assert app.s.menu == .Closed && app.value() == "replacement"
+    assert app.s.sources.docs[0].numbers
+}
+
+test "rendered previews and files without a source buffer keep navigation but hide both display controls" {
+    for rendered in [false, true] {
+        let s = if rendered { source_fixture("# Title") } else { find_file_fixture("# Title") }
+        if rendered { toggle_preview(mut s, "file:notes") }
+        assert previewing(s) == rendered
+        let app = compact_menu_app(move s)
+        open_source_menu(mut app)
+        let menu = source_menu_id()
+        assert app.scene.rect_of(menu.child("Go to Line…")) is .Some
+        assert app.scene.rect_of(menu.child("Wrap Lines")) is .None
+        assert app.scene.rect_of(menu.child("Show Line Numbers")) is .None
+
+        app.input(.Key { key: .Escape })
+        app.command('k')
+        assert app.s.menu == .Commands && !app.s.commands.visible.is_empty()
+        for choice in app.s.commands.choices {
+            assert choice.title != "Wrap Lines" && choice.title != "Show Line Numbers"
+        }
+    }
+}

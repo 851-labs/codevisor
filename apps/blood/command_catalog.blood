@@ -11,6 +11,7 @@ namespace codevisor
     Inspector
     Panel { section: Section }
     Preview
+    Source { stamp: SourceStamp, setting: SourceSetting }
     Find
     GoToLine
     Keep
@@ -129,6 +130,14 @@ priv fn tab_commands(s: State, mut items: Vec<CommandChoice>) {
                 group: "File", title: if reading { "Show Source" } else { "Show Preview" }
                 glyph: if reading { "chevron.left.forwardslash.chevron.right" } else { "eye" }
                 target: .Preview, owner: w.id.clone(), route: tab.id.clone()
+            })
+        }
+        for toggle in source_toggles(s, source_index(s)) {
+            items.push(CommandChoice {
+                group: "File", title: toggle.title.clone(), glyph: toggle.glyph.clone()
+                detail: if toggle.checked { "On" } else { "Off" }, alias: toggle.alias.clone()
+                target: .Source { stamp: toggle.stamp, setting: toggle.setting }
+                owner: w.id.clone(), route: tab.id.clone()
             })
         }
         if tab.temporary {

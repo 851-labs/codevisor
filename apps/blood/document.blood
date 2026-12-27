@@ -79,10 +79,12 @@ fn source_view(state: State, route: str, source: str, markdown: bool, line: u64,
     let numbers = ui.Font.aligned(11.0, ui.FACE_TABULAR_MONO, .Right)
     let gutter = v.style(ui.Style { font: numbers, color: .Some(ink(colors.file_detail)) })
     let styles = source_styles(colors, state.typefaces, mut v)
-    let pad = ui.Insets { left: 2.0, right: 16.0, top: 16.0, bottom: 16.0 }
     let count = lines.len()
     let width = source_number_width(v.measure_text("${count}", numbers))
     let editor = source_index(state)
+    let numbered = !(editor is .Some(i) && !state.sources.docs[i].numbers)
+    let right: f32 = if editor is .Some(i) && !state.sources.docs[i].wrap { 0.0 } else { 16.0 }
+    let pad = ui.Insets { left: if numbered { 2.0 } else { 19.0 }, right, top: 16.0, bottom: 16.0 }
     let first = if editor is .Some { 0u64 } else { reveal_start(line, lines.len()) }
     let active = v.style(ui.Style { bg: .Some(ink(colors.file_line)), radius: 3.0 })
     let scroll = if line == 0 || editor is .Some { route.clone() } else { "${route}-L${line}" }
@@ -96,7 +98,8 @@ fn source_view(state: State, route: str, source: str, markdown: bool, line: u64,
             }
         }
         if editor is .Some(index) {
-            let body = std.num.max(1.0, available - width - 37.0)
+            let extra = if numbered { width + 19.0 } else { 0.0 }
+            let body = std.num.max(1.0, available - extra - pad.left - right)
             source_editor(state, state.sources.docs[index], lines, markdown, gutter, width, body, styles, active, mut v)
             return
         }

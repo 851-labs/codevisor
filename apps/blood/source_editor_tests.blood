@@ -52,6 +52,14 @@ fn EditorApp.command(mut app: EditorApp, ch: u32, option: bool = false) {
     app.input(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true, opt: option } })
 }
 
+fn EditorApp.wrap(mut app: EditorApp) {
+    let stamp = app.s.sources.docs[0].stamp(app.s.generation)
+    let _ = on(mut app.s, .Source { stamp, action: .ToggleWrap }, ui.Cmds.new<Msg>())
+    app.scene.invalidate()
+    app.step()
+    assert app.s.sources.docs[0].wrap
+}
+
 fn EditorApp.value(app: EditorApp) -> str {
     app.s.sources.docs[0].buffer.doc.to_str()
 }
@@ -183,6 +191,7 @@ test "a wrapped source match reveals the same visible fragment and preserves the
     text.push(std.text.repeat(" a 👨‍👩‍👦 ", 66))
     text.push("last\n")
     let app = editing_app(text, true, 440.0)
+    app.wrap()
     app.input(.Commit { text: "draft " })
     app.command('f')
     app.input(.Commit { text: "last" })
@@ -200,6 +209,7 @@ test "a wrapped source match reveals the same visible fragment and preserves the
 test "arrow keys and shift move along the wrapped visual rows of one long line" {
     let text = std.text.repeat("alpha ", 55)
     let app = editing_app(text, true, 420.0)
+    app.wrap()
     app.input(.Key { key: .Right })
     app.input(.Key { key: .Down, mods: ui.Mods { shift: true } })
     let selection = app.s.sources.docs[0].buffer.selection

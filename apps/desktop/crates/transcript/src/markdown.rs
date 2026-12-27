@@ -245,7 +245,7 @@ impl MessageStyle {
             .with_list_style(
                 StyleRefinement::default()
                     .min_h(px(metrics.line_height))
-                    .text_color(worked::secondary(cx))
+                    .text_color(desktop_ui::material::secondary_text(cx))
                     .min_w(px(metrics.list_indent))
                     .pr(px(metrics.list_indent * 0.5)),
             )

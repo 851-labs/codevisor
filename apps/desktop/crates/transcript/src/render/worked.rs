@@ -19,13 +19,6 @@ const DOT: f32 = 5.;
 const CLEARANCE: f32 = 2.5;
 const RAIL_WIDTH: f32 = 1.5;
 
-pub(crate) fn secondary(cx: &App) -> gpui::Hsla {
-    if cx.theme().is_dark() {
-        cx.theme().muted_foreground
-    } else {
-        gpui::rgb(0x808080).into()
-    }
-}
 pub(super) const TOGGLE_HEIGHT: f32 = LINE_HEIGHT + PADDING * 2.;
 
 pub(crate) const ACTION_HEIGHT: f32 = 14.;
@@ -158,7 +151,7 @@ pub(super) fn line(node: impl IntoElement, disclosure: Option<bool>, cx: &App) -
         .min_h(px(LINE_HEIGHT))
         .line_height(px(LINE_HEIGHT))
         .gap(px(SPACING))
-        .text_color(secondary(cx))
+        .text_color(desktop_ui::material::secondary_text(cx))
         .when(disclosure.is_some(), |line| line.group("worked-tool"))
         .child(slot)
 }

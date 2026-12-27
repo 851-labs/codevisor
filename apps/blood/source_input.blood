@@ -4,6 +4,7 @@ struct SourceInteraction {
     focused: bool = false
     dragging: bool = false
     reveal: bool = false
+    width: f32 = 0.0
     restore: bool = true
     anchor: Option<u64> = .None
     marked: str = ""
@@ -31,6 +32,9 @@ enum SourceAction {
     Vertical { direction: SourceDirection, extend: bool, edge: bool, visual: Option<RowJump> }
     Newline
     Tab { outdent: bool }
+    Pan { offset: f32 }
+    ToggleWrap
+    ToggleNumbers
     SaveCopy
     Revert
 }
@@ -64,6 +68,10 @@ fn source_input(move event: ui.InputEvent, stamp: SourceStamp, layout: SourceLay
         .Down { button: .Left, clicks } => {
             let point = layout.hit(event.x, event.y, clicks, event.mods.shift)
             .Point { point }
+        }
+        .Wheel { dx, dy, .. } => {
+            let .Some(offset) = layout.pan.wheel(dx, dy, event.mods) else { return .Pass }
+            .Pan { offset }
         }
         .Move => {
             if !input.dragging { return .Pass }
@@ -116,7 +124,26 @@ fn source_action(mut s: State, stamp: SourceStamp, move action: SourceAction, mu
         else { confirm_revert(mut s, i, mut cmds) }
         return
     }
-    if previewing(s) || s.menu != .Closed { return }
+    if previewing(s) { return }
+    if action is .ToggleWrap || action is .ToggleNumbers {
+        if (s.menu != .Closed && s.menu != .File) || !s.sources.interaction.marked.is_empty() { return }
+        s.menu = .Closed
+        if action is .ToggleWrap {
+            s.sources.docs[i].wrap = !s.sources.docs[i].wrap
+            s.sources.docs[i].scroll_x = 0.0
+        } else { s.sources.docs[i].numbers = !s.sources.docs[i].numbers }
+        s.sources.interaction.width = 0.0
+        s.sources.interaction.reveal = true
+        cmds.focus(source_editor_id(s).child("input"))
+        return
+    }
+    if s.menu != .Closed { return }
+    if action is .Pan { offset } {
+        if !s.sources.docs[i].wrap && std.f32.is_finite(offset) {
+            s.sources.docs[i].scroll_x = std.num.max(0.0, offset)
+        }
+        return
+    }
     let before = s.sources.docs[i].buffer.selection
     apply_source_input(mut s.sources.docs[i], mut s.sources.interaction, move action)
     let after = s.sources.docs[i].buffer.selection
@@ -194,7 +221,7 @@ priv fn place_pointer(mut b: SourceBuffer, point: SourcePoint) {
 }
 
 fn source_composition_blocks(msg: Msg) -> bool {
-    if msg is .Source { action, .. } { return action is .SaveCopy || action is .Revert }
+    if msg is .Source { action, .. } { return action is .SaveCopy || action is .Revert || action is .ToggleWrap || action is .ToggleNumbers }
     composition_blocks(msg) || msg is .PreviewFile || msg is .CloseDocument || msg is .Workspace ||
         msg is .Open || msg is .Tree || msg is .Follow || msg is .CloseWindow
 }

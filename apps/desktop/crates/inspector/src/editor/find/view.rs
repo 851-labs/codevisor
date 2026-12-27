@@ -20,9 +20,13 @@ enum OptionButton {
 }
 
 impl Source {
-    pub(in crate::editor) fn track_find_viewport(&self, body: Div, cx: &Context<Self>) -> Div {
+    pub(in crate::editor) fn track_find_viewport(&mut self, body: Div, cx: &Context<Self>) -> Div {
+        let target = self.match_to_follow(cx);
         let weak = cx.weak_entity();
         body.on_children_prepainted(move |_, window, cx| {
+            if let Some(target) = &target {
+                target.reveal(window, cx);
+            }
             let changed = weak
                 .read_with(cx, |this, cx| {
                     this.active_find(cx).is_some_and(|search| {

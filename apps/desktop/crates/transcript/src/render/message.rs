@@ -59,7 +59,7 @@ impl TranscriptPane {
         expanded: Option<bool>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let color = worked::secondary(cx);
+        let color = desktop_ui::material::secondary_text(cx);
         let title = rows::worked(&message.turn, implementation, Utc::now());
         let label = row()
             .w_full()

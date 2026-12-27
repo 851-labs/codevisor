@@ -122,6 +122,14 @@ pub fn secondary(cx: &App) -> Hsla {
     }
 }
 
+pub fn secondary_text(cx: &App) -> Hsla {
+    if cx.theme().is_dark() {
+        cx.theme().muted_foreground
+    } else {
+        rgb(0x808080).into()
+    }
+}
+
 pub fn message_bubble<T: Styled>(body: T, cx: &App) -> T {
     body.px(px(12.))
         .py(px(8.))

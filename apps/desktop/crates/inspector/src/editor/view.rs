@@ -3,7 +3,7 @@ use crate::{Document, widgets::*};
 use desktop_ui::source::{TABULAR_DIGITS, family as source_family};
 use desktop_ui::{column, muted, row};
 use gpui_component::{
-    ActiveTheme, Size as InputSize, Theme,
+    ActiveTheme, Size as InputSize,
     input::{Editor, GutterStyle, Replace, Search},
 };
 use gpui_kit_assets::IconName as I;
@@ -12,12 +12,13 @@ const VERTICAL_INSET: Pixels = px(16.);
 const NUMBER_TO_TEXT: Pixels = px(19.);
 const FOLD_COLUMN: Pixels = px(18.);
 
-fn gutter(theme: &Theme) -> GutterStyle {
+fn gutter(cx: &App) -> GutterStyle {
+    let color = desktop_ui::material::secondary_text(cx);
     GutterStyle::default()
-        .with_line_number_font_family(theme.font_family.clone())
+        .with_line_number_font_family(cx.theme().font_family.clone())
         .with_line_number_font_size(px(11.))
-        .with_line_number_color(theme.muted_foreground)
-        .with_active_line_number_color(theme.muted_foreground)
+        .with_line_number_color(color)
+        .with_active_line_number_color(color)
         .with_gap(NUMBER_TO_TEXT - FOLD_COLUMN)
 }
 
@@ -186,7 +187,6 @@ impl Source {
     }
 
     fn source_editor(&self, cx: &App) -> Editor {
-        let theme = cx.theme();
         Editor::new(&self.editor)
             .appearance(false)
             .bordered(false)
@@ -196,7 +196,7 @@ impl Source {
             .font_features(TABULAR_DIGITS.clone())
             .text_size(px(13.))
             .line_height(px(16.))
-            .gutter_style(gutter(theme))
+            .gutter_style(gutter(cx))
             .ml(FOLD_COLUMN - NUMBER_TO_TEXT)
             .py(VERTICAL_INSET - InputSize::default().input_py())
             .h(relative(1.))

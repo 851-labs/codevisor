@@ -7,6 +7,7 @@ mod pane;
 #[cfg(test)]
 mod tests;
 mod view;
+mod viewport;
 
 use super::*;
 use gpui_component::{
@@ -27,6 +28,7 @@ pub(super) struct Find {
     indexed: Option<Arc<Request>>,
     running: Option<Task<()>>,
     navigation: Navigation,
+    reveal: Option<Range<usize>>,
     matches: Option<Matches>,
     marks: RangeDecorationCollection,
     marked_rows: Option<Range<usize>>,
@@ -85,6 +87,7 @@ impl Find {
             indexed: None,
             running: None,
             navigation: Navigation::Idle,
+            reveal: None,
             matches: None,
             error: None,
         }
@@ -99,6 +102,7 @@ impl Find {
         self.navigation.cancel_step();
         self.indexed = None;
         self.matches = None;
+        self.reveal = None;
         self.marked_rows = None;
         self.error = None;
         self.marks.clear(cx);
@@ -225,6 +229,9 @@ impl Source {
     fn select_match(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
         self.show_source();
         self.pending_viewport = None;
+        if let Some(search) = &mut self.search {
+            search.reveal = Some(range.clone());
+        }
         self.editor.update(cx, |editor, cx| {
             editor.unfold_at(editor.text().offset_to_position(range.start), cx);
             editor.set_selected_range(range, cx);
