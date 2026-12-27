@@ -139,6 +139,7 @@ export const SessionSummary = Schema.Struct({
   updatedAt: Schema.optional(Schema.String),
   sidebarState: Schema.optional(SessionSidebarState),
   sidebarStateChangedAt: Schema.optional(Schema.String),
+  workingStartedAt: Schema.optional(Schema.String),
   usage: Schema.optional(SessionUsage),
   latestAttentionSequence: Schema.optional(Schema.Number),
   lastSeenAttentionSequence: Schema.optional(Schema.Number),

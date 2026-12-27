@@ -58,6 +58,7 @@ public struct ChatSession: Identifiable, Sendable, Codable, Equatable {
   public var updatedAt: Date?
   public var sidebarState: SessionSidebarState
   public var sidebarStateChangedAt: Date
+  public var workingStartedAt: Date?
   public var latestAttentionSequence: Int
   public var lastSeenAttentionSequence: Int
   public var unreadCount: Int
@@ -108,6 +109,7 @@ public struct ChatSession: Identifiable, Sendable, Codable, Equatable {
     updatedAt: Date? = nil,
     sidebarState: SessionSidebarState = .idle,
     sidebarStateChangedAt: Date? = nil,
+    workingStartedAt: Date? = nil,
     latestAttentionSequence: Int = 0,
     lastSeenAttentionSequence: Int = 0,
     unreadCount: Int = 0,
@@ -141,6 +143,7 @@ public struct ChatSession: Identifiable, Sendable, Codable, Equatable {
     self.updatedAt = updatedAt
     self.sidebarState = sidebarState
     self.sidebarStateChangedAt = sidebarStateChangedAt ?? updatedAt ?? createdAt
+    self.workingStartedAt = workingStartedAt
     self.latestAttentionSequence = latestAttentionSequence
     self.lastSeenAttentionSequence = lastSeenAttentionSequence
     self.unreadCount = unreadCount
@@ -161,7 +164,7 @@ public struct ChatSession: Identifiable, Sendable, Codable, Equatable {
   private enum Keys: String, CodingKey {
     case id, projectId, serverId, harnessId, harnessAccountId, agentSessionId, title, origin
     case worktreeName, cwd, checkoutId, configSelections, unavailableConfigSelections, createdAt, updatedAt
-    case sidebarState, sidebarStateChangedAt
+    case sidebarState, sidebarStateChangedAt, workingStartedAt
     case latestAttentionSequence, lastSeenAttentionSequence, unreadCount, hasUnreadError
     case actionRequired, actionRequiredKind, pendingPlanApproval, lastTurnFailure, latestBotMessage, createdBy
     case createdByAgentId, createdByAgentMachineId, forkedFromAgentId, forkedFromAgentMachineId
@@ -198,6 +201,7 @@ public struct ChatSession: Identifiable, Sendable, Codable, Equatable {
       try container.decodeIfPresent(Date.self, forKey: .sidebarStateChangedAt)
       ?? updatedAt
       ?? createdAt
+    workingStartedAt = try container.decodeIfPresent(Date.self, forKey: .workingStartedAt)
     latestAttentionSequence = try container.decodeIfPresent(Int.self, forKey: .latestAttentionSequence) ?? 0
     lastSeenAttentionSequence = try container.decodeIfPresent(Int.self, forKey: .lastSeenAttentionSequence) ?? 0
     unreadCount = try container.decodeIfPresent(Int.self, forKey: .unreadCount) ?? 0
@@ -238,6 +242,7 @@ public struct ChatSession: Identifiable, Sendable, Codable, Equatable {
     try container.encodeIfPresent(updatedAt, forKey: .updatedAt)
     try container.encode(sidebarState, forKey: .sidebarState)
     try container.encode(sidebarStateChangedAt, forKey: .sidebarStateChangedAt)
+    try container.encodeIfPresent(workingStartedAt, forKey: .workingStartedAt)
     try container.encode(latestAttentionSequence, forKey: .latestAttentionSequence)
     try container.encode(lastSeenAttentionSequence, forKey: .lastSeenAttentionSequence)
     try container.encode(unreadCount, forKey: .unreadCount)

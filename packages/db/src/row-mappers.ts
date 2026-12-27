@@ -296,6 +296,7 @@ export const sessionFromRow = (row: SessionRow, folderPath: string | undefined):
     ...(row.updated_at === null ? {} : { updatedAt: row.updated_at }),
     sidebarState: row.sidebar_state,
     sidebarStateChangedAt: row.sidebar_state_changed_at,
+    ...(row.working_started_at === null ? {} : { workingStartedAt: row.working_started_at }),
     latestAttentionSequence: row.attention_latest_sequence,
     lastSeenAttentionSequence: row.attention_last_seen_sequence,
     unreadCount: row.attention_unread_count,

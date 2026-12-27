@@ -1,8 +1,66 @@
 import Database from "better-sqlite3"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { makeDatabase } from "./index.js"
 import { navigationDelta, run, tempDatabase } from "./test-support.js"
+
+it("publishes a fresh working start for each accepted steer while the chat stays busy", async () => {
+  const db = await run(makeDatabase({ filename: tempDatabase(), serverId: "local" }))
+  vi.useFakeTimers({ toFake: ["Date"] })
+  try {
+    vi.setSystemTime(new Date("2026-12-01T00:00:00Z"))
+    const project = await run(db.createProject({ folderPath: "/tmp/working-start" }))
+    const { id } = await run(db.createSession({ projectId: project.id, harnessId: "codex" }))
+    const prompt = (messageId: string, startsTurn = false) =>
+      run(
+        db.appendEvent("session.output", id, {
+          role: "user",
+          text: messageId,
+          messageId,
+          startsTurn
+        })
+      )
+    const first = await prompt("first", true)
+    vi.setSystemTime(Date.now() + 4000)
+    await run(db.appendEvent("session.updated", id, { turnId: "one", turnState: "started" }))
+    const working = { sidebarState: "inProgress", sidebarStateChangedAt: first.createdAt }
+    expect(await run(db.getSessionSummary(id))).toMatchObject({
+      ...working,
+      workingStartedAt: first.createdAt
+    })
+
+    for (const message of ["second", "third"]) {
+      await run(
+        db.appendEvent("session.output", id, {
+          sessionUpdate: "agent_message_chunk",
+          messageId: `reply-before-${message}`,
+          content: { type: "text", text: "Checking the results." }
+        })
+      )
+      vi.setSystemTime(Date.now() + 65_000)
+      const cursor = await run(db.latestEventCursor)
+      const steer = await prompt(message)
+      const batch = await run(db.readSyncBatch(cursor))
+      const delta = navigationDelta(
+        batch.events.find((event) => event.kind === "navigation.changed")
+      )
+      const expected = { ...working, workingStartedAt: steer.createdAt }
+      expect(delta.sessions).toMatchObject([expected])
+      expect((await run(db.getNavigationSnapshot)).sessions).toMatchObject([expected])
+      const page = await run(db.getTranscriptPage(id, undefined, 10))
+      expect(page.items.at(-1)).toMatchObject({ startedAt: steer.createdAt, isGenerating: true })
+      expect(page.items.at(-3)).toMatchObject({ endedAt: steer.createdAt, isGenerating: false })
+      vi.setSystemTime(Date.now() + 2000)
+      await prompt(message)
+      expect(await run(db.getSessionSummary(id))).toMatchObject(expected)
+    }
+    await run(db.appendEvent("session.updated", id, { turnId: "one", turnState: "ended" }))
+    expect(await run(db.getSessionSummary(id))).not.toHaveProperty("workingStartedAt")
+  } finally {
+    vi.useRealTimers()
+    await run(db.close)
+  }
+})
 
 it("records metadata changes atomically and replays only changed rows after a snapshot", async () => {
   const filename = tempDatabase()

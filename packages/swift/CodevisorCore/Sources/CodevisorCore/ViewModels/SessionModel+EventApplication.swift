@@ -2,7 +2,7 @@ import Foundation
 import ACPKit
 
 extension SessionModel {
-  func apply(_ event: ServerSessionStreamEvent) {
+  func apply(_ event: ServerSessionStreamEvent, at stamp: Date? = nil) {
     if case let .synchronization(state) = event {
       applySynchronization(state)
       return
@@ -10,7 +10,7 @@ extension SessionModel {
     if liveEventEndsRecovery { connectionRecovery.stop() }
     if isLiveProviderActivity(event) { noteProviderActivity() }
 
-    dispatch(event)
+    dispatch(event, at: stamp)
   }
 
   public func clearModelFallback() {
@@ -69,21 +69,21 @@ extension SessionModel {
     !isReplayingHistory && SessionStalledTurnWatch.isProviderActivity(event)
   }
 
-  private func dispatch(_ event: ServerSessionStreamEvent) {
+  private func dispatch(_ event: ServerSessionStreamEvent, at stamp: Date?) {
     switch event {
     case .synchronization, .runtimeState:
       break
     case let .update(update):
-      apply(update)
+      apply(update, at: stamp)
     case let .assistantItemStarted(itemId):
-      startAssistantItem(itemId)
+      startAssistantItem(itemId, at: stamp)
     case let .assistantFinalized(markdown, messageId, attachments):
       finalizeAssistant(markdown: markdown, messageId: messageId, attachments: attachments)
     case let .userMessage(id, text, attachments, isEvent, assistantItemId, attribution, sentByAgent, sentAt):
       let remote = RemoteUserMessage(
         id: id, text: text, attachments: attachments, isEvent: isEvent, assistantItemId: assistantItemId,
         attribution: attribution, sentByAgent: sentByAgent, sentAt: sentAt)
-      applyUserMessage(remote)
+      applyUserMessage(remote, at: stamp)
     case let .finished(stopReason, stopDetail, stopKind, retryable, chatItemId):
       let stop = SessionTurnStop.finished(stopReason, detail: stopDetail, kind: stopKind, retryable: retryable)
       finishTurn(stop, chatItemId: chatItemId)
@@ -110,10 +110,10 @@ extension SessionModel {
     }
   }
 
-  private func startAssistantItem(_ itemId: UUID) {
-    ensureAssistantTurn()
+  private func startAssistantItem(_ itemId: UUID, at stamp: Date?) {
+    ensureAssistantTurn(at: stamp)
     adoptActiveAssistantItemIdentity(itemId)
-    markActiveTurnStartedIfNeeded()
+    markActiveTurnStartedIfNeeded(at: stamp)
   }
 
   private func finalizeAssistant(markdown: String, messageId: String?, attachments: [Attachment]) {
@@ -130,11 +130,11 @@ extension SessionModel {
     appliedUpdateCount += 1
   }
 
-  private func applyUserMessage(_ remote: RemoteUserMessage) {
+  private func applyUserMessage(_ remote: RemoteUserMessage, at stamp: Date?) {
     appliedUpdateCount += 1
     let wasSteerBubble = takeAbsorbedSteer(remote.id)
     let promotedFromQueue = promptQueue.consumePromotion(id: remote.id) && !wasSteerBubble
-    appendRemoteUserIfNeeded(remote)
+    appendRemoteUserIfNeeded(remote, at: stamp)
 
     if let echoId = remote.echoId { confirmOutgoing(echoId) }
     if promotedFromQueue, !remote.isEvent { onQueuedPromptPromoted?(remote.echoId) }
@@ -191,15 +191,15 @@ extension SessionModel {
     activeItem = .assistant(message)
   }
 
-  private func apply(_ update: SessionUpdate) {
+  private func apply(_ update: SessionUpdate, at stamp: Date?) {
     appliedUpdateCount += 1
     guard !belongsToUnloadedItem(update) else { return }
 
     if case let .plan(plan) = update { sessionPlan = plan }
-    dispatch(update)
+    dispatch(update, at: stamp)
   }
 
-  private func dispatch(_ update: SessionUpdate) {
+  private func dispatch(_ update: SessionUpdate, at stamp: Date?) {
     switch update {
     case let .userMessageChunk(block, _):
       appendRemoteUserIfNeeded(RemoteUserMessage(text: block.textValue ?? ""))
@@ -218,13 +218,13 @@ extension SessionModel {
     case .goalCleared:
       goal = nil
     case let .question(request):
-      applyQuestion(request)
+      applyQuestion(request, at: stamp)
     case let .questionResolved(resolution):
-      applyQuestionResolution(resolution)
+      applyQuestionResolution(resolution, at: stamp)
     case let .pluginSetup(setup):
       applyPluginSetup(setup)
     default:
-      applyTranscriptUpdate(update)
+      applyTranscriptUpdate(update, at: stamp)
     }
   }
 
@@ -244,22 +244,22 @@ extension SessionModel {
     }
   }
 
-  private func applyQuestion(_ request: QuestionRequest) {
+  private func applyQuestion(_ request: QuestionRequest, at stamp: Date?) {
     pendingQuestion = request
     guard Self.asksInTurn(request.questions) else { return }
 
     if questionOwnerIndex(questionId: request.questionId) == nil { ensureAssistantTurn() }
     applyTurnQuestionUpdate(.question(request), questionId: request.questionId)
-    closeActiveSection()
+    closeActiveSection(at: stamp)
     settleActiveItem()
   }
 
-  private func applyQuestionResolution(_ resolution: QuestionResolution) {
+  private func applyQuestionResolution(_ resolution: QuestionResolution, at stamp: Date?) {
     if pendingQuestion?.questionId == resolution.questionId { pendingQuestion = nil }
-    markActivePlanResumedIfNeeded()
+    markActivePlanResumedIfNeeded(at: stamp)
 
     if Self.asksInTurn(resolution.questions) {
-      resolveTurnQuestion(resolution)
+      resolveTurnQuestion(resolution, at: stamp)
     } else if resolution.outcome == .answered {
       applyAnswer(resolution)
     }
@@ -273,13 +273,13 @@ extension SessionModel {
     applyTurnQuestionUpdate(.pluginSetup(setup), questionId: setup.setupId)
   }
 
-  private func resolveTurnQuestion(_ resolution: QuestionResolution) {
+  private func resolveTurnQuestion(_ resolution: QuestionResolution, at stamp: Date?) {
     applyTurnQuestionUpdate(.questionResolved(resolution), questionId: resolution.questionId)
     guard let continuation = resolution.assistantItemId.flatMap(UUID.init(uuidString:)),
       itemIndex(of: continuation) == nil
     else { return }
 
-    startAssistantItem(continuation)
+    startAssistantItem(continuation, at: stamp)
   }
 
   private func applyAnswer(_ resolution: QuestionResolution) {
@@ -292,11 +292,11 @@ extension SessionModel {
     updateRoutes.record(update, owner: message.id, conversation: conversation)
   }
 
-  private func applyTranscriptUpdate(_ update: SessionUpdate) {
+  private func applyTranscriptUpdate(_ update: SessionUpdate, at stamp: Date?) {
     if case .agentThoughtChunk(_, _, nil) = update, pendingQuestionSectionIndex != nil { return }
     if appliedToOwningItem(update) { return }
 
-    applyToGeneratingTurn(update)
+    applyToGeneratingTurn(update, at: stamp)
   }
 
   private func appliedToOwningItem(_ update: SessionUpdate) -> Bool {
@@ -312,19 +312,19 @@ extension SessionModel {
     return true
   }
 
-  private func applyToGeneratingTurn(_ update: SessionUpdate) {
+  private func applyToGeneratingTurn(_ update: SessionUpdate, at stamp: Date?) {
     ensureAssistantTurn()
     guard case .assistant(var message) = activeItem else { return }
 
     message.turn.isGenerating = true
     if message.turn.retryStatus != nil { message.turn.retryStatus = nil }
     markSending()
-    apply(update, stampingPlanProposalIn: &message.turn)
+    apply(update, stampingPlanProposalIn: &message.turn, at: stamp)
     activeItem = .assistant(message)
     updateRoutes.record(update, owner: message.id, conversation: conversation)
   }
 
-  private func apply(_ update: SessionUpdate, stampingPlanProposalIn turn: inout AssistantTurn) {
+  private func apply(_ update: SessionUpdate, stampingPlanProposalIn turn: inout AssistantTurn, at stamp: Date?) {
     let planRevision = turn.planRevision
     let planDocument = turn.planDocument
     TranscriptReducer.apply(update, to: &turn)
@@ -332,7 +332,7 @@ extension SessionModel {
       Self.planChanged(turn, revision: planRevision, document: planDocument)
     else { return }
 
-    turn.planProposedAt = now()
+    turn.planProposedAt = stamp ?? now()
     turn.planResumedAt = nil
   }
 
@@ -360,17 +360,18 @@ extension SessionModel {
     return settledIndexById[ownerId]
   }
 
-  private func appendRemoteUserIfNeeded(_ remote: RemoteUserMessage) {
+  private func appendRemoteUserIfNeeded(_ remote: RemoteUserMessage, at stamp: Date? = nil) {
     guard remote.hasContent else { return }
 
     switch remote.match(in: settledConversation, pendingOptimisticIds: pendingOptimisticUserMessageIDs) {
     case let .echo(index, echoId):
       mergeRemoteEcho(remote, at: index)
-      pendingOptimisticUserMessageIDs.remove(echoId)
+      if pendingOptimisticUserMessageIDs.remove(echoId) != nil { confirmTurnStart(at: stamp) }
     case let .optimistic(index, user):
       confirmOptimisticUser(user, at: index, from: remote)
+      confirmTurnStart(at: stamp)
     case nil:
-      appendRemoteUser(remote)
+      appendRemoteUser(remote, at: stamp)
     }
   }
 
@@ -388,22 +389,28 @@ extension SessionModel {
     pendingOptimisticUserMessageIDs.remove(user.id)
   }
 
-  private func appendRemoteUser(_ remote: RemoteUserMessage) {
-    closeActiveSection()
+  private func confirmTurnStart(at stamp: Date?) {
+    guard let stamp, case .assistant(var message) = activeItem, message.turn.isGenerating else { return }
+    message.turn.startedAt = stamp
+    activeItem = .assistant(message)
+  }
+
+  private func appendRemoteUser(_ remote: RemoteUserMessage, at stamp: Date?) {
+    closeActiveSection(at: stamp)
     settleActiveItem()
     appendSettled(.user(remote.userMessage))
-    startActiveBubble()
+    startActiveBubble(at: stamp)
     if let assistantItemId = remote.assistantItemId { adoptActiveAssistantItemIdentity(assistantItemId) }
     markSending()
   }
 
-  private func closeActiveSection() {
+  private func closeActiveSection(at stamp: Date?) {
     guard case var .assistant(message) = activeItem, message.turn.isGenerating else { return }
 
     message.turn.isGenerating = false
     message.turn.isThinking = false
     message.turn.retryStatus = nil
-    message.turn.endedAt = now()
+    message.turn.endedAt = stamp ?? now()
     activeItem = .assistant(message)
   }
 
@@ -428,12 +435,12 @@ extension SessionModel {
     return message.turn.isGenerating
   }
 
-  private func ensureAssistantTurn() {
+  private func ensureAssistantTurn(at stamp: Date? = nil) {
     pendingOptimisticUserMessageIDs.removeAll()
     guard !activeTurnIsGenerating else { return }
 
     settleActiveItem()
-    startActiveBubble()
+    startActiveBubble(at: stamp)
     markSending()
   }
 
@@ -441,19 +448,19 @@ extension SessionModel {
     if !isSending { isSending = true }
   }
 
-  private func markActivePlanResumedIfNeeded() {
+  private func markActivePlanResumedIfNeeded(at stamp: Date?) {
     guard case .assistant(var message) = activeItem, Self.awaitsPlanResume(message.turn) else { return }
 
-    message.turn.planResumedAt = now()
+    message.turn.planResumedAt = stamp ?? now()
     activeItem = .assistant(message)
   }
 
-  func markActiveTurnStartedIfNeeded() {
+  func markActiveTurnStartedIfNeeded(at stamp: Date? = nil) {
     guard unacceptedTurnPromptID == nil, case .assistant(var message) = activeItem,
       message.turn.startedAt == nil
     else { return }
 
-    message.turn.startedAt = now()
+    message.turn.startedAt = stamp ?? now()
     activeItem = .assistant(message)
   }
 

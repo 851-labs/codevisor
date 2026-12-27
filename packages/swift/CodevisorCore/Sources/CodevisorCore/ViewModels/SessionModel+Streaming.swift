@@ -19,7 +19,8 @@ extension SessionModel {
             await self?.noteStreamRecovery(state, generation: consumerGeneration)
           }
           if pendingEvents.append(
-            envelope.event, cursor: envelope.cursor, generation: consumerGeneration, byteCount: envelope.byteCount
+            envelope.event, cursor: envelope.cursor, createdAt: envelope.createdAt,
+            generation: consumerGeneration, byteCount: envelope.byteCount
           ) {
             Task { @MainActor [weak self] in
               self?.scheduleFlush()
@@ -119,7 +120,7 @@ extension SessionModel {
     let events = Self.coalesced(pendingEvents.takeAll())
     guard !events.isEmpty else { return }
     for pending in events {
-      apply(pending.event)
+      apply(pending.event, at: pending.createdAt)
       advanceServerEventCursor(to: pending.cursor)
     }
   }

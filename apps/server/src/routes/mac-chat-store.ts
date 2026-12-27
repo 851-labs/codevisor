@@ -28,7 +28,8 @@ const sessionAttentionSignature = (session: SessionSummary): string =>
     session.lastTurnFailure,
     session.latestBotMessage,
     session.sidebarState,
-    session.sidebarStateChangedAt
+    session.sidebarStateChangedAt,
+    session.workingStartedAt
   ])
 
 const appendWithAttention = (

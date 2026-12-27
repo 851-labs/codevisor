@@ -60,7 +60,7 @@ struct SidebarRowStatusesTests {
   func sleepingSandboxDoesNotReportStaleWork(power: SandboxPower) {
     var chat = main
     chat.sidebarState = .inProgress
-    chat.sidebarStateChangedAt = start
+    chat.workingStartedAt = start
     let activity = SidebarChatActivity(session: chat, isWorking: true, isSettingUp: true, sandboxPower: power)
     #expect(!activity.isWorking)
     #expect(activity.workingSince == nil)
@@ -144,7 +144,8 @@ struct SidebarRowStatusesTests {
 
   @Test func chatSessionsCarryTurnStartAndFailure() {
     let session = ChatSession(
-      projectId: UUID(), sidebarState: .inProgress, sidebarStateChangedAt: start, lastTurnFailure: .usageLimit)
+      projectId: UUID(), sidebarState: .inProgress, sidebarStateChangedAt: start.addingTimeInterval(-60),
+      workingStartedAt: start, lastTurnFailure: .usageLimit)
     let activity = SidebarChatActivity(session: session, isWorking: true)
     #expect(activity.workingSince == start)
     #expect(activity.failure == .usageLimit)
@@ -192,9 +193,9 @@ struct SidebarRowStatusesTests {
     #expect(SidebarRowStatus.failed.tone == .failure)
   }
 
-  @Test func elapsedTimeIsCompact() {
+  @Test func elapsedTimeShowsTheSameSecondsAsTheTranscript() {
     #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(42)) == "42s")
-    #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(185)) == "3m")
-    #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(3_900)) == "1h 5m")
+    #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(185)) == "3m 5s")
+    #expect(SidebarRowStatus.elapsed(from: start, to: start.addingTimeInterval(3_900)) == "65m 0s")
   }
 }

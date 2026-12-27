@@ -233,6 +233,9 @@ export const sessionSummary = ({
     if (attention.unread) return "unread"
     return "idle"
   }
+  const state = sidebarState()
+  const workingStartedAt =
+    state === "inProgress" && chat.currentItemId ? values.values.workingStartedAt : null
   return {
     ...session,
     ...(chat.nextPosition > 0 && { agentSessionId: session.agentSessionId ?? chat.chatId }),
@@ -249,7 +252,8 @@ export const sessionSummary = ({
     actionRequired: pending,
     pendingPlanApproval: attention.pendingPlanApproval,
     lastTurnFailure: attention.lastTurnFailure,
-    sidebarState: sidebarState()
+    sidebarState: state,
+    workingStartedAt: workingStartedAt ?? undefined
   }
 }
 

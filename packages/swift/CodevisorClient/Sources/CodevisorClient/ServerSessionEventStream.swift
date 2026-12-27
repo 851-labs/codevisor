@@ -48,7 +48,7 @@ struct ServerSessionEventStream: Sendable {
         do {
           for try await event in upstream where Self.isEvent(event, of: sessionId) {
             for update in ServerSessionEventDecoder.decode(from: event) {
-              continuation.yield(ServerSessionStreamEnvelope(cursor: event.id, event: update))
+              continuation.yield(Self.envelope(for: update, in: event))
             }
           }
           continuation.finish()
@@ -70,10 +70,23 @@ struct ServerSessionEventStream: Sendable {
 
   private static func envelopes(for event: ServerEventEnvelope) -> [ServerSessionStreamEnvelope] {
     updates(in: event).map { update in
-      var envelope = ServerSessionStreamEnvelope(cursor: event.id, event: update)
+      var envelope = Self.envelope(for: update, in: event)
       envelope.byteCount = event.transportByteCount ?? 1024
       return envelope
     }
+  }
+
+  private static func envelope(
+    for update: ServerSessionStreamEvent, in event: ServerEventEnvelope
+  ) -> ServerSessionStreamEnvelope {
+    let createdAt: Date?
+    switch update {
+    case .userMessage, .assistantItemStarted, .update(.question), .update(.questionResolved), .update(.planDocument):
+      createdAt = ServerTimestamp.date(from: event.createdAt)
+    default:
+      createdAt = nil
+    }
+    return ServerSessionStreamEnvelope(cursor: event.id, event: update, createdAt: createdAt)
   }
 
   private static func updates(in event: ServerEventEnvelope) -> [ServerSessionStreamEvent] {

@@ -127,6 +127,7 @@ enum NavigationOverlay {
     let current = records.sessions[index]
     merged.sidebarState = current.sidebarState
     merged.sidebarStateChangedAt = current.sidebarStateChangedAt
+    merged.workingStartedAt = current.workingStartedAt
     merged.latestAttentionSequence = current.latestAttentionSequence
     merged.lastSeenAttentionSequence = current.lastSeenAttentionSequence
     merged.unreadCount = current.unreadCount

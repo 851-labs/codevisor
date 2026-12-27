@@ -33,7 +33,7 @@ public struct SidebarRowStatusLabel: View {
 
 private struct SidebarElapsedText: View {
   let since: Date
-  private let clock = SidebarElapsedClock.shared
+  private let clock = WorkingElapsedClock.shared
 
   var body: some View {
     Text(SidebarRowStatus.elapsed(from: since, to: clock.now))

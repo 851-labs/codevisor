@@ -80,6 +80,11 @@ const contextSql = {
 
 const sessionSummarySql = `
     select sessions.*,
+      case when sessions.sidebar_state = 'inProgress' then (
+        select coalesce(item.plan_resumed_at, item.plan_proposed_at, item.started_at)
+        from session_chat_state state join chat_items item on item.id = state.current_item_id
+        where state.session_id = sessions.id and item.status = 'streaming'
+      ) end as working_started_at,
       (select path from checkouts where checkouts.id = sessions.checkout_id) as checkout_path,
       (
         select worktree_name from checkouts where checkouts.id = sessions.checkout_id

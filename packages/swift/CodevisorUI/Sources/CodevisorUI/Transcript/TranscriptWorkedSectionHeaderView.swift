@@ -287,18 +287,12 @@ private struct TranscriptWorkingDurationLabel: View {
 
   let start: Date?
   var prefix = Prefix.none
-  @State private var now = Date()
+  private let clock = WorkingElapsedClock.shared
 
   var body: some View {
-    label(AssistantTurn.formatWorkedDuration(now.timeIntervalSince(start ?? now)))
-      .task(id: start) {
-        now = Date()
-        while !Task.isCancelled {
-          try? await Task.sleep(for: .seconds(1))
-          guard !Task.isCancelled else { return }
-          now = Date()
-        }
-      }
+    label(AssistantTurn.formatWorkedDuration(clock.now.timeIntervalSince(start ?? clock.now)))
+      .onAppear { clock.watch() }
+      .onDisappear { clock.unwatch() }
   }
 
   @ViewBuilder
@@ -343,21 +337,14 @@ extension TranscriptWorkedSectionKind {
 
 struct TranscriptStartingWorkedHeader: View {
   let startedAt: Date
-  @State private var now = Date()
 
   var body: some View {
     HStack(spacing: 6) {
-      TranscriptWorkingForLabel(elapsed: AssistantTurn.formatWorkedDuration(now.timeIntervalSince(startedAt)))
+      TranscriptWorkingDurationLabel(start: startedAt, prefix: .working)
       Spacer(minLength: 0)
     }
     .frame(minHeight: TranscriptWorkedSectionHeaderView.lineHeight)
     .font(.callout)
     .foregroundStyle(.secondary)
-    .task {
-      while !Task.isCancelled {
-        now = Date()
-        try? await Task.sleep(for: .seconds(1))
-      }
-    }
   }
 }

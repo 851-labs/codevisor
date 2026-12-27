@@ -427,9 +427,37 @@ pub(crate) fn worked(turn: &Turn, implementation: bool, now: DateTime<Utc>) -> S
     if !live && seconds == 0 {
         return "Worked for a moment".to_owned();
     }
+    format!("{prefix} for {}", worked_duration(seconds))
+}
+
+pub fn worked_duration(seconds: i64) -> String {
     if seconds < 60 {
-        format!("{prefix} for {seconds}s")
+        format!("{seconds}s")
     } else {
-        format!("{prefix} for {}m {}s", seconds / 60, seconds % 60)
+        format!("{}m {}s", seconds / 60, seconds % 60)
+    }
+}
+
+pub fn next_working_tick(elapsed_ms: i64) -> u64 {
+    (1_000 - elapsed_ms.max(0) % 1_000) as u64
+}
+
+impl History {
+    pub(crate) fn next_working_tick(&self) -> std::time::Duration {
+        let start = self
+            .turns
+            .iter()
+            .rev()
+            .find(|turn| turn.item.is_generating)
+            .and_then(|turn| {
+                let item = &turn.item;
+                item.plan_resumed_at
+                    .as_ref()
+                    .or(item.plan_proposed_at.as_ref())
+                    .or(item.started_at.as_ref())
+            })
+            .and_then(|s| s.parse::<DateTime<Utc>>().ok());
+        let elapsed = start.map_or(0, |start| (Utc::now() - start).num_milliseconds());
+        std::time::Duration::from_millis(next_working_tick(elapsed))
     }
 }

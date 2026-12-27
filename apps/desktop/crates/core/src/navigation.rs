@@ -104,6 +104,7 @@ pub struct Session {
     #[serde(skip)]
     pub sandbox_suspended: bool,
     pub sidebar_state_changed_at: Option<String>,
+    pub working_started_at: Option<String>,
     #[serde(default)]
     pub is_archived: bool,
     pub worktree_name: Option<String>,

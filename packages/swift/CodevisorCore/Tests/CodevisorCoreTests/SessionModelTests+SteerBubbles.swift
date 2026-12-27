@@ -19,7 +19,8 @@ extension SessionModelTests {
 
   @Test("A steer Claude reads at its next step stays a bubble saying Waiting on tool until it reaches the transcript")
   func nextStepSteerWaitsAsABubble() async {
-    let (client, model) = await busySteeringModel(clock: SendClock())
+    let clock = SendClock()
+    let (client, model) = await busySteeringModel(clock: clock)
     let steer = UserMessage(text: "also bump the version")
     client.setPromptQueueResponse([steeredItem(steer, client)])
 
@@ -36,8 +37,14 @@ extension SessionModelTests {
     #expect(model.transcriptPendingMessages.map(\.id) == [steer.id])
     #expect(model.transcriptDeliveries.isEmpty)
 
+    clock.advance(by: 5)
     client.emit(steerEcho(1, client.sessionId, steer))
     await settleUntil { userMessages(model).contains { $0.id == steer.id } }
+    if case .assistant(let live) = model.activeItem {
+      #expect(live.turn.workedSectionElapsed(.planning, now: clock.now) == "4s")
+    } else {
+      Issue.record("Expected a live section after the steer")
+    }
 
     #expect(model.transcriptPendingMessages.isEmpty)
     model.shutdown()
