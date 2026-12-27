@@ -7,8 +7,8 @@ use super::{
 use desktop_core::navigation::{Pane, PullRequest, Workspace};
 use desktop_ui::SystemIcon;
 use gpui::{
-    App, Context, Div, HighlightStyle, Hsla, MouseButton, Role, Stateful, StyledText, Window, div,
-    prelude::*, px,
+    App, Context, Div, FontWeight, HighlightStyle, Hsla, MouseButton, Role, Stateful, StyledText,
+    Window, div, prelude::*, px,
 };
 use gpui_component::ActiveTheme;
 use gpui_kit_assets::IconName;
@@ -183,8 +183,7 @@ impl WorkspaceRow<'_> {
                 .into_any_element(),
             _ => match self.activity {
                 WorkspaceActivity::Chat(session) => {
-                    desktop_icons::harness(&session.harness_id, LEADING.glyph.into())
-                        .into_any_element()
+                    desktop_icons::harness(&session.harness_id, 15.).into_any_element()
                 }
                 _ => LEADING
                     .symbol("square.grid.2x2.fill", IconName::Grid2x2)
@@ -328,7 +327,8 @@ impl Subtitle {
             )
         });
         div()
-            .text_size(px(11.))
+            .text_size(px(10.))
+            .font_weight(FontWeight::MEDIUM)
             .line_height(px(13.))
             .text_color(cx.global::<crate::appearance::SidebarInk>().secondary)
             .truncate()

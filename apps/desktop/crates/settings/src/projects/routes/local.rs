@@ -71,6 +71,7 @@ mod tests {
             name: "Local".into(),
             platform: platform.into(),
             version: "1".into(),
+            icon: None,
             features: vec![],
         };
         let client = Client::new("http://127.0.0.1:6100", None).unwrap();

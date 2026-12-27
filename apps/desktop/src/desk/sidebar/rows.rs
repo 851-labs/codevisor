@@ -372,9 +372,11 @@ impl Desk {
                 );
             }
         }
-        self.sections
-            .reveal
-            .update(&self.sections.scroll, target_index);
+        if !self.sections.awaiting_order() {
+            self.sections
+                .reveal
+                .update(&self.sections.scroll, target_index);
+        }
         git_rows.finish(cx);
         elements
     }

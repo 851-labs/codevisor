@@ -321,8 +321,7 @@ impl Desk {
                                     Some("Could not open this file in the sandbox.".into());
                                 cx.notify();
                             }
-                        } else {
-                            self.write_document(write, window, cx);
+                        } else if self.write_document(write, window, cx) {
                             return;
                         }
                     }
@@ -369,10 +368,20 @@ impl Desk {
         self.save(cx);
     }
 
-    fn write_document(&mut self, mut write: Write, window: &mut Window, cx: &mut Context<Self>) {
-        if write.original.is_none() && !self.begin_tab_write(&write.ws, &write.id, cx) {
-            write.id = Uuid::new_v4().to_string();
-        }
+    fn write_document(
+        &mut self,
+        write: Write,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let owner = if write.original.is_none() {
+            let Some(owner) = self.begin_tab_write(&write.ws, &write.id, cx) else {
+                return false;
+            };
+            Some(owner)
+        } else {
+            None
+        };
         let client = self.client.clone();
         let endpoint = pane_endpoint(&write.ws, &write.id);
         let replace = write.original.is_some();
@@ -392,9 +401,9 @@ impl Desk {
                 }
             },
             move |desk, result, w, cx| {
-                if replace
-                    || !desk.checking_tab_write(&write.ws, &write.id, result.as_ref().ok(), cx)
-                {
+                if owner.as_ref().is_none_or(|owner| {
+                    !desk.checking_tab_write(owner, &write.id, result.as_ref().ok(), cx)
+                }) {
                     match result {
                         Ok(pane) => desk.accept_document(&write, pane, w, cx),
                         Err(e) => {
@@ -408,6 +417,7 @@ impl Desk {
             },
         )
         .detach();
+        true
     }
 
     fn accept_document(

@@ -31,7 +31,7 @@ fn label(server: &str, icon: &str) -> MachineLabel {
 fn live_machine_symbols_require_the_verified_installation_and_current_connection() {
     let machine: Machine = serde_json::from_value(json!({
         "id":"local", "machineId":"installation", "name":"Same name",
-        "version":"dev", "platform":"darwin"
+        "version":"dev", "platform":"darwin", "icon":"macmini"
     }))
     .unwrap();
     let owner = Owner::new(&machine, Route::Development);
@@ -57,8 +57,22 @@ fn live_machine_symbols_require_the_verified_installation_and_current_connection
         SidebarSymbols::new(&fleet, &[]).symbol(&owner, current),
         fallback
     );
+    let direct = SidebarSymbols::default();
+    assert_eq!(direct.live(&owner, &machine, &client, false), fallback);
     client.bind_local(&machine).unwrap();
+    assert_eq!(
+        direct.live(&owner, &machine, &client, false),
+        Symbol::System("macmini", IconName::HardDrive)
+    );
     let symbols = SidebarSymbols::new(&fleet, &[]);
+    assert_eq!(
+        symbols.live(&owner, &machine, &client, true),
+        Symbol::System("macstudio", IconName::HardDrive)
+    );
+    assert_eq!(
+        symbols.live(&owner, &machine, &client, false),
+        Symbol::System("macmini", IconName::HardDrive)
+    );
     assert_eq!(
         symbols.symbol(&owner, current),
         Symbol::System("macstudio", IconName::HardDrive)
@@ -68,6 +82,7 @@ fn live_machine_symbols_require_the_verified_installation_and_current_connection
         machine_id: Some("replacement".into()),
         ..machine
     };
+    assert_eq!(symbols.live(&owner, &replacement, &client, true), fallback);
     assert_eq!(
         symbols.symbol(&Owner::new(&replacement, Route::Development), current),
         fallback

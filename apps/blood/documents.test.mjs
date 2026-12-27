@@ -146,17 +146,17 @@ test("only current section memberships group rows and the original order survive
       entries: [...extra, section, member, { ...member, key: "member:c" }]
     })
   assert.deepEqual(group([]), [
-    { id: "b", heading: "Home" },
-    { id: "c" },
-    { id: "a", heading: "Workspaces" }
+    { id: "b", section: "section:home", heading: "Home" },
+    { id: "c", section: "section:home" },
+    { id: "a", section: "list", heading: "Workspaces" }
   ])
   assert.deepEqual(
     group([{ ...section, deleted: true, timestamp: { ...timestamp, deviceId: "f" } }]),
     groupedWorkspaces(rows, null)
   )
   assert.deepEqual(group([{ ...member, deleted: true, timestamp: { ...timestamp, counter: 2 } }]), [
-    { id: "c", heading: "Home" },
-    { id: "a", heading: "Workspaces" },
-    { id: "b" }
+    { id: "c", section: "section:home", heading: "Home" },
+    { id: "a", section: "list", heading: "Workspaces" },
+    { id: "b", section: "list" }
   ])
 })

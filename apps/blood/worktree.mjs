@@ -9,11 +9,12 @@ import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { Selections } from "./staging.mjs"
 
-function unique(rows) {
+function unique(rows, key = "id") {
   const byId = new Map()
   for (const row of rows) {
-    if (!validId(row?.id)) continue
-    const id = row.id.toLowerCase()
+    const value = row?.[key]
+    if (!validId(value)) continue
+    const id = value.toLowerCase()
     byId.set(id, byId.has(id) ? undefined : row)
   }
   return [...byId.values()].filter(Boolean)
@@ -96,7 +97,10 @@ export function projectNavigation(info, navigation) {
   const sessions = new Map(
     unique(navigation.sessions ?? []).map((session) => [session.id, session])
   )
-  const panes = unique(navigation.panes ?? []).toSorted((a, b) => {
+  const listedPanes = navigation.panes ?? []
+  const sessionLinks = listedPanes.filter((pane) => pane?.resourceKind === "session")
+  const sessionPanes = new Set(unique(sessionLinks, "resourceId"))
+  const panes = unique(listedPanes).toSorted((a, b) => {
     if (a.position === b.position) return a.id.localeCompare(b.id)
     return (a.position ?? "\uffff") < (b.position ?? "\uffff") ? -1 : 1
   })
@@ -143,7 +147,7 @@ export function projectNavigation(info, navigation) {
         if (
           pane.paneType !== "chat" ||
           pane.providerId !== "codevisor" ||
-          pane.resourceKind !== "session" ||
+          !sessionPanes.has(pane) ||
           (pane.resourceServerId != null && pane.resourceServerId !== info.id)
         )
           continue
@@ -177,14 +181,17 @@ export function projectNavigation(info, navigation) {
           harness: validId(session.harnessId) ? session.harnessId : ""
         }
         if (id === w.mainSessionId) home = chat
-        else tabs.push(chat)
+        else {
+          home ??= chat
+          tabs.push(chat)
+        }
       }
       return {
         name: display(w.name) || "Workspace",
         id: w.id,
         project: projects.get(w.projectId).name,
         handle: display(w.handle),
-        tabs,
+        tabs: tabs.filter((tab) => tab !== home),
         home
       }
     })

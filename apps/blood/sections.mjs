@@ -57,8 +57,10 @@ export function groupedWorkspaces(workspaces, document) {
   })
   const result = []
   for (const group of [...sorted, { name: "Workspaces", rows: rest }]) {
-    for (const [index, w] of group.rows.entries())
-      result.push(index === 0 ? { ...w, heading: group.name } : w)
+    const section = group.id ? `section:${group.id}` : "list"
+    for (const [index, w] of group.rows.entries()) {
+      result.push(index === 0 ? { ...w, section, heading: group.name } : { ...w, section })
+    }
   }
   return result
 }

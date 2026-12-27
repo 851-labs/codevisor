@@ -20,6 +20,7 @@ fn host(info: &ServerInfo) -> Host {
             name: info.name.clone(),
             platform: info.platform.clone(),
             version: info.version.clone(),
+            icon: info.icon.clone(),
             features: info.features.clone(),
         })
         .unwrap();

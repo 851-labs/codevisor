@@ -1,6 +1,8 @@
-use super::{Content, Desk, chats, documents, workspace};
+mod picker;
+
+use super::{Content, Desk, ServerState, chats, documents, workspace};
 use crate::layout::{
-    Layout,
+    Layout, LocalTab,
     bindings::{Bindings, Resource},
 };
 use desktop_core::{
@@ -26,16 +28,13 @@ impl Desk {
     ) -> bool {
         self.transcripts.retain(&self.machine.id, &self.nav);
         self.sync_agent_pages(cx);
-        if refresh_layouts {
+        let replaced = if refresh_layouts {
             self.state.runner_tabs.project(&self.client, &mut self.nav);
             self.finish_tab_removal(cx);
-            crate::layout::LocalTab::project(&mut self.state.local_tabs, &mut self.nav);
-        }
-        if let Some(id) = self.state.selected.as_ref()
-            && self.nav.workspace(id).is_none()
-        {
-            self.state.selected = None;
-        }
+            self.sync_layouts()
+        } else {
+            false
+        };
         let archived = self
             .nav
             .workspaces
@@ -125,19 +124,17 @@ impl Desk {
         self.metadata.retain(&self.views);
         #[cfg(feature = "screen")]
         self.apply_screen_metadata(cx);
-        let replaced = refresh_layouts && self.sync_layouts();
         self.prune_previews();
         replaced
     }
 
     pub(super) fn sync_layouts(&mut self) -> bool {
-        reconcile_layouts(
-            &self.nav,
-            &mut self.state.layouts,
-            self.owner
-                .instance()
-                .is_some()
-                .then_some(self.machine.id.as_str()),
+        let host = self.tab_host().then_some(self.machine.id.as_str());
+        self.state.reconcile_tabs(
+            &mut self.nav,
+            host,
+            self.client.runner_device().filter(|_| !self.loading),
+            |id| self.opening_tabs.reserved(id),
             |server| {
                 let client =
                     self.routes
@@ -157,6 +154,53 @@ impl Desk {
                     .replace_pane(self.client.connection_id(), workspace, old, new)
             },
         )
+    }
+}
+
+impl ServerState {
+    fn reconcile_tabs(
+        &mut self,
+        nav: &mut Navigation,
+        server: Option<&str>,
+        runner: Option<&str>,
+        reserved: impl Fn(&str) -> bool,
+        peer: impl Fn(&str) -> Option<ConnectionId>,
+        mut remap: impl FnMut(&str, &str, &str),
+    ) -> bool {
+        if server.is_none() && runner.is_none() {
+            return false;
+        }
+        let deleted = self.selected.take_if(|id| nav.workspace(id).is_none());
+        let before = self.local_tabs.len();
+        self.reconcile_pickers(nav, server, runner, reserved, &mut remap);
+        LocalTab::project(&mut self.local_tabs, nav);
+        let replaced = reconcile_layouts(nav, &mut self.layouts, server, peer, remap);
+        self.ensure_picker(nav, server)
+            || replaced
+            || self.local_tabs.len() != before
+            || deleted.is_some()
+    }
+}
+
+pub(super) fn supported(pane: &Pane) -> bool {
+    if pane.id.trim().is_empty() {
+        return false;
+    }
+    match pane.provider_id.as_str() {
+        "codevisor" => {
+            matches!(
+                pane.pane_type.as_str(),
+                "chat" | "terminal" | "browser" | "file" | "markdown" | "review"
+            ) || (cfg!(feature = "screen")
+                && matches!(pane.pane_type.as_str(), "screen-sharing" | "simulator"))
+        }
+        "plugin-app" => desktop_browser::PluginAppResource::from_tab(pane).is_some(),
+        provider => {
+            LocalTab::matches(pane)
+                || provider
+                    .strip_prefix("plugin:")
+                    .is_some_and(|id| desktop_browser::valid_plugin_pane(id, &pane.pane_type))
+        }
     }
 }
 
@@ -183,11 +227,14 @@ fn reconcile_layouts(
     let mut unique = workspaces.len() == nav.workspaces.len();
     for pane in &nav.panes {
         unique &= live.insert(pane.id.as_str());
+        let Some(ws) = workspaces.get(pane.workspace_id.as_str()) else {
+            continue;
+        };
+        if !supported(pane) {
+            continue;
+        }
         let tabs = panes.entry(&pane.workspace_id).or_default();
-        if workspaces
-            .get(pane.workspace_id.as_str())
-            .is_some_and(|ws| workspace::is_primary(ws, pane))
-        {
+        if workspace::is_primary(ws, pane) {
             tabs.main = Some(&pane.id);
             tabs.panes.insert(0, pane);
         } else {

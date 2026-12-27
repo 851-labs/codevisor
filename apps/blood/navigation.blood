@@ -18,6 +18,7 @@ namespace codevisor
     project: str
     handle: str = ""
     heading: str = ""
+    section: str = ""
     home: Option<Tab> = .None
     tabs: Vec<Tab> = []
 }
@@ -52,6 +53,10 @@ fn select_destination(mut s: State, id: str, tab: Option<str>) {
         } else { return }
         selected = .Some(j)
     }
+    show_workspace(mut s, i, selected)
+}
+
+fn show_workspace(mut s: State, i: u64, selected: Option<u64>) {
     s.workspace = .Some(i)
     s.tab = selected
     request(mut s)
@@ -109,14 +114,12 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
         v.row("new", ui.Box { h: .Fixed(28.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
             v.on_click(.Compose)
             symbol(mut v, "compose", "square.and.pencil", 13.0, 18.0, s.colors.start_status)
-            label(mut v, "label", "New chat", 13.0, ui.FACE_MEDIUM, s.colors.label)
+            label(mut v, "label", "New chat", 13.0, ui.FACE_REGULAR, s.colors.label)
         }
         for i in 0..s.navigation.workspaces.len() {
-            if !s.navigation.workspaces[i].heading.is_empty() {
-                v.row_ix(i, ui.Box { h: .Fixed(31.0), align: .End, pad: ui.Insets { left: 12.0, bottom: 6.0 } }) { mut v =>
-                    compact(mut v, "name", s.navigation.workspaces[i].heading, 11.0, ui.FACE_MEDIUM, 224.0, s.colors.panel_heading)
-                }
-            }
+            let rows = workspace_rows(s, i)
+            if !s.navigation.workspaces[i].heading.is_empty() { section_header(s, i, rows.expanded, mut v) }
+            if !rows.visible { continue }
             let style = selection(s.colors, mut v, s.workspace == .Some(i) && s.tab is .None)
             let badge = !s.navigation.machine.is_empty()
             let room: f32 = if badge { 182.0 } else { 205.0 }
@@ -126,14 +129,15 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                 workspace_icon(s, i, mut v)
                 v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
                     compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_REGULAR, room, s.colors.label)
-                    single_line(mut v, "project", subtitle(s.navigation.workspaces[i]), 11.0, room, s.colors.subtitle)
+                    truncated(mut v, "project", subtitle(s.navigation.workspaces[i]), 10.0, ui.FACE_MEDIUM, room, s.colors.secondary_label)
                 }
                 if badge {
-                    symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, s.colors.subtitle)
+                    weighted_symbol(mut v, "machine", s.navigation.symbol, 14.0, 16.0, 1, s.colors.subtitle)
                     v.describe_image("On ${s.navigation.machine}")
                 }
             }
             for j in 0..s.navigation.workspaces[i].tabs.len() {
+                if !rows.shows(j) { continue }
                 let active = selection(s.colors, mut v, s.workspace == .Some(i) && s.tab == .Some(j))
                 v.row(s.navigation.workspaces[i].tabs[j].id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
                     v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(s.navigation.workspaces[i].tabs[j].id.clone()) })

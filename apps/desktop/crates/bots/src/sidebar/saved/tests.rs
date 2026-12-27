@@ -43,6 +43,7 @@ fn live_lists_even_when_empty_supersede_saved_rows() {
         name: "Studio".into(),
         platform: "macos".into(),
         version: "1".into(),
+        icon: None,
         features: Vec::new(),
     };
     let other = desktop_core::navigation::Machine {

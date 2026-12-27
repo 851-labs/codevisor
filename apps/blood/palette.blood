@@ -22,10 +22,10 @@ struct Palette {
     panel: u32 = 0xecedee
     selected: u32 = 0xd0d1d2
     hover: u32 = 0xdedfe0
-    segmented: u32 = 0xf2f3f4
+    segmented: u32 = 0xf5f6f6
     segment: u32 = 0xddddde
     segment_rim: u32 = 0xc9caca
-    panel_heading: u32 = 0x9a9a9a
+    panel_heading: u32 = 0xa0a0a2
     glass: u32 = 0xfdfdfd
     border: u32 = 0xe0e0e0
     location_top: u32 = 0xf9f9f9

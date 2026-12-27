@@ -97,16 +97,21 @@ fn follow_history(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>) 
     true
 }
 
-fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
+fn workspace_list_id(s: State) -> ui.Id {
     let parent = if s.sidebar_drawer { ui.key("root").child("drawer").child("place") } else { content_id() }
-    let port = parent.child("sidebar").child("workspaces")
-    if !(s.workspace is .Some) || s.bots || (!s.sidebar_drawer && (!s.sidebar || s.compact_sidebar)) {
+    parent.child("sidebar").child("workspaces")
+}
+
+fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let port = workspace_list_id(s)
+    if s.bots || (!s.sidebar_drawer && (!s.sidebar || s.compact_sidebar)) {
         reading.sidebar = ""
         return false
     }
-    let .Some(i) = s.workspace else { return false }
-    let w = s.navigation.workspaces[i]
-    let key = if s.tab is .Some(j) { w.tabs[j].id } else { w.id }
+    let key = if s.workspace is .Some(i) {
+        let w = s.navigation.workspaces[i]
+        if s.tab is .Some(j) { w.tabs[j].id } else { w.id }
+    } else { "new" }
     if reading.sidebar == key { return false }
     let .Some(frame) = scene.rect_of(port) else { return false }
     let .Some(row) = scene.rect_of(port.child(key)) else { return false }

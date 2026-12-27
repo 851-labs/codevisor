@@ -19,6 +19,7 @@ use std::collections::HashMap;
 pub struct Machine {
     pub machine_id: Option<String>,
     pub id: String,
+    pub icon: Option<String>,
     pub name: String,
     pub platform: String,
     pub version: String,

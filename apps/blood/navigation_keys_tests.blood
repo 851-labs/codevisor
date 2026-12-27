@@ -1,0 +1,148 @@
+namespace codevisor
+
+priv fn navigation_scene() -> State {
+    let tabs: Vec<Tab> = [
+        Tab { id: "side", title: "Side" },
+        Tab { id: "file:notes", kind: "file", title: "Notes.md" }
+    ]
+    let a = Workspace { id: "a", name: "Main", project: "One", section: "section:w", heading: "Workspaces", home: .Some(Tab { id: "home", title: "Main" }), tabs: move tabs }
+    let b = Workspace { id: "b", name: "Other", project: "One", section: "section:w" }
+    let c = Workspace { id: "c", name: "Browser", project: "Two", section: "list", heading: "Workspaces", tabs: [Tab { id: "browser:b", kind: "browser", title: "Docs" }] }
+    State { navigation: Navigation { workspaces: [move a, move b, move c] } }
+}
+
+test "command option arrows leave the editor, wrap through visible rows and return to the exact draft" {
+    let s = navigation_scene()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let arrows = ui.Mods { cmd: true, opt: true }
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Focus { id: draft_id(.None) }, draw, on)
+    scene.input_with(mut s, .Commit { text: "unsent" }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Up, mods: arrows }, draw, on)
+    assert s.workspace == .Some(2) && s.tab == .Some(0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Down, mods: arrows }, draw, on)
+    assert s.workspace is .None && s.tab is .None && s.draft.value() == "unsent"
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Commit { text: " 🌿" }, draw, on)
+    assert s.draft.value() == "unsent 🌿"
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Down, mods: arrows }, draw, on)
+    assert s.workspace == .Some(0) && s.tab is .None
+    assert s.reader.wanted == "home"
+    s.drafts[0].field = Prompt.new("other text")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Down, mods: arrows }, draw, on)
+    assert s.reader.wanted == "side" && s.active_draft == .Some(1)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Up, mods: arrows }, draw, on)
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "other text"
+}
+
+test "brackets cycle tabs with the sidebar hidden while option arrows still change workspaces" {
+    let s = navigation_scene()
+    select_destination(mut s, "a", .Some("file:notes"))
+    s.sidebar = false
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let brackets = ui.Mods { cmd: true, shift: true }
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: ']' }, mods: brackets }, draw, on)
+    assert s.reader.wanted == "home"
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: '[' }, mods: brackets }, draw, on)
+    assert s.reader.wanted == "file:notes"
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Down, mods: ui.Mods { cmd: true, opt: true } }, draw, on)
+    assert s.workspace == .Some(1) && s.tab is .None
+    s.sidebar = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: '[' }, mods: brackets }, draw, on)
+    assert s.reader.wanted == "file:notes"
+}
+
+test "section identities stay separate, collapsed rows keep only the active workspace and its selected tab" {
+    let s = navigation_scene()
+    select_destination(mut s, "a", .Some("side"))
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let list = workspace_list_id(s)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Activate { id: list.index(0) }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(list.child("a")) is .Some && scene.rect_of(list.child("side")) is .Some
+    assert scene.rect_of(list.child("b")) is .None && scene.rect_of(list.child("file:notes")) is .None
+    assert scene.rect_of(list.child("c")) is .Some && scene.rect_of(list.child("browser:b")) is .Some
+    scene.input_with(mut s, .Key { key: .Char { ch: ']' }, mods: ui.Mods { cmd: true, shift: true } }, draw, on)
+    assert s.workspace == .Some(2) && s.tab is .None
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(list.child("a")) is .None && scene.rect_of(list.index(0)) is .Some
+    scene.input_with(mut s, .Activate { id: list.index(0) }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(list.child("b")) is .Some && scene.rect_of(list.child("file:notes")) is .Some
+    assert s.workspace == .Some(2)
+}
+
+test "numbered shortcuts count a real home once, skip nonexistent tabs and avoid a second request" {
+    let s = navigation_scene()
+    select_destination(mut s, "a", .None)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let command = ui.Mods { cmd: true }
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let revision = s.generation
+    scene.input_with(mut s, .Key { key: .Char { ch: '1' }, mods: command }, draw, on)
+    scene.input_with(mut s, .Key { key: .Char { ch: '9' }, mods: command }, draw, on)
+    assert s.generation == revision
+    scene.input_with(mut s, .Key { key: .Char { ch: '2' }, mods: command }, draw, on)
+    assert s.tab == .Some(0) && s.reader.wanted == "side"
+    select_destination(mut s, "c", .None)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Char { ch: '1' }, mods: command }, draw, on)
+    assert s.tab == .Some(0) && s.workspace == .Some(2)
+}
+
+test "navigation ignores shortcuts under a search overlay and binds inside the compact sidebar" {
+    let s = navigation_scene()
+    s.compact_sidebar = true
+    s.menu = .Models
+    let scene = ui.Scene.new<Msg>(640.0, 580.0)
+    let host = ui.FakeShell {}
+    let arrows = ui.Mods { cmd: true, opt: true }
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Down, mods: arrows }, draw, on)
+    assert s.workspace is .None && s.menu == .Models
+    s.menu = .Closed
+    s.sidebar_drawer = true
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    scene.input_with(mut s, .Key { key: .Down, mods: arrows }, draw, on)
+    assert s.workspace == .Some(0) && !s.sidebar_drawer
+}
+
+test "sidebar reveal follows wrap to New Chat once without cancelling later manual scroll" {
+    let s = navigation_scene()
+    for i in 0..24 {
+        s.navigation.workspaces.push(Workspace { id: "work-${i}", name: "Workspace ${i}", project: "Tests" })
+    }
+    select_destination(mut s, "work-23", .None)
+    let scene = ui.Scene.new<Msg>(980.0, 510.0)
+    let host = ui.FakeShell {}
+    let reading = Reading {}
+    let list = workspace_list_id(s)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert follow_sidebar(mut reading, s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.scroll_of(list) > 0.0
+    scene.input_with(mut s, .Key { key: .Down, mods: ui.Mods { cmd: true, opt: true } }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.workspace is .None && follow_sidebar(mut reading, s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.scroll_of(list) == 0.0
+    scene.input_with(mut s, .Wheel { x: 80.0, y: 160.0, dy: 126.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.scroll_of(list) > 0.0 && !follow_sidebar(mut reading, s, mut scene)
+}

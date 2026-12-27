@@ -80,7 +80,7 @@ impl Fleet {
                 is_current: true,
                 online: true,
                 device_id: r.device.clone(),
-                icon: None,
+                icon: r.machine.icon.clone(),
                 connection_id: Some(r.client.connection_id()),
                 features: r.machine.features.clone(),
                 capabilities: Vec::new(),

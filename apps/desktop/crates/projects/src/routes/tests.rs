@@ -106,6 +106,7 @@ fn machine(id: &str, instance: Option<&str>) -> navigation::Machine {
         name: "Laptop".into(),
         platform: "darwin".into(),
         version: "1".into(),
+        icon: None,
         features: Vec::new(),
     }
 }

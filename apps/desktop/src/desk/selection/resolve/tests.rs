@@ -23,6 +23,7 @@ fn guest(account: &str, device: &str) -> Owner {
         name: String::new(),
         platform: String::new(),
         version: String::new(),
+        icon: None,
         features: vec![],
     };
     Owner::new(
@@ -146,6 +147,34 @@ fn reopening_a_missing_chat_only_restores_its_original_parent() {
     assert!(workspace(&nav, "home", &saved, Some(&guest("a", "b")), None).is_none());
     nav.workspaces.clear();
     assert!(workspace(&nav, "home", &saved, Some(&guest("a", "b")), None).is_none());
+}
+
+#[test]
+fn a_missing_chat_can_restore_its_empty_active_workspace_before_or_after_picker_projection() {
+    let mut nav = navigation();
+    let mut saved = selection();
+    nav.panes.clear();
+    let target = Destination {
+        workspace: "workspace".into(),
+        pane: String::new(),
+    };
+    assert_eq!(
+        workspace(&nav, "home", &saved, None, None),
+        Some(target.clone())
+    );
+    let picker = crate::layout::LocalTab::placeholder(&nav.workspaces[0]);
+    nav.panes.push(picker.pane());
+    assert_eq!(
+        workspace(&nav, "home", &saved, None, Some(&picker.id)),
+        Some(target)
+    );
+    assert!(workspace(&nav, "other", &saved, None, None).is_none());
+    nav.panes.clear();
+    saved.archived = true;
+    nav.workspaces[0].is_archived = true;
+    assert!(workspace(&nav, "home", &saved, None, None).is_none());
+    nav.workspaces.clear();
+    assert!(workspace(&nav, "home", &saved, None, None).is_none());
 }
 
 #[test]

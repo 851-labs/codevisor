@@ -295,6 +295,14 @@ pub(super) fn workspace(
     });
     let pane = match pane {
         Some(pane) => pane.id.clone(),
+        None if !ws.is_archived
+            && saved.chat.is_some()
+            && nav.panes_for(&ws.id).all(|p| {
+                crate::layout::LocalTab::is_blank(p) || !crate::desk::reconcile::supported(p)
+            }) =>
+        {
+            String::new()
+        }
         None if saved.chat.is_some() || focus_is_guest => nav
             .panes_for(&ws.id)
             .find(|p| crate::desk::workspace::is_primary(ws, p))?

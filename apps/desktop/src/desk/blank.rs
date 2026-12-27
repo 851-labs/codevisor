@@ -262,11 +262,17 @@ impl Desk {
             &view,
             window,
             move |this, sender, choice: &Choice, window, cx| {
-                if this.opening_tabs.progress(&id).is_some()
+                let Some(pane) = this.current() else {
+                    return;
+                };
+                if !this.visible
+                    || this.modal_open()
+                    || window.has_active_prompt()
+                    || this.opening_tabs.reserved(&id)
+                    || pane.id != id
+                    || !LocalTab::is_blank(pane)
+                    || this.state.selected.as_ref() != Some(&pane.workspace_id)
                     || !matches!(this.views.get(&id), Some(Content::Blank(current)) if current == sender)
-                    || this
-                    .current()
-                    .is_none_or(|pane| pane.id != id || !LocalTab::is_blank(pane))
                 {
                     return;
                 }
@@ -294,10 +300,13 @@ impl Desk {
         cx: &mut Context<Self>,
     ) {
         let Some(ws) = self.state.selected.clone() else {
-            self.navigate(None, w, cx);
             return;
         };
+        if self.local_tab_workspace(&ws).is_none() {
+            return;
+        }
         if !self.client.is_runner()
+            && self.offline.is_none()
             && direction.is_none()
             && self.current().is_some_and(|p| p.pane_type == "browser")
         {

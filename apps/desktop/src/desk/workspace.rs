@@ -189,7 +189,12 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(workspace) = self.workspace().filter(|ws| !ws.is_archived) else {
+        let Some(workspace) = self
+            .state
+            .selected
+            .as_deref()
+            .and_then(|id| self.tab_workspace(id))
+        else {
             return;
         };
         let target = workspace.id.clone();
@@ -215,9 +220,14 @@ impl Desk {
             self.open_runner_tab(&workspace, &id, tab, placement, window, cx);
             return;
         }
-        if !self.begin_tab_write(&workspace, &id, cx) {
+        let Some(owner) = self.begin_tab_write(&workspace, &id, cx) else {
+            self.browser_tabs.take_popup(&id);
+            self.finish_plugin_open(&id, None, window, cx);
+            if let Placement::Reopen(closed) = placement {
+                self.remember_closed(*closed);
+            }
             return;
-        }
+        };
         let focus = matches!(placement, Placement::Focus(_) | Placement::Reopen(_))
             .then(|| self.claim_open_focus());
         let link = tab.link.take();
@@ -233,21 +243,14 @@ impl Desk {
             cx,
             async move { client.put::<Pane>(&path, &body).await },
             move |this, result, window, cx| {
-                if this.checking_tab_write(&workspace, &id, result.as_ref().ok(), cx) {
+                let popup = this.browser_tabs.take_popup(&id);
+                if this.checking_tab_write(&owner, &id, result.as_ref().ok(), cx) {
+                    this.finish_plugin_open(&id, None, window, cx);
                     return;
                 }
-                let popup = this.browser_tabs.take_popup(&id);
                 this.finish_plugin_open(&id, result.as_ref().ok(), window, cx);
                 match result {
-                    Ok(pane) if pane.workspace_id == workspace && pane.id == id => {
-                        if this
-                            .nav
-                            .pane(&id)
-                            .is_some_and(|p| p.revision > pane.revision)
-                        {
-                            this.refresh();
-                            return;
-                        }
+                    Ok(pane) => {
                         this.nav.panes.retain(|current| current.id != pane.id);
                         this.nav.panes.push(pane.clone());
                         this.nav.normalize();
@@ -287,7 +290,6 @@ impl Desk {
                             .is_some_and(|request| this.retains_open_focus(request, window));
                         this.place_pane(&pane, placement, activate, window, cx);
                     }
-                    Ok(_) => this.refresh(),
                     Err(error) => {
                         if let Placement::Reopen(closed) = placement {
                             this.remember_closed(*closed);

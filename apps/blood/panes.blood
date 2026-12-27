@@ -34,7 +34,7 @@ fn tab_icon(tab: Tab, s: State, mut v: ui.View<Msg>) {
             symbol(mut v, "terminal", "terminal", 13.0, 18.0, s.colors.subtitle)
         }
     } else {
-        if harness_index(s, tab.harness) is .Some(i) && tab_art(i + 1, s.icons, 13.0, mut v) {
+        if harness_index(s, tab.harness) is .Some(i) && tab_art(i + 1, s.icons, 15.0, mut v) {
             return
         }
         symbol(mut v, "chat", "text.bubble", 13.0, 18.0, s.colors.subtitle)

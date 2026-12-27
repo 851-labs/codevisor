@@ -112,11 +112,8 @@ impl Target {
     }
 
     fn replacement(&self, nav: &Navigation, host: &str) -> Option<LocalTab> {
-        (self.valid_workspace(nav, host) && nav.pane(&self.pane.id).is_none()).then(|| LocalTab {
-            workspace: self.pane.workspace_id.clone(),
-            id: self.pane.id.clone(),
-            subagent: None,
-        })
+        (self.valid_workspace(nav, host) && nav.pane(&self.pane.id).is_none())
+            .then(|| LocalTab::with_id(&self.pane.workspace_id, self.pane.id.clone()))
     }
 }
 

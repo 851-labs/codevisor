@@ -115,7 +115,11 @@ impl Desk {
     }
 
     fn sidebar_header(&self, cx: &Context<Self>) -> Div {
-        let muted = cx.theme().foreground.opacity(0.105);
+        let dark = cx.theme().is_dark();
+        let muted = cx
+            .theme()
+            .foreground
+            .opacity(if dark { 0.105 } else { 0.12 });
         row()
             .flex_none()
             .w_full()
@@ -133,7 +137,7 @@ impl Desk {
                     .rounded_full()
                     .border_1()
                     .border_color(cx.theme().border)
-                    .bg(cx.theme().background.opacity(0.32))
+                    .bg(cx.theme().background.opacity(if dark { 0.32 } else { 0.5 }))
                     .p(px(4.))
                     .gap(px(6.))
                     .children([("Bots", true), ("Code", false)].into_iter().map(
@@ -146,11 +150,12 @@ impl Desk {
                                 .flex_1()
                                 .h_full()
                                 .justify_center()
+                                .pt(px(1.))
                                 .text_color(desktop_ui::material::label(cx))
                                 .cursor_pointer()
                                 .rounded_full()
                                 .when(self.bots.is_some() == bots, |d| {
-                                    d.bg(muted).font_weight(FontWeight::SEMIBOLD)
+                                    d.bg(muted).font_weight(FontWeight::MEDIUM)
                                 })
                                 .on_sidebar_action(cx, move |this, _, window, cx| {
                                     this.switch_mode(bots, window, cx)
@@ -214,9 +219,20 @@ impl Desk {
         let key = group.id.key();
         let closed = group.closed;
         let opening_archives = closed && group.id == Id::Archive;
+        let (symbol, fallback) = if closed {
+            ("chevron.right", IconName::ChevronRight)
+        } else {
+            ("chevron.down", IconName::ChevronDown)
+        };
+        let heading = if cx.theme().is_dark() {
+            desktop_ui::material::secondary(cx)
+        } else {
+            desktop_ui::material::label(cx).opacity(0.32)
+        };
         let header = row()
             .id(format!("group-{key}"))
             .role(Role::Button)
+            .group("sidebar-section")
             .aria_label(group.title.clone())
             .aria_expanded(!closed)
             .map(|header| keys.primary(header, cx))
@@ -228,7 +244,7 @@ impl Desk {
             .px(px(12.))
             .gap(px(6.))
             .flex_none()
-            .text_color(cx.theme().muted_foreground.opacity(0.75))
+            .text_color(heading)
             .text_size(px(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .on_sidebar_action(cx, move |this, _, _, cx| {
@@ -241,8 +257,25 @@ impl Desk {
                     }
                 });
             })
-            .child(div().truncate().child(group.title.clone()))
-            .when(closed, |d| d.child(icon(IconName::ChevronRight, 12.)));
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(group.title.clone()),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .invisible()
+                    .group_hover("sidebar-section", |s| s.visible())
+                    .child(
+                        desktop_ui::system_icon(symbol, fallback, 16)
+                            .points(11)
+                            .weight(FontWeight::SEMIBOLD)
+                            .color(desktop_ui::material::secondary(cx)),
+                    ),
+            );
         let header = if group.id == Id::Archive {
             header
         } else {

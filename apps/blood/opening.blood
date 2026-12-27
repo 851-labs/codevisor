@@ -155,7 +155,8 @@ fn insert_workspace(mut s: State, workspace: Workspace, before: str) -> u64 {
     let index = for i in 0..count {
         if s.navigation.workspaces[i].id == before { break i }
     } else { count }
-    if !workspace.heading.is_empty() && index < count && s.navigation.workspaces[index].heading == workspace.heading {
+    if !workspace.heading.is_empty() && index < count && s.navigation.workspaces[index].section == workspace.section &&
+       s.navigation.workspaces[index].heading == workspace.heading {
         s.navigation.workspaces[index].heading = ""
     }
     s.navigation.workspaces.push(workspace.clone())

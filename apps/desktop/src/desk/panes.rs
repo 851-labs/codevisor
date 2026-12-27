@@ -55,6 +55,7 @@ impl Desk {
         self.prune_previews();
         self.sync_bot_workspace(window, cx);
         self.present_bot_page(cx);
+        self.ensure_workspace_picker();
         self.close_unavailable_preview(window, cx);
         if !self.restoring_selection() {
             self.visit_selection(cx);
@@ -184,7 +185,6 @@ impl Desk {
                 let view = self.attach_browser(pane, None, window, cx)?;
                 Some(Content::Browser(pane.clone(), view))
             }
-
             "terminal" => {
                 let key = super::workspace::terminal_key(pane, self.machine_id())?.to_owned();
                 let cwd = cwd?;
