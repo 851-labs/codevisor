@@ -2155,6 +2155,7 @@ dependencies = [
 name = "desktop-icons"
 version = "0.1.0"
 dependencies = [
+ "desktop-core",
  "desktop-ui",
  "gpui",
  "gpui-component",

@@ -8,6 +8,7 @@ namespace codevisor
     kind: str = "chat"
     detail: str = ""
     art: u64 = 0
+    model_file: bool = false
     format: str = ""
     folder: str = ""
     preview: bool = false

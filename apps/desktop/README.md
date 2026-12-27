@@ -50,7 +50,7 @@ On macOS and Linux, use `node apps/desktop/dev.mjs run-ui` when alternating betw
 
 The `transcript` group adjusts line height, paragraph and heading spacing, the gap before a list, list indentation and code panels. Spacing supports fractional logical pixels. Keep a conversation open while editing those values. The client remeasures its transcript rows with each accepted change.
 
-Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, chat, transcript, browser and inspector suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
+Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, icon, chat, transcript, browser and inspector suites. For a single library, pass `--only` and its package name to avoid linking and opening unrelated test executables. The desktop package still supplies the shared UI features. A trailing test name filters the chosen suite.
 
 ```sh
 node apps/desktop/dev.mjs test-ui --only desktop-transcript copy_confirms

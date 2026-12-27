@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { join } from "node:path"
 
+const models = /\.(?:glb|gltf|obj|stl|ply|fbx|usd|usda|usdc|usdz|3mf)$/i
+
 function iconKey(aliases, title) {
   const name = title.toLowerCase()
   if (Object.hasOwn(aliases.fileNames, name)) return aliases.fileNames[name]
@@ -52,6 +54,7 @@ export async function filePalette(repo, workspaces) {
   const aliases = JSON.parse(readFileSync(join(resources, "FileIcons/associations.json"), "utf8"))
   const icons = new Map()
   function include(title) {
+    if (models.test(title)) return
     const type = iconKey(aliases, title)
     if (!type || !/^[a-z0-9_-]+$/i.test(type) || icons.has(type)) return
     icons.set(type, icons.size + 1)
@@ -82,7 +85,9 @@ export async function filePalette(repo, workspaces) {
   }
   function decorate(entries) {
     for (const tab of entries) {
-      if (tab.kind === "file") tab.art = icons.get(iconKey(aliases, tab.title))
+      if (tab.kind !== "file") continue
+      tab.model_file = models.test(tab.title)
+      tab.art = tab.model_file ? undefined : icons.get(iconKey(aliases, tab.title))
     }
   }
   decorate(tabs)

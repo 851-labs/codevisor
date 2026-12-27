@@ -13,8 +13,10 @@ fn image_slot(art: u64, icons: Vec<ui.ImageId>, size: f32, slot: f32, mut v: ui.
 }
 
 fn file_symbol(tab: Tab, s: State, size: f32, slot: f32, mut v: ui.View<Msg>) {
-    if !image_slot(tab.art, s.files, size, slot, mut v) {
-        symbol(mut v, "file", "text.document", size, slot, s.colors.subtitle)
+    if !tab.model_file && image_slot(tab.art, s.files, size, slot, mut v) { return }
+    let name = if tab.model_file { "cube" } else { "text.document" }
+    v.row("symbol", ui.Box { w: .Fixed(slot), h: .Fixed(size), align: .Center, justify: .Center }) { mut v =>
+        symbol(mut v, "file", name, size - 1.0, size + 4.0, s.colors.secondary_label)
     }
 }
 

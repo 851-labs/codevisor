@@ -6,6 +6,13 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::{Client, download_name::is_portable_component, segment};
 
+pub fn is_model_extension(extension: &str) -> bool {
+    const FORMATS: [&str; 11] = [
+        "glb", "gltf", "obj", "stl", "ply", "fbx", "usd", "usda", "usdc", "usdz", "3mf",
+    ];
+    FORMATS.iter().any(|s| extension.eq_ignore_ascii_case(s))
+}
+
 #[derive(Clone)]
 pub struct WorkspaceFile {
     origin: Weak<Client>,

@@ -16,6 +16,7 @@ const testOptions = ["test", "--locked", "--all-features"]
 const desktop = "codevisor-desktop"
 const libraries = [
   "desktop-ui",
+  "desktop-icons",
   "desktop-chat",
   "desktop-browser",
   "desktop-transcript",

@@ -10,6 +10,7 @@ export function buildEnvironment(source) {
 const desktop = "codevisor-desktop"
 const uiLibraries = [
   "desktop-ui",
+  "desktop-icons",
   "desktop-chat",
   "desktop-browser",
   "desktop-transcript",

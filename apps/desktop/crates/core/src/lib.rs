@@ -15,7 +15,7 @@ pub use client::identity::Discovery;
 pub use client::pause::UpdatePause;
 pub use client::{Client, ConnectionId, ServerBuild, ServerError, Socket, checked};
 pub use endpoint::segment;
-pub use workspace_file::WorkspaceFile;
+pub use workspace_file::{WorkspaceFile, is_model_extension};
 pub use workspace_link::WorkspaceLink;
 
 use tokio::task::JoinHandle;

@@ -112,9 +112,15 @@ impl Tree {
             ("chevron.right", I::ChevronRight)
         };
         slot.child(
-            system_icon(name, fallback, 10)
-                .points(10)
-                .weight(FontWeight::SEMIBOLD),
+            div()
+                .relative()
+                .when(scale.round() == 1., |slot| slot.top(-ROW_GAP))
+                .child(
+                    system_icon(name, fallback, 10)
+                        .points(9.5)
+                        .weight(FontWeight::SEMIBOLD)
+                        .natural_size(),
+                ),
         )
     }
 
