@@ -5,14 +5,23 @@ const PANE_HEADER: f32 = 28.0
 fn pane_room(s: State, window: f32, passive: bool) -> f32 {
     let height = ui.nonneg_f32(window - 52.0)
     let .Some(pair) = s.split else { return height }
+    if pair.floating is .Some(card) {
+        if card.active(pair) == passive { return height }
+        let area = if pair.drag is .Some(drag) { drag.area } else { ui.Size { w: 420.0, h: height } }
+        return ui.nonneg_f32(card.bounds(pair, area).h - FLOAT_BAR)
+    }
     if pair.axis == .Across { return ui.nonneg_f32(height - PANE_HEADER) }
     let size = split_size(.Down, pair.fraction, height)
     ui.nonneg_f32((if pair.second != passive { size.second } else { size.first }) - PANE_HEADER)
 }
 
-fn split_layout(s: State, pair: PanePair, other: Stop, visible: bool, width: f32, height: f32, mut v: ui.View<Msg>) {
+fn split_layout(s: State, pair: PanePair, other: Stop, width: f32, height: f32, mut v: ui.View<Msg>) {
     let .Some(i) = other.workspace else { return }
     let w = s.navigation.workspaces[i]
+    if pair.floating is .Some(card) {
+        float_layout(s, pair, other, card, width, height, mut v)
+        return
+    }
     let across = pair.axis == .Across
     let length = if across { width } else { ui.nonneg_f32(height - 52.0) }
     let size = split_size(pair.axis, pair.fraction, length)
@@ -28,16 +37,19 @@ fn split_layout(s: State, pair: PanePair, other: Stop, visible: bool, width: f32
         let clip = v.style(ui.Style { clip_children: true })
         let pane = ui.Box { w: .Fixed(available), h: if across { .Fill } else { .Fixed(amount) }, align: .Center, style: clip }
         v.col(id, pane) { mut v =>
-            pane_header(s, tab, available, active, mut v)
-            if active {
-                selected_pane(s, visible, available, height, mut v)
-            } else {
-                companion_pane(s, tab, pair, available, mut v)
+            v.col("leaf", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                pane_header(s, tab, available, active, mut v)
+                pane_body(s, tab, pair, active, available, mut v)
             }
         }
     }
     v.end(move group)
     split_grip(s.colors, s.generation, pair.axis, size, mut v)
+}
+
+fn pane_body(s: State, tab: Tab, pair: PanePair, active: bool, width: f32, mut v: ui.View<Msg>) {
+    if active { workspace_pane(s, width, mut v) }
+    else { companion_pane(s, tab, pair, width, mut v) }
 }
 
 priv fn pane_header(s: State, tab: Tab, width: f32, active: bool, mut v: ui.View<Msg>) {
@@ -69,7 +81,7 @@ priv fn pane_header(s: State, tab: Tab, width: f32, active: bool, mut v: ui.View
 }
 
 fn peer_id() -> ui.Id {
-    pane_group_id().child("peer").child("body").child("display")
+    pane_group_id().child("peer").child("leaf").child("body").child("display")
 }
 
 fn peer_source(s: State, pair: PanePair, reply: Reply) -> Option<u64> {
@@ -106,7 +118,7 @@ priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui
                 }
             } else { reader_status(s.colors, if pair.peer.reply is .None { "Loading…" } else { "Pane unavailable" }, mut v) }
         }
-        let tint = ui.Color.from_rgb(s.colors.surface, 0.30)
+        let tint = if pair.floating is .Some { ui.Color.clear() } else { ui.Color.from_rgb(s.colors.surface, 0.30) }
         let style = v.style(ui.Style { bg: .Some(tint), blocks_input: true })
         v.row("activate", ui.Box { h: .Fill, style }) { mut v =>
             v.on_click(.Tile { generation, action: .Switch })

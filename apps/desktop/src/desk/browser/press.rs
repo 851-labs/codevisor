@@ -40,37 +40,18 @@ impl Desk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if host != window.window_handle().window_id()
-            || !self.visible
-            || self.archived()
-            || window.has_active_prompt()
-            || self.modal_open()
-            || self.panels.drawer.is_some()
-            || self.context_menu.is_some()
-            || cx.has_active_drag()
-        {
+        if host != window.window_handle().window_id() || !self.accepts_pane_input(id, window, cx) {
             return;
         }
         let Some(workspace) = self.state.selected.as_ref() else {
             return;
         };
-        if self.bot_pages.layout(workspace).is_some()
-            || !self
-                .nav
-                .pane(id)
-                .is_some_and(|p| &p.workspace_id == workspace)
-        {
-            return;
-        }
         let Some(layout) = self.state.layouts.get_mut(workspace) else {
             return;
         };
         if self.browser_tabs.presses.accept(id, layout, at) {
             layout.select(id);
-            self.cancel_selection();
-            self.sections.reveal.request();
-            self.show(false, window, cx);
-            self.save(cx);
+            self.activated_content(window, cx);
         }
     }
 }

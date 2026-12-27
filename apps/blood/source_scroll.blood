@@ -72,8 +72,8 @@ fn follow_editor(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
         }
         s.sources.interaction.reveal = false
     }
-    if target != scroll && scene.scroll_range(area.x + area.w * 0.5, area.y + area.h * 0.5) is .Some(limits) &&
-        limits.key == port.bits && scene.eph.scroll_by(port, target - scroll, limits.most, 0u64) {
+    if target != scroll && scroll_end(scene, port, area) is .Some(bottom) &&
+        scene.eph.scroll_by(port, target - scroll, bottom, 0u64) {
         scene.invalidate()
         change = true
     }

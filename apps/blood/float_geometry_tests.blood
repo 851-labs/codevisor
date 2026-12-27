@@ -1,0 +1,169 @@
+namespace codevisor
+
+priv const FLOAT_WORKSPACE: ui.Size = ui.Size { w: 1000.0, h: 800.0 }
+
+test "a float opens at the top right and fits exactly at the minimum plus both margins" {
+    assert float_default(FLOAT_WORKSPACE) == ui.Rect.new(568.0, 12.0, 420.0, 480.0)
+    let exact = ui.Size { w: 304.0, h: 204.0 }
+    assert float_fits(exact)
+    assert float_default(exact) == ui.Rect.new(12.0, 12.0, 280.0, 180.0)
+    assert !float_fits(ui.Size { w: 303.75, h: 204.0 })
+    assert !float_fits(ui.Size { w: 304.0, h: 203.75 })
+}
+
+test "clamping preserves each fitting dimension and enforces the minimum before placing the pane" {
+    let smaller = ui.Size { w: 500.0, h: 400.0 }
+    let old = ui.Rect.new(600.0, 500.0, 420.0, 480.0)
+    assert float_clamp(old, smaller) == ui.Rect.new(68.0, 12.0, 420.0, 376.0)
+    let short = ui.Rect.new(480.0, 390.0, 100.0, 60.0)
+    assert float_clamp(short, smaller) == ui.Rect.new(208.0, 208.0, 280.0, 180.0)
+    let fitting = ui.Rect.new(15.5, 21.25, 525.5, 547.25)
+    assert float_clamp(fitting, FLOAT_WORKSPACE) == fitting
+}
+
+test "undersized areas yield bounded frames even when there is no room for the margins" {
+    let small = ui.Size { w: 250.0, h: 175.0 }
+    assert !float_fits(small)
+    assert float_default(small) == ui.Rect.new(12.0, 12.0, 226.0, 151.0)
+
+    let start = ui.Rect.new(75.0, 60.0, 320.0, 200.0)
+    let narrow = ui.Size { w: 250.0, h: 400.0 }
+    assert float_clamp(start, narrow) == ui.Rect.new(12.0, 60.0, 226.0, 200.0)
+
+    let tiny = ui.Size { w: 40.0, h: 20.0 }
+    for handle in [FloatHandle.Move, .TopLeft, .BottomRight] {
+        let frame = float_adjust(start, handle, -500.0, 500.0, tiny, true)
+        assert frame == ui.Rect.new(10.0, 5.0, 20.0, 10.0)
+    }
+    for length in [0.0f32, -1.0f32, std.f32.NAN, std.f32.INFINITY] {
+        let empty = ui.Size { w: length, h: length }
+        assert !float_fits(empty)
+        assert float_clamp(start, empty) == ui.Rect.zero()
+    }
+}
+
+test "moving translates the pressed frame before clamping it to the current area" {
+    let start = ui.Rect.new(100.0, 100.0, 300.0, 200.0)
+    let moved = float_adjust(start, .Move, 2000.0, -500.0, FLOAT_WORKSPACE, false)
+    assert moved == ui.Rect.new(688.0, 12.0, 300.0, 200.0)
+
+    let pressed = ui.Rect.new(520.0, 210.0, 400.0, 480.0)
+    let smaller = ui.Size { w: 800.0, h: 620.0 }
+    let released = float_adjust(pressed, .Move, -25.0, -36.0, smaller, true)
+    assert released == ui.Rect.new(388.0, 128.0, 400.0, 480.0)
+}
+
+test "a move snaps independently on release up to and including sixteen points" {
+    let start = ui.Rect.new(100.0, 200.0, 300.0, 200.0)
+    let live = float_adjust(start, .Move, -75.0, 0.0, FLOAT_WORKSPACE, false)
+    assert live == ui.Rect.new(25.0, 200.0, 300.0, 200.0)
+    let leading = float_adjust(start, .Move, -75.0, 0.0, FLOAT_WORKSPACE, true)
+    assert leading == ui.Rect.new(12.0, 200.0, 300.0, 200.0)
+    let trailing = float_adjust(start, .Move, 580.0, 0.0, FLOAT_WORKSPACE, true)
+    assert trailing == ui.Rect.new(688.0, 200.0, 300.0, 200.0)
+
+    let top = float_adjust(start, .Move, 572.0, -172.0, FLOAT_WORKSPACE, true)
+    assert top == ui.Rect.new(688.0, 12.0, 300.0, 200.0)
+    let bottom = float_adjust(start, .Move, -72.0, 372.0, FLOAT_WORKSPACE, true)
+    assert bottom == ui.Rect.new(12.0, 588.0, 300.0, 200.0)
+    let outside = float_adjust(start, .Move, -71.75, 371.75, FLOAT_WORKSPACE, true)
+    assert outside == ui.Rect.new(28.25, 571.75, 300.0, 200.0)
+}
+
+test "the leading edge wins when a move finishes in range of both margins" {
+    let narrow = ui.Size { w: 344.0, h: 244.0 }
+    let start = ui.Rect.new(27.0, 28.0, 300.0, 200.0)
+    let snapped = float_adjust(start, .Move, 0.0, 0.0, narrow, true)
+    assert snapped == ui.Rect.new(12.0, 12.0, 300.0, 200.0)
+}
+
+priv fn expect_float_resize(handle: FloatHandle, expected: ui.Rect) {
+    let start = ui.Rect.new(100.0, 100.0, 400.0, 300.0)
+    assert float_adjust(start, handle, -75.5, -80.25, FLOAT_WORKSPACE, true) == expected
+}
+
+test "each resize handle moves only its own edges without snapping on release" {
+    expect_float_resize(.Left, ui.Rect.new(24.5, 100.0, 475.5, 300.0))
+    expect_float_resize(.Right, ui.Rect.new(100.0, 100.0, 324.5, 300.0))
+    expect_float_resize(.Top, ui.Rect.new(100.0, 19.75, 400.0, 380.25))
+    expect_float_resize(.Bottom, ui.Rect.new(100.0, 100.0, 400.0, 219.75))
+    expect_float_resize(.TopLeft, ui.Rect.new(24.5, 19.75, 475.5, 380.25))
+    expect_float_resize(.TopRight, ui.Rect.new(100.0, 19.75, 324.5, 380.25))
+    expect_float_resize(.BottomLeft, ui.Rect.new(24.5, 100.0, 475.5, 219.75))
+    expect_float_resize(.BottomRight, ui.Rect.new(100.0, 100.0, 324.5, 219.75))
+}
+
+test "resize limits stop the dragged edges at the minimum size or the content margins" {
+    let start = ui.Rect.new(100.0, 100.0, 400.0, 300.0)
+    let shrunk = float_adjust(start, .TopLeft, 500.0, 500.0, FLOAT_WORKSPACE, false)
+    let grown = float_adjust(start, .BottomRight, 2000.0, 2000.0, FLOAT_WORKSPACE, false)
+    assert shrunk == ui.Rect.new(220.0, 220.0, 280.0, 180.0)
+    assert grown == ui.Rect.new(100.0, 100.0, 888.0, 688.0)
+
+    let upper = float_adjust(start, .TopRight, -2000.0, -2000.0, FLOAT_WORKSPACE, true)
+    let lower = float_adjust(start, .BottomLeft, -2000.0, -2000.0, FLOAT_WORKSPACE, true)
+    assert upper == ui.Rect.new(100.0, 12.0, 280.0, 388.0)
+    assert lower == ui.Rect.new(12.0, 100.0, 488.0, 180.0)
+}
+
+test "shrinking the workspace while resizing preserves the pressed opposite edges" {
+    let start = ui.Rect.new(500.0, 310.0, 400.0, 300.0)
+    let smaller = ui.Size { w: 820.0, h: 540.0 }
+    let resized = float_adjust(start, .BottomRight, -100.0, -100.0, smaller, true)
+    assert resized == ui.Rect.new(500.0, 310.0, 300.0, 200.0)
+}
+
+test "a nonfinite drag delta discards both components and keeps the pressed frame in bounds" {
+    let start = ui.Rect.new(-40.0, 100.0, 400.0, 300.0)
+    let expected = ui.Rect.new(12.0, 100.0, 400.0, 300.0)
+    for invalid in [std.f32.NAN, std.f32.INFINITY, -std.f32.INFINITY] {
+        assert float_adjust(start, .Move, invalid, 40.0, FLOAT_WORKSPACE, false) == expected
+        assert float_adjust(start, .BottomRight, 40.0, invalid, FLOAT_WORKSPACE, true) == expected
+    }
+}
+
+priv fn float_handle(rect: ui.Rect, x: f32, y: f32) -> Option<FloatHandle> {
+    for handle in FLOAT_HANDLES {
+        let grip = float_grip_rect(rect, handle)
+        if x >= grip.x && x < grip.right() && y >= grip.y && y < grip.bottom() { return .Some(handle) }
+    }
+    .None
+}
+
+priv fn expect_float_grip(handle: FloatHandle, expected: ui.Rect, x: f32, y: f32) {
+    let rect = ui.Rect.new(130.0, 75.0, 320.0, 200.0)
+    assert float_grip_rect(rect, handle) == expected
+    assert float_handle(rect, x, y) == .Some(handle)
+}
+
+test "fourteen point corners and six point edges meet in the pane's coordinate space" {
+    expect_float_grip(.TopLeft, ui.Rect.new(130.0, 75.0, 14.0, 14.0), 143.5, 88.5)
+    expect_float_grip(.TopRight, ui.Rect.new(436.0, 75.0, 14.0, 14.0), 436.0, 80.0)
+    expect_float_grip(.BottomLeft, ui.Rect.new(130.0, 261.0, 14.0, 14.0), 135.0, 261.0)
+    expect_float_grip(.BottomRight, ui.Rect.new(436.0, 261.0, 14.0, 14.0), 436.0, 261.0)
+    expect_float_grip(.Top, ui.Rect.new(144.0, 75.0, 292.0, 6.0), 144.0, 80.5)
+    expect_float_grip(.Bottom, ui.Rect.new(144.0, 269.0, 292.0, 6.0), 435.5, 269.0)
+    expect_float_grip(.Left, ui.Rect.new(130.0, 89.0, 6.0, 172.0), 135.5, 89.0)
+    expect_float_grip(.Right, ui.Rect.new(444.0, 89.0, 6.0, 172.0), 444.0, 260.5)
+}
+
+test "the move grip clears the corner, top edge, trailing actions and pane content" {
+    expect_float_grip(.Move, ui.Rect.new(144.0, 81.0, 194.0, 34.0), 144.0, 81.0)
+    let rect = ui.Rect.new(130.0, 75.0, 320.0, 200.0)
+    assert float_handle(rect, 337.75, 114.75) == .Some(FloatHandle.Move)
+    assert float_handle(rect, 338.0, 100.0) is .None
+    assert float_handle(rect, 200.0, 115.0) is .None
+    assert float_handle(rect, 136.0, 155.0) is .None
+    assert float_handle(rect, 435.5, 268.5) is .None
+    assert float_handle(rect, 450.0, 100.0) is .None
+    assert float_handle(rect, 200.0, 275.0) is .None
+}
+
+test "grips shrink inside tiny panes and empty panes accept no hits" {
+    let rect = ui.Rect.new(5.0, 9.0, 8.0, 10.0)
+    assert float_grip_rect(rect, .BottomRight) == ui.Rect.new(9.0, 15.0, 4.0, 4.0)
+    assert float_grip_rect(rect, .Left) == ui.Rect.new(5.0, 13.0, 4.0, 2.0)
+    assert float_grip_rect(rect, .Move).w == 0.0
+    assert float_handle(rect, 9.0, 13.0) == .Some(FloatHandle.Right)
+    assert float_handle(ui.Rect.zero(), 0.0, 0.0) is .None
+}

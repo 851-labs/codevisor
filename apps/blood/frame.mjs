@@ -26,6 +26,7 @@ export const frameOptions = {
   worktree: { type: "boolean", multiple: true },
   tab: { type: "string" },
   "split-with": { type: "string", multiple: true },
+  "float-with": { type: "string", multiple: true },
   "new-tab": { type: "string", multiple: true },
   "side-chat": { type: "string", multiple: true },
   harness: { type: "string" },
@@ -220,7 +221,7 @@ export async function frameData(values, navigation, open, input) {
   }
   const frame = { navigation, ...frameDisplay(values), sidebar: !values["hide-sidebar"] }
   if (values["new-tab"] || values["side-chat"]) return newTabFrame(values, frame, open)
-  if (values["split-with"]) return splitFrame(values, frame, open)
+  if (values["split-with"] || values["float-with"]) return splitFrame(values, frame, open)
   if (values["find-stdin"] || values["go-to-line"])
     return editorFrame(values, frame, open, input ?? process.stdin)
 

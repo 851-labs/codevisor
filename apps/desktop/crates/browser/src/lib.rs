@@ -32,6 +32,7 @@ mod retention;
 mod routes;
 mod suggestions;
 mod toolbar;
+pub use toolbar::FloatingControls;
 mod view;
 mod viewport;
 mod visibility;
@@ -93,8 +94,15 @@ pub struct BrowserPane {
     controls: Option<Controls>,
     subscriptions: Vec<Subscription>,
     dark: bool,
-    hosted_toolbar: bool,
+    toolbar_host: ToolbarHost,
     covered: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolbarHost {
+    Inline,
+    Titlebar,
+    Floating,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -306,7 +314,7 @@ impl BrowserPane {
             controls: None,
             subscriptions: vec![],
             dark: cx.theme().is_dark(),
-            hosted_toolbar: false,
+            toolbar_host: ToolbarHost::Inline,
             covered: false,
         }
     }

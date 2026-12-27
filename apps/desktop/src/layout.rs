@@ -173,6 +173,13 @@ impl Layout {
         for (index, id) in ids.iter().enumerate() {
             positions.entry(*id).or_insert(index);
         }
+        if matches!(mode, TabMode::Bot)
+            && self.is_floating(&self.focus)
+            && !positions.contains_key(self.focus.as_str())
+            && let Some(main) = main.filter(|id| positions.contains_key(*id))
+        {
+            self.select(main);
+        }
         let closed = self.prepare_close(&positions, main);
         let mut tabs = self.surviving_tabs(&ids, &positions);
         match mode {

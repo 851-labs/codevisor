@@ -43,7 +43,7 @@ impl Layout {
             }) else {
                 continue;
             };
-            if let Some(pane) = self.surviving_neighbor(previous, leaves, positions) {
+            if let Some(pane) = Self::surviving_neighbor(previous, leaves, positions) {
                 self.last_active.insert(pane.to_owned());
                 if focused {
                     new_focus = Some(pane.to_owned());
@@ -53,6 +53,7 @@ impl Layout {
             }
         }
         if let Some(pane) = new_focus {
+            self.bring_to_front(&pane);
             self.focus = pane;
         }
         closed
@@ -85,29 +86,13 @@ impl Layout {
     }
 
     fn surviving_neighbor<'a>(
-        &self,
         previous: &str,
         mut leaves: Vec<&'a str>,
         positions: &HashMap<&str, usize>,
     ) -> Option<&'a str> {
-        let slot = if self.is_floating(previous) {
-            0
-        } else {
-            leaves
-                .iter()
-                .copied()
-                .take_while(|&id| id != previous)
-                .filter(|id| !self.is_floating(id))
-                .count()
-        };
+        let slot = leaves.iter().position(|&id| id == previous)?;
         leaves.retain(|id| positions.contains_key(id));
-        let first = leaves.first().copied();
-        leaves.retain(|id| !self.is_floating(id));
-        leaves
-            .get(slot)
-            .or_else(|| leaves.last())
-            .copied()
-            .or(first)
+        leaves.get(slot).or_else(|| leaves.last()).copied()
     }
 
     pub(super) fn fallback_tab(

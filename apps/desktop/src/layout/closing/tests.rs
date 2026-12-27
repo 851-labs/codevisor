@@ -58,7 +58,7 @@ fn closing_an_inactive_split_remembers_its_neighbor_without_redirecting_focus() 
 }
 
 #[test]
-fn a_closed_card_returns_focus_to_docked_content_and_docked_neighbors_skip_cards() {
+fn closing_a_split_preserves_the_previous_leaf_index_across_floating_cards() {
     let mut layout = Layout::default();
     layout.reconcile(["main", "aux", "file", "last"]);
     layout.group("aux", "main", Direction::Right);
@@ -67,8 +67,22 @@ fn a_closed_card_returns_focus_to_docked_content_and_docked_neighbors_skip_cards
     assert!(layout.float("file"));
     layout.select("aux");
     layout.reconcile(["main", "file", "last"]);
-    assert_eq!(layout.focus, "last");
-    layout.select("file");
+    assert_eq!(layout.focus, "file");
     layout.reconcile(["main", "last"]);
-    assert_eq!(layout.focus, "main");
+    assert_eq!(layout.focus, "last");
+}
+
+#[test]
+fn closing_the_front_card_raises_the_successor_at_the_old_index() {
+    let mut layout = Layout::default();
+    layout.reconcile(["main", "one", "two", "three"]);
+    layout.group("one", "main", Direction::Right);
+    layout.group("two", "one", Direction::Down);
+    layout.group("three", "two", Direction::Down);
+    for pane in ["two", "three", "one"] {
+        assert!(layout.float(pane));
+    }
+    layout.reconcile(["main", "two", "three"]);
+    assert_eq!(layout.focus, "two");
+    assert_eq!(layout.cards().last().unwrap().pane, "two");
 }

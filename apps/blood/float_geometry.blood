@@ -1,0 +1,121 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum FloatHandle { Move, Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight }
+
+priv const FLOAT_DEFAULT: ui.Size = ui.Size { w: 420.0, h: 480.0 }
+priv const FLOAT_MINIMUM: ui.Size = ui.Size { w: 280.0, h: 180.0 }
+priv const FLOAT_MARGIN: f32 = 12.0
+priv const FLOAT_SNAP: f32 = 16.0
+priv const FLOAT_EDGE: f32 = 6.0
+priv const FLOAT_CORNER: f32 = 14.0
+priv const FLOAT_HEADER: f32 = 40.0
+priv const FLOAT_ACTIONS: f32 = 112.0
+const FLOAT_HANDLES: [FloatHandle; 9] = [
+    FloatHandle.Move, .Left, .Right, .Top, .Bottom, .TopLeft, .TopRight, .BottomLeft, .BottomRight
+]
+
+fn float_fits(size: ui.Size) -> bool {
+    let margins = FLOAT_MARGIN * 2.0
+    ui.nonneg_f32(size.w) >= FLOAT_MINIMUM.w + margins && ui.nonneg_f32(size.h) >= FLOAT_MINIMUM.h + margins
+}
+
+fn float_default(size: ui.Size) -> ui.Rect {
+    let x = size.w - FLOAT_DEFAULT.w - FLOAT_MARGIN
+    float_clamp(ui.Rect.new(x, FLOAT_MARGIN, FLOAT_DEFAULT.w, FLOAT_DEFAULT.h), size)
+}
+
+fn float_clamp(rect: ui.Rect, size: ui.Size) -> ui.Rect {
+    float_place(rect, size, false)
+}
+
+fn float_adjust(start: ui.Rect, handle: FloatHandle, dx: f32, dy: f32, size: ui.Size, finished: bool) -> ui.Rect {
+    if !std.f32.is_finite(dx) || !std.f32.is_finite(dy) { return float_clamp(start, size) }
+    if handle == .Move {
+        let moved = ui.Rect.new(start.x + dx, start.y + dy, start.w, start.h)
+        return float_place(moved, size, finished)
+    }
+
+    let horizontal = float_resize(start.x, start.w, size.w, FLOAT_MINIMUM.w, handle.horizontal(), dx)
+    let vertical = float_resize(start.y, start.h, size.h, FLOAT_MINIMUM.h, handle.vertical(), dy)
+    float_clamp(ui.Rect.new(horizontal.origin, vertical.origin, horizontal.length, vertical.length), size)
+}
+
+fn float_grip_rect(rect: ui.Rect, handle: FloatHandle) -> ui.Rect {
+    let w = ui.nonneg_f32(rect.w)
+    let h = ui.nonneg_f32(rect.h)
+    let corner = std.num.min(FLOAT_CORNER, std.num.min(w, h) * 0.5)
+    let edge = std.num.min(FLOAT_EDGE, corner)
+    let right = rect.x + w
+    let bottom = rect.y + h
+    let across = w - corner * 2.0
+    let down = h - corner * 2.0
+
+    match handle {
+        .TopLeft => ui.Rect.new(rect.x, rect.y, corner, corner)
+        .TopRight => ui.Rect.new(right - corner, rect.y, corner, corner)
+        .BottomLeft => ui.Rect.new(rect.x, bottom - corner, corner, corner)
+        .BottomRight => ui.Rect.new(right - corner, bottom - corner, corner, corner)
+        .Left => ui.Rect.new(rect.x, rect.y + corner, edge, down)
+        .Right => ui.Rect.new(right - edge, rect.y + corner, edge, down)
+        .Top => ui.Rect.new(rect.x + corner, rect.y, across, edge)
+        .Bottom => ui.Rect.new(rect.x + corner, bottom - edge, across, edge)
+        .Move => {
+            let width = ui.nonneg_f32(w - corner - FLOAT_ACTIONS)
+            let height = std.num.min(FLOAT_HEADER, h - edge) - edge
+            ui.Rect.new(rect.x + corner, rect.y + edge, width, height)
+        }
+    }
+}
+
+@derive(Copy) priv struct FloatSpan {
+    origin: f32
+    length: f32
+}
+
+priv fn float_place(rect: ui.Rect, size: ui.Size, snap: bool) -> ui.Rect {
+    let horizontal = float_fit(rect.x, rect.w, size.w, FLOAT_MINIMUM.w, snap)
+    let vertical = float_fit(rect.y, rect.h, size.h, FLOAT_MINIMUM.h, snap)
+    ui.Rect.new(horizontal.origin, vertical.origin, horizontal.length, vertical.length)
+}
+
+priv fn float_fit(origin: f32, length: f32, total: f32, minimum: f32, snap: bool) -> FloatSpan {
+    let extent = ui.nonneg_f32(total)
+    let margin = std.num.min(FLOAT_MARGIN, extent * 0.25)
+    let available = extent - margin * 2.0
+    let fitted = std.num.min(available, std.num.max(minimum, ui.nonneg_f32(length)))
+    let last = margin + (available - fitted)
+    let position = std.num.clamp(ui.nonneg_f32(origin), margin, last)
+    if snap && position - margin <= FLOAT_SNAP { return FloatSpan { origin: margin, length: fitted } }
+    if snap && last - position <= FLOAT_SNAP { return FloatSpan { origin: last, length: fitted } }
+    FloatSpan { origin: position, length: fitted }
+}
+
+@derive(Copy, Eq) priv enum FloatEdge { Fixed, Leading, Trailing }
+
+priv fn FloatHandle.horizontal(handle: FloatHandle) -> FloatEdge {
+    match handle {
+        .Left | .TopLeft | .BottomLeft => .Leading
+        .Right | .TopRight | .BottomRight => .Trailing
+        .Move | .Top | .Bottom => .Fixed
+    }
+}
+
+priv fn FloatHandle.vertical(handle: FloatHandle) -> FloatEdge {
+    match handle {
+        .Top | .TopLeft | .TopRight => .Leading
+        .Bottom | .BottomLeft | .BottomRight => .Trailing
+        .Move | .Left | .Right => .Fixed
+    }
+}
+
+priv fn float_resize(origin: f32, length: f32, total: f32, minimum: f32, edge: FloatEdge, delta: f32) -> FloatSpan {
+    let span = FloatSpan { origin, length }
+    if edge == .Fixed || delta == 0.0 || ui.nonneg_f32(total) <= minimum + FLOAT_MARGIN * 2.0 { return span }
+    if edge == .Leading {
+        let end = origin + length
+        let next = std.num.min(std.num.max(origin + delta, FLOAT_MARGIN), end - minimum)
+        return FloatSpan { origin: next, length: end - next }
+    }
+    let limit = total - FLOAT_MARGIN - origin
+    FloatSpan { origin, length: std.num.max(std.num.min(length + delta, limit), minimum) }
+}

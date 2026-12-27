@@ -62,11 +62,10 @@ fn follow_source(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
         return false
     }
     if !s.find.reveal { return false }
-    let .Some(limits) = scene.scroll_range(port.x + port.w * 0.5, port.y + port.h * 0.5) else { return false }
-    if limits.key != id.bits { return false }
+    let .Some(bottom) = scroll_end(scene, id, port) else { return false }
     let y = scene.scroll_of(id)
-    let target = find_position(mut s.find, scene, rows, port, y, y, limits.most)
-    if target == y || !scene.eph.scroll_by(id, target - y, limits.most, 0u64) { return false }
+    let target = find_position(mut s.find, scene, rows, port, y, y, bottom)
+    if target == y || !scene.eph.scroll_by(id, target - y, bottom, 0u64) { return false }
     scene.invalidate()
     true
 }

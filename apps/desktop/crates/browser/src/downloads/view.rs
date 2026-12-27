@@ -15,7 +15,7 @@ impl BrowserPane {
         &self,
         c: &Controls,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> gpui::Stateful<gpui::Div> {
         let progress = c.downloads.read(cx).active_progress();
         self.button("Downloads", Command::Downloads(!c.show_downloads), cx)
             .w(px(34.))

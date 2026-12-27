@@ -40,6 +40,15 @@ struct Placement {
 }
 
 impl Positioning {
+    fn retain_mounted(&mut self, workspace: Option<&str>, layout: Option<&Layout>) {
+        if let Some(active) = &self.active
+            && (workspace != Some(active.drag.workspace.as_str())
+                || !layout.is_some_and(|l| l.cards().any(|c| c.pane == active.drag.pane)))
+        {
+            self.active = None;
+        }
+    }
+
     fn press(&mut self, drag: Drag, start: Frame, press: Point<Pixels>) {
         self.active = Some(Adjustment {
             drag,
@@ -239,7 +248,22 @@ impl Desk {
         self.finish_drag(Some(event.position), cx);
     }
 
+    pub(super) fn sync_card_drag(&mut self) {
+        if self.floats.active.is_none() {
+            return;
+        }
+        let workspace =
+            self.state.selected.as_deref().filter(|id| {
+                self.visible && !self.archived() && self.bot_pages.layout(id).is_none()
+            });
+        self.floats.retain_mounted(
+            workspace,
+            workspace.and_then(|id| self.state.layouts.get(id)),
+        );
+    }
+
     pub(super) fn finish_interrupted_drag(&mut self, cx: &mut Context<Self>) {
+        self.sync_card_drag();
         if !cx.has_active_drag() {
             self.finish_drag(None, cx);
         }
@@ -252,6 +276,7 @@ impl Desk {
     }
 
     fn finish_drag(&mut self, release: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        self.sync_card_drag();
         let Some(placement) = self.floats.finish(release) else {
             return;
         };

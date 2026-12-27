@@ -1,5 +1,6 @@
 use super::{Desk, Drag, Frame, Handle};
 use crate::desk::{commands::Command, panes::Content};
+use desktop_browser::BrowserPane;
 use desktop_ui::{Activate, column, keyboard_button, material, row, system_icon};
 use gpui::{
     App, BoxShadow, Context, CursorStyle, Div, FontWeight, MouseButton, MouseDownEvent, Pixels,
@@ -13,6 +14,7 @@ const HEADER_HEIGHT: Pixels = px(40.);
 const HEADER_SPACING: Pixels = px(6.);
 const CONTROL_SIZE: Pixels = px(28.);
 const MIN_DRAG_WIDTH: Pixels = px(28.);
+const ACTION_WIDTH: Pixels = px(32.);
 
 impl Desk {
     pub(super) fn card(
@@ -20,7 +22,7 @@ impl Desk {
         drag: Drag,
         frame: Frame,
         cx: &Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<gpui::AnyElement> {
         let id = &drag.pane;
         let title = self.pane_title(self.nav.pane(id)?);
         let target = drag.clone();
@@ -35,7 +37,7 @@ impl Desk {
             .h(px(frame.height))
             .rounded(RADIUS)
             .shadow(vec![
-                BoxShadow::new(px(0.), px(4.), black().opacity(0.25)).blur_radius(px(12.)),
+                BoxShadow::new(px(0.), px(4.), black().opacity(0.14)).blur_radius(px(9.)),
             ])
             .bg(cx.theme().background)
             .occlude()
@@ -60,18 +62,29 @@ impl Desk {
             .inset_0()
             .rounded(RADIUS)
             .border_1()
-            .border_color(cx.theme().border);
-        Some(
-            card.child(self.card_header(&drag, frame, title, cx))
-                .child(content)
-                .child(border)
-                .children(drag.grips(frame, cx)),
-        )
+            .border_color(material::label(cx).opacity(if cx.theme().is_dark() {
+                0.195
+            } else {
+                0.11
+            }));
+        let card = card
+            .child(self.card_header(&drag, frame, title, cx))
+            .child(content)
+            .child(border)
+            .children(drag.grips(frame, cx));
+        Some(self.observe_pane_focus(id, card.into_any_element(), true, cx))
     }
 
     fn card_header(&self, drag: &Drag, frame: Frame, title: &str, cx: &Context<Self>) -> Div {
         let preview = match self.views.get(&drag.pane) {
             Some(Content::File(_, file)) => file.read(cx).preview_control(cx),
+            _ => None,
+        };
+        let browser = match self.views.get(&drag.pane) {
+            Some(Content::Browser(_, browser)) => {
+                let reserved = MIN_DRAG_WIDTH + ACTION_WIDTH * 2. + HEADER_SPACING * 6.;
+                BrowserPane::floating_controls(browser, frame.width - f32::from(reserved), cx)
+            }
             _ => None,
         };
         let divider = div()
@@ -90,7 +103,13 @@ impl Desk {
             .gap(HEADER_SPACING)
             .rounded_t(RADIUS)
             .bg(cx.theme().background)
-            .child(drag.title(frame, title, cx))
+            .map(|bar| match browser {
+                Some(controls) => bar
+                    .child(controls.leading)
+                    .child(controls.address)
+                    .child(drag.drag_area(frame, title, cx)),
+                None => bar.child(drag.title(frame, title, cx)),
+            })
             .children(preview.map(|toggle| control_group(toggle, cx)))
             .child(control_group(self.pane_actions(&drag.pane, cx), cx))
             .child(control_group(drag.close_button(title, cx), cx))
@@ -104,33 +123,35 @@ fn control_group(control: impl IntoElement, cx: &App) -> Div {
         .flex_none()
         .justify_center()
         .px(px(2.))
-        .min_w(px(32.))
+        .min_w(ACTION_WIDTH)
         .min_h(CONTROL_SIZE)
         .child(material::toolbar_plate(cx.theme().background, cx).m(px(0.)))
         .child(control)
 }
 
 impl Drag {
-    fn title(&self, frame: Frame, title: &str, cx: &Context<Desk>) -> Stateful<Div> {
+    fn drag_area(&self, frame: Frame, title: &str, cx: &Context<Desk>) -> Stateful<Div> {
         self.surface(Handle::MOVE, frame, cx)
             .flex_1()
             .min_w(MIN_DRAG_WIDTH)
             .h_full()
             .flex()
             .items_center()
-            .pl(HEADER_SPACING)
             .cursor_grab()
             .aria_label(format!("Move {title}"))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(11.5))
-                    .line_height(px(14.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(material::label(cx))
-                    .child(title.to_owned()),
-            )
+    }
+
+    fn title(&self, frame: Frame, title: &str, cx: &Context<Desk>) -> Stateful<Div> {
+        self.drag_area(frame, title, cx).pl(HEADER_SPACING).child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_size(px(11.5))
+                .line_height(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(material::label(cx))
+                .child(title.to_owned()),
+        )
     }
 
     fn close_button(&self, title: &str, cx: &Context<Desk>) -> Stateful<Div> {

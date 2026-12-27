@@ -4,7 +4,10 @@ use gpui::{Context, Div, IntoElement, MouseButton, Role, Stateful, div, prelude:
 use gpui_component::{ActiveTheme, Sizable, input::Input, tooltip::Tooltip};
 use gpui_kit_assets::IconName;
 
+mod floating;
 mod link;
+
+pub use floating::FloatingControls;
 
 impl BrowserPane {
     pub(super) fn toolbar(
@@ -13,11 +16,6 @@ impl BrowserPane {
         titlebar: Option<crate::Titlebar>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let (label, glyph, command) = if self.can_execute(Command::Stop) {
-            ("Stop", IconName::X, Command::Stop)
-        } else {
-            ("Reload", IconName::RotateCw, Command::Reload)
-        };
         let border = cx.theme().border;
         let background = cx.theme().background;
         let capsule = |element: Div| {
@@ -33,11 +31,11 @@ impl BrowserPane {
         let navigation = capsule(row())
             .when(titlebar.is_some(), |d| d.h(px(38.)).px(px(3.)))
             .flex_none()
-            .child(self.tool("Back", IconName::ChevronLeft, Command::Back, cx))
+            .child(self.back_button(cx))
             .when(titlebar.is_some(), |d| {
                 d.child(div().h(px(21.)).w(px(1.)).bg(border))
             })
-            .child(self.tool("Forward", IconName::ChevronRight, Command::Forward, cx));
+            .child(self.forward_button(cx));
         let location = capsule(row())
             .flex_1()
             .min_w_0()
@@ -45,20 +43,11 @@ impl BrowserPane {
             .when(controls.editing, |d| d.pl(px(14.)))
             .when(!controls.editing, |d| d.child(self.link_handle(cx)))
             .when(controls.editing, |d| d.border_color(cx.theme().ring))
-            .child(div().flex_1().min_w_0().overflow_hidden().child(
-                Self::input(&controls.address).when(!controls.editing, |field| {
-                    field.text_align(gpui::TextAlign::Center)
-                }),
-            ))
+            .child(Self::address_field(controls))
             .when(self.can_execute(Command::ZoomMenu), |d| {
-                let icon = if self.page.zoom < crate::navigation::DEFAULT_ZOOM {
-                    IconName::ZoomOut
-                } else {
-                    IconName::ZoomIn
-                };
-                d.child(self.tool("Zoom", icon, Command::ZoomMenu, cx))
+                d.child(self.zoom_button(cx))
             })
-            .child(self.tool(label, glyph, command, cx));
+            .child(self.reload_button(cx));
 
         row()
             .flex_none()
@@ -85,22 +74,7 @@ impl BrowserPane {
                     .justify_center()
                     .gap(px(8.))
                     .child(location)
-                    .child(
-                        self.tool(
-                            if controls.viewport.is_some() {
-                                "Exit Responsive View"
-                            } else {
-                                "Responsive View"
-                            },
-                            IconName::MonitorSmartphone,
-                            Command::Viewport,
-                            cx,
-                        )
-                        .when(controls.viewport.is_some(), |d| {
-                            d.bg(cx.theme().accent)
-                                .text_color(cx.theme().accent_foreground)
-                        }),
-                    )
+                    .child(self.viewport_button(controls, cx))
                     .when_some(self.retention.result.as_ref(), |d, (message, _)| {
                         d.child(
                             row()
@@ -116,15 +90,7 @@ impl BrowserPane {
                         )
                     })
                     .when(self.can_execute(Command::PictureInPicture), |d| {
-                        let (label, glyph) = if controls.document.media.pip {
-                            ("Return video to page", IconName::Maximize2)
-                        } else {
-                            (
-                                "Play video in picture in picture",
-                                IconName::PictureInPicture2,
-                            )
-                        };
-                        d.child(self.tool(label, glyph, Command::PictureInPicture, cx))
+                        d.child(self.pip_button(controls, cx))
                     })
                     .when(!controls.downloads.read(cx).is_empty(), |d| {
                         d.child(self.downloads_button(controls, cx))
@@ -133,6 +99,65 @@ impl BrowserPane {
             .when(titlebar.is_none(), |d| {
                 d.child(self.tool("Find on page", IconName::Search, Command::Find, cx))
             })
+    }
+
+    fn back_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.tool("Back", IconName::ChevronLeft, Command::Back, cx)
+    }
+
+    fn forward_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.tool("Forward", IconName::ChevronRight, Command::Forward, cx)
+    }
+
+    fn address_field(controls: &Controls) -> Div {
+        div().flex_1().min_w_0().overflow_hidden().child(
+            Self::input(&controls.address).when(!controls.editing, |field| {
+                field.text_align(gpui::TextAlign::Center)
+            }),
+        )
+    }
+
+    fn reload_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        if self.can_execute(Command::Stop) {
+            self.tool("Stop", IconName::X, Command::Stop, cx)
+        } else {
+            self.tool("Reload", IconName::RotateCw, Command::Reload, cx)
+        }
+    }
+
+    fn zoom_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let icon = if self.page.zoom < crate::navigation::DEFAULT_ZOOM {
+            IconName::ZoomOut
+        } else {
+            IconName::ZoomIn
+        };
+        self.tool("Zoom", icon, Command::ZoomMenu, cx)
+    }
+
+    fn viewport_button(&self, controls: &Controls, cx: &mut Context<Self>) -> Stateful<Div> {
+        let active = controls.viewport.is_some();
+        let label = if active {
+            "Exit Responsive View"
+        } else {
+            "Responsive View"
+        };
+        self.tool(label, IconName::MonitorSmartphone, Command::Viewport, cx)
+            .when(active, |d| {
+                d.bg(cx.theme().accent)
+                    .text_color(cx.theme().accent_foreground)
+            })
+    }
+
+    fn pip_button(&self, controls: &Controls, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (label, glyph) = if controls.document.media.pip {
+            ("Return video to page", IconName::Maximize2)
+        } else {
+            (
+                "Play video in picture in picture",
+                IconName::PictureInPicture2,
+            )
+        };
+        self.tool(label, glyph, Command::PictureInPicture, cx)
     }
 
     pub(super) fn find_bar(&self, c: &Controls, cx: &mut Context<Self>) -> impl IntoElement {
