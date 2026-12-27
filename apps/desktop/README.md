@@ -26,7 +26,7 @@ Build from the full checkout. Terminal fonts and harness marks are compiled from
 
 ## Develop
 
-The Node wrapper sets the working directory so Cargo uses the local manifest, lockfile and toolchain. The default development profile enables incremental compilation with debug symbols off. Use package-specific tests to avoid relinking unrelated panes. After building, use `node apps/desktop/dev.mjs run --no-build` to relaunch the last debug binary with its compiled features. Omit that option after editing the source. On macOS, development launches reuse unchanged app files and refresh the executable, resources and profile settings independently.
+The Node wrapper sets the working directory so Cargo uses the local manifest, lockfile and toolchain. The default development profile enables incremental compilation with debug symbols off. It optimizes the regular expression libraries used by syntax highlighting. This adds work to a cold build and speeds up opening source files on subsequent runs. Use package-specific tests to avoid relinking unrelated panes. After building, use `node apps/desktop/dev.mjs run --no-build` to relaunch the last debug binary with its compiled features. Omit that option after editing the source. On macOS, development launches reuse unchanged app files and refresh the executable, resources and profile settings independently.
 
 ```sh
 node apps/desktop/dev.mjs build --locked
@@ -72,7 +72,7 @@ Choose an open local chat by its session UUID. For a text file already open in a
 
 Use `--layout tmp/variant.json` with a copy of `apps/desktop/dimensions.json` to compare layouts without changing the running client's settings.
 
-Pass `--timings` to `frame` to print elapsed milliseconds for connection, initialization, settling, rendering and saving. Settling includes worktree data loads. Cargo build time is reported separately.
+Pass `--timings` to `frame` to print elapsed milliseconds for connection, initialization, settling, rendering and saving. Settling includes worktree data loads. Its breakdown counts redraw passes and time spent running GPUI tasks, checking readiness, drawing the window and waiting between passes. Background requests can overlap these phases. Cargo build time is reported separately.
 
 For matching New Chat frames in both clients, pass `--harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the worktree server. A missing or ambiguous choice fails the render. Omit all three flags to keep the initial selection.
 

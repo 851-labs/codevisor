@@ -316,22 +316,19 @@ impl FilePane {
         }
     }
 
-    pub fn prepare_markdown_frame(
-        &self,
-        path: &str,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> anyhow::Result<bool> {
+    pub(crate) fn frame_source(&self, path: &str, cx: &App) -> anyhow::Result<&Entity<Source>> {
         let Content::File(source) = &self.content else {
-            anyhow::bail!("Expected a Markdown file editor.");
+            anyhow::bail!("Expected a file editor.");
         };
         anyhow::ensure!(
-            self.client.is_worktree_preview() && self.location.path == path,
+            self.client.is_worktree_preview()
+                && !self.location.saved()
+                && self.location.path == path
+                && !self.show_explorer
+                && source.read(cx).matches_frame(&self.client, path, cx),
             "The requested worktree file changed during rendering."
         );
-        source.update(cx, |source, cx| {
-            source.prepare_markdown_frame(path, window, cx)
-        })
+        Ok(source)
     }
 
     pub fn apply_review(&mut self, pane: &Pane, cx: &mut Context<Self>) {

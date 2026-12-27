@@ -22,8 +22,12 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> Result<bool> {
         let ready = self.frame_content_ready(spec, draft, window, cx)?;
-        if !ready || !spec.sidebar_drawer {
-            return Ok(ready);
+        let sidebar = spec.sidebar_drawer || self.panels.visible(Side::Sidebar, &self.state);
+        if !ready || (sidebar && self.update_fetch.is_some()) {
+            return Ok(false);
+        }
+        if !spec.sidebar_drawer {
+            return Ok(true);
         }
         ensure!(
             self.can_use_sidebar(cx)
@@ -111,8 +115,8 @@ impl Desk {
                     self.nav.panes.iter().any(|current| current == pane),
                     "The file tab changed during rendering."
                 );
+                let path = pane.resource_id.as_deref().context("Missing file path.")?;
                 if spec.preview {
-                    let path = pane.resource_id.as_deref().context("Missing file path.")?;
                     ensure!(
                         Path::new(path)
                             .extension()
@@ -123,7 +127,7 @@ impl Desk {
                     );
                     view.update(cx, |file, cx| file.prepare_markdown_frame(path, window, cx))?
                 } else {
-                    view.read(cx).can_find(cx)
+                    view.read(cx).prepare_source_frame(path, window, cx)?
                 }
             }
             _ => anyhow::bail!("The selected tab is unavailable."),

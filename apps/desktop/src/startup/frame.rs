@@ -23,6 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const FRAME_STEP: Duration = Duration::from_millis(32);
 const MAX_FRAME_BYTES: usize = 8 * 1024;
 const MAX_DRAFT_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_BYTES: usize = MAX_FRAME_BYTES + 6 * MAX_DRAFT_BYTES;
@@ -70,6 +71,36 @@ pub(crate) struct Frame {
     scale: u8,
     output: PathBuf,
     dimensions: desktop_ui::Dimensions,
+}
+
+#[derive(Default)]
+struct FrameWork {
+    passes: u32,
+    tasks: Duration,
+    check: Duration,
+    paint: Duration,
+    wait: Duration,
+}
+
+impl FrameWork {
+    fn report(&self) {
+        eprintln!(
+            "frame passes {} tasks {}ms check {}ms paint {}ms wait {}ms",
+            self.passes,
+            self.tasks.as_millis(),
+            self.check.as_millis(),
+            self.paint.as_millis(),
+            self.wait.as_millis(),
+        );
+    }
+}
+
+fn frame_delay(ready: bool, elapsed: Duration) -> Duration {
+    if ready {
+        Duration::ZERO
+    } else {
+        FRAME_STEP.saturating_sub(elapsed)
+    }
 }
 
 fn draft_text<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
@@ -347,21 +378,32 @@ impl Frame {
                 }
             })
         });
+        let mut work = FrameWork::default();
         loop {
+            work.passes += 1;
+            let pass = Instant::now();
             app.run_until_parked();
+            let parked = Instant::now();
+            work.tasks += parked - pass;
             ensure!(!mismatch.get(), "The worktree machine changed.");
             let ready = app.update_window(handle.into(), |_, window, cx| {
                 let ready = desk.update(cx, |desk, cx| {
                     desk.frame_ready(self, draft.as_mut(), window, cx)
                 })?;
+                let checked = Instant::now();
+                work.check += checked - parked;
                 window.simulate_next_frame(cx);
                 window.refresh();
                 window.draw(cx).clear(cx);
+                work.paint += checked.elapsed();
                 Ok::<_, anyhow::Error>(ready)
             })??;
             if ready {
                 settled += 1;
                 if settled >= 4 {
+                    if self.timings {
+                        work.report();
+                    }
                     return Ok(());
                 }
             } else {
@@ -371,10 +413,14 @@ impl Frame {
                 started.elapsed() < Duration::from_secs(45),
                 "The requested view did not finish loading."
             );
-            let step = Duration::from_millis(32);
-            app.advance_clock(step);
-            if !ready {
-                std::thread::sleep(step);
+            let advance = Instant::now();
+            app.advance_clock(FRAME_STEP);
+            work.tasks += advance.elapsed();
+            let delay = frame_delay(ready, pass.elapsed());
+            if !delay.is_zero() {
+                let start = Instant::now();
+                std::thread::sleep(delay);
+                work.wait += start.elapsed();
             }
         }
     }
