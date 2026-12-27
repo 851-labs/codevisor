@@ -1,4 +1,4 @@
-use super::{Content, Desk, Destination, Frame, Side, one};
+use super::{Content, Desk, Destination, Frame, FrameDraft, Side, one};
 use crate::desk::selection::bot_workspace;
 use anyhow::{Context as _, Result, ensure};
 use desktop_core::navigation::Navigation;
@@ -17,6 +17,10 @@ impl Desk {
             ensure!(
                 spec.thread.is_none(),
                 "--thread requires an active bot in this worktree."
+            );
+            ensure!(
+                !spec.has_draft(),
+                "A Bots draft requires an active bot in this worktree."
             );
             ensure!(
                 self.state.selected.is_none() && self.views.is_empty(),
@@ -81,6 +85,29 @@ impl Desk {
             return Ok(false);
         }
         view.update(cx, |chat, cx| chat.prepare_bot_frame(cx))
+    }
+
+    pub(super) fn bot_draft_ready(
+        &self,
+        draft: Option<&mut FrameDraft<'_>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        let Some(draft) = draft else {
+            return Ok(true);
+        };
+        let Some(Content::Chat(_, view)) = one(self.views.values()) else {
+            anyhow::bail!("Expected a single bot conversation for the draft.");
+        };
+        let store = &self.profile.read(cx).drafts;
+        ensure!(
+            store.memory_only(),
+            "Expected an isolated frame draft store."
+        );
+        let directory = store.attachments.clone();
+        view.update(cx, |chat, cx| {
+            chat.prepare_bot_frame_draft(draft, &directory, window, cx)
+        })
     }
 }
 

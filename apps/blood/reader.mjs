@@ -7,13 +7,20 @@ import { validId } from "./records.mjs"
 import { savePicture } from "./save-picture.mjs"
 import { selection } from "./staging.mjs"
 
+function submitRoute(route) {
+  return (
+    validId(route) ||
+    (typeof route === "string" && route.startsWith("bot:") && validId(route.slice(4)))
+  )
+}
+
 export async function submission(line, submit) {
   const failed = { route: "@send", ok: false }
   if (!submit || !line.startsWith("@send:") || line.length > 65536) return failed
   try {
     const request = JSON.parse(line.slice(6))
     if (
-      !validId(request?.session) ||
+      !submitRoute(request?.session) ||
       !validId(request.ticket) ||
       typeof request.retry !== "boolean"
     )

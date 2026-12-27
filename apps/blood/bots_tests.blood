@@ -233,7 +233,7 @@ test "paging a bot thread validates cursors and a late reply never replaces anot
     assert requests.try_recv() is .Ok(other) && other == "bot:c"
 }
 
-test "the thread title leaves the navigation controls clear and read-only threads use the whole viewport" {
+test "the thread title leaves the navigation controls clear and read-only threads reach the bottom without sliding under the heading" {
     let shell = ui.FakeShell {}
     let s = thread_state()
     bot_action(mut s, .OpenThread { route: "bot:a", id: "room" })
@@ -255,8 +255,108 @@ test "the thread title leaves the navigation controls clear and read-only thread
                 std.f32.abs((title.x + title.w * 0.5) - (pair.x + pair.w * 0.5)) < 1.0
         }
         assert scene.rect_of(base.child("body").child("readonly")) is .None
-        assert scene.rect_of(history_id(page.route)) is .Some(view) && view.h == 480.0
-        let inset = if i == 0 { 102.0 } else { 80.0 }
-        assert bot_clearance(s, page, 420.0) == inset
+        let inset = if i == 0 { 74.0 } else { 52.0 }
+        let .Some(view) = scene.rect_of(history_id(page.route)) else { assert false; return }
+        assert view.y == inset && view.y + view.h == 480.0
+        assert scene.rect_of(history_id(page.route).index(0)) is .Some(first) && first.y == inset + 28.0
     }
+}
+
+fn slim_test_state() -> State {
+    let s = garden_state()
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "scope", ticket: "ticket", lines: [Line { user: false, text: "Hello" }] })
+    s.attachments.enabled = true
+    switch_draft(mut s)
+    move s
+}
+
+test "bot drafts and their files survive a thread and stay with the original identity" {
+    let s = slim_test_state()
+    s.drafts[0].field.insert("One unsent thought")
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "one", name: "notes.txt" })
+    let event = Line { user: false, notice: true, text: "1 message with", author: "Writer", marker: "thread", thread: "room" }
+    let home = Reply { route: "bot:a", ok: true, lines: [event], bot_scope: "scope", ticket: "second" }
+    s.reader.reply = .Some(home.clone())
+    bot_action(mut s, .OpenThread { route: "bot:a", id: "room" })
+    assert s.active_draft is .None && s.directory.thread == "room"
+    assert !editable(s, .None, .None) && !editable(s, .Some(0), .None)
+    s.reader.reply = .Some(Reply { route: "bot:a:room", ok: true, bot_scope: "scope", ticket: "second" })
+    switch_draft(mut s)
+    assert s.active_draft is .None
+    bot_action(mut s, .CloseThread)
+    s.reader.reply = .Some(home.clone())
+    switch_draft(mut s)
+    assert s.active_draft == .Some(0) && ready_prompt(s, 0)
+    assert s.drafts[0].field.files.len() == 1 && s.drafts[0].field.files[0] == "one"
+    bot_action(mut s, .Select { id: "b" })
+    s.reader.reply = .Some(Reply { route: "bot:b", ok: true, bot_scope: "other", ticket: "new" })
+    switch_draft(mut s)
+    assert s.active_draft == .Some(1) && s.drafts[1].field.files.is_empty()
+    assert !editable(s, .Some(0), .None)
+    bot_action(mut s, .Select { id: "a" })
+    s.reader.reply = .Some(home.clone())
+    switch_draft(mut s)
+    assert s.active_draft == .Some(0) && s.drafts[0].field.value() == "One unsent thought"
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "replacement", ticket: "latest" })
+    assert !editable(s, .Some(0), .None)
+    switch_draft(mut s)
+    assert s.active_draft == .Some(2)
+    assert s.drafts[2].field.value().is_empty() && s.drafts[2].field.files.is_empty()
+}
+
+test "inactive bots, draft only homes and stale Return actions never send" {
+    let s = slim_test_state()
+    let rev = s.drafts[0].field.doc.rev()
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "one", name: "work.txt" })
+    assert ready_prompt(s, 0)
+    let _ = on(mut s, .Send { index: 0, revision: rev, ticket: "stale" }, ui.Cmds.new<Msg>())
+    assert s.flight is .None
+    s.reader.reply = .Some(Reply { route: "bot:a", ok: true, bot_scope: "scope" })
+    assert editable(s, .Some(0), .None) && !ready_prompt(s, 0)
+    s.directory.rows[0].archived = true
+    assert !editable(s, .Some(0), .None)
+    switch_draft(mut s)
+    assert s.active_draft is .None
+}
+
+test "a working bot accepts files during a refresh and the late echo clears only its pending message" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = slim_test_state()
+    let busy = Reply { route: "bot:a", ok: true, bot_scope: "scope", ticket: "ticket", following: true }
+    s.reader.reply = .Some(busy.clone())
+    s.reader.refresh = true
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(read) && read == "bot:a"
+    assert attach_card(mut s, .Some(0), SelectedFile { id: "one", name: "work.txt" })
+    send_draft(mut s, 0, s.drafts[0].field.doc.rev(), "ticket", mut cmds)
+    assert s.flight is .Some && s.drafts[0].field.files.is_empty()
+    assert replies.try_send(busy.clone()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(encoded) && encoded.starts_with("@send:") && encoded.contains("bot:a")
+    assert s.drafts[0].delivery is .Some(out) && out.request.files[0] == "one"
+    s.drafts[0].field.insert("Next message")
+    bot_action(mut s, .Select { id: "b" })
+    assert replies.try_send(Reply { route: "@send", ok: true, ticket: "ticket", delivery: "unknown" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(next) && next == "bot:b"
+    assert s.drafts[0].delivery is .Some(out) && out.progress == .Unknown
+    assert replies.try_send(Reply { route: "bot:b", ok: true, bot_scope: "other", confirmed: "ticket" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.active_draft == .Some(1) && s.drafts[0].delivery is .Some
+    bot_action(mut s, .Select { id: "a" })
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(active) && active == "bot:a"
+    assert replies.try_send(Reply { route: "bot:a", ok: true, bot_scope: "scope", ticket: "new", confirmed: "ticket" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.active_draft == .Some(0) && s.drafts[0].delivery is .None
+    assert s.drafts[0].field.value() == "Next message" && ready_prompt(s, 0)
+    assert card_index(s.attachments, "one") is .None
+    assert requests.try_recv() is .Ok(cleanup) && cleanup.starts_with("@stage:") && cleanup.contains("one")
+    assert replies.try_send(Reply { route: "@stage", ok: true }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !s.attachments.pending && !(requests.try_recv() is .Ok)
 }

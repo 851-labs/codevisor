@@ -202,5 +202,6 @@ fn bot_frame(mut s: State, list: Reply, page: Option<Reply>) -> bool {
     let .Some(reply) = page else { return !selected }
     if !selected || !reply.ok || reply.route != s.reader.wanted { return false }
     s.reader.reply = .Some(reply.clone())
+    switch_draft(mut s)
     true
 }

@@ -21,9 +21,10 @@ struct Outgoing {
 }
 
 fn ready_prompt(s: State, i: u64) -> bool {
-    if busy_start(s) || s.flight is .Some || s.menu != .Closed || !editable(s, .Some(i), .None) { return false }
+    if busy_start(s) || s.flight is .Some || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !editable(s, .Some(i), .None) { return false }
     let .Some(page) = s.reader.reply else { return false }
-    if page.ticket.is_empty() || page.following || s.reader.pending || s.reader.refresh { return false }
+    if page.ticket.is_empty() || s.reader.superseded { return false }
+    if !s.bots && (page.following || s.reader.pending || s.reader.refresh) { return false }
     let draft = s.drafts[i]
     if draft.delivery is .Some || draft.field.doc.len() > 8192 || preparing_files(s, .Some(i)) { return false }
     let text = std.text.trim(draft.field.value())
@@ -138,10 +139,13 @@ fn echoed_in(page: Reply, request: Submission) -> bool {
 
 fn outgoing_row(s: State, mut v: ui.View<Msg>, out: Outgoing, index: u64, can_restore: bool, width: f32) {
     let colors = s.colors
-    let style = ui.Box { align: .End, pad: ui.Insets { top: 33.0 }, gap: 8.0 }
+    let style = ui.Box { align: .End, pad: ui.Insets { top: if s.bots { 12.0 } else { 33.0 } }, gap: 8.0 }
     v.col("outgoing", style) { mut v =>
         message_files(s, out.request.files, width, mut v)
-        if !out.request.text.is_empty() { v.memo2("message", out.request.text, (width, colors.dark), cached_user_bubble) }
+        if !out.request.text.is_empty() {
+            if s.bots { v.memo2("message", out.request.text, (width, colors.dark), outgoing_bot_text) }
+            else { v.memo2("message", out.request.text, (width, colors.dark), cached_user_bubble) }
+        }
         let note = match out.progress {
             .Sending => "Sending…"
             .Accepted => "Sent"

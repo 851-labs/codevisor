@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { closeSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -77,7 +77,50 @@ test("a thread requires one UUID, one worktree and one Bots selection", (t) => {
   }
 })
 
-test("Bots rejects every Code control before reading drafts or inspecting attachments", (t) => {
+test("Bots accepts piped text, one local image, or both in the same conversation", (t) => {
+  const args = frameArgs(t)
+  const image = args.at(-1) + ".JPEG"
+  const input = args.at(-1) + ".stdin"
+  const draft = "  🐚\tfirst\r\nsecond line  \n"
+  writeFileSync(image, "selected")
+  writeFileSync(input, draft)
+  const options = (...flags) =>
+    frameOptions([...args, "--sidebar-drawer", "--size", "640x600", ...flags], local)
+  const bots = JSON.parse(frameInput(options(), {}, -1))
+  const attach = ["--attachment", image]
+  const attached = { ...bots, attachment: image }
+  assert.deepEqual(JSON.parse(frameInput(options(...attach), {}, -1)), attached)
+
+  for (const [flags, expected] of [
+    [[], bots],
+    [attach, attached]
+  ]) {
+    const frame = options("--draft-stdin", ...flags)
+    assert.equal(Object.hasOwn(frame.spec, "draft"), false)
+    const fd = openSync(input, "r")
+    try {
+      const request = JSON.parse(frameInput(frame, {}, fd))
+      assert.deepEqual(request, { ...expected, draft })
+    } finally {
+      closeSync(fd)
+    }
+  }
+})
+
+test("Bot drafts require a single worktree and conflict with threads before file access", (t) => {
+  const args = frameArgs(t)
+  const options = (...flags) => frameOptions([...args, ...flags], local)
+  const image = args.at(-1) + ".png"
+  for (const [flag, ...values] of [["--draft-stdin"], ["--attachment", image]]) {
+    const input = [flag, ...values]
+    assert.throws(() => options(...input, "--thread", thread), new RegExp(`--thread .*${flag}`))
+    assert.throws(() => options("--worktree", ...input), /--worktree once/)
+    assert.throws(() => options(...input, ...input), new RegExp(`${flag} once`))
+  }
+  assert.throws(() => options("--attachment", image), /PNG or JPEG/)
+})
+
+test("Bots rejects Code controls with or without a thread", (t) => {
   const args = frameArgs(t)
   const options = (...flags) => frameOptions([...args, ...flags], local)
   assert.throws(() => options("--bots"), /--bots once/)
@@ -86,8 +129,6 @@ test("Bots rejects every Code control before reading drafts or inspecting attach
     ["--tab", tab],
     ["--tab", "file:" + tab],
     ["--tab", ""],
-    ["--draft-stdin"],
-    ["--attachment", "missing.png"],
     ["--opening"],
     ["--lightbox"],
     ["--models"],

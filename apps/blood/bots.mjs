@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto"
+import { isDeepStrictEqual } from "node:util"
+
 import { botEvents } from "./bot-events.mjs"
 import { botHistory } from "./bot-history.mjs"
 import { projectBots, verifyBot } from "./bot-roster.mjs"
@@ -6,7 +9,8 @@ import { botArtwork, portrait } from "./mascots.mjs"
 import { validId } from "./records.mjs"
 import { threadReply } from "./thread-reply.mjs"
 
-export function botDirectory(info, get) {
+export function botDirectory(info, get, delivery) {
+  const editors = new Map()
   let routes = new Map()
   let generation = 0
   let currentHome
@@ -25,7 +29,7 @@ export function botDirectory(info, get) {
     )
       throw new Error("Invalid bot list")
     const directory = projectBots(info, navigation, bots, sections)
-    return { ...directory, bots }
+    return { ...directory, bots, navigation }
   }
 
   async function load() {
@@ -36,6 +40,11 @@ export function botDirectory(info, get) {
     const art = await botArtwork(directory.rows, directory.bots).catch(() => ({}))
     if (current !== generation) throw new Error("Superseded bot list")
     routes = directory.routes
+    for (const [id, editor] of editors)
+      if (!isDeepStrictEqual(editor.route, routes.get(id))) editors.delete(id)
+    for (const [id, route] of routes)
+      if (route.state === "active" && !editors.has(id))
+        editors.set(id, { route, token: randomUUID() })
     return { route: "@bots", ok: true, bots: directory.rows, ...art }
   }
 
@@ -43,6 +52,16 @@ export function botDirectory(info, get) {
     const fresh = await list(false)
     if (routes.get(expected.id) !== expected) throw new Error("Superseded bot conversation")
     verifyBot(expected, fresh.routes.get(expected.id))
+    return fresh
+  }
+
+  async function verifyEditor(editor) {
+    const { id } = editor.route
+    if (editors.get(id) !== editor) throw new Error("Bot editor changed")
+    const route = routes.get(id)
+    verifyBot(editor.route, route)
+    const fresh = await verify(route)
+    if (editors.get(id) !== editor) throw new Error("Bot editor changed")
     return fresh
   }
 
@@ -63,7 +82,17 @@ export function botDirectory(info, get) {
       portrait(look).catch(() => undefined)
     ])
     const reply = botHistory(expected, page, new Date(), events)
-    await verify(expected)
+    const listing = await verify(expected)
+    const editor = editors.get(id)
+    if (editor) {
+      reply.bot_scope = editor.token
+      if (delivery && currentHome === home) {
+        const state = await delivery.offerBot(editor, listing, page, get, () =>
+          verifyEditor(editor)
+        )
+        Object.assign(reply, state)
+      }
+    }
     if (currentHome !== home) throw new Error("Superseded bot conversation")
     for (const line of reply.lines) if (line.thread) home.threads.add(line.thread)
     if (icon) reply.portrait = icon

@@ -296,7 +296,7 @@ impl Launcher {
         let input = column()
             .gap(px(4.))
             .when(self.has_thumbnails(), |d| d.child(self.thumbnails(cx)))
-            .child(composer::editor_box(clipboard, field, false));
+            .child(composer::editor_box(clipboard, &self.editor, field, false));
         let card = composer::card(input, self.toolbar(cx), cx)
             .when(self.show_commands(), |card| card.child(self.popup(cx)));
         self.bindings(card, cx)

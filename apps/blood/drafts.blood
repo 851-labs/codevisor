@@ -2,28 +2,43 @@ namespace codevisor
 
 struct ChatDraft {
     route: str
+    bot_scope: str = ""
     field: Prompt = Prompt.new("")
     delivery: Option<Outgoing> = .None
 }
 
+priv fn bot_scope(s: State) -> str {
+    if !s.bots || s.directory.phase != .Ready || !s.directory.thread.is_empty() || bot_target(s) != s.reader.wanted { return "" }
+    let .Some(index) = bot_index(s.directory, s.directory.selected) else { return "" }
+    let .Some(page) = s.reader.reply else { return "" }
+    if s.directory.rows[index].archived || !page.ok || page.route != s.reader.wanted { return "" }
+    page.bot_scope.clone()
+}
+
 fn switch_draft(mut s: State) {
     s.active_draft = .None
-    if s.bots || s.reader.wanted.is_empty() || viewing_file(s) { return }
+    if s.reader.wanted.is_empty() || viewing_file(s) { return }
+    let scope = bot_scope(s)
+    if s.bots && scope.is_empty() { return }
     for i in 0..s.drafts.len() {
-        if s.drafts[i].route == s.reader.wanted {
+        if s.drafts[i].route == s.reader.wanted && s.drafts[i].bot_scope == scope {
             s.active_draft = .Some(i)
             return
         }
     }
     s.active_draft = .Some(s.drafts.len())
-    s.drafts.push(ChatDraft { route: s.reader.wanted.clone() })
+    s.drafts.push(ChatDraft { route: s.reader.wanted.clone(), bot_scope: move scope })
 }
 
 fn editable(s: State, target: Option<u64>, revision: Option<u64>) -> bool {
-    if s.bots || s.active_draft != target { return false }
+    if s.active_draft != target || (s.bots && target is .None) { return false }
     if target is .Some(i) {
         let .Some(reply) = s.reader.reply else { return false }
         if i >= s.drafts.len() || !reply.ok || reply.route != s.reader.wanted || reply.route != s.drafts[i].route { return false }
+        if s.bots {
+            let scope = bot_scope(s)
+            if scope.is_empty() || scope != s.drafts[i].bot_scope { return false }
+        } else if !s.drafts[i].bot_scope.is_empty() { return false }
         return revision is .None || revision == .Some(s.drafts[i].field.doc.rev())
     }
     s.workspace is .None && (revision is .None || revision == .Some(s.draft.doc.rev()))

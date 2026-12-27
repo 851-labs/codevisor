@@ -25,7 +25,7 @@ impl Desk {
         cx: &mut Context<Self>,
     ) -> Result<bool> {
         let ready = if spec.bots {
-            self.bots_frame_ready(spec, window, cx)?
+            self.bots_frame_ready(spec, window, cx)? && self.bot_draft_ready(draft, window, cx)?
         } else {
             self.frame_content_ready(spec, draft, window, cx)?
         };

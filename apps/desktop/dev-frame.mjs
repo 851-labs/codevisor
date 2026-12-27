@@ -171,13 +171,11 @@ function botsRequested(flags) {
   for (const flag of [
     "tab",
     "opening",
-    "attachment",
     "lightbox",
     "models",
     "harness",
     "model",
     "effort",
-    "draft-stdin",
     "preview",
     "worked",
     "tools",
@@ -185,6 +183,11 @@ function botsRequested(flags) {
     "inspector"
   ]) {
     if (flags[flag] !== undefined) throw new Error(`--bots cannot be used with --${flag}.`)
+  }
+  for (const flag of ["draft-stdin", "attachment"]) {
+    if (!flags[flag]) continue
+    if (flags.thread) throw new Error(`--thread cannot be used with --${flag}.`)
+    if (flags.worktree.length !== 1) throw new Error(`Use --worktree once with --bots --${flag}.`)
   }
   return true
 }
@@ -211,7 +214,8 @@ function draftImage(values, tabs) {
   if (values.lightbox && (values.lightbox.length !== 1 || !values.opening || !values.attachment))
     throw new Error("Use --lightbox once with --opening and --attachment.")
   if (!values.attachment) return undefined
-  if (values.attachment.length !== 1 || tabs) throw new Error("Use --attachment once in New Chat.")
+  if (values.attachment.length !== 1 || tabs)
+    throw new Error("Use --attachment once in New Chat or Bots.")
   const path = resolve(values.attachment[0])
   const stat = lstatSync(path, { throwIfNoEntry: false })
   if (!/\.(png|jpe?g)$/i.test(path) || !stat?.isFile() || !stat.size || stat.size > 8 * 1024 * 1024)

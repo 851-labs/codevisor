@@ -1,21 +1,16 @@
 import { randomUUID } from "node:crypto"
-import { realpathSync, statSync } from "node:fs"
 import { isDeepStrictEqual } from "node:util"
 
+import { checkBotPrompt, issueBotPrompt, readBotEcho } from "./bot-delivery.mjs"
 import { priorEcho, promptEcho, recordedPrompt, validReceipt } from "./delivery-echo.mjs"
-import { destination } from "./delivery-rules.mjs"
+import { checkoutIdentity, destination } from "./delivery-rules.mjs"
 import { promptInput, requireFiles } from "./prompt-input.mjs"
 import { validId } from "./records.mjs"
 
 export { echoed } from "./delivery-echo.mjs"
 export { plainPrompt } from "./prompt-input.mjs"
 
-export function checkoutIdentity(path) {
-  if (realpathSync.native(path) !== path) throw new Error("Checkout moved")
-  const folder = statSync(path, { bigint: true })
-  if (!folder.isDirectory()) throw new Error("Missing checkout")
-  return [folder.dev, folder.ino, folder.birthtimeNs]
-}
+export { checkoutIdentity }
 
 export function following(detail) {
   return (
@@ -30,13 +25,13 @@ function tail(page) {
   return item && { id: item.id, sequence: item.sequence, revision: item.revision }
 }
 
-function promptBody({ input, ticket }, attachments) {
+function promptBody({ input, ticket, bot }, attachments) {
   const body = {
     text: input.text,
-    delivery: "queue",
     messageId: ticket,
-    clientActionId: randomUUID()
+    clientActionId: bot ? ticket : randomUUID()
   }
+  if (!bot) body.delivery = "queue"
   if (attachments) body.attachments = attachments
   return Object.freeze(body)
 }
@@ -113,14 +108,42 @@ export class Delivery {
     return ticket
   }
 
+  async offerBot(editor, listing, page, get, verify) {
+    const { token, route } = editor
+    const key = "bot:" + route.id
+    const current = this.#latest.get(key)
+    if (current?.working) return {}
+    if (current?.bot?.token === token && current.body) {
+      const result = await readBotEcho(current, page)
+      await verify()
+      if (current.working || this.#latest.get(key) !== current || result !== "confirmed") return {}
+      this.#seen.set(key, { confirmed: current.ticket, token })
+    }
+    this.#latest.delete(key)
+    const prior = this.#seen.get(key)
+    const confirmed = prior?.token === token ? prior.confirmed : undefined
+    const entry = issueBotPrompt(editor, listing, page, get, verify)
+    if (entry) {
+      if (
+        current?.bot?.token === token &&
+        !current.body &&
+        isDeepStrictEqual(current.target, entry.target) &&
+        isDeepStrictEqual(current.checkout, entry.checkout)
+      )
+        entry.ticket = current.ticket
+      this.#latest.set(key, entry)
+    }
+    return { confirmed, ticket: entry?.ticket }
+  }
+
   async submit(request) {
     const { session, ticket, retry } = request ?? {}
     const entry = this.#latest.get(session)
-    if (!entry || !validId(session) || ticket !== entry.ticket) return "blocked"
+    if (!entry || (!entry.bot && !validId(session)) || ticket !== entry.ticket) return "blocked"
     const input = promptInput(request)
     if (!input || (entry.input && !isDeepStrictEqual(entry.input, input))) return "blocked"
     if (entry.working) return "pending"
-    if (this.edited(entry.route) === ticket) return "blocked"
+    if (!entry.bot && this.edited(entry.route) === ticket) return "blocked"
     if (entry.accepted) return "accepted"
     if (entry.body && retry !== true) return "unknown"
     if (!entry.body && retry !== false) return "blocked"
@@ -141,19 +164,28 @@ export class Delivery {
   async #deliver(entry) {
     const { route, input } = entry
     if (!entry.body) requireFiles(this.#files, input.files)
-    const snapshot = await this.#read(route)
-    if (this.#check(entry, snapshot) !== "missing") return true
+    if (await this.#alreadySent(entry)) return true
 
     let attachments
     if (!entry.body && input.files.length) {
       attachments = await this.#files.upload(input.files)
       if (!Array.isArray(attachments) || attachments.length !== input.files.length)
         throw new Error("Incomplete upload")
-      this.#check(entry, await this.#read(route))
+      if (await this.#alreadySent(entry)) return true
     }
     entry.body ??= promptBody(entry, attachments)
-    const receipt = await this.#post(route.id, entry.body)
-    return validReceipt(receipt, entry)
+    const session = entry.bot ? route.session : route.id
+    const receipt = await this.#post(session, entry.body)
+    return validReceipt(receipt, { ...entry, route: { id: session } })
+  }
+
+  async #alreadySent(entry) {
+    if (!entry.bot) return this.#check(entry, await this.#read(entry.route)) !== "missing"
+    const result = await checkBotPrompt(entry)
+    if (this.#latest.get("bot:" + entry.route.id) !== entry || result === "conflict")
+      throw new Error("Bot conversation changed")
+    if (!entry.body) requireFiles(this.#files, entry.input.files)
+    return result !== "missing"
   }
 
   #check(entry, { navigation, page, queue }) {

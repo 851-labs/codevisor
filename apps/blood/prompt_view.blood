@@ -1,5 +1,8 @@
 namespace codevisor
 
+const PROMPT_LINE_HEIGHT: f32 = 16.0
+priv const PROMPT_LINE_LIMIT: u64 = 14
+
 struct DraftLayout {
     rows: Vec<Run>
     active: u64
@@ -16,9 +19,9 @@ fn draft_layout(mut v: ui.View<Msg>, p: Prompt, width: f32, room: f32) -> DraftL
     let start = 0u64
     let rows = Vec.new<Run>()
     let active = 0u64
-    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let font = prompt_font()
     for i in 0..lines.len() {
-        let spans = prompt_rows(mut v, lines[i], font, std.num.max(20.0, width - 30.0))
+        let spans = prompt_rows(mut v, lines[i], font, std.num.max(20.0, width))
         for span in spans {
             let at = start + span.start
             if at <= p.selection.caret { active = rows.len() }
@@ -27,11 +30,11 @@ fn draft_layout(mut v: ui.View<Msg>, p: Prompt, width: f32, room: f32) -> DraftL
         start += lines[i].len() + 1
     }
     if rows.is_empty() { rows.push(Run { start: 0, end: 0 }) }
-    let max_rows = std.num.min(14u64, (std.num.max(0.0, room) / 16.0).to_u64() + 1)
+    let max_rows = std.num.min(PROMPT_LINE_LIMIT, (std.num.max(0.0, room) / PROMPT_LINE_HEIGHT).to_u64() + 1)
     let count = std.num.min(max_rows, rows.len())
     let context = std.num.min(2u64, count - 1)
     let first = std.num.min(rows.len() - count, if active > context { active - context } else { 0 })
-    let extra = (count - 1).to_f32() * 16.0
+    let extra = (count - 1).to_f32() * PROMPT_LINE_HEIGHT
     DraftLayout { rows: move rows, active, first, count, extra }
 }
 
@@ -51,9 +54,10 @@ priv fn vertical(mut v: ui.View<Msg>, source: DraftLine, p: Prompt, dest: Run, k
     v.on_key(key, ui.Mods { shift: true }, .DraftKey { line: source, key: .Move { at, extend: true } })
 }
 
-fn prompt_view(mut v: ui.View<Msg>, target: Option<u64>, p: Prompt, layout: DraftLayout, style: ui.StyleId, send: str) {
+fn prompt_view(s: State, p: Prompt, layout: DraftLayout, placeholder: str, send: str, mut v: ui.View<Msg>) {
+    let target = s.active_draft
+    let style = prompt_style(s.colors, p, mut v)
     let selection = p.selection
-    v.spacer("top-inset", .Fill, .Fixed(7.0))
     for i in layout.first..layout.first + layout.count {
         let span = layout.rows[i]
         let start = span.start
@@ -65,9 +69,9 @@ fn prompt_view(mut v: ui.View<Msg>, target: Option<u64>, p: Prompt, layout: Draf
         }
         let line = DraftLine { target, start, end, revision: p.doc.rev() }
         let input = ui.TextField { value: p.value()[start..end].clone(), selection: projected, rev: line.revision }
-        let title = if p.doc.len() == 0 { "Do something" } else { "" }
+        let title = if p.doc.len() == 0 { placeholder } else { "" }
         let id = if active { "input" } else { "draft-line-${i}" }
-        v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(16.0), style }, |move c| projected_change(line, selection, move c))
+        v.text_field(id, title, input, ui.FieldSpec { h: .Fixed(PROMPT_LINE_HEIGHT), style }, |move c| projected_change(line, selection, move c))
         if active {
             bind_editor_keys(mut v, p, line)
             if !send.is_empty() {
@@ -78,5 +82,19 @@ fn prompt_view(mut v: ui.View<Msg>, target: Option<u64>, p: Prompt, layout: Draf
             if i + 1 < layout.rows.len() { vertical(mut v, line, p, layout.rows[i + 1], .Down) }
         }
     }
-    v.spacer("bottom-inset", .Fill, .Fixed(7.0))
+}
+
+priv fn prompt_font() -> ui.Font {
+    ui.Font.sized(13.0, ui.FACE_REGULAR)
+}
+
+priv fn prompt_style(colors: Palette, p: Prompt, mut v: ui.View<Msg>) -> ui.StyleId {
+    let color = if p.value().is_empty() { colors.placeholder } else { colors.input }
+    v.style(ui.Style {
+        bg: .Some(ui.Color.clear())
+        pad: ui.Insets.zero()
+        color: .Some(ink(color))
+        caret_ink: .Some(ink(colors.accent))
+        font: prompt_font()
+    })
 }

@@ -1,4 +1,5 @@
 mod attach;
+mod caret;
 mod commands;
 mod compact;
 mod drop_target;
@@ -24,10 +25,12 @@ pub use follow_up::FollowUpSettings;
 
 use desktop_transcript::TranscriptPane;
 use desktop_ui::{column, icon, row};
-use gpui::{App, Context, Div, Entity, ExternalPaths, Render, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, ExternalPaths, Render, Window, div, prelude::*, px,
+};
 use gpui_component::{
-    ActiveTheme, Sizable,
-    input::{InputContent, InputToken, Textarea, TextareaState},
+    ActiveTheme, Sizable, Size,
+    input::{Enter, InputContent, InputToken, Textarea, TextareaState, WrappingIndent},
 };
 use gpui_kit_assets::IconName;
 
@@ -38,21 +41,48 @@ use crate::{
     submission::Busy,
 };
 
+const EDITOR_SIZE: Size = Size::XSmall;
+const EDITOR_LINE_HEIGHT: f32 = 16.;
+const EDITOR_TEXT_INSET: f32 = 6.;
+const EDITOR_MAX_HEIGHT: f32 = 240.;
+const EDITOR_MAX_ROWS: usize =
+    ((EDITOR_MAX_HEIGHT - 2. * EDITOR_TEXT_INSET) / EDITOR_LINE_HEIGHT) as usize;
+const GPUI_WRAP_MARGIN: f32 = 10.;
+const EDITOR_GAP: f32 = 4.;
+const DOCK_BOTTOM: f32 = 16.;
+const DOCK_GAP: f32 = 8.;
+
 pub fn new_editor(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {
     cx.new(|cx| {
         TextareaState::new(window, cx)
-            .auto_grow(1, 13)
+            .auto_grow(1, EDITOR_MAX_ROWS)
+            .wrapping_indent(WrappingIndent::None)
             .submit_on_enter(true)
             .placeholder("Do something")
     })
 }
 
-pub fn editor_box(clipboard: Div, field: Textarea, compact: bool) -> Div {
+pub fn editor_box(
+    clipboard: Div,
+    editor: &Entity<TextareaState>,
+    field: Textarea,
+    compact: bool,
+) -> Div {
+    let editor = editor.clone();
+    let padding = EDITOR_SIZE.input_px();
+    let wrap_margin = if compact {
+        px(GPUI_WRAP_MARGIN)
+    } else {
+        px(0.)
+    };
     clipboard
         .relative()
-        .mx(px(-4.))
-        .py(px(if compact { 4. } else { 6. }))
-        .max_h(px(240.))
+        .ml(-padding)
+        .mr(-padding - wrap_margin)
+        .py(px(EDITOR_TEXT_INSET))
+        .max_h(px(EDITOR_MAX_HEIGHT))
+        .on_action(|_: &Enter, _, cx| cx.stop_propagation())
+        .on_children_prepainted(move |_, window, cx| caret::reveal(&editor, window, cx))
         .child(field)
 }
 
@@ -71,11 +101,15 @@ pub fn message_column() -> Div {
 }
 
 pub fn dock() -> Div {
-    message_column().pb(px(16.)).gap(px(8.))
+    message_column().pb(px(DOCK_BOTTOM)).gap(px(DOCK_GAP))
 }
 
 pub fn editor(editor: &Entity<TextareaState>, cx: &App) -> Textarea {
     message_field(editor, None, cx)
+}
+
+fn editor_stack() -> Div {
+    column().min_w_0().gap(px(EDITOR_GAP))
 }
 
 fn message_field(
@@ -97,7 +131,7 @@ fn message_field(
                 transcript.update(cx, |pane, cx| pane.reveal_quote(event.token().id(), cx));
             })
         })
-        .xsmall()
+        .with_size(EDITOR_SIZE)
         .appearance(false)
         .map(|field| {
             if editor.read(cx).value().is_empty() {
@@ -109,7 +143,7 @@ fn message_field(
             }
         })
         .text_size(px(13.))
-        .line_height(px(16.))
+        .line_height(px(EDITOR_LINE_HEIGHT))
         .aria_label("Message")
 }
 
@@ -202,25 +236,45 @@ impl Render for ChatPane {
             }
         }
         let compact = self.compact_bot();
-        let dock = dock()
-            .children(self.panels(cx))
-            .when_some(waiting, |dock, text| {
-                dock.child(
-                    desktop_ui::muted(text.clone(), cx)
-                        .id("pending-quotes")
-                        .role(gpui::Role::Status)
-                        .aria_label(text),
-                )
-            })
-            .when_some(self.child_agents.clone(), |dock, agents| {
-                if compact {
-                    dock.child(div().pl(px(compact::INSET)).child(agents))
-                } else {
-                    dock.child(agents)
-                }
-            })
-            .when(approval, |dock| dock.child(self.question_card(window, cx)))
-            .when(!approval, |dock| dock.child(self.composer(compact, cx)));
+        let mut panels = self.panels(cx);
+        if let Some(text) = waiting {
+            panels.push(
+                desktop_ui::muted(text.clone(), cx)
+                    .id("pending-quotes")
+                    .role(gpui::Role::Status)
+                    .aria_label(text)
+                    .into_any_element(),
+            );
+        }
+        if let Some(agents) = self.child_agents.clone() {
+            panels.push(if compact {
+                div()
+                    .pl(px(compact::INSET))
+                    .child(agents)
+                    .into_any_element()
+            } else {
+                agents.into_any_element()
+            });
+        }
+        let transcript = column()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .child(
+                focus::transcript_surface(cx)
+                    .relative()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(self.transcript.clone())
+                    .children(self.live_preview(cx)),
+            )
+            .children(self.pending_messages(cx));
+        let rows = compact::EditorRows::new(&self.editor, window, cx);
+        let chips =
+            (!approval && !self.files.is_empty()).then(|| self.thumbnails(cx).into_any_element());
         column()
             .id("chat-pane")
             .track_focus(&self.pane_focus)
@@ -232,25 +286,20 @@ impl Render for ChatPane {
             .items_center()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(
-                column()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .items_center()
-                    .child(
-                        focus::transcript_surface(cx)
-                            .relative()
-                            .w_full()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_hidden()
-                            .child(self.transcript.clone())
-                            .children(self.live_preview(cx)),
-                    )
-                    .children(self.pending_messages(cx)),
-            )
-            .child(dock)
+            .map(|pane| {
+                if compact {
+                    let render = cx.processor(|this, chips, _, cx| this.composer(true, chips, cx));
+                    return pane.child(compact::pane(transcript, panels, chips, rows, render));
+                }
+                rows.restore(cx);
+                let dock = dock()
+                    .children(panels)
+                    .when(approval, |dock| dock.child(self.question_card(window, cx)))
+                    .when(!approval, |dock| {
+                        dock.child(self.composer(false, chips, cx))
+                    });
+                pane.child(transcript).child(dock)
+            })
             .children(self.setup_sheet(cx))
             .children(self.plugin.clone())
             .when(self.can_drop_attachments(cx), |pane| {
@@ -304,7 +353,7 @@ impl ChatPane {
         self.editor_changed(cx);
     }
 
-    fn composer(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+    fn composer(&self, compact: bool, chips: Option<AnyElement>, cx: &mut Context<Self>) -> Div {
         let weak = cx.weak_entity();
         let field = message_field(&self.editor, Some(self.transcript.clone()), cx)
             .readonly(self.composer_readonly(cx))
@@ -317,9 +366,7 @@ impl ChatPane {
         let clipboard = file_paste(clipboard, &self.editor, cx, |this, item, window, cx| {
             this.paste_item(item, window, cx);
         });
-        let input = column()
-            .min_w_0()
-            .gap(px(4.))
+        let input = editor_stack()
             .when_some(self.draft.queue_attribution(), |s, attribution| {
                 s.child(
                     div()
@@ -343,8 +390,11 @@ impl ChatPane {
                         }),
                 )
             })
-            .when(!self.files.is_empty(), |s| s.child(self.thumbnails(cx)))
-            .child(editor_box(clipboard, field, compact).child(focus::transcript_input(cx)));
+            .children(chips)
+            .child(
+                editor_box(clipboard, &self.editor, field, compact)
+                    .child(focus::transcript_input(cx)),
+            );
         let card = if compact {
             self.bot_composer(input, cx)
         } else {

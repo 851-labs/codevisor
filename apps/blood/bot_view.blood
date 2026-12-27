@@ -2,6 +2,8 @@ namespace codevisor
 
 fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>) {
     let width = transcript_width(available)
+    let draft = s.active_draft is .Some(i) && editable(s, .Some(i), .None)
+    let pending = draft && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some
     let list = s.directory
     let selected = bot_index(list, list.selected)
     v.stack("bot", ui.Box { h: .Fill }) { mut v =>
@@ -19,19 +21,21 @@ fn bot_conversation(s: State, sidebar: bool, available: f32, mut v: ui.View<Msg>
             } else if s.reader.reply is .Some(reply) {
                 if !reply.ok || reply.route != bot_target(s) {
                     reader_status(s.colors, "Conversation unavailable", mut v)
-                } else if reply.lines.is_empty() && !reply.following {
+                } else if reply.lines.is_empty() && !reply.following && !pending {
                     reader_status(s.colors, "No messages yet", mut v)
                 } else {
-                    v.stack("messages", ui.Box { w: .Fixed(width), h: .Fill }) { mut v =>
-                        history(mut v, reply, width, s)
+                    let top = bot_header_height(s, reply, v.width())
+                    v.stack("messages", ui.Box { w: .Fixed(available), h: .Fill, pad: ui.Insets { top } }) { mut v =>
+                        history(mut v, reply, available, s)
                         if s.jump_visible { latest_button(s.colors, mut v, reply.route) }
                     }
                 }
             } else { reader_status(s.colors, "Loading conversation…", mut v) }
-            if selected is .Some(i) && !list.rows[i].archived && list.thread.is_empty() { readonly(s.colors, mut v) }
+            if !draft && selected is .Some(i) && !list.rows[i].archived && list.thread.is_empty() { readonly(s.colors, mut v) }
         }
         bot_header(s, selected, sidebar, available, mut v)
     }
+    if draft { slim_dock(s, width, mut v) }
 }
 
 priv fn bot_header(s: State, selected: Option<u64>, sidebar: bool, width: f32, mut v: ui.View<Msg>) {
@@ -143,16 +147,16 @@ fn bot_outgoing_palette(dark: bool) -> Palette {
     colors
 }
 
-priv fn outgoing_bot_text(mut v: ui.View<Msg>, prompt: str, layout: (f32, bool)) {
+fn outgoing_bot_text(mut v: ui.View<Msg>, prompt: str, layout: (f32, bool)) {
     let (width, dark) = layout
     user_bubble(bot_outgoing_palette(dark), mut v, prompt, width)
 }
 
-fn bot_clearance(s: State, reply: Reply, width: f32) -> f32 {
+fn bot_header_height(s: State, reply: Reply, width: f32) -> f32 {
     if !s.directory.thread.is_empty() {
-        return if reply.thread_title == "Voice chat" { 80.0 } else { 102.0 }
+        return if reply.thread_title == "Voice chat" { 52.0 } else { 74.0 }
     }
-    if s.sidebar && !sidebar_collapsed(s, width) { 80.0 } else { 102.0 }
+    if s.sidebar && !sidebar_collapsed(s, width) { 52.0 } else { 74.0 }
 }
 
 fn bot_gap(lines: Vec<Line>, i: u64) -> f32 {

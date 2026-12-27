@@ -106,6 +106,9 @@ async function botFrame(values, frame, open) {
     "scale",
     "bots",
     "thread",
+    "attachment",
+    "lightbox",
+    "draft-stdin",
     "hide-sidebar",
     "sidebar-drawer",
     "timings",
@@ -114,8 +117,14 @@ async function botFrame(values, frame, open) {
   const conflict = Object.keys(frameOptions).some(
     (flag) => !allowed.has(flag) && values[flag] != null
   )
-  if (!frame.navigation.bot_access || values.bots.length !== 1 || conflict)
-    throw new Error("Use --bots once with --worktree and layout options only.")
+  const composing = values["draft-stdin"] || values.attachment || values.lightbox
+  if (
+    !frame.navigation.bot_access ||
+    values.bots.length !== 1 ||
+    conflict ||
+    (composing && (!values.worktree || values.thread))
+  )
+    throw new Error("Use --bots once with --worktree. Drafts need an active bot conversation.")
   const thread = values.thread?.[0]
   const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i
   if (values.thread && (values.thread.length !== 1 || !uuid.test(thread)))
@@ -132,6 +141,7 @@ async function botFrame(values, frame, open) {
     if (!frame.page.ok || frame.page.route !== route)
       throw new Error("The bot conversation is unavailable.")
   }
+  if (composing && !frame.page?.bot_scope) throw new Error("No active bot composer.")
   if (thread) {
     if (
       !frame.page?.lines?.some(
@@ -149,7 +159,6 @@ async function botFrame(values, frame, open) {
     )
       throw new Error("The bot thread is unavailable.")
   }
-  return frame
 }
 
 export async function frameData(values, navigation, open, input = process.stdin) {
@@ -181,8 +190,8 @@ export async function frameData(values, navigation, open, input = process.stdin)
       )
     frame.sidebar_drawer = true
   }
-  if (values.bots) return botFrame(values, frame, open)
-  if (values.thread) throw new Error("Use --thread with --bots.")
+  if (values.bots) await botFrame(values, frame, open)
+  else if (values.thread) throw new Error("Use --thread with --bots.")
   if (values["draft-stdin"]) {
     if (values.preview || values.follow != null)
       throw new Error("Draft text needs a visible composer.")
@@ -217,6 +226,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
       await files.close()
     }
   }
+  if (values.bots) return frame
   if (values.opening) {
     if (
       values.opening.length !== 1 ||

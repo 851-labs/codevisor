@@ -27,7 +27,7 @@ The launcher reads the checkout's server port record and verifies the local proc
 
 Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It shows attachments on user messages and omits live generation, raw tool output and attributed messages. Opening a delivered image requests its contents after rechecking the chat, message and attachment. The default worktree connection is read-only.
 
-Select Bots to browse this worktree’s local conversations. Use ⌘⌥↑ or ⌘⌥↓ to change conversations and ⌘R to reload the list and selected conversation. The preview includes up to 32 delivered messages, with quoted text and filenames. Select a thread summary to read the exchange, then use Back or Escape to return. Load earlier messages at the top of a thread. Blood keeps up to 512 messages within its 1 MiB limit for the current thread. Bot conversations remain read-only even with `--live`. Switching back to Code restores your previous workspace and draft.
+Select Bots to browse this worktree’s local conversations. Use ⌘⌥↑ or ⌘⌥↓ to change conversations and ⌘R to reload the list and selected conversation. The preview includes up to 32 delivered messages, with quoted text and filenames. Select a thread summary to read the exchange, then use Back or Escape to return. Load earlier messages at the top of a thread. Blood keeps up to 512 messages within its 1 MiB limit for the current thread. Each active home keeps its own Message draft and staged files until you quit. Threads and archived bots are read-only. Switching back to Code restores your previous workspace and draft.
 
 Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold text, inline code and fenced code. Use Copy in a code block to copy its contents without the fences. Syntax coloring covers common keywords, strings and comments in a subset of languages.
 
@@ -69,7 +69,7 @@ While the sidebar is visible, Blood checks the worktree event cursor every three
 
 Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
-Editing files, image markup, full Markdown and tool rendering, bot editing and sending, web browsing, terminal input, continuous synchronization and most settings are still missing.
+Editing files, image markup, full Markdown and tool rendering, bot editing, web browsing, terminal input, continuous synchronization and most settings are still missing.
 
 ## Inspect harnesses
 
@@ -83,7 +83,11 @@ Run `node apps/blood/dev.mjs run --worktree --live` to permit sending messages a
 
 In New Chat, choose a model and optionally a reasoning level. You can also pass `--harness <id> --model <id>` and optional `--effort <id>` to start with those choices. Choose an existing local project to work in its project directory, or leave No project selected to create a scratch folder. Blood verifies the chosen configuration in that directory before creating the workspace. You can type a follow-up during setup. Retry keeps the original identifiers if a creation response is lost. A successful creation adds a real workspace to the sidebar.
 
-To continue a conversation, choose an idle local chat with an established session and a completed response. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, busy, requires approval or cannot be verified. This mode supports local chats. Bot conversations, remote machines and slash commands are unavailable.
+To continue a conversation, choose an idle local chat with an established session and a completed response. Enter up to 8 KiB of plain text and press Return or choose Send. Blood rechecks the machine, workspace, checkout, session, configuration and queue before submitting. A draft stays local if the chat is unavailable, busy, requires approval or cannot be verified. Remote machines and slash commands are unavailable.
+
+In Bots, choose an active local bot with an established session. The compact Message field accepts text and attachments. Press Return to send or Shift-Return to insert a newline. A bot can accept a message while working. The server chooses how to deliver it. Blood verifies the bot, session, harness account and checkout before submitting, including after an upload. Without `--live` the field is for drafts only.
+
+If a receipt is lost, Retry checks conversation history, session detail and queued messages before resubmitting the original request. A changed destination or a gap in the available history can prevent retry. Pending requests and drafts are kept in memory only.
 
 Choose **+ → Files** to attach up to ten files, or **Photos** to filter the system file picker for images. A message can contain files alone. The client holds a temporary copy of each selection until you remove it, delivery is confirmed or the app closes. Uploads require `--live` and an explicit send. Retrying uses verified upload receipts from this run. The upload includes the file name and contents. The selected folder path stays local. Both clients shorten uploaded names over 210 UTF-8 bytes to leave room for server processing.
 
@@ -116,7 +120,7 @@ node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-s
 
 Omit `--tab` for New Chat. For real data use `--worktree` with an active local session ID or `file:<pane-id>`. Add `--inspector` for that tab's Files panel. To compare compact drawers, use `--size 640x600` with either `--sidebar-drawer` or `--inspector`. The sidebar collapses below 720 points and the inspector below 960. Narrowing a live window leaves the document visible until you ask for a drawer with ⌘B or ⌥⌘B. Rendering reads the selected development data and writes it to the specified new file. Keep private captures outside version control.
 
-Capture the first active local conversation or the empty bot list with `node apps/blood/dev.mjs frame --worktree --bots --output tmp/evidence/bots-blood.png`. Add `--thread <uuid>` for a thread linked from the loaded conversation. Both accept window and sidebar options. Bot frames can include private messages.
+Capture the first active local conversation or the empty bot list with `node apps/blood/dev.mjs frame --worktree --bots --output tmp/evidence/bots-blood.png`. Add `--thread <uuid>` for a thread linked from the loaded conversation. For the active bot, add `--draft-stdin` or `--attachment <path>` to exercise the compact composer. These options cannot be combined with a thread. Bot frames accept window and sidebar options and can include private messages.
 
 Comparison frames default to light regardless of the desktop appearance. Pass `--dark` in either client for a dark frame.
 

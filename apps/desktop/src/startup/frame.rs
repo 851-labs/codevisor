@@ -6,6 +6,7 @@ use crate::{
     shell::frame_machine,
 };
 use anyhow::{Context as _, Result, ensure};
+use desktop_chat::FrameDraft;
 use desktop_core::{Client, navigation::Navigation, sync::verified_navigation};
 use desktop_notifications::ChatNotificationManager;
 use gpui::{AppContext as _, HeadlessAppContext, px, size};
@@ -179,6 +180,20 @@ impl Frame {
         self.sidebar && (self.width >= Desk::SIDEBAR_DOCK_WIDTH || self.sidebar_drawer)
     }
 
+    pub(crate) fn has_draft(&self) -> bool {
+        self.draft.is_some() || self.attachment.is_some()
+    }
+
+    fn frame_draft(&self) -> Option<FrameDraft<'_>> {
+        let text = self.draft.as_deref();
+        if self.bots
+            && let Some(path) = &self.attachment
+        {
+            return Some(FrameDraft::with_image(text, path));
+        }
+        text.map(FrameDraft::new)
+    }
+
     fn timing(&self, step: &str, since: Instant) {
         if self.timings {
             eprintln!("frame {step} {}ms", since.elapsed().as_millis());
@@ -215,11 +230,13 @@ impl Frame {
         );
         if self.bots {
             ensure!(
+                self.thread.is_none() || !self.has_draft(),
+                "--thread cannot be used with --draft-stdin or --attachment."
+            );
+            ensure!(
                 self.tab.is_none()
                     && self.file.is_none()
                     && self.launch.is_none()
-                    && self.draft.is_none()
-                    && self.attachment.is_none()
                     && self.worked.is_none()
                     && self.above_bottom == 0
                     && !self.tools
@@ -254,7 +271,7 @@ impl Frame {
         if let Some(draft) = &self.draft {
             ensure!(
                 self.file.is_none() && !self.preview,
-                "Drafts require New Chat or a chat tab."
+                "Drafts require New Chat, a chat tab or Bots."
             );
             ensure!(
                 (1..=MAX_DRAFT_BYTES).contains(&draft.len()) && !draft.contains('\0'),
@@ -273,10 +290,10 @@ impl Frame {
                     && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
                         matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg")
                     })
-                    && path
-                        .symlink_metadata()
-                        .is_ok_and(|m| { m.is_file() && (1..=8 * 1024 * 1024).contains(&m.len()) }),
-                "Choose a single local PNG or JPEG up to 8 MiB for New Chat."
+                    && path.symlink_metadata().is_ok_and(
+                        |m| m.is_file() && (1..=FrameDraft::MAX_IMAGE_BYTES).contains(&m.len())
+                    ),
+                "Choose a single local PNG or JPEG up to 8 MiB for New Chat or Bots."
             );
         }
         if self.opening {
@@ -389,7 +406,7 @@ impl Frame {
                     cx,
                 )
             });
-            let observed = FrameDesk::observe(view.clone(), self.bots, cx);
+            let observed = FrameDesk::observe(view.clone(), self, cx);
             let setup = match navigation {
                 Some(nav) => {
                     view.update(cx, |desk, cx| desk.begin_bots_frame(self, nav, window, cx))
@@ -399,14 +416,14 @@ impl Frame {
             desk = Some(setup.map(|_| observed));
             cx.new(|cx| Root::new(view, window, cx))
         })?;
-        let desk = desk.context("Missing worktree window")??;
+        let mut desk = desk.context("Missing worktree window")??;
         app.simulate_window_scale_factor_change(window.into(), f32::from(self.scale));
         app.update_window(window.into(), |_, window, cx| {
             window.simulate_mouse_move(gpui::point(px(-1.), px(-1.)), cx);
         })?;
         self.timing("initialize", start);
         let start = Instant::now();
-        desk.settle(self, &mut app, window, runtime)?;
+        desk.settle(&mut app, window, runtime)?;
         self.timing("settle", start);
         let start = Instant::now();
         let image = app.capture_screenshot(window.into())?;

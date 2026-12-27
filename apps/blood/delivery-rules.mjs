@@ -1,7 +1,16 @@
 import { createHash } from "node:crypto"
+import { realpathSync, statSync } from "node:fs"
 import { posix } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 
 import { validId } from "./records.mjs"
+
+export function checkoutIdentity(path) {
+  if (realpathSync.native(path) !== path) throw new Error("Checkout moved")
+  const folder = statSync(path, { bigint: true })
+  if (!folder.isDirectory()) throw new Error("Missing checkout")
+  return [folder.dev, folder.ino, folder.birthtimeNs]
+}
 
 export function destination(expected, navigation, detail) {
   if (!validRoute(expected) || !record(navigation) || !record(detail)) return undefined
@@ -112,7 +121,11 @@ function owned(route, row) {
 }
 
 function localCheckout(route, project, checkout, checkouts) {
-  if (!ordinary(project) || !owned(route, checkout)) return false
+  return ordinary(project) && checkoutLocation(route, project, checkout, checkouts)
+}
+
+function checkoutLocation(route, project, checkout, checkouts) {
+  if (!owned(route, checkout)) return false
   if (checkout.createdAt !== route.checkoutCreated || checkout.retiredAt != null) return false
   if (checkout.path !== route.root) return false
   if (only(checkouts, (row) => samePlace(row, checkout)) !== checkout) return false
@@ -161,14 +174,17 @@ function openPane(route, pane, panes) {
 }
 
 function readyChat(route, checkout, chat) {
+  return activeChat(route, checkout, chat) && chat.latestBotMessage == null && idle(chat)
+}
+
+function activeChat(route, checkout, chat) {
   if (!owned(route, chat) || chat.workspaceId !== route.workspaceId) return false
   if (chat.id !== route.id || chat.createdAt !== route.createdAt) return false
   if (chat.cwd !== route.root || chat.checkoutId !== checkout.id) return false
   if (chat.worktreeName !== checkout.worktreeName || chat.origin !== "codevisor") return false
   if (chat.createdBy != null && chat.createdBy !== "user") return false
   if (chat.createdByAgentId != null || chat.createdByAgentMachineId != null) return false
-  if (!off(chat.isDetached) || chat.latestBotMessage != null) return false
-  if (!idle(chat) || !unblocked(chat)) return false
+  if (!off(chat.isDetached) || !unblocked(chat)) return false
   const unavailable = chat.unavailableConfigSelections
   return unavailable === undefined || (record(unavailable) && Object.keys(unavailable).length === 0)
 }
@@ -398,3 +414,66 @@ const builtInHarnesses = new Set([
   "stakpak",
   "vtcode"
 ])
+
+export function botDestination(owner, { bots, navigation }, detail) {
+  if (owner.state !== "active") return undefined
+  const { projects, workspaces, sessions, checkouts, panes } = navigation
+  const bot = byId(bots, owner.id)
+  const project = byId(projects, owner.project)
+  const workspace = byId(workspaces, owner.workspace)
+  const summary = byId(sessions, owner.session)
+  if (!bot || !project || !workspace || !summary || !validId(summary.checkoutId)) return undefined
+  const checkout = byId(checkouts, summary.checkoutId)
+  const pane = only(
+    panes,
+    (row) => row?.resourceKind === "session" && sameId(row.resourceId, owner.session)
+  )
+  const route = {
+    id: owner.session,
+    createdAt: owner.sessionCreated,
+    serverId: owner.server,
+    projectId: owner.project,
+    workspaceId: owner.workspace,
+    workspaceCreated: owner.workspaceCreated,
+    pane: pane?.id,
+    checkout: summary.checkoutId,
+    checkoutCreated: checkout?.createdAt,
+    root: bot.rootPath
+  }
+  if (!validRoute(route) || !available(bot) || project.isBot !== true || !available(project))
+    return undefined
+  if (
+    !openWorkspace(route, workspaces) ||
+    workspace.defaultCheckoutId !== route.checkout ||
+    workspace.rootDirectory !== route.root
+  )
+    return undefined
+  if (!checkoutLocation(route, project, checkout, checkouts) || checkout.worktreeId != null)
+    return undefined
+  if (
+    byId(panes, route.pane) !== pane ||
+    !openPane(route, pane, panes) ||
+    pane.checkoutId !== route.checkout
+  )
+    return undefined
+  if (
+    detail !== undefined &&
+    (!record(detail) || !available(detail) || !unblocked(detail) || !off(detail.hasNewer))
+  )
+    return undefined
+  const session = detail === undefined ? summary : detail.session
+  if (!activeChat(route, checkout, summary) || !activeChat(route, checkout, session))
+    return undefined
+  if (!sameAgent(summary, session, sessions)) return undefined
+  if (!isDeepStrictEqual(summary.configSelections, session.configSelections)) return undefined
+  const settings = session.configSelections ?? {}
+  if (!record(settings) || !Object.values(settings).every(token)) return undefined
+  return {
+    route,
+    paneCreated: pane.createdAt,
+    agent: session.agentSessionId,
+    harness: session.harnessId,
+    account: session.harnessAccountId,
+    settings: { ...settings }
+  }
+}
