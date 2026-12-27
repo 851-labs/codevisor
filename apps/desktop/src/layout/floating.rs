@@ -4,6 +4,8 @@ use std::{borrow::Cow, collections::HashSet};
 
 const MARGIN: f32 = 12.;
 const SNAP: f32 = 16.;
+const EDGE_THICKNESS: f32 = 6.;
+const CORNER_LENGTH: f32 = 14.;
 const MINIMUM: Size = Size {
     width: 280.,
     height: 180.,
@@ -65,32 +67,61 @@ impl Frame {
         }
     }
 
+    pub(crate) fn resize_grips(self) -> [(Handle, Self); 8] {
+        let corner = CORNER_LENGTH.min(self.width.min(self.height) / 2.);
+        let edge = EDGE_THICKNESS.min(corner);
+        let right = self.width - corner;
+        let bottom = self.height - corner;
+        let across = right - corner;
+        let down = bottom - corner;
+        let zone = |x, y, width, height| Self {
+            x,
+            y,
+            width,
+            height,
+        };
+        [
+            (Handle(0, -1), zone(corner, 0., across, edge)),
+            (Handle(0, 1), zone(corner, self.height - edge, across, edge)),
+            (Handle(-1, 0), zone(0., corner, edge, down)),
+            (Handle(1, 0), zone(self.width - edge, corner, edge, down)),
+            (Handle(-1, -1), zone(0., 0., corner, corner)),
+            (Handle(1, -1), zone(right, 0., corner, corner)),
+            (Handle(-1, 1), zone(0., bottom, corner, corner)),
+            (Handle(1, 1), zone(right, bottom, corner, corner)),
+        ]
+    }
+
     pub fn drag(self, handle: Handle, dx: f32, dy: f32, size: Size) -> Self {
-        let mut frame = self.clamp(size);
         if !dx.is_finite() || !dy.is_finite() {
-            return frame;
+            return self.clamp(size);
         }
         if handle == Handle::MOVE {
-            frame.x += dx;
-            frame.y += dy;
-        } else {
-            (frame.x, frame.width) = resize(
-                frame.x,
-                frame.width,
-                handle.0,
-                dx,
-                MINIMUM.width,
-                size.width,
-            );
-            (frame.y, frame.height) = resize(
-                frame.y,
-                frame.height,
-                handle.1,
-                dy,
-                MINIMUM.height,
-                size.height,
-            );
+            return Self {
+                x: self.x + dx,
+                y: self.y + dy,
+                ..self
+            }
+            .clamp(size);
         }
+
+        let mut frame = self.clamp(size);
+        (frame.x, frame.width) = resize(
+            frame.x,
+            frame.width,
+            handle.0,
+            dx,
+            MINIMUM.width,
+            size.width,
+        );
+        (frame.y, frame.height) = resize(
+            frame.y,
+            frame.height,
+            handle.1,
+            dy,
+            MINIMUM.height,
+            size.height,
+        );
         frame.clamp(size)
     }
 

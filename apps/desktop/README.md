@@ -76,12 +76,16 @@ node apps/desktop/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide
 
 Add `--new-tab tab`, `--new-tab right` or `--new-tab below` to a worktree chat or file frame to capture the inline New Tab picker. The frame uses an isolated local layout and skips plugin discovery. For example, `node apps/desktop/dev.mjs frame --worktree --tab "$SESSION_ID" --new-tab right --output tmp/evidence/picker-rust.png` captures a chat with a focused picker beside it.
 
+Replace `--new-tab` with `--side-chat` to capture the empty Side Chat composer in the same three positions. The source must belong to the active local checkout. The frame keeps the draft in memory and never creates a session.
+
 For a side-by-side view, choose an open local chat or file and another open file in the same workspace. The frame uses the real split layout and starts with the left pane focused. At widths below 960 points, `--inspector` opens the Files drawer over the right side.
 
 ```sh
 node apps/desktop/dev.mjs frame --worktree --tab "$SESSION_ID" --split-with "file:$PANE_ID" --output tmp/evidence/split-rust.png
 node apps/desktop/dev.mjs frame --worktree --tab "file:$LEFT_PANE_ID" --split-with "file:$RIGHT_PANE_ID" --inspector --output tmp/evidence/files-rust.png
 ```
+
+For a floating file over the focused chat or file, replace `--split-with` with `--float-with` and supply the same file ID.
 
 For an archived workspace, both clients accept `--tab "archive:$PANE_ID"` with the original **pane** UUID. Choose a local project outside a bot. The renderer selects the archived tab without restoring the workspace. Appearance, size, scale and hiding the sidebar remain available. Drafts, attachments and inspector controls require an active tab.
 

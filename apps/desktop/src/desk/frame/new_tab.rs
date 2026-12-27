@@ -3,45 +3,49 @@ use super::{
     split::{layout_target, separate_tab, verify_pair},
 };
 use crate::{
-    desk::ServerState,
+    desk::{ServerState, workspace::Tab},
     layout::{Direction, LocalTab, Tree},
-    startup::frame::NewTab,
+    startup::frame::{NewTab, TabCheckout, TabLayout, TabView},
 };
 use anyhow::{Context as _, Result, ensure};
-use desktop_core::navigation::Navigation;
-use gpui::{Context, Window};
+use desktop_core::navigation::{Navigation, Pane};
+use gpui::{App, Context, Window};
+use uuid::Uuid;
 
+mod side_chat;
 #[cfg(test)]
 mod tests;
 
 struct NewTabLayout {
     source: Destination,
     direction: Option<Direction>,
+    checkout: Option<TabCheckout>,
 }
 
 impl Desk {
     pub(super) fn open_new_tab_frame(
         &mut self,
         spec: &Frame,
-        placement: NewTab,
+        tab: TabLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let layout = self.new_tab_layout(spec, placement)?;
+        let layout = NewTabLayout::resolve(&self.nav, &self.machine.id, spec.tab, spec.file, tab)?;
         self.sync_layouts();
         let selected = layout.install(&mut self.nav, &mut self.state)?;
         if let Some(source) = layout.visible_source() {
             self.mount_frame_source(source, window, cx)?;
         }
-        let blank = self.blank_view(selected.pane.clone(), window, cx);
-        let Content::Blank(view) = &blank else {
-            anyhow::bail!("The New Tab picker is unavailable.");
+        let content = match &layout.checkout {
+            Some(checkout) => self.side_chat_view(spec, checkout, window, cx)?,
+            None => self.blank_view(selected.pane.clone(), window, cx),
         };
+        let view = self.frame_tab_view(&layout, &selected, &content, cx)?;
         ensure!(
-            spec.new_tab_view.set(view.entity_id()).is_ok(),
-            "The New Tab picker was already opened."
+            spec.new_tab_view.set(view).is_ok(),
+            "The requested tab was already opened."
         );
-        self.views.insert(selected.pane, blank);
+        self.views.insert(selected.pane, content);
         if let Some(tab) = spec.inspector_tab() {
             self.state.inspector_tab = tab;
         }
@@ -51,32 +55,50 @@ impl Desk {
     pub(super) fn new_tab_frame_ready(
         &self,
         spec: &Frame,
-        placement: NewTab,
+        tab: TabLayout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<bool> {
-        let layout = self.new_tab_layout(spec, placement)?;
+        let layout = NewTabLayout::resolve(&self.nav, &self.machine.id, spec.tab, spec.file, tab)?;
         let selected = layout.selected(&self.nav, &self.state)?;
         let source = layout.visible_source();
         self.verify_layout_selection(spec, &selected, 1 + usize::from(source.is_some()))?;
-        let Some(Content::Blank(view)) = self.views.get(&selected.pane) else {
-            anyhow::bail!("The New Tab picker is no longer visible.");
-        };
+        let content = self
+            .views
+            .get(&selected.pane)
+            .context("Missing selected view.")?;
+        let view = self.frame_tab_view(&layout, &selected, content, cx)?;
         ensure!(
-            spec.new_tab_view.get() == Some(&view.entity_id())
-                && !self.opening_tabs.reserved(&selected.pane),
-            "The New Tab picker changed during capture."
+            spec.new_tab_view.get() == Some(&view),
+            "The requested tab changed during capture."
         );
-        let picker_ready = self.frame_pane_focus(spec, window, cx)?;
-        let ready = layout.ready(picker_ready, |target| {
-            self.split_pane_ready(target, window, cx)
-        })?;
+        let focused = self.frame_pane_focus(spec, window, cx)?;
+        let ready = layout.ready(focused, |target| self.split_pane_ready(target, window, cx))?;
         Ok(ready && (!spec.sidebar || !self.sections.awaiting_order()))
     }
 
-    fn new_tab_layout(&self, spec: &Frame, placement: NewTab) -> Result<NewTabLayout> {
-        let source = layout_target(&self.nav, &self.machine.id, spec.tab, spec.file)?;
-        Ok(NewTabLayout::new(source, placement))
+    fn frame_tab_view(
+        &self,
+        layout: &NewTabLayout,
+        selected: &Destination,
+        content: &Content,
+        cx: &App,
+    ) -> Result<TabView> {
+        ensure!(
+            !self.opening_tabs.reserved(&selected.pane),
+            "The selected tab is being opened."
+        );
+        match (&layout.checkout, content) {
+            (None, Content::Blank(view)) => Ok(TabView::Picker(view.entity_id())),
+            (Some(checkout), Content::New(launcher)) => Ok(TabView::SideChat {
+                launcher: launcher.entity_id(),
+                source: layout.source.pane.clone(),
+                pane: selected.pane.clone(),
+                reservation: self.side_chat_reservation(selected, launcher, cx)?,
+                checkout: checkout.clone(),
+            }),
+            _ => anyhow::bail!("The requested tab content is unavailable."),
+        }
     }
 
     fn mount_frame_source(
@@ -115,13 +137,31 @@ impl Desk {
 }
 
 impl NewTabLayout {
-    fn new(source: Destination, placement: NewTab) -> Self {
+    fn resolve(
+        nav: &Navigation,
+        machine: &str,
+        tab: Option<Uuid>,
+        file: Option<Uuid>,
+        request: TabLayout,
+    ) -> Result<Self> {
+        let source = layout_target(nav, machine, tab, file)?;
+        let (placement, checkout) = match request {
+            TabLayout::Picker(placement) => (placement, None),
+            TabLayout::SideChat(placement) => {
+                let checkout = side_chat::checkout(nav, machine, &source)?;
+                (placement, Some(checkout))
+            }
+        };
         let direction = match placement {
             NewTab::Tab => None,
             NewTab::Right => Some(Direction::Right),
             NewTab::Below => Some(Direction::Down),
         };
-        Self { source, direction }
+        Ok(Self {
+            source,
+            direction,
+            checkout,
+        })
     }
 
     fn visible_source(&self) -> Option<&Destination> {
@@ -130,13 +170,13 @@ impl NewTabLayout {
 
     fn ready(
         &self,
-        picker_ready: bool,
+        focused: bool,
         prepare: impl FnOnce(&Destination) -> Result<bool>,
     ) -> Result<bool> {
         let Some(source) = self.visible_source() else {
-            return Ok(picker_ready);
+            return Ok(focused);
         };
-        Ok(prepare(source)? && picker_ready)
+        Ok(prepare(source)? && focused)
     }
 
     fn install(&self, nav: &mut Navigation, state: &mut ServerState) -> Result<Destination> {
@@ -153,10 +193,28 @@ impl NewTabLayout {
         layout
             .add_local(&tab, split, true)
             .map_err(anyhow::Error::msg)?;
-        state.local_tabs.push(tab);
-        LocalTab::project(&mut state.local_tabs, nav);
+        if self.checkout.is_some() {
+            nav.panes.push(self.pane(&tab));
+            state.local_tabs.push(tab);
+        } else {
+            state.local_tabs.push(tab);
+            LocalTab::project(&mut state.local_tabs, nav);
+        }
         state.selected = Some(self.source.workspace.clone());
         self.selected(nav, state)
+    }
+
+    fn pane(&self, tab: &LocalTab) -> Pane {
+        let Some(checkout) = &self.checkout else {
+            return tab.pane();
+        };
+        Pane {
+            provider_id: "codevisor".into(),
+            pane_type: "chat".into(),
+            title: Tab::NEW_CHAT_TITLE.into(),
+            checkout_id: Some(checkout.id.clone()),
+            ..tab.pane()
+        }
     }
 
     fn selected(&self, nav: &Navigation, state: &ServerState) -> Result<Destination> {
@@ -172,7 +230,7 @@ impl NewTabLayout {
                 && state.selected.as_ref() == Some(&tab.workspace)
                 && !tab.is_placeholder()
                 && tab.subagent.is_none()
-                && nav.pane(&tab.id) == Some(&tab.pane())
+                && super::worktree_pane(nav, Uuid::try_parse(&tab.id)?)? == &self.pane(tab)
                 && layout.focus == tab.id,
             "The selected New Tab changed during capture."
         );

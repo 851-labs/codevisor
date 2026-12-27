@@ -14,7 +14,7 @@ import {
 import { basename, dirname, extname, join, resolve } from "node:path"
 import { isatty } from "node:tty"
 
-import { frameTarget, validateFrameIds } from "./dev-frame-target.mjs"
+import { frameTarget, validateFrameIds, validateSingleTab } from "./dev-frame-target.mjs"
 import {
   frameEnvironment,
   parseFrameArgs,
@@ -40,7 +40,9 @@ const frameFlags = {
   thread: { type: "string", multiple: true },
   tab: { type: "string", multiple: true },
   "split-with": { type: "string" },
+  "float-with": { type: "string" },
   "new-tab": { type: "string" },
+  "side-chat": { type: "string" },
   opening: { type: "boolean", multiple: true },
   attachment: { type: "string", multiple: true },
   lightbox: { type: "boolean", multiple: true },
@@ -70,26 +72,19 @@ const frameFlags = {
 export function frameOptions(args, server) {
   const { values, tokens } = parseFrameArgs({ args, options: frameFlags })
   if (values.settings) return settingsFrame(values)
-  const placement = values["new-tab"]
-  if (placement !== undefined) {
-    validateSingleTab(values, tokens, "--new-tab", newTabFlags)
-    if (!["tab", "right", "below"].includes(placement))
-      throw new Error("Choose --new-tab tab, right or below.")
-  }
+  const target = frameTarget(values, tokens, layoutFlags)
 
   let record = server
   if (values.worktree && typeof server === "function") record = server()
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
-  return worktreeFrame(values, tokens, record)
+  return worktreeFrame(values, tokens, record, target)
 }
 
-function worktreeFrame(flags, tokens, record) {
-  const { tab: tabs, models, "find-stdin": find, "new-tab": newTab } = flags
+function worktreeFrame(flags, tokens, record, target) {
+  const { tab: tabs, models, "find-stdin": find } = flags
   const values = { ...flags, tab: tabs?.at(-1) }
-  const split = flags["split-with"]
-  if (split !== undefined) validateSingleTab(flags, tokens, "--split-with", splitFlags)
   if (find) validateSingleTab(flags, tokens, "--find-stdin", findFlags)
   const line = flags["go-to-line"]
   if (line) validateSingleTab(flags, tokens, "--go-to-line", lineFlags)
@@ -108,7 +103,6 @@ function worktreeFrame(flags, tokens, record) {
   if (models && models.length !== 1) throw new Error("Use --models once.")
   if (models && tabs) throw new Error("--models requires New Chat and cannot be used with --tab.")
   const launch = newChatChoice(values)
-  const target = frameTarget(values.tab, split)
   const { file } = target
   const draft = values["draft-stdin"]
   const attachment = draftImage(values, tabs)
@@ -168,7 +162,6 @@ function worktreeFrame(flags, tokens, record) {
       ...(line ? { goToLine: true } : {}),
       ...(thread ? { thread } : {}),
       ...target,
-      ...(newTab ? { newTab } : {}),
       ...(values.opening ? { opening: true } : {}),
       ...(attachment ? { attachment } : {}),
       ...(values.lightbox ? { lightbox: true } : {}),
@@ -250,8 +243,6 @@ const projectPickerFlags = new Set([...newChatFlags, "projects"])
 const locationPickerFlags = new Set([...newChatFlags, "locations"])
 const archiveFlags = new Set(overlayFlags)
 const layoutFlags = [...overlayFlags, "inspector"]
-const splitFlags = new Set([...layoutFlags, "split-with"])
-const newTabFlags = new Set([...layoutFlags, "new-tab"])
 const findFlags = new Set([...overlayFlags, "find-stdin"])
 const lineFlags = new Set([...overlayFlags, "go-to-line"])
 const renameFlags = new Set([...overlayFlags, "rename"])
@@ -293,11 +284,6 @@ function validateNewChatFlags(flags, tokens) {
   } else if (flags.project !== undefined) {
     validateFlags(tokens, "--project", selectedProjectFlags)
   }
-}
-
-function validateSingleTab(flags, tokens, mode, allowed) {
-  if (flags.tab?.length !== 1) throw new Error(`${mode} requires one --tab.`)
-  validateFlags(tokens, mode, allowed)
 }
 
 function paletteRequested(flags) {

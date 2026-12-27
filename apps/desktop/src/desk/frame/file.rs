@@ -1,6 +1,6 @@
 use super::{Content, Desk, Destination, active_workspace, one, worktree_pane};
 use anyhow::{Context as _, Result, ensure};
-use desktop_core::navigation::Navigation;
+use desktop_core::navigation::{Checkout, Navigation, Workspace};
 use gpui::{App, Window};
 use std::path::{Component, Path};
 use uuid::Uuid;
@@ -49,18 +49,7 @@ pub(super) fn file_destination(nav: &Navigation, machine: &str, id: Uuid) -> Res
         "Choose a local file tab."
     );
     let ws = active_workspace(nav, machine, &pane.workspace_id)?;
-    let checkout = |id: &str| {
-        one(nav
-            .checkouts
-            .iter()
-            .filter(|c| !id.is_empty() && c.id.eq_ignore_ascii_case(id)))
-        .filter(|c| {
-            c.server_id.as_deref() == Some(machine)
-                && c.project_id.as_ref() == Some(&ws.project_id)
-                && c.retired_at.is_none()
-        })
-        .map(|c| Path::new(&c.path))
-    };
+    let checkout = |id: &str| local_checkout(nav, ws, id).map(|c| Path::new(&c.path));
     let declared = pane
         .checkout_id
         .as_deref()
@@ -103,6 +92,22 @@ pub(super) fn file_destination(nav: &Navigation, machine: &str, id: Uuid) -> Res
     Ok(Destination {
         workspace: ws.id.clone(),
         pane: pane.id.clone(),
+    })
+}
+
+pub(super) fn local_checkout<'a>(
+    nav: &'a Navigation,
+    ws: &Workspace,
+    id: &str,
+) -> Option<&'a Checkout> {
+    one(nav
+        .checkouts
+        .iter()
+        .filter(|c| !id.is_empty() && c.id.eq_ignore_ascii_case(id)))
+    .filter(|c| {
+        c.server_id.as_ref() == Some(&ws.server_id)
+            && c.project_id.as_ref() == Some(&ws.project_id)
+            && c.retired_at.is_none()
     })
 }
 

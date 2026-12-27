@@ -48,6 +48,12 @@ pub(super) enum Placement {
 }
 
 impl Tab {
+    pub(super) const NEW_CHAT_TITLE: &str = "New Chat";
+
+    pub(super) fn side_chat() -> Self {
+        Self::new("chat", Self::NEW_CHAT_TITLE)
+    }
+
     pub(super) fn file_picker(root: &str) -> Self {
         let mut path = root.to_owned();
         if !path.ends_with(['/', '\\']) {
@@ -385,8 +391,8 @@ mod tests {
     #[test]
     fn resources_are_typed_and_omitted_for_new_chats() {
         assert_eq!(
-            Tab::new("chat", "Side Chat").body(),
-            json!({"providerId":"codevisor","paneType":"chat","title":"Side Chat"})
+            Tab::side_chat().body(),
+            json!({"providerId":"codevisor","paneType":"chat","title":"New Chat"})
         );
         let terminal = Tab::terminal().body();
         assert_eq!(terminal["resourceKind"], "terminal");

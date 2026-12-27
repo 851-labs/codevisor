@@ -1,83 +1,111 @@
-use super::{Desk, commands::Command, panes::Content};
-use crate::{
-    controls::tool,
-    layout::floating::{Frame, Handle, Size},
+mod card;
+#[cfg(test)]
+mod tests;
+
+use super::Desk;
+use crate::layout::{
+    Layout,
+    floating::{Frame, Handle, Size},
 };
-use desktop_ui::{column, row};
 use gpui::{
-    AnyElement, Context, CursorStyle, Div, DragMoveEvent, EntityId, FontWeight, MouseButton,
-    MouseUpEvent, Pixels, Point, Render, Role, Stateful, Window, div, prelude::*, px,
+    AnyElement, Context, DragMoveEvent, EntityId, MouseButton, MouseUpEvent, Pixels, Point, Window,
+    div, prelude::*,
 };
-use gpui_component::ActiveTheme;
-use gpui_kit_assets::IconName;
 
 #[derive(Default)]
 pub(super) struct Positioning {
     pub(super) area: Size,
     active: Option<Adjustment>,
-    press: Point<Pixels>,
 }
 
-struct Adjustment {
-    workspace: String,
-    pane: String,
-    frame: Frame,
-    moving: bool,
-}
-
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Drag {
     owner: EntityId,
     workspace: String,
     pane: String,
     handle: Handle,
+}
+
+struct Adjustment {
+    drag: Drag,
+    start: Frame,
+    press: Point<Pixels>,
+    live: Option<Frame>,
+}
+
+struct Placement {
+    workspace: String,
+    pane: String,
     frame: Frame,
 }
 
-impl Render for Drag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
+impl Positioning {
+    fn press(&mut self, drag: Drag, start: Frame, press: Point<Pixels>) {
+        self.active = Some(Adjustment {
+            drag,
+            start,
+            press,
+            live: None,
+        });
+    }
+
+    fn live_frame(&self, workspace: &str, pane: &str) -> Option<Frame> {
+        let active = self.active.as_ref()?;
+        if active.drag.workspace == workspace && active.drag.pane == pane {
+            return active.live;
+        }
+        None
+    }
+
+    fn update(&mut self, drag: &Drag, position: Point<Pixels>) -> bool {
+        let Some(active) = self.active.as_mut().filter(|a| a.drag == *drag) else {
+            return false;
+        };
+        let frame = active.frame_at(position, self.area);
+        if active.live == Some(frame) {
+            return false;
+        }
+        active.live = Some(frame);
+        true
+    }
+
+    fn finish(&mut self, release: Option<Point<Pixels>>) -> Option<Placement> {
+        if release.is_none() && self.active.as_ref()?.live.is_none() {
+            return None;
+        }
+        let active = self.active.take()?;
+        let live = active.live?;
+        let frame = match release {
+            Some(position) => active.frame_at(position, self.area),
+            None => live.clamp(self.area),
+        };
+        let frame = if active.drag.handle == Handle::MOVE {
+            frame.snap(self.area)
+        } else {
+            frame
+        };
+        Some(Placement {
+            workspace: active.drag.workspace,
+            pane: active.drag.pane,
+            frame,
+        })
     }
 }
 
-impl Drag {
-    fn surface(&self, handle: Handle) -> Stateful<Div> {
-        let mut drag = self.clone();
-        drag.handle = handle;
-        div()
-            .id(format!("float-{}-{}-{}", drag.pane, handle.0, handle.1))
-            .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+impl Adjustment {
+    fn frame_at(&self, position: Point<Pixels>, area: Size) -> Frame {
+        let delta = position - self.press;
+        self.start
+            .drag(self.drag.handle, delta.x.into(), delta.y.into(), area)
     }
+}
 
-    fn grips<'a>(&'a self, cx: &'a Context<Desk>) -> impl Iterator<Item = Stateful<Div>> + 'a {
-        use CursorStyle::*;
-        [
-            (Handle(-1, 0), ResizeLeftRight),
-            (Handle(1, 0), ResizeLeftRight),
-            (Handle(0, -1), ResizeUpDown),
-            (Handle(0, 1), ResizeUpDown),
-            (Handle(-1, -1), ResizeUpLeftDownRight),
-            (Handle(-1, 1), ResizeUpRightDownLeft),
-            (Handle(1, -1), ResizeUpRightDownLeft),
-            (Handle(1, 1), ResizeUpLeftDownRight),
-        ]
-        .into_iter()
-        .map(|(handle @ Handle(x, y), cursor)| {
-            let width = if x != 0 && y != 0 { 12. } else { 5. };
-            self.surface(handle)
-                .on_mouse_down(MouseButton::Left, cx.listener(Desk::record_press))
-                .absolute()
-                .cursor(cursor)
-                .occlude()
-                .when(x == 0, |s| s.left_0().right_0())
-                .when(x != 0, |s| s.w(px(width)))
-                .when(x < 0, |s| s.left_0())
-                .when(x > 0, |s| s.right_0())
-                .when(y == 0, |s| s.top_0().bottom_0())
-                .when(y != 0, |s| s.h(px(width)))
-                .when(y < 0, |s| s.top_0())
-                .when(y > 0, |s| s.bottom_0())
-        })
+impl Placement {
+    fn apply(&self, workspace: &str, layout: &mut Layout) -> bool {
+        if self.workspace != workspace || !layout.cards().any(|card| card.pane == self.pane) {
+            return false;
+        }
+        layout.place(&self.pane, self.frame)
     }
 }
 
@@ -138,10 +166,7 @@ impl Desk {
         let cards = layout.cards().enumerate().filter_map(|(index, card)| {
             let frame = self
                 .floats
-                .active
-                .as_ref()
-                .filter(|drag| drag.workspace == workspace && drag.pane == card.pane)
-                .map(|drag| drag.frame)
+                .live_frame(workspace, &card.pane)
                 .or(card.frame)
                 .unwrap_or_else(|| Frame::initial(index, area))
                 .clamp(area);
@@ -151,8 +176,8 @@ impl Desk {
                     workspace: workspace.into(),
                     pane: card.pane.clone(),
                     handle: Handle::MOVE,
-                    frame,
                 },
+                frame,
                 cx,
             )
         });
@@ -187,161 +212,36 @@ impl Desk {
         self.save(cx);
     }
 
-    fn card(&self, drag: Drag, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let id = drag.pane.clone();
-        let pane = self.nav.pane(&id)?;
-        let title = self.pane_title(pane).to_owned();
-        let frame = drag.frame;
-        let focused = self.current().is_some_and(|p| p.id == id);
-        let move_handle = drag
-            .surface(Handle::MOVE)
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .flex()
-            .items_center()
-            .gap(px(7.))
-            .cursor_grab()
-            .aria_label(format!("Move {title}"))
-            .text_color(cx.theme().muted_foreground)
-            .child(self.pane_icon(pane, 14., cx))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(cx.theme().foreground)
-                    .child(title.clone()),
-            );
-        let controls = match self.views.get(&id) {
-            Some(Content::File(_, file)) => file.update(cx, |file, cx| file.controls(cx)),
-            _ => None,
-        };
-        let header = row()
-            .w_full()
-            .h(px(40.))
-            .flex_none()
-            .px(px(8.))
-            .gap(px(6.))
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(move_handle)
-            .children(controls)
-            .child(self.pane_actions(&id, cx))
-            .child(
-                tool(
-                    format!("float-close-{id}"),
-                    "Close floating pane",
-                    IconName::X,
-                    cx,
-                )
-                .on_click(cx.listener({
-                    let target = id.clone();
-                    move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        if this
-                            .layout()
-                            .is_some_and(|l| l.cards().any(|c| c.pane == target))
-                        {
-                            this.select_pane(&target, window, cx);
-                            this.perform(Command::Close, window, cx);
-                        }
-                    }
-                })),
-            );
-        let name = id.clone();
-        Some(
-            column()
-                .id(format!("floating-{id}"))
-                .aria_label(format!("Floating {title}"))
-                .role(Role::Group)
-                .absolute()
-                .left(px(frame.x))
-                .top(px(frame.y))
-                .w(px(frame.width))
-                .h(px(frame.height))
-                .rounded(px(14.))
-                .shadow_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(if focused {
-                    cx.theme().foreground.opacity(0.22)
-                } else {
-                    cx.theme().border
-                })
-                .occlude()
-                .overflow_hidden()
-                .capture_any_mouse_down(cx.listener({
-                    let name = name.clone();
-                    move |this, mouse: &gpui::MouseDownEvent, window, cx| {
-                        if mouse.button == MouseButton::Right
-                            && this.current().is_none_or(|p| p.id != name)
-                        {
-                            this.select_pane(&name, window, cx);
-                        }
-                    }
-                }))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, mouse: &gpui::MouseDownEvent, window, cx| {
-                        this.record_press(mouse, window, cx);
-                        if this.current().is_none_or(|p| p.id != name) {
-                            this.select_pane(&name, window, cx);
-                        }
-                        cx.stop_propagation();
-                    }),
-                )
-                .child(header)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .overflow_hidden()
-                        .child(self.leaf(&id, false, cx)),
-                )
-                .children(drag.grips(cx)),
-        )
+    fn drag_to(&mut self, drag: &Drag, position: Point<Pixels>, cx: &Context<Self>) -> bool {
+        drag.owner == cx.entity_id()
+            && self.state.selected.as_ref() == Some(&drag.workspace)
+            && self.floats.update(drag, position)
     }
 
-    fn record_press(
+    fn move_card(
         &mut self,
-        mouse: &gpui::MouseDownEvent,
-        _: &mut Window,
-        _: &mut Context<Self>,
+        event: &DragMoveEvent<Drag>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) {
-        self.floats.press = mouse.position;
-    }
-
-    fn move_card(&mut self, event: &DragMoveEvent<Drag>, _: &mut Window, cx: &mut Context<Self>) {
         let drag = event.drag(cx);
-        if drag.owner != cx.entity_id() || self.state.selected.as_ref() != Some(&drag.workspace) {
+        if drag.owner == cx.entity_id() && !event.event.dragging() {
+            cx.stop_active_drag(window);
+            self.finish_drag(None, cx);
             return;
         }
-        let delta = event.event.position - self.floats.press;
-        let frame = drag.frame.drag(
-            drag.handle,
-            delta.x.into(),
-            delta.y.into(),
-            self.floats.area,
-        );
-        self.floats.active = Some(Adjustment {
-            workspace: drag.workspace.clone(),
-            pane: drag.pane.clone(),
-            frame,
-            moving: drag.handle == Handle::MOVE,
-        });
-        cx.notify();
+        if self.drag_to(drag, event.event.position, cx) {
+            cx.notify();
+        }
     }
 
-    fn end_drag(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.finish_drag(cx);
+    fn end_drag(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.finish_drag(Some(event.position), cx);
     }
 
     pub(super) fn finish_interrupted_drag(&mut self, cx: &mut Context<Self>) {
         if !cx.has_active_drag() {
-            self.finish_drag(cx);
+            self.finish_drag(None, cx);
         }
         if self
             .layout()
@@ -351,15 +251,13 @@ impl Desk {
         }
     }
 
-    fn finish_drag(&mut self, cx: &mut Context<Self>) {
-        let Some(mut drag) = self.floats.active.take() else {
+    fn finish_drag(&mut self, release: Option<Point<Pixels>>, cx: &mut Context<Self>) {
+        let Some(placement) = self.floats.finish(release) else {
             return;
         };
-        if drag.moving {
-            drag.frame = drag.frame.snap(self.floats.area);
-        }
-        if let Some(layout) = self.state.layouts.get_mut(&drag.workspace)
-            && layout.place(&drag.pane, drag.frame)
+        if let Some(workspace) = self.state.selected.as_ref()
+            && let Some(layout) = self.state.layouts.get_mut(workspace)
+            && placement.apply(workspace, layout)
         {
             self.save(cx);
         }
