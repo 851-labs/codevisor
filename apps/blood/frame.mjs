@@ -3,7 +3,8 @@ import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } fro
 import { dirname, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
-import { frameActions, sharedFlags } from "./frame-actions.mjs"
+import { frameVariants } from "../desktop/dev-variants.mjs"
+import { frameActions, sharedFlags, showsUpdates } from "./frame-actions.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { imagePacket } from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
@@ -38,11 +39,43 @@ export const frameOptions = {
   tools: { type: "boolean" },
   size: { type: "string", default: "1280x820" },
   scale: { type: "string", default: "1" },
+  variant: { type: "string", multiple: true },
   "hide-sidebar": { type: "boolean" },
   "sidebar-drawer": { type: "boolean", multiple: true },
   inspector: { type: "boolean" },
   info: { type: "boolean", multiple: true },
   output: { type: "string" }
+}
+
+export function frameWorktree(values) {
+  if (!values.variant) return { frame: values, reportUpdates: showsUpdates(values) }
+
+  const { options, targets } = framePlan(values)
+  const reportUpdates = targets.some(({ width, height }) =>
+    showsUpdates({ ...options, size: `${width}x${height}` })
+  )
+  return { frame: options, reportUpdates }
+}
+
+function framePlan({ variant, ...options }) {
+  if (variant && !options.worktree) throw new Error("Use --variant with --worktree.")
+  if (!options.output?.endsWith(".png") || lstatSync(options.output, { throwIfNoEntry: false }))
+    throw new Error("Specify a new PNG file with --output")
+
+  const base = { ...frameDisplay(options), output: resolve(options.output) }
+  const sidebarDrawer = !!options["sidebar-drawer"]
+  const variants = frameVariants(variant, { ...base, sidebarDrawer })
+  return { options, targets: [base, ...variants] }
+}
+
+function frameDisplay(values) {
+  const [w, h] = values.size.split("x").map(Number)
+  const validSize = values.size === w + "x" + h && Number.isInteger(w) && Number.isInteger(h)
+  if (!validSize) throw new Error("Use a window size such as 1280x820")
+  const validScale = ["1", "2"].includes(values.scale)
+  const inBounds = w >= 420 && w <= 2560 && h >= 320 && h <= 1600
+  if (!inBounds || !validScale) throw new Error("Use 420x320 to 2560x1600 points at scale 1 or 2")
+  return { width: w, height: h, scale: Number(values.scale), dark: !!values.dark }
 }
 
 async function readDraft(input) {
@@ -194,19 +227,7 @@ async function panelDetails(frame, open, root) {
 }
 
 export async function frameData(values, navigation, open, input = process.stdin) {
-  const [w, h] = values.size.split("x").map(Number)
-  if (values.size !== w + "x" + h || !Number.isInteger(w) || !Number.isInteger(h))
-    throw new Error("Use a window size such as 1280x820")
-  if (w < 420 || w > 2560 || h < 320 || h > 1600 || !["1", "2"].includes(values.scale))
-    throw new Error("Use 420x320 to 2560x1600 points at scale 1 or 2")
-  const frame = {
-    navigation,
-    dark: !!values.dark,
-    width: w,
-    height: h,
-    scale: Number(values.scale),
-    sidebar: !values["hide-sidebar"]
-  }
+  const frame = { navigation, ...frameDisplay(values), sidebar: !values["hide-sidebar"] }
   await frameActions(values, frame, open)
   if (
     values.info &&
@@ -221,7 +242,7 @@ export async function frameData(values, navigation, open, input = process.stdin)
   if (values["sidebar-drawer"]) {
     if (
       values["sidebar-drawer"].length !== 1 ||
-      w >= 720 ||
+      frame.width >= 720 ||
       !frame.sidebar ||
       values.inspector ||
       values.models ||
@@ -371,16 +392,38 @@ export async function frameData(values, navigation, open, input = process.stdin)
 }
 
 export async function publishFrame(output, verify, render) {
-  const scratch = mkdtempSync(join(dirname(resolve(output)), ".codevisor-blood-"))
+  await publishFrames([{ output }], verify, (path) => render(path))
+}
+
+async function publishFrames(targets, verify, render) {
+  const directory = dirname(resolve(targets[0].output))
+  const scratch = mkdtempSync(join(directory, ".codevisor-blood-"))
   try {
-    const path = join(scratch, "frame.png")
-    render(path)
-    if (!lstatSync(path).isFile()) throw new Error("Expected a regular PNG file.")
-    chmodSync(path, 0o600)
-    await verify()
-    linkSync(path, output)
+    const staged = []
+    for (const [index, { output, ...display }] of targets.entries()) {
+      const path = join(scratch, `frame-${index}.png`)
+      await render(path, display, index)
+      if (!lstatSync(path).isFile()) throw new Error("Expected a regular PNG file.")
+      chmodSync(path, 0o600)
+      staged.push({ path, output })
+    }
+    await publishStaged(staged, verify)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+async function publishStaged(staged, verify) {
+  for (const [index, { path, output }] of staged.entries()) {
+    try {
+      await verify()
+      linkSync(path, output)
+    } catch (cause) {
+      if (!index) throw cause
+      const images = index === 1 ? "image" : "images"
+      const reason = `Could not save variant ${index}. ${index} ${images} already saved.`
+      throw new Error(`${reason} ${cause.message}`, { cause })
+    }
   }
 }
 
@@ -390,31 +433,57 @@ export async function renderFrame(binary, cwd, values, navigation, { open, metal
     if (tabs.length > 1) throw new Error("Choose one --tab for this dialog.")
   }
   if (values.worktree && !verify) throw new Error("The worktree must be verified before saving.")
-  if (!values.output?.endsWith(".png") || lstatSync(values.output, { throwIfNoEntry: false }))
-    throw new Error("Specify a new PNG file with --output")
-  const start = performance.now()
-  const { image, ...frame } = await frameData(values, navigation, open)
-  const startup = launchPacket(frame, metal) + "\n"
-  let input = startup
-  if (image) input = Buffer.concat([...(await imagePacket(image, frame)), Buffer.from(startup)])
-  const ready = performance.now()
-  if (values.timings) console.error("frame prepare %dms", Math.round(ready - start))
-  await publishFrame(values.output, verify ?? (() => {}), (path) => {
-    const child = spawnSync(binary, [image ? "--frame-picture" : "--frame", path], {
-      cwd,
-      timeout: 90000,
-      input,
-      stdio: ["pipe", "inherit", "inherit"]
-    })
-    if (child.error) throw child.error
-    if (child.status !== 0) throw new Error("Frame rendering failed with status " + child.status)
-    const data = readFileSync(path)
-    if (
-      data.readUInt32BE(16) !== frame.width * frame.scale ||
-      data.readUInt32BE(20) !== frame.height * frame.scale
-    )
-      throw new Error("The rendered frame has the wrong scale")
+  const { options, targets } = framePlan(values)
+  const timing = frameTimer(options.timings)
+  const { image, ...content } = await frameData(options, navigation, open)
+  const mode = image ? "--frame-picture" : "--frame"
+  const batch = targets.length > 1
+
+  await publishFrames(targets, verify ?? (() => {}), async (path, display, index) => {
+    const frame = { ...content, ...display }
+    const label = batch ? `frame ${index + 1}/${targets.length}` : "frame"
+    try {
+      const input = await frameInput(frame, image, metal)
+      timing(label + " prepare")
+      renderNative(binary, cwd, mode, path, input, frame)
+      if (batch) timing(label + " render")
+    } catch (cause) {
+      if (!index) throw cause
+      throw new Error(`Could not render variant ${index}. ${cause.message}`, { cause })
+    }
   })
-  if (values.timings)
-    console.error("frame render and save %dms", Math.round(performance.now() - ready))
+  timing(batch ? "frame publish" : "frame render and save")
+}
+
+function frameTimer(enabled) {
+  let start = performance.now()
+  return (stage) => {
+    if (!enabled) return
+    const end = performance.now()
+    console.error(stage + " %dms", Math.round(end - start))
+    start = end
+  }
+}
+
+async function frameInput(frame, image, metal) {
+  const startup = launchPacket(frame, metal) + "\n"
+  if (!image) return startup
+  const layers = await imagePacket(image, frame)
+  return Buffer.concat([...layers, Buffer.from(startup)])
+}
+
+function renderNative(binary, cwd, mode, path, input, frame) {
+  const child = spawnSync(binary, [mode, path], {
+    cwd,
+    timeout: 90000,
+    input,
+    stdio: ["pipe", "inherit", "inherit"]
+  })
+  if (child.error) throw child.error
+  if (child.status !== 0) throw new Error("Frame rendering failed with status " + child.status)
+  const data = readFileSync(path)
+  const width = data.readUInt32BE(16)
+  const height = data.readUInt32BE(20)
+  const matches = width === frame.width * frame.scale && height === frame.height * frame.scale
+  if (!matches) throw new Error("The rendered frame has the wrong scale")
 }

@@ -5,6 +5,35 @@ use gpui::{Context, Window};
 use gpui_component::WindowExt;
 
 impl Desk {
+    pub(crate) fn apply_frame_display(
+        &mut self,
+        spec: &Frame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(
+            spec.matches_worktree(&self.client) && self.visible && self.offline.is_none(),
+            "The frame lost its verified worktree."
+        );
+        let previous = self.panels;
+        self.panels = super::super::panels::Panels::new(window.viewport_size().width.into());
+        self.state.sidebar = spec.sidebar;
+        self.state.inspector = spec.inspector_tab().is_some();
+        self.panels.drawer = if spec.inspector_drawer() {
+            Some(Side::Inspector)
+        } else if spec.sidebar_drawer {
+            Some(Side::Sidebar)
+        } else {
+            None
+        };
+        self.update_inspector(window, cx);
+        if previous != self.panels {
+            self.refresh_palette_workspaces(cx);
+        }
+        cx.notify();
+        Ok(())
+    }
+
     pub(super) fn select_frame_destination(
         &mut self,
         spec: &Frame,

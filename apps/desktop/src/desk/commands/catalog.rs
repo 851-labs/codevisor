@@ -123,7 +123,7 @@ fn opening_sections<'a>(
         .chain(tabs)
 }
 
-fn panel_toggle(side: Side, visible: bool, cx: &App) -> Entry {
+pub(super) fn panel_toggle(side: Side, visible: bool, cx: &App) -> Entry {
     let (action, alias, icon) = match side {
         Side::Sidebar => (ToggleSidebar, "Toggle Sidebar", I::PanelLeft),
         Side::Inspector => (ToggleInspector, "Toggle Inspector", I::PanelRight),

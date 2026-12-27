@@ -13,6 +13,8 @@ import { basename, dirname, extname, join, resolve } from "node:path"
 import { isatty } from "node:tty"
 import { parseArgs } from "node:util"
 
+import { frameVariants } from "./dev-variants.mjs"
+
 const maxChoiceLength = 512
 const maxDraftBytes = 16 * 1024
 const sidebarDockWidth = 720
@@ -49,6 +51,7 @@ function parseFrameArgs(args) {
       timings: { type: "boolean" },
       size: { type: "string", default: "1280x820" },
       scale: { type: "string", default: "1" },
+      variant: { type: "string", multiple: true },
       layout: { type: "string" },
       output: { type: "string" },
       "no-build": { type: "boolean" }
@@ -136,8 +139,9 @@ export function frameOptions(args, record) {
     throw new Error("Choose a new --output PNG.")
   if (!lstatSync(dirname(output)).isDirectory())
     throw new Error("Choose an existing output directory.")
+
   const { pid, bootId } = record
-  return {
+  const options = {
     build: !values["no-build"],
     ...(draft ? { draftStdin: true } : {}),
     layout: values.layout == null ? undefined : resolve(values.layout),
@@ -172,6 +176,10 @@ export function frameOptions(args, record) {
       output
     }
   }
+
+  const variants = frameVariants(values.variant, options.spec)
+  if (variants.length) options.spec.variants = variants
+  return options
 }
 
 function frameTarget(tab) {
@@ -193,6 +201,7 @@ const displayFlags = [
   "size",
   "hide-sidebar",
   "scale",
+  "variant",
   "dark",
   "timings",
   "output",
@@ -216,6 +225,7 @@ function validateFlags(tokens, mode, allowed) {
   for (const { kind, name } of tokens) {
     if (kind !== "option") continue
     if (!allowed.has(name)) throw new Error(`${mode} cannot be used with --${name}.`)
+    if (name === "variant") continue
     if (seen.has(name)) throw new Error(`Use --${name} once.`)
     seen.add(name)
   }
@@ -326,12 +336,13 @@ export function renderFrame(args, record, cwd, binary, compile) {
       LANG: process.env.LANG
     },
     input,
-    stdio: ["pipe", "inherit", "inherit"],
+    stdio: ["pipe", spec.variants ? "ignore" : "inherit", "inherit"],
     timeout: 90000
   })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error("Could not render the worktree frame.")
   console.log(spec.output)
+  for (const { output } of spec.variants ?? []) console.log(output)
 }
 
 export function frameBinary(binary, compile) {
