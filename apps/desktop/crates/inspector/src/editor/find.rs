@@ -1,3 +1,5 @@
+#[cfg(debug_assertions)]
+mod frame;
 mod index;
 mod matches;
 mod navigation;

@@ -1,27 +1,47 @@
+#[cfg(all(debug_assertions, feature = "ui-frames"))]
+mod frame;
+
+mod bar;
+
 use crate::{
     TranscriptPane,
     find_index::{Bookmark, Index, Navigation, Results},
 };
-use desktop_ui::{muted, row};
 use gpui::{
-    App, Bounds, Context, Div, Entity, Focusable, Hsla, ListOffset, Pixels, Task, Window, div,
+    App, Bounds, Context, Entity, Focusable, Hsla, ListOffset, ListState, Pixels, Task, Window,
     prelude::*, px, rgb,
 };
 use gpui_component::{
-    ActiveTheme, Disableable, IconName, Sizable,
-    button::{Button, ButtonVariants},
-    input::{Escape, Input, InputEvent, InputState},
+    ActiveTheme,
+    input::{InputEvent, InputState},
 };
 
 const FIND_CLEARANCE: f32 = 60.;
 
 fn match_offset(viewport: Bounds<Pixels>, row: Option<Bounds<Pixels>>) -> Option<Pixels> {
-    if row
-        .is_some_and(|bounds| bounds.top() < viewport.bottom() && bounds.bottom() > viewport.top())
-    {
+    if row.is_some_and(|bounds| {
+        bounds.top() < viewport.bottom()
+            && bounds.bottom() > viewport.top() + px(FIND_CLEARANCE).min(viewport.size.height * 0.5)
+    }) {
         return None;
     }
-    Some(-(viewport.size.height * 0.3))
+    let top = px(FIND_CLEARANCE).min(viewport.size.height * 0.5);
+    Some(-(top + (viewport.size.height - top) * 0.3))
+}
+
+fn anchor_match(list: &ListState, item_ix: usize, offset: Pixels) {
+    let start = ListOffset {
+        item_ix,
+        offset_in_item: px(0.),
+    };
+    list.pause_following_tail();
+    list.scroll_to(start);
+    if item_ix != 0 {
+        list.scroll_by(offset);
+        if list.logical_scroll_top().item_ix > item_ix {
+            list.scroll_to(start);
+        }
+    }
 }
 
 pub(crate) fn match_color(active: bool, cx: &App) -> Hsla {
@@ -43,6 +63,7 @@ pub(crate) struct Search {
     dirty_from: Option<usize>,
     task: Option<Task<()>>,
     pub generation: u64,
+    bar_offset: Pixels,
 }
 
 impl Search {
@@ -83,6 +104,7 @@ impl Search {
             dirty_from: None,
             task: None,
             generation: 0,
+            bar_offset: px(0.),
         }
     }
 
@@ -258,11 +280,7 @@ impl TranscriptPane {
                 self.list.viewport_bounds(),
                 self.list.bounds_for_item(item_ix),
             ) {
-                self.list.pause_following_tail();
-                self.list.scroll_to(ListOffset {
-                    item_ix,
-                    offset_in_item,
-                });
+                anchor_match(&self.list, item_ix, offset_in_item);
             }
             cx.notify();
         }
@@ -271,84 +289,10 @@ impl TranscriptPane {
     pub(crate) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.clear_results();
         self.search.open = false;
+        self.search.bar_offset = px(0.);
         self.search.index = Index::default();
         self.focus.focus(window, cx);
         cx.notify();
-    }
-
-    pub(crate) fn find_bar(&self, cx: &mut Context<Self>) -> Div {
-        let count = self.search.results.count;
-        let label = if count == 0 {
-            "No results".to_owned()
-        } else {
-            format!("{} of {count}", self.search.results.active + 1)
-        };
-        let button = |id: &'static str, icon, label: &'static str, help: &'static str| {
-            Button::new(id)
-                .ghost()
-                .small()
-                .size(px(26.))
-                .icon(icon)
-                .accessibility_label(label)
-                .tooltip(help)
-        };
-        let previous = button(
-            "previous",
-            IconName::ChevronUp,
-            "Previous match",
-            "Previous match (⇧↩)",
-        )
-        .disabled(count == 0)
-        .on_click(cx.listener(|pane, _, window, cx| pane.find_next(false, window, cx)));
-        let next = button(
-            "next",
-            IconName::ChevronDown,
-            "Next match",
-            "Next match (↩)",
-        )
-        .disabled(count == 0)
-        .on_click(cx.listener(|pane, _, window, cx| pane.find_next(true, window, cx)));
-        let controls = row()
-            .occlude()
-            .w(px(340.))
-            .max_w(gpui::relative(0.92))
-            .h(px(36.))
-            .rounded_full()
-            .shadow_md()
-            .gap(px(6.))
-            .pl(px(12.))
-            .pr(px(4.))
-            .bg(cx.theme().background)
-            .border_1()
-            .border_color(cx.theme().border)
-            .capture_action(cx.listener(|pane, _: &Escape, window, cx| {
-                pane.close_search(window, cx);
-                cx.stop_propagation();
-            }))
-            .child(
-                div().flex_1().min_w_0().child(
-                    Input::new(&self.search.input)
-                        .small()
-                        .aria_label("Find in chat")
-                        .appearance(false)
-                        .prefix(desktop_ui::icon(IconName::Search, 13.)),
-                ),
-            )
-            .when(!self.search.input.read(cx).value().is_empty(), |bar| {
-                bar.child(muted(label, cx).text_size(px(12.)).whitespace_nowrap())
-            })
-            .child(row().child(previous).child(next))
-            .child(
-                button("close-find", IconName::Close, "Close find", "Close (esc)")
-                    .on_click(cx.listener(|pane, _, window, cx| pane.close_search(window, cx))),
-            );
-        row()
-            .w_full()
-            .h(px(FIND_CLEARANCE))
-            .flex_none()
-            .justify_end()
-            .pr(px(16.))
-            .child(controls)
     }
 }
 
@@ -358,15 +302,41 @@ mod tests {
     use gpui::{point, size};
 
     #[test]
-    fn find_uses_the_list_below_the_controls_and_leaves_visible_rows_in_place() {
+    fn revealing_a_match_never_invents_space_before_the_first_message() {
+        let list = ListState::new(10, gpui::ListAlignment::Top, px(320.))
+            .with_uniform_item_height(px(30.));
+        for index in [0, 1, 2, 3, 9, 0] {
+            anchor_match(&list, index, px(-85.));
+            let top = list.logical_scroll_top();
+            let gap = px(30.) * (index - top.item_ix) - top.offset_in_item;
+            assert_eq!(gap, px(85.).min(px(30.) * index));
+            assert!(top.offset_in_item >= px(0.));
+        }
+    }
+
+    #[test]
+    fn unmeasured_preceding_rows_never_scroll_the_requested_match_away() {
+        let list = ListState::new(20, gpui::ListAlignment::Top, px(200.));
+        anchor_match(&list, 5, px(-70.));
+        let top = list.logical_scroll_top();
+        assert_eq!(top.item_ix, 5);
+        assert_eq!(top.offset_in_item, px(0.));
+    }
+
+    #[test]
+    fn find_reveals_rows_covered_by_its_overlay_and_keeps_other_visible_rows_in_place() {
         let bounds = |top, height| Bounds::new(point(px(0.), px(top)), size(px(640.), px(height)));
-        let viewport = bounds(FIND_CLEARANCE, 500.);
+        let viewport = bounds(0., 500.);
+        assert_eq!(
+            match_offset(viewport, Some(bounds(2., 35.))),
+            Some(px(-192.))
+        );
         assert_eq!(match_offset(viewport, Some(bounds(60., 48.))), None);
         assert_eq!(match_offset(viewport, Some(bounds(-40., 800.))), None);
         assert_eq!(
             match_offset(viewport, Some(bounds(560., 48.))),
-            Some(px(-150.))
+            Some(px(-192.))
         );
-        assert_eq!(match_offset(viewport, None), Some(px(-150.)));
+        assert_eq!(match_offset(viewport, None), Some(px(-192.)));
     }
 }

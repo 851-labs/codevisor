@@ -171,6 +171,11 @@ impl Index {
 }
 
 impl Results {
+    #[cfg(all(debug_assertions, feature = "ui-frames"))]
+    pub(crate) fn matches_query(&self, query: &str) -> bool {
+        self.query == fold(query)
+    }
+
     pub fn current(&self) -> Option<&Matches> {
         self.rows
             .get(self.rows.partition_point(|r| r.indices.end <= self.active))

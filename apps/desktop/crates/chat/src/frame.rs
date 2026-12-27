@@ -1,4 +1,6 @@
 mod attachment;
+#[cfg(debug_assertions)]
+mod find;
 
 use crate::{BotState, ChatPane, composer, session::Detail};
 use anyhow::{Result, ensure};
@@ -195,7 +197,7 @@ impl ChatPane {
             "Could not load the chat composer."
         );
         let server = self.api.client.verified_server_id();
-        if !draft_session_ready(self.bot, self.detail.as_ref(), server)?
+        if !ordinary_session_ready(self.bot, self.detail.as_ref(), server)?
             || !self.composer_ready(cx)?
         {
             return Ok(false);
@@ -224,7 +226,7 @@ impl ChatPane {
     }
 }
 
-fn draft_session_ready(
+fn ordinary_session_ready(
     state: BotState,
     detail: Option<&Detail>,
     server: Option<&str>,
@@ -232,7 +234,7 @@ fn draft_session_ready(
     match state {
         BotState::Loading => return Ok(false),
         BotState::Ordinary => {}
-        BotState::Active | BotState::Archived => anyhow::bail!("Drafts require an ordinary chat."),
+        BotState::Active | BotState::Archived => anyhow::bail!("Expected an ordinary chat."),
     }
     let Some(detail) = detail else {
         return Ok(false);
@@ -260,7 +262,7 @@ mod tests {
             "promptQueue":[], "eventCursor":2
         }))
         .unwrap();
-        let ready = |state, detail| draft_session_ready(state, detail, Some("dev"));
+        let ready = |state, detail| ordinary_session_ready(state, detail, Some("dev"));
         assert!(!ready(BotState::Loading, Some(&detail)).unwrap());
         assert!(!ready(BotState::Ordinary, None).unwrap());
         assert!(ready(BotState::Ordinary, Some(&detail)).unwrap());
@@ -268,10 +270,10 @@ mod tests {
             assert!(ready(state, Some(&detail)).is_err());
         }
         for server in [None, Some("peer")] {
-            assert!(draft_session_ready(BotState::Ordinary, Some(&detail), server).is_err());
+            assert!(ordinary_session_ready(BotState::Ordinary, Some(&detail), server).is_err());
         }
         detail.session.is_archived = Some(true);
-        assert!(draft_session_ready(BotState::Ordinary, Some(&detail), Some("dev")).is_err());
+        assert!(ordinary_session_ready(BotState::Ordinary, Some(&detail), Some("dev")).is_err());
     }
 
     struct Field {

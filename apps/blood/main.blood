@@ -12,6 +12,7 @@ enum Msg {
     HideFileWarning
     HidePinWarning
     Commands { action: CommandAction }
+    Find { generation: u64, action: FindAction }
     Rename { action: RenameAction }
     ConfirmArchive
     ShowUpdates
@@ -78,6 +79,9 @@ enum Msg {
 }
 
 struct State {
+    find: FindPanel = FindPanel {}
+    find_icons: FindIcons = FindIcons {}
+    recent_finds: Vec<FindPanel> = []
     attachments: Attachments = Attachments {}
     lightbox: Lightbox = Lightbox {}
     colors: Palette = Palette {}
@@ -191,6 +195,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ArchiveWorkspace { id, generation } => {
             if generation == s.generation { begin_archive(mut s, id, false, s.commands.origin, mut cmds) }
         }
+        .Find { generation, action } => find_action(mut s, generation, move action, mut cmds)
         .Commands { action } => command_action(mut s, move action, mut cmds)
         .ToggleSidebar => toggle_sidebar(mut s)
         .ToggleFiles => toggle_files(mut s)
@@ -375,6 +380,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
                     if is_archive(s) {
                         archived_view(s, s.navigation.workspaces[index], main_width, mut v)
                     } else if s.tab is .Some(j) && viewing_file(s) {
+                        if find_open(s) { file_find_bar(s, main_width, mut v) }
                         document_view(s, s.navigation.workspaces[index].tabs[j], main_width, mut v)
                     } else if s.tab is .Some(j) && s.reader.wanted.is_empty() {
                         pane_details(s.navigation.workspaces[index].tabs[j], s, main_width, mut v)
@@ -398,6 +404,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     if !s.bots && !showing_picture(s) { document_close_key(s, mut v) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
     if s.menu == .Closed { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle }) }
+    find_shortcuts(s, mut v)
     archive_shortcut(s, mut v)
     if s.drawer == .Closed { navigation_keys(s, visible, mut v) }
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }

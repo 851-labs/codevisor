@@ -57,6 +57,11 @@ impl Matches {
         self.ranges.len()
     }
 
+    #[cfg(debug_assertions)]
+    pub(super) fn first(&self) -> Option<Range<usize>> {
+        self.ranges.first().map(expand)
+    }
+
     pub fn position(&self, selection: &Range<usize>) -> Option<usize> {
         let index = self
             .ranges

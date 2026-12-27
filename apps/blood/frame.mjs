@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path"
 
 import { frameVariants } from "../desktop/dev-variants.mjs"
 import { frameActions, sharedFlags, showsUpdates } from "./frame-actions.mjs"
+import { findFrame, validateFindCommand } from "./frame-find.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { selectModel } from "./model-selection.mjs"
 import { imagePacket } from "./picture-wire.mjs"
@@ -36,6 +37,7 @@ export const frameOptions = {
   attachment: { type: "string", multiple: true },
   effort: { type: "string" },
   "draft-stdin": { type: "boolean" },
+  "find-stdin": { type: "boolean", multiple: true },
   preview: { type: "boolean" },
   follow: { type: "string" },
   worked: { type: "string" },
@@ -52,6 +54,7 @@ export const frameOptions = {
 }
 
 export function frameWorktree(values) {
+  if (values["find-stdin"]) validateFindCommand(values)
   if (!values.variant) return { frame: values, reportUpdates: showsUpdates(values) }
 
   const { options, targets } = framePlan(values)
@@ -182,6 +185,8 @@ async function panelDetails(frame, open, root) {
 
 export async function frameData(values, navigation, open, input = process.stdin) {
   const frame = { navigation, ...frameDisplay(values), sidebar: !values["hide-sidebar"] }
+  if (values["find-stdin"]) return findFrame(values, frame, open, input)
+
   await frameActions(values, frame, open)
   if (
     values.info &&
@@ -382,6 +387,7 @@ async function publishStaged(staged, verify) {
 }
 
 export async function renderFrame(binary, cwd, values, navigation, { open, metal, verify }) {
+  if (values["find-stdin"]) validateFindCommand(values)
   if (values.palette || values.rename || values.archive || values.updates) {
     const tabs = process.argv.slice(2).filter((arg) => /^--tab(?:=|$)/.test(arg))
     if (tabs.length > 1) throw new Error("Choose one --tab for this dialog.")
@@ -427,11 +433,12 @@ async function frameInput(frame, image, metal) {
 }
 
 function renderNative(binary, cwd, mode, path, input, frame) {
+  const diagnostics = frame.find === undefined ? "inherit" : "ignore"
   const child = spawnSync(binary, [mode, path], {
     cwd,
     timeout: 90000,
     input,
-    stdio: ["pipe", "inherit", "inherit"]
+    stdio: ["pipe", diagnostics, diagnostics]
   })
   if (child.error) throw child.error
   if (child.status !== 0) throw new Error("Frame rendering failed with status " + child.status)

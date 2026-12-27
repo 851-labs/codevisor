@@ -1,11 +1,16 @@
+mod controls;
+
 use super::*;
-use desktop_ui::{ActionButton, column, muted, row};
+use controls::{Count, accessory, field, option_button, text_button};
+use desktop_ui::{ActionButton, Activate, column, material, muted, row};
 use gpui_component::{
-    Disableable, IconName, Sizable,
-    button::ButtonVariants,
-    input::{Enter, IndentInline, Input, OutdentInline},
+    Disableable, IconName,
+    input::{Enter, IndentInline, OutdentInline},
 };
 use gpui_kit_assets::IconName as I;
+
+const GAP: Pixels = px(8.);
+const INSET: Pixels = px(10.);
 
 #[derive(Clone, Copy)]
 enum OptionButton {
@@ -39,126 +44,78 @@ impl Source {
     }
 
     pub(in crate::editor) fn find_bar(&self, search: &Find, cx: &Context<Self>) -> Div {
-        let edit = self.editable(cx);
-        let any = self.has_matches(cx);
-        let count_width = if search.matches.as_ref().is_some_and(|hits| hits.len() > 999) {
-            px(122.)
-        } else {
-            px(88.)
-        };
-        let pos = self.editor.read(cx).selected_range();
-        let count = match &search.matches {
-            Some(hits) if hits.len() == 0 => "No matches".to_owned(),
-            Some(hits) => match hits.position(&pos) {
-                Some(index) => format!("{index}/{}", hits.len()),
-                None if hits.len() == 1 => "1 match".into(),
-                None => format!("{} matches", hits.len()),
-            },
-            None if search.running.is_some() => "Searching…".to_owned(),
-            None => String::new(),
-        };
-        let input = |state: &Entity<InputState>, title: &'static str| {
-            div()
-                .flex_1()
-                .min_w(px(100.))
-                .child(Input::new(state).small().aria_label(title))
-        };
-        let previous = ActionButton::new(
-            "find-previous",
-            cx.listener(|this, _, w, cx| this.find_step(true, w, cx)),
-        )
-        .icon(I::ChevronUp)
-        .accessibility_label("Previous match")
-        .tooltip("Previous match")
-        .ghost()
-        .compact()
-        .disabled(!any);
+        let editable = self.editable(cx);
+        let tint = if cx.theme().is_dark() { 0.055 } else { 0.035 };
+        let background = cx
+            .theme()
+            .background
+            .blend(material::label(cx).opacity(tint));
+        column()
+            .w_full()
+            .min_w_0()
+            .flex_none()
+            .gap(GAP)
+            .p(INSET)
+            .bg(background)
+            .capture_action(cx.listener(Self::find_enter))
+            .capture_action(cx.listener(|this, _: &IndentInline, w, cx| this.switch_field(w, cx)))
+            .capture_action(cx.listener(|this, _: &OutdentInline, w, cx| this.switch_field(w, cx)))
+            .child(self.query_row(search, editable, cx))
+            .when(editable && search.replace, |bar| {
+                bar.child(self.replacement_row(search, cx))
+            })
+            .when_some(search.error, |bar, error| bar.child(muted(error, cx)))
+    }
+
+    fn query_row(&self, search: &Find, editable: bool, cx: &Context<Self>) -> Div {
+        let count = search.match_count(&self.editor.read(cx).selected_range());
+        let options = search.query_options(self.can_step(cx), cx);
         let next = ActionButton::new(
             "find-next",
             cx.listener(|this, _, w, cx| this.find_step(false, w, cx)),
         )
-        .icon(I::ChevronDown)
-        .accessibility_label("Next match")
-        .tooltip("Next match")
-        .ghost()
-        .compact()
-        .disabled(!any);
+        .tooltip("Next match (↩)");
         let close = ActionButton::new(
             "close-find",
             cx.listener(|this, _, w, cx| this.dismiss_find(&Escape, w, cx)),
-        )
-        .icon(IconName::Close)
-        .accessibility_label("Close Find")
-        .tooltip("Close Find")
-        .ghost()
-        .compact();
-        column()
-            .w_full()
-            .flex_shrink_0()
-            .gap(px(4.))
-            .py(px(5.))
-            .px(px(8.))
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .capture_action(cx.listener(Self::find_enter))
-            .capture_action(cx.listener(|this, _: &IndentInline, w, cx| this.switch_field(w, cx)))
-            .capture_action(cx.listener(|this, _: &OutdentInline, w, cx| this.switch_field(w, cx)))
-            .child(
+        );
+
+        controls::line()
+            .when(editable, |line| line.child(search.disclosure(cx)))
+            .child(field(&search.query, "Find in file", move |width, cx| {
                 row()
-                    .w_full()
-                    .gap(px(4.))
-                    .flex_wrap()
-                    .child(input(&search.query, "Find in file"))
-                    .child(
-                        row()
-                            .gap(px(2.))
-                            .child(search.option(OptionButton::MatchCase, cx))
-                            .child(search.option(OptionButton::WholeWord, cx))
-                            .when(edit, |bar| {
-                                bar.child(search.option(OptionButton::Replace, cx))
-                            }),
-                    )
-                    .child(
-                        row()
-                            .gap(px(2.))
-                            .child(
-                                muted(count, cx)
-                                    .w(count_width)
-                                    .px(px(4.))
-                                    .text_center()
-                                    .text_size(px(11.)),
-                            )
-                            .child(previous)
-                            .child(next)
-                            .child(close),
-                    ),
+                    .flex_none()
+                    .children(count.map(|count| count.render(width, cx)))
+                    .child(options)
+            }))
+            .child(controls::navigation(next, close, cx))
+    }
+
+    fn replacement_row(&self, search: &Find, cx: &Context<Self>) -> Div {
+        let disabled = !self.has_matches(cx);
+        let replace = ActionButton::new(
+            "replace-one",
+            cx.listener(|this, _, w, cx| this.replace_matches(false, w, cx)),
+        );
+        let all = ActionButton::new(
+            "replace-every",
+            cx.listener(|this, _, w, cx| this.replace_matches(true, w, cx)),
+        )
+        .disabled(disabled);
+
+        controls::line()
+            .child(field(
+                &search.replacement,
+                "Replace with",
+                move |width, cx| controls::replace_all(all, width, cx),
+            ))
+            .child(
+                text_button(replace, "Replace", px(73.), cx)
+                    .disabled(disabled)
+                    .when(disabled, |b| {
+                        b.shadow_none().bg(material::label(cx).opacity(0.05))
+                    }),
             )
-            .when(edit && search.replace, |bar| {
-                bar.child(
-                    row()
-                        .w_full()
-                        .gap(px(4.))
-                        .flex_wrap()
-                        .child(input(&search.replacement, "Replace with"))
-                        .child(
-                            ActionButton::new(
-                                "replace-one",
-                                cx.listener(|this, _, w, cx| this.replace_matches(false, w, cx)),
-                            )
-                            .label("Replace")
-                            .disabled(!any),
-                        )
-                        .child(
-                            ActionButton::new(
-                                "replace-every",
-                                cx.listener(|this, _, w, cx| this.replace_matches(true, w, cx)),
-                            )
-                            .label("Replace All")
-                            .disabled(!any),
-                        ),
-                )
-            })
-            .when_some(search.error, |bar, error| bar.child(muted(error, cx)))
     }
 
     fn find_enter(&mut self, key: &Enter, window: &mut Window, cx: &mut Context<Self>) {
@@ -220,43 +177,46 @@ impl Source {
 }
 
 impl Find {
-    fn option(&self, target: OptionButton, cx: &Context<Source>) -> ActionButton {
-        let (id, label, icon, enabled) = match target {
-            OptionButton::MatchCase => (
-                "find-case",
-                "Match case",
-                IconName::CaseSensitive,
-                self.options.exact,
-            ),
-            OptionButton::WholeWord => (
-                "find-word",
-                "Whole word",
-                IconName::WholeWord,
-                self.options.word,
-            ),
-            OptionButton::Replace => (
-                "find-replace",
-                if self.replace {
-                    "Hide Replace"
-                } else {
-                    "Show Replace"
-                },
-                IconName::Replace,
-                self.replace,
-            ),
+    fn match_count(&self, selection: &Range<usize>) -> Option<Count> {
+        let Some(hits) = &self.matches else {
+            return self.running.as_ref().map(|_| Count::Searching);
         };
-        let button = ActionButton::new(
-            id,
-            cx.listener(move |this, _, win, cx| this.toggle_find(target, win, cx)),
+        let total = hits.len();
+        Some(match hits.position(selection) {
+            Some(index) => Count::Selected { index, total },
+            None => Count::Matches(total),
+        })
+    }
+
+    fn disclosure(&self, cx: &Context<Source>) -> Stateful<Div> {
+        controls::disclosure(self.replace, cx).on_activate(
+            cx.listener(|this, _, win, cx| this.toggle_find(OptionButton::Replace, win, cx)),
         )
-        .icon(icon)
-        .accessibility_label(label)
-        .tooltip(label)
-        .compact();
-        if enabled {
-            button.primary()
-        } else {
-            button.ghost()
-        }
+    }
+
+    fn query_options(&self, can_step: bool, cx: &Context<Source>) -> Div {
+        let toggle =
+            |target| cx.listener(move |this, _, win, cx| this.toggle_find(target, win, cx));
+        let previous = ActionButton::new(
+            "find-previous",
+            cx.listener(|this, _, w, cx| this.find_step(true, w, cx)),
+        )
+        .accessibility_label("Previous match")
+        .tooltip("Previous match (⇧↩)")
+        .disabled(!can_step)
+        .child(desktop_ui::system_icon("chevron.up", I::ChevronUp, 13).points(10));
+        row()
+            .flex_none()
+            .child(
+                option_button("find-case", "Match case", self.options.exact, cx)
+                    .child(desktop_ui::icon(IconName::CaseSensitive, 14.))
+                    .on_activate(toggle(OptionButton::MatchCase)),
+            )
+            .child(
+                option_button("find-word", "Whole word", self.options.word, cx)
+                    .child(desktop_ui::icon(IconName::WholeWord, 14.))
+                    .on_activate(toggle(OptionButton::WholeWord)),
+            )
+            .child(accessory(previous, cx).w(controls::ACCESSORY_SIZE))
     }
 }

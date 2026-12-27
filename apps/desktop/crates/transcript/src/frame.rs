@@ -296,6 +296,9 @@ fn activity<'a>(rows: &'a [Line], item: &str) -> Result<&'a Row> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(debug_assertions)]
+    mod find;
+
     use super::*;
     use crate::{
         api::Item,
@@ -329,18 +332,23 @@ mod tests {
         })
     }
 
+    fn app() -> TestAppContext {
+        let app = TestAppContext::single();
+        app.update(|cx| {
+            gpui_component::init(cx);
+            let defaults = include_str!("../../../dimensions.json");
+            cx.set_global(serde_json::from_str::<desktop_ui::Dimensions>(defaults).unwrap());
+        });
+        app
+    }
+
     #[test]
     fn archived_frames_wait_for_the_selected_sessions_loaded_and_visible_history() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
         let _guard = runtime.enter();
-        let mut app = TestAppContext::single();
-        app.update(|cx| {
-            gpui_component::init(cx);
-            let defaults = include_str!("../../../dimensions.json");
-            cx.set_global(serde_json::from_str::<desktop_ui::Dimensions>(defaults).unwrap());
-        });
+        let mut app = app();
         let session = "7267a7f6-83cf-485b-b134-e5c41b88da77";
         let client = worktree();
         let (view, cx) = app.add_window_view(|window, cx| {

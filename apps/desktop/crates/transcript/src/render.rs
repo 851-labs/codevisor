@@ -141,9 +141,6 @@ impl Render for TranscriptPane {
         if self.media.viewer.is_none() {
             root = root.children(self.transfer_error(cx));
         }
-        if self.search.open {
-            root = root.child(self.find_bar(cx));
-        }
         let mut area = self
             .selection_surface(cx)
             .child(list(self.list.clone(), cx.processor(Self::render_row)).size_full())
@@ -194,7 +191,20 @@ impl Render for TranscriptPane {
             );
         }
         area = area.children(self.selection_button(cx));
-        root.child(area.contain_text_selection("conversation"))
+        let area = area.contain_text_selection("conversation");
+        let conversation = if self.search.open {
+            column()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(area)
+                .child(self.find_bar(cx))
+                .into_any_element()
+        } else {
+            area.into_any_element()
+        };
+        root.child(conversation)
             .children(self.sign_in_banner(cx))
             .children(self.plugin_overlay(window, cx))
             .children(self.preview(window, cx))

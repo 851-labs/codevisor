@@ -1,0 +1,69 @@
+namespace codevisor
+
+fn source_port(route: str, line: u64) -> ui.Id {
+    let key = if line == 0 { route.clone() } else { "${route}-L${line}" }
+    content_id().child("main").child("document").child(key)
+}
+
+fn current_find_row(port: ui.Id, source: bool, hit: FindHit) -> ui.Id {
+    let row = port.index(hit.row)
+    if !source {
+        row = row.child("answer").child("body").index(hit.block)
+        row = match hit.role {
+            .List => row.child("item")
+            .Quote => row.child("quote")
+            .Fence => row.child("code").child("source").index(hit.part)
+            _ => row
+        }
+    }
+    row.child("marked").child("current")
+}
+
+fn first_visible(scene: ui.Scene<Msg>, port: ui.Id, top: f32, initial: u64) -> u64 {
+    let first = initial
+    let last = initial
+    while scene.rect_of(port.index(last)) is .Some(rect) && rect.y + rect.h <= top {
+        first = last + 1
+        last = initial + 2 * (last - initial) + 1
+    }
+    while first < last {
+        let mid = first + (last - first) / 2
+        if scene.rect_of(port.index(mid)) is .Some(rect) && rect.y + rect.h <= top { first = mid + 1 }
+        else { last = mid }
+    }
+    first
+}
+
+fn find_position(mut panel: FindPanel, scene: ui.Scene<Msg>, id: ui.Id, port: ui.Rect, y: f32, target: f32, bottom: f32) -> f32 {
+    if !panel.open || panel.dirty { return target }
+    if !panel.reveal || panel.current is .None { return target }
+    let .Some(index) = panel.current else { return target }
+    if index >= panel.hits.len() { return target }
+    let key = current_find_row(id, panel.source, panel.hits[index])
+    let .Some(row) = scene.rect_of(key) else { return target }
+    panel.reveal = false
+    let top = row.y - port.y
+    let inset = if panel.source { 0.0 } else { std.num.min(60.0, port.h / 2.0) }
+    if top < inset || top + row.h > port.h {
+        return std.num.clamp(y + top - (port.h - row.h) / 2.0, 0.0, bottom)
+    }
+    y
+}
+
+fn follow_source(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if !s.find.open || !s.find.source || !find_open(s) { return false }
+    let id = source_port(s.reader.wanted, s.reader.line)
+    let .Some(port) = scene.rect_of(id) else { return false }
+    if s.find.current is .None {
+        s.find.first = first_visible(scene, id, port.y, s.reader.line)
+        return false
+    }
+    if !s.find.reveal { return false }
+    let .Some(limits) = scene.scroll_range(port.x + port.w * 0.5, port.y + port.h * 0.5) else { return false }
+    if limits.key != id.bits { return false }
+    let y = scene.scroll_of(id)
+    let target = find_position(mut s.find, scene, id, port, y, y, limits.most)
+    if target == y || !scene.eph.scroll_by(id, target - y, limits.most, 0u64) { return false }
+    scene.invalidate()
+    true
+}

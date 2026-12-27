@@ -1,0 +1,165 @@
+namespace codevisor
+
+enum FindAction {
+    Open { replace: bool }
+    ToggleReplace
+    SwitchField { replacement: bool }
+    Edit { replacement: bool, change: ui.FieldChange }
+    Step { next: bool }
+    Dismiss
+}
+
+@derive(Copy) struct FindHit {
+    row: u64
+    block: u64 = 0
+    part: u64 = 0
+    role: Role = .Paragraph
+    span: FindRange
+}
+
+struct FindPanel {
+    route: str = ""
+    source: bool = false
+    open: bool = false
+    replace: bool = false
+    query: ui.TextField = ui.TextField {}
+    replacement: ui.TextField = ui.TextField {}
+    origin: ui.Id = ui.Id.none()
+    hits: Vec<FindHit> = []
+    current: Option<u64> = .None
+    anchor: Option<FindHit> = .None
+    reveal: bool = false
+    first: u64 = 0
+    dirty: bool = false
+}
+
+fn find_status(panel: FindPanel) -> str {
+    if panel.query.value.is_empty() { return "" }
+    if panel.hits.is_empty() { return "No results" }
+    let number = if panel.current is .Some(i) { i + 1 } else { 0u64 }
+    "${number} of ${panel.hits.len()}"
+}
+
+fn can_find(s: State) -> bool {
+    if s.bots || s.workspace is .None || s.reader.wanted.is_empty() || s.reader.superseded { return false }
+    let .Some(reply) = s.reader.reply else { return false }
+    if !reply.ok || reply.route != s.reader.wanted { return false }
+    if viewing_file(s) { return reply.document is .Some }
+    !reply.lines.is_empty() && reply.document is .None
+}
+
+fn find_open(s: State) -> bool {
+    s.find.open && s.find.route == s.reader.wanted && can_find(s) && s.find.source == viewing_file(s) && !previewing(s)
+}
+
+fn find_command(s: State, mut items: Vec<CommandChoice>) {
+    if !can_find(s) { return }
+    items.push(CommandChoice {
+        group: "Find", title: if viewing_file(s) { "Find in File…" } else { "Find in Chat…" }
+        glyph: "magnifyingglass", keys: "⌘F", target: .Find, route: s.reader.wanted.clone()
+    })
+}
+
+fn find_shortcuts(s: State, mut v: ui.View<Msg>) {
+    if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !can_find(s) { return }
+    let generation = s.generation
+    let command = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'f' }, command, .Find { generation, action: .Open { replace: false } })
+    if viewing_file(s) {
+        v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .Find { generation, action: .Open { replace: true } })
+    }
+    v.key(.Char { ch: 'g' }, command, .Find { generation, action: .Step { next: true } })
+    v.key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, .Find { generation, action: .Step { next: false } })
+}
+
+fn switch_find(mut s: State) {
+    if s.find.route == s.reader.wanted && s.find.source == viewing_file(s) && !s.bots {
+        s.find.dirty = s.find.open
+        s.find.origin = ui.Id.none()
+        return
+    }
+    let old = std.mem.replace(mut s.find, FindPanel {})
+    if !old.route.is_empty() {
+        old.hits = []
+        old.reveal = false
+        old.origin = ui.Id.none()
+        old.dirty = old.open
+        if s.recent_finds.len() >= 16 { s.recent_finds.drop_front(1) }
+        s.recent_finds.push(move old)
+    }
+    if s.reader.wanted.is_empty() || s.bots { return }
+    let source = viewing_file(s)
+    for i in 0..s.recent_finds.len() {
+        if s.recent_finds[i].route == s.reader.wanted && s.recent_finds[i].source == source {
+            s.find = s.recent_finds.remove(i) ?? FindPanel {}
+            return
+        }
+    }
+}
+
+fn open_find(mut s: State, replace: bool, origin: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if s.menu != .Closed || s.drawer != .Closed || showing_picture(s) || !can_find(s) { return }
+    let source = viewing_file(s)
+    if previewing(s) {
+        let id = s.reader.wanted.clone()
+        toggle_preview(mut s, id)
+    }
+    if s.find.route != s.reader.wanted || s.find.source != source {
+        s.find = FindPanel { route: s.reader.wanted.clone(), source, first: s.find.first }
+    }
+    if !s.find.open { s.find.origin = origin }
+    s.focus_launch = .None
+    s.find.open = true
+    if source && replace { s.find.replace = true }
+    s.find.query.select_all()
+    refresh_find(mut s, false)
+    cmds.focus(find_field(source))
+}
+
+fn find_action(mut s: State, generation: u64, move action: FindAction, mut cmds: ui.Cmds<Msg>) {
+    if s.generation != generation || s.menu != .Closed || s.drawer != .Closed || showing_picture(s) { return }
+    if action is .Open { replace } {
+        open_find(mut s, replace, s.commands.origin, mut cmds)
+        return
+    }
+    if !find_open(s) {
+        if action is .Step { open_find(mut s, false, s.commands.origin, mut cmds) }
+        return
+    }
+    match move action {
+        .Open { .. } => {}
+        .Dismiss => {
+            s.find.open = false
+            s.find.reveal = false
+            s.find.hits.clear()
+            s.find.current = .None
+            restore_command_focus(s, s.find.origin, true, mut cmds)
+        }
+        .Edit { replacement, change } => {
+            if replacement {
+                if s.find.source && s.find.replace { let _ = s.find.replacement.apply_change(change) }
+            } else {
+                let before = s.find.query.value.clone()
+                let _ = s.find.query.apply_change(change)
+                if before != s.find.query.value { refresh_find(mut s, true) }
+            }
+        }
+        .SwitchField { replacement } => {
+            if s.find.source && s.find.replace && s.find.query.marked_line.is_empty() && s.find.replacement.marked_line.is_empty() {
+                cmds.focus(if replacement { replacement_field() } else { find_field(true) })
+            }
+        }
+        .ToggleReplace => {
+            if !s.find.source { return }
+            s.find.replace = !s.find.replace
+            cmds.focus(find_field(true))
+        }
+        .Step { next } => {
+            if !s.find.query.marked_line.is_empty() || !s.find.replacement.marked_line.is_empty() { return }
+            if s.find.dirty { refresh_find(mut s, false) }
+            step_find(mut s.find, next)
+            if s.find.source && s.find.reveal { s.reader.line = 0 }
+            cmds.focus(find_field(s.find.source))
+        }
+    }
+}

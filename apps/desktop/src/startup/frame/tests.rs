@@ -1,4 +1,5 @@
 mod archive;
+mod find;
 mod info;
 mod palette;
 mod parameters;

@@ -1,4 +1,4 @@
-use super::{Desk, Frame};
+use super::{Desk, Frame, MAX_FIND_BYTES};
 use anyhow::{Context as _, Result, ensure};
 use desktop_projects::ProjectDirectory;
 use same_file::Handle;
@@ -63,7 +63,11 @@ impl Frame {
     }
 
     pub(super) fn opens_desk_overlay(&self) -> bool {
-        self.palette || self.rename
+        self.palette || self.rename || self.wants_find()
+    }
+
+    pub(crate) fn wants_find(&self) -> bool {
+        self.find.is_some()
     }
 
     pub(crate) fn wants_picker(&self) -> bool {
@@ -71,6 +75,9 @@ impl Frame {
     }
 
     pub(super) fn validate_controls(&self) -> Result<()> {
+        if let Some(query) = &self.find {
+            self.validate_find(query)?;
+        }
         self.validate_new_chat()?;
         if self.projects {
             ensure!(
@@ -108,6 +115,30 @@ impl Frame {
         }
         self.validate_bots()?;
         self.validate_panels()
+    }
+
+    fn validate_find(&self, query: &str) -> Result<()> {
+        let one_tab = self.tab.is_some() != self.file.is_some();
+        ensure!(
+            one_tab
+                && self.plain_view()
+                && !self.bots
+                && self.archive.is_none()
+                && !self.palette
+                && !self.rename
+                && self.project.is_none()
+                && self.launch.is_none(),
+            "--find-stdin requires one plain local chat or file tab."
+        );
+        let nonblank = query.chars().any(|c| !c.is_whitespace() && c != '\u{feff}');
+        let single_line = !query
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'));
+        ensure!(
+            (1..=MAX_FIND_BYTES).contains(&query.len()) && nonblank && single_line,
+            "--find-stdin needs 1 to {MAX_FIND_BYTES} bytes of nonblank single-line UTF-8 text without controls."
+        );
+        Ok(())
     }
 
     fn validate_new_chat(&self) -> Result<()> {

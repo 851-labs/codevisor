@@ -1,4 +1,4 @@
-use super::{FRAME_STEP, Frame, frame_delay};
+use super::{FRAME_STEP, Frame, FrameFind, frame_delay};
 use crate::desk::{Desk, DeskEvent};
 use anyhow::{Result, ensure};
 use desktop_bots::{BotAttentionChange, BotEvent, BotListUpdate};
@@ -40,6 +40,7 @@ impl FrameWork {
 }
 
 pub(crate) enum FrameOverlay {
+    Find(FrameFind),
     Palette(FramePalette),
     Rename(FrameRename),
 }

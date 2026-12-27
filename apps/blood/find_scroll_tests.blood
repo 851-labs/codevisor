@@ -1,0 +1,151 @@
+namespace codevisor
+
+priv fn expect_visible(panel: FindPanel, scene: ui.Scene<Msg>, port: ui.Id) {
+    let .Some(index) = panel.current else { assert false; return }
+    let key = current_find_row(port, panel.source, panel.hits[index])
+    let .Some(found) = scene.rect_of(key) else { assert false; return }
+    let .Some(frame) = scene.rect_of(port) else { assert false; return }
+    assert found.y >= frame.y && found.y + found.h <= frame.y + frame.h
+    assert !panel.reveal
+}
+
+test "a wrapped source match scrolls to the exact visible line without locking the wheel" {
+    let source = std.text.repeat("intro\n", 12)
+    source.push(std.text.repeat("text 👩🏽‍💻 ", 160))
+    source.push("ENDNOTE")
+    source.push(std.text.repeat("\nend", 22))
+    let s = find_file_fixture(source)
+    let id = source_port("file:notes", 0)
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(420.0, 380.0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert open_frame_find(mut s, mut scene, "endnote")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert follow_source(mut s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let y = scene.scroll_of(id)
+    assert y > 300.0 && find_presented(s, scene, "endnote")
+    expect_visible(s.find, scene, id)
+    scene.input_with(mut s, .Wheel { x: 145.0, y: 157.0, dy: -88.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert !follow_source(mut s, mut scene)
+    assert scene.scroll_of(id) < y
+    assert s.reader.reply is .Some(reply) && reply.document is .Some(value) && value == source
+}
+
+test "Find can reveal lines hidden above a file link without reopening the document" {
+    let text = std.text.repeat("nothing\n", 68)
+    let s = find_file_fixture("TARGET\n${text}footer")
+    s.reader.line = 68
+    find_query(mut s, "target")
+    assert s.reader.line == 68
+    let next = Msg.Find { generation: s.generation, action: .Step { next: true } }
+    let _ = on(mut s, move next, ui.Cmds.new<Msg>())
+    assert s.reader.line == 0
+    assert s.find.current == .Some(0) && s.find.reveal && s.reader.wanted == "file:notes"
+}
+
+test "finding a word in a long answer targets its visual line inside the virtualized history" {
+    let long = std.text.repeat("lots of small words ", 150)
+    let s = find_chat_fixture("${long}later **needle** [found](readme.md)\n\n${long}")
+    let id = history_id("chat")
+    let r = Reading {}
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(470.0, 410.0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert follow_history(mut r, mut s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let bottom = scene.scroll_of(id)
+    assert bottom > 750.0
+    assert open_frame_find(mut s, mut scene, "needle found")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert follow_history(mut r, mut s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    expect_visible(s.find, scene, id)
+    assert find_presented(s, scene, "needle found")
+    assert scene.scroll_of(id) > 200.0 && scene.scroll_of(id) < bottom - 200.0
+    assert !follow_history(mut r, mut s, mut scene)
+}
+
+test "a fenced code line and a quote have separate match addresses in one response" {
+    let rows = std.text.repeat("let entry = 42\n", 76)
+    let s = find_chat_fixture("> first needle\n\n```rust\n${rows}let needle = 33;\n```\n\n- another needle")
+    let id = history_id("chat")
+    let r = Reading {}
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(512.0, 480.0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert open_frame_find(mut s, mut scene, "needle")
+    assert s.find.hits.len() == 3
+    for role in [Role.Quote, Role.Fence, Role.List, Role.Quote] {
+        let .Some(i) = s.find.current else { assert false; return }
+        assert s.find.hits[i].role == role
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let _ = follow_history(mut r, mut s, mut scene)
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        expect_visible(s.find, scene, id)
+        step_find(mut s.find, true)
+        scene.invalidate()
+    }
+}
+
+test "opening chat Find does not displace a short prompt or cause a spurious match" {
+    let s = find_chat_fixture("One paragraph.")
+    let scene = ui.Scene.new<Msg>(1010.0, 820.0)
+    let host = ui.FakeShell {}
+    let row = history_id("chat").index(0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(before) = scene.rect_of(row) else { assert false; return }
+    assert open_frame_find(mut s, mut scene, "missing")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(after) = scene.rect_of(row) else { assert false; return }
+    assert before.y == after.y && before.h == after.h
+    let .Some(bar) = scene.rect_of(content_id().child("main").child("messages").child("find").child("bar")) else { assert false; return }
+    assert bar.w == 340.0 && bar.h == 36.0 && bar.x == 654.0 && bar.y == 64.0
+    assert find_status(s.find) == "No results" && find_presented(s, scene, "missing")
+}
+
+test "file Find fits the regular and expanded bars without moving the gutter horizontally" {
+    let s = find_file_fixture("Alpha")
+    let scene = ui.Scene.new<Msg>(1010.0, 820.0)
+    let host = ui.FakeShell {}
+    let line = source_port("file:notes", 0).index(0).child("number")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(before) = scene.rect_of(line) else { assert false; return }
+    assert open_frame_find(mut s, mut scene, "title")
+    for expanded in [false, true] {
+        s.find.replace = expanded
+        scene.invalidate()
+        let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+        let .Some(field) = scene.rect_of(find_field(true)) else { assert false; return }
+        let .Some(after) = scene.rect_of(line) else { assert false; return }
+        assert field.h == 24.0 && field.y == 62.0
+        assert field.w == (if expanded { 834.0 } else { 840.0 })
+        assert after.x == before.x && after.y == before.y + (if expanded { 76.0 } else { 44.0 })
+    }
+}
+
+test "expanded file Find lets the keyboard move between fields without escaping the form" {
+    let s = find_file_fixture("abc")
+    let scene = ui.Scene.new<Msg>(640.0, 480.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let action = FindAction.Open { replace: true }
+    ui.dispatch_with(mut scene, mut s, .Find { generation: s.generation, action: move action }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.focused() == find_field(true)
+    scene.input_with(mut s, .Key { key: .Tab }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.focused() == replacement_field()
+    scene.input_with(mut s, .Key { key: .Tab, mods: ui.Mods { shift: true } }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.focused() == find_field(true)
+    assert composition_blocks(.Find { generation: s.generation, action: .SwitchField { replacement: true } })
+}
+
+test "a query starting at a soft wrap has exactly one destination on the next visible line" {
+    let marks: Vec<FindMark> = [FindMark { span: FindRange { start: 9, end: 20 }, current: true }]
+    assert !current_row(marks, 0, 9)
+    assert current_row(marks, 9, 16)
+    assert !current_row(marks, 16, 21)
+}

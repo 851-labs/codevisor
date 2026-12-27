@@ -43,11 +43,12 @@ fn SectionIcons.current(icons: SectionIcons, scale: u64, dark: bool) -> bool {
 }
 
 fn prepare_panel_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    let find = prepare_find_icons(mut s, mut window)
     let projects = prepare_picker_icons(mut s, mut window)
     let commands = prepare_command_images(mut s, mut window)
     let sidebar = prepare_sidebar_icons(mut s, mut window)
     let bots = prepare_bot_images(mut s, mut window)
-    prepare_section_icons(mut s, mut window) || sidebar || bots || commands || projects
+    prepare_section_icons(mut s, mut window) || sidebar || bots || commands || projects || find
 }
 
 fn prepare_section_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {

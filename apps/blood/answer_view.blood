@@ -1,6 +1,6 @@
 namespace codevisor
 
-fn answer(s: State, mut v: ui.View<Msg>, source: str, width: f32, route: str, owner: ui.Id) {
+fn answer(s: State, mut v: ui.View<Msg>, source: str, width: f32, route: str, owner: ui.Id, row: Option<u64>) {
     let blocks = answer_blocks(source)
     v.col("body", ui.Box {}) { mut v =>
         let list_index = 0u64
@@ -10,18 +10,19 @@ fn answer(s: State, mut v: ui.View<Msg>, source: str, width: f32, route: str, ow
             } else if blocks[i].kind is .Heading { 1.0 } else { 0.0 }
             list_index = if blocks[i].kind is .List { list_index + 1 } else { 0 }
             v.col_ix(i, ui.Box { pad: ui.Insets { top } }) { mut v =>
-                answer_block(s, mut v, blocks[i], width, route, owner, i)
+                answer_block(s, mut v, blocks[i], width, route, owner, i, row)
             }
         }
     }
 }
 
-fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, route: str, owner: ui.Id, index: u64) {
+fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, route: str, owner: ui.Id, index: u64, row: Option<u64>) {
     let colors = s.colors
+    let marks = if block.kind is .Fence { Vec.new<FindMark>() } else { find_marks(s.find, row, index, 0) }
     match block.kind {
         .Fence => {
             let target = FenceTarget { owner, block: owner.index(index).child(block.text) }
-            code_panel(colors, mut v, block, width, target, copied_index(s.copies, target) is .Some)
+            code_panel(colors, mut v, block, width, target, copied_index(s.copies, target) is .Some, s.find, row, index)
         }
         .Rule => hairline(colors, mut v)
         .List => {
@@ -30,17 +31,17 @@ fn answer_block(s: State, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, r
             let column = std.num.max(18.0, v.measure_text(block.label, marker))
             v.row("item", ui.Box { gap: 6.0 }) { mut v =>
                 v.text_box("mark", block.label, .Fixed(column), .Fixed(20.0), style)
-                rich_line(colors, mut v, block.text, width - column - 6.0, .Paragraph, 0, route)
+                rich_line(colors, mut v, block.text, width - column - 6.0, .Paragraph, 0, route, marks)
             }
         }
         .Quote => {
             let rail = v.style(ui.Style { bg: .Some(ink(colors.quote_edge)) })
             v.row("quote", ui.Box { gap: 10.0 }) { mut v =>
                 v.rect("rail", ui.Box { w: .Fixed(2.0), h: .Fill, style: rail })
-                rich_line(colors, mut v, block.text, width - 12.0, .Quote, 0, route)
+                rich_line(colors, mut v, block.text, width - 12.0, .Quote, 0, route, marks)
             }
         }
-        _ => rich_line(colors, mut v, block.text, width, block.kind, block.level, route)
+        _ => rich_line(colors, mut v, block.text, width, block.kind, block.level, route, marks)
     }
 }
 
@@ -49,7 +50,7 @@ fn hairline(colors: Palette, mut v: ui.View<Msg>) {
     v.rect("divider", ui.Box { h: .Fixed(1.0), style })
 }
 
-fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, target: FenceTarget, copied: bool) {
+fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f32, target: FenceTarget, copied: bool, search: FindPanel, row: Option<u64>, index: u64) {
     let panel = v.style(ui.Style { bg: .Some(ink(colors.code)), radius: 8.0, clip_children: true })
     v.col("code", ui.Box { style: panel }) { mut v =>
         let pad = ui.Insets.xy(12.0, 0.0)
@@ -68,7 +69,8 @@ fn code_panel(colors: Palette, mut v: ui.View<Msg>, block: AnswerBlock, width: f
             for i in 0..lines.len() {
                 v.col_ix(i, ui.Box {}) { mut v =>
                     let spans = code_runs(lines[i], block.label)
-                    styled_line(colors, mut v, lines[i], spans, width - 20.0, .Fence, 0, "")
+                    let marks = find_marks(search, row, index, i)
+                    styled_line(colors, mut v, lines[i], spans, width - 20.0, .Fence, 0, "", marks)
                 }
             }
         }

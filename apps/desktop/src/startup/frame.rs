@@ -1,4 +1,5 @@
 mod controls;
+mod find;
 mod settle;
 mod variants;
 
@@ -13,6 +14,7 @@ use desktop_core::{Client, navigation::Navigation, sync::verified_navigation};
 use desktop_inspector::InspectorTab;
 use desktop_notifications::ChatNotificationManager;
 use desktop_projects::ProjectPicker;
+pub(crate) use find::FrameFind;
 use gpui::{AppContext as _, HeadlessAppContext, px, size};
 use gpui_component::Root;
 use serde::Deserialize;
@@ -29,6 +31,7 @@ use tokio::runtime::{Builder, Runtime};
 
 const FRAME_STEP: Duration = Duration::from_millis(32);
 const MAX_FRAME_BYTES: usize = 8 * 1024;
+const MAX_FIND_BYTES: usize = 512;
 const MAX_DRAFT_BYTES: usize = 16 * 1024;
 const MAX_REQUEST_BYTES: usize = MAX_FRAME_BYTES + 6 * MAX_DRAFT_BYTES;
 
@@ -82,8 +85,10 @@ pub(crate) struct Frame {
     #[serde(default)]
     pub lightbox: bool,
     pub launch: Option<LaunchChoice>,
-    #[serde(default, deserialize_with = "draft_text")]
+    #[serde(default, deserialize_with = "input_text")]
     draft: Option<String>,
+    #[serde(default, deserialize_with = "input_text")]
+    find: Option<String>,
     #[serde(default)]
     pub preview: bool,
     pub worked: Option<uuid::Uuid>,
@@ -130,7 +135,7 @@ fn frame_delay(ready: bool, elapsed: Duration) -> Duration {
     }
 }
 
-fn draft_text<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+fn input_text<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
     String::deserialize(input).map(Some)
 }
 

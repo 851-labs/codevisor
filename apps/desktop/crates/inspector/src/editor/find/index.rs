@@ -24,9 +24,11 @@ impl Request {
         options: Options,
     ) -> bool {
         indexed.is_some_and(|active| Arc::ptr_eq(active, self))
-            && editor == &self.text
-            && self.query.as_ref() == query
-            && self.options == options
+            && self.matches(editor, query, options)
+    }
+
+    pub(super) fn matches(&self, editor: &Rope, query: &str, options: Options) -> bool {
+        editor == &self.text && self.query.as_ref() == query && self.options == options
     }
 }
 
