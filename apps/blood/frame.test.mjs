@@ -80,6 +80,13 @@ test("a frame opens activity only when the chosen reply offers it", async () => 
   await assert.rejects(frameData({ ...opts, worked: "another" }, navigation, open))
   assert.deepEqual(routes, [tab.id])
   await assert.rejects(frameData({ ...opts, follow: "guide.md" }, navigation, assert.fail))
+  await assert.rejects(frameData({ ...values, tools: true }, navigation, assert.fail))
+  await assert.rejects(frameData({ ...opts, tools: true }, navigation, open), /no grouped tools/)
+  const expanded = await frameData({ ...opts, tools: true }, navigation, (route) => ({
+    ...open(route),
+    steps: [{ labels: [{ text: "Read the example skill" }] }]
+  }))
+  assert.equal(expanded.tools, true)
 })
 
 test("invalid dimensions and incomplete inspector options fail before reading", async () => {

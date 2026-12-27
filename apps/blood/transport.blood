@@ -5,6 +5,9 @@ namespace codevisor
     seconds: i64 = -1
     text: str
     detail: str = ""
+    message: str = ""
+    quotes: Vec<QuoteMark> = []
+    apps: Vec<PluginLabel> = []
 }
 
 @derive(std.Json) struct Reply {
@@ -56,15 +59,27 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
     scope {
         let worker = fork { receive(requests, replies) }
         let host = window.host_handle()
-        window.run_with(mut scene, mut state, 16, draw, |mut s, move m, move cmds| {
-            if m is .CopyCode { text } && !text.is_empty() {
-                let _ = ui.engine.host_clipboard_write(host, text)
+        let reading = Reading {}
+        let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+        let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
+        while window.is_open() {
+            let kind = draw_page(mut reading, state, mut scene, mut window)
+            let active = scene.wants_frame()
+            if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
+                let _ = window.present(mut scene, kind, active)
             }
-            let tick = m is .Poll
-            let next = on(mut s, move m, move cmds)
-            read_views(mut s, requests, replies, tick, mut next)
-            move next
-        })
+            let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
+            let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
+                if m is .CopyCode { text } && !text.is_empty() {
+                    let _ = ui.engine.host_clipboard_write(host, text)
+                }
+                let tick = m is .Poll
+                let next = on(mut s, move m, move cmds)
+                read_views(mut s, requests, replies, tick, mut next)
+                move next
+            })
+            if !alive { break }
+        }
         requests.close()
         replies.close()
         let _ = std.tasks.Task.join_ok(move worker)
@@ -108,6 +123,7 @@ fn request(mut s: State) {
     let pending = s.activity.read.pending
     s.activity = Activity { read: Reader { pending, superseded: pending } }
     s.link_target = ""
+    s.highlight = .None
     s.reader.line = 0
     s.reader.superseded = s.reader.pending
     s.reader.wanted = ""

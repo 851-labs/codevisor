@@ -1,0 +1,60 @@
+namespace codevisor
+
+test "opening follows new replies until the reader moves away" {
+    let r = Reading {}
+    assert position(mut r, "chat", 0.0, 400.0) == 400.0
+    assert position(mut r, "chat", 400.0, 580.0) == 580.0
+    assert position(mut r, "chat", 130.0, 580.0) == 130.0
+    assert position(mut r, "chat", 130.0, 760.0) == 130.0
+    assert position(mut r, "chat", 760.0, 760.0) == 760.0
+    assert position(mut r, "chat", 760.0, 900.0) == 900.0
+}
+
+test "independent chat positions survive switching and stay bounded" {
+    let r = Reading {}
+    let _ = position(mut r, "first", 0.0, 80.0)
+    let _ = position(mut r, "first", 25.0, 80.0)
+    assert position(mut r, "second", 0.0, 80.0) == 80.0
+    assert position(mut r, "first", 0.0, 120.0) == 25.0
+    r.visible = false
+    assert position(mut r, "first", 0.0, 120.0) == 25.0
+    assert position(mut r, "second", 0.0, 120.0) == 120.0
+    for i in 0..16 { let _ = position(mut r, "page-${i}", 0.0, 42.0) }
+    assert r.pages.len() == 16
+    assert position(mut r, "first", 0.0, 60.0) == 60.0
+}
+
+priv fn long_chat() -> State {
+    let tab = Tab { id: "chat", title: "Chat" }
+    let ws = Workspace { id: "w", name: "Work", project: "Garden", home: .Some(move tab) }
+    let s = State { sidebar: false, navigation: Navigation { workspaces: [move ws] } }
+    let lines = Vec.new<Line>()
+    for i in 0..12 {
+        lines.push(Line { user: true, text: "Question ${i}" })
+        lines.push(Line { user: false, text: "Answer ${i}" })
+    }
+    assert place_page(mut s, Reply { route: "chat", ok: true, lines: move lines })
+    move s
+}
+
+test "the live scroll container exposes the last answer without trapping the mouse wheel" {
+    let s = long_chat()
+    let r = Reading {}
+    let id = history_id("chat")
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(720.0, 510.0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert follow_history(mut r, s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let .Some(port) = scene.rect_of(id) else { assert false; return }
+    let .Some(last) = scene.rect_of(id.index(23)) else { assert false; return }
+    assert last.y >= port.y && last.y + last.h <= port.y + port.h
+    let end = scene.scroll_of(id)
+    assert end > 0.0 && !follow_history(mut r, s, mut scene)
+    scene.input_with(mut s, .Wheel { x: 300.0, y: 132.0, dy: -80.0 }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.scroll_of(id) < end
+    assert !follow_history(mut r, s, mut scene)
+    s.reader.wanted = "other"
+    assert !follow_history(mut r, s, mut scene) && !r.visible
+}

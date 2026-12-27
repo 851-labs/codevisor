@@ -66,9 +66,50 @@ test("the read-only view receives settled user and final answer text only", () =
     ]
   }
   assert.deepEqual(conversation(session, page).lines, [
-    { text: "“View checked” Reply", user: true, seconds: -1 },
+    {
+      text: "“View checked” Reply",
+      user: true,
+      seconds: -1,
+      quotes: [{ start: 0, end: 18, label: "View checked" }]
+    },
     { text: "Hello", user: false, seconds: 7 }
   ])
+})
+
+function quotesFor(items) {
+  return conversation(session, { session, items }).lines.find((x) => x.quotes)?.quotes
+}
+
+test("quote targets bind only to a unique earlier visible message with the same role", () => {
+  const id = "79e4d51c-ffc4-499e-aa84-7c76a899d81e"
+  const original = { ...message, id, text: "A & B" }
+  const quote =
+    '<codevisor-quote role="assistant" message="' +
+    id.toUpperCase() +
+    '">A &amp; B</codevisor-quote>'
+  const reply = { ...message, role: "user", text: "🌿 " + quote + " then " + quote }
+  const badges = quotesFor([original, reply])
+  assert.equal(badges.length, 2)
+  const bytes = Buffer.from("🌿 “A & B” then “A & B”")
+  for (const badge of badges) {
+    assert.equal(badge.label, "A & B")
+    assert.equal(badge.source, id)
+    assert.equal(bytes.subarray(badge.start, badge.end).toString(), "“A & B”")
+  }
+  for (const items of [
+    [reply, original],
+    [original, reply, original],
+    [{ ...original, role: "user" }, reply],
+    [{ ...original, phase: "analysis" }, reply]
+  ]) {
+    assert.equal(quotesFor(items)[0].source, undefined)
+  }
+  for (const text of [
+    quote.replace(id.toUpperCase(), "-".repeat(36)),
+    quote.replace("A &amp; B", "  ")
+  ]) {
+    assert.equal(conversation(session, { session, items: [{ ...reply, text }] }).lines.length, 0)
+  }
 })
 
 test("keep the newest page in order within the text budget", () => {
@@ -80,6 +121,34 @@ test("keep the newest page in order within the text budget", () => {
   assert.equal(reply.lines.length, 8)
   assert.equal(reply.lines[0].text, items[56].text)
   assert.equal(reply.lines.at(-1).text, items[63].text)
+})
+
+test("plugin previews expose only unique public display labels", () => {
+  const app = {
+    viewId: "view",
+    serverId: "test",
+    machineId: "local",
+    resourceUri: "ui://private/hidden",
+    serverName: "Events",
+    toolName: "show_events"
+  }
+  const apps = [
+    app,
+    app,
+    { ...app, viewId: "b", resourceUri: "file:/path" },
+    { ...app, viewId: "c", serverName: "bad\nlabel" },
+    null
+  ]
+  const page = conversation(session, {
+    session,
+    items: [
+      { ...message, apps },
+      { ...message, role: "user", apps }
+    ]
+  })
+  assert.deepEqual(page.lines[0].apps, [{ title: "Events", tool: "show_events" }])
+  assert.equal(page.lines[1].apps, undefined)
+  assert.equal(JSON.stringify(page).includes("private/hidden"), false)
 })
 
 test("session labels reflect the latest option snapshot and omit unrelated settings", () => {

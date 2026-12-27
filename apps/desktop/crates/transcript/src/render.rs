@@ -37,6 +37,18 @@ fn message_gap(row: &Row, cx: &gpui::App) -> f32 {
     spacing + crate::markdown::line_inset(metrics.line_height) * 2.
 }
 
+pub(crate) fn bottom_clearance(last: Option<&Kind>, conversation: bool) -> f32 {
+    if !conversation && matches!(last, Some(Kind::Fragment(..))) {
+        let response_spacing = 14.;
+        let epilogue_height = 1.;
+        let footer_spacing = 20.;
+        let reading_margin = 24.;
+        response_spacing + epilogue_height + footer_spacing + reading_margin
+    } else {
+        28.
+    }
+}
+
 impl Render for TranscriptPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.restore_find(window, cx);
@@ -242,7 +254,12 @@ impl TranscriptPane {
             .justify_center()
             .px(px(24.))
             .pt(px(if index == 0 { 28. } else { gap }))
-            .when(index + 1 == self.rows.len(), |d| d.pb(px(28.)))
+            .when(index + 1 == self.rows.len(), |d| {
+                d.pb(px(bottom_clearance(
+                    r.message().map(|row| &row.kind),
+                    self.conversation.is_some() || self.bot_thread.is_reader(),
+                )))
+            })
             .child(content.child(body))
             .into_any_element()
     }

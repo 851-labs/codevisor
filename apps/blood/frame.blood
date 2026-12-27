@@ -5,6 +5,7 @@ namespace codevisor
     metal: str = ""
     page: Option<Reply> = .None
     activity: Option<Reply> = .None
+    tools: bool = false
     follow: str = ""
     file: Option<Reply> = .None
     folder: Option<Reply> = .None
@@ -49,6 +50,11 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         if s.activity.read.wanted != activity.route { return false }
         s.activity.read.reply = .Some(activity.clone())
         finish_activity(mut s.activity)
+        if frame.tools {
+            for i in 0..activity.steps.len() {
+                toggle_tools(mut s.activity, activity.route, i)
+            }
+        }
     }
     if !frame.follow.is_empty() {
         let .Some(file) = frame.file else { return false }
@@ -93,7 +99,8 @@ fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost, std.s
     let state = initial(mut window, frame.navigation.clone(), .Offline)
     if !prepare_frame(mut state, frame) { return 3u8 }
     let scene = ui.Scene.new<Msg>(width, height)
-    let kind = scene.step_host_with(state, mut window, draw)
+    let reading = Reading {}
+    let kind = draw_page(mut reading, state, mut scene, mut window)
     let _ = window.present_offscreen(mut scene, kind, false)
     if !window.screenshot(path) { return 4u8 }
     0u8

@@ -64,6 +64,10 @@ fn short_response_has_a_duration_even_without_details() {
     assert_eq!(rows[1].gap, 20.);
     assert_eq!(rows[2].gap, 12.);
     assert_eq!(rows[2].text(), Some("**Desktop ready**"));
+    assert_eq!(render::bottom_clearance(Some(&rows[2].kind), false), 59.);
+    assert_eq!(render::bottom_clearance(Some(&rows[2].kind), true), 28.);
+    assert_eq!(render::bottom_clearance(Some(&rows[0].kind), false), 28.);
+    assert_eq!(render::bottom_clearance(None, false), 28.);
 }
 
 #[test]

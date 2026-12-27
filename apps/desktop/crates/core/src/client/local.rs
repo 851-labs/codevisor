@@ -85,6 +85,10 @@ pub(super) fn event_subscription(path: &str) -> bool {
 }
 
 impl Client {
+    pub fn is_worktree_preview(&self) -> bool {
+        self.0.read_only
+    }
+
     pub fn read_only_worktree(port: u16, pid: u32, boot_id: String) -> Result<Self> {
         let mut client = Self::worktree(port, pid, boot_id)?;
         std::sync::Arc::get_mut(&mut client.0)
@@ -195,6 +199,31 @@ mod tests {
         assert!(
             regular
                 .request(Method::POST, "/v1/sessions/id/read")
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn worktree_previews_skip_provider_discovery_and_plugin_resources() {
+        use reqwest::Method;
+        let preview = Client::read_only_worktree(1375, 145, "first".into()).unwrap();
+        let live = Client::worktree(1375, 145, "first".into()).unwrap();
+        assert!(preview.clone().is_worktree_preview());
+        assert!(!live.is_worktree_preview());
+        for path in [
+            "/v1/mcps",
+            "/v1/mcps?all=1",
+            "/v1/plugins/apps/view",
+            "/v1/plugins/panes/pane",
+            "/v1/sessions/../mcps",
+        ] {
+            assert!(preview.request(Method::GET, path).is_err());
+            assert!(preview.request(Method::HEAD, path).is_err());
+            assert!(live.request(Method::GET, path).is_ok());
+        }
+        assert!(
+            preview
+                .request(Method::GET, "/v1/sessions/one?name=plugins")
                 .is_ok()
         );
     }

@@ -1,0 +1,127 @@
+namespace codevisor
+
+@derive(std.Json) struct QuoteMark {
+    start: u64
+    end: u64
+    label: str
+    source: str = ""
+}
+
+struct Highlight {
+    route: str
+    source: str
+}
+
+fn quote_target(lines: Vec<Line>, source: str) -> Option<u64> {
+    if source.is_empty() { return .None }
+    let found: Option<u64> = .None
+    for i in 0..lines.len() {
+        if lines[i].message != source { continue }
+        if found is .Some { return .None }
+        found = .Some(i)
+    }
+    found
+}
+
+fn reveal_quote(mut s: State, route: str, row: u64, source: str) -> bool {
+    if source.is_empty() || route != s.reader.wanted || s.bots { return false }
+    let .Some(reply) = s.reader.reply else { return false }
+    if !reply.ok || reply.route != route || row >= reply.lines.len() || !reply.lines[row].user { return false }
+    let .Some(target) = quote_target(reply.lines, source) else { return false }
+    if target >= row { return false }
+    for i in 0..reply.lines[row].quotes.len() {
+        if reply.lines[row].quotes[i].source == source {
+            s.reveal_generation += 1
+            s.highlight = .Some(Highlight { route: route.clone(), source: source.clone() })
+            return true
+        }
+    }
+    false
+}
+
+fn valid_marks(line: Line) -> bool {
+    let prior = 0u64
+    for i in 0..line.quotes.len() {
+        let q = line.quotes[i]
+        if q.start < prior || q.end <= q.start || q.end > line.text.len() || q.label.is_empty() ||
+           line.text.floor_char_boundary(q.start) != q.start || line.text.floor_char_boundary(q.end) != q.end ||
+           line.text[q.start..q.end] != "“${q.label}”" || q.label.contains("\n") { return false }
+        prior = q.end
+    }
+    !line.quotes.is_empty()
+}
+
+priv fn badge_size(mut v: ui.View<Msg>, label: str, width: f32) -> f32 {
+    let natural = std.f32.ceil(v.measure_text(label, ui.Font.sized(12.0, ui.FACE_MEDIUM)))
+    std.num.min(width, 30.0 + std.num.min(156.0, natural))
+}
+
+priv fn quote_lines(mut v: ui.View<Msg>, line: Line, width: f32) -> Vec<RowRuns> {
+    let rows = Vec.new<RowRuns>()
+    let parts = line.text.split("\n")
+    let base = 0u64
+    let index = 0u64
+    for i in 0..parts.len() {
+        let end = base + parts[i].len()
+        let cursor = base
+        let pieces = Vec.new<Piece>()
+        while cursor < end {
+            if index < line.quotes.len() && line.quotes[index].start == cursor {
+                let q = line.quotes[index]
+                let size = badge_size(mut v, q.label, width)
+                let span = Run { start: cursor, end: q.end, style: .Badge { index } }
+                pieces.push(Piece { span, space: false, width: size })
+                cursor = q.end
+                index += 1
+            } else {
+                let stop = if index < line.quotes.len() { std.num.min(end, line.quotes[index].start) } else { end }
+                let words = measured_pieces(mut v, line.text, [Run { start: cursor, end: stop }], .Paragraph, 0)
+                for j in 0..words.len() { pieces.push(words[j]) }
+                cursor = stop
+            }
+        }
+        let lines = wrap(pieces, width)
+        if lines.is_empty() { rows.push(RowRuns {}) }
+        for j in 0..lines.len() { rows.push(lines[j].clone()) }
+        base = end + 1
+    }
+    move rows
+}
+
+priv fn quote_badge(mut v: ui.View<Msg>, mark: QuoteMark, index: u64, route: str, row: u64, width: f32) {
+    let size = badge_size(mut v, mark.label, width)
+    let badge = v.style(ui.Style { radius: 5.0, bg: .Some(ink(0xd5d5d5)) })
+    v.row("badge-${index}", ui.Box { w: .Fixed(size), h: .Fixed(16.0), pad: ui.Insets.xy(6.0, 0.0), gap: 4.0, align: .Center, style: badge }) { mut v =>
+        if !mark.source.is_empty() {
+            v.on_click(.RevealQuote { route: route.clone(), row, source: mark.source.clone() })
+            v.describe_click_label("Show quoted message: ${mark.label}")
+        }
+        symbol(mut v, "icon", "text.quote", 12.0, 14.0, 0x6f6f6f)
+        compact(mut v, "label", mark.label, 12.0, ui.FACE_MEDIUM, std.num.max(1.0, size - 30.0), 0x242424)
+    }
+}
+
+fn quoted_bubble(mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64) {
+    let room = std.num.max(1.0, width - 64.0)
+    let rows = quote_lines(mut v, line, room)
+    let font = ui.Font { line_height: 16.0, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_REGULAR) }
+    let text = v.style(ui.Style { font, color: .Some(ink(0x242424)) })
+    let bubble = bubble_style(mut v)
+    let widest: f32 = 0.0
+    for i in 0..rows.len() { widest = std.num.max(widest, rows[i].width) }
+    let content = std.num.min(room, std.num.max(1.0, widest))
+    v.col("bubble", ui.Box { w: .Fixed(content + 24.0), pad: ui.Insets.xy(12.0, 8.0), style: bubble }) { mut v =>
+        for i in 0..rows.len() {
+            v.row_ix(i, ui.Box { min_h: 16.0, align: .Center }) { mut v =>
+                for j in 0..rows[i].spans.len() {
+                    let span = rows[i].spans[j]
+                    if span.style is .Badge { index } {
+                        quote_badge(mut v, line.quotes[index], index, route, row, content)
+                    } else {
+                        v.text("text-${j}", line.text[span.start..span.end], text)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -50,7 +50,7 @@ The `transcript` group adjusts line height, paragraph and heading spacing, the g
 
 Use `node apps/desktop/dev.mjs test-ui` for the desktop, UI, chat, transcript, browser and inspector suites with a consistent Cargo feature set. Add a test filter to narrow execution while keeping the same dependencies built.
 
-On macOS and Linux, the debug frame command uses GPUI's offscreen renderer with a temporary profile and a read-only connection to the checkout's running `bun run dev` server. It opens no app window and requests no screen recording permission. Native window controls, backdrop materials, focus and hover can differ from a visible app.
+On macOS and Linux, the debug frame command uses GPUI's offscreen renderer with a temporary profile and a read-only connection to the checkout's running `bun run dev` server. It opens no app window and requests no screen recording permission. Native window controls, backdrop materials, focus and hover can differ from a visible app. Interactive plugins remain unloaded. Their cards show the plugin and tool names from the transcript.
 
 ```sh
 mkdir -p tmp/evidence

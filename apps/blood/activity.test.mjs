@@ -144,6 +144,10 @@ test("adjacent integrations share a disclosure with human-readable individual ac
   const { steps } = await readActivity(key, page([item]), () => ({ ...data, entries }))
   assert.equal(steps[0].text, "Used 3 integration tools")
   assert.deepEqual(
+    steps[0].labels.map((label) => label.icon),
+    ["book", "book", "puzzlepiece.extension"]
+  )
+  assert.deepEqual(
     steps[0].labels.map((label) => label.text),
     ["Listed skills", "Read the garden skill", "View events"]
   )

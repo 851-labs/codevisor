@@ -33,12 +33,30 @@ test "activity loads on first expansion only and never replaces the final answer
     assert scene.rect_of(timeline.index(1).child("marks").child("icon")) is .Some
     scene.input_with(mut s, .Activate { id: timeline.index(1) }, draw, on)
     assert s.activity.sections[0].steps[1].expanded
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let call = timeline.index(1).child("step").child("call-0")
+    assert scene.rect_of(call) is .Some(visible) && visible.h >= 24.0
     assert s.reader.reply is .Some(page) && page.lines[0].text == "Answer"
     scene.input_with(mut s, .Activate { id: header }, draw, on)
     assert !s.activity.sections[0].expanded
     toggle_activity(mut s, key)
     next_activity(mut s.activity)
     assert s.activity.read.wanted.is_empty() && s.activity.sections[0].expanded
+}
+
+test "a plugin summary only displays the supplied name and tool" {
+    let s = active_work()
+    let label = PluginLabel { title: "Garden", tool: "list_plants" }
+    let line = Line { user: false, text: "Reply", apps: [move label] }
+    assert place_page(mut s, Reply { route: "garden", ok: true, lines: [move line] })
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let card = history_id("garden").index(0).child("answer").child("plugin-0")
+    assert scene.rect_of(card) is .Some(rect) && rect.h == 80.0
+    assert scene.rect_of(card.child("title")) is .Some
+    assert scene.rect_of(card.child("detail")) is .Some
+    assert s.activity.sections.is_empty() && s.activity.read.wanted.is_empty()
 }
 
 test "a failed detail request retries only when asked" {

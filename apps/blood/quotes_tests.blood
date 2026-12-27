@@ -1,0 +1,67 @@
+namespace codevisor
+
+priv fn quoted_state() -> State {
+    let tab = Tab { id: "chat", title: "Chat" }
+    let ws = Workspace { id: "w", name: "Work", project: "Garden", home: .Some(move tab) }
+    let s = State { sidebar: false, navigation: Navigation { workspaces: [move ws] } }
+    let mark = QuoteMark { start: 0, end: 18, label: "View checked", source: "first" }
+    let lines = Vec.new<Line>()
+    lines.push(Line { user: false, text: "View checked", message: "first" })
+    for i in 0..10 { lines.push(Line { user: false, text: "After ${i}" }) }
+    lines.push(Line { user: true, text: "“View checked” Why?", quotes: [move mark] })
+    assert place_page(mut s, Reply { route: "chat", ok: true, lines: move lines })
+    move s
+}
+
+test "quote ranges require matching UTF-8 boundaries and exact visible labels" {
+    let mark = QuoteMark { start: 5, end: 14, label: "sun" }
+    let line = Line { user: true, text: "🌿 “sun”", quotes: [mark.clone()] }
+    assert valid_marks(line)
+    line.quotes[0].start = 1
+    assert !valid_marks(line)
+    line.quotes[0].start = 5
+    line.quotes[0].end = 100
+    assert !valid_marks(line)
+    line.quotes[0].end = 14
+    line.quotes.push(move mark)
+    assert !valid_marks(line)
+}
+
+test "a linked quote opens the source in this conversation once and expires safely" {
+    let s = quoted_state()
+    let reading = Reading {}
+    let id = history_id("chat")
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(720.0, 460.0)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert follow_history(mut reading, s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let quote = id.index(11).child("bubble").index(0).child("badge-0")
+    let .Some(box) = scene.rect_of(quote) else { assert false; return }
+    assert box.h == 16.0 && box.w > 30.0 && box.w <= 186.0
+    scene.input_with(mut s, .Activate { id: quote }, draw, on)
+    assert s.highlight is .Some(h) && h.source == "first"
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert follow_history(mut reading, s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.scroll_of(id) < 10.0
+    assert !follow_history(mut reading, s, mut scene)
+    let generation = s.reveal_generation
+    assert reveal_quote(mut s, "chat", 11, "first")
+    let _ = on(mut s, .ClearHighlight { generation }, ui.Cmds.new<Msg>())
+    assert s.highlight is .Some
+    let _ = on(mut s, .ClearHighlight { generation: s.reveal_generation }, ui.Cmds.new<Msg>())
+    assert s.highlight is .None
+}
+
+test "late quotes cannot switch chat or target another message" {
+    let s = quoted_state()
+    assert !reveal_quote(mut s, "other", 11, "first")
+    assert !reveal_quote(mut s, "chat", 4, "first")
+    assert !reveal_quote(mut s, "chat", 11, "missing")
+    s.reader.wanted = "other"
+    assert !reveal_quote(mut s, "chat", 11, "first")
+    assert s.highlight is .None
+    let target = Line { user: true, text: "ok", message: "twice" }
+    assert quote_target([target.clone(), move target], "twice") is .None
+}

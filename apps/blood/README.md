@@ -27,7 +27,9 @@ Selecting an eligible chat rechecks the current route and requests that session'
 
 Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold text, inline code and fenced code. Use Copy in a code block to copy its contents without the fences. Syntax coloring covers common keywords, strings and comments in a subset of languages.
 
-Select a Worked disclosure to load public progress notes and tool summaries. Select a tool group to see individual actions. This view uses the most recent page of activity, capped at 64 entries. It skips partial commentary and raw tool output. If there is no separate activity the disclosure disappears after loading.
+Select a Worked disclosure to load public progress notes and tool summaries. Select a tool group to see individual actions. This view uses the most recent page of activity, capped at 64 entries. It skips partial commentary and raw tool output. If there is no separate activity the disclosure disappears after loading. Plugin cards show the plugin and tool names without starting a plugin.
+
+Chats open at the latest message. Scroll up to read earlier messages or select a quote to reveal the original message when it is present on the page. The client remembers scroll offsets for the last 16 chats while the app stays open.
 
 Click a relative Markdown link in a chat to preview a text file in the same verified checkout. Line links such as `Guide.md#L42` start with four lines of context when available. Choose Show previous lines to see the whole document. Other links let you copy their target. The reader makes no automatic requests for linked documents or websites.
 
@@ -68,6 +70,6 @@ Omit `--tab` for New Chat. For real data use `--worktree` with an active local s
 
 To exercise an assistant file link, add `--follow 'Guide.md#L42'` with its exact destination from the selected chat. Rendering fails if that chat has no matching verified file link.
 
-Use `--worked "$ITEM_ID"` to expand an assistant turn in the selected chat. The viewer checks the turn's revision before displaying details.
+Use `--worked "$ITEM_ID"` to expand an assistant turn in the selected chat. Add `--tools` to expand its tool groups too. The viewer checks the turn's revision before displaying details.
 
 The default is `--size 1280x820 --scale 1`. Use `--scale 2` for a Retina reference. For comparisons, use the [desktop screenshot tool](../desktop/README.md#compare-with-swift). Match the machine, sidebar state, project, model, reasoning selection and display scale before comparing windows.
