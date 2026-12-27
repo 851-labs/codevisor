@@ -77,13 +77,19 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
                 }
             }
             let style = selection(mut v, s.workspace == .Some(i) && s.tab is .None)
+            let badge = !s.navigation.machine.is_empty()
+            let room: f32 = if badge { 182.0 } else { 205.0 }
             v.row(s.navigation.workspaces[i].id, ui.Box { h: .Fixed(41.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
                 v.on_click(.Workspace { index: i })
                 v.describe_click_label(s.navigation.workspaces[i].name)
                 workspace_icon(s, i, mut v)
                 v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
-                    compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_MEDIUM, 200.0, 0x000000)
-                    single_line(mut v, "project", subtitle(s.navigation.workspaces[i]), 11.0, 200.0, 0x858585)
+                    compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_MEDIUM, room, 0x000000)
+                    single_line(mut v, "project", subtitle(s.navigation.workspaces[i]), 11.0, room, 0x858585)
+                }
+                if badge {
+                    symbol(mut v, "machine", s.navigation.symbol, 14.0, 16.0, 0x858585)
+                    v.describe_image("On ${s.navigation.machine}")
                 }
             }
             for j in 0..s.navigation.workspaces[i].tabs.len() {

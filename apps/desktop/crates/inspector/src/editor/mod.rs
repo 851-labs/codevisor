@@ -73,7 +73,7 @@ impl Source {
         cx: &mut Context<Self>,
     ) -> Self {
         #[cfg(target_os = "macos")]
-        view::register_source_font(cx);
+        desktop_ui::source::register(cx);
         document.update(cx, SharedDocument::attach);
         cx.on_release(|this, cx| this.document.update(cx, SharedDocument::detach))
             .detach();

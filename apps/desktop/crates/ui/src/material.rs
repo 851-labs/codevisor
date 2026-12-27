@@ -54,6 +54,24 @@ pub fn message_bubble<T: Styled>(body: T, cx: &App) -> T {
         .bg(cx.theme().foreground.opacity(0.08))
 }
 
+pub fn toolbar_surface<T: Styled>(body: T, backdrop: Option<Hsla>, cx: &App) -> T {
+    let dark = cx.theme().is_dark();
+    let tint = if dark {
+        white().opacity(0.09)
+    } else {
+        Hsla::from(gpui::rgb(0xf9f9f9)).opacity(0.55)
+    };
+    let shadow = black().opacity(if dark { 0.16 } else { 0.026 });
+    body.bg(backdrop.map_or(tint, |color| color.blend(tint)))
+        .shadow(vec![
+            BoxShadow::new(px(0.), px(4.), shadow).blur_radius(px(8.)),
+        ])
+}
+
+pub fn toolbar_rim(cx: &App) -> Hsla {
+    label(cx).opacity(if cx.theme().is_dark() { 0.14 } else { 0.19 })
+}
+
 pub fn elevated(panel: Div, cx: &App) -> Div {
     let dark = cx.theme().is_dark();
     let rim = label(cx).opacity(if dark { 0.15 } else { 0.08 });

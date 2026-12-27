@@ -23,6 +23,20 @@ use gpui_base::ElementExt;
 use gpui_component::{ActiveTheme, Sizable, scroll::Scrollbar};
 use gpui_kit_assets::IconName;
 
+fn message_gap(row: &Row, cx: &gpui::App) -> f32 {
+    use crate::segments::Break;
+    let Kind::Fragment(_, range) = &row.kind else {
+        return row.gap;
+    };
+    let metrics = desktop_ui::dimensions(cx).transcript;
+    let spacing = match row.turn.projection().break_before(range.start) {
+        Some(Break::List) => metrics.list_gap,
+        Some(Break::Paragraph) => metrics.paragraph_gap,
+        None => return row.gap,
+    };
+    spacing + crate::markdown::line_inset(metrics.line_height) * 2.
+}
+
 impl Render for TranscriptPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.restore_find(window, cx);
@@ -206,7 +220,7 @@ impl TranscriptPane {
                     Some(marks) => marks.frame(row, body),
                     None => body,
                 };
-                (body, row.gap)
+                (body, message_gap(row, cx))
             }
             Line::Setup(s) => (self.setup(s, cx), 14.),
             Line::Interaction(card) => (self.interaction(card, window, cx), 14.),

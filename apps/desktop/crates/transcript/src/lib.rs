@@ -196,6 +196,8 @@ impl TranscriptPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(target_os = "macos")]
+        desktop_ui::source::register(cx);
         let subagent =
             matches!(source, Some(Source::Subagent(_))).then_some(subagent::Availability::Loading);
         let bot_thread = source

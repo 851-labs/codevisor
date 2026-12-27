@@ -15,7 +15,7 @@ fn worked(seconds: i64) -> str {
 
 fn message_row(mut v: ui.View<Msg>, line: Line, width: f32, route: str, activity: Activity) {
     if !line.user {
-        v.col("answer", ui.Box { gap: 14.0 }) { mut v =>
+        v.col("answer", ui.Box { gap: 13.0 }) { mut v =>
             if line.seconds >= 0 || !line.detail.is_empty() { worked_section(mut v, line, activity) }
             v.memo3("formatted", line.text, width, route, answer)
         }

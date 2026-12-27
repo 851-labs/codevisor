@@ -17,6 +17,7 @@ mod picker;
 pub mod pointer;
 pub mod project_defaults;
 pub mod raster;
+pub mod source;
 mod spinner;
 mod system_icon;
 mod titlebar;

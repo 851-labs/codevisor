@@ -32,13 +32,11 @@ pub fn panel_toggle(
 ) -> Stateful<Div> {
     let dimensions = desktop_ui::dimensions(cx);
     let slot = if cfg!(target_os = "macos") { 24 } else { 19 };
-    icon_button(id, label, cx)
+    desktop_ui::material::toolbar_surface(icon_button(id, label, cx), None, cx)
         .size(px(dimensions.panel_button))
         .map(desktop_ui::titlebar_control)
         .border_1()
-        .border_color(cx.theme().border.opacity(0.55))
-        .bg(cx.theme().background.opacity(0.7))
-        .shadow_sm()
+        .border_color(desktop_ui::material::toolbar_rim(cx))
         .child(
             desktop_ui::system_icon(symbol, glyph, slot)
                 .points(dimensions.panel_symbol)

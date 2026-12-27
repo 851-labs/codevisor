@@ -25,6 +25,28 @@ test "the inspector takes the trailing 260 points and keeps the selected chat" {
     assert s.files_panel.read.wanted.is_empty()
 }
 
+test "compact inspector pages its controls and full width exposes all sections" {
+    let s = inspecting()
+    let host = ui.FakeShell {}
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let strip = ui.key("root").child("inspector").child("sections")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(strip.child("Files")) is .Some
+    assert scene.rect_of(strip.child("Machine")) is .None
+    let .Some(label) = scene.rect_of(strip.child("previous").child("title")) else { assert false; return }
+    assert label.h == 15.0 && label.w > 0.0
+    scene.input_with(mut s, .Activate { id: strip.child("previous") }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.files_panel.leading && s.files_panel.section == .Files
+    assert scene.rect_of(strip.child("Machine")) is .Some
+    assert scene.rect_of(strip.child("Files")) is .None
+    let whole = ui.Scene.new<Msg>(500.0, 820.0)
+    let _ = whole.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert whole.rect_of(strip.child("Info")) is .Some
+    assert whole.rect_of(strip.child("Files")) is .Some
+    assert whole.rect_of(strip.child("scroll")) is .None
+}
+
 test "expanded folders survive hiding and a matching open file is selected only once" {
     let s = inspecting()
     let child = Tab { id: "tree:2", title: "Folder", kind: "folder" }

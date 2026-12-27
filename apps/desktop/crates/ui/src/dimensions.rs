@@ -20,8 +20,11 @@ pub struct Dimensions {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Transcript {
     pub line_height: f32,
+    pub paragraph_gap: f32,
     pub heading_gap: f32,
+    pub list_gap: f32,
     pub list_indent: f32,
+    pub code_gap: f32,
     pub code_header: f32,
     pub code_padding: f32,
     pub code_size: f32,
@@ -32,8 +35,11 @@ pub struct Transcript {
 impl Transcript {
     fn valid(self) -> bool {
         (16.0..=32.0).contains(&self.line_height)
+            && (0.0..=30.0).contains(&self.paragraph_gap)
             && (0.0..=24.0).contains(&self.heading_gap)
+            && (0.0..=24.0).contains(&self.list_gap)
             && (16.0..=48.0).contains(&self.list_indent)
+            && (0.0..=24.0).contains(&self.code_gap)
             && (26.0..=40.0).contains(&self.code_header)
             && (8.0..=28.0).contains(&self.code_padding)
             && (10.0..=20.0).contains(&self.code_size)

@@ -20,9 +20,16 @@ pub(crate) enum Segment {
     Pending(String),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Break {
+    Paragraph,
+    List,
+}
+
 #[derive(Default, Clone)]
 pub(crate) struct Projection {
     pub parts: Vec<Segment>,
+    breaks: Vec<(usize, Break)>,
     gallery: Vec<GalleryItem>,
     pub files: Vec<File>,
     links: Vec<(Range<usize>, ImageLink)>,
@@ -41,6 +48,13 @@ enum ImageLink {
 }
 
 impl Projection {
+    pub fn break_before(&self, start: usize) -> Option<Break> {
+        self.breaks
+            .binary_search_by_key(&start, |&(offset, _)| offset)
+            .ok()
+            .map(|index| self.breaks[index].1)
+    }
+
     pub fn gallery(&self, session: &str) -> impl Iterator<Item = File> {
         self.gallery.iter().filter_map(move |item| match item {
             GalleryItem::File(index) => self.files.get(*index).cloned(),
@@ -148,6 +162,10 @@ fn project_blocks(text: &str, files: &[Attachment], streaming: bool, lists: bool
                 && (list || (chunk && pos.end.offset - layout.start > CHUNK_BYTES))
             {
                 layout.markdown(text, pos.start.offset);
+                if matches!(layout.projection.parts.last(), Some(Segment::Markdown(_))) {
+                    let kind = if list { Break::List } else { Break::Paragraph };
+                    layout.projection.breaks.push((pos.start.offset, kind));
+                }
             }
             after_paragraph = matches!(block, Node::Paragraph(_));
             if links {

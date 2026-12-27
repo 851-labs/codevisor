@@ -125,6 +125,9 @@ impl Frame {
             cx.new(|cx| Root::new(view, window, cx))
         })?;
         app.simulate_window_scale_factor_change(window.into(), f32::from(self.scale));
+        app.update_window(window.into(), |_, window, cx| {
+            window.simulate_mouse_move(gpui::point(px(-1.), px(-1.)), cx);
+        })?;
         self.settle(&mut app, window, desk.context("Missing worktree window")?)?;
         let image = app.capture_screenshot(window.into())?;
         let scale = u32::from(self.scale);

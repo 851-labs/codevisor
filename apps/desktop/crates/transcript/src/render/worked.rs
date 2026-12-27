@@ -18,6 +18,14 @@ const NODE_Y: f32 = PADDING + 8.;
 const DOT: f32 = 5.;
 const CLEARANCE: f32 = 2.5;
 const RAIL_WIDTH: f32 = 1.5;
+
+pub(crate) fn secondary(cx: &App) -> gpui::Hsla {
+    if cx.theme().is_dark() {
+        cx.theme().muted_foreground
+    } else {
+        gpui::rgb(0x808080).into()
+    }
+}
 pub(super) const TOGGLE_HEIGHT: f32 = LINE_HEIGHT + PADDING * 2.;
 
 pub(crate) const ACTION_HEIGHT: f32 = 14.;

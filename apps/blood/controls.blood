@@ -23,6 +23,18 @@ fn glass(radius: f32) -> ui.Style {
     }
 }
 
+fn toolbar_surface(radius: f32) -> ui.Style {
+    ui.Style {
+        radius
+        bg: .Some(ui.Color.from_rgb(0xf7f7f7, 0.55))
+        border_w: 1.0
+        border: .Some(ui.Color.from_rgb(0x000000, 0.29))
+        shadow_blur: 10.0
+        shadow_alpha: 0.045
+        shadow_dy: 4.0
+    }
+}
+
 fn label(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: u32) {
     let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(ink(color)) })
     v.text(key, text, style)
@@ -92,12 +104,12 @@ fn panel_toggle(mut v: ui.View<Msg>) {
 }
 
 fn panel_button(mut v: ui.View<Msg>, trailing: bool) {
-    let style = v.style(ui.Style { bg: .Some(ink(0xf7f7f7)), border: .Some(ink(0xcfcfcf)), ..glass(19.0) })
+    let style = v.style(toolbar_surface(19.0))
     v.row("toggle", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style }) { mut v =>
         v.on_click(if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
         v.describe_click_label(if trailing { "Toggle inspector" } else { "Toggle sidebar" })
         let name = if trailing { "sidebar.trailing" } else { "sidebar.leading" }
-        v.icon("sidebar", name, ui.Size { w: 26.0, h: 26.0 }, ui.IconSpec { pt_size: 22.0, weight: 2, tint: .Color { color: ink(0x000000) } })
+        weighted_symbol(mut v, "sidebar", name, 22.0, 26.0, 2, 0x000000)
     }
 }
 

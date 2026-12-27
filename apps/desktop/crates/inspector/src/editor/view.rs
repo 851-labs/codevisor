@@ -1,5 +1,6 @@
 use super::*;
 use crate::{Document, widgets::*};
+use desktop_ui::source::{TABULAR_DIGITS, family as source_family};
 use desktop_ui::{column, muted, row};
 use gpui_component::{
     ActiveTheme, Disableable, Sizable, Size as InputSize, Theme,
@@ -7,48 +8,10 @@ use gpui_component::{
     input::{Editor, Escape, GutterStyle, Input, Replace, Search},
 };
 use gpui_kit_assets::IconName as I;
-use std::sync::LazyLock;
 
 const VERTICAL_INSET: Pixels = px(16.);
 const NUMBER_TO_TEXT: Pixels = px(18.);
 const FOLD_COLUMN: Pixels = px(18.);
-static TABULAR_DIGITS: LazyLock<FontFeatures> =
-    LazyLock::new(|| FontFeatures(vec![("tnum".into(), 1)].into()));
-
-#[cfg(target_os = "macos")]
-struct SourceFont(Option<SharedString>);
-
-#[cfg(target_os = "macos")]
-impl Global for SourceFont {}
-
-#[cfg(target_os = "macos")]
-pub(super) fn register_source_font(cx: &mut App) {
-    if cx.has_global::<SourceFont>() {
-        return;
-    }
-    let system = cx.text_system();
-    let family = std::fs::read("/System/Library/Fonts/SFNSMono.ttf")
-        .ok()
-        .and_then(|bytes| system.add_fonts(vec![bytes.into()]).ok())
-        .and_then(|()| {
-            let mut face = font(".SF NS Mono");
-            face.features = TABULAR_DIGITS.clone();
-            let id = system.resolve_font(&face);
-            system
-                .get_font_for_id(id)
-                .filter(|resolved| resolved.family == face.family)
-        })
-        .map(|face| face.family);
-    cx.set_global(SourceFont(family));
-}
-
-pub(super) fn source_family(cx: &App) -> SharedString {
-    #[cfg(target_os = "macos")]
-    if let Some(SourceFont(Some(family))) = cx.try_global::<SourceFont>() {
-        return family.clone();
-    }
-    cx.theme().mono_font_family.clone()
-}
 
 fn gutter(theme: &Theme) -> GutterStyle {
     GutterStyle::default()

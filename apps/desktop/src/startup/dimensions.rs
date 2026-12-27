@@ -82,6 +82,27 @@ mod tests {
     }
 
     #[test]
+    fn transcript_spacing_preserves_fractions_and_rejects_unsafe_margins() {
+        let mut source: serde_json::Value = serde_json::from_slice(EMBEDDED).unwrap();
+        for key in ["paragraphGap", "listGap", "codeGap"] {
+            source["transcript"][key] = 6.25.into();
+            assert!(parse(&serde_json::to_vec(&source).unwrap()).is_some());
+            for invalid in [-0.5, 1000.] {
+                source["transcript"][key] = invalid.into();
+                assert!(parse(&serde_json::to_vec(&source).unwrap()).is_none());
+            }
+            source["transcript"][key] = 6.25.into();
+        }
+        let metrics = parse(&serde_json::to_vec(&source).unwrap())
+            .unwrap()
+            .transcript;
+        assert_eq!(
+            [metrics.paragraph_gap, metrics.list_gap, metrics.code_gap],
+            [6.25; 3]
+        );
+    }
+
+    #[test]
     fn typography_changes_require_a_complete_readable_line_box() {
         let mut source: serde_json::Value = serde_json::from_slice(EMBEDDED).unwrap();
         source["transcript"]["codeSize"] = 18.into();

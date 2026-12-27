@@ -5,7 +5,7 @@ use crate::{
 };
 use chrono::Utc;
 use desktop_ui::{Activate, Spinner, column, muted, row};
-use gpui::{AnyElement, Context, Role, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, Role, prelude::*, px};
 use gpui_component::{ActiveTheme, Sizable};
 
 impl TranscriptPane {
@@ -59,11 +59,7 @@ impl TranscriptPane {
         expanded: Option<bool>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let color = if cx.theme().is_dark() {
-            cx.theme().muted_foreground
-        } else {
-            rgb(0x808080).into()
-        };
+        let color = worked::secondary(cx);
         let title = rows::worked(&message.turn, implementation, Utc::now());
         let label = row()
             .w_full()
