@@ -31,7 +31,7 @@ export function projectNavigation(info, navigation) {
     if (a.position === b.position) return a.id.localeCompare(b.id)
     return (a.position ?? "\uffff") < (b.position ?? "\uffff") ? -1 : 1
   })
-  const checkouts = unique(navigation.checkouts ?? [])
+  const checkouts = navigation.checkouts ?? []
   const routes = new Map()
   const projects = new Map()
   for (const project of unique(navigation.projects)) {

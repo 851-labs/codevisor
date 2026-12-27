@@ -172,9 +172,10 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     let selection = retain_prompt_selection(mut s, mut scene)
     let sidebar = follow_sidebar(mut reading, s, mut scene)
     let files = follow_tree(mut s, mut scene)
+    let editor = follow_editor(mut s, mut scene)
     let source = follow_source(mut s, mut scene)
     let anchored = place_picker(mut s, mut scene)
-    if follow_history(mut reading, mut s, mut scene) || sidebar || files || source || anchored || selection {
+    if follow_history(mut reading, mut s, mut scene) || sidebar || files || editor || source || anchored || selection {
         kind = scene.step_host_with(s, mut window, draw)
     }
     if follow_commands(mut s, mut scene) || follow_model(mut s, mut scene) || follow_project(mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }

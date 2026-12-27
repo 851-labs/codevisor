@@ -1,0 +1,97 @@
+namespace codevisor
+
+struct SourceClose {
+    workspace: str
+    route: str
+    name: str
+    stamp: SourceStamp
+    revert: bool = false
+    origin: ui.Id
+}
+
+fn confirm_revert(mut s: State, i: u64, mut cmds: ui.Cmds<Msg>) {
+    if !s.sources.docs[i].changed || s.sources.save is .Some { return }
+    s.sources.closing = .Some(SourceClose {
+        workspace: s.sources.docs[i].workspace.clone(), route: s.reader.wanted.clone()
+        stamp: s.sources.docs[i].stamp(s.generation), name: s.sources.docs[i].name.clone()
+        revert: true, origin: s.commands.origin
+    })
+    cmds.focus(source_cancel())
+}
+
+fn should_keep_source(mut s: State, w: u64, route: str, mut cmds: ui.Cmds<Msg>) -> bool {
+    let workspace = s.navigation.workspaces[w]
+    for i in 0..s.sources.docs.len() {
+        let doc = s.sources.docs[i]
+        if !doc.uses(workspace.id, route) { continue }
+        if s.sources.save is .Some(save) && save.key == doc.key { return true }
+        for tab in workspace.tabs {
+            if tab.id != route && tab.kind == "file" && tab.folder == doc.folder && doc.uses(workspace.id, tab.id) { return false }
+        }
+        if !doc.unsaved() {
+            let _ = s.sources.docs.remove(i) catch { NotFound {} => return true }
+            return false
+        }
+        s.sources.closing = .Some(SourceClose {
+            workspace: workspace.id.clone(), route: route.clone(), name: doc.name.clone()
+            stamp: doc.stamp(s.generation), origin: s.commands.origin
+        })
+        cmds.focus(source_cancel())
+        return true
+    }
+    false
+}
+
+fn resolve_source_close(mut s: State, discard: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(close) = std.mem.replace(mut s.sources.closing, .None) else { return }
+    if close.stamp.generation != s.generation { return }
+    if !discard {
+        restore_command_focus(s, close.origin, true, mut cmds)
+        return
+    }
+    for i in 0..s.sources.docs.len() {
+        let doc = s.sources.docs[i]
+        if doc.stamp(s.generation) != close.stamp || !doc.uses(close.workspace, close.route) { continue }
+        if s.sources.save is .Some(save) && save.key == doc.key { return }
+        if close.revert && source_index(s) != .Some(i) { return }
+        let _ = s.sources.docs.remove(i) catch { NotFound {} => return }
+        if close.revert {
+            accept_source(mut s)
+            if s.find.source {
+                s.find.current = .None
+                s.find.anchor = .None
+                s.find.dirty = true
+                refresh_find(mut s, false)
+            }
+            restore_command_focus(s, close.origin, true, mut cmds)
+        } else {
+            close_document(mut s, close.workspace, close.route, mut cmds)
+        }
+        return
+    }
+}
+
+fn source_cancel() -> ui.Id {
+    ui.key("root").child("discard").child("sheet").child("cancel")
+}
+
+fn source_close_sheet(s: State, close: SourceClose, mut v: ui.View<Msg>) {
+    let backdrop = alert_backdrop(s.colors, mut v)
+    let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }
+    v.col("discard", center) { mut v =>
+        v.key(.Escape, ui.Mods {}, .ResolveSourceClose { discard: false })
+        let style = alert_panel(s.colors, 196.0, mut v)
+        v.col("sheet", style) { mut v =>
+            v.describe_dialog()
+            v.describe_pane_title("Discard changes to ${close.name}?")
+            alert_title(s.colors, "Discard local changes?", mut v)
+            v.col("description", ui.Box { h: .Fixed(42.0), align: .Center, gap: 4.0 }) { mut v =>
+                compact(mut v, "name", close.name, 13.0, ui.FACE_SEMIBOLD, ALERT_WIDTH - 30.0, s.colors.body)
+                label(mut v, "info", "The original file will stay unchanged.", 12.0, ui.FACE_REGULAR, s.colors.body)
+            }
+            let title = if close.revert { "Discard Changes" } else { "Discard and Close" }
+            alert_button(s.colors, "discard", title, .Cancel, .ResolveSourceClose { discard: true }, mut v)
+            alert_button(s.colors, "cancel", "Cancel", .Default, .ResolveSourceClose { discard: false }, mut v)
+        }
+    }
+}

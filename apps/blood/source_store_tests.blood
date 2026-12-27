@@ -1,0 +1,247 @@
+namespace codevisor
+
+fn edit_source(mut s: State, text: str) {
+    let .Some(i) = source_index(s) else { assert false; return }
+    let stamp = s.sources.docs[i].stamp(s.generation)
+    let _ = on(mut s, .Source { stamp, action: .Insert { text: text.clone() } }, ui.Cmds.new<Msg>())
+}
+
+test "edits pin temporary tabs across navigation and an older callback cannot modify a fresh read" {
+    let s = source_fixture("first")
+    s.navigation.workspaces[0].tabs[0].temporary = true
+    let stamp = s.sources.docs[0].stamp(s.generation)
+    edit_source(mut s, "new ")
+    assert !s.navigation.workspaces[0].tabs[0].temporary
+    assert s.reader.reply is .Some(original) && original.document == .Some("first")
+    let _ = on(mut s, .Source { stamp, action: .Insert { text: "old " } }, ui.Cmds.new<Msg>())
+    assert source_text(s, "first") == "new first"
+    let now = s.sources.docs[0].stamp(s.generation)
+    request(mut s)
+    assert source_index(s) is .None
+    s.reader.reply = .Some(versioned_reply("first"))
+    accept_source(mut s)
+    let _ = on(mut s, .Source { stamp: now, action: .Newline }, ui.Cmds.new<Msg>())
+    assert source_text(s, "first") == "new first"
+    assert s.sources.docs[0].buffer.selection.caret == 4
+    assert s.sources.docs[0].buffer.doc.undo_len() == 1
+}
+
+test "aliases share a draft within its verified workspace and closing the last alias asks first" {
+    let s = source_fixture("draft")
+    edit_source(mut s, "my ")
+    let alias = Tab { id: "preview:9", folder: "tree:0", title: "Notes.md", kind: "file", temporary: true }
+    s.navigation.workspaces[0].tabs.push(move alias)
+    s.tab = .Some(1)
+    request(mut s)
+    let reply = versioned_reply("draft")
+    reply.route = "preview:9"
+    s.reader.reply = .Some(move reply)
+    accept_source(mut s)
+    assert !s.navigation.workspaces[0].tabs[1].temporary
+    assert source_text(s, "draft") == "my draft" && s.sources.docs.len() == 1
+    let cmds = ui.Cmds.new<Msg>()
+    close_document(mut s, "w", "file:notes", mut cmds)
+    assert s.sources.closing is .None && s.tab == .Some(0)
+    close_document(mut s, "w", "preview:9", mut cmds)
+    assert s.sources.closing is .Some && s.navigation.workspaces[0].tabs.len() == 1
+    resolve_source_close(mut s, false, mut cmds)
+    assert s.sources.closing is .None && source_text(s, "draft") == "my draft"
+    close_document(mut s, "w", "preview:9", mut cmds)
+    resolve_source_close(mut s, true, mut cmds)
+    assert s.navigation.workspaces[0].tabs.is_empty() && s.sources.docs.is_empty()
+}
+
+test "new content replaces a clean buffer but flags a disagreement with local edits" {
+    let s = source_fixture("yesterday")
+    s.reader.reply = .Some(versioned_reply("today", true, "two"))
+    accept_source(mut s)
+    assert source_text(s, "") == "today"
+    assert !s.sources.docs[0].conflict
+    edit_source(mut s, "edited ")
+    s.reader.reply = .Some(versioned_reply("tomorrow", true, "three"))
+    accept_source(mut s)
+    assert source_text(s, "") == "edited today"
+    assert s.sources.docs[0].conflict && s.sources.docs[0].unsaved()
+    let cmds = ui.Cmds.new<Msg>()
+    confirm_revert(mut s, 0, mut cmds)
+    resolve_source_close(mut s, true, mut cmds)
+    assert source_text(s, "") == "tomorrow" && !s.sources.docs[0].conflict
+    assert !unsaved_sources(s, "w") && s.sources.docs[0].buffer.doc.undo_len() == 0
+}
+
+test "unverified reads cannot expose a draft or reset it to the latest machine text" {
+    let s = source_fixture("")
+    edit_source(mut s, "local")
+    let stamp = s.sources.docs[0].stamp(s.generation)
+    s.reader.superseded = true
+    assert source_index(s) is .None
+    s.reader.superseded = false
+    s.reader.reply = .Some(Reply { route: "file:notes", ok: false })
+    accept_source(mut s)
+    assert source_index(s) is .None && unsaved_sources(s, "w")
+    let _ = on(mut s, .Source { stamp, action: .Newline }, ui.Cmds.new<Msg>())
+    assert s.sources.docs[0].buffer.value() == "local"
+    s.navigation.workspaces[0].tabs[0].folder = "tree:5"
+    s.reader.reply = .Some(versioned_reply("unrelated"))
+    accept_source(mut s)
+    assert source_index(s) is .None
+    assert source_text(s, "unrelated") == "unrelated"
+    s.navigation.workspaces[0].tabs[0].folder = "tree:0"
+    s.reader.reply = .Some(versioned_reply(""))
+    accept_source(mut s)
+    assert source_text(s, "") == "local"
+}
+
+test "unsaved edits block workspace archive and ordinary exit independently of settings" {
+    let s = source_fixture("test")
+    s.settings.prefs.ask_quit = false
+    s.navigation.machine = "Local"
+    s.navigation.workspaces[0].archive_control = true
+    edit_source(mut s, "more ")
+    assert exit_choice(s, .Hide) == .None
+    assert exit_choice(s, .Window) == .Unsaved
+    assert exit_choice(s, .Application) == .Unsaved
+    assert !unsaved_sources(s, "other")
+    let cmds = ui.Cmds.new<Msg>()
+    begin_archive(mut s, "w", false, ui.Id.none(), mut cmds)
+    assert s.archive.phase == .Draft && !archive_current(s)
+    assert !archive_queued(s)
+    dismiss_archive(mut s, mut cmds)
+    let stamp = s.sources.docs[0].stamp(s.generation)
+    let _ = on(mut s, .Source { stamp, action: .Edit { key: .Undo } }, ui.Cmds.new<Msg>())
+    assert exit_choice(s, .Application) == .Confirmed
+}
+
+test "cancel is focused by default and an obsolete discard confirmation cannot delete a newer draft" {
+    let app = editing_app("start")
+    app.input(.Commit { text: "more " })
+    app.command('w')
+    assert app.s.sources.closing is .Some && app.scene.focused() == source_cancel()
+    app.input(.Key { key: .Escape })
+    assert app.s.sources.closing is .None
+    assert app.scene.focused() == app.field && app.value() == "more start"
+    app.command('w')
+    assert app.s.sources.docs[0].buffer.replace("next ")
+    let cmds = ui.Cmds.new<Msg>()
+    resolve_source_close(mut app.s, true, mut cmds)
+    assert app.value() == "more next start"
+    assert app.s.navigation.workspaces[0].tabs.len() == 1
+}
+
+test "clean cache eviction never drops a changed source and a full dirty shelf declines another editor" {
+    let s = source_fixture("first")
+    edit_source(mut s, "edited ")
+    for i in 2..35 {
+        let page = versioned_reply("source")
+        page.document_id = "document:${i}"
+        page.route = "file:${i}"
+        s.navigation.workspaces[0].tabs[0].id = page.route.clone()
+        s.reader.wanted = page.route.clone()
+        s.reader.reply = .Some(move page)
+        accept_source(mut s)
+        if i >= 8 && source_index(s) is .Some { edit_source(mut s, "changed ") }
+    }
+    assert s.sources.docs.len() == 24 && source_index(s) is .None
+    assert s.sources.docs[0].buffer.value() == "edited first"
+    for doc in s.sources.docs { assert doc.unsaved() }
+}
+
+test "saving a copy needs a matching receipt and cannot mark newer changes saved" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = source_fixture("draft")
+    edit_source(mut s, "old ")
+    let stamp = s.sources.docs[0].stamp(s.generation)
+    let test_path = "/tmp/Untitled copy.md"
+    s.sources.save = .Some(SourceSave { key: "document:1", path: test_path.clone(), text: s.sources.docs[0].buffer.doc.to_str(), stamp })
+    assert source_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(request) && request.starts_with("@save-source:") && request.contains("old draft")
+    assert replies.try_send(Reply { route: "@save-source", ok: true, key: "document:2" }) is .Ok
+    assert !source_tick(mut s, requests, replies, true, mut cmds)
+    assert s.sources.docs[0].failure && unsaved_sources(s, "w")
+    s.sources.save = .Some(SourceSave { key: "document:1", path: test_path.clone(), text: s.sources.docs[0].buffer.doc.to_str(), stamp })
+    assert source_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    edit_source(mut s, "later ")
+    assert replies.try_send(Reply { route: "@save-source", ok: true, key: "document:1" }) is .Ok
+    assert !source_tick(mut s, requests, replies, true, mut cmds)
+    assert unsaved_sources(s, "w") && !s.sources.docs[0].saved_copy()
+    let latest = s.sources.docs[0].stamp(s.generation)
+    s.sources.save = .Some(SourceSave { key: "document:1", path: test_path.clone(), text: s.sources.docs[0].buffer.doc.to_str(), stamp: latest })
+    assert source_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok
+    assert replies.try_send(Reply { route: "@save-source", ok: true, key: "document:1" }) is .Ok
+    assert !source_tick(mut s, requests, replies, true, mut cmds)
+    assert !unsaved_sources(s, "w") && s.sources.docs[0].saved_copy()
+    assert s.sources.docs[0].changed
+}
+
+test "save copy suggests a separate visible name and keeps the original extension" {
+    assert source_copy_name("Notes.md") == "Notes copy.md"
+    assert source_copy_name("Plan.Über.txt") == "Plan.Über copy.txt"
+    assert source_copy_name("README") == "README copy.txt"
+}
+
+test "undo to an outdated original remains a draft until it matches the current file" {
+    let app = editing_app("yesterday")
+    app.input(.Commit { text: "new " })
+    app.s.reader.reply = .Some(versioned_reply("today", true, "two"))
+    accept_source(mut app.s)
+    app.scene.invalidate()
+    app.step()
+    app.command('z')
+    assert app.value() == "yesterday"
+    assert app.s.sources.docs[0].conflict && unsaved_sources(app.s, "w")
+    accept_source(mut app.s)
+    assert app.value() == "yesterday" && app.s.sources.docs[0].conflict
+    app.s.reader.reply = .Some(versioned_reply("yesterday", true, "three"))
+    accept_source(mut app.s)
+    assert !app.s.sources.docs[0].conflict && !unsaved_sources(app.s, "w")
+}
+
+test "a verified file becoming read-only preserves export of the current draft" {
+    let s = source_fixture("draft")
+    edit_source(mut s, "my ")
+    s.reader.reply = .Some(versioned_reply("original", false, "two"))
+    accept_source(mut s)
+    edit_source(mut s, "no ")
+    assert source_text(s, "") == "my draft"
+    let cmds = ui.Cmds.new<Msg>()
+    save_source_copy(mut s, 0, mut cmds)
+    assert s.sources.save is .Some
+    let clean = source_fixture("unchanged", false)
+    save_source_copy(mut clean, 0, mut cmds)
+    assert clean.sources.save is .None
+}
+
+test "a confirmed export queued behind a refresh keeps its original bytes across edits and navigation" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = source_fixture("source")
+    edit_source(mut s, "approved ")
+    s.pulse.pending = true
+    save_source_copy(mut s, 0, mut cmds)
+    let .Some(save) = s.sources.save else { assert false; return }
+    let queued = save.clone()
+    queued.path = "/tmp/Cedar copy.txt"
+    s.sources.save = .Some(move queued)
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    edit_source(mut s, "later ")
+    show_composer(mut s, mut cmds)
+    s.pulse.pending = false
+    assert source_tick(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(sent) && sent.starts_with("@save-source:") &&
+        sent.contains("approved source") && !sent.contains("later")
+    assert replies.try_send(Reply { route: "@save-source", key: "document:1", ok: true }) is .Ok
+    assert !source_tick(mut s, requests, replies, true, mut cmds)
+    assert s.sources.docs[0].saved == .Some("approved source")
+    assert s.sources.docs[0].buffer.value() == "approved later source"
+    assert unsaved_sources(s, "w")
+}

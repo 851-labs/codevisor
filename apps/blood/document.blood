@@ -30,31 +30,39 @@ fn toggle_preview(mut s: State, route: str) {
     let .Some(j) = s.tab else { return }
     let current = s.navigation.workspaces[i].tabs[j].preview
     s.navigation.workspaces[i].tabs[j].preview = !current
+    s.sources.interaction = SourceInteraction {}
     s.link_target = ""
     s.menu = .Closed
 }
 
 fn document_view(s: State, tab: Tab, available: f32, mut v: ui.View<Msg>) {
-    if s.reader.reply is .Some(reply) && reply.ok && reply.route == tab.id && reply.document is .Some(source) {
-        v.stack("document", ui.Box { h: .Fill }) { mut v =>
-            if previewing(s) {
-                let width = std.num.min(860.0, available - 56.0)
-                let inset = (available - width) * 0.5
-                v.scroll("preview-${reply.route}", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 28.0) }) { mut v =>
-                    let owner = ui.key("preview").child(reply.route)
-                    answer(s, mut v, source, width, reply.route, owner, .None)
-                }
-            } else {
-                source_view(s, reply.route, source, markdown_file(tab), s.reader.line, available, mut v)
-            }
-            if s.menu is .File { file_menu(s.colors, tab, source, mut v) }
-        }
-        if !s.link_target.is_empty() { link_actions(s.colors, mut v, s.link_target, available - 48.0) }
+    if s.reader.reply is .Some(reply) && reply.ok && reply.route == tab.id && reply.document is .Some(raw) {
+        if source_index(s) is .Some(i) {
+            let source = s.sources.docs[i].buffer.doc.to_str()
+            document_body(s, tab, source, available, mut v)
+        } else { document_body(s, tab, raw, available, mut v) }
     } else {
         let status = if s.reader.reply is .None { "Loading file…" } else { "Text preview unavailable" }
         reader_status(s.colors, status, mut v)
-        if s.menu is .File { file_menu(s.colors, tab, "", mut v) }
+        if s.menu is .File { file_menu(s, tab, "", mut v) }
     }
+}
+
+priv fn document_body(s: State, tab: Tab, source: str, available: f32, mut v: ui.View<Msg>) {
+    v.stack("document", ui.Box { h: .Fill }) { mut v =>
+        if previewing(s) {
+            let width = std.num.min(860.0, available - 56.0)
+            let inset = (available - width) * 0.5
+            v.scroll("preview-${tab.id}", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 28.0) }) { mut v =>
+                let owner = ui.key("preview").child(tab.id)
+                answer(s, mut v, source, width, tab.id, owner, .None)
+            }
+        } else {
+            source_view(s, tab.id, source, markdown_file(tab), s.reader.line, available, mut v)
+        }
+        if s.menu is .File { file_menu(s, tab, source, mut v) }
+    }
+    if !s.link_target.is_empty() { link_actions(s.colors, mut v, s.link_target, available - 48.0) }
 }
 
 fn reveal_start(line: u64, count: u64) -> u64 {
@@ -74,9 +82,10 @@ fn source_view(state: State, route: str, source: str, markdown: bool, line: u64,
     let pad = ui.Insets { left: 2.0, right: 16.0, top: 16.0, bottom: 16.0 }
     let count = lines.len()
     let width = source_number_width(v.measure_text("${count}", numbers))
-    let first = reveal_start(line, lines.len())
+    let editor = source_index(state)
+    let first = if editor is .Some { 0u64 } else { reveal_start(line, lines.len()) }
     let active = v.style(ui.Style { bg: .Some(ink(colors.file_line)), radius: 3.0 })
-    let scroll = if line == 0 { route.clone() } else { "${route}-L${line}" }
+    let scroll = if line == 0 || editor is .Some { route.clone() } else { "${route}-L${line}" }
     v.scroll(scroll, ui.Box { h: .Fill, pad }) { mut v =>
         if first > 0 {
             v.row("previous", ui.Box { h: .Fixed(28.0), align: .Center, gap: 6.0 }) { mut v =>
@@ -85,6 +94,11 @@ fn source_view(state: State, route: str, source: str, markdown: bool, line: u64,
                 symbol(mut v, "arrow", "chevron.up", 10.0, 14.0, colors.action)
                 label(mut v, "show", "Show previous lines", 12.0, ui.FACE_REGULAR, colors.action)
             }
+        }
+        if editor is .Some(index) {
+            let body = std.num.max(1.0, available - width - 37.0)
+            source_editor(state, state.sources.docs[index], lines, markdown, gutter, width, body, styles, active, mut v)
+            return
         }
         let fence = SourceFence {}
         for i in 0..lines.len() {

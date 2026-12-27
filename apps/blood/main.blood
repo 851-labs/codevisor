@@ -2,6 +2,8 @@ namespace codevisor
 
 enum Msg {
     CloseWindow
+    Source { stamp: SourceStamp, action: SourceAction }
+    ResolveSourceClose { discard: bool }
     Settings { action: SettingsAction }
     CloseDocument { workspace: str, route: str }
     KeepDocument { workspace: str, route: str }
@@ -124,6 +126,7 @@ struct State {
     workspace: Option<u64> = .None
     tab: Option<u64> = .None
     reader: Reader = Reader {}
+    sources: SourceShelf = SourceShelf {}
     activity: Activity = Activity {}
     copies: FenceCopies = FenceCopies {}
     highlight: Option<Highlight> = .None
@@ -155,10 +158,12 @@ struct State {
 }
 
 fn main_allows(s: State, msg: Msg) -> bool {
+    if !s.sources.interaction.marked.is_empty() && source_composition_blocks(msg) { return false }
     if s.settings.prompt != .None {
         if msg is .Settings { action } { return action is .ConfirmExit }
         return msg is .Poll
     }
+    if s.sources.closing is .Some { return msg is .ResolveSourceClose || msg is .Poll || msg is .ResizePanels }
     if !dialog_allows(s.menu, msg) { return false }
     if msg is .ResizePanels { return true }
     if showing_picture(s) && !gallery_allows(msg) { return false }
@@ -169,6 +174,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if !main_allows(s, msg) { return move cmds }
     match move msg {
         .CloseWindow => s.settings.close_main = true
+        .Source { stamp, action } => source_action(mut s, stamp, move action, mut cmds)
+        .ResolveSourceClose { discard } => resolve_source_close(mut s, discard, mut cmds)
         .Settings { action } => settings_main(mut s, action)
         .CloseDocument { workspace, route } => close_document(mut s, workspace, route, mut cmds)
         .KeepDocument { workspace, route } => keep_document(mut s, workspace, route)
@@ -360,6 +367,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         if s.menu == .Updates { updates_dialog(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }
         if showing_picture(s) { lightbox(s, mut v) }
+        if s.sources.closing is .Some(close) { source_close_sheet(s, close, mut v) }
         if s.settings.prompt != .None { exit_sheet(s, mut v) }
     }
 }
@@ -418,6 +426,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     if s.menu == .Closed { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Commands { action: .Toggle }) }
     if s.menu == .Closed && !showing_picture(s) { v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Settings { action: .Open }) }
     find_shortcuts(s, mut v)
+    source_shortcuts(s, mut v)
     archive_shortcut(s, mut v)
     if s.drawer == .Closed { navigation_keys(s, visible, mut v) }
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }

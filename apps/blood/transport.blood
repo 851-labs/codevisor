@@ -47,6 +47,9 @@ namespace codevisor
     effort: str = ""
     lines: Vec<Line> = []
     document: Option<str> = .None
+    document_id: str = ""
+    document_version: str = ""
+    document_writable: bool = false
     catalog: Vec<Provider> = []
     favorites: Vec<Favorite> = []
     favorite: bool = false
@@ -109,6 +112,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
             else if route.starts_with("@pin:") { "@pin" }
             else if route.starts_with("@rename:") { "@rename" }
             else if route.starts_with("@archive:") { "@archive" }
+            else if route.starts_with("@save-source:") { "@save-source" }
             else if route.starts_with("@save-picture:") { "@save-picture" }
             else if route.starts_with("@stage:") { "@stage" } else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
         let reply = query(route) ?? Reply { route: move fallback, ok: false }
@@ -139,6 +143,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         cmds.after(std.time.millis(32), .Poll)
         return
     }
+    if writing_source(s) && source_tick(mut s, requests, replies, tick, mut cmds) { return }
     if exporting(s) && export_tick(mut s, requests, replies, tick, mut cmds) { return }
     if s.lightbox.pending is .Some && picture_tick(mut s, requests, replies, tick, mut cmds) { return }
     if s.attachments.pending {
@@ -181,7 +186,10 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     let inspecting = s.reader.wanted.starts_with("@parameters:")
     let reading = s.reader.pending
     pump(mut s.reader, requests, replies, tick, mut cmds)
-    if reading && !s.reader.pending && s.find.open { s.find.dirty = true }
+    if reading && !s.reader.pending {
+        accept_source(mut s)
+        if s.find.open { s.find.dirty = true }
+    }
     finish_parameters(mut s, mut cmds)
     finish_catalog(mut s, mut cmds)
     finish_harnesses(mut s)
@@ -216,6 +224,7 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             delivery_tick(mut s, requests, replies, false, mut cmds)
             return
         }
+        if source_tick(mut s, requests, replies, false, mut cmds) { return }
         follow_chat(mut s, mut cmds)
         check_picture(mut s)
         if showing_picture(s) && picture_tick(mut s, requests, replies, false, mut cmds) { return }
@@ -249,6 +258,7 @@ struct Reader {
 }
 
 fn request(mut s: State) {
+    s.sources.interaction = SourceInteraction {}
     record_destination(mut s)
     if s.inspection.status == .Checking { s.inspection.status = .Queued }
     close_picture(mut s)
@@ -343,6 +353,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
     defer SettingsHost.release(host)
     state.settings.server.connected = live
     let panel = settings_window()
+    let source_ime_active = false
     defer panel.window.close()
     let revision = state.settings.revision
     let reading = Reading {}
@@ -380,6 +391,10 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             choose_picture_path(mut state)
             scene.invalidate()
         }
+        if state.sources.save is .Some(save) && !save.pending && save.path.is_empty() {
+            choose_source_path(mut state)
+            scene.invalidate()
+        }
         let picker = state.attachments.batch is .Some(batch) && batch.choose
         let source = state.active_draft
         let generation = state.generation
@@ -407,19 +422,22 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         let active = scene.wants_frame()
         if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
             let _ = window.present(mut scene, kind, active)
+            publish_source_cursor(mut window, state, scene, mut source_ime_active)
         }
         settings_present(mut panel, mut state, window, metal)
         let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
         clear_events(mut events)
         let marked = scene.eph.preedit_text().len() > 0
+        let composing = !state.sources.interaction.marked.is_empty()
         if scene.rect_of(ui.key("root")) is .Some(root) {
             state.lightbox.area = ui.Size { w: root.w, h: root.h }
         }
         if state.menu == .Closed { state.commands.origin = scene.focused() }
         let gestures = begin_gestures(window, state)
         let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
-            if marked && composition_blocks(m) { return move cmds }
+            if (marked && composition_blocks(m)) || (composing && source_composition_blocks(m)) { return move cmds }
             if !main_allows(s, m) { return move cmds }
+            let m = source_dispatch(s, host, move m)
             let payload = copy_text(m)
             if !payload.is_empty() {
                 let written = ui.engine.host_clipboard_write(host, payload)

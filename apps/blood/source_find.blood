@@ -1,0 +1,68 @@
+namespace codevisor
+
+fn allow_replace(s: State) -> bool {
+    if !find_open(s) || !s.find.source || !s.find.replace || s.find.query.value.is_empty() ||
+        !s.find.query.marked_line.is_empty() || !s.find.replacement.marked_line.is_empty() { return false }
+    let .Some(i) = source_index(s) else { return false }
+    s.sources.docs[i].editable && s.sources.interaction.marked.is_empty()
+}
+
+fn select_match(mut s: State, next: bool) {
+    let found = source_index(s)
+    if found is .None {
+        step_find(mut s.find, next)
+        if s.find.source && s.find.reveal { s.reader.line = 0 }
+        return
+    }
+    let .Some(i) = found else { return }
+    if s.find.hits.is_empty() { return }
+    let selection = s.sources.docs[i].buffer.selection
+    let current = near_match(s.find.hits, selection, next)
+    let hit = s.find.hits[current]
+    let end = hit.offset + hit.span.end - hit.span.start
+    if end > s.sources.docs[i].buffer.doc.len() { return }
+    s.sources.docs[i].buffer.select(hit.offset, end)
+    s.reader.line = 0
+    s.find.current = .Some(current)
+    s.find.anchor = .Some(hit)
+    s.find.reveal = true
+    s.sources.interaction.reveal = false
+    s.sources.interaction.restore = false
+    s.sources.interaction.anchor = .None
+}
+
+priv fn near_match(hits: Vec<FindHit>, selection: ui.FieldSelection, next: bool) -> u64 {
+    let first = 0u64
+    let last = hits.len()
+    while first < last {
+        let mid = first + (last - first) / 2
+        let hit = hits[mid]
+        let earlier = if next { hit.offset < selection.end() }
+            else { hit.offset + hit.span.end - hit.span.start <= selection.start() }
+        if earlier { first = mid + 1 } else { last = mid }
+    }
+    if next { return first % hits.len() }
+    if first == 0 { hits.len() - 1 } else { first - 1 }
+}
+
+priv fn matches_selection(selected: str, query: str) -> bool {
+    if selected.is_empty() { return false }
+    let hits = find_matches(selected, query)
+    hits.len() == 1 && hits[0].start == 0 && hits[0].end == selected.len()
+}
+
+fn replace_source(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if !allow_replace(s) { return }
+    let .Some(i) = source_index(s) else { return }
+    if s.find.dirty { refresh_find(mut s, false) }
+    if matches_selection(s.sources.docs[i].buffer.selected(), s.find.query.value) {
+        if s.sources.docs[i].buffer.replace(s.find.replacement.value) {
+            source_changed(mut s, i)
+        } else if !s.sources.docs[i].buffer.selected().is_empty() {
+            s.sources.docs[i].limited = true
+            return
+        }
+    }
+    select_match(mut s, true)
+    cmds.focus(replacement_field())
+}

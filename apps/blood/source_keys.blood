@@ -1,0 +1,121 @@
+namespace codevisor
+
+fn SourceBuffer.key(mut b: SourceBuffer, input: ui.EditKey) -> bool {
+    match input {
+        .Move { unit, right, extend } => {
+            b.horizontal(unit, right, extend)
+            false
+        }
+        .Delete { unit, right } => b.erase(unit, right)
+        .SelectAll => {
+            let end = b.doc.len()
+            b.place(0, end)
+            false
+        }
+        .Undo => b.apply(.Undo)
+        .Redo => b.apply(.Redo)
+        .Pass | .Copy | .Cut | .Paste => false
+    }
+}
+
+@derive(Copy) enum SourceDirection { Up, Down }
+
+@derive(Copy) struct RowJump {
+    start: u64
+    target: SourceRow
+}
+
+fn SourceBuffer.vertical(mut b: SourceBuffer, direction: SourceDirection, extend: bool, visual: Option<RowJump> = .None) {
+    let s = b.selection
+    let down = direction is .Down
+    let origin = 0u64
+    let dest = if visual is .Some(jump) {
+        origin = jump.start
+        let row = jump.target
+        let end = if row.last || row.end <= row.start { row.end }
+            else { ui.prev_utf8_cluster(b.value(), row.start, row.end) }
+        BufferLine { start: row.start, end, next: row.end }
+    } else {
+        let line = buffer_line(b.value(), s.caret)
+        if down && line.next == line.end { return }
+        if !down && line.start == 0 { return }
+        origin = line.start
+        buffer_line(b.value(), if down { line.next } else { line.start - 1 })
+    }
+    let column = b.preferred_column ?? buffer_column(b.value(), origin, s.caret)
+    let caret = dest.offset(b.value(), column)
+    b.place(if extend { s.anchor } else { caret }, caret, .Some(column))
+}
+
+fn SourceBuffer.select_word(mut b: SourceBuffer, at: u64) {
+    let line = buffer_line(b.value(), at)
+    let (start, end) = ui.edit_run(b.value(), line.start, line.end - line.start, at - line.start)
+    b.place(line.start + start, line.start + end)
+}
+
+fn SourceBuffer.select_line(mut b: SourceBuffer, at: u64) {
+    let line = buffer_line(b.value(), at)
+    b.place(line.start, line.next)
+}
+
+priv fn SourceBuffer.horizontal(mut b: SourceBuffer, unit: ui.CaretUnit, right: bool, extend: bool) {
+    let s = b.selection
+    let collapse = !extend && unit is .Grapheme && !s.empty()
+    let caret = if collapse {
+        if right { s.end() } else { s.start() }
+    } else { b.step(unit, right) }
+    b.place(if extend { s.anchor } else { caret }, caret)
+}
+
+priv fn SourceBuffer.erase(mut b: SourceBuffer, unit: ui.CaretUnit, right: bool) -> bool {
+    let range = b.selection
+    if range.empty() {
+        range.caret = b.step(unit, right)
+        if range.empty() { return false }
+    }
+    b.splice(range, "")
+}
+
+priv fn SourceBuffer.step(b: SourceBuffer, unit: ui.CaretUnit, right: bool) -> u64 {
+    let at = b.selection.caret
+    if unit is .Line {
+        let line = buffer_line(b.value(), at)
+        return if right { line.end } else { line.start }
+    }
+    ui.edit_step(b.value(), 0, b.doc.len(), at, right, unit)
+}
+
+@derive(Copy) priv struct BufferLine {
+    start: u64
+    end: u64
+    next: u64
+}
+
+priv fn buffer_line(text: str, at: u64) -> BufferLine {
+    let start = buffer_line_start(text, std.num.min(at, text.len()))
+    let lf = std.text.find_from(text, "\n", start) ?? text.len()
+    if lf == text.len() { return BufferLine { start, end: lf, next: lf } }
+
+    let crlf = lf > start && text.byte(lf - 1) == 13u8
+    BufferLine { start, end: if crlf { lf - 1 } else { lf }, next: lf + 1 }
+}
+
+priv fn buffer_column(text: str, start: u64, caret: u64) -> u64 {
+    let at = start
+    let column = 0u64
+    while at < caret {
+        at = std.text.next_grapheme(text, at)
+        column += 1
+    }
+    column
+}
+
+priv fn BufferLine.offset(line: BufferLine, text: str, column: u64) -> u64 {
+    let at = line.start
+    let count = 0u64
+    while at < line.end && count < column {
+        at = std.text.next_grapheme(text, at)
+        count += 1
+    }
+    at
+}

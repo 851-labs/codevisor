@@ -69,6 +69,7 @@ fn close_document(mut s: State, workspace: str, route: str, mut cmds: ui.Cmds<Ms
         let tab = s.navigation.workspaces[i].tabs[index]
         if tab.id == route && tab.kind == "file" { break index }
     } else { return }
+    if should_keep_source(mut s, i, route, mut cmds) { return }
     let _ = s.navigation.workspaces[i].tabs.remove(j) ?? Tab { id: "", title: "" }
     if s.workspace != .Some(i) { return }
     let .Some(current) = s.tab else { return }

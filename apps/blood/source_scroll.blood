@@ -1,0 +1,123 @@
+namespace codevisor
+
+fn source_editor_id(s: State) -> ui.Id {
+    source_port(s.reader.wanted, 0).child("editor")
+}
+
+fn source_cursor(s: State, b: SourceBuffer, layout: SourceLayout, font: ui.Font, mut v: ui.View<Msg>) {
+    let input = s.sources.interaction
+    let pos = b.selection.caret
+    for i in 0..layout.rows.len() {
+        let row = layout.rows[i]
+        if !row.contains(pos) { continue }
+        let end = if input.marked.is_empty() { pos } else { std.num.max(row.start, b.selection.start()) }
+        let prefix = v.measure_text(b.value()[row.start..end], font)
+        let compose = v.measure_text(input.marked[0..std.num.min(input.marked_caret, input.marked.len())], font)
+        let offset = std.num.min(layout.width - 1.0, prefix + compose)
+        let pad = ui.Insets { top: i.to_f32() * SOURCE_PITCH, left: layout.origin + offset }
+        let inked = b.selection.empty() || !input.marked.is_empty()
+        let color = if inked { ink(s.colors.primary) } else { ui.Color.clear() }
+        let style = v.style(ui.Style { bg: .Some(color) })
+        v.col("cursor", ui.Box { h: .Fill, pad }) { mut v =>
+            v.rect("point", ui.Box { w: .Fixed(1.0), h: .Fixed(SOURCE_PITCH), style })
+            v.decorative()
+        }
+        break
+    }
+}
+
+fn follow_editor(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(i) = source_index(s) else { return false }
+    let preview = previewing(s)
+    let port = if preview { content_id().child("main").child("document").child("preview-${s.reader.wanted}") }
+        else { source_port(s.reader.wanted, 0) }
+    let .Some(area) = scene.rect_of(port) else { return false }
+    let editor = port.child("editor")
+    let focused = !preview && scene.focused() == editor.child("input")
+    let change = s.sources.interaction.focused != focused
+    if change {
+        s.sources.interaction.focused = focused
+        if !focused {
+            s.sources.interaction.dragging = false
+            s.sources.interaction.marked = ""
+        }
+        scene.invalidate()
+    }
+    if !preview && find_open(s) && s.find.reveal { return change }
+    let scroll = scene.scroll_of(port)
+    let target = scroll
+    if !preview && s.sources.interaction.anchor is .Some(line) {
+        let row = editor.child("lines").index(line)
+        if scene.rect_of(row) is .Some(rect) {
+            let gap = std.num.min(4.0 * SOURCE_PITCH, area.h * 0.35)
+            target = std.num.max(0.0, scroll + rect.y - area.y - gap - 16.0)
+        }
+        s.sources.interaction.anchor = .None
+    } else if s.sources.interaction.restore {
+        target = if preview { s.sources.docs[i].preview_scroll } else { s.sources.docs[i].scroll }
+    }
+    s.sources.interaction.restore = false
+    if focused && s.sources.interaction.reveal && scene.rect_of(editor.child("cursor").child("point")) is .Some(rect) {
+        if s.sources.docs[i].buffer.selection.caret == 0 {
+            target = 0.0
+        } else if rect.y < area.y {
+            target = scroll + rect.y - area.y - 4.0
+        } else if rect.y + rect.h > area.y + area.h {
+            target = scroll + rect.y + rect.h - area.y - area.h + 4.0
+        }
+        s.sources.interaction.reveal = false
+    }
+    if target != scroll && scene.scroll_range(area.x + area.w * 0.5, area.y + area.h * 0.5) is .Some(limits) &&
+        limits.key == port.bits && scene.eph.scroll_by(port, target - scroll, limits.most, 0u64) {
+        scene.invalidate()
+        change = true
+    }
+    if preview { s.sources.docs[i].preview_scroll = scene.scroll_of(port) }
+    else { s.sources.docs[i].scroll = scene.scroll_of(port) }
+    change
+}
+
+fn source_ime(s: State, scene: ui.Scene<Msg>) -> Option<ui.ImeCursor> {
+    if !s.sources.interaction.focused || s.menu != .Closed || s.sources.closing is .Some { return .None }
+    let .Some(i) = source_index(s) else { return .None }
+    if !s.sources.docs[i].editable || previewing(s) { return .None }
+    let editor = source_editor_id(s)
+    if scene.focused() != editor.child("input") { return .None }
+    let .Some(rect) = scene.rect_of(editor.child("cursor").child("point")) else { return .None }
+    let b = s.sources.docs[i].buffer
+    let bytes = std.bytes.of_str(b.value())
+    let a = ui.edit_utf16(bytes.view_of(), 0, bytes.len(), b.selection.start())
+    let c = ui.edit_utf16(bytes.view_of(), 0, bytes.len(), b.selection.end())
+    .Some(ui.ImeCursor.at(rect, a, c))
+}
+
+fn publish_source_cursor(mut window: ui.Window, s: State, scene: ui.Scene<Msg>, mut active: bool) needs { ui.WindowHost } {
+    if source_ime(s, scene) is .Some(cursor) {
+        active = window.set_ime_cursor(cursor)
+    } else if active {
+        if scene.field_route(scene.focused()) is .None { let _ = window.set_ime_cursor(ui.ImeCursor.inactive()) }
+        active = false
+    }
+}
+
+fn reveal_source_line(mut s: State, line: u64) -> bool {
+    let .Some(i) = source_index(s) else { return false }
+    if line == 0 || line > s.sources.docs[i].buffer.doc.line_count() { return false }
+    let text = s.sources.docs[i].buffer.value()
+    let next = 1u64
+    let caret = 0u64
+    while next < line && caret < text.len() {
+        if text.byte(caret) == 10u8 { next += 1 }
+        caret += 1
+    }
+    s.sources.docs[i].buffer.select(caret, caret)
+    s.reader.line = line
+    s.sources.interaction.anchor = .Some(line - 1)
+    s.sources.interaction.reveal = false
+    if s.find.source {
+        s.find.current = .None
+        s.find.anchor = .None
+        s.find.reveal = false
+    }
+    true
+}

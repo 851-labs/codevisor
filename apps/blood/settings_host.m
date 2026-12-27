@@ -76,14 +76,20 @@ uint64_t codevisor_open_permission(uint64_t which) {
     }
 }
 
-uint64_t codevisor_confirm_exit(uint64_t working) {
+uint64_t codevisor_confirm_exit(uint64_t reason) {
     @autoreleasepool {
         if (!NSThread.isMainThread || !NSApp || NSApp.modalWindow) return 0;
         NSAlert *alert = [[NSAlert alloc] init];
         alert.alertStyle = NSAlertStyleWarning;
-        alert.messageText = working ? @"Close this working chat?" : @"Quit Codevisor Blood?";
-        if (working) alert.informativeText = @"The chat will keep running on the machine.";
-        [alert addButtonWithTitle:working ? @"Close Window" : @"Quit"];
+        if (reason == 2) {
+            alert.messageText = @"Discard unsaved file changes?";
+            alert.informativeText = @"Use Save a Copy in File Actions to keep your edits before quitting.";
+            [alert addButtonWithTitle:@"Discard and Quit"].keyEquivalent = @"";
+        } else {
+            alert.messageText = reason == 1 ? @"Close this working chat?" : @"Quit Codevisor Blood?";
+            if (reason == 1) alert.informativeText = @"The chat will keep running on the machine.";
+            [alert addButtonWithTitle:reason == 1 ? @"Close Window" : @"Quit"];
+        }
         NSButton *cancel = [alert addButtonWithTitle:@"Cancel"];
         cancel.keyEquivalent = @"\033";
         cancel.keyEquivalentModifierMask = 0;

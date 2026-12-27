@@ -1,0 +1,95 @@
+namespace codevisor
+
+priv const SOURCE_BYTE_LIMIT: u64 = 131_072
+priv const SOURCE_LINE_LIMIT: u64 = 2_000
+
+struct SourceBuffer {
+    doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
+    selection: ui.FieldSelection = ui.FieldSelection {}
+    preferred_column: Option<u64> = .None
+}
+
+fn SourceBuffer.new(move text: str) -> SourceBuffer {
+    SourceBuffer { doc: ui.doc.Document.new(move text, ui.doc.HistoryLimit {}) }
+}
+
+fn SourceBuffer.value(b: SourceBuffer) -> view str from { b } { b.doc.text() }
+
+fn SourceBuffer.selected(b: SourceBuffer) -> view str from { b } {
+    b.value()[b.selection.start()..b.selection.end()]
+}
+
+fn SourceBuffer.select(mut b: SourceBuffer, anchor: u64, caret: u64) {
+    let a = ui.doc.boundary(b.value(), anchor, .Before)
+    let c = if anchor == caret { a } else { ui.doc.boundary(b.value(), caret, .Before) }
+    b.place(a, c)
+}
+
+fn SourceBuffer.replace(mut b: SourceBuffer, text: str) -> bool {
+    if text.len() > SOURCE_BYTE_LIMIT { return false }
+    let clean = clean_insertion(text)
+    if !text.is_empty() && clean.is_empty() { return false }
+
+    let range = b.selection
+    b.splice(range, move clean)
+}
+
+fn SourceBuffer.newline(mut b: SourceBuffer) -> bool {
+    let range = b.selection
+    let text = "\n"
+    text.push(source_indentation(b.value(), range.start()))
+    b.splice(range, move text)
+}
+
+fn SourceBuffer.place(mut b: SourceBuffer, anchor: u64, caret: u64, column: Option<u64> = .None) {
+    b.selection = ui.FieldSelection { anchor, caret }
+    b.preferred_column = column
+}
+
+fn SourceBuffer.splice(mut b: SourceBuffer, range: ui.FieldSelection, move text: str) -> bool {
+    let start = range.start()
+    let end = range.end()
+    if b.value()[start..end] == text {
+        b.place(end, end)
+        return false
+    }
+    if !b.fits(start, end, text) { return false }
+
+    let selection = ui.doc.Selection { anchor: start, caret: end }
+    b.apply(.Replace { selection, text: move text })
+}
+
+priv fn SourceBuffer.fits(b: SourceBuffer, start: u64, end: u64, text: str) -> bool {
+    let kept = b.doc.len() - (end - start)
+    if kept + text.len() > SOURCE_BYTE_LIMIT { return false }
+
+    let lines = b.doc.line_count() + std.bytes.count_byte(text, 10u8)
+    if lines <= SOURCE_LINE_LIMIT { return true }
+    let removed = std.bytes.count_byte(b.value()[start..end], 10u8)
+    lines - removed <= SOURCE_LINE_LIMIT
+}
+
+fn SourceBuffer.apply(mut b: SourceBuffer, edit: ui.doc.Edit) -> bool {
+    let rev = b.doc.rev()
+    let .Some(delta) = b.doc.apply(rev, edit) else { return false }
+    let caret = ui.doc.boundary(b.value(), delta.at + delta.inserted_len, .After)
+    b.place(caret, caret)
+    true
+}
+
+priv fn source_indentation(text: str, at: u64) -> view str from { text } {
+    let start = buffer_line_start(text, at)
+    let end = start
+    while end < at {
+        let ch = text.byte(end)
+        if ch != ' ' && ch != 9u8 { break }
+        end += 1
+    }
+    text[start..ui.doc.boundary(text, end, .Before)]
+}
+
+fn buffer_line_start(text: str, at: u64) -> u64 {
+    let start = at
+    while start > 0 && text.byte(start - 1) != 10u8 { start -= 1 }
+    start
+}

@@ -5,6 +5,7 @@ import { createInterface } from "node:readline"
 import { copyResponse, pictureResponse } from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
 import { savePicture } from "./save-picture.mjs"
+import { saveSource } from "./save-source.mjs"
 import { selection } from "./staging.mjs"
 
 function submitRoute(route) {
@@ -91,6 +92,12 @@ export async function runReader(
       if (offline) {
         child.stdin.end()
         break
+      }
+      if (route.startsWith("@save-source:")) {
+        const reply = await saveSource(route)
+        if (child.stdin.destroyed) break
+        child.stdin.write(JSON.stringify(reply) + "\n")
+        continue
       }
       if (route.startsWith("@save-picture:")) {
         const reply = await savePicture(route, files, original)

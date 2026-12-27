@@ -1,0 +1,114 @@
+namespace codevisor
+
+priv fn expect_source_rows(text: str, sample: str, expected: Vec<str>) {
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let font = ui.Font.sized(13.0, ui.FACE_MONO)
+    let width = v.measure_text(sample, font)
+    let rows = source_runs(mut v, text, font, width)
+    assert rows.len() == expected.len()
+
+    let at = 0u64
+    for i in 0..rows.len() {
+        let row = rows[i]
+        assert row.start == at
+        let body = text[row.start..row.end]
+        assert body == expected[i]
+        if v.measure_text(body, font) > width {
+            assert std.text.next_grapheme(body, 0) == body.len()
+        }
+        at = row.end
+    }
+    assert at == text.len()
+}
+
+test "empty and exact-fit source lines occupy one visual row" {
+    expect_source_rows("", "", [""])
+    expect_source_rows("\t x  ", "00000", ["\t x  "])
+}
+
+test "a source wrap retains the separator on either side of an exact fit" {
+    expect_source_rows("ab cd", "000", ["ab ", "cd"])
+    expect_source_rows("abc de", "000", ["abc", " de"])
+    expect_source_rows("abc def", "000", ["abc", " de", "f"])
+}
+
+test "source wraps prefer word breaks and retain indentation tabs and trailing spaces" {
+    expect_source_rows("a bcd ef", "000", ["a ", "bcd", " ef"])
+    expect_source_rows("  x  y \t ", "0000", ["  x ", " y \t", " "])
+    expect_source_rows("       ", "000", ["   ", "   ", " "])
+}
+
+test "even a collapsed source viewport keeps complete graphemes and makes progress" {
+    expect_source_rows("e\u{0301}👩🏽‍💻🇯🇵", "0", ["e\u{0301}", "👩🏽‍💻", "🇯🇵"])
+    expect_source_rows("a \u{0301}👩🏽‍💻 b", "", ["a", " \u{0301}", "👩🏽‍💻", " ", "b"])
+}
+
+test "a source token beyond the host measurement cache wraps through the last byte" {
+    let text: str = ""
+    for _ in 0..512 { text.push("abcdefgh") }
+    text.push("界 ")
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let font = ui.Font.sized(13.0, ui.FACE_MONO)
+    let width = v.measure_text("0", font) * 64.0
+    let rows = source_runs(mut v, text, font, width)
+    assert rows.len() == 65
+    for i in 0..64 {
+        assert rows[i].start == i * 64 && rows[i].end == (i + 1) * 64
+    }
+    assert rows[64].start == 4096 && rows[64].end == text.len()
+}
+
+test "monospaced source hits choose the nearest caret including spaces and both edges" {
+    let text = "\t a "
+    assert source_hit(text, -50.0, 10.0) == 0
+    assert source_hit(text, 4.9, 10.0) == 0
+    assert source_hit(text, 5.0, 10.0) == 1
+    assert source_hit(text, 16.0, 10.0) == 2
+    assert source_hit(text, 900.0, 10.0) == text.len()
+}
+
+test "a hostless hit on the second visual row returns a row-relative UTF-8 caret" {
+    let v = ui.View.new<Msg>(16, 640.0, 480.0)
+    let font = ui.Font.sized(13.0, ui.FACE_MONO)
+    let text = "go e\u{0301}👩🏽‍💻!"
+    let width = v.measure_text("e\u{0301}👩🏽‍💻!", font)
+    let rows = source_runs(mut v, text, font, width)
+    assert rows.len() == 2 && rows[1].start == 3
+    let body = text[rows[1].start..rows[1].end]
+    let advance = v.measure_text("0", font)
+    provide { ui.WindowHost } {
+        assert source_host_hit(0, body, advance * 1.4, advance) == "e\u{0301}".len()
+        assert source_host_hit(0, body, advance * 1.6, advance) == "e\u{0301}👩🏽‍💻".len()
+        assert source_host_hit(0, "", 40.0, advance) == 0
+    }
+}
+
+test "source hits follow visual order at RTL edges and inside a mixed row" {
+    assert source_hit("שלום", -10.0, 10.0) == "שלום".len()
+    assert source_hit("שלום", 50.0, 10.0) == 0
+    assert source_hit("a אבג z", 30.0, 10.0) == "a אב".len()
+    assert source_hit("a אבג z", 40.0, 10.0) == "a א".len()
+}
+
+test "measured source carets respect unequal advances and trailing zero-width text" {
+    let stops: Vec<u64> = [0u64, 1u64, 4u64, 7u64]
+    let offsets: Vec<f32> = [0.0, 3.0, 20.0, 20.0]
+    assert source_nearest(stops, offsets, 4, 11.4) == .Some(1)
+    assert source_nearest(stops, offsets, 4, 100.0) == .Some(7)
+}
+
+test "partial nonfinite and collapsed host maps decline the hit for fallback" {
+    let stops: Vec<u64> = [0u64, 1u64, 2u64]
+    assert source_nearest(stops, [0.0, 8.0, 16.0], 2, 8.0) is .None
+    assert source_nearest(stops, [0.0, 8.0, std.f32.NAN], 3, 8.0) is .None
+    assert source_nearest(stops, [0.0, 0.0, 0.0], 3, 8.0) is .None
+}
+
+test "unusable source coordinates and advances resolve to the start of the row" {
+    for x in [std.f32.NAN, std.f32.INFINITY, -std.f32.INFINITY] {
+        assert source_hit("abc", x, 10.0) == 0
+    }
+    for advance in [0.0f32, -1.0f32, std.f32.NAN, std.f32.INFINITY] {
+        assert source_hit("abc", 20.0, advance) == 0
+    }
+}

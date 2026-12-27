@@ -22,6 +22,7 @@ fn selected_working(s: State) -> bool {
 
 fn exit_choice(s: State, source: ExitSource) -> ExitChoice {
     if source == .Hide { return .None }
+    if unsaved_sources(s, "") { return .Unsaved }
     if source == .Application && s.settings.prefs.ask_quit { return .Quit }
     if source == .Window && s.settings.prefs.ask_working && selected_working(s) { return .Working }
     .Confirmed
@@ -36,7 +37,10 @@ fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, 
         return false
     }
     if choice == .Confirmed { return true }
-    if std.os.macos() { return SettingsHost.confirm(if choice == .Working { 1 } else { 0 }) == 1 }
+    if std.os.macos() {
+        let prompt: u64 = if choice == .Unsaved { 2 } else if choice == .Working { 1 } else { 0 }
+        return SettingsHost.confirm(prompt) == 1
+    }
     s.settings.prompt = choice
     scene.invalidate()
     false
@@ -44,8 +48,9 @@ fn close_or_hide(mut s: State, mut scene: ui.Scene<Msg>, mut window: ui.Window, 
 
 fn exit_sheet(s: State, mut v: ui.View<Msg>) {
     let working = s.settings.prompt == .Working
-    let title = if working { "Close this working chat?" } else { "Quit Codevisor Blood?" }
-    let label = if working { "Close Window" } else { "Quit" }
+    let unsaved = s.settings.prompt == .Unsaved
+    let title = if unsaved { "Discard unsaved file changes?" } else if working { "Close this working chat?" } else { "Quit Codevisor Blood?" }
+    let label = if unsaved { "Discard and Quit" } else if working { "Close Window" } else { "Quit" }
     let backdrop = alert_backdrop(s.colors, mut v)
     let center = ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: backdrop }
     v.col("exit", center) { mut v =>
@@ -55,8 +60,8 @@ fn exit_sheet(s: State, mut v: ui.View<Msg>) {
             v.describe_dialog()
             v.describe_pane_title(title)
             alert_title(s.colors, title, mut v)
-            alert_button(s.colors, "ok", label, .Default, .Settings { action: .ConfirmExit { confirmed: true } }, mut v)
-            alert_button(s.colors, "cancel", "Cancel", .Cancel, .Settings { action: .ConfirmExit { confirmed: false } }, mut v)
+            alert_button(s.colors, "ok", label, if unsaved { .Cancel } else { .Default }, .Settings { action: .ConfirmExit { confirmed: true } }, mut v)
+            alert_button(s.colors, "cancel", "Cancel", if unsaved { .Default } else { .Cancel }, .Settings { action: .ConfirmExit { confirmed: false } }, mut v)
         }
     }
 }

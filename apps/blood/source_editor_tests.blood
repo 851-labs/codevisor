@@ -1,0 +1,268 @@
+namespace codevisor
+
+fn versioned_reply(text: str, editable: bool = true, rev: str = "one") -> Reply {
+    Reply {
+        route: "file:notes", ok: true, document: .Some(text.clone())
+        document_id: "document:1", document_version: rev.clone(), document_writable: editable
+    }
+}
+
+fn source_fixture(text: str, editable: bool = true) -> State {
+    let s = find_file_fixture(text)
+    s.navigation.workspaces[0].tabs[0].folder = "tree:0"
+    s.reader.reply = .Some(versioned_reply(text, editable))
+    accept_source(mut s)
+    assert source_index(s) == .Some(0)
+    move s
+}
+
+struct EditorApp {
+    s: State
+    scene: ui.Scene<Msg>
+    shell: ui.FakeShell = ui.FakeShell {}
+    field: ui.Id
+}
+
+fn editing_app(text: str, editable: bool = true, width: f32 = 800.0) -> EditorApp {
+    let s = source_fixture(text, editable)
+    let field = source_editor_id(s).child("input")
+    let app = EditorApp { s: move s, scene: ui.Scene.new<Msg>(width, 360.0), field }
+    app.step()
+    app.input(.Focus { id: field })
+    assert app.scene.focused() == field
+    move app
+}
+
+fn EditorApp.step(mut app: EditorApp) {
+    let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    if follow_editor(mut app.s, mut app.scene) || follow_source(mut app.s, mut app.scene) {
+        let _ = app.scene.step_with(app.s, mut app.shell, ui.OutlineText {}, draw)
+    }
+    if app.s.menu == .Closed { app.s.commands.origin = app.scene.focused() }
+}
+
+fn EditorApp.input(mut app: EditorApp, event: ui.Input) {
+    app.scene.input_with(mut app.s, event, draw, on)
+    app.step()
+}
+
+fn EditorApp.command(mut app: EditorApp, ch: u32, option: bool = false) {
+    app.input(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true, opt: option } })
+}
+
+fn EditorApp.value(app: EditorApp) -> str {
+    app.s.sources.docs[0].buffer.doc.to_str()
+}
+
+test "editable source exposes one multiline field and commits composition once" {
+    let app = editing_app("Start\nEnd")
+    let .Some(field) = app.scene.field_route(app.field) else { assert false; return }
+    assert field.kind is .MultiLine
+    assert app.scene.a11y.node(app.field) is .Some(node) && node.role is .TextField
+    app.input(.Preedit { text: "に", cursor_end: 3 })
+    assert app.s.sources.interaction.marked == "に"
+    assert app.value() == "Start\nEnd"
+    app.input(.Key { key: .Enter })
+    assert app.value() == "Start\nEnd"
+    app.input(.Commit { text: "日本語" })
+    assert app.s.sources.interaction.marked.is_empty()
+    assert app.value() == "日本語Start\nEnd"
+    assert source_ime(app.s, app.scene) is .Some(cursor) && cursor.active == 1 && cursor.sel_start == 3
+    app.command('z')
+    assert app.value() == "Start\nEnd" && !unsaved_sources(app.s, "w")
+}
+
+test "a reversed multiline pointer selection replaces the intended text and undo restores it" {
+    let app = editing_app("ab\ncd\nef")
+    let root = source_editor_id(app.s).child("lines")
+    let .Some(top) = app.scene.rect_of(root.index(0).child("marked")) else { assert false; return }
+    let .Some(bottom) = app.scene.rect_of(root.index(2).child("marked")) else { assert false; return }
+    let right = bottom.x + 45.0
+    app.input(.Down { x: right, y: bottom.y + 4.0 })
+    app.input(.Move { x: top.x, y: top.y + 4.0 })
+    app.input(.Up { x: top.x, y: top.y + 4.0 })
+    assert !app.s.sources.interaction.dragging
+    assert app.s.sources.docs[0].buffer.selection.anchor == 8
+    assert app.s.sources.docs[0].buffer.selection.caret == 0
+    app.input(.Commit { text: "new\r\nline" })
+    assert app.value() == "new\nline"
+    assert unsaved_sources(app.s, "w")
+    app.command('z')
+    assert app.value() == "ab\ncd\nef"
+    app.command('a')
+    assert app.s.sources.docs[0].buffer.selected() == "ab\ncd\nef"
+    app.input(.Key { key: .Backspace })
+    assert app.value().is_empty() && app.scene.focused() == app.field
+    app.input(.Commit { text: "again" })
+    assert app.value() == "again"
+}
+
+test "line gutter selects one entire line and direct keyboard edits keep source indentation" {
+    let app = editing_app("ab\n    cd\nef")
+    let root = source_editor_id(app.s).child("lines")
+    let .Some(number) = app.scene.rect_of(root.index(1).child("number")) else { assert false; return }
+    app.input(.Down { x: number.x + 2.0, y: number.y + 5.0 })
+    app.input(.Up { x: number.x + 2.0, y: number.y + 5.0 })
+    assert app.s.sources.docs[0].buffer.selected() == "    cd\n"
+    app.input(.Key { key: .Left })
+    app.input(.Key { key: .End })
+    app.input(.Key { key: .Enter })
+    app.input(.Commit { text: "new" })
+    assert app.value() == "ab\n    cd\n    new\nef"
+}
+
+test "read-only source supports selection while edits and replacements are blocked" {
+    let app = editing_app("red", false)
+    app.command('a')
+    assert app.s.sources.docs[0].buffer.selected() == "red"
+    app.input(.Commit { text: "pink" })
+    app.input(.Key { key: .Backspace })
+    app.input(.Key { key: .Tab })
+    app.command('s')
+    assert app.value() == "red" && app.s.sources.save is .None
+    assert !unsaved_sources(app.s, "")
+    app.command('f', true)
+    app.input(.Commit { text: "red" })
+    assert !allow_replace(app.s)
+}
+
+test "a source search starts at the caret and Replace checks the actual selected occurrence" {
+    let app = editing_app("red\nRED and red")
+    app.input(.Key { key: .Down })
+    app.command('f', true)
+    app.input(.Commit { text: "red" })
+    assert app.s.find.hits.len() == 3 && allow_replace(app.s)
+    app.input(.Focus { id: replacement_field() })
+    app.input(.Commit { text: "blue" })
+    app.input(.Key { key: .Enter })
+    assert app.value() == "red\nRED and red"
+    assert app.s.find.current == .Some(1)
+    assert app.s.sources.docs[0].buffer.selected() == "RED"
+    app.input(.Key { key: .Enter })
+    assert app.value() == "red\nblue and red"
+    assert app.s.find.current == .Some(1) && app.s.find.hits.len() == 2
+    assert app.s.sources.docs[0].buffer.selection.start() == 13
+    app.input(.Key { key: .Escape })
+    assert app.scene.focused() == app.field
+    app.command('z')
+    assert app.value() == "red\nRED and red"
+}
+
+test "an editing caret scrolls into view once and manual scroll remains independent" {
+    let app = editing_app(std.text.repeat("line\n", 60))
+    let id = source_port("file:notes", 0)
+    app.input(.Key { key: .Down, mods: ui.Mods { cmd: true } })
+    let .Some(frame) = app.scene.rect_of(id) else { assert false; return }
+    let .Some(cursor) = source_ime(app.s, app.scene) else { assert false; return }
+    assert cursor.y > frame.y && cursor.y + cursor.h <= frame.y + frame.h
+    let y = app.scene.scroll_of(id)
+    assert y > 500.0
+    app.input(.Wheel { x: frame.x + 55.0, y: frame.y + 26.0, dy: -100.0 })
+    assert app.scene.scroll_of(id) < y
+    let place = app.scene.scroll_of(id)
+    toggle_preview(mut app.s, "file:notes")
+    app.scene.invalidate()
+    app.step()
+    assert previewing(app.s)
+    toggle_preview(mut app.s, "file:notes")
+    app.scene.invalidate()
+    app.step()
+    assert app.scene.scroll_of(id) == place
+}
+
+test "a wrapped source match reveals the same visible fragment and preserves the draft" {
+    let text = std.text.repeat("first\n", 22)
+    text.push(std.text.repeat(" a 👨‍👩‍👦 ", 66))
+    text.push("last\n")
+    let app = editing_app(text, true, 440.0)
+    app.input(.Commit { text: "draft " })
+    app.command('f')
+    app.input(.Commit { text: "last" })
+    app.input(.Key { key: .Enter })
+    let id = source_port("file:notes", 0)
+    assert app.scene.scroll_of(id) > 240.0
+    assert !app.s.find.reveal && app.s.sources.docs[0].buffer.selected() == "last"
+    app.command('f')
+    app.input(.Commit { text: "draft" })
+    app.input(.Key { key: .Enter })
+    assert app.scene.scroll_of(id) == 0.0
+    assert app.s.sources.docs[0].buffer.selected() == "draft"
+}
+
+test "arrow keys and shift move along the wrapped visual rows of one long line" {
+    let text = std.text.repeat("alpha ", 55)
+    let app = editing_app(text, true, 420.0)
+    app.input(.Key { key: .Right })
+    app.input(.Key { key: .Down, mods: ui.Mods { shift: true } })
+    let selection = app.s.sources.docs[0].buffer.selection
+    assert selection.anchor == 1 && selection.caret > 12 && selection.caret < 140
+    app.input(.Key { key: .Down })
+    assert app.s.sources.docs[0].buffer.selection.caret > selection.caret
+    app.input(.Key { key: .Up })
+    assert app.s.sources.docs[0].buffer.selection.caret == selection.caret
+    app.input(.Key { key: .Up })
+    assert app.s.sources.docs[0].buffer.selection.caret == 1
+}
+
+test "following a deep line link retains earlier rows, the edit target and keyboard focus" {
+    let prefix = std.text.repeat("δ\n", 51)
+    let suffix = std.text.repeat("end\n", 32)
+    let app = editing_app("${prefix}text\n${suffix}")
+    app.s.reader.line = 52
+    accept_source(mut app.s)
+    app.scene.invalidate()
+    app.step()
+    let id = source_port("file:notes", 0)
+    let rows = source_editor_id(app.s).child("lines")
+    let .Some(port) = app.scene.rect_of(id) else { assert false; return }
+    let .Some(line) = app.scene.rect_of(rows.index(51)) else { assert false; return }
+    assert line.y > port.y && line.y < port.y + port.h
+    assert app.scene.rect_of(rows.index(0)) is .Some
+    assert app.scene.scroll_of(id) > 600.0
+    assert app.s.sources.docs[0].buffer.selection.caret == prefix.len()
+    app.input(.Commit { text: "a" })
+    app.input(.Commit { text: "b" })
+    assert app.s.reader.line == 0 && app.scene.focused() == app.field
+    assert app.value() == "${prefix}abtext\n${suffix}"
+    app.input(.Key { key: .Up, mods: ui.Mods { cmd: true } })
+    assert app.scene.scroll_of(id) == 0.0
+}
+
+test "a line jump accepts a final blank line and rejects stale out of bounds targets" {
+    let s = source_fixture("a\nβ\n")
+    assert reveal_source_line(mut s, 3)
+    assert s.sources.docs[0].buffer.selection.caret == 5
+    assert !reveal_source_line(mut s, 4)
+    assert !reveal_source_line(mut s, 0)
+    assert s.sources.docs[0].buffer.selection.caret == 5
+    s.reader.superseded = true
+    assert !reveal_source_line(mut s, 1)
+}
+
+test "Replace skips partial graphemes and reaches the next full character" {
+    let app = editing_app("é e")
+    app.command('f', true)
+    app.input(.Commit { text: "e" })
+    assert app.s.find.hits.len() == 1 && app.s.find.hits[0].offset == 4
+    app.input(.Focus { id: replacement_field() })
+    app.input(.Commit { text: "x" })
+    app.input(.Key { key: .Enter })
+    assert app.s.sources.docs[0].buffer.selected() == "e"
+    app.input(.Key { key: .Enter })
+    assert app.value() == "é x" && app.s.find.hits.is_empty()
+    assert source_matches("👨‍👩‍👧 👩", "👩").len() == 1
+}
+
+test "workspace shortcuts wait for source composition and then leave a complete draft" {
+    let app = editing_app("text")
+    let left = ui.Input.Key { key: .Left, mods: ui.Mods { cmd: true, opt: true } }
+    app.input(.Preedit { text: "に", cursor_end: 3 })
+    app.input(left)
+    assert !app.s.bots && app.s.sources.interaction.marked == "に"
+    app.command('s')
+    app.command('w')
+    assert app.s.sources.save is .None && source_index(app.s) is .Some(0)
+    app.input(.Commit { text: "日本" })
+    app.input(left)
+    assert app.s.bots && app.value() == "日本text" && unsaved_sources(app.s, "")
+}

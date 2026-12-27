@@ -10,7 +10,7 @@ namespace codevisor
 @derive(std.Json) struct PreferenceWrite { key: str, value: str }
 
 @derive(Copy, Eq) enum PreferenceKey { MenuBar, Quit, Working, System, Light, Dark }
-@derive(Copy, Eq) enum ExitChoice { None, Working, Quit, Confirmed }
+@derive(Copy, Eq) enum ExitChoice { None, Working, Quit, Unsaved, Confirmed }
 
 @derive(Copy, Eq) enum SettingsAction {
     Open
@@ -145,7 +145,7 @@ fn preferences_tick(mut settings: SettingsState, requests: std.sync.Channel<str>
 
 fn settings_main(mut s: State, action: SettingsAction) {
     if action is .ConfirmExit { confirmed } {
-        if s.settings.prompt == .Working || s.settings.prompt == .Quit {
+        if s.settings.prompt == .Working || s.settings.prompt == .Quit || s.settings.prompt == .Unsaved {
             s.settings.prompt = if confirmed { .Confirmed } else { .None }
         }
         return

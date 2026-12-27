@@ -42,6 +42,7 @@ fn follow(mut s: State, route: str, href: str) {
             s.reader.line = line
             if line > 0 && s.workspace is .Some(i) && s.tab is .Some(j) {
                 s.navigation.workspaces[i].tabs[j].preview = false
+                if !s.reader.pending { let _ = reveal_source_line(mut s, line) }
             }
         }
         return

@@ -52,6 +52,7 @@ fn archive_shortcut(s: State, mut v: ui.View<Msg>) {
 
 priv fn unsent(s: State, w: Workspace) -> bool {
     if w.archived { return false }
+    if unsaved_sources(s, w.id) { return true }
     for i in 0..s.drafts.len() {
         let d = s.drafts[i]
         let linked = (w.home is .Some(t) && t.id == d.route) || for tab in w.tabs {

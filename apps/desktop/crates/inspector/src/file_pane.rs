@@ -180,6 +180,14 @@ impl FilePane {
         Self::same_path(&self.cwd, root)
     }
 
+    pub fn set_visible(&self, visible: bool, cx: &mut App) {
+        if let Content::File(source) = &self.content
+            && source.read(cx).pane_visibility() != Some(visible)
+        {
+            source.update(cx, |source, cx| source.set_visible(visible, cx));
+        }
+    }
+
     pub fn deleted(&self, path: &str, cx: &App) -> bool {
         matches!(&self.content, Content::File(source) if source.read(cx).deleted(cx))
             && Self::same_path(&self.location.path, &Self::resolve_path(&self.cwd, path))
@@ -198,6 +206,7 @@ impl FilePane {
             return false;
         }
         if !Self::same_path(&location.path, &self.location.path) {
+            let visibility = source.read(cx).pane_visibility();
             self.sessions.remember(source.read(cx), cx);
             source.update(cx, |source, cx| source.flush(cx));
             self.content = Content::File(self.sessions.open(
@@ -209,6 +218,9 @@ impl FilePane {
             ));
             self.location = location;
             self._bindings = self.content.bind(window, cx);
+            if let Some(visible) = visibility {
+                self.set_visible(visible, cx);
+            }
             self.cover(self.obscured, cx);
         }
         self.show_explorer = false;

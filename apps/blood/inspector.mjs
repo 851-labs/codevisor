@@ -1,26 +1,25 @@
+import { createHmac, randomUUID } from "node:crypto"
 import { lstatSync, realpathSync } from "node:fs"
-import { dirname, isAbsolute, join, resolve } from "node:path"
+import { dirname, join } from "node:path"
 
-import { documentReply, documentRequest, documentTab } from "./documents.mjs"
+import { documentReply, documentRequest, documentTab, localCheckout } from "./documents.mjs"
 import { galleryPage } from "./gallery.mjs"
 import { fileLinks } from "./links.mjs"
 
 export function chatCheckout(pane, session, workspace, checkouts) {
   const id = pane.checkoutId ?? session.checkoutId ?? workspace.defaultCheckoutId
-  if (!id || (session.checkoutId && id !== session.checkoutId)) return undefined
-  const candidate = checkouts.find((c) => c.id === id)
-  if (
-    !candidate?.createdAt ||
-    candidate.serverId !== workspace.serverId ||
-    candidate.projectId !== workspace.projectId ||
-    typeof candidate.path !== "string" ||
-    !isAbsolute(candidate.path) ||
-    candidate.path !== resolve(candidate.path) ||
-    dirname(candidate.path) === candidate.path ||
-    (session.cwd && session.cwd !== candidate.path)
-  )
-    return undefined
+  if (session.checkoutId != null && id !== session.checkoutId) return undefined
+
+  const candidate = localCheckout(workspace, checkouts, id)
+  if (!candidate) return undefined
+  if (session.cwd != null && session.cwd !== candidate.path) return undefined
   return { root: candidate.path, checkout: id, checkoutCreated: candidate.createdAt }
+}
+
+function versionedText({ version, writable }) {
+  return (
+    typeof version === "string" && /^[a-f0-9]{64}$/.test(version) && typeof writable === "boolean"
+  )
 }
 
 function scope(route) {
@@ -59,6 +58,7 @@ function verifyFolder(path) {
 export class Inspector {
   #nodes = new Map()
   #ids = new Map()
+  #documentKey = randomUUID()
 
   constructor(workspaces, routes) {
     this.register(workspaces, routes)
@@ -103,9 +103,22 @@ export class Inspector {
 
   document(node, value) {
     const reply = documentReply(node, value)
-    if (!/\.(md|markdown|mdx)$/i.test(node.path)) return reply
-    reply.links = this.links(node.source ?? node, [{ text: reply.document }], dirname(node.path))
+    const route = node.source ?? node
+    if (versionedText(value)) {
+      reply.document_id = this.#documentId(route, node.path)
+      reply.document_version = value.version
+      reply.document_writable = value.writable
+    }
+
+    if (/\.(md|markdown|mdx)$/i.test(node.path))
+      reply.links = this.links(route, [{ text: reply.document }], dirname(node.path))
     return reply
+  }
+
+  #documentId(route, path) {
+    const key = this.#key(route, path, false)
+    const digest = createHmac("sha256", this.#documentKey).update(key).digest("hex")
+    return "document:" + BigInt("0x" + digest).toString()
   }
 
   #resolve(id, routes) {

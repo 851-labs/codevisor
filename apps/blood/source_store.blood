@@ -1,0 +1,167 @@
+namespace codevisor
+
+struct SourceShelf {
+    docs: Vec<SourceFile> = []
+    serial: u64 = 0
+    interaction: SourceInteraction = SourceInteraction {}
+    closing: Option<SourceClose> = .None
+    save: Option<SourceSave> = .None
+}
+
+struct SourceFile {
+    key: str
+    workspace: str
+    folder: str
+    routes: Vec<str>
+    name: str
+    serial: u64
+    base: str
+    version: str
+    buffer: SourceBuffer
+    editable: bool
+    conflict: bool = false
+    changed: bool = false
+    saved: Option<str> = .None
+    failure: bool = false
+    limited: bool = false
+    scroll: f32 = 0.0
+    preview_scroll: f32 = 0.0
+}
+
+@derive(Copy, Eq) struct SourceStamp {
+    generation: u64
+    serial: u64
+    revision: u64
+}
+
+fn SourceFile.stamp(doc: SourceFile, generation: u64) -> SourceStamp {
+    SourceStamp { generation, serial: doc.serial, revision: doc.buffer.doc.rev() }
+}
+
+fn SourceFile.saved_copy(doc: SourceFile) -> bool {
+    doc.saved is .Some(text) && doc.buffer.value() == text
+}
+
+fn SourceFile.can_export(doc: SourceFile) -> bool {
+    doc.editable || doc.changed
+}
+
+fn SourceFile.unsaved(doc: SourceFile) -> bool {
+    doc.changed && !doc.saved_copy()
+}
+
+fn SourceFile.uses(doc: SourceFile, workspace: str, route: str) -> bool {
+    doc.workspace == workspace && for alias in doc.routes {
+        if alias == route { break true }
+    } else { false }
+}
+
+fn unsaved_sources(s: State, workspace: str) -> bool {
+    for doc in s.sources.docs {
+        if (workspace.is_empty() || workspace == doc.workspace) && doc.unsaved() { return true }
+    }
+    false
+}
+
+fn source_index(s: State) -> Option<u64> {
+    if s.bots || s.reader.superseded || s.reader.pending { return .None }
+    let .Some(w) = s.workspace else { return .None }
+    let .Some(t) = s.tab else { return .None }
+    if w >= s.navigation.workspaces.len() { return .None }
+    let workspace = s.navigation.workspaces[w]
+    if t >= workspace.tabs.len() || workspace.archived { return .None }
+    let tab = workspace.tabs[t]
+    if tab.kind != "file" || tab.folder.is_empty() || tab.id != s.reader.wanted { return .None }
+    let .Some(reply) = s.reader.reply else { return .None }
+    if !reply.ok || reply.route != tab.id || reply.document is .None || reply.document_id.is_empty() { return .None }
+    for i in 0..s.sources.docs.len() {
+        let doc = s.sources.docs[i]
+        if doc.key == reply.document_id && doc.folder == tab.folder && doc.uses(workspace.id, tab.id) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn source_text(s: State, text: str) -> view str from { s, text } {
+    if source_index(s) is .Some(i) { return s.sources.docs[i].buffer.value() }
+    text
+}
+
+fn accept_source(mut s: State) {
+    if s.bots || s.reader.superseded || s.reader.pending { return }
+    let .Some(w) = s.workspace else { return }
+    let .Some(t) = s.tab else { return }
+    let workspace = s.navigation.workspaces[w]
+    if workspace.archived || workspace.id.is_empty() || t >= workspace.tabs.len() { return }
+    let tab = workspace.tabs[t]
+    if tab.kind != "file" || tab.folder.is_empty() || tab.id.is_empty() || tab.id != s.reader.wanted { return }
+    let .Some(page) = s.reader.reply else { return }
+    if !page.ok || page.route != tab.id || !page.document_id.starts_with("document:") || page.document_version.is_empty() { return }
+    let .Some(text) = page.document else { return }
+    let keep = record_source(mut s.sources, workspace.id, tab, page, text)
+    if keep { s.navigation.workspaces[w].tabs[t].temporary = false }
+    let line = s.reader.line
+    if line > 0 { let _ = reveal_source_line(mut s, line) }
+}
+
+priv fn record_source(mut shelf: SourceShelf, workspace: str, tab: Tab, page: Reply, text: str) -> bool {
+    shelf.serial += 1
+    shelf.interaction = SourceInteraction {}
+    for i in 0..shelf.docs.len() {
+        if shelf.docs[i].key != page.document_id { continue }
+        if shelf.docs[i].workspace != workspace || shelf.docs[i].folder != tab.folder { return false }
+        let doc = shelf.docs.remove(i) catch { NotFound {} => return false }
+        doc.serial = shelf.serial
+        if !doc.uses(workspace, tab.id) { doc.routes.push(tab.id.clone()) }
+        doc.editable = page.document_writable
+        if doc.version != page.document_version || doc.base != text {
+            doc.version = page.document_version.clone()
+            doc.base = text.clone()
+            if !doc.changed {
+                let sel = doc.buffer.selection
+                doc.buffer = SourceBuffer.new(text.clone())
+                doc.buffer.select(sel.anchor, sel.caret)
+                doc.saved = .None
+                doc.failure = false
+                doc.limited = false
+            }
+            doc.changed = doc.buffer.value() != text
+            doc.conflict = doc.changed
+        }
+        let keep = doc.changed
+        shelf.docs.push(move doc)
+        return keep
+    }
+    if shelf.docs.len() >= 24 {
+        let index = for i in 0..shelf.docs.len() {
+            if !shelf.docs[i].changed { break i }
+        } else { return false }
+        let _ = shelf.docs.remove(index) catch { NotFound {} => return false }
+    }
+    shelf.docs.push(SourceFile {
+        workspace: workspace.clone(), folder: tab.folder.clone(), routes: [tab.id.clone()]
+        name: tab.title.clone(), key: page.document_id.clone(), serial: shelf.serial
+        version: page.document_version.clone(), base: text.clone(), editable: page.document_writable
+        buffer: SourceBuffer.new(text.clone())
+    })
+    false
+}
+
+fn source_changed(mut s: State, i: u64) {
+    let changed = s.sources.docs[i].buffer.value() != s.sources.docs[i].base
+    s.reader.line = 0
+    s.sources.docs[i].changed = changed
+    if !changed { s.sources.docs[i].conflict = false }
+    s.sources.docs[i].failure = false
+    s.sources.docs[i].limited = false
+    if changed && s.workspace is .Some(w) && s.tab is .Some(t) {
+        s.navigation.workspaces[w].tabs[t].temporary = false
+    }
+    if s.find.source && s.find.route == s.reader.wanted {
+        s.find.current = .None
+        s.find.anchor = .None
+        s.find.dirty = true
+        refresh_find(mut s, false)
+    }
+}

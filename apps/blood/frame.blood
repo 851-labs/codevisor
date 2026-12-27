@@ -65,6 +65,7 @@ fn place_page(mut s: State, page: Reply) -> bool {
     request(mut s)
     if s.reader.wanted != page.route { return false }
     s.reader.reply = .Some(page.clone())
+    accept_source(mut s)
     true
 }
 
@@ -199,6 +200,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         let _ = on(mut s, .Follow { route: move route, href: frame.follow.clone() }, ui.Cmds.new<Msg>())
         if !viewing_file(s) || file.route != s.reader.wanted || !file.ok || file.document is .None { return false }
         s.reader.reply = .Some(file.clone())
+        accept_source(mut s)
     }
     if frame.info is .Some(info) {
         if frame.folder is .Some || !info.ok || info.details is .None || s.files_panel.root.is_empty() { return false }

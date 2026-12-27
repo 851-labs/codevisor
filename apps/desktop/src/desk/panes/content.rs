@@ -66,6 +66,7 @@ impl Content {
     pub(in crate::desk) fn set_visible(&self, visible: bool, cx: &mut App) {
         match self {
             Self::Chat(_, view) => view.update(cx, |chat, cx| chat.set_visible(visible, cx)),
+            Self::File(_, view) => view.update(cx, |file, cx| file.set_visible(visible, cx)),
             Self::Terminal(_, term) => term.update(cx, |term, cx| term.set_visible(visible, cx)),
             #[cfg(feature = "screen")]
             Self::Screen(_, view) => view.update(cx, |pane, cx| pane.set_visible(visible, cx)),

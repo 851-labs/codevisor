@@ -33,25 +33,37 @@ fn file_action_items(s: State, preview: bool, mut v: ui.View<Msg>) {
 }
 
 fn copy_item(colors: Palette, mut v: ui.View<Msg>, title: str, glyph: str, text: str) {
+    file_item(colors, mut v, title, glyph, .CopyCode { text: text.clone() })
+}
+
+fn file_item(colors: Palette, mut v: ui.View<Msg>, title: str, glyph: str, move action: Msg) {
     v.row(title, ui.Box { h: .Fixed(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-        v.on_click(.CopyCode { text: text.clone() })
+        v.on_click(move action)
         v.describe_click_label(title)
         symbol(mut v, "symbol", glyph, 13.0, 16.0, colors.file_symbol)
         label(mut v, "title", title, 13.0, ui.FACE_REGULAR, colors.primary)
     }
 }
 
-fn file_menu(colors: Palette, tab: Tab, source: str, mut v: ui.View<Msg>) {
+fn file_menu(s: State, tab: Tab, source: str, mut v: ui.View<Msg>) {
+    let colors = s.colors
+    let index = source_index(s)
+    let editable = index is .Some(i) && s.sources.docs[i].editable
     let style = v.style(glass(colors, 12.0))
     v.rect("dismiss", ui.Box { h: .Fill })
     v.on_click(.Dismiss)
     v.col("popover", ui.Box { h: .Fill, align: .End, pad: ui.Insets.xy(7.0, 1.0) }) { mut v =>
         v.col("file-menu", ui.Box { w: .Fixed(184.0), pad: ui.Insets.all(6.0), style }) { mut v =>
             v.row("status", ui.Box { h: .Fixed(22.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
-                symbol(mut v, "lock", "lock", 11.0, 16.0, colors.choice_hint)
-                label(mut v, "label", "Read-only preview", 12.0, ui.FACE_REGULAR, colors.muted)
+                symbol(mut v, "lock", if editable { "pencil" } else { "lock" }, 11.0, 16.0, colors.choice_hint)
+                label(mut v, "label", if editable { "Editing a local copy" } else { "Read-only preview" }, 12.0, ui.FACE_REGULAR, colors.muted)
             }
             hairline(colors, mut v)
+            if index is .Some(i) && s.sources.save is .None {
+                let stamp = s.sources.docs[i].stamp(s.generation)
+                if s.sources.docs[i].can_export() { file_item(colors, mut v, "Save a Copy…", "square.and.arrow.down", .Source { stamp, action: .SaveCopy }) }
+                if s.sources.docs[i].changed { file_item(colors, mut v, "Discard Changes…", "arrow.uturn.backward", .Source { stamp, action: .Revert }) }
+            }
             copy_item(colors, mut v, "Copy File Name", "doc", tab.title)
             if !source.is_empty() { copy_item(colors, mut v, "Copy Contents", "doc.on.doc", source) }
         }
