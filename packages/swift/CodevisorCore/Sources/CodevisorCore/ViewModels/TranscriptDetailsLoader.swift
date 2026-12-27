@@ -84,7 +84,11 @@ final class TranscriptDetailsLoader {
       try Task.checkCancellation()
       return hydrate(itemId, with: events, revision: details.revision, in: model)
     } catch {
-      if !isTaskCancellation(error) { model.errorMessage = serverErrorMessage(error) }
+      guard !isTaskCancellation(error), !Task.isCancelled, let location = location(of: itemId, in: model),
+        case var .assistant(message) = location.item
+      else { return false }
+      message.turn.failedToLoadDetails = true
+      install(.assistant(message), at: location.storage, in: model)
       return false
     }
   }
@@ -180,6 +184,7 @@ final class TranscriptDetailsLoader {
   private nonisolated static func markHydrated(_ turn: inout AssistantTurn, detailRevision: Int) {
     turn.deferredDetailItemId = nil
     turn.hasDeferredWorkedDetails = false
+    turn.failedToLoadDetails = false
     turn.detailRevision = detailRevision
     turn.hasHydratedWorkedDetails = true
   }

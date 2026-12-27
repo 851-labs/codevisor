@@ -438,3 +438,28 @@ async fn a_runner_restart_discards_previous_pages_and_question_state_and_resumes
     assert!(!session.snapshot);
     assert_eq!(session.cursor, 1);
 }
+
+#[test]
+fn retry_replaces_a_preview_without_overwriting_newer_content() {
+    let mut state = active(16);
+    let resource = state.history.turns[0].item.text_resource.clone().unwrap();
+    let turn = state.history.turn_mut("turn").unwrap();
+    turn.item.unavailable.push(resource.clone());
+    let request = Request::Body(resource);
+    let rows = crate::rows::project(&state.history, &Default::default());
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r.kind, crate::rows::Kind::Body(_)))
+    );
+    state
+        .finish(&request, Ok(Loaded::Body("A🦐 done".into())))
+        .unwrap();
+    let turn = &state.history.turns[0];
+    assert!(turn.item.unavailable.is_empty());
+    assert_eq!(turn.response().unwrap().1.text, "A🦐 done");
+    state.install(page(vec![reply("turn", 1, "Updated")], 9, None));
+    state
+        .finish(&request, Ok(Loaded::Body("A🦐 done".into())))
+        .unwrap();
+    assert_eq!(state.history.turns[0].response().unwrap().1.text, "Updated");
+}

@@ -57,6 +57,10 @@ public struct ServerSessionTransport: Sendable {
     try await resolver.completeHistoryPage(page, before: before, limit: limit)
   }
 
+  public func completeHistoryItem(_ item: ConversationItem) async throws -> ConversationItem {
+    try await resolver.completeItem(item)
+  }
+
   public func transcriptBodyPage(
     resource: ToolDetailResource, field: String, position: Int
   ) async throws -> ServerTranscriptBodyPage {

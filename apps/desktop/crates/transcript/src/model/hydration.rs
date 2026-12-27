@@ -15,6 +15,27 @@ struct Body {
 }
 
 impl Turn {
+    pub fn install_body(&mut self, resource: &Resource, text: String) {
+        if !self.item.unavailable.contains(resource) {
+            return;
+        }
+        if self.item.plan_resource.as_ref() == Some(resource) {
+            self.item.plan_document = Some(text);
+        } else if self.item.text_resource.as_ref() == Some(resource) {
+            if self.item.role == "user" {
+                self.item.text = text;
+            } else if let Some(block) = self.blocks.get_mut(&Self::summary_key(&self.item))
+                && block.revision == self.item.text_revision.unwrap_or_default()
+                && let Content::Text(message) = &mut Arc::make_mut(block).content
+            {
+                message.units = text.encode_utf16().count() as u64;
+                message.text = text;
+                self.segments.take();
+            }
+        }
+        self.item.unavailable.retain(|missing| missing != resource);
+    }
+
     pub fn install_tool(&mut self, key: &Key, revision: u64, tool: Arc<Tool>) {
         let Some(block) = self.blocks.get_mut(key) else {
             return;

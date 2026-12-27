@@ -89,6 +89,8 @@ pub(crate) struct Item {
     pub message_id: Option<String>,
     pub phase: Option<String>,
     pub text_resource: Option<Resource>,
+    #[serde(skip)]
+    pub unavailable: Vec<Resource>,
     pub text_position: Option<u64>,
     pub text_revision: Option<u64>,
     pub text_generation: Option<u64>,
@@ -127,6 +129,7 @@ impl Item {
             && self.role == other.role
             && self.session_id == other.session_id
             && self.has_details == other.has_details
+            && self.unavailable == other.unavailable
             && self.compaction == other.compaction
             && self.sequence == other.sequence
             && self.origin == other.origin
@@ -257,7 +260,7 @@ impl Api {
 
     async fn deferred<T: serde::de::DeserializeOwned>(&self, suffix: &str) -> Result<T> {
         ensure!(
-            !self.client.is_runner(),
+            self.client.supports_transcript_details(),
             "This runner only provides inline transcript content"
         );
         self.get(suffix).await
@@ -287,25 +290,26 @@ impl Api {
 
     pub async fn page(&self, before: Option<&str>) -> Result<Page> {
         let mut page = self.snapshot(before).await?;
-        if self.client.is_runner() {
+        if !self.client.supports_transcript_details() {
             return Ok(page.inline_only());
         }
         if self.subagent {
             return Ok(page);
         }
         stream::iter(&mut page.items)
-            .map(Ok)
-            .try_for_each_concurrent(4, |item| async move {
-                if let Some(resource) = &item.text_resource {
-                    self.complete(resource, &mut item.text).await?;
+            .for_each_concurrent(4, |item| async move {
+                if let Some(resource) = &item.text_resource
+                    && self.complete(resource, &mut item.text).await.is_err()
+                {
+                    item.unavailable.push(resource.clone());
                 }
                 if let (Some(resource), Some(plan)) = (&item.plan_resource, &mut item.plan_document)
+                    && self.complete(resource, plan).await.is_err()
                 {
-                    self.complete(resource, plan).await?;
+                    item.unavailable.push(resource.clone());
                 }
-                Ok::<_, anyhow::Error>(())
             })
-            .await?;
+            .await;
         Ok(page)
     }
 
@@ -346,9 +350,14 @@ impl Api {
         Ok(())
     }
 
-    pub async fn log(&self, resource: &Resource) -> Result<crate::output::Output> {
+    pub async fn message_body(&self, resource: &Resource) -> Result<String> {
         let mut text = String::new();
         self.complete(resource, &mut text).await?;
+        Ok(text)
+    }
+
+    pub async fn log(&self, resource: &Resource) -> Result<crate::output::Output> {
+        let text = self.message_body(resource).await?;
         Ok(crate::output::Output::new("Logs", text, ""))
     }
 

@@ -60,6 +60,7 @@ impl Turn {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Kind {
     Older,
+    Body(usize),
     User,
     Notice,
     Fork,
@@ -211,6 +212,13 @@ fn project_from(history: &History, disclosure: &Disclosure, start: usize) -> Vec
             {
                 builder.push(Kind::Error, "error", 0);
             }
+        }
+        for (index, resource) in turn.item.unavailable.iter().enumerate() {
+            builder.push(
+                Kind::Body(index),
+                &format!("retry-body:{}", resource.entry_key),
+                0,
+            );
         }
     }
     rows

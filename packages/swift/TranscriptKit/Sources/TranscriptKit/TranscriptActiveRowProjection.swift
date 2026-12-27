@@ -42,6 +42,8 @@ extension TranscriptAssistantRowProjection {
       lifecycle: lifecycle,
       to: &rows
     )
-    return projectedContent || !rows.isEmpty ? rows : [activeFallbackRow(for: item)]
+    if !projectedContent && rows.isEmpty { rows.append(activeFallbackRow(for: item)) }
+    appendRetryIfNeeded(item, to: &rows)
+    return rows
   }
 }

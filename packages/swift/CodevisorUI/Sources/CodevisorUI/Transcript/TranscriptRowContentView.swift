@@ -142,6 +142,8 @@ public struct TranscriptRowContentView: View {
       TranscriptBotTimestampRow(date: date)
     case let .botAuthorName(name):
       TranscriptBotAuthorNameRow(name: name)
+    case let .incomplete(id):
+      TranscriptContentRetry(controller: controller, id: id)
     case let .delivery(id, delivery):
       TranscriptDeliveryRow(
         delivery: delivery,

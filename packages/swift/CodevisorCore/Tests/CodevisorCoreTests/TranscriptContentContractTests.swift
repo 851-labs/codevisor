@@ -139,6 +139,56 @@ struct TranscriptContentContractTests {
     #expect(client.transcriptBodyRequests.sorted() == [0, 1, 2])
   }
 
+  @Test func unavailableBodyDoesNotBlockTheRestOfHistory() async throws {
+    let sessionID = UUID()
+    let client = FakeSessionServerClient(sessionId: sessionID)
+    var prompt = transcriptStateItem(sessionId: sessionID, role: .user, text: "Preview")
+    prompt.textResource = try resource(name: "text", encoding: "text", count: 1, size: 24)
+    let reply = transcriptStateItem(sessionId: sessionID, text: "Answer")
+    client.initialTranscriptPage = ServerTranscriptPage(items: [prompt, reply], hasMore: false, eventCursor: 3)
+    let model = SessionModel(
+      serverTransport: .init(client: client, sessionId: sessionID), sessionId: sessionID.uuidString)
+    defer { model.shutdown() }
+
+    await model.loadHistoryForInitialDisplay()
+    #expect(model.errorMessage == nil)
+    #expect(model.conversation.count == 2)
+    #expect(model.serverEventCursor == 3)
+    #expect(model.conversation.first?.userPrompt?.textResource == prompt.textResource)
+    let failed = try #require(model.conversation.first)
+    #expect(failed.hasIncompleteContent)
+    client.transcriptBodyHandler = { _, _, _, position in
+      try Self.block(position: position, text: "Preview text", revision: 1)
+    }
+    await model.retryTranscriptContent(id: failed.id)
+    #expect(model.conversation.first?.userPrompt?.text == "Preview text")
+    #expect(model.conversation.first?.hasIncompleteContent == false)
+    #expect(model.conversation.last?.id.uuidString == reply.id)
+  }
+
+  @Test func unavailableWorkedDetailsCanBeRetriedOnTheirOwnTurn() async throws {
+    let sessionID = UUID()
+    let client = FakeSessionServerClient(sessionId: sessionID)
+    let reply = transcriptStateItem(sessionId: sessionID, text: "Answer", hasDetails: true)
+    client.initialTranscriptPage = ServerTranscriptPage(items: [reply], hasMore: false, eventCursor: 1)
+    client.transcriptDetailHandler = { _, _ in throw CodevisorServerClientError.httpStatus(404, "") }
+    let model = SessionModel(
+      serverTransport: .init(client: client, sessionId: sessionID), sessionId: sessionID.uuidString)
+    defer { model.shutdown() }
+
+    await model.loadHistoryForInitialDisplay()
+    #expect(await model.transcriptDetails.load(itemId: reply.id) == false)
+    let failed = try #require(model.activeItem)
+    #expect(model.errorMessage == nil)
+    #expect(failed.hasIncompleteContent)
+    client.transcriptDetailHandler = nil
+    client.transcriptDetailsByItem[reply.id] = readDetails(itemID: reply.id, revision: 1, toolCallID: "read")
+    await model.retryTranscriptContent(id: failed.id)
+    #expect(model.activeItem?.hasIncompleteContent == false)
+    guard case let .assistant(message) = model.activeItem else { Issue.record("Missing reply"); return }
+    #expect(message.turn.toolCalls.map(\.toolCallId) == ["read"])
+  }
+
   @Test func replacedBodyCannotMixGenerations() async throws {
     let sessionID = UUID()
     let client = FakeSessionServerClient(sessionId: sessionID)

@@ -253,6 +253,15 @@ impl TranscriptPane {
                 };
                 self.load_control(request, label, cx)
             }
+            Kind::Body(index) => {
+                let resource = &item.unavailable[*index];
+                let label = if item.plan_resource.as_ref() == Some(resource) {
+                    "Couldn’t load the full plan · Retry"
+                } else {
+                    "Couldn’t load the full message · Retry"
+                };
+                self.load_control(Request::Body(resource.clone()), label, cx)
+            }
             Kind::Earlier => self.load_control(
                 Request::Details(item.id.clone(), r.turn.earlier.clone().unwrap_or_default()),
                 "Show earlier work",
