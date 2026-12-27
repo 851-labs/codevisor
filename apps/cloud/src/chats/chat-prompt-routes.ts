@@ -23,6 +23,7 @@ import { afterCommit, decodedKey, saveTurnState } from "./chat-routes.js"
 import { followSandbox } from "./follow-sandbox.js"
 import { postgresChatRows } from "./postgres-chat-rows.js"
 import { promptAttachments } from "./prompt-attachments.js"
+import { claimSteer } from "./prompt-rows.js"
 
 const PromptBody = z.object({
   promptId: z.uuid().optional(),
@@ -45,10 +46,12 @@ export const sendChatPrompt = (
   cipher: ChatCipher,
   chat: typeof schema.cloudChat.$inferSelect,
   promptId: string,
-  prompt: ChatPrompt
+  prompt: ChatPrompt,
+  steerTurn?: string
 ) =>
   Effect.gen(function* () {
     yield* Effect.promise(() => enqueuePrompt(tx, cipher, chat.chatId, promptId, prompt))
+    const steer = yield* Effect.promise(() => claimSteer(tx, cipher, chat, promptId, steerTurn))
     const rows = postgresChatRows(tx, cipher, chat)
     const state = { turnLive: chat.turnLive, livePromptId: chat.livePromptId }
     const command = yield* dispatchNextPrompt(tx, cipher, rows, state, "cloud", promptId)
@@ -58,7 +61,7 @@ export const sendChatPrompt = (
     chat.turnLive = state.turnLive
     chat.livePromptId = state.livePromptId
     chat.revision = rows.revision()
-    return { revision: rows.revision(), command }
+    return { revision: rows.revision(), command, steer }
   })
 
 export const chatPromptRoutes = new Hono<{ Bindings: CloudEnv }>()

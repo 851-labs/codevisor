@@ -158,7 +158,7 @@ chatRoutes.post(
         const rows = postgresChatRows(tx, cipher, chat)
         const state: TurnState = { turnLive: chat.turnLive, livePromptId: chat.livePromptId }
         const context = {
-          store: cloudChatStore(tx, rows, state, machine.deviceId),
+          store: cloudChatStore(tx, rows, state, machine.deviceId, cipher),
           serverId: machine.deviceId,
           sessionId: chatId,
           platform: noPlatformWork

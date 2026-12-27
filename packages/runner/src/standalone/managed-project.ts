@@ -142,7 +142,7 @@ export const managedProject = (
           harness,
           configOptions: metadata.configOptions,
           modes: metadata.modes,
-          supportsSteering: false
+          supportsSteering: metadata.supportsSteering ?? runtime.steer !== undefined
         }
       ]
     }

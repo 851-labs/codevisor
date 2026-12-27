@@ -2,6 +2,7 @@ import { hostname } from "node:os"
 import { join } from "node:path"
 
 import type { ProviderFactory } from "@codevisor/agent-runtime"
+import { GATEWAY_CHANNEL_TYPE } from "@codevisor/api"
 import { CloudMachineConnection, type MachineConnectionState } from "@codevisor/cloud-client"
 import { machineChannelHandlers } from "@codevisor/cloud-client/node-proxy"
 import { nodeSocketFactory } from "@codevisor/cloud-client/node-socket"
@@ -26,7 +27,9 @@ import { chatRecoveryClient } from "./chat-recovery.js"
 import { uploadChatEvents, type ChatUploads } from "./chat-uploads.js"
 import { claudeInstaller } from "./claude-install.js"
 import { managedProject } from "./managed-project.js"
+import { withRunnerArtifacts } from "./runner-artifacts.js"
 import { makeRunnerFiles } from "./runner-files.js"
+import { runnerGateway } from "./runner-gateway.js"
 import { withGeneratedImages } from "./runner-generated-images.js"
 import { sessionRoutes, sessionRequest } from "./session-routes.js"
 import {
@@ -101,6 +104,7 @@ export const startStandaloneRunner = async (
     bindings,
     recover: chatRecoveryClient(cloud),
     sink: delivery.sinkFor,
+    saved: () => journal.saved(),
     log
   })
   const sessions = sessionRoutes(
@@ -112,11 +116,18 @@ export const startStandaloneRunner = async (
         await managed.prepareArchive()
         await uploads.uploaded()
       }
-    }
+    },
+    services.runtime.steer ? commands.deliver : undefined
   )
   const uploads: ChatUploads = uploadChatEvents({
     journal,
-    post: files ? withGeneratedImages(files, sessions.post) : sessions.post,
+    post: files
+      ? withRunnerArtifacts(
+          files,
+          (id) => bindings.cwdOf(id) ?? project?.folderPath,
+          withGeneratedImages(files, sessions.post)
+        )
+      : sessions.post,
     log
   })
   const routes = await serveMachineRoutes(
@@ -139,6 +150,13 @@ export const startStandaloneRunner = async (
   const credentialsPath = join(options.dataDir, STANDALONE_CONFIG_FILE)
   const peerKeyPins = await loadPeerKeyPins({ credentialsPath, log })
   const channelHandlers = machineChannelHandlers(routes.baseUrl, log)
+  if (managed)
+    channelHandlers[GATEWAY_CHANNEL_TYPE] = runnerGateway(
+      sessions.agentRequest,
+      managed.project,
+      () => connection?.machines(),
+      log
+    )
   const tunnel = await prepareMachineTunnel({
     credentialsPath,
     deviceId: config.deviceId,
@@ -170,7 +188,11 @@ export const startStandaloneRunner = async (
       apiKey: config.apiKey
     },
     realtimeUrl: () => endpoints.realtime,
-    device: { name: device.name, os: process.platform },
+    device: {
+      name: device.name,
+      os: process.platform,
+      ...(managed ? { serverId: config.deviceId } : {})
+    },
     socketFactory: nodeSocketFactory,
     channelHandlers,
     peerKeyPins,

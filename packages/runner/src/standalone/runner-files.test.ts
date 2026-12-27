@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, mkdir, writeFile, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { FileMetadata } from "@codevisor/api"
+import { FileMetadata, AttachmentRef } from "@codevisor/api"
 import { makeLocalFiles } from "@codevisor/files"
 import { serveMachineRoutes } from "@codevisor/machine-routes"
 import { makeTerminalManager } from "@codevisor/terminal"
@@ -13,6 +13,7 @@ import { expect, it, onTestFinished } from "vitest"
 
 import type { UploadClientOptions } from "./chat-upload-client.js"
 import type { UploadBatch } from "./chat-uploads.js"
+import { withRunnerArtifacts } from "./runner-artifacts.js"
 import { partBytes } from "./runner-file-store.js"
 import { makeRunnerFiles } from "./runner-files.js"
 import { withGeneratedImages } from "./runner-generated-images.js"
@@ -148,4 +149,86 @@ it("reuses one generated image reference when delivery is retried", async () => 
   expect(sent[0]?.events[0]?.payload).toMatchObject({
     rawOutput: { attachment: { kind: "image" } }
   })
+})
+
+const chunk = (seq: number, text: string) => ({
+  seq,
+  kind: "session.output",
+  payload: {
+    sessionUpdate: "agent_message_chunk",
+    messageId: "answer",
+    content: { type: "text", text }
+  }
+})
+it("preserves linked outputs and tool images across retries, excluding code examples and files outside the root", async () => {
+  const { files, stored, restored } = await setup()
+  const root = await mkdtemp(join(tmpdir(), "project-"))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const data = join(root, ".codevisor", "project")
+  await mkdir(data, { recursive: true })
+  await writeFile(join(data, "Six Ready.png"), Buffer.from(png, "base64"))
+  await writeFile(join(root, "outside.zip"), "private")
+  await writeFile(join(data, "shots.zip"), "original")
+  await writeFile(join(data, "sample.txt"), "ignore")
+  await symlink(join(root, "outside.zip"), join(data, "outside.zip"))
+  const sent: UploadBatch[] = []
+  const send = withRunnerArtifacts(
+    files,
+    () => data,
+    async (_, batch) => {
+      sent.push(batch)
+      if (sent.length === 2) throw new Error("offline")
+      return { kind: "committed", through: batch.events.at(-1)!.seq }
+    },
+    data
+  )
+  await send("chat", {
+    journal: "id",
+    after: 0,
+    events: [chunk(1, "![Squad](<sandbox:/mnt/data/Six%20Ready.png>")]
+  })
+  const batch = {
+    journal: "id",
+    after: 1,
+    events: [
+      chunk(
+        2,
+        ") [All](" +
+          join(data, "shots.zip") +
+          ") [bad](sandbox:/mnt/data/outside.zip) [bad](sandbox:/mnt/data/../shots.zip) [bad](https://example.org/a.png) `[ignore](sample.txt)`"
+      ),
+      {
+        seq: 3,
+        kind: "session.output",
+        payload: {
+          sessionUpdate: "tool_call_update",
+          rawOutput: [
+            { type: "image", source: { type: "base64", data: png, media_type: "image/png" } }
+          ]
+        }
+      },
+      chunk(4, " ![Again](sandbox:/mnt/data/Six%20Ready.png)"),
+      { seq: 5, kind: "session.updated", payload: { turnState: "ended" } }
+    ]
+  }
+  await expect(send("chat", batch)).rejects.toThrow("offline")
+  await send("chat", batch)
+  expect(sent[1]).toEqual(sent[2])
+  expect(JSON.stringify(sent)).not.toContain(png)
+  const events = sent[2]!.events
+  const refs = Schema.decodeUnknownSync(
+    Schema.Struct({ runnerFiles: Schema.Array(Schema.Struct({ attachment: AttachmentRef })) })
+  )
+  const [image, zip] = refs(events[0]!.payload).runnerFiles.map((ref) => ref.attachment)
+  expect(events[0]?.payload).toMatchObject({
+    runnerFiles: [{ attachment: { kind: "image" } }, { attachment: { name: "shots.zip" } }]
+  })
+  expect(events[1]?.payload).toMatchObject({
+    toolImages: [{ kind: "image" }],
+    rawOutput: [{ source: { data: "" }, attachment: { kind: "image" } }]
+  })
+  expect(refs(events[2]!.payload).runnerFiles).toEqual([{ attachment: image }])
+  expect(stored.size).toBe(8)
+  const [local] = await restored.attachments([zip!])
+  expect(await readFile(local!.path, "utf8")).toBe("original")
 })

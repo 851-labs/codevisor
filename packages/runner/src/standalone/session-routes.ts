@@ -129,6 +129,7 @@ const attachEvents = (
 
 interface SessionRoutes extends MachineSessionRoutes {
   readonly changed: () => void
+  readonly agentRequest: ReturnType<typeof sessionRequest>
   readonly post: PostChatBatch
 }
 
@@ -138,6 +139,7 @@ const getRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/(transcript(?:\/[^/]+\/(?:detai
 const queueRoute = /^\/v1\/sessions\/([a-f0-9-]+)\/queue(?:\/([^/]+)(\/send-now)?)?$/i
 
 const workspaceRoute = /^\/v1\/workspaces\/([a-f0-9-]+)$/i
+const agentRoute = /^\/v1\/agents\/([a-f0-9-]+)$/i
 const sessionRoute = /^\/v1\/sessions\/([a-f0-9-]+)$/i
 const configResponse = Schema.decodeUnknownSync(
   Schema.Struct({ configSelections: Schema.Record(Schema.String, Schema.String) })
@@ -168,7 +170,8 @@ const archiveWorkspace = async (
 export const sessionRoutes = (
   options: UploadClientOptions,
   configure: ChatCommands["configure"],
-  managed?: ProjectRoutes
+  managed?: ProjectRoutes,
+  deliver?: ChatCommands["deliver"]
 ): SessionRoutes => {
   const request = sessionRequest(options)
   const navigation =
@@ -180,8 +183,30 @@ export const sessionRoutes = (
     navigation?.changed()
     for (const wake of watchers.get(id) ?? []) wake()
   }
+  const agentRequest: ReturnType<typeof sessionRequest> = async (id, action, query, body) => {
+    if (body === undefined) return request(id, action, query)
+    const queueAction = action === "queue" && stringField(body, "action")
+    const live =
+      (action === "prompt" && stringField(body, "delivery") === "steer") ||
+      queueAction === "send-now" ||
+      queueAction === "delete"
+    let result
+    if (deliver && live)
+      result = await deliver(id, (turn, withdrawn) =>
+        request(
+          id,
+          action,
+          turn ? "?steerTurn=" + encodeURIComponent(turn) : "",
+          withdrawn ? { action: "delete", id: stringField(body, "id"), withdrawn } : body
+        )
+      )
+    else result = await request(id, action, query, body)
+    changed(id)
+    return result
+  }
   return {
     changed: () => navigation?.changed(),
+    agentRequest,
     ...(navigation && { shellEvents: navigation.shellEvents }),
     async post(id, batch) {
       const result = await post(id, batch)
@@ -198,6 +223,14 @@ export const sessionRoutes = (
         }
       }
       const patch = sessionRoute.exec(url.pathname)
+      const agent = agentRoute.exec(url.pathname)
+      const readId = agent?.[1] ?? patch?.[1]
+      if (readId && req.method === "GET") {
+        const result = await request(readId, agent ? "agent" : "detail", url.search)
+        response.setHeader("Cache-Control", "no-store")
+        writeJson(response, 200, result)
+        return true
+      }
       if (patch && req.method === "PATCH") {
         const update = await readSchema(req, UpdateSessionRequest)
         const result = await request(patch[1]!, "update", "", update)
@@ -228,8 +261,7 @@ export const sessionRoutes = (
           const reorder = await readSchema(req, ReorderQueuedPromptsRequest)
           change = { ...reorder, action: "reorder" }
         } else return false
-        const result = await request(session!, "queue", "", change)
-        changed(session!)
+        const result = await agentRequest(session!, "queue", "", change)
         response.setHeader("Cache-Control", "no-store")
         writeJson(response, req.method === "DELETE" ? 204 : 200, result)
         return true
@@ -252,8 +284,14 @@ export const sessionRoutes = (
       let body: unknown
       if (req.method === "POST") body = await readJson(req)
       if (action === "open") managed?.validateOpen(body)
-      const result = await request(id!, action!, url.search, body)
-      if (action === "prompt") changed(id!)
+      let result
+      if (action === "prompt") {
+        if (stringField(body, "sentByAgentMachineId") || stringField(body, "sentByAgentId"))
+          throw new HttpFailure(403, "Remote senders must use the machine channel")
+        result = await agentRequest(id!, action, "", body)
+      } else if (action === "open" && deliver)
+        result = await request(id!, action, "?supportsSteering=1", body)
+      else result = await request(id!, action!, req.method === "GET" ? url.search : "", body)
       if (action === "open" || action === "read") navigation?.changed()
       response.setHeader("Cache-Control", "no-store")
       writeJson(response, action === "prompt" ? 202 : 200, result)

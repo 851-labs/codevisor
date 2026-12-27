@@ -52,7 +52,16 @@ export const finalizeAssistantMessage = (writes: ChatWrites, serverId: string) =
       .toReversed()
       .find((candidate) => candidate.role === "assistant" && candidate.isGenerating)
     if (item === undefined) return false
-    const references = markdownFileReferences(item.text)
+    let markdown = item.text
+    const resource = item.textResource
+    if (
+      resource?.fields.some((field) => field.sizeBytes > new TextEncoder().encode(markdown).length)
+    ) {
+      const complete = yield* writes.assistantText(resource.itemId, resource.entryKey)
+      if (complete === undefined) return false
+      markdown = complete
+    }
+    const references = markdownFileReferences(markdown)
     const ids = references.flatMap(({ target }) => referencedAttachmentIds(target))
     const attachments: Array<AttachmentRef> = [...(item.attachments ?? [])]
     for (const id of ids) {
@@ -64,7 +73,7 @@ export const finalizeAssistantMessage = (writes: ChatWrites, serverId: string) =
     if (attachments.length === 0) return false
     yield* writes.append("session.output", {
       sessionUpdate: "assistant_message_finalized",
-      markdown: item.text,
+      markdown,
       ...(item.messageId === undefined ? {} : { messageId: item.messageId }),
       attachments,
       serverId
