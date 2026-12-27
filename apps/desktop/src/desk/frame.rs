@@ -1,6 +1,7 @@
 use super::{Content, Desk, Destination};
 use crate::{shell::Routes, startup::frame::Frame};
 use anyhow::{Context as _, Result, ensure};
+use desktop_chat::FrameDraft;
 use desktop_core::{
     Client,
     navigation::{Machine, Navigation, Workspace},
@@ -13,6 +14,7 @@ impl Desk {
     pub(crate) fn frame_ready(
         &mut self,
         spec: &Frame,
+        draft: Option<&mut FrameDraft<'_>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<bool> {
@@ -42,9 +44,9 @@ impl Desk {
                 self.state.selected.is_none() && self.selected_launch().is_none(),
                 "New Chat is no longer selected."
             );
-            return self
-                .home
-                .update(cx, |home, cx| home.prepare_frame(spec.launch.as_ref(), cx));
+            return self.home.update(cx, |home, cx| {
+                home.prepare_frame(spec.launch.as_ref(), draft, window, cx)
+            });
         };
         ensure!(
             self.destination().as_ref() == Some(&target),
@@ -56,6 +58,16 @@ impl Desk {
             .is_some_and(|d| d.view.read(cx).loading_files(cx));
         let ready = match self.views.get(&target.pane) {
             Some(Content::Chat(_, view)) if spec.tab.is_some() => view.update(cx, |view, cx| {
+                if let Some(draft) = draft {
+                    ensure!(
+                        view.connection_id() == self.client.connection_id()
+                            && Uuid::try_parse(view.session_id()).ok() == spec.tab,
+                        "The requested local chat changed during rendering."
+                    );
+                    if !view.prepare_frame_draft(draft, window, cx)? {
+                        return Ok(false);
+                    }
+                }
                 view.prepare_frame(spec.worked, spec.tools, spec.above_bottom, cx)
             })?,
             Some(Content::File(pane, view)) if spec.file.is_some() => {

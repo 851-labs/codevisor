@@ -32,6 +32,15 @@ use crate::{
     submission::Busy,
 };
 
+pub fn new_editor(window: &mut Window, cx: &mut App) -> Entity<TextareaState> {
+    cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .auto_grow(1, 13)
+            .submit_on_enter(true)
+            .placeholder("Do something")
+    })
+}
+
 pub fn editor(editor: &Entity<TextareaState>, cx: &App) -> Textarea {
     message_field(editor, None, cx)
 }
@@ -57,8 +66,14 @@ fn message_field(
         })
         .xsmall()
         .appearance(false)
-        .when(editor.read(cx).value().is_empty(), |field| {
-            field.opacity(0.5)
+        .map(|field| {
+            if editor.read(cx).value().is_empty() {
+                field.opacity(0.5)
+            } else if cx.theme().is_dark() {
+                field
+            } else {
+                field.text_color(cx.theme().foreground.opacity(0.82))
+            }
         })
         .text_size(px(13.))
         .line_height(px(16.))
@@ -71,6 +86,20 @@ pub fn prompt(editor: &TextareaState) -> String {
 
 pub fn restore(text: String) -> InputContent {
     quotes::restore(text)
+}
+
+pub fn set_editor_content(
+    editor: &Entity<TextareaState>,
+    content: InputContent,
+    start: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    editor.update(cx, |editor, cx| {
+        editor.set_value(content, window, cx);
+        let caret = if start { 0 } else { editor.text().len() };
+        editor.set_selected_range(caret..caret, cx);
+    });
 }
 
 pub fn insert(

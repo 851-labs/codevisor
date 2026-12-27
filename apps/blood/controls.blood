@@ -11,6 +11,32 @@ fn weighted_symbol(mut v: ui.View<Msg>, key: str, name: str, pt: f32, side: f32,
     v.icon(key, name, ui.Size { w: side, h: side }, spec)
 }
 
+struct IconButton {
+    title: str
+    glyph: str
+    size: f32 = 26.0
+    width: f32 = 0.0
+    face: f32
+    side: f32
+    weight: u8 = 0
+    color: u32 = 0x272727
+    surface: ui.StyleId = ui.StyleId.none()
+    enabled: bool = true
+}
+
+fn icon_button(mut v: ui.View<Msg>, key: str, b: IconButton, move msg: Msg) {
+    let w = if b.width > 0.0 { b.width } else { b.size }
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(b.size), style: b.surface }) { mut v =>
+        v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            weighted_symbol(mut v, "icon", b.glyph, b.face, b.side, b.weight, b.color)
+        }
+        let clear = ui.Color.clear()
+        let target = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true })
+        v.button_box("button", b.title, .Fill, .Fill, target, move msg)
+        if !b.enabled { v.describe(ui.DISABLED, "") }
+    }
+}
+
 fn glass(radius: f32) -> ui.Style {
     ui.Style {
         radius
@@ -104,13 +130,17 @@ fn panel_toggle(mut v: ui.View<Msg>) {
 }
 
 fn panel_button(mut v: ui.View<Msg>, trailing: bool) {
-    let style = v.style(toolbar_surface(19.0))
-    v.row("toggle", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style }) { mut v =>
-        v.on_click(if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
-        v.describe_click_label(if trailing { "Toggle inspector" } else { "Toggle sidebar" })
-        let name = if trailing { "sidebar.trailing" } else { "sidebar.leading" }
-        weighted_symbol(mut v, "sidebar", name, 22.0, 26.0, 2, 0x000000)
+    let button = IconButton {
+        title: if trailing { "Toggle inspector" } else { "Toggle sidebar" }
+        glyph: if trailing { "sidebar.trailing" } else { "sidebar.leading" }
+        size: 38.0
+        face: 22.0
+        side: 26.0
+        weight: 2
+        color: 0x000000
+        surface: v.style(toolbar_surface(19.0))
     }
+    icon_button(mut v, "toggle", button, if trailing { Msg.ToggleFiles } else { Msg.ToggleSidebar })
 }
 
 priv fn mode_option(mut v: ui.View<Msg>, title: str, bots: bool, selected: bool) {

@@ -12,6 +12,8 @@ pub mod composer;
 mod config;
 mod controls;
 mod draft;
+#[cfg(feature = "ui-frames")]
+mod frame;
 mod idle;
 mod menu;
 mod model_change;
@@ -61,6 +63,8 @@ pub use config::{Choice, Setting};
 pub use controls::surface as composer_surface;
 pub use desktop_transcript::OpenDocument;
 pub use draft::ComposerDraft;
+#[cfg(feature = "ui-frames")]
+pub use frame::FrameDraft;
 pub use model_picker::ManageHarnesses;
 pub use outbox::{
     OpeningBatch, OpeningMessage, OutboxSnapshot, WakeMessage, disconnect_outboxes,
@@ -230,12 +234,7 @@ impl ChatPane {
         });
         Self::observe_transcript(&transcript, window, cx);
 
-        let editor = cx.new(|cx| {
-            TextareaState::new(window, cx)
-                .auto_grow(1, 13)
-                .submit_on_enter(true)
-                .placeholder("Do something")
-        });
+        let editor = composer::new_editor(window, cx);
         cx.subscribe_in(
             &editor,
             window,

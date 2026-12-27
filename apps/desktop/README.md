@@ -64,6 +64,12 @@ Use `--layout tmp/variant.json` with a copy of `apps/desktop/dimensions.json` to
 
 For matching New Chat frames in both clients, pass `--harness <id> --model <id>` and optionally `--effort <id>`. Use IDs offered by the worktree server. A missing or ambiguous choice fails the render. Omit all three flags to keep the initial selection.
 
+To exercise draft layout, pipe up to 16 KiB of UTF-8 text to `frame --draft-stdin` with New Chat or an open local chat. The renderer fills the existing composer and waits for its layout. It does not submit the draft. A capture includes the visible draft text.
+
+```sh
+printf 'Compare the layouts\nKeep the sidebar visible' | node apps/desktop/dev.mjs frame --worktree --draft-stdin --output tmp/evidence/draft-rust.png
+```
+
 Add `--preview` to a Markdown file frame to exercise the preview toolbar action. The renderer skips embedded image requests. File frames require a regular text file no larger than 128 KiB inside the tab or main chat's verified checkout. Only use trusted development checkouts.
 
 For a conversation, use `--worked "$ITEM_ID"` to expand a visible assistant turn and `--tools` to show individual calls in its groups. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Blood accepts the same options. The distance is clamped at the start of the loaded conversation.

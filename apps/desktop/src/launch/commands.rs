@@ -55,8 +55,12 @@ impl Launcher {
         self.merge_commands(cx);
     }
 
+    pub(super) fn loading_skills(&self) -> bool {
+        self.commands.loading.is_some()
+    }
+
     fn load_skills(&mut self, cx: &mut Context<Self>) {
-        if !self.routed() || self.commands.loading.is_some() {
+        if !self.routed() || self.loading_skills() {
             return;
         }
         let project = match &self.draft.target {
@@ -154,7 +158,7 @@ impl Launcher {
                 || self.selection.pending()
                 || self.next_selection().is_some_and(ModelSelection::pending)
                 || self.resolving.is_some() && self.draft.target.pending()
-                || self.choices().suggestions.is_empty() && self.commands.loading.is_some())
+                || self.choices().suggestions.is_empty() && self.loading_skills())
     }
 
     pub(super) fn show_commands(&self) -> bool {

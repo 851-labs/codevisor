@@ -1,0 +1,172 @@
+namespace codevisor
+
+@derive(std.Json) struct Submission {
+    session: str
+    ticket: str
+    text: str
+    retry: bool
+}
+
+@derive(Copy, Eq) enum Progress { Sending, Accepted, Blocked, Unknown }
+
+struct Outgoing {
+    request: Submission
+    progress: Progress = .Sending
+}
+
+@derive(Copy) struct Flight {
+    index: u64
+    pending: bool = false
+}
+
+fn ready_prompt(s: State, i: u64) -> bool {
+    if s.flight is .Some || s.menu != .Closed || !editable(s, .Some(i), .None) { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    if page.ticket.is_empty() || page.following || s.reader.pending || s.reader.refresh { return false }
+    let draft = s.drafts[i]
+    if draft.delivery is .Some || draft.field.doc.len() > 8192 { return false }
+    let text = std.text.trim(draft.field.value())
+    !text.is_empty() && !text.starts_with("/")
+}
+
+fn send_draft(mut s: State, i: u64, revision: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
+    if !ready_prompt(s, i) || s.drafts[i].field.doc.rev() != revision { return }
+    if !(s.reader.reply is .Some(page) && page.ticket == ticket) { return }
+    let request = Submission {
+        session: s.drafts[i].route.clone()
+        ticket: ticket.clone()
+        text: s.drafts[i].field.doc.to_str()
+        retry: false
+    }
+    s.drafts[i].delivery = .Some(Outgoing { request: move request })
+    s.flight = .Some(Flight { index: i })
+    let length = s.drafts[i].field.doc.len()
+    s.drafts[i].field.select(0, length)
+    s.drafts[i].field.replace("")
+    s.jump_requested = true
+    cmds.focus(draft_id(.Some(i)))
+}
+
+fn recover_draft(mut s: State, i: u64, ticket: str, mut cmds: ui.Cmds<Msg>) {
+    if s.flight is .Some || !editable(s, .Some(i), .None) { return }
+    let .Some(out) = s.drafts[i].delivery else { return }
+    if out.request.ticket != ticket || out.request.session != s.reader.wanted { return }
+    if out.progress == .Blocked {
+        if s.drafts[i].field.doc.len() != 0 { return }
+        let text = out.request.text.clone()
+        s.drafts[i].field.insert(text)
+        s.drafts[i].delivery = .None
+        s.reader.refresh = true
+    } else if out.progress == .Accepted {
+        s.reader.refresh = true
+    } else if out.progress == .Unknown && !s.reader.pending {
+        let request = Submission {
+            session: out.request.session.clone()
+            ticket: ticket.clone()
+            text: out.request.text.clone()
+            retry: true
+        }
+        s.drafts[i].delivery = .Some(Outgoing { request: move request })
+        s.flight = .Some(Flight { index: i })
+    } else { return }
+    cmds.focus(draft_id(.Some(i)))
+}
+
+fn delivery_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    let .Some(flight) = s.flight else { return }
+    let i = flight.index
+    let .Some(out) = s.drafts[i].delivery else { s.flight = .None; return }
+    let ticket = out.request.ticket.clone()
+    let result = Progress.Unknown
+    if !flight.pending {
+        let json = std.json.encode<Submission>(out.request)
+        if requests.try_send("@send:${json}") is .Ok {
+            s.flight = .Some(Flight { index: i, pending: true })
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        if !out.request.retry { result = .Blocked }
+    } else {
+        if !tick { return }
+        let .Ok(reply) = replies.try_recv() else {
+            cmds.after(std.time.millis(32), .Poll)
+            return
+        }
+        if reply.ok && reply.route == "@send" && reply.ticket == ticket {
+            if reply.delivery == "accepted" { result = .Accepted }
+            if reply.delivery == "blocked" && !out.request.retry { result = .Blocked }
+        }
+    }
+    s.flight = .None
+    if s.drafts[i].delivery is .Some(delivery) {
+        let request = Submission {
+            session: delivery.request.session.clone()
+            ticket: move ticket
+            text: delivery.request.text.clone()
+            retry: delivery.request.retry
+        }
+        s.drafts[i].delivery = .Some(Outgoing { request: move request, progress: result })
+    }
+    if s.active_draft == .Some(i) && result != .Blocked {
+        s.reader.refresh = true
+        s.reader.rechecks = 0
+    }
+}
+
+fn echoed_in(page: Reply, request: Submission) -> bool {
+    if request.ticket.is_empty() || request.session != page.route { return false }
+    if page.confirmed == request.ticket { return true }
+    for line in page.lines {
+        if line.user && line.outgoing == request.ticket && line.text == request.text { return true }
+    }
+    false
+}
+
+fn outgoing_row(mut v: ui.View<Msg>, out: Outgoing, index: u64, empty: bool, width: f32) {
+    let style = ui.Box { align: .End, pad: ui.Insets { top: 33.0 }, gap: 6.0 }
+    v.col("outgoing", style) { mut v =>
+        v.memo2("message", out.request.text, width, user_bubble)
+        let note = match out.progress {
+            .Sending => "Sending…"
+            .Accepted => "Sent"
+            .Blocked => "Not sent · Chat changed"
+            .Unknown => "Delivery unconfirmed"
+        }
+        let action = match out.progress {
+            .Sending => ""
+            .Accepted => "Refresh"
+            .Blocked => if empty { "Restore draft" } else { "Copy message" }
+            .Unknown => "Retry"
+        }
+        v.row("status", ui.Box { w: .Hug, h: .Fixed(22.0), gap: 8.0, align: .Center }) { mut v =>
+            label(mut v, "note", note, 11.0, ui.FACE_REGULAR, 0x757575)
+            if !action.is_empty() {
+                label(mut v, "action", action, 12.0, ui.FACE_MEDIUM, 0x087fff)
+                if out.progress == .Blocked && !empty {
+                    v.on_click(.CopyCode { text: out.request.text.clone() })
+                } else {
+                    v.on_click(.Recover { index, ticket: out.request.ticket.clone() })
+                }
+                v.describe_click_label(action)
+            }
+        }
+    }
+}
+
+fn follow_chat(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let .Some(i) = s.active_draft else { return }
+    if s.reader.pending || s.flight is .Some || !editable(s, .Some(i), .None) { return }
+    let .Some(page) = s.reader.reply else { return }
+    let watching = page.following
+    if s.drafts[i].delivery is .Some(out) {
+        if echoed_in(page, out.request) {
+            s.drafts[i].delivery = .None
+        } else if out.progress == .Accepted || out.progress == .Unknown {
+            watching = watching || s.reader.rechecks < 12
+        }
+    }
+    if !watching || s.reader.scheduled || s.reader.rechecks >= 160 { return }
+    s.reader.scheduled = true
+    let ms: i64 = if s.reader.rechecks < 4 { 450 } else if s.reader.rechecks < 12 { 1100 } else { 3000 }
+    cmds.after(std.time.millis(ms), .CheckChat { generation: s.generation })
+}

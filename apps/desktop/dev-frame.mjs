@@ -1,19 +1,31 @@
+import { isUtf8 } from "node:buffer"
 import { spawnSync } from "node:child_process"
-import { existsSync, linkSync, lstatSync, readFileSync, renameSync, rmSync } from "node:fs"
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync
+} from "node:fs"
 import { basename, dirname, extname, join, resolve } from "node:path"
+import { isatty } from "node:tty"
 import { parseArgs } from "node:util"
 
 const maxChoiceLength = 512
+const maxDraftBytes = 16 * 1024
 
-export function frameOptions(args, record) {
-  const { values } = parseArgs({
+function parseFrameArgs(args) {
+  return parseArgs({
     args,
     options: {
       worktree: { type: "boolean" },
-      tab: { type: "string" },
+      tab: { type: "string", multiple: true },
       harness: { type: "string", multiple: true },
       model: { type: "string", multiple: true },
       effort: { type: "string", multiple: true },
+      "draft-stdin": { type: "boolean", multiple: true },
       preview: { type: "boolean" },
       worked: { type: "string" },
       tools: { type: "boolean" },
@@ -27,12 +39,32 @@ export function frameOptions(args, record) {
       output: { type: "string" },
       "no-build": { type: "boolean" }
     }
-  })
+  }).values
+}
+
+function frameFlags(args) {
+  if (!args.some((arg) => arg.startsWith("--draft"))) return parseFrameArgs(args)
+  try {
+    return parseFrameArgs(args)
+  } catch {
+    throw new Error("Invalid frame arguments. Pass draft text only through --draft-stdin.")
+  }
+}
+
+export function frameOptions(args, record) {
+  const { tab: tabs, ...flags } = frameFlags(args)
+  const values = { ...flags, tab: tabs?.at(-1) }
   if (!values.worktree || !record) {
     throw new Error("Rendering needs --worktree and this checkout's running bun run dev.")
   }
   const launch = newChatChoice(values)
   const file = values.tab?.startsWith("file:") ? values.tab.slice(5) : undefined
+  const draft = values["draft-stdin"]
+  if (draft && draft.length !== 1) throw new Error("Use --draft-stdin once.")
+  if (draft && tabs?.length > 1) throw new Error("Choose one --tab for --draft-stdin.")
+  if (draft && (file !== undefined || values.preview)) {
+    throw new Error("--draft-stdin requires New Chat or a chat tab.")
+  }
   for (const [option, id] of [
     ["tab", file ?? values.tab],
     ["worked", values.worked]
@@ -67,6 +99,7 @@ export function frameOptions(args, record) {
   const port = Number(new URL(origin).port)
   return {
     build: !values["no-build"],
+    ...(draft ? { draftStdin: true } : {}),
     layout: values.layout == null ? undefined : resolve(values.layout),
     spec: {
       port,
@@ -89,13 +122,21 @@ export function frameOptions(args, record) {
   }
 }
 
+export function frameInput({ spec, draftStdin }, dimensions, stdin) {
+  const request = { ...spec, dimensions }
+  if (draftStdin) request.draft = readDraft(stdin)
+  return JSON.stringify(request)
+}
+
 export function renderFrame(args, record, cwd, binary, compile) {
   if (!["darwin", "linux"].includes(process.platform))
     throw new Error("Frames need macOS or Linux.")
-  const { build, spec, layout = join(cwd, "dimensions.json") } = frameOptions(args, record)
+  const options = frameOptions(args, record)
+  const { build, spec, layout = join(cwd, "dimensions.json") } = options
   const info = lstatSync(layout)
   if (!info.isFile() || info.size > 4096) throw new Error("Expected a small layout JSON file.")
   const dimensions = JSON.parse(readFileSync(layout, "utf8"))
+  const input = frameInput(options, dimensions, 0)
   const renderer = binary + "-frame"
   if (build) {
     compile()
@@ -119,13 +160,32 @@ export function renderFrame(args, record, cwd, binary, compile) {
       CODEVISOR_DESKTOP_WORKTREE: basename(resolve(cwd, "../..")) || "Development",
       LANG: process.env.LANG
     },
-    input: JSON.stringify({ ...spec, dimensions }),
+    input,
     stdio: ["pipe", "inherit", "inherit"],
     timeout: 90000
   })
   if (result.error) throw result.error
   if (result.status !== 0) throw new Error("Could not render the worktree frame.")
   console.log(spec.output)
+}
+
+function readDraft(stdin) {
+  if (isatty(stdin)) throw new Error("Pipe or redirect UTF-8 text into --draft-stdin.")
+  const buffer = Buffer.alloc(maxDraftBytes + 1)
+  let size = 0
+  while (size < buffer.length) {
+    const count = readSync(stdin, buffer, size, buffer.length - size, null)
+    if (count === 0) break
+    size += count
+  }
+  if (size === 0 || size > maxDraftBytes) {
+    throw new Error(`Expected 1 to ${maxDraftBytes} bytes on --draft-stdin.`)
+  }
+  const bytes = buffer.subarray(0, size)
+  if (!isUtf8(bytes) || bytes.includes(0)) {
+    throw new Error("--draft-stdin requires valid UTF-8 text without NUL.")
+  }
+  return bytes.toString("utf8")
 }
 
 function newChatChoice({ tab, harness, model, effort }) {

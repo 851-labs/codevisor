@@ -1,5 +1,6 @@
 import { activityTarget, readActivity } from "./activity.mjs"
 import { conversation } from "./conversation.mjs"
+import { Delivery, following } from "./delivery.mjs"
 import { discoverModels } from "./discovery.mjs"
 import { documentRoute, documentTab, documentRequest } from "./documents.mjs"
 import { chatCheckout, Inspector } from "./inspector.mjs"
@@ -206,6 +207,10 @@ async function read(port, route, limit = 16 * 1024 * 1024, signal = AbortSignal.
     signal
   })
   if (!response.ok) throw new Error("Worktree request failed")
+  return readJson(response, limit)
+}
+
+async function readJson(response, limit) {
   const chunks = []
   let bytes = 0
   for await (const chunk of response.body) {
@@ -252,7 +257,7 @@ export function hasSandboxChoices(listing) {
   })
 }
 
-export async function worktree(repo) {
+export async function worktree(repo, { live = false } = {}) {
   const record = worktreeRecord(repo)
   const before = await verify(record)
   const [navigation, sections, profiles] = await Promise.all([
@@ -282,6 +287,41 @@ export async function worktree(repo) {
       throw new Error("Worktree machine changed")
   }
   const stop = new AbortController()
+  const delivery = live
+    ? new Delivery({
+        async check(route) {
+          if (routes.get(route.id) !== route || stop.signal.aborted) throw new Error("Chat closed")
+          await checkMachine()
+          const chat = "sessions/" + route.id
+          const [listing, page, queue] = await Promise.all([
+            read(record.port, "navigation"),
+            read(record.port, chat),
+            read(record.port, chat + "/queue")
+          ])
+          verifyTab(route, projectNavigation(after, listing).routes.get(route.id))
+          await checkMachine()
+          stop.signal.throwIfAborted()
+          return { navigation: listing, page, queue }
+        },
+        async post(id, body) {
+          stop.signal.throwIfAborted()
+          const response = await fetch(
+            "http://127.0.0.1:" + record.port + "/v1/sessions/" + id + "/prompt",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body),
+              signal: AbortSignal.any([stop.signal, AbortSignal.timeout(30000)]),
+              redirect: "error"
+            }
+          )
+          if (response.status !== 202) throw new Error("No delivery confirmation")
+          const receipt = await readJson(response, 64 * 1024)
+          await checkMachine()
+          return receipt
+        }
+      })
+    : undefined
   const models = discoverModels(async () => {
     await checkMachine()
     const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(45000)])
@@ -308,7 +348,8 @@ export async function worktree(repo) {
     const expected = routes.get(id)
     if (!expected) throw new Error("Unknown workspace tab")
     await checkMachine()
-    const fresh = projectNavigation(after, await read(record.port, "navigation")).routes.get(id)
+    const listing = await read(record.port, "navigation")
+    const fresh = projectNavigation(after, listing).routes.get(id)
     verifyTab(expected, fresh)
     if (expected.path) {
       const file = await read(record.port, documentRequest(expected))
@@ -326,11 +367,31 @@ export async function worktree(repo) {
       await checkMachine()
       return result
     }
+    if (delivery) {
+      reply.confirmed = await delivery.reconcile(expected, page, async (cursor) => {
+        const older = await read(
+          record.port,
+          "sessions/" + id + "/transcript?limit=64&before=" + cursor
+        )
+        await checkMachine()
+        return older
+      })
+      reply.ticket = delivery.offer(expected, listing, page)
+      reply.following = following(page)
+      reply.cursor =
+        Number.isSafeInteger(page.eventCursor) && page.eventCursor > 0 ? page.eventCursor : 0
+    }
     return { ...reply, links: inspector.links(expected, reply.lines) }
   }
   async function favicon(reference) {
     if (!/^[0-9a-f]{64}$/.test(reference)) throw new Error("Invalid favicon reference")
     return read(record.port, "browser/state/favicons/" + reference, 192 * 1024)
   }
-  return { snapshot: view, open, favicon, close: () => stop.abort() }
+  return {
+    snapshot: view,
+    open,
+    favicon,
+    submit: delivery?.submit.bind(delivery),
+    close: () => stop.abort()
+  }
 }

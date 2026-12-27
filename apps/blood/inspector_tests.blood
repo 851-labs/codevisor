@@ -19,7 +19,7 @@ test "the inspector takes the trailing 260 points and keeps the selected chat" {
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let .Some(box) = scene.rect_of(ui.key("root").child("inspector")) else { assert false; return }
     assert box.x == 1020.0 && box.w == 260.0
-    scene.input_with(mut s, .Activate { id: ui.key("root").child("inspector").child("header").child("toggle") }, draw, on)
+    scene.input_with(mut s, .Activate { id: ui.key("root").child("inspector").child("header").child("toggle").child("button") }, draw, on)
     assert !s.files_panel.visible
     assert s.reader.wanted == "home"
     assert s.files_panel.read.wanted.is_empty()
