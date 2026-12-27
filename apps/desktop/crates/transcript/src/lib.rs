@@ -9,6 +9,8 @@ mod drag;
 mod excerpt;
 mod feed;
 mod find_index;
+#[cfg(feature = "ui-frames")]
+mod frame;
 mod group;
 mod interaction;
 mod keyboard;

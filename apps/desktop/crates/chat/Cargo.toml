@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [features]
+ui-frames = ["desktop-transcript/ui-frames"]
 screen = ["dep:desktop-screen"]
 
 [dependencies]

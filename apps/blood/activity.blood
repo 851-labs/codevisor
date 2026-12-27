@@ -144,7 +144,7 @@ priv fn timeline(mut v: ui.View<Msg>, part: WorkSection) {
         label(mut v, "loading", "Loading activity…", 12.0, ui.FACE_REGULAR, 0x808080)
         return
     }
-    v.col("timeline", ui.Box {}) { mut v =>
+    v.col("timeline", ui.Box { pad: ui.Insets { top: 2.0 } }) { mut v =>
         if part.truncated {
             label(mut v, "more", "Showing recent activity", 12.0, ui.FACE_REGULAR, 0x808080)
         }
@@ -176,8 +176,9 @@ priv fn timeline(mut v: ui.View<Msg>, part: WorkSection) {
                         v.rect("after", ui.Box { w: .Fixed(1.5), h: .Fill, style: rail })
                     }
                 }
-                v.col("step", ui.Box { pad: ui.Insets.xy(0.0, 6.0), gap: 0.0 }) { mut v =>
-                    let color = if note { 0x272727u32 } else if step.failed { 0xb83832u32 } else { 0x737373u32 }
+                let pad = ui.Insets { top: 6.0, bottom: if note { 7.0 } else { 6.0 } }
+                v.col("step", ui.Box { pad }) { mut v =>
+                    let color = if note { 0x272727u32 } else if step.failed { 0xb83832u32 } else { 0x808080u32 }
                     let text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(ink(color)) })
                     v.text_box("label", step.text, .Fill, .Hug, text)
                     if step.expanded {

@@ -6,6 +6,7 @@ namespace codevisor
     page: Option<Reply> = .None
     activity: Option<Reply> = .None
     tools: bool = false
+    above_bottom: u64 = 0
     follow: str = ""
     file: Option<Reply> = .None
     folder: Option<Reply> = .None
@@ -88,7 +89,7 @@ fn ready_type(mut window: ui.Window, source: str) -> bool needs { ui.WindowHost,
 
 fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost, std.sys.Clock } {
     if frame.width < 420 || frame.width > 2560 || frame.height < 320 || frame.height > 1600 ||
-       frame.scale < 1 || frame.scale > 2 { return 2u8 }
+       frame.scale < 1 || frame.scale > 2 || frame.above_bottom > 4096 { return 2u8 }
     let width = frame.width.to_f32()
     let height = frame.height.to_f32()
     let scale = if frame.scale == 1 { ui.BackingScale.Scale1x } else { ui.BackingScale.Retina2x }
@@ -100,7 +101,16 @@ fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost, std.s
     if !prepare_frame(mut state, frame) { return 3u8 }
     let scene = ui.Scene.new<Msg>(width, height)
     let reading = Reading {}
-    let kind = draw_page(mut reading, state, mut scene, mut window)
+    let kind = draw_page(mut reading, mut state, mut scene, mut window)
+    if frame.above_bottom > 0 {
+        if reading.pages.is_empty() { return 3u8 }
+        let id = history_id(state.reader.wanted)
+        let bottom = reading.pages[0].bottom
+        if scene.eph.scroll_by(id, -frame.above_bottom.to_f32(), bottom, 0u64) {
+            scene.invalidate()
+            kind = draw_page(mut reading, mut state, mut scene, mut window)
+        }
+    }
     let _ = window.present_offscreen(mut scene, kind, false)
     if !window.screenshot(path) { return 4u8 }
     0u8

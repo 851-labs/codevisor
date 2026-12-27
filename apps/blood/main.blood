@@ -28,6 +28,7 @@ enum Msg {
     ToggleTools { key: str, index: u64 }
     RevealQuote { route: str, row: u64, source: str }
     ClearHighlight { generation: u64 }
+    Latest { route: str }
 }
 
 struct State {
@@ -47,6 +48,8 @@ struct State {
     activity: Activity = Activity {}
     highlight: Option<Highlight> = .None
     reveal_generation: u64 = 0
+    jump_visible: bool = false
+    jump_requested: bool = false
     link_target: str = ""
     project: Option<u64> = .None
     menu: Menu = .Closed
@@ -67,6 +70,12 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .ClearHighlight { generation } => {
             if s.reveal_generation == generation { s.highlight = .None }
+        }
+        .Latest { route } => {
+            if s.jump_visible && s.reader.wanted == route && !s.bots {
+                s.highlight = .None
+                s.jump_requested = true
+            }
         }
         .CopyCode { .. } => ()
         .Follow { route, href } => follow(mut s, route, href)

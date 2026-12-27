@@ -8,6 +8,19 @@ pub struct ListSelection {
 
 impl gpui::Global for ListSelection {}
 
+#[cfg(debug_assertions)]
+pub fn settle_scrollbars(cx: &mut App) {
+    use std::time::Duration;
+    let bar = &mut gpui_base::Theme::global_mut(cx).scrollbar;
+    let motion = bar
+        .motion()
+        .with_idle(Duration::ZERO)
+        .with_enter(Duration::ZERO)
+        .with_exit(Duration::ZERO)
+        .with_expand(Duration::ZERO);
+    *bar = bar.clone().with_motion(motion);
+}
+
 pub fn list_selection(focused: bool, cx: &App) -> Hsla {
     if let Some(colors) = cx.try_global::<ListSelection>() {
         return if focused {

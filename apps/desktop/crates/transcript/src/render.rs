@@ -37,8 +37,8 @@ fn message_gap(row: &Row, cx: &gpui::App) -> f32 {
     spacing + crate::markdown::line_inset(metrics.line_height) * 2.
 }
 
-pub(crate) fn bottom_clearance(last: Option<&Kind>, conversation: bool) -> f32 {
-    if !conversation && matches!(last, Some(Kind::Fragment(..))) {
+pub(crate) fn bottom_clearance(last: Option<&Kind>, conversation: bool, dock: Option<f32>) -> f32 {
+    let spacing = if !conversation && matches!(last, Some(Kind::Fragment(..))) {
         let response_spacing = 14.;
         let epilogue_height = 1.;
         let footer_spacing = 20.;
@@ -46,7 +46,8 @@ pub(crate) fn bottom_clearance(last: Option<&Kind>, conversation: bool) -> f32 {
         response_spacing + epilogue_height + footer_spacing + reading_margin
     } else {
         28.
-    }
+    };
+    spacing + dock.unwrap_or_default()
 }
 
 impl Render for TranscriptPane {
@@ -60,6 +61,9 @@ impl Render for TranscriptPane {
                 .size_full()
                 .min_w_0()
                 .min_h_0()
+                .when(self.interactive(), |body| {
+                    body.pb(px(desktop_ui::dimensions(cx).dock_top))
+                })
                 .child(display.view(self.connection.is_some(), cx));
         }
         self.plugins.begin_draw();
@@ -258,6 +262,8 @@ impl TranscriptPane {
                 d.pb(px(bottom_clearance(
                     r.message().map(|row| &row.kind),
                     self.conversation.is_some() || self.bot_thread.is_reader(),
+                    (self.interactive() && !self.bot_thread.is_reader())
+                        .then(|| desktop_ui::dimensions(cx).dock_top),
                 )))
             })
             .child(content.child(body))

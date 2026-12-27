@@ -46,7 +46,10 @@ impl Desk {
             .inspector
             .as_ref()
             .is_some_and(|d| d.view.read(cx).loading_files(cx));
-        Ok(!loading_files && view.read(cx).has_loaded_history(cx))
+        let chat_ready = view.update(cx, |view, cx| {
+            view.prepare_frame(spec.worked, spec.tools, spec.above_bottom, cx)
+        })?;
+        Ok(!loading_files && chat_ready)
     }
 }
 

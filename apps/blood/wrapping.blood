@@ -11,6 +11,13 @@ struct RowRuns {
     width: f32 = 0.0
 }
 
+struct PromptLayout {
+    font: ui.Font
+    width: f32
+    rows: Vec<RowRuns> = []
+    quote: u64 = 0
+}
+
 fn measured_pieces(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64) -> Vec<Piece> {
     let pieces = Vec.new<Piece>()
     for i in 0..spans.len() {
@@ -71,31 +78,120 @@ fn visible_text(text: str, spans: Vec<Run>) -> str {
 }
 
 fn prompt_rows(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> Vec<Run> {
-    let n = text.len()
-    if n == 0 || v.measure_text(text, font) <= width { return [Run { start: 0, end: n }] }
+    let line = Run { start: 0, end: text.len() }
+    if text.is_empty() || v.measure_text(text, font) <= width { return [line] }
+
+    let layout = PromptLayout { font, width }
+    wrap_prompt_line(mut v, mut layout, text, line, [])
     let rows = Vec.new<Run>()
-    let start = 0u64
-    let end = 0u64
-    let i = 0u64
-    let used: f32 = 0.0
-    while i < n {
-        while i < n && text.byte(i) == ' ' { i += 1 }
-        if i == n { break }
-        let word = i
-        while i < n && text.byte(i) != ' ' { i += 1 }
-        let gap = v.measure_text(text[end..word], font)
-        let advance = v.measure_text(text[word..i], font)
-        if end > start && used + gap + advance > width {
-            rows.push(Run { start, end })
-            start = word
-            used = advance
-        } else {
-            used += gap + advance
-        }
-        end = i
-    }
-    rows.push(Run { start, end: n })
+    for i in 0..layout.rows.len() { rows.push(layout.rows[i].spans[0]) }
     move rows
+}
+
+priv fn wrap_prompt_line(mut v: ui.View<Msg>, mut layout: PromptLayout, text: str, line: Run, quotes: Vec<QuoteMark>) {
+    let row = RowRuns {}
+    let start = line.start
+    let cursor = start
+    while cursor < line.end {
+        let word = if prompt_separator(text, line, cursor) { cursor + 1 } else { cursor }
+        let index = layout.quote
+        let limit = if index < quotes.len() { std.num.min(line.end, quotes[index].start) } else { line.end }
+        let badge = word == limit
+        let end = if badge { word } else { prompt_word_end(text, word, limit) }
+        let size: f32 = if badge { badge_size(mut v, quotes[index].label, layout.width) } else { 0.0 }
+
+        let advance = v.measure_text(text[start..end], layout.font)
+        let occupied = start < cursor || !row.spans.is_empty()
+        if occupied && row.width + advance + size > layout.width {
+            finish_prompt_text(mut v, mut row, layout, text, start, cursor)
+            layout.rows.push(move row)
+            row = RowRuns {}
+            start = word
+            advance = v.measure_text(text[start..end], layout.font)
+        }
+
+        if badge {
+            finish_prompt_text(mut v, mut row, layout, text, start, word)
+            cursor = quotes[index].end
+            row.spans.push(Run { start: word, end: cursor, style: .Badge { index } })
+            row.width += size
+            layout.quote += 1
+            start = cursor
+            continue
+        }
+
+        if advance > layout.width {
+            start = split_prompt_word(mut v, mut layout, text, Run { start: word, end })
+        }
+        cursor = end
+    }
+    finish_prompt_text(mut v, mut row, layout, text, start, cursor)
+    layout.rows.push(move row)
+}
+
+priv fn finish_prompt_text(mut v: ui.View<Msg>, mut row: RowRuns, layout: PromptLayout, text: str, start: u64, end: u64) {
+    if start == end { return }
+    row.spans.push(Run { start, end })
+    row.width += std.num.min(layout.width, v.measure_text(text[start..end], layout.font))
+}
+
+priv fn prompt_space(text: str, at: u64) -> bool {
+    let c = std.text.decode_char(text, at).c
+    if c == 0xa0 || c == 0x2007 || c == 0x202f { return false }
+    std.text.is_whitespace(c)
+}
+
+priv fn prompt_separator(text: str, line: Run, at: u64) -> bool {
+    if text.byte(at) != ' ' || at == line.start || at + 1 == line.end { return false }
+    if std.text.next_grapheme(text, at) != at + 1 { return false }
+    !prompt_space(text, std.text.char_start_before(text, at)) && !prompt_space(text, at + 1)
+}
+
+priv fn prompt_word_end(text: str, start: u64, limit: u64) -> u64 {
+    let end = std.text.cluster_in(text, start, limit).end
+    if prompt_space(text, start) { return end }
+    while end < limit && !prompt_space(text, end) {
+        if text.byte(end - 1) == ']' && text.byte(end) == '(' { break }
+        end = std.text.cluster_in(text, end, limit).end
+    }
+    end
+}
+
+priv fn split_prompt_word(mut v: ui.View<Msg>, mut layout: PromptLayout, text: str, word: Run) -> u64 {
+    let stops: Vec<u64> = [word.start]
+    let at = word.start
+    while at < word.end {
+        at = std.text.cluster_in(text, at, word.end).end
+        stops.push(at)
+    }
+
+    let first = 0u64
+    while stops[first] < word.end {
+        let next = fitting_prefix(mut v, layout, text, stops, first)
+        if stops[next] == word.end { break }
+        let row = RowRuns {}
+        finish_prompt_text(mut v, mut row, layout, text, stops[first], stops[next])
+        layout.rows.push(move row)
+        first = next
+    }
+    stops[first]
+}
+
+priv fn fitting_prefix(mut v: ui.View<Msg>, layout: PromptLayout, text: str, stops: Vec<u64>, first: u64) -> u64 {
+    let last = stops.len() - 1
+    let low = first + 1
+    let high = std.num.min(last, low + 1)
+    while high < last && v.measure_text(text[stops[first]..stops[high]], layout.font) <= layout.width {
+        low = high
+        high = std.num.min(last, low + (low - first))
+    }
+    while low < high {
+        let mid = (low + high + 1) / 2
+        if v.measure_text(text[stops[first]..stops[mid]], layout.font) <= layout.width {
+            low = mid
+        } else { high = mid - 1 }
+    }
+    low
 }
 
 fn list_gap(index: u64) -> f32 {

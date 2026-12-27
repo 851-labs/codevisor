@@ -70,6 +70,6 @@ Omit `--tab` for New Chat. For real data use `--worktree` with an active local s
 
 To exercise an assistant file link, add `--follow 'Guide.md#L42'` with its exact destination from the selected chat. Rendering fails if that chat has no matching verified file link.
 
-Use `--worked "$ITEM_ID"` to expand an assistant turn in the selected chat. Add `--tools` to expand its tool groups too. The viewer checks the turn's revision before displaying details.
+Use `--worked "$ITEM_ID"` to expand an assistant turn in the selected chat. Add `--tools` to expand its tool groups too. The viewer checks the turn's revision before displaying details. Add `--above-bottom 140` to scroll up by 140 logical points after layout. Rust accepts the same options.
 
 The default is `--size 1280x820 --scale 1`. Use `--scale 2` for a Retina reference. For comparisons, use the [desktop screenshot tool](../desktop/README.md#compare-with-swift). Match the machine, sidebar state, project, model, reasoning selection and display scale before comparing windows.

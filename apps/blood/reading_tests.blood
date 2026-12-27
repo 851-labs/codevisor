@@ -44,17 +44,30 @@ test "the live scroll container exposes the last answer without trapping the mou
     let host = ui.FakeShell {}
     let scene = ui.Scene.new<Msg>(720.0, 510.0)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert follow_history(mut r, s, mut scene)
+    assert follow_history(mut r, mut s, mut scene)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let .Some(port) = scene.rect_of(id) else { assert false; return }
     let .Some(last) = scene.rect_of(id.index(23)) else { assert false; return }
     assert last.y >= port.y && last.y + last.h <= port.y + port.h
     let end = scene.scroll_of(id)
-    assert end > 0.0 && !follow_history(mut r, s, mut scene)
+    assert end > 0.0 && !follow_history(mut r, mut s, mut scene)
     scene.input_with(mut s, .Wheel { x: 300.0, y: 132.0, dy: -80.0 }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.scroll_of(id) < end
-    assert !follow_history(mut r, s, mut scene)
+    let up = scene.scroll_of(id)
+    assert follow_history(mut r, mut s, mut scene)
+    assert s.jump_visible && scene.scroll_of(id) == up
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let latest = ui.key("root").child("main").child("messages").child("jump").child("latest")
+    assert scene.rect_of(latest) is .Some(button) && button.h == 26.0 && button.y == port.y + port.h - 34.0
+    assert !follow_history(mut r, mut s, mut scene)
+    let _ = on(mut s, .Latest { route: "other" }, ui.Cmds.new<Msg>())
+    assert !s.jump_requested
+    scene.input_with(mut s, .Activate { id: latest }, draw, on)
+    assert s.jump_requested && follow_history(mut r, mut s, mut scene)
+    assert !s.jump_visible && !s.jump_requested && scene.scroll_of(id) == end
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.rect_of(latest) is .None
     s.reader.wanted = "other"
-    assert !follow_history(mut r, s, mut scene) && !r.visible
+    assert !follow_history(mut r, mut s, mut scene) && !r.visible
 }

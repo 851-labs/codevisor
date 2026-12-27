@@ -13,7 +13,7 @@ fn literal_prompt_and_quote_badges_do_not_interpret_user_markdown() {
         r#"**literal** <codevisor-quote message="m" role="assistant">[x](url)</codevisor-quote>"#;
     assert_eq!(
         prompt(text),
-        r#"\*\*literal\*\* [“\[x\]\(url\)”](codevisor-quote:0)"#
+        r#"\*\*literal\*\* [![](codevisor-quote-open)\[x\]\(url\)![](codevisor-quote-close)](codevisor-quote:0)"#
     );
     assert_eq!(readable(text), "**literal** “[x](url)”");
 }
@@ -25,7 +25,14 @@ fn sent_links_and_composer_tokens_recover_distinct_full_quotes_with_the_same_sni
     let second = quote("assistant", "A&B\"C", &format!("{prefix} two"));
     let text = format!("Try {first}and {second}");
     let markdown = prompt(&text);
-    assert_eq!(markdown.matches(&format!("“{prefix}…”")).count(), 2);
+    assert_eq!(
+        QuotedPrompt::displayed(&text)
+            .matches(&format!("“{prefix}…”"))
+            .count(),
+        2
+    );
+    assert_eq!(markdown.matches(badge::LEADING).count(), 2);
+    assert_eq!(markdown.matches(badge::TRAILING).count(), 2);
     for (index, token) in [first, second].into_iter().enumerate() {
         let link = format!("{PREFIX}{index}");
         assert!(markdown.contains(&format!("]({link})")));

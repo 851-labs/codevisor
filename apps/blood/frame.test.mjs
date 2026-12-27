@@ -9,6 +9,24 @@ const navigation = {
 }
 const values = { size: "1280x820", scale: "1" }
 
+test("read a fixed distance above the latest chat message", async () => {
+  const opts = { ...values, worktree: true, tab: tab.id, "above-bottom": "140" }
+  const frame = await frameData(opts, navigation, (route) => ({ route, ok: true }))
+  assert.equal(frame.above_bottom, 140)
+  for (const invalid of [
+    { tab: undefined },
+    { tab: "file:pane" },
+    { follow: "Sample.md" },
+    { "above-bottom": "4097" },
+    { "above-bottom": "8e2" }
+  ]) {
+    await assert.rejects(
+      frameData({ ...opts, ...invalid }, navigation, assert.fail),
+      /chat tab|above-bottom/
+    )
+  }
+})
+
 test("New Chat renders at a chosen scale without querying a machine", async () => {
   const frame = await frameData({ ...values, scale: "2" }, navigation, assert.fail)
   assert.deepEqual(frame, { navigation, width: 1280, height: 820, scale: 2, sidebar: true })

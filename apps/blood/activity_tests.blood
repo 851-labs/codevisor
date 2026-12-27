@@ -14,7 +14,7 @@ test "activity loads on first expansion only and never replaces the final answer
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let section = ui.key("root").child("main").child("history-garden").index(0).child("answer")
+    let section = ui.key("root").child("main").child("messages").child("history-garden").index(0).child("answer")
     let header = section.child("worked")
     next_activity(mut s.activity)
     assert s.activity.read.wanted.is_empty() && scene.rect_of(header) is .Some

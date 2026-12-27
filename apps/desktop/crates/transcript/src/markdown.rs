@@ -339,6 +339,9 @@ impl TranscriptPane {
         let menu = menu::Message::new(r, cx);
         let links = menu.clone();
         let view = rich::TextView::new(&state)
+            .when(crate::quote::badge::enabled(r), |v| {
+                v.markdown_extensions(crate::quote::badge::extensions())
+            })
             .selectable(true)
             .scrollable(false)
             .motion(stream_motion(r.turn.item.is_generating))

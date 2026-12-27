@@ -64,10 +64,17 @@ fn short_response_has_a_duration_even_without_details() {
     assert_eq!(rows[1].gap, 20.);
     assert_eq!(rows[2].gap, 12.);
     assert_eq!(rows[2].text(), Some("**Desktop ready**"));
-    assert_eq!(render::bottom_clearance(Some(&rows[2].kind), false), 59.);
-    assert_eq!(render::bottom_clearance(Some(&rows[2].kind), true), 28.);
-    assert_eq!(render::bottom_clearance(Some(&rows[0].kind), false), 28.);
-    assert_eq!(render::bottom_clearance(None, false), 28.);
+    let answer = Some(&rows[2].kind);
+    assert_eq!(render::bottom_clearance(answer, false, Some(24.)), 83.);
+    assert_eq!(render::bottom_clearance(answer, false, Some(18.)), 77.);
+    assert_eq!(render::bottom_clearance(answer, false, None), 59.);
+    assert_eq!(render::bottom_clearance(answer, true, Some(24.)), 52.);
+    assert_eq!(render::bottom_clearance(answer, true, None), 28.);
+    assert_eq!(
+        render::bottom_clearance(Some(&rows[0].kind), false, Some(24.)),
+        52.
+    );
+    assert_eq!(render::bottom_clearance(None, false, None), 28.);
 }
 
 #[test]

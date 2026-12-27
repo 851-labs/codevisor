@@ -34,7 +34,7 @@ test "a linked quote opens the source in this conversation once and expires safe
     let host = ui.FakeShell {}
     let scene = ui.Scene.new<Msg>(720.0, 460.0)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert follow_history(mut reading, s, mut scene)
+    assert follow_history(mut reading, mut s, mut scene)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let quote = id.index(11).child("bubble").index(0).child("badge-0")
     let .Some(box) = scene.rect_of(quote) else { assert false; return }
@@ -42,10 +42,10 @@ test "a linked quote opens the source in this conversation once and expires safe
     scene.input_with(mut s, .Activate { id: quote }, draw, on)
     assert s.highlight is .Some(h) && h.source == "first"
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert follow_history(mut reading, s, mut scene)
+    assert follow_history(mut reading, mut s, mut scene)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.scroll_of(id) < 10.0
-    assert !follow_history(mut reading, s, mut scene)
+    assert !follow_history(mut reading, mut s, mut scene)
     let generation = s.reveal_generation
     assert reveal_quote(mut s, "chat", 11, "first")
     let _ = on(mut s, .ClearHighlight { generation }, ui.Cmds.new<Msg>())
