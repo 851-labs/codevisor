@@ -1,0 +1,120 @@
+namespace codevisor
+
+priv fn new_composer() -> State {
+    let provider = Provider {
+        id: "garden"
+        name: "Garden"
+        models: [OptionItem { id: "rain", name: "Rain" }]
+        efforts: [OptionItem { id: "low", name: "Low" }]
+        effort: "low"
+    }
+    let project = Project { id: "project", name: "Greenhouse" }
+    let existing = Workspace { id: "previous", project: "Elsewhere", name: "Notes" }
+    let s = State { navigation: Navigation { catalog: [move provider], projects: [move project], workspaces: [move existing], launch: "first" } }
+    assert preset(mut s, "garden", "rain", "")
+    s.draft.insert("First 🌱\nline two")
+    move s
+}
+
+priv fn start_result() -> Reply {
+    let tab = Tab { id: "session", harness: "garden", title: "Prompt" }
+    let workspace = Workspace { id: "workspace", project: "garden", name: "First", home: .Some(move tab) }
+    Reply { route: "@launch", ok: true, ticket: "first", next: "next", workspace: .Some(move workspace), delivery: "accepted" }
+}
+
+priv fn starting() -> State {
+    let s = new_composer()
+    let rev = s.draft.doc.rev()
+    let _ = on(mut s, .Start { ticket: "first", revision: rev }, ui.Cmds.new<Msg>())
+    let .Some(o) = s.opening else { return move s }
+    s.opening = .Some(Opening { request: o.request.clone(), stage: .Sending })
+    move s
+}
+
+test "a double Return starts a single chat and carries the independent follow-up to its verified session" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let s = new_composer()
+    s.project = .Some(0)
+    let scene = ui.Scene.new<Msg>(940.0, 740.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let id = draft_id(.None)
+    scene.input_with(mut s, .Focus { id }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(id) is .Some
+    assert busy_start(s) && s.draft.value().is_empty()
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let cmds = ui.Cmds.new<Msg>()
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line.starts_with("@launch:") && !line.contains("\n")
+    assert s.opening is .Some(o) && o.request.text == "First 🌱\nline two" && o.request.project == "project" &&
+           o.request.model == "rain" && o.request.harness == "garden" && o.request.effort == "low"
+    scene.input_with(mut s, .Commit { text: "second" }, draw, on)
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert !(requests.try_recv() is .Ok)
+    assert replies.try_send(start_result()) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert requests.try_recv() is .Ok(line) && line == "session"
+    assert s.workspace == .Some(1) && s.active_draft == .Some(0)
+    assert s.drafts[0].field.value() == "second"
+    assert s.drafts[0].delivery is .Some(out) && out.progress == .Accepted && out.request.ticket == "first"
+    assert s.draft.value().is_empty() && s.opening is .None && s.navigation.launch == "next"
+    finish_start(mut s, start_result())
+    assert s.navigation.workspaces.len() == 2
+}
+
+test "an opening that finishes after navigation leaves the current workspace selected" {
+    let s = starting()
+    s.draft.insert("later")
+    let _ = on(mut s, .Workspace { id: "previous", tab: .None }, ui.Cmds.new<Msg>())
+    let existing_focus = s.focus_launch
+    let reply = start_result()
+    reply.before = "previous"
+    finish_start(mut s, reply)
+    assert s.workspace == .Some(1) && s.focus_launch == existing_focus
+    assert s.navigation.workspaces[1].id == "previous"
+    assert s.navigation.workspaces.len() == 2 && s.drafts[0].field.value() == "later"
+    let _ = on(mut s, .Workspace { id: "workspace", tab: .None }, ui.Cmds.new<Msg>())
+    assert s.reader.wanted == "session" && s.active_draft == .Some(0) && s.workspace == .Some(0)
+}
+
+test "an interrupted opening keeps its original request and retry identity" {
+    let s = starting()
+    finish_start(mut s, Reply { route: "@launch", ok: true, ticket: "other", delivery: "blocked", next: "wrong" })
+    assert s.opening is .Some(o) && o.stage == .Interrupted
+    assert s.navigation.launch == "first"
+    s.draft.insert("another")
+    resume_start(mut s, "other")
+    assert !busy_start(s)
+    resume_start(mut s, "first")
+    assert busy_start(s) && s.draft.value() == "another"
+    assert s.opening is .Some(o) && o.request.retry && o.request.ticket == "first" && o.request.project.is_empty()
+}
+
+test "a rejected model can be edited without discarding the follow-up" {
+    let s = starting()
+    s.draft.insert("another")
+    finish_start(mut s, Reply { route: "@launch", ok: true, ticket: "first", next: "new", delivery: "blocked", reason: "model" })
+    assert s.opening is .Some(o) && o.stage == .Declined
+    let _ = on(mut s, .RestoreStart { ticket: "first" }, ui.Cmds.new<Msg>())
+    assert s.draft.value() == "First 🌱\nline two\nanother"
+    assert s.navigation.launch == "new" && s.opening is .None
+}
+
+test "launch ignores stale draft events and does not grant sending to preview windows" {
+    let s = new_composer()
+    let _ = on(mut s, .Start { revision: 0, ticket: "first" }, ui.Cmds.new<Msg>())
+    assert s.opening is .None
+    s.navigation.launch = ""
+    assert !ready_start(s)
+    s.navigation.launch = "new"
+    s.model = .None
+    let rev = s.draft.doc.rev()
+    let _ = on(mut s, .Start { revision: rev, ticket: "new" }, ui.Cmds.new<Msg>())
+    assert s.menu == .Models && s.opening is .None
+    assert s.draft.value() == "First 🌱\nline two"
+}

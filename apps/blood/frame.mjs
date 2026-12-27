@@ -37,33 +37,7 @@ async function readDraft(input) {
   return new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(bytes))
 }
 
-export async function frameData(values, navigation, open, input = process.stdin) {
-  const [w, h] = values.size.split("x").map(Number)
-  if (values.size !== w + "x" + h || !Number.isInteger(w) || !Number.isInteger(h))
-    throw new Error("Use a window size such as 1280x820")
-  if (w < 420 || w > 2560 || h < 320 || h > 1600 || !["1", "2"].includes(values.scale))
-    throw new Error("Use 420x320 to 2560x1600 points at scale 1 or 2")
-  const frame = {
-    navigation,
-    width: w,
-    height: h,
-    scale: Number(values.scale),
-    sidebar: !values["hide-sidebar"]
-  }
-  if (values["draft-stdin"]) {
-    if (values.preview || values.follow != null)
-      throw new Error("Draft text needs a visible composer.")
-    frame.draft = await readDraft(input)
-  }
-  const offset = values["above-bottom"]
-  if (offset != null) {
-    if (!/^\d{1,4}$/.test(offset) || Number(offset) > 4096)
-      throw new Error("Choose --above-bottom between 0 and 4096 points.")
-    if (!values.tab || values.follow != null) throw new Error("Scrolling needs a chat tab.")
-    frame.above_bottom = Number(offset)
-  }
-  if (values.tools && !values.worked)
-    throw new Error("Choose an activity with --worked before expanding its tools.")
+export async function selectModel(values, frame, open) {
   if (values.harness !== undefined || values.model !== undefined || values.effort !== undefined) {
     if (
       !values.worktree ||
@@ -98,10 +72,40 @@ export async function frameData(values, navigation, open, input = process.stdin)
         throw new Error("Choose an available reasoning level.")
       frame.effort = values.effort
     }
-    frame.navigation = { ...navigation, catalog }
+    frame.navigation = { ...frame.navigation, catalog }
     frame.harness = values.harness
     frame.model = values.model
   }
+}
+
+export async function frameData(values, navigation, open, input = process.stdin) {
+  const [w, h] = values.size.split("x").map(Number)
+  if (values.size !== w + "x" + h || !Number.isInteger(w) || !Number.isInteger(h))
+    throw new Error("Use a window size such as 1280x820")
+  if (w < 420 || w > 2560 || h < 320 || h > 1600 || !["1", "2"].includes(values.scale))
+    throw new Error("Use 420x320 to 2560x1600 points at scale 1 or 2")
+  const frame = {
+    navigation,
+    width: w,
+    height: h,
+    scale: Number(values.scale),
+    sidebar: !values["hide-sidebar"]
+  }
+  if (values["draft-stdin"]) {
+    if (values.preview || values.follow != null)
+      throw new Error("Draft text needs a visible composer.")
+    frame.draft = await readDraft(input)
+  }
+  const offset = values["above-bottom"]
+  if (offset != null) {
+    if (!/^\d{1,4}$/.test(offset) || Number(offset) > 4096)
+      throw new Error("Choose --above-bottom between 0 and 4096 points.")
+    if (!values.tab || values.follow != null) throw new Error("Scrolling needs a chat tab.")
+    frame.above_bottom = Number(offset)
+  }
+  if (values.tools && !values.worked)
+    throw new Error("Choose an activity with --worked before expanding its tools.")
+  await selectModel(values, frame, open)
   if (
     values.tab == null &&
     !values.inspector &&

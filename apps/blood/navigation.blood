@@ -1,6 +1,6 @@
 namespace codevisor
 
-@derive(std.Json) struct Project { id: str, name: str }
+@derive(std.Json) struct Project { id: str, name: str, unavailable: bool = false }
 @derive(std.Json) struct Tab {
     id: str
     title: str
@@ -28,11 +28,30 @@ namespace codevisor
     pages: Vec<Vec<u8>> = []
     catalog: Vec<Provider> = []
     checkout: str = ""
+    launch: str = ""
     machine: str = ""
     has_sandbox_choices: bool = false
     symbol: str = "desktopcomputer"
     projects: Vec<Project> = []
     workspaces: Vec<Workspace> = []
+}
+
+fn select_destination(mut s: State, id: str, tab: Option<str>) {
+    let i = for k in 0..s.navigation.workspaces.len() {
+        if s.navigation.workspaces[k].id == id { break k }
+    } else { return }
+    let selected: Option<u64> = .None
+    if tab is .Some(t) {
+        let j = for k in 0..s.navigation.workspaces[i].tabs.len() {
+            if s.navigation.workspaces[i].tabs[k].id == t { break k }
+        } else { return }
+        selected = .Some(j)
+    }
+    s.workspace = .Some(i)
+    s.tab = selected
+    request(mut s)
+    s.focus_launch = .Some(s.generation)
+    s.menu = .Closed
 }
 
 fn destination_title(s: State) -> str {
@@ -82,7 +101,7 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
             let badge = !s.navigation.machine.is_empty()
             let room: f32 = if badge { 182.0 } else { 205.0 }
             v.row(s.navigation.workspaces[i].id, ui.Box { h: .Fixed(41.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
-                v.on_click(.Workspace { index: i })
+                v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .None })
                 v.describe_click_label(s.navigation.workspaces[i].name)
                 workspace_icon(s, i, mut v)
                 v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
@@ -97,7 +116,7 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
             for j in 0..s.navigation.workspaces[i].tabs.len() {
                 let active = selection(mut v, s.workspace == .Some(i) && s.tab == .Some(j))
                 v.row(s.navigation.workspaces[i].tabs[j].id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
-                    v.on_click(.PickTab { workspace: i, index: j })
+                    v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(s.navigation.workspaces[i].tabs[j].id.clone()) })
                     v.describe_click_label(s.navigation.workspaces[i].tabs[j].title)
                     v.row("tab", ui.Box { h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
                         tab_icon(s.navigation.workspaces[i].tabs[j], s, mut v)
@@ -136,6 +155,7 @@ fn project_menu(s: State, height: f32, mut v: ui.View<Msg>) {
     v.scroll("projects", ui.Box { w: .Fixed(260.0), h: .Fixed(height), pad: ui.Insets.all(6.0), style }) { mut v =>
         project_item(mut v, "no-project", "No project", .None, s.project is .None)
         for i in 0..s.navigation.projects.len() {
+            if s.navigation.projects[i].unavailable { continue }
             project_item(mut v, s.navigation.projects[i].id, s.navigation.projects[i].name, .Some(i), s.project == .Some(i))
         }
     }

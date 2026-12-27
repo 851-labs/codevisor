@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util"
 import { accepted, destination } from "./delivery-rules.mjs"
 import { validId } from "./records.mjs"
 
-function checkoutIdentity(path) {
+export function checkoutIdentity(path) {
   if (realpathSync.native(path) !== path) throw new Error("Checkout moved")
   const folder = statSync(path, { bigint: true })
   if (!folder.isDirectory()) throw new Error("Missing checkout")
@@ -59,7 +59,7 @@ function confirmed(items, entry) {
 }
 
 async function priorEcho(entry, detail, older) {
-  const first = entry.tail.sequence + 1
+  const first = (entry.tail?.sequence ?? -1) + 1
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(detail.eventCursor)) return false
   let before = Number(detail.nextBefore)
   let cursor = detail.eventCursor
@@ -109,6 +109,12 @@ export class Delivery {
     this.#post = post
   }
 
+  async opening(route, ticket, text, checkout, verify) {
+    if (this.#latest.has(route.id)) throw new Error("Chat already open")
+    this.#latest.set(route.id, { route, ticket, checkout, verify })
+    return this.submit({ session: route.id, ticket, text, retry: false })
+  }
+
   async reconcile(route, page, older) {
     const entry = this.#latest.get(route.id)
     if (
@@ -128,6 +134,7 @@ export class Delivery {
     const current = this.#latest.get(route.id)
     if (current?.working) return undefined
     if (current?.body && !confirmed(page.items, current)) return undefined
+    if (current?.verify && !current.body && page.items?.length === 0) return current.ticket
     this.#latest.delete(route.id)
     const target = destination(route, navigation, page)
     if (!target) return undefined
@@ -169,11 +176,12 @@ export class Delivery {
         entry.accepted = true
         return "accepted"
       }
-      const target = destination(entry.route, navigation, page)
+      if (entry.verify) entry.verify(navigation, page, queue)
+      else if (!isDeepStrictEqual(entry.target, destination(entry.route, navigation, page)))
+        throw new Error("Chat changed")
       if (
         queue.length ||
         !isDeepStrictEqual(entry.tail, tail(page)) ||
-        !isDeepStrictEqual(entry.target, target) ||
         !isDeepStrictEqual(entry.checkout, checkoutIdentity(entry.route.root)) ||
         this.#latest.get(session) !== entry
       )

@@ -78,22 +78,26 @@ impl Catalog {
             if !harness.available() && can_switch {
                 continue;
             }
-            let account = harness.account_label(current.and_then(|a| a.account));
-            let group = match account {
-                Some(label) => format!("{} · {label}", harness.name),
-                None => harness.name.clone(),
-            };
+            let first = menu.rows.len();
             let setting = match current {
                 Some(active) => active.config.model(),
                 None => cap.model(),
             };
             if let Some(setting) = setting {
-                menu.add_models(&harness.id, &group, setting, selected, &mut seen);
+                menu.add_models(&harness.id, &harness.name, setting, selected, &mut seen);
             } else if can_switch && cap.model().is_none() && cap.offers_models() {
                 let model = cap.harness_default();
                 let chosen = current.is_some() || selected == Some(&model);
                 if seen.insert(ModelKey::from(&model)) {
-                    menu.rows.push(Row::model(model, &group, "Default", chosen));
+                    menu.rows
+                        .push(Row::model(model, &harness.name, "Default", chosen));
+                }
+            }
+            if let Some(account) = harness.account_label(current.and_then(|a| a.account)) {
+                let keyword = fold(account);
+                for row in &mut menu.rows[first..] {
+                    row.search.push(' ');
+                    row.search.push_str(&keyword);
                 }
             }
         }

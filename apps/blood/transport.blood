@@ -14,6 +14,10 @@ namespace codevisor
 @derive(std.Json) struct Reply {
     route: str
     ok: bool
+    next: str = ""
+    before: str = ""
+    workspace: Option<Workspace> = .None
+    reason: str = ""
     ticket: str = ""
     confirmed: str = ""
     delivery: str = ""
@@ -52,7 +56,7 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
     loop {
         let route = requests.recv() ?? ""
         if route.is_empty() { break }
-        let fallback = if route.starts_with("@send:") { "@send" } else { route.clone() }
+        let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" } else { route.clone() }
         let reply = query(route) ?? Reply { route: move fallback, ok: false }
         let _ = replies.send(move reply)
     }
@@ -78,7 +82,7 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
             let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
             let marked = scene.eph.preedit_text().len() > 0
             let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
-                if marked && m is .Send { .. } { return move cmds }
+                if marked && (m is .Send { .. } || m is .Start { .. }) { return move cmds }
                 if m is .CopyCode { text } && !text.is_empty() {
                     let _ = ui.engine.host_clipboard_write(host, text)
                 }
@@ -109,6 +113,10 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State) need
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if busy_start(s) && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
+        opening_tick(mut s, requests, replies, tick, mut cmds)
+        if busy_start(s) { return }
+    }
     if s.flight is .Some && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
         delivery_tick(mut s, requests, replies, tick, mut cmds)
         if s.flight is .Some { return }
@@ -126,6 +134,11 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
     pump(mut s.reader, requests, replies, tick, mut cmds)
     finish_catalog(mut s, mut cmds)
     if !s.reader.pending {
+        focus_opened(mut s, mut cmds)
+        if busy_start(s) {
+            opening_tick(mut s, requests, replies, false, mut cmds)
+            return
+        }
         if s.flight is .Some {
             delivery_tick(mut s, requests, replies, false, mut cmds)
             return

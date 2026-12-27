@@ -9,10 +9,12 @@ enum Msg {
     ReloadFiles
     Mode { bots: bool }
     Compose
-    Workspace { index: u64 }
-    PickTab { workspace: u64, index: u64 }
+    Workspace { id: str, tab: Option<str> }
     Poll
     CheckChat { generation: u64 }
+    Start { revision: u64, ticket: str }
+    RetryStart { ticket: str }
+    RestoreStart { ticket: str }
     Send { index: u64, revision: u64, ticket: str }
     Recover { index: u64, ticket: str }
     CheckModels
@@ -43,6 +45,8 @@ struct State {
     draft: Prompt = Prompt.new("")
     drafts: Vec<ChatDraft> = []
     active_draft: Option<u64> = .None
+    focus_launch: Option<u64> = .None
+    opening: Option<Opening> = .None
     flight: Option<Flight> = .None
     generation: u64 = 0
     navigation: Navigation = Navigation {}
@@ -105,20 +109,15 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             request(mut s)
             s.menu = .Closed
         }
-        .Open { menu } => {
-            s.menu = if s.menu == menu { .Closed } else { menu }
-            if s.menu is .Models {
-                s.query = ""
-                check_models(mut s)
-                cmds.focus(ui.key("root").child("main").child("form").child("models").child("filter").child("search"))
-            }
-        }
+        .Open { menu } => open_menu(mut s, menu, mut cmds)
         .Filter { query } => s.query = move query
         .SelectModel { choice } => {
+            if s.opening is .Some { return move cmds }
             select_model(mut s, choice)
             s.menu = .Closed
         }
         .Reasoning { index } => {
+            if s.opening is .Some { return move cmds }
             if s.model is .Some(choice) && index < s.navigation.catalog[choice.provider].efforts.len() {
                 s.effort = .Some(index)
             }
@@ -126,17 +125,12 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Dismiss => s.menu = .Closed
         .Project { index } => {
+            if s.opening is .Some { return move cmds }
+            if index is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return move cmds }
             s.project = index
             s.menu = .Closed
         }
-        .Workspace { index } => {
-            if index < s.navigation.workspaces.len() {
-                s.workspace = .Some(index)
-                s.tab = .None
-                request(mut s)
-                s.menu = .Closed
-            }
-        }
+        .Workspace { id, tab } => select_destination(mut s, id, tab)
         .Poll => {}
         .CheckChat { generation } => {
             if generation == s.generation && s.reader.scheduled {
@@ -145,18 +139,13 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 s.reader.rechecks += 1
             }
         }
+        .Start { revision, ticket } => start_chat(mut s, revision, ticket, mut cmds)
+        .RetryStart { ticket } => resume_start(mut s, ticket)
+        .RestoreStart { ticket } => restore_start(mut s, ticket, mut cmds)
         .Send { index, revision, ticket } => send_draft(mut s, index, revision, ticket, mut cmds)
         .Recover { index, ticket } => recover_draft(mut s, index, ticket, mut cmds)
         .CheckModels => {
             if s.discovery == .Loading { check_models(mut s) }
-        }
-        .PickTab { workspace, index } => {
-            if workspace < s.navigation.workspaces.len() && index < s.navigation.workspaces[workspace].tabs.len() {
-                s.workspace = .Some(workspace)
-                s.tab = .Some(index)
-                request(mut s)
-                s.menu = .Closed
-            }
         }
         .Compose => {
             s.bots = false
@@ -176,6 +165,16 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .DraftKey { line, key } => draft_key(mut s, line, key, mut cmds)
     }
     move cmds
+}
+
+fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
+    if s.opening is .Some && menu != .File { return }
+    s.menu = if s.menu == menu { .Closed } else { menu }
+    if s.menu is .Models {
+        s.query = ""
+        check_models(mut s)
+        cmds.focus(ui.key("root").child("main").child("form").child("models").child("filter").child("search"))
+    }
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
@@ -229,6 +228,9 @@ fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discov
 @derive(std.Json) struct Launch {
     navigation: Navigation = Navigation {}
     page: Option<Reply> = .None
+    harness: str = ""
+    model: str = ""
+    effort: str = ""
     metal: str = ""
 }
 
@@ -254,6 +256,7 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         if !launch.metal.is_empty() { let _ = window.reload_shaders(launch.metal) }
         let discovery = if live { Discovery.Idle } else { Discovery.Offline }
         let state = initial(mut window, move launch.navigation, discovery)
+        if !preset(mut state, launch.harness, launch.model, launch.effort) { return 3u8 }
         if launch.page is .Some(page) && (!live || !place_page(mut state, page)) { return 3u8 }
         let scene = ui.Scene.new<Msg>(1280.0, 820.0)
         let _ = scene.eph.focus_to(draft_id(state.active_draft))

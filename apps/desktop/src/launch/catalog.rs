@@ -357,6 +357,7 @@ impl Launcher {
                 self.draft.parameters.insert(id.clone(), value.clone());
                 self.draft.keep_model();
                 if let Some(model) = model
+                    && !self.client.is_worktree_preview()
                     && ModelPreferences::remember_setting(model, setting, cx)
                 {
                     cx.emit(LaunchEvent::Preferred(
