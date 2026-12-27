@@ -1,4 +1,4 @@
-use super::{LEADING, extensions};
+use super::extensions;
 use crate::quote::{QuotedPrompt, projection};
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, Render, TestAppContext, Window, div, prelude::*,
@@ -37,7 +37,7 @@ fn a_rendered_badge_keeps_the_display_text_and_the_exact_linked_excerpt() {
         r#"<codevisor-quote role="assistant" message="b">{prefix} second</codevisor-quote>"#
     );
     let literal = format!("“{prefix}…”");
-    let source = format!("{literal} {first} {second} ![](codevisor-quote-open)");
+    let source = format!("{literal} {first} {second} ![literal](codevisor-quote-badge)");
     let mut spans = vec![];
     let markdown = projection::markdown(&source, |range, _, _| spans.push(range));
     let (document, cx) = app.add_window_view(move |_, cx| Document {
@@ -70,9 +70,7 @@ fn both_the_quote_symbol_and_text_route_to_the_linked_message() {
     app.update(gpui_component::init);
     let source = r#"<codevisor-quote role="assistant" message="a">Hi</codevisor-quote> <codevisor-quote role="assistant" message="b">Hi</codevisor-quote>"#;
     let mut offsets = vec![];
-    let markdown = projection::markdown(source, |range, _, _| {
-        offsets.push(range.start + LEADING.len())
-    });
+    let markdown = projection::markdown(source, |range, _, _| offsets.push(range.start));
     let clicked = Arc::<Mutex<Vec<String>>>::default();
     let events = clicked.clone();
     let (document, cx) = app.add_window_view(move |_, cx| Document {
@@ -93,7 +91,7 @@ fn both_the_quote_symbol_and_text_route_to_the_linked_message() {
             })
             .unwrap()
             .center();
-        for dx in [-10., 3.] {
+        for dx in [10., 28.] {
             cx.simulate_click(
                 gpui::point(start.x + px(dx), start.y),
                 gpui::Modifiers::default(),
@@ -110,4 +108,51 @@ fn both_the_quote_symbol_and_text_route_to_the_linked_message() {
             "codevisor-quote:1"
         ]
     );
+}
+
+#[test]
+fn an_oversized_quote_is_one_bounded_object_with_selectable_plain_text() {
+    let mut app = TestAppContext::single();
+    app.update(gpui_component::init);
+    let snippet = "W".repeat(80);
+    let source =
+        format!(r#"<codevisor-quote role="assistant" message="long">{snippet}</codevisor-quote>"#);
+    let mut span = 0..0;
+    let markdown = projection::markdown(&source, |range, _, _| span = range);
+    let (document, cx) = app.add_window_view(move |_, cx| Document {
+        text: cx.new(|cx| TextViewState::markdown(&markdown, cx).hit_testable(true)),
+        clicked: Arc::default(),
+    });
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    document.read_with(cx, |doc, cx| {
+        let state = doc.text.read(cx);
+        let first = state
+            .bounds_for_source_offset(span.start, CaretAffinity::Downstream)
+            .unwrap();
+        let last = state
+            .bounds_for_source_offset(span.end, CaretAffinity::Upstream)
+            .unwrap();
+        assert_eq!(first.top(), last.top());
+        let width = last.left() - first.left();
+        assert!(width > px(100.) && width <= px(186.), "{width:?}");
+    });
+    document.update(cx, |doc, cx| {
+        doc.text.update(cx, |state, cx| state.select_all(cx))
+    });
+    cx.run_until_parked();
+    document.read_with(cx, |doc, cx| {
+        let text = doc.text.read(cx);
+        let selected = text.selected_text();
+        assert_eq!(selected.trim_end(), format!("“{snippet}”"));
+        let range = text.selected_source_range().unwrap();
+        let copied =
+            QuotedPrompt::mounted(&source, &text.rendered_text(), range, selected.trim_end())
+                .unwrap();
+        let mut tags = Vec::new();
+        copied.parts(|_, tag| tags.extend(tag.map(str::to_owned)));
+        assert_eq!(tags, [source]);
+    });
 }

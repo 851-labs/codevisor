@@ -82,7 +82,7 @@ priv fn quote_badge(colors: Palette, mut v: ui.View<Msg>, mark: QuoteMark, index
             v.on_click(.RevealQuote { route: route.clone(), row, source: mark.source.clone() })
             v.describe_click_label("Show quoted message: ${mark.label}")
         }
-        symbol(mut v, "icon", "text.quote", std.num.min(12.0, side), side, colors.quote_icon)
+        weighted_symbol(mut v, "icon", "text.quote", std.num.min(10.5, side), side, 2, colors.quote_icon)
         if size > 30.0 {
             compact(mut v, "label", mark.label, 12.0, ui.FACE_MEDIUM, size - 30.0, colors.body)
         }
@@ -98,7 +98,7 @@ fn quoted_bubble(colors: Palette, mut v: ui.View<Msg>, line: Line, width: f32, r
     let clipped = v.style(ui.Style { clip_children: true })
     let widest: f32 = 0.0
     for i in 0..rows.len() { widest = std.num.max(widest, rows[i].width) }
-    let content = std.num.min(room, std.num.max(1.0, widest))
+    let content = std.num.min(room, std.num.max(1.0, std.f32.ceil(widest)))
     v.col("bubble", ui.Box { w: .Fixed(content + 24.0), pad: ui.Insets.xy(12.0, 8.0), style: bubble }) { mut v =>
         for i in 0..rows.len() {
             v.row_ix(i, ui.Box { min_h: 16.0, align: .Center, style: clipped }) { mut v =>

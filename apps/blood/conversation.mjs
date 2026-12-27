@@ -1,8 +1,9 @@
 import { detailKey } from "./activity.mjs"
+import { hasHiddenTag, isMessageUuid, quotedPrompt } from "./quote-tags.mjs"
 import { validAttachments } from "./upload-rules.mjs"
 
-const messageId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 const messageLimit = 32
+const messageBytes = 8192
 const textBudget = 65536
 const sessionFields = ["id", "serverId", "projectId", "workspaceId", "createdAt"]
 const archiveFields = ["archivedAt", "agentSessionId", "harnessId", "harnessAccountId", "origin"]
@@ -11,15 +12,16 @@ export function conversation(expected, page) {
   const session = verifiedSession(expected, page)
   if (session.archivedAt || session.isArchived) throw new Error("Chat identity changed")
 
-  const lines = conversationLines(page.items, liveLine)
-  bindQuotes(lines)
+  const rows = conversationRows(page.items, liveRow)
+  bindQuotes(rows)
+  const lines = rows.map(({ line }) => line)
   return { route: session.id, ok: true, lines, ...sessionOptions(session, page.stateUpdates) }
 }
 
 export function archivedConversation(expected, page) {
   const session = verifiedSession(expected, page)
   if (!sameArchive(expected, session)) throw new Error("Archived chat identity changed")
-  return conversationLines(page.items, archivedLine)
+  return conversationRows(page.items, archivedLine)
 }
 
 function verifiedSession(expected, page) {
@@ -43,8 +45,8 @@ function sameArchive(expected, session) {
   )
 }
 
-function conversationLines(items, project) {
-  const lines = []
+function conversationRows(items, project) {
+  const rows = []
   let budget = textBudget
   for (const item of items.slice(-messageLimit).toReversed()) {
     const files = userFiles(item)
@@ -52,54 +54,54 @@ function conversationLines(items, project) {
     budget -= Buffer.byteLength(item.text)
     if (budget < 0) break
 
-    const line = project(item, files)
-    if (line) lines.unshift(line)
+    const row = project(item, files)
+    if (row) rows.push(row)
   }
-  return lines
+  return rows.toReversed()
 }
 
-function liveLine(item, files) {
-  const line = messageLine(item, item.text.toWellFormed())
-  if (!line) return undefined
+function liveRow(item, files) {
+  const row = messageRow(item)
+  if (!row) return undefined
 
+  const { line } = row
   if (files.length) line.files = files
-  if (typeof item.id === "string" && messageId.test(item.id)) line.message = item.id.toLowerCase()
-  if (line.user && typeof item.messageId === "string" && messageId.test(item.messageId))
-    line.outgoing = item.messageId.toLowerCase()
+  if (isMessageUuid(item.id)) line.message = item.id.toLowerCase()
+  if (line.user && isMessageUuid(item.messageId)) line.outgoing = item.messageId.toLowerCase()
   const detail = detailKey(item)
   if (detail) line.detail = detail
-  return line
+  return row
 }
 
 function archivedLine(item, files) {
-  const line = messageLine(item, archivedText(item.text))
+  const line = messageRow(item, archivedText)?.line
   if (!line) return undefined
 
   if (files.length) line.files = files.map(({ name }) => ({ id: "", name, image: false }))
-  if (line.quotes) {
-    line.quotes = line.quotes.map(({ start, end, label: text }) => ({ start, end, label: text }))
-  }
   return line
 }
 
 function archivedText(text) {
   const link = /!?\[([^[\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/gu
-  return text
-    .toWellFormed()
-    .replace(link, (_, title) => title || "Link")
-    .replaceAll("](", "] (")
+  return text.replace(link, (_, title) => title || "Link").replaceAll("](", "] (")
 }
 
-function messageLine(item, raw) {
-  const user = item.role === "user"
-  const { text, quotes } = user ? prompt(raw) : { text: raw }
-  if (/<\/?codevisor-quote/i.test(text)) return undefined
+function messageRow(item, display = (text) => text) {
+  const prompt = displayedMessage(item, display)
+  if (!prompt || hasHiddenTag(prompt.text)) return undefined
 
-  const line = { user, text, seconds: elapsed(item) }
-  if (quotes?.length) line.quotes = quotes
+  const line = { user: item.role === "user", text: prompt.text, seconds: elapsed(item) }
+  if (prompt.quotes.length) line.quotes = prompt.quotes.map(({ mark }) => mark)
   const apps = pluginLabels(item)
   if (apps.length) line.apps = apps.map(({ title, tool }) => ({ title, tool }))
-  return line
+  return { item, line, quotes: prompt.quotes }
+}
+
+function displayedMessage(item, display) {
+  const raw = item.text.toWellFormed()
+  if (item.role === "user") return quotedPrompt(raw, display)
+  if (hasHiddenTag(raw)) return undefined
+  return { text: display(raw), quotes: [] }
 }
 
 function userFiles(item) {
@@ -107,9 +109,7 @@ function userFiles(item) {
     item.role !== "user" ||
     !item.attachments?.length ||
     !validAttachments(item.attachments) ||
-    !item.attachments.every(
-      (a) => Buffer.byteLength(a.name) <= 255 && !/[\p{Cc}\p{Bidi_Control}]/u.test(a.name)
-    )
+    !item.attachments.every(safeFileName)
   )
     return []
   return item.attachments.map(({ fileId: id, name, kind }) => ({
@@ -119,10 +119,18 @@ function userFiles(item) {
   }))
 }
 
+function safeFileName({ name }) {
+  return (
+    Buffer.byteLength(name) <= 255 && !/[\p{Cc}\p{Bidi_Control}]/u.test(name) && !hasHiddenTag(name)
+  )
+}
+
 function readable(item, files) {
   if (
     (item.role !== "user" && item.role !== "assistant") ||
     typeof item.text !== "string" ||
+    item.text.length > messageBytes ||
+    Buffer.byteLength(item.text) > messageBytes ||
     (!item.text.trim() && !files.length) ||
     item.origin != null ||
     item.sentByAgentId != null ||
@@ -131,8 +139,7 @@ function readable(item, files) {
     item.compaction != null ||
     item.isGenerating !== false ||
     (item.phase != null && item.phase !== "final") ||
-    item.text.includes("<codevisor-event") ||
-    Buffer.byteLength(item.text) > 8192
+    item.text.includes("<codevisor-event")
   )
     return false
   const resource = item.textResource
@@ -149,58 +156,30 @@ function readable(item, files) {
   )
 }
 
-function prompt(source) {
-  const tags =
-    /<codevisor-quote (?:role="(assistant|user)" )?message="([\da-f-]{36})">([^<>]+)<\/codevisor-quote>/gi
-  const quotes = []
-  let text = ""
-  let cursor = 0
-  for (const match of source.matchAll(tags)) {
-    const [tag, role, id, body] = match
-    if (!messageId.test(id)) continue
-    const snippet = Array.from(
-      body
-        .replaceAll("&lt;", "<")
-        .replaceAll("&gt;", ">")
-        .replaceAll("&amp;", "&")
-        .trim()
-        .replace(/\s+/gu, " ")
-    )
-    if (!snippet.length) continue
-    const excerpt = snippet.slice(0, 80).join("") + (snippet.length > 80 ? "…" : "")
-    text += source.slice(cursor, match.index)
-    const start = Buffer.byteLength(text)
-    text += "“" + excerpt + "”"
-    quotes.push({
-      start,
-      end: Buffer.byteLength(text),
-      label: excerpt,
-      source: id.toLowerCase(),
-      role: role?.toLowerCase()
-    })
-    cursor = match.index + tag.length
+function bindQuotes(rows) {
+  const visible = new Map()
+  for (const { line } of rows) indexSource(visible, line.message, line)
+
+  const earlier = { user: new Map(), assistant: new Map() }
+  for (const { item, line, quotes } of rows) {
+    for (const { mark, role, message } of quotes) {
+      const target = earlier[role].get(sourceKey(message))
+      if (target?.message && visible.get(target.message) === target) mark.source = target.message
+    }
+    indexSource(earlier[item.role], item.id, line)
+    if (line.user) indexSource(earlier.user, item.messageId, line)
   }
-  return { text: text + source.slice(cursor), quotes }
 }
 
-function bindQuotes(lines) {
-  const targets = new Map()
-  for (const [index, line] of lines.entries()) {
-    if (!line.message) continue
-    targets.set(line.message, targets.has(line.message) ? null : index)
-  }
-  for (const [index, line] of lines.entries()) {
-    for (const quote of line.quotes ?? []) {
-      const target = targets.get(quote.source)
-      if (
-        target == null ||
-        target >= index ||
-        (quote.role && (quote.role === "user") !== lines[target].user)
-      )
-        delete quote.source
-      delete quote.role
-    }
-  }
+function indexSource(index, id, line) {
+  if (typeof id !== "string" || id.length > messageBytes) return
+  const key = sourceKey(id)
+  if (index.get(key) === line) return
+  index.set(key, index.has(key) ? null : line)
+}
+
+function sourceKey(id) {
+  return id.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
 }
 
 function elapsed(item) {
@@ -211,6 +190,7 @@ function elapsed(item) {
 
 function label(value) {
   if (typeof value !== "string" || value.length > 256 || /\p{Cc}/u.test(value)) return ""
+  if (hasHiddenTag(value)) return ""
   return value.trim().toWellFormed()
 }
 

@@ -9,17 +9,23 @@ fn run_font(kind: Role, level: u64, style: StyleRun) -> ui.Font {
     if kind is .Fence {
         return ui.Font { line_height: 15.0, ..ui.Font.sized(12.0, ui.FACE_MONO) }
     }
+    let face = run_face(kind, level, style)
     if kind is .Heading {
         let size: f32 = if level == 1 { 22.0 } else if level == 2 { 17.0 } else if level == 3 { 15.0 } else if level == 4 { 13.0 } else { 11.0 }
-        let face = if level == 1 || level == 2 || level == 4 || style is .Strong { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD }
         return ui.Font { line_height: size + 6.0, ..ui.Font.sized(size, face) }
     }
-    let face = match style {
-        .Strong => ui.FACE_SEMIBOLD
-        .InlineCode => ui.FACE_MONO
-        _ => ui.FACE_REGULAR
-    }
     ui.Font { line_height: 20.0, ..ui.Font.sized(13.0, face) }
+}
+
+priv fn run_face(kind: Role, level: u64, style: StyleRun) -> u8 {
+    if style is .Strong { return ui.FACE_BOLD }
+    if style is .Italic && std.os.macos() { return SYSTEM_ITALIC_FACE }
+    if kind is .Heading {
+        if level == 1 || level == 2 || level == 4 { return ui.FACE_BOLD }
+        return ui.FACE_SEMIBOLD
+    }
+    if style is .InlineCode { return ui.FACE_MONO }
+    ui.FACE_REGULAR
 }
 
 fn run_color(colors: Palette, kind: Role, style: StyleRun) -> u32 {
@@ -50,25 +56,23 @@ fn styled_line(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>,
         v.spacer("blank", .Fill, .Fixed(pitch))
         return
     }
+
     let length = run_width(mut v, text, spans, kind, level)
-    if !marks.is_empty() {
-        marked_runs(colors, mut v, text, spans, width, kind, level, route, marks, length)
-        return
-    }
-    if length <= width {
+    if marks.is_empty() && length <= width {
         run_row(colors, mut v, text, spans, kind, level, pitch, route)
         return
     }
-    if spans.len() == 1 || kind is .Fence {
-        let style = v.style(run_style(colors, kind, level, spans[0].style))
-        v.text_box("wrapped", visible_text(text, spans), .Fill, .Hug, style)
-        link_action(mut v, text, spans[0].style, route)
-        if kind is .Heading { v.describe_heading() }
+
+    let needs_rows = !(kind is .Fence) && (spans.len() > 1 || spans[0].style is .Strikethrough)
+    if !marks.is_empty() || needs_rows {
+        marked_runs(colors, mut v, text, spans, width, kind, level, route, marks, length)
         return
     }
-    let pieces = measured_pieces(mut v, text, spans, kind, level)
-    let rows = wrap(pieces, width)
-    wrapped_runs(colors, mut v, text, rows, width, kind, level, pitch, route)
+
+    let style = v.style(run_style(colors, kind, level, spans[0].style))
+    v.text_box("wrapped", visible_text(text, spans), .Fill, .Hug, style)
+    link_action(mut v, text, spans[0].style, route)
+    if kind is .Heading { v.describe_heading() }
 }
 
 fn run_width(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64) -> f32 {
@@ -81,22 +85,6 @@ fn run_width(mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level:
     length
 }
 
-priv fn wrapped_runs(colors: Palette, mut v: ui.View<Msg>, text: str, rows: Vec<RowRuns>, width: f32, kind: Role, level: u64, pitch: f32, route: str) {
-    v.col("wrapped", ui.Box {}) { mut v =>
-        for i in 0..rows.len() {
-            v.col_ix(i, ui.Box {}) { mut v =>
-                if rows[i].width > width {
-                    let style = v.style(run_style(colors, kind, level, rows[i].spans[0].style))
-                    v.text_box("word", visible_text(text, rows[i].spans), .Fill, .Hug, style)
-                    link_action(mut v, text, rows[i].spans[0].style, route)
-                } else {
-                    run_row(colors, mut v, text, rows[i].spans, kind, level, pitch, route)
-                }
-            }
-        }
-    }
-}
-
 fn run_row(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, pitch: f32, route: str) {
     let align = if kind is .Heading { ui.Align.Start } else { ui.Align.Center }
     v.row("row", ui.Box { h: .Fixed(pitch), align }) { mut v =>
@@ -105,12 +93,35 @@ fn run_row(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kin
 }
 
 fn render_runs(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64, route: str) {
+    paint_strikethrough(colors, mut v, text, spans, kind, level)
     for i in 0..spans.len() {
         let span = spans[i]
         let style = v.style(run_style(colors, kind, level, span.style))
         v.text("run-${i}", text[span.start..span.end], style)
         link_action(mut v, text, span.style, route)
         if kind is .Heading { v.describe_heading() }
+    }
+}
+
+priv fn has_strikethrough(spans: Vec<Run>) -> bool {
+    for span in spans {
+        if span.style is .Strikethrough { return true }
+    }
+    false
+}
+
+priv fn paint_strikethrough(colors: Palette, mut v: ui.View<Msg>, text: str, spans: Vec<Run>, kind: Role, level: u64) {
+    if !has_strikethrough(spans) { return }
+    let x = 0.0
+    for span in spans {
+        let font = run_font(kind, level, span.style)
+        let width = v.measure_text(text[span.start..span.end], font)
+        if span.style is .Strikethrough {
+            let at = ui.Rect { x, y: 0.0, w: width, h: 1.0 }
+            let fill = ink(run_color(colors, kind, span.style))
+            let _ = v.paint_rect(ui.PaintRect { at, fill, pin_y: .Center })
+        }
+        x += width
     }
 }
 

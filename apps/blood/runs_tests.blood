@@ -1,0 +1,191 @@
+namespace codevisor
+
+priv fn expect_literal_inline(text: str) {
+    let spans = inline_runs(text)
+    assert spans.len() == 1 && spans[0].style is .Plain
+    assert visible_text(text, spans) == text
+}
+
+test "assistant emphasis preserves spaces and punctuation between styled phrases" {
+    let text = "See __one__  *two words*,\t_three_ or ~~old~~ **blue**berries."
+    let spans = inline_runs(text)
+    assert visible_text(text, spans) == "See one  two words,\tthree or old blueberries."
+    let styles: Vec<StyleRun> = [
+        .Plain, .Strong, .Plain, .Italic, .Plain, .Italic, .Plain, .Strikethrough, .Plain, .Strong, .Plain
+    ]
+    assert spans.len() == styles.len()
+    for i in 0..spans.len() { assert spans[i].style == styles[i] }
+}
+
+test "whitespace inside either delimiter keeps the pair literal" {
+    for marker in ["*", "_", "**", "__", "~~"] {
+        for space in [" ", "\t", "\n", "\u{00a0}", "\u{2003}"] {
+            expect_literal_inline("${marker}${space}word${marker}")
+            expect_literal_inline("${marker}word${space}${marker}")
+            expect_literal_inline("${marker}${space}${marker}")
+        }
+    }
+}
+
+test "escaped partial and repeated delimiters cannot consume part of a marker group" {
+    for text in [
+        "\\*word*", "_word\\_", "\\**word**", "~~word\\~~", "*waiting", "word__", "~word~",
+        "*word**", "**word*", "_word__", "__word_", "**word***", "~~word~~~",
+        "****", "____", "~~~~", "***word***", "___word___", "~~~word~~~",
+        "**one****two**", "*one**two*", "~~one~~~~two~~", "*one _two* three_", "*one\r\ntwo*"
+    ] {
+        expect_literal_inline(text)
+    }
+    let text = "***literal*** *a \\* b* and **done**"
+    assert visible_text(text, inline_runs(text)) == "***literal*** a \\* b and done"
+}
+
+test "filenames identifiers glob patterns and multiplication stay readable" {
+    for text in [
+        "read_me_now.md", "my__private__file", "src/__init__.py", "docs/_draft_.md",
+        "café_au_lait", "東京_駅_前", "a*b*c", "2 * 3 * 4", "*.js and *.ts", "src/**/*.swift"
+    ] {
+        expect_literal_inline(text)
+    }
+}
+
+test "code and links keep their own ranges inside an emphasized phrase" {
+    let text = "**Read [my_file](docs/a_1_.md) and ``a ` *b* ~~c~~`` today**"
+    let spans = inline_runs(text)
+    assert visible_text(text, spans) == "Read my_file and a ` *b* ~~c~~ today"
+    assert spans.len() == 5
+    assert spans[0].style is .Strong && spans[2].style is .Strong && spans[4].style is .Strong
+    let .Link { lo, hi } = spans[1].style else { assert false; return }
+    assert text[lo..hi] == "docs/a_1_.md"
+    assert spans[3].style is .InlineCode
+    assert text[spans[3].start..spans[3].end] == "a ` *b* ~~c~~"
+    expect_literal_inline("``unfinished ` *code*")
+}
+
+test "graphemes stay intact at both edges and decorated punctuation stays literal" {
+    for glyph in ["e\u{0301}", "👩🏽‍💻", "🇯🇵", "界"] {
+        let text = "*${glyph}* ~~${glyph}~~"
+        let spans = inline_runs(text)
+        assert spans.len() == 3
+        assert spans[0].style is .Italic && spans[2].style is .Strikethrough
+        assert text[spans[0].start..spans[0].end] == glyph
+        assert text[spans[2].start..spans[2].end] == glyph
+    }
+    for text in [
+        "*\u{fe0f}\u{20e3}word*", "*word*\u{0301}", "**\u{0301}word**", "~~word~~\u{0301}",
+        "`word`\u{0301}", "[word](a.md)\u{0301}"
+    ] {
+        expect_literal_inline(text)
+    }
+}
+
+test "Find sees the displayed phrase and maps it back across hidden delimiters" {
+    let text = "π *seed* ~~old~~ [new](notes.md)"
+    let lines: Vec<Line> = [Line { user: true, text: text.clone() }, Line { user: false, text: text.clone() }]
+    let hits = transcript_matches(lines, "seed old new")
+    assert hits.len() == 1 && hits[0].row == 1
+    let marks = raw_marks([FindMark { span: hits[0].span, current: true }], inline_runs(text))
+    assert marks.len() == 1
+    assert text[marks[0].span.start..marks[0].span.end] == "seed* ~~old~~ [new"
+}
+
+test "the same Markdown stays literal in a user bubble and formats in the reply" {
+    let text = "*seed* ~~old~~"
+    let lines: Vec<Line> = [Line { user: true, text: text.clone() }, Line { user: false, text: text.clone() }]
+    let state = find_fixture(Reply { route: "chat", ok: true, lines: move lines })
+    let scene = ui.Scene.new<Msg>(850.0, 600.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(state, mut host, ui.OutlineText {}, draw)
+
+    let history = history_id("chat")
+    let prompt = history.index(0).child("bubble").child("body-0-0")
+    let row = history.index(1).child("answer").child("body").index(0).child("row")
+    assert declared_text(scene, prompt) == text
+    assert declared_text(scene, row.child("run-0")) == "seed"
+    assert declared_text(scene, row.child("run-2")) == "old"
+}
+
+test "dense markup reserves the last run for the complete literal suffix" {
+    for atom in ["**x**", "_x_", "~~x~~", "[x](file.md)", "`x`"] {
+        let text = std.text.repeat(" ${atom}", 64)
+        text.push(" 👩🏽‍💻")
+        let spans = inline_runs(text)
+        assert spans.len() <= 128
+        let expected = std.text.repeat(" x", 63)
+        expected.push(" ${atom} 👩🏽‍💻")
+        assert visible_text(text, spans) == expected
+    }
+}
+
+test "an oversized paragraph stays literal without truncating its final grapheme" {
+    let text = std.text.repeat("*", 16_378)
+    text.push(" **b**")
+    let at_limit = inline_runs(text)
+    assert at_limit.len() == 2 && at_limit[1].style is .Strong
+    text.push("🌿")
+    expect_literal_inline(text)
+}
+
+priv struct InlineSample {
+    text: str
+    marks: Vec<FindMark> = []
+}
+
+priv fn draw_inline_sample(sample: InlineSample, mut v: ui.View<Msg>) {
+    let width = v.width()
+    v.col("sample", ui.Box {}) { mut v =>
+        rich_line(palette(false), mut v, sample.text, width, .Paragraph, 0, "chat", sample.marks)
+    }
+}
+
+priv fn inline_frame(sample: InlineSample, width: f32) -> ui.engine.FrameBuffers {
+    let scene = ui.Scene.new<Msg>(width, 120.0)
+    scene.prefer(.Instant)
+    let window = ui.Window.headless(.Light)
+    let metrics = ui.OutlineText { advance: window.host_text().fallback_adv }
+    let _ = scene.step_with(sample, mut window, metrics, draw_inline_sample)
+    window.core.fb
+}
+
+priv fn expect_strike(frame: ui.engine.FrameBuffers, run: u64) {
+    let box = std.simd.f32x4.to_array(frame.runs[run].rect)
+    let center = box[1] + box[3] * 0.5
+    for quad in frame.quads {
+        let line = std.simd.f32x4.to_array(quad.rect)
+        if line[3] != 1.0 || line[1] > center || line[1] + line[3] < center { continue }
+        assert std.f32.abs(line[0] - box[0]) < 0.01
+        assert std.f32.abs(line[2] - box[2]) < 0.01
+        return
+    }
+    assert false
+}
+
+test "the drawn reply uses bold and the available italic face and strikes only the deleted word" {
+    let frame = inline_frame(InlineSample { text: "**bold**:*slant*:~~gone~~!" }, 320.0)
+    assert frame.runs.len() == 6 && frame.quads.len() == 1
+    assert frame.runs[0].face == ui.FACE_BOLD
+    let italic = if std.os.macos() { ui.FACE_USER + 1u8 } else { ui.FACE_REGULAR }
+    assert frame.runs[2].face == italic
+    assert frame.runs[4].byte_len == 4
+    expect_strike(frame, 4)
+}
+
+test "a narrow word keeps its link separate from the bold prefix" {
+    let frame = inline_frame(InlineSample { text: "**AB**[CD](notes.md)" }, 18.0)
+    assert frame.runs.len() == 2
+    assert frame.runs[0].byte_len == 2 && frame.runs[0].face == ui.FACE_BOLD
+    assert frame.runs[1].byte_len == 2 && frame.runs[1].face == ui.FACE_REGULAR
+    assert frame.runs[1].rgba[2] > frame.runs[0].rgba[2]
+}
+
+test "a wrapped deletion paints a separate strike on both rows with or without Find" {
+    let sample = InlineSample { text: "~~old ways~~" }
+    for marked in [false, true] {
+        if marked { sample.marks.push(FindMark { span: FindRange { start: 4, end: 8 }, current: true }) }
+        let frame = inline_frame(sample, 34.0)
+        assert frame.runs.len() == 2
+        assert frame.runs[0].byte_len == 3 && frame.runs[1].byte_len == 4
+        expect_strike(frame, 0)
+        expect_strike(frame, 1)
+    }
+}

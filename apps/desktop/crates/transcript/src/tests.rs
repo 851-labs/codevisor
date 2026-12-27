@@ -72,6 +72,14 @@ fn short_response_has_a_duration_even_without_details() {
     assert_eq!(render::bottom_clearance(answer, true, None), 28.);
     assert_eq!(
         render::bottom_clearance(Some(&rows[0].kind), false, Some(24.)),
+        68.
+    );
+    assert_eq!(
+        render::bottom_clearance(Some(&rows[0].kind), false, None),
+        44.
+    );
+    assert_eq!(
+        render::bottom_clearance(Some(&rows[0].kind), true, Some(24.)),
         52.
     );
     assert_eq!(render::bottom_clearance(None, false, None), 28.);
@@ -107,7 +115,7 @@ fn live_duration_keeps_ticking_until_the_settled_turn_confirms_its_start() {
     assert_eq!(worked(&reopened.turns[0], false, now), "Worked for 11s");
     let rows = project(&reopened, &Disclosure::default());
     assert_eq!(rows.last().unwrap().kind, Kind::User);
-    assert_eq!(rows.last().unwrap().gap, 34.);
+    assert_eq!(rows.last().unwrap().gap, 35.);
 }
 
 #[test]

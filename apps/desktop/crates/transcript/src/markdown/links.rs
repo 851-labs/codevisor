@@ -1,3 +1,5 @@
+mod badges;
+
 use crate::{TranscriptPane, render::MessageStyle};
 use gpui::{
     App, Bounds, Context, Entity, Hsla, IntoElement, Pixels, Point, SharedString, Styled, Task,
@@ -16,6 +18,7 @@ const INLINE_PARSE_LIMIT: usize = 4096;
 #[derive(Default)]
 pub(super) struct Links {
     labels: Labels,
+    marks: Arc<[Option<Hsla>]>,
     task: Option<Task<()>>,
     hovered: Option<SharedString>,
 }
@@ -67,6 +70,7 @@ impl Links {
     ) {
         self.task = None;
         self.labels = Labels::default();
+        self.marks = Arc::default();
         let source = text.source();
         if !(source.contains([']', '@', '<']) || source.contains("://") || source.contains("www."))
         {
@@ -124,43 +128,6 @@ impl Links {
                 };
                 RangeHighlight::new(range.clone(), gpui::transparent_black()).with_foreground(ink)
             })
-    }
-
-    pub(super) fn badges(
-        &self,
-        style: MessageStyle,
-        state: &Entity<TextViewState>,
-    ) -> Option<impl IntoElement + use<>> {
-        let user = style.is_user();
-        if !user
-            || self.labels.highlights.is_empty()
-            || !self.labels.entries.iter().any(|label| label.quote(user))
-        {
-            return None;
-        }
-        let state = state.clone();
-        let labels = self.labels.entries.clone();
-        Some(
-            canvas(
-                |_, _, _| (),
-                move |_, _, window, cx| {
-                    let view = state.read(cx);
-                    let tint = style.ink(desktop_ui::material::label(cx)).opacity(0.12);
-                    for label in labels.iter().filter(|label| label.quote(user)) {
-                        for line in label_lines(view, &label.source) {
-                            let mut pill = line;
-                            pill.origin.x -= px(1.);
-                            pill.size.width += px(2.);
-                            window.paint_quad(
-                                gpui::fill(pill, tint).corner_radii(pill.size.height * 0.3),
-                            );
-                        }
-                    }
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
     }
 
     pub(super) fn target_at(&self, state: &TextViewState, position: Point<Pixels>) -> Option<&str> {
