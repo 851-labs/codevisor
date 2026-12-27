@@ -34,18 +34,16 @@ type StorePage = (bytes: Uint8Array) => Promise<string>
 type LoadPage = (key: string) => Promise<Uint8Array>
 type Chat = typeof schema.cloudChat.$inferSelect
 
-const writer = (store: StorePage) => {
+const writer = (store: StorePage, bytes: Uint8Array) => {
   const keys: string[] = []
-  let bytes: Uint8Array | undefined
   let length = 0
   const flush = async () => {
-    if (!length || !bytes) return
+    if (!length) return
     keys.push(await store(bytes.subarray(0, length)))
     length = 0
   }
   return {
     append: async (text: string) => {
-      bytes ??= new Uint8Array(pageBytes)
       const row = code.encode(text + "\n")
       for (let offset = 0; offset < row.length;) {
         const take = Math.min(pageBytes - length, row.length - offset)
@@ -63,7 +61,8 @@ const writer = (store: StorePage) => {
 }
 
 export const writeTranscript = async (tx: CloudQueries, chat: Chat, store: StorePage) => {
-  const header = writer(store)
+  const bytes = new Uint8Array(pageBytes)
+  const header = writer(store, bytes)
   const { backupKey: _key, savedVersion: _saved, backupRetryAt: _retry, ...metadata } = chat
   await header.append(JSON.stringify(metadata))
   const index: z.infer<typeof transcriptIndex> = {
@@ -83,7 +82,7 @@ export const writeTranscript = async (tx: CloudQueries, chat: Chat, store: Store
     await tx.execute(
       sql`DECLARE transcript_rows NO SCROLL CURSOR FOR SELECT row_to_json(t)::text as line FROM ${name} t WHERE chat_id=${chat.chatId} ORDER BY ${order}`
     )
-    const data = writer(store)
+    const data = writer(store, bytes)
     let count = 0
     for (;;) {
       const { rows } = await tx.execute<{ line: string }>(

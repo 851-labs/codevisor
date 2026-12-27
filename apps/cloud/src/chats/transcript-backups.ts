@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto"
+
 import type { CloudDatabase, CloudQueries } from "@codevisor/cloud-db"
 import {
   cloudChat as chat,
@@ -5,7 +7,7 @@ import {
   runnerWorkspace,
   sandboxRecord
 } from "@codevisor/cloud-db/schema"
-import { and, asc, eq, gt, isNull, lte, or, sql } from "drizzle-orm"
+import { and, asc, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm"
 import { z } from "zod"
 
 import type { ArchiveObjects } from "../sandboxes/archive-parts.js"
@@ -30,19 +32,14 @@ const address = ({ userId, chatId }: Owner, key: string) => ({
   kind: "transcript",
   name: JSON.stringify([chatId, key])
 })
-const fingerprint = async (bytes: Uint8Array) => {
-  const hash = await crypto.subtle.digest("SHA-256", Uint8Array.from(bytes))
-  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("")
-}
-
 const saveBlock = async (
   db: CloudDatabase,
   objects: ArchiveObjects,
   box: SecretBox,
   owner: Owner,
+  digest: string,
   bytes: Uint8Array
 ) => {
-  const digest = await fingerprint(bytes)
   const createdAt = Date.now()
   const [row] = await db
     .insert(part)
@@ -104,27 +101,37 @@ const storeTranscript = async (
   box: SecretBox,
   owner: Owner
 ) => {
-  const keys = new Set<string>()
-  const put = async (bytes: Uint8Array) => {
-    const key = await saveBlock(db, objects, box, owner, bytes)
-    keys.add(key)
-    return key
-  }
-  const saved = await db.transaction(
+  await db.transaction(
     async (tx) => {
+      const lock = await tx.execute<{ acquired: boolean }>(
+        sql`select pg_try_advisory_xact_lock(hashtextextended(${"transcript:" + owner.chatId}, 0)) as acquired`
+      )
+      if (!lock.rows[0]?.acquired) return
       const [source] = await tx
         .select()
         .from(chat)
         .where(and(owned(owner), behind))
-      if (!source) return undefined
+      if (!source) return
+
+      const published = await tx
+        .select({ digest: part.digest, key: part.key })
+        .from(part)
+        .where(and(belongs(owner), eq(part.archiveAt, source.savedVersion), eq(part.ready, true)))
+      const existing = new Map(published.map((row) => [row.digest, row.key]))
+      const keys = new Set<string>()
+      const put = async (bytes: Uint8Array) => {
+        const digest = createHash("sha256").update(bytes).digest("hex")
+        const key =
+          existing.get(digest) ?? (await saveBlock(db, objects, box, owner, digest, bytes))
+        keys.add(key)
+        return key
+      }
       const index = await writeTranscript(tx, source, put)
-      return { source, index }
+      const key = await put(encoder.encode(JSON.stringify(index)))
+      await db.transaction((write) => publish(write, source, keys, key))
     },
     { isolationLevel: "repeatable read", accessMode: "read only" }
   )
-  if (!saved) return
-  const key = await put(encoder.encode(JSON.stringify(saved.index)))
-  await db.transaction((tx) => publish(tx, saved.source, keys, key))
 }
 
 const workspace = (userId: string, workspaceId: string) =>
@@ -168,7 +175,7 @@ export const transcriptBackups = (db: CloudDatabase, objects: ArchiveObjects, bo
         .select({ userId: chat.userId, chatId: chat.chatId })
         .from(chat)
         .where(and(behind, lte(chat.backupRetryAt, Date.now()), managed))
-        .orderBy(asc(chat.backupRetryAt), asc(chat.updatedAt))
+        .orderBy(asc(isNotNull(chat.backupKey)), asc(chat.backupRetryAt), asc(chat.updatedAt))
         .limit(32)
       for (const owner of pending)
         await save(owner).catch(() => console.error("Managed transcript backup failed. Retrying."))

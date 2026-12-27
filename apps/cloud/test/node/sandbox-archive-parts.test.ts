@@ -1,16 +1,19 @@
+import { connectPool } from "@codevisor/cloud-db"
 import {
   cloudChat,
   cloudChatItem,
   cloudChatBodyChunk,
-  runnerWorkspace
+  runnerWorkspace,
+  user
 } from "@codevisor/cloud-db/schema"
-import { eq } from "drizzle-orm"
-import { expect, it } from "vitest"
+import { eq, gt } from "drizzle-orm"
+import { expect, it, onTestFinished } from "vitest"
 
 import { transcriptBackups } from "../../src/chats/transcript-backups.ts"
 import { collectArchiveParts, type ArchiveObjects } from "../../src/sandboxes/archive-parts.ts"
 import { retainInlineChats, restoreInlineBody } from "../../src/sandboxes/inline-archive.ts"
 import { parseMasterKeys, secretBox } from "../../src/sandboxes/secret-box.ts"
+import { freshDatabase } from "./node-database.ts"
 import { fakeSandboxWorld, readySandbox } from "./sandbox-test-support.ts"
 
 const storage = () => {
@@ -171,6 +174,52 @@ it("backs up existing managed transcripts, retries a failed write and restores m
   await db.delete(cloudChat).where(eq(cloudChat.chatId, chatId))
   await collectArchiveParts(db, objects, Number.MAX_SAFE_INTEGER)
   expect(data.size).toBe(0)
+})
+
+it("gives new chats priority and lets a second cloud instance back up a different chat", async () => {
+  const { connection, url } = await freshDatabase()
+  const { db } = connection
+  const peer = connectPool(url, { max: 2 })
+  onTestFinished(() => peer.close())
+  const { objects } = storage()
+  const box = secretBox(parseMasterKeys("1:" + "A".repeat(43)))
+  const { savePending } = transcriptBackups(peer.db, objects, box)
+  const owner = { userId: "owner", deviceId: "device", workspaceId: "workspace" }
+  await db.insert(user).values({ id: owner.userId, name: "Owner", email: "owner@example.test" })
+  await db.insert(runnerWorkspace).values({
+    userId: owner.userId,
+    id: owner.workspaceId,
+    sandboxId: "runner",
+    keyVersion: 1,
+    sealed: "key"
+  })
+  await db.insert(cloudChat).values({ ...owner, chatId: "active", updatedAt: 1 })
+  await savePending()
+  await db.update(cloudChat).set({ revision: 2 }).where(eq(cloudChat.chatId, "active"))
+  await db.insert(cloudChat).values({ ...owner, chatId: "new", updatedAt: 2, backupRetryAt: 1 })
+  const pending = () =>
+    db
+      .select({ id: cloudChat.chatId })
+      .from(cloudChat)
+      .where(gt(cloudChat.backupVersion, cloudChat.savedVersion))
+  let duringUpload: { id: string }[] | undefined
+  const primary = transcriptBackups(
+    db,
+    {
+      ...objects,
+      put: async (key, bytes) => {
+        if (!duringUpload) {
+          await savePending()
+          duringUpload = await pending()
+        }
+        await objects.put(key, bytes)
+      }
+    },
+    box
+  )
+  await primary.savePending()
+  expect(duringUpload).toEqual([{ id: "new" }])
+  expect(await pending()).toEqual([])
 })
 
 it("keeps the managed runner until its last messages have reached storage", async () => {
