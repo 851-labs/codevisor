@@ -4,6 +4,7 @@ namespace codevisor
     text: str
     failed: bool = false
     icon: str = ""
+    result: str = ""
 }
 
 @derive(std.Json) struct WorkStep {
@@ -11,6 +12,8 @@ namespace codevisor
     text: str
     failed: bool = false
     labels: Vec<ToolLabel> = []
+    icon: str = ""
+    result: str = ""
     expanded: bool = false
 }
 
@@ -24,6 +27,8 @@ struct WorkSection {
 }
 
 struct Activity {
+    hold_scroll: bool = false
+    outputs: Vec<ToolResult> = []
     sections: Vec<WorkSection> = []
     read: Reader = Reader {}
 }
@@ -35,23 +40,29 @@ priv fn work_index(a: Activity, key: str) -> Option<u64> {
     .None
 }
 
-fn toggle_activity(mut s: State, key: str) {
-    if is_archive(s) || key.is_empty() { return }
-    let .Some(page) = s.reader.reply else { return }
-    if page.route != s.reader.wanted || !page.ok { return }
+priv fn active_turn(s: State, key: str) -> bool {
+    if is_archive(s) || key.is_empty() { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    if page.route != s.reader.wanted || !page.ok { return false }
     let found = false
     for i in 0..page.lines.len() {
         if !page.lines[i].user && page.lines[i].detail == key {
-            if found { return }
+            if found { return false }
             found = true
         }
     }
-    if !found { return }
+    found
+}
+
+fn toggle_activity(mut s: State, key: str) {
+    if !active_turn(s, key) { return }
+    s.activity.hold_scroll = true
     if work_index(s.activity, key) is .Some(index) {
         let section = s.activity.sections[index]
         let next = !section.expanded || section.failed
         s.activity.sections[index].expanded = next
         s.activity.sections[index].failed = false
+        if !next { close_outputs(mut s.activity, key, .None) }
     } else {
         s.activity.sections.push(WorkSection { key: key.clone() })
     }
@@ -59,6 +70,12 @@ fn toggle_activity(mut s: State, key: str) {
 
 fn next_activity(mut a: Activity) {
     if a.read.pending || !a.read.wanted.is_empty() { return }
+    for result in a.outputs {
+        if result.loading {
+            a.read.wanted = result.route.clone()
+            return
+        }
+    }
     for i in 0..a.sections.len() {
         let part = a.sections[i]
         if part.expanded && !part.loaded && !part.failed {
@@ -73,13 +90,23 @@ fn toggle_tools(mut a: Activity, key: str, index: u64) {
     if !a.sections[i].expanded || index >= a.sections[i].steps.len() { return }
     let step = a.sections[i].steps[index]
     if !step.labels.is_empty() {
-        a.sections[i].steps[index].expanded = !step.expanded
+        a.hold_scroll = true
+        let was_open = step.expanded
+        a.sections[i].steps[index].expanded = !was_open
+        if was_open { close_outputs(mut a, key, .Some(index)) }
     }
 }
 
 fn finish_activity(mut a: Activity) {
     let .Some(reply) = a.read.reply else { return }
-    if reply.route == a.read.wanted && work_index(a, reply.route) is .Some(index) {
+    if reply.route == a.read.wanted && output_index(a.outputs, reply.route) is .Some(i) {
+        a.hold_scroll = true
+        let valid = reply.ok && !reply.output.is_empty() && reply.output.len() <= 8192
+        a.outputs[i].loading = false
+        a.outputs[i].truncated = valid && reply.truncated
+        if valid { a.outputs[i].text = reply.output.clone() }
+    } else if reply.route == a.read.wanted && work_index(a, reply.route) is .Some(index) {
+        a.hold_scroll = a.sections[index].expanded
         a.sections[index].failed = !reply.ok
         a.sections[index].loaded = reply.ok
         if reply.ok {
@@ -90,12 +117,13 @@ fn finish_activity(mut a: Activity) {
     a.read = Reader {}
 }
 
-fn worked_section(colors: Palette, mut v: ui.View<Msg>, line: Line, a: Activity) {
-    let current = work_index(a, line.detail)
+fn worked_section(s: State, mut v: ui.View<Msg>, line: Line, width: f32) {
+    let colors = s.colors
+    let current = work_index(s.activity, line.detail)
     let expanded = false
     let can_open = !line.detail.is_empty()
     if current is .Some(i) {
-        let part = a.sections[i]
+        let part = s.activity.sections[i]
         can_open = !part.loaded || !part.steps.is_empty() || part.truncated
         expanded = can_open && part.expanded
     }
@@ -108,11 +136,11 @@ fn worked_section(colors: Palette, mut v: ui.View<Msg>, line: Line, a: Activity)
         }
         let hovered = can_open && v.is_hovered(v.scope_id())
         label(mut v, "title", title, 12.0, ui.FACE_REGULAR, if hovered { colors.primary } else { colors.detail })
-        if can_open { work_disclosure(colors, mut v, "disclosure", expanded) }
+        if can_open { work_disclosure(s, mut v, "disclosure", expanded) }
     }
     if expanded && current is .Some(i) {
         v.spacer("before-timeline", .Fill, .Fixed(12.0))
-        timeline(colors, mut v, a.sections[i])
+        timeline(s, mut v, s.activity.sections[i], width)
     }
 }
 
@@ -126,11 +154,6 @@ priv const TOOL_SIDE: f32 = 14.0
 priv const TOOL_POINTS: f32 = 13.0
 priv const CALL_LINE: f32 = 16.0
 priv const DISCLOSURE_SIDE: f32 = 10.0
-
-priv fn work_disclosure(colors: Palette, mut v: ui.View<Msg>, key: str, expanded: bool) {
-    let glyph = if expanded { "chevron.down" } else { "chevron.right" }
-    weighted_symbol(mut v, key, glyph, DISCLOSURE_SIDE, DISCLOSURE_SIDE, 2, colors.disclosure)
-}
 
 priv fn marker(kind: str) -> str {
     match kind {
@@ -149,7 +172,8 @@ priv fn marker(kind: str) -> str {
     }
 }
 
-priv fn timeline(colors: Palette, mut v: ui.View<Msg>, part: WorkSection) {
+priv fn timeline(s: State, mut v: ui.View<Msg>, part: WorkSection, width: f32) {
+    let colors = s.colors
     if part.failed {
         v.row("retry", ui.Box { w: .Hug, h: .Fixed(24.0), align: .Center }) { mut v =>
             v.on_click(.ToggleWorked { key: part.key.clone() })
@@ -166,35 +190,69 @@ priv fn timeline(colors: Palette, mut v: ui.View<Msg>, part: WorkSection) {
         if part.truncated {
             label(mut v, "more", "Showing recent activity", 12.0, ui.FACE_REGULAR, colors.detail)
         }
-        for i in 0..part.steps.len() { work_row(colors, mut v, part, i) }
+        for i in 0..part.steps.len() { work_row(s, mut v, part, i, width) }
     }
 }
 
-priv fn work_row(colors: Palette, mut v: ui.View<Msg>, part: WorkSection, index: u64) {
+priv fn work_row(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, width: f32) {
     let step = part.steps[index]
     let grouped = !step.labels.is_empty()
-    let expanded = grouped && step.expanded
-    v.row_ix(index, ui.Box { gap: MARK_GAP }) { mut v =>
-        if grouped {
-            v.on_click(.ToggleTools { key: part.key.clone(), index })
-            v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
-            v.describe_click_label(step.text)
-        }
-        let hovered = grouped && v.is_hovered(v.scope_id())
-        work_marks(colors, mut v, part, index, expanded || hovered)
-        v.col("step", ui.Box { pad: ui.Insets.xy(0.0, WORK_PADDING) }) { mut v =>
-            let note = step.kind == "commentary"
-            let color = if note || hovered { colors.primary } else { colors.detail }
-            let tint = if step.failed && !note { colors.failure } else { color }
-            work_text(mut v, "label", step.text, tint, if note { CALL_LINE } else { WORK_LINE })
-            if expanded {
-                for i in 0..step.labels.len() { work_call(colors, mut v, step, i) }
+    let single = !grouped && !step.result.is_empty()
+    let opened = output_index(s.activity.outputs, step.result)
+    let expanded = (grouped && step.expanded) || (single && opened is .Some)
+    v.col_ix(index, ui.Box {}) { mut v =>
+        work_heading(s, mut v, part, index, expanded)
+        if expanded {
+            v.row("contents", ui.Box { gap: MARK_GAP }) { mut v =>
+                v.col("marks", ui.Box { w: .Fixed(MARK_COLUMN), h: .Fill, align: .Center }) { mut v =>
+                    if index + 1 < part.steps.len() {
+                        let rail = v.style(ui.Style { bg: .Some(ink(s.colors.rail)) })
+                        v.rect("line", ui.Box { w: .Fixed(RAIL_WIDTH), h: .Fill, style: rail })
+                    }
+                }
+                v.col("step", ui.Box { pad: ui.Insets { bottom: WORK_PADDING } }) { mut v =>
+                    if grouped {
+                        for i in 0..step.labels.len() { work_call(s, mut v, part, index, i, width) }
+                    } else if opened is .Some(i) {
+                        tool_output(s.colors, mut v, s.activity.outputs[i], s.copies)
+                    }
+                }
             }
         }
     }
 }
 
-priv fn work_marks(colors: Palette, mut v: ui.View<Msg>, part: WorkSection, index: u64, disclosure: bool) {
+priv fn work_heading(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, expanded: bool) {
+    let step = part.steps[index]
+    let grouped = !step.labels.is_empty()
+    let colors = s.colors
+    let actionable = grouped || !step.result.is_empty()
+    v.row("heading", ui.Box { gap: MARK_GAP }) { mut v =>
+        if actionable {
+            if grouped {
+                v.on_click(.ToggleTools { key: part.key.clone(), index })
+            } else {
+                v.on_click(.ToggleOutput { key: part.key.clone(), index, result: step.result.clone() })
+            }
+            v.describe(if expanded { ui.EXPANDED } else { 0u8 }, "")
+            v.describe_click_label(step.text)
+        }
+        let hovered = actionable && v.is_hovered(v.scope_id())
+        work_marks(s, mut v, part, index, expanded, hovered)
+        let pad = ui.Insets { top: WORK_PADDING, bottom: if expanded { 0.0 } else { WORK_PADDING } }
+        let minimum = if grouped { pad.top + WORK_LINE + pad.bottom } else { 0.0 }
+        v.col("step", ui.Box { pad, min_h: minimum }) { mut v =>
+            let note = step.kind == "commentary"
+            let color = if note || hovered { colors.primary } else { colors.detail }
+            let tint = if step.failed && !note { colors.failure } else { color }
+            work_text(mut v, "label", step.text, tint, if note || grouped { CALL_LINE } else { WORK_LINE })
+        }
+    }
+}
+
+priv fn work_marks(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, expanded: bool, hovered: bool) {
+    let colors = s.colors
+    let disclosure = expanded || hovered
     let step = part.steps[index]
     let note = step.kind == "commentary"
     let diameter = if note { 5.0f32 } else { TOOL_SIDE }
@@ -213,15 +271,20 @@ priv fn work_marks(colors: Palette, mut v: ui.View<Msg>, part: WorkSection, inde
             let dot = v.style(ui.Style { bg: .Some(ink(colors.detail)), radius: diameter / 2.0 })
             v.rect("dot", ui.Box { w: .Fixed(diameter), h: .Fixed(diameter), style: dot })
         } else if disclosure {
-            work_disclosure(colors, mut v, "icon", step.expanded)
+            work_disclosure(s, mut v, "icon", expanded)
         } else {
-            let glyph = if step.labels.is_empty() { marker(step.kind) } else { call_marker(step, step.labels.len() - 1) }
-            symbol(mut v, "icon", glyph, TOOL_POINTS, TOOL_SIDE, colors.detail)
+            let glyph = if step.labels.is_empty() { step_marker(step) } else { call_marker(step, step.labels.len() - 1) }
+            work_glyph(s, mut v, glyph, TOOL_SIDE, colors.detail)
         }
         if index + 1 < part.steps.len() {
             v.rect("after", ui.Box { w: .Fixed(RAIL_WIDTH), h: .Fill, style: rail })
         }
     }
+}
+
+priv fn step_marker(step: WorkStep) -> str {
+    if step.icon.is_empty() { return marker(step.kind) }
+    step.icon.clone()
 }
 
 priv fn call_marker(step: WorkStep, index: u64) -> str {
@@ -230,19 +293,53 @@ priv fn call_marker(step: WorkStep, index: u64) -> str {
     call.icon.clone()
 }
 
-priv fn work_call(colors: Palette, mut v: ui.View<Msg>, step: WorkStep, index: u64) {
-    let call = step.labels[index]
+priv fn work_call(s: State, mut v: ui.View<Msg>, part: WorkSection, index: u64, i: u64, width: f32) {
+    let step = part.steps[index]
+    let call = step.labels[i]
     let inset = (MARK_COLUMN - TOOL_SIDE) / 2.0
-    let pad = ui.Insets { left: inset, top: 2.0, bottom: WORK_PADDING }
-    v.row("call-${index}", ui.Box { gap: MARK_GAP + inset, pad }) { mut v =>
-        let spec = ui.IconSpec { pt_size: TOOL_POINTS, tint: .Color { color: ink(colors.detail) } }
-        v.icon("icon", call_marker(step, index), ui.Size { w: TOOL_SIDE, h: CALL_LINE }, spec)
-        work_text(mut v, "title", call.text, if call.failed { colors.failure } else { colors.detail }, CALL_LINE)
+    let room = MARK_COLUMN + MARK_GAP
+    let opened = output_index(s.activity.outputs, call.result)
+    let pad = ui.Insets { left: inset, top: 2.0, bottom: if opened is .Some { 0.0 } else { WORK_PADDING } }
+    v.row("call-${i}", ui.Box { gap: MARK_GAP + inset, pad }) { mut v =>
+        let actionable = !call.result.is_empty()
+        if actionable {
+            v.on_click(.ToggleOutput { key: part.key.clone(), index, result: call.result.clone() })
+            v.describe(if opened is .Some { ui.EXPANDED } else { 0u8 }, "")
+            v.describe_click_label(call.text)
+        }
+        let hovered = actionable && v.is_hovered(v.scope_id())
+        let color = if hovered { s.colors.primary } else { s.colors.detail }
+        work_glyph(s, mut v, call_marker(step, i), CALL_LINE, color)
+        let tint = if call.failed { s.colors.failure } else { color }
+        if actionable {
+            let font = work_font(CALL_LINE)
+            let style = v.style(ui.Style { font, color: .Some(ink(tint)) })
+            let available = std.num.max(1.0, width - 2.0 * room - DISCLOSURE_SIDE - 6.0)
+            let natural = std.f32.ceil(v.measure_text(call.text, font))
+            v.row("action", ui.Box { gap: 6.0 }) { mut v =>
+                v.text_box("title", call.text, .Fixed(std.num.min(available, natural)), .Hug, style)
+                v.col("arrow", ui.Box { w: .Fixed(DISCLOSURE_SIDE), h: .Fixed(CALL_LINE), justify: .Center }) { mut v =>
+                    work_disclosure(s, mut v, "disclosure", opened is .Some)
+                }
+            }
+        } else {
+            work_text(mut v, "title", call.text, tint, CALL_LINE)
+        }
+    }
+    if opened is .Some(j) {
+        let pad = ui.Insets { left: room, bottom: WORK_PADDING }
+        v.col("output-${i}", ui.Box { pad }) { mut v =>
+            tool_output(s.colors, mut v, s.activity.outputs[j], s.copies)
+        }
     }
 }
 
+priv fn work_font(pitch: f32) -> ui.Font {
+    ui.Font { line_height: pitch, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_REGULAR) }
+}
+
 priv fn work_text(mut v: ui.View<Msg>, key: str, text: str, color: u32, pitch: f32) {
-    let font = ui.Font { line_height: pitch, trim_line_height: false, ..ui.Font.sized(13.0, ui.FACE_REGULAR) }
+    let font = work_font(pitch)
     let style = v.style(ui.Style { font, color: .Some(ink(color)) })
     v.text_box(key, text, .Fill, .Hug, style)
 }

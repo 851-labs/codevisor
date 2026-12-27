@@ -84,6 +84,45 @@ impl<'a> FrameDraft<'a> {
 }
 
 impl ChatPane {
+    #[cfg(debug_assertions)]
+    pub fn prepare_tool_result_frame(
+        &self,
+        item: uuid::Uuid,
+        result: &desktop_transcript::FrameToolResult,
+        above_bottom: u16,
+        window: &Window,
+        cx: &mut gpui::App,
+    ) -> Result<bool> {
+        let client = &self.api.client;
+        ensure!(
+            client.is_worktree_preview() && !client.is_runner() && self.load_error.is_none(),
+            "Could not load the selected worktree chat."
+        );
+        if !ordinary_session_ready(self.bot, self.detail.as_ref(), client.verified_server_id())?
+            || self.refresh_task.is_some()
+            || self.loading_model_chip()
+            || !self.pane_focus.is_rendered(window)
+        {
+            return Ok(false);
+        }
+        ensure!(
+            self.detail
+                .as_ref()
+                .is_some_and(|detail| detail.belongs_to(self.session_id())),
+            "The selected chat changed during rendering."
+        );
+        self.transcript.update(cx, |pane, cx| {
+            pane.prepare_tool_result_frame(
+                client,
+                self.session_id(),
+                &item.to_string(),
+                result,
+                above_bottom,
+                cx,
+            )
+        })
+    }
+
     pub fn prepare_bot_frame(&self, cx: &mut gpui::App) -> Result<bool> {
         self.verify_bot_frame(cx)?;
         ensure!(

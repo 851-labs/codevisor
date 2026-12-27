@@ -204,7 +204,7 @@ impl<'a> FrameDesk<'a> {
             self.check()?;
             settled = if ready { settled + 1 } else { 0 };
             if settled >= READY_FRAMES {
-                if spec.uses_snapshot() || spec.wants_overlay() {
+                if spec.uses_snapshot() || spec.wants_overlay() || spec.tool_result.is_some() {
                     self.verify_view(app, handle, spec)?;
                 }
                 if spec.opens_desk_overlay() && self.overlay.is_none() {

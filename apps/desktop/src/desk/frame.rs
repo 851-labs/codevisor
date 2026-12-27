@@ -133,21 +133,42 @@ impl Desk {
             return self.frame_find_ready(spec, find, &target, window, cx);
         }
         match self.views.get(&target.pane) {
-            Some(Content::Chat(_, view)) if spec.tab.is_some() => view.update(cx, |view, cx| {
-                if spec.info || spec.wants_overlay() || draft.is_some() {
-                    ensure!(
-                        view.connection_id() == self.client.connection_id()
-                            && Uuid::try_parse(view.session_id()).ok() == spec.tab,
-                        "The requested local chat changed during rendering."
-                    );
-                }
-                if let Some(draft) = draft
-                    && !view.prepare_frame_draft(draft, window, cx)?
-                {
-                    return Ok(false);
-                }
-                view.prepare_frame(spec.worked, spec.tools, spec.above_bottom, cx)
-            }),
+            Some(Content::Chat(id, view)) if spec.tab.is_some() => {
+                let offset = spec.above_bottom;
+                let verify = spec.info || spec.wants_overlay() || spec.tool_result.is_some();
+                view.update(cx, |view, cx| {
+                    if verify || draft.is_some() {
+                        ensure!(
+                            view.connection_id() == self.client.connection_id()
+                                && Uuid::try_parse(view.session_id()).ok() == spec.tab,
+                            "The requested local chat changed during rendering."
+                        );
+                    }
+                    if spec.tool_result.is_some() {
+                        ensure!(
+                            spec.matches_worktree(&self.client)
+                                && self.client.verified_server_id()
+                                    == Some(self.machine.id.as_str())
+                                && self.bots.is_none()
+                                && self.archived_chat.is_none()
+                                && view.session_id() == id.as_str()
+                                && self.current().is_some_and(|pane| pane.id == target.pane
+                                    && pane.session_id() == Some(id.as_str())),
+                            "The selected worktree chat changed."
+                        );
+                    }
+                    if let Some(draft) = draft
+                        && !view.prepare_frame_draft(draft, window, cx)?
+                    {
+                        return Ok(false);
+                    }
+                    if let Some(result) = &spec.tool_result {
+                        let item = spec.worked.context("Missing --worked for --tool-result.")?;
+                        return view.prepare_tool_result_frame(item, result, offset, window, cx);
+                    }
+                    view.prepare_frame(spec.worked, spec.tools, offset, cx)
+                })
+            }
             Some(Content::File(pane, view)) if spec.file.is_some() => {
                 ensure!(
                     self.nav.panes.iter().any(|current| current == pane),

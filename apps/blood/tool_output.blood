@@ -1,0 +1,85 @@
+namespace codevisor
+
+priv const TOOL_OUTPUT_MAX_HEIGHT: f32 = 320.0
+priv const TOOL_OUTPUT_INSET: f32 = 8.0
+priv const TOOL_OUTPUT_CAPTION: f32 = 10.0
+
+fn follow_output_focus(mut copies: FenceCopies, mut scene: ui.Scene<Msg>) {
+    let focus = scene.focused()
+    if copies.focus == focus { return }
+    copies.focus = focus
+    scene.invalidate()
+}
+
+fn output_fill(colors: Palette) -> ui.Color {
+    let shade = if colors.dark { 0xffffffu32 } else { 0u32 }
+    ink(colors.surface).over_srgb(ink(shade), 10.0 / 255.0)
+}
+
+fn tool_output(colors: Palette, mut v: ui.View<Msg>, result: ToolResult, copies: FenceCopies) {
+    v.col("output-${result.route}", ui.Box { pad: ui.Insets { top: 6.0 } }) { mut v =>
+        if result.loading {
+            label(mut v, "loading", "Loading output…", TOOL_OUTPUT_CAPTION, ui.FACE_REGULAR, colors.detail)
+        } else if result.text.is_empty() {
+            retry_tool_output(colors, mut v, result)
+        } else {
+            tool_output_panel(colors, mut v, result, copies)
+        }
+    }
+}
+
+priv fn retry_tool_output(colors: Palette, mut v: ui.View<Msg>, result: ToolResult) {
+    v.row("retry", ui.Box { w: .Hug, min_h: 24.0, align: .Center }) { mut v =>
+        v.on_click(.ToggleOutput { key: result.key.clone(), index: result.index, result: result.route.clone() })
+        v.describe_click_label("Retry loading output")
+        label(mut v, "title", "Couldn’t load output. Try again", 12.0, ui.FACE_REGULAR, colors.action)
+    }
+}
+
+priv fn tool_output_panel(colors: Palette, mut v: ui.View<Msg>, result: ToolResult, copies: FenceCopies) {
+    let panel = v.style(ui.Style {
+        bg: .Some(output_fill(colors)), border: .Some(ink(colors.border)), border_w: 1.0
+        radius: 8.0, clip_children: true
+    })
+    let frame = ui.Box { style: panel, pad: ui.Insets.xy(0.0, 2.0) }
+    if result.truncated {
+        v.col("panel", frame) { mut v => tool_output_body(colors, mut v, result, copies) }
+    } else {
+        v.stack("panel", frame) { mut v => tool_output_body(colors, mut v, result, copies) }
+    }
+}
+
+priv fn tool_output_body(colors: Palette, mut v: ui.View<Msg>, result: ToolResult, copies: FenceCopies) {
+    let font = ui.Font { line_height: 14.0, trim_line_height: false, ..ui.Font.sized(TOOL_OUTPUT_CAPTION, ui.FACE_MONO) }
+    let source = v.style(ui.Style { font, color: .Some(ink(colors.primary)) })
+    let viewport = ui.Box { max_h: TOOL_OUTPUT_MAX_HEIGHT, pad: ui.Insets.xy(TOOL_OUTPUT_INSET, 4.0) }
+    v.scroll("scroll", viewport) { mut v =>
+        let lines = result.text.split("\n")
+        v.col("text", ui.Box {}) { mut v =>
+            for i in 0..lines.len() {
+                v.col_ix(i, ui.Box { min_h: 14.0 }) { mut v =>
+                    v.text_box("line", lines[i], .Fill, .Hug, source)
+                }
+            }
+        }
+    }
+    tool_output_actions(colors, mut v, result, copies)
+}
+
+priv fn tool_output_actions(colors: Palette, mut v: ui.View<Msg>, result: ToolResult, copies: FenceCopies) {
+    let owner = ui.key("tool-output").child(result.route)
+    let target = FenceTarget { owner, block: owner.child("text") }
+    let copied = copied_index(copies, target) is .Some
+    let pad = ui.Insets.xy(TOOL_OUTPUT_INSET, 0.0)
+    let panel = v.scope_id()
+    let id = panel.child("actions").child("copy")
+    let visible = result.truncated || copied || copies.focus == id || v.hover_within(panel)
+    let color = if visible { ink(colors.code_button) } else { ui.Color.clear() }
+    v.row("actions", ui.Box { h: .Fixed(22.0), align: .Center, pad }) { mut v =>
+        if result.truncated {
+            label(mut v, "truncated", "Output truncated", TOOL_OUTPUT_CAPTION, ui.FACE_MEDIUM, colors.tool_detail)
+        }
+        v.space()
+        fence_button(mut v, result.text, target, copied, color)
+    }
+}

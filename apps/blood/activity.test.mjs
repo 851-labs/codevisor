@@ -85,6 +85,20 @@ test("earlier activity is bounded to public commentary and tool summaries in ord
   assert.equal(result.truncated, false)
 })
 
+test("a lone call without public content keeps its summary and original label", async () => {
+  const payload = { ...tool, toolCallId: "read", content: [] }
+  const entries = [{ position: 0, payload }]
+  const result = await readActivity(key, page([item]), () => ({ ...data, entries }))
+  assert.deepEqual(result.steps, [
+    {
+      kind: "read",
+      text: "Read a file",
+      failed: false,
+      labels: [{ text: "Read plants.txt", failed: false }]
+    }
+  ])
+})
+
 test("invalid requests, duplicate IDs and replaced turns fail before loading", async () => {
   for (const value of [
     "work:chat:turn:0:extra",
@@ -104,6 +118,55 @@ test("invalid requests, duplicate IDs and replaced turns fail before loading", a
   }
 })
 
+test("activity targets accept only canonical positions and full lowercase digests", async () => {
+  const digest = "ab09".repeat(16)
+  const target = { chat: "chat", id: "turn", revision: 17 }
+  assert.deepEqual(activityTarget(key), target)
+  for (const position of [0, Number.MAX_SAFE_INTEGER]) {
+    assert.deepEqual(activityTarget(key + ":" + position + ":" + digest), {
+      ...target,
+      position,
+      digest
+    })
+  }
+
+  for (const suffix of [
+    "0",
+    "0:",
+    ":" + digest,
+    "00:" + digest,
+    "-1:" + digest,
+    "+1:" + digest,
+    "1.2:" + digest,
+    "1e2:" + digest,
+    "9007199254740992:" + digest,
+    "0:" + digest.toUpperCase(),
+    "0:" + digest.slice(1),
+    "0:" + digest + "0",
+    "0:" + digest + ":more",
+    "0:" + digest + "\n",
+    "0:" + "g".repeat(64)
+  ]) {
+    await assert.rejects(
+      readActivity(key + ":" + suffix, page([item]), assert.fail),
+      /Invalid activity identifier/
+    )
+  }
+})
+
+test("a fresh revision cannot reuse a digest from the prior turn revision", async () => {
+  const content = [{ type: "content", content: { type: "text", text: "Basil" } }]
+  const payload = { ...tool, content, toolCallId: "read" }
+  const entries = [{ position: 0, payload }]
+  const original = await readActivity(key, page([item]), () => ({ ...data, entries }))
+  const fresh = page([{ ...item, revision: 18 }])
+  const replaced = original.steps[0].result.replace(key, fresh.lines[0].detail)
+  await assert.rejects(
+    readActivity(replaced, fresh, () => ({ ...data, entries, revision: 18 })),
+    /Tool result is no longer available/
+  )
+})
+
 test("a changed detail page or ambiguous order cannot replace earlier activity", async () => {
   for (const fields of [
     { itemId: "another" },
@@ -119,15 +182,43 @@ test("a changed detail page or ambiguous order cannot replace earlier activity",
     await assert.rejects(
       readActivity(key, page([item]), () => ({ ...data, entries: [], ...fields }))
     )
+})
+
+test("only the most recent 64 projected actions offer results, even in one group", async () => {
   const entries = Array.from({ length: 65 }, (_, position) => ({
     position,
-    payload: { ...tool, title: String(position) }
+    payload: {
+      ...tool,
+      title: String(position),
+      toolCallId: "call-" + position,
+      content: [{ type: "content", content: { type: "text", text: "Output " + position } }]
+    }
   }))
-  const result = await readActivity(key, page([item]), () => ({ ...data, entries }))
+  const reply = page([item])
+  const first = await readActivity(key, reply, () => ({ ...data, entries: entries.slice(0, 64) }))
+  assert.equal(first.truncated, false)
+  const old = first.steps[0].labels[0].result
+  assert.match(old, /^work:chat:turn:17:0:[a-f0-9]{64}$/)
+
+  entries.push({ position: 65, payload: { sessionUpdate: "agent_thought_chunk" } })
+  const read = () => ({ ...data, entries })
+  const result = await readActivity(key, reply, read)
   assert.equal(result.steps.length, 1)
   assert.equal(result.steps[0].labels.length, 64)
   assert.equal(result.steps[0].labels[0].text, "1")
   assert.equal(result.truncated, true)
+  await assert.rejects(readActivity(old, reply, read), /no longer available/)
+
+  const latest = result.steps[0].labels.at(-1).result
+  assert.deepEqual(await readActivity(latest, reply, read), {
+    route: latest,
+    ok: true,
+    output: "Output 64",
+    truncated: false
+  })
+
+  entries[0].payload.toolCallId = "call-64"
+  await assert.rejects(readActivity(latest, reply, read), /no longer available/)
 })
 
 test("adjacent integrations share a disclosure with human-readable individual actions", async () => {
@@ -154,4 +245,24 @@ test("adjacent integrations share a disclosure with human-readable individual ac
   assert.equal(steps[2].text, "Used an integration tool")
   assert.equal(steps[4].text, "Couldn’t read the tools skill")
   assert.deepEqual(steps[4].labels, [])
+  assert.equal(steps[4].icon, "book")
+})
+
+test("skill and workflow summaries prefer wire metadata over legacy fields", async () => {
+  const skill = { codevisorSkill: { name: "garden", ok: false } }
+  const execution = { codevisorExecution: { description: "Check soil\nMore detail" } }
+  const entries = [
+    { title: "skill", _meta: skill, meta: { codevisorSkill: { name: "old" } } },
+    { title: "execute", _meta: execution, meta: { codevisorExecution: { description: "Old" } } },
+    note,
+    { title: "skill", meta: skill },
+    { title: "execute", meta: execution }
+  ].map((fields, position) => ({ position, payload: { ...tool, ...fields } }))
+  const { steps } = await readActivity(key, page([item]), () => ({ ...data, entries }))
+  for (const index of [0, 2]) {
+    assert.deepEqual(steps[index].labels, [
+      { text: "Couldn’t read the garden skill", failed: false, icon: "book" },
+      { text: "Check soil", failed: false, icon: "puzzlepiece.extension" }
+    ])
+  }
 })

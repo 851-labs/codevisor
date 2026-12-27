@@ -1,0 +1,74 @@
+namespace codevisor
+
+priv const OPEN_RESULT_LIMIT: u64 = 16
+
+struct ToolResult {
+    key: str
+    index: u64
+    route: str
+    loading: bool = true
+    text: str = ""
+    truncated: bool = false
+}
+
+fn output_index(outputs: Vec<ToolResult>, route: str) -> Option<u64> {
+    if route.is_empty() { return .None }
+    for i in 0..outputs.len() {
+        if outputs[i].route == route { return .Some(i) }
+    }
+    .None
+}
+
+priv fn offers_output(section: WorkSection, index: u64, route: str) -> bool {
+    if !section.loaded || !section.expanded || section.failed || index >= section.steps.len() { return false }
+    if !route.starts_with("${section.key}:") { return false }
+    let step = section.steps[index]
+    if step.kind == "commentary" { return false }
+    if step.labels.is_empty() { return step.result == route }
+    if !step.expanded { return false }
+    let found = false
+    for call in step.labels {
+        if call.result == route {
+            if found { return false }
+            found = true
+        }
+    }
+    found
+}
+
+fn toggle_output(mut s: State, key: str, index: u64, route: str) {
+    if !active_turn(s, key) { return }
+    let .Some(i) = work_index(s.activity, key) else { return }
+    if !offers_output(s.activity.sections[i], index, route) { return }
+    s.activity.hold_scroll = true
+    if output_index(s.activity.outputs, route) is .Some(j) {
+        let open = s.activity.outputs[j]
+        if open.key != key || open.index != index { return }
+        if !open.loading && open.text.is_empty() {
+            s.activity.outputs[j].loading = true
+        } else {
+            drop_output(mut s.activity, j)
+        }
+        return
+    }
+    if s.activity.outputs.len() >= OPEN_RESULT_LIMIT { drop_output(mut s.activity, 0) }
+    s.activity.outputs.push(ToolResult { key: key.clone(), index, route: route.clone() })
+}
+
+fn close_outputs(mut a: Activity, key: str, row: Option<u64>) {
+    let i = a.outputs.len()
+    while i > 0 {
+        i -= 1
+        if a.outputs[i].key != key { continue }
+        if row is .Some(j) && a.outputs[i].index != j { continue }
+        drop_output(mut a, i)
+    }
+}
+
+priv fn drop_output(mut a: Activity, index: u64) {
+    let removed = a.outputs.remove(index) catch { NotFound {} => return }
+    if removed.route == a.read.wanted {
+        let pending = a.read.pending
+        a.read = Reader { pending, superseded: pending }
+    }
+}

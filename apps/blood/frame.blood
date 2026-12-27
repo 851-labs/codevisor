@@ -31,6 +31,7 @@ namespace codevisor
     preview: bool = false
     activity: Option<Reply> = .None
     tools: bool = false
+    tool_result: Option<Reply> = .None
     above_bottom: u64 = 0
     follow: str = ""
     file: Option<Reply> = .None
@@ -99,6 +100,8 @@ fn preset(mut s: State, harness: str, model: str, effort: str) -> bool {
 }
 
 fn prepare_frame(mut s: State, frame: Frame) -> bool {
+    if frame.tool_result is .Some && (!frame.tools || frame.activity is .None || frame.find is .Some ||
+        frame.bots is .Some || frame.settings || frame.page is .None) { return false }
     s.sidebar = frame.sidebar
     resize_panels(mut s, frame.width.to_f32())
     if (frame.projects || frame.locations) && frame.models { return false }
@@ -192,6 +195,7 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
             for i in 0..activity.steps.len() {
                 toggle_tools(mut s.activity, activity.route, i)
             }
+            if frame.tool_result is .Some(result) && !frame_output(mut s, activity, result) { return false }
         }
     }
     if !frame.follow.is_empty() {
@@ -224,6 +228,28 @@ fn prepare_frame(mut s: State, frame: Frame) -> bool {
         return s.drawer == .Sidebar
     }
     true
+}
+
+priv fn frame_output(mut s: State, activity: Reply, result: Reply) -> bool {
+    if !result.ok || result.route.is_empty() || result.output.is_empty() { return false }
+    let selected: Option<u64> = .None
+    for i in 0..activity.steps.len() {
+        for label in activity.steps[i].labels {
+            if label.result == result.route {
+                if selected is .Some { return false }
+                selected = .Some(i)
+            }
+        }
+    }
+    let .Some(index) = selected else { return false }
+    let msg = Msg.ToggleOutput { key: activity.route.clone(), index, result: result.route.clone() }
+    let _ = on(mut s, move msg, ui.Cmds.new<Msg>())
+    next_activity(mut s.activity)
+    if s.activity.read.wanted != result.route { return false }
+    s.activity.read.reply = .Some(result.clone())
+    finish_activity(mut s.activity)
+    let .Some(i) = output_index(s.activity.outputs, result.route) else { return false }
+    !s.activity.outputs[i].loading && s.activity.outputs[i].text == result.output
 }
 
 priv fn prepare_palette(mut s: State, frame: Frame) -> bool {

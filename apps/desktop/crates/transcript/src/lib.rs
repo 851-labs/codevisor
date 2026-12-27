@@ -11,6 +11,8 @@ mod feed;
 mod find_index;
 #[cfg(feature = "ui-frames")]
 mod frame;
+#[cfg(all(debug_assertions, feature = "ui-frames"))]
+pub use frame::FrameToolResult;
 mod group;
 mod interaction;
 mod keyboard;
@@ -87,6 +89,8 @@ pub struct OpenMarkdownLink {
 }
 
 pub struct DismissLivePreview;
+
+const HISTORY_OVERDRAW: f32 = 320.;
 
 pub struct TranscriptPane {
     client: Client,
@@ -220,7 +224,7 @@ impl TranscriptPane {
             }
         })
         .detach();
-        let list = ListState::new(0, ListAlignment::Top, px(320.));
+        let list = ListState::new(0, ListAlignment::Top, px(HISTORY_OVERDRAW));
         #[cfg(debug_assertions)]
         cx.observe_global::<desktop_ui::Dimensions>(|pane, cx| {
             pane.list.remeasure();

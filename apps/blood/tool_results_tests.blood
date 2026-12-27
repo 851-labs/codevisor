@@ -1,0 +1,239 @@
+namespace codevisor
+
+priv const TEST_TURN: str = "work:garden:turn:5"
+
+priv fn output_turn() -> State {
+    let first = ToolLabel { text: "Read the guide", icon: "book", result: "work:garden:turn:5:2:abc" }
+    let last = ToolLabel { text: "Read the guide", icon: "book", result: "work:garden:turn:5:9:xyz" }
+    let group = WorkStep { kind: "integration", text: "Used 3 tools", expanded: true,
+        labels: [move first, ToolLabel { text: "Unavailable" }, move last] }
+    let lone = WorkStep { kind: "integration", text: "Read a skill", icon: "book", result: "work:garden:turn:5:11:last" }
+    loaded_work([move group, move lone])
+}
+
+priv fn output_route(s: State, i: u64) -> str {
+    s.activity.sections[0].steps[0].labels[i].result.clone()
+}
+
+priv fn result_group() -> ui.Id {
+    history_id("garden").index(0).child("answer").child("timeline").index(0)
+}
+
+priv fn supply_result(mut s: State, data: str) {
+    let reply = Reply { ok: true, route: s.activity.read.wanted.clone(), output: data.clone() }
+    s.activity.read.reply = .Some(move reply)
+    finish_activity(mut s.activity)
+}
+
+test "only the clicked result loads, closing the heading hides its output and retires the reply" {
+    let s = output_turn()
+    let route = output_route(s, 2)
+    let first = output_route(s, 0)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let group = result_group()
+    let steps = group.child("contents").child("step")
+    let child = steps.child("call-2")
+    let action = child.child("action")
+    let arrow = action.child("arrow").child("disclosure")
+    assert scene.a11y.node(steps.child("call-1")) is .Some(other) && other.role == .Group
+    assert scene.a11y.node(child) is .Some(call) && call.role == .Button && call.flags & ui.EXPANDED == 0
+    assert declared_text(scene, arrow) == "chevron.right"
+    let title = work_rect(scene, action.child("title"))
+    assert work_rect(scene, action.child("arrow")).x == title.right() + 6.0
+    let x = title.x + 9.0
+    let y = title.y + 8.0
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert s.activity.outputs.len() == 1 && s.activity.outputs[0].route == route
+    assert s.activity.sections[0].steps[0].expanded
+    assert scene.a11y.node(child) is .Some(open) && open.flags & ui.EXPANDED != 0
+    assert declared_text(scene, arrow) == "chevron.down"
+    let area = steps.child("output-2").child("output-${route}")
+    assert scene.rect_of(area.child("loading")) is .Some
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted == route
+    supply_result(mut s, "Test output")
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let panel = work_rect(scene, area.child("panel"))
+    assert panel.x == title.x && panel.y == title.bottom() + 6.0
+    let rail = work_rect(scene, group.child("contents").child("marks").child("line"))
+    assert rail.bottom() == work_rect(scene, group).bottom() && rail.bottom() > panel.bottom()
+
+    let sibling = steps.child("call-0")
+    scene.input_with(mut s, .Focus { id: sibling }, draw, on)
+    scene.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    next_activity(mut s.activity)
+    assert s.activity.outputs.len() == 2 && s.activity.read.wanted == first
+    assert scene.rect_of(area.child("panel")) is .Some
+    s.activity.read.pending = true
+    scene.input_with(mut s, .Activate { id: group.child("heading") }, draw, on)
+    assert s.activity.outputs.is_empty() && s.activity.read.pending && s.activity.read.superseded
+    assert s.activity.read.wanted.is_empty()
+}
+
+test "a single call uses its own heading, preserves its mark and aligns the output under the title" {
+    let s = output_turn()
+    let key = s.activity.sections[0].steps[1].result.clone()
+    let scene = ui.Scene.new<Msg>(620.0, 540.0)
+    let host = ui.FakeShell {}
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let single = work_answer().child("timeline").index(1)
+    let heading = single.child("heading")
+    let icon = heading.child("marks").child("icon")
+    assert declared_text(scene, icon) == "book"
+    scene.input_with(mut s, .Activate { id: heading }, draw, on)
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted == key
+    supply_result(mut s, "One result")
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert declared_text(scene, icon) == "chevron.down"
+    let title = work_rect(scene, heading.child("step").child("label"))
+    let panel = single.child("contents").child("step").child("output-${key}").child("panel")
+    assert work_rect(scene, panel).x == title.x
+    scene.input_with(mut s, .Activate { id: heading }, draw, on)
+    assert s.activity.outputs.is_empty()
+}
+
+test "unavailable, stale, duplicate and hidden output targets cannot schedule a read" {
+    let s = output_turn()
+    let route = output_route(s, 0)
+    toggle_output(mut s, TEST_TURN, 0, "")
+    toggle_output(mut s, TEST_TURN, 1, route)
+    toggle_output(mut s, TEST_TURN, 2, route)
+    toggle_output(mut s, "work:garden:turn:4", 0, route)
+    toggle_tools(mut s.activity, TEST_TURN, 0)
+    toggle_output(mut s, TEST_TURN, 0, route)
+    toggle_tools(mut s.activity, TEST_TURN, 0)
+    s.activity.sections[0].steps[0].labels[1].result = route.clone()
+    toggle_output(mut s, TEST_TURN, 0, route)
+    s.activity.sections[0].steps[0].labels[1].result = ""
+    toggle_activity(mut s, TEST_TURN)
+    toggle_output(mut s, TEST_TURN, 0, route)
+    toggle_activity(mut s, TEST_TURN)
+    s.reader.wanted = "another-chat"
+    toggle_output(mut s, TEST_TURN, 0, route)
+    s.reader.wanted = "garden"
+    s.reader.reply = .Some(Reply { route: "garden", ok: true, lines: [
+        Line { user: false, text: "Updated", detail: "work:garden:turn:6" }
+    ] })
+    toggle_output(mut s, TEST_TURN, 0, route)
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted.is_empty() && s.activity.outputs.is_empty()
+}
+
+test "a closed result cannot consume the in-flight reply after opening the same tool again" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = output_turn()
+    let route = output_route(s, 0)
+    toggle_output(mut s, TEST_TURN, 0, route)
+    next_activity(mut s.activity)
+    pump(mut s.activity.read, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(ticket) && ticket == route
+    toggle_output(mut s, TEST_TURN, 0, route)
+    toggle_output(mut s, TEST_TURN, 0, route)
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted.is_empty() && s.activity.read.superseded
+    assert replies.try_send(Reply { route: route.clone(), ok: true, output: "Stale" }) is .Ok
+    pump(mut s.activity.read, requests, replies, true, mut cmds)
+    finish_activity(mut s.activity)
+    assert s.activity.outputs[0].text.is_empty() && s.activity.outputs[0].loading
+    next_activity(mut s.activity)
+    pump(mut s.activity.read, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(again) && again == route
+    assert replies.try_send(Reply { route: route.clone(), ok: true, output: "Confirmed", truncated: true }) is .Ok
+    pump(mut s.activity.read, requests, replies, true, mut cmds)
+    finish_activity(mut s.activity)
+    assert !s.activity.outputs[0].loading && s.activity.outputs[0].text == "Confirmed"
+    assert s.activity.outputs[0].truncated && s.activity.read.wanted.is_empty()
+    request(mut s)
+    assert s.activity.outputs.is_empty() && s.activity.sections.is_empty()
+}
+
+test "a failed result remains retryable and another tool loads independently" {
+    let s = output_turn()
+    let first = output_route(s, 0)
+    let second = output_route(s, 2)
+    toggle_output(mut s, TEST_TURN, 0, first)
+    toggle_output(mut s, TEST_TURN, 0, second)
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted == first
+    s.activity.read.reply = .Some(Reply { route: first.clone(), ok: false, output: "Ignored" })
+    finish_activity(mut s.activity)
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted == second
+    assert s.activity.outputs[0].text.is_empty() && !s.activity.outputs[0].loading
+    supply_result(mut s, "Second")
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted.is_empty()
+    toggle_output(mut s, TEST_TURN, 0, first)
+    next_activity(mut s.activity)
+    assert s.activity.read.wanted == first
+    supply_result(mut s, "First")
+    assert s.activity.outputs[0].text == "First" && s.activity.outputs[1].text == "Second"
+    toggle_activity(mut s, TEST_TURN)
+    assert s.activity.outputs.is_empty() && s.activity.sections[0].loaded
+}
+
+test "only one matching grouped output can be disclosed in a frame" {
+    let s = output_turn()
+    let first = output_route(s, 0)
+    let last = output_route(s, 2)
+    let data = Reply { ok: true, route: TEST_TURN, steps: s.activity.sections[0].steps.clone() }
+    let reply = Reply { ok: true, route: last.clone(), output: "Test response", truncated: true }
+    let duplicate = data.clone()
+    duplicate.steps[0].labels[0].result = last.clone()
+    assert !frame_output(mut s, duplicate, reply)
+    assert !frame_output(mut s, data, Reply { ok: true, route: "other", output: "Wrong" })
+    assert !frame_output(mut s, data, Reply { ok: false, route: last.clone(), output: "Wrong" })
+    assert !frame_output(mut s, data, Reply { ok: true, route: last.clone() })
+    assert s.activity.outputs.is_empty()
+    assert frame_output(mut s, data, reply)
+    assert s.activity.outputs.len() == 1
+    assert s.activity.outputs[0].text == "Test response" && s.activity.outputs[0].truncated
+    assert output_index(s.activity.outputs, first) is .None
+    assert s.activity.read.wanted.is_empty()
+}
+
+test "disclosure keeps the transcript anchored through loading and a nested scrolling result" {
+    let s = output_turn()
+    let route = output_route(s, 2)
+    let scene = ui.Scene.new<Msg>(820.0, 490.0)
+    let host = ui.FakeShell {}
+    let r = Reading {}
+    let id = history_id("garden")
+    let group = result_group()
+    let heading = group.child("heading")
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let _ = follow_history(mut r, mut s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let start = scene.scroll_of(id)
+    let top = work_rect(scene, heading).y
+    let old_bottom = r.pages[0].bottom
+    toggle_output(mut s, TEST_TURN, 0, route)
+    next_activity(mut s.activity)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let _ = follow_history(mut r, mut s, mut scene)
+    assert scene.scroll_of(id) == start
+    supply_result(mut s, std.text.repeat("response\n", 60))
+    scene.invalidate()
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    let _ = follow_history(mut r, mut s, mut scene)
+    let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
+    assert scene.scroll_of(id) == start
+    assert r.pages[0].bottom > old_bottom && s.jump_visible
+    assert work_rect(scene, heading).y == top
+    s.jump_requested = true
+    assert follow_history(mut r, mut s, mut scene)
+    assert scene.scroll_of(id) == r.pages[0].bottom && !s.jump_visible
+}

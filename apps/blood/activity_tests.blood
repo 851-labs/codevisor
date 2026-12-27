@@ -44,17 +44,18 @@ priv fn expect_work_icon(scene: ui.Scene<Msg>, id: ui.Id, name: str, points: f32
 
 priv fn expect_call_layout(scene: ui.Scene<Msg>, row: ui.Id) {
     let bounds = work_rect(scene, row)
-    let step = row.child("step")
-    let title = work_rect(scene, step.child("label"))
+    let step = row.child("contents").child("step")
+    let name = row.child("heading").child("step").child("label")
+    let title = work_rect(scene, name)
     let first = work_rect(scene, step.child("call-0").child("title"))
     let second = work_rect(scene, step.child("call-1").child("title"))
-    assert title.x == 320.0 && title.h == 18.0 && title.y == bounds.y + 6.0
-    let font = work_style(scene, step.child("label")).font
+    assert title.x == 320.0 && title.h == 16.0 && title.y == bounds.y + 6.0
+    let font = work_style(scene, name).font
     assert font.size_pt == 13.0 && font.face == ui.FACE_REGULAR
-    assert first.x == 346.0 && first.h == 16.0 && first.y == title.bottom() + 2.0
+    assert first.x == 346.0 && first.h == 16.0 && first.y == title.bottom() + 4.0
     assert second.x == 346.0 && second.y == first.bottom() + 8.0
     assert second.bottom() + 12.0 == bounds.bottom()
-    let chevron = work_rect(scene, row.child("marks").child("icon"))
+    let chevron = work_rect(scene, row.child("heading").child("marks").child("icon"))
     assert chevron == ui.Rect.new(bounds.x + 4.0, bounds.y + 9.0, 10.0, 10.0)
 }
 
@@ -78,12 +79,12 @@ test "activity loads on first expansion only and never replaces the final answer
     scene.invalidate()
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let timeline = section.child("timeline")
-    assert scene.rect_of(timeline.index(0).child("marks").child("dot")) is .Some
-    assert scene.rect_of(timeline.index(1).child("marks").child("icon")) is .Some
-    scene.input_with(mut s, .Activate { id: timeline.index(1) }, draw, on)
+    assert scene.rect_of(timeline.index(0).child("heading").child("marks").child("dot")) is .Some
+    assert scene.rect_of(timeline.index(1).child("heading").child("marks").child("icon")) is .Some
+    scene.input_with(mut s, .Activate { id: timeline.index(1).child("heading") }, draw, on)
     assert s.activity.sections[0].steps[1].expanded
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let call = timeline.index(1).child("step").child("call-0")
+    let call = timeline.index(1).child("contents").child("step").child("call-0")
     assert scene.rect_of(call) is .Some(visible) && visible.h >= 24.0
     assert s.reader.reply is .Some(page) && page.lines[0].text == "Answer"
     scene.input_with(mut s, .Activate { id: header }, draw, on)
@@ -125,22 +126,22 @@ test "commands and mixed integrations align at the same two insets with the insp
         for i in [0u64, 2u64] {
             let row = timeline.index(i)
             expect_call_layout(scene, row)
-            expect_work_icon(scene, row.child("marks").child("icon"), "chevron.down", 10.0, 2, s.colors.disclosure)
+            expect_work_icon(scene, row.child("heading").child("marks").child("icon"), "chevron.down", 10.0, 2, s.colors.disclosure)
         }
-        let marks = timeline.index(1).child("marks")
+        let marks = timeline.index(1).child("heading").child("marks")
         assert work_rect(scene, marks.child("before")).h == 9.0
         assert work_style(scene, marks.child("after")).bg == .Some(ink(s.colors.rail))
         assert work_style(scene, marks.child("dot")).bg == .Some(ink(s.colors.detail))
-        let calls = timeline.index(0).child("step")
-        let tools = timeline.index(2).child("step")
+        let calls = timeline.index(0).child("contents").child("step")
+        let tools = timeline.index(2).child("contents").child("step")
         expect_work_icon(scene, calls.child("call-0").child("icon"), "terminal", 13.0, 0, s.colors.detail)
         expect_work_icon(scene, tools.child("call-0").child("icon"), "book", 13.0, 0, s.colors.detail)
         expect_work_icon(scene, tools.child("call-1").child("icon"), "puzzlepiece.extension", 13.0, 0, s.colors.detail)
-        assert work_style(scene, calls.child("label")).color == .Some(ink(s.colors.failure))
+        assert work_style(scene, timeline.index(0).child("heading").child("step").child("label")).color == .Some(ink(s.colors.failure))
         assert work_style(scene, calls.child("call-1").child("title")).color == .Some(ink(s.colors.failure))
         let normal = work_style(scene, calls.child("call-0").child("title"))
         assert normal.color == .Some(ink(s.colors.detail)) && normal.font.face == ui.FACE_REGULAR
-        assert scene.rect_of(timeline.index(2).child("marks").child("after")) is .None
+        assert scene.rect_of(timeline.index(2).child("heading").child("marks").child("after")) is .None
     }
 }
 
@@ -164,14 +165,14 @@ test "the rail clears the marks and spans a narrow wrapped group up to the next 
 priv fn expect_wrapped_work(scene: ui.Scene<Msg>, command: str) {
     let timeline = work_answer().child("timeline")
     let start = work_rect(scene, timeline.index(0))
-    let marks = timeline.index(0).child("marks")
+    let marks = timeline.index(0).child("heading").child("marks")
     assert scene.rect_of(marks.child("before")) is .None
     assert work_rect(scene, marks.child("dot")) == ui.Rect.new(start.x + 6.5, start.y + 11.5, 5.0, 5.0)
     assert start.h > 28.0 && work_rect(scene, marks.child("after")).y == start.y + 19.0
 
     let row = work_rect(scene, timeline.index(1))
-    let step = timeline.index(1).child("step")
-    let label = work_rect(scene, step.child("label"))
+    let step = timeline.index(1).child("contents").child("step")
+    let label = work_rect(scene, timeline.index(1).child("heading").child("step").child("label"))
     let first = step.child("call-0")
     let title = work_rect(scene, first.child("title"))
     let icon = work_rect(scene, first.child("icon"))
@@ -181,12 +182,15 @@ priv fn expect_wrapped_work(scene: ui.Scene<Msg>, command: str) {
     assert icon.x + icon.w / 2.0 == label.x + 9.0 && icon.y + icon.h / 2.0 == title.y + 8.0
     assert work_rect(scene, step.child("call-1").child("title")).y == title.bottom() + 8.0
 
-    let rail = timeline.index(1).child("marks")
+    let rail = timeline.index(1).child("heading").child("marks")
     let x = row.x + 8.25
     assert work_rect(scene, marks.child("after")).bottom() == row.y
     assert work_rect(scene, rail.child("before")) == ui.Rect.new(x, row.y, 1.5, 4.5)
-    assert work_rect(scene, rail.child("after")) == ui.Rect.new(x, row.y + 23.5, 1.5, row.h - 23.5)
-    let end = timeline.index(2).child("marks")
+    let after = work_rect(scene, rail.child("after"))
+    let continuation = work_rect(scene, timeline.index(1).child("contents").child("marks").child("line"))
+    assert after == ui.Rect.new(x, row.y + 23.5, 1.5, continuation.y - row.y - 23.5)
+    assert continuation == ui.Rect.new(x, after.bottom(), 1.5, row.bottom() - after.bottom())
+    let end = timeline.index(2).child("heading").child("marks")
     assert work_rect(scene, end.child("before")) == ui.Rect.new(x, row.bottom(), 1.5, 4.5)
     assert scene.rect_of(end.child("after")) is .None
 }
@@ -203,13 +207,13 @@ test "hover previews the group disclosure, clicking opens it and Enter closes it
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let timeline = work_answer().child("timeline")
     let single = timeline.index(0)
-    let group = timeline.index(1)
+    let group = timeline.index(1).child("heading")
     let mark = group.child("marks").child("icon")
-    let child = group.child("step").child("call-0")
+    let child = timeline.index(1).child("contents").child("step").child("call-0")
     let first = work_rect(scene, single)
     scene.input_with(mut s, .Move { x: first.x + 9.0, y: first.y + 14.0 }, draw, on)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    assert declared_text(scene, single.child("marks").child("icon")) == "puzzlepiece.extension"
+    assert declared_text(scene, single.child("heading").child("marks").child("icon")) == "puzzlepiece.extension"
     assert scene.a11y.node(single) is .Some(plain) && plain.role == .Group
     assert declared_text(scene, mark) == "book" && scene.rect_of(child) is .None
 

@@ -1,8 +1,11 @@
 use crate::{TranscriptPane, markdown};
 use desktop_ui::{column, icon, muted, row};
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
-use gpui_component::{ActiveTheme, IconName};
+use gpui::{AnyElement, App, Context, SharedString, div, prelude::*, px};
+use gpui_component::{ActiveTheme, IconName, label::Label};
 use std::{ops::Range, sync::OnceLock};
+
+#[cfg(all(test, feature = "ui-frames"))]
+mod panel_tests;
 
 const PAGE_BYTES: usize = 16 * 1024;
 const PAGE_LINES: usize = 180;
@@ -40,6 +43,57 @@ impl Output {
             language: language.into(),
             pages,
         }
+    }
+
+    pub(crate) fn integration_panel(&self, id: &str, cx: &App) -> Option<AnyElement> {
+        if self.pages.len() != 1 {
+            return None;
+        }
+        let lines = self.text.bytes().filter(|b| *b == b'\n').count() + 1;
+        let content = Label::new(self.text.clone())
+            .font_family(desktop_ui::source::family(cx))
+            .text_size(px(10.))
+            .line_height(px(14.))
+            .whitespace_nowrap()
+            .selectable(true);
+        let viewport = div()
+            .id("viewport")
+            .w_full()
+            .h(px((lines as f32 * 14. + 8.).min(320.)))
+            .px(px(8.))
+            .py(px(4.))
+            .overflow_scroll()
+            .child(content);
+        let copy = div()
+            .absolute()
+            .top(px(2.))
+            .right(px(4.))
+            .rounded(px(5.))
+            .bg(cx.theme().background)
+            .opacity(0.)
+            .group_hover("integration-output", |s| s.opacity(1.))
+            .child(markdown::copy_named(self.text.clone(), "Copy output", cx));
+        let panel = div()
+            .id(SharedString::from(id.to_owned()))
+            .group("integration-output")
+            .relative()
+            .w_full()
+            .min_w_0()
+            .py(px(2.))
+            .bg(cx.theme().foreground.opacity(0.046))
+            .rounded(px(8.))
+            .overflow_hidden()
+            .child(viewport)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(cx.theme().foreground.opacity(0.115)),
+            )
+            .child(copy);
+        Some(panel.into_any_element())
     }
 
     fn page(&self, index: usize) -> SharedString {

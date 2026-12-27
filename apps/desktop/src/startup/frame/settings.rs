@@ -44,6 +44,7 @@ impl Frame {
                 && !self.opening
                 && self.worked.is_none()
                 && !self.tools
+                && self.tool_result.is_none()
                 && self.above_bottom == 0,
             "Settings is a separate window."
         );

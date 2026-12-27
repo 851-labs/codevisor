@@ -29,6 +29,7 @@ impl TranscriptPane {
         };
         let active = r.turn.item.is_generating && !tool.settled() && !expanded;
         let title = worked::line(self.tool_node(tool), Some(expanded), cx)
+            .line_height(px(16.))
             .child(worked::label(label, active, cx));
         tool_button(r, title, label, expanded, cx)
     }
@@ -60,7 +61,7 @@ impl TranscriptPane {
             detail = detail.child(self.load_control(request, "Load details", cx));
         }
         for (i, part) in tool.parts.iter().enumerate() {
-            detail = detail.child(self.part(part, i, &r.id, !tool.settled(), cx));
+            detail = detail.child(self.part(part, i, &r.id, tool, cx));
         }
         if tool.silent_command() {
             detail = detail.child(muted("No output", cx).text_size(px(12.)).italic());
@@ -183,7 +184,7 @@ impl TranscriptPane {
         part: &Part,
         index: usize,
         id: &str,
-        live: bool,
+        tool: &Tool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match part {
@@ -216,8 +217,20 @@ impl TranscriptPane {
                     }))
                     .into_any_element()
             }
-            Part::Code(output) => self.output(format!("{id}:code:{index}"), output, live, cx),
-            Part::Edit(edit) => edit.render(self, format!("{id}:edit:{index}"), live, cx),
+            Part::Code(output) => {
+                let key = format!("{id}:code:{index}");
+                if matches!(
+                    tool.integration,
+                    Some(Integration::Workflow { .. } | Integration::Skills)
+                ) && let Some(panel) = output.integration_panel(&key, cx)
+                {
+                    return panel;
+                }
+                self.output(key, output, !tool.settled(), cx)
+            }
+            Part::Edit(edit) => {
+                edit.render(self, format!("{id}:edit:{index}"), !tool.settled(), cx)
+            }
             Part::Attachment(file) => self
                 .attachment(
                     id,

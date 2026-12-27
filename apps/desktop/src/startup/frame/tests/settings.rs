@@ -38,6 +38,7 @@ fn settings_accepts_only_offline_displays() {
         ("archive", json!(uuid::Uuid::new_v4())),
         ("project", json!(uuid::Uuid::new_v4())),
         ("aboveBottom", json!(1)),
+        ("toolResult", json!(1)),
         ("draft", json!("draft")),
         ("find", json!("search")),
         ("attachment", json!("/missing/file.png")),
