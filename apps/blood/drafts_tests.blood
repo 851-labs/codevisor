@@ -86,7 +86,7 @@ test "the composer border frames the transcript column at the measured Swift ins
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    let card = ui.key("root").child("main").child("draft-0").child("card")
+    let card = content_id().child("main").child("draft-0").child("card")
     let .Some(box) = scene.rect_of(card) else { assert false; return }
     assert box.w == 834.0 && box.x == 358.0
     assert box.h == 90.0 && box.y == 715.0

@@ -11,35 +11,18 @@ fn launcher(s: State, available: f32, height: f32, mut v: ui.View<Msg>) {
         starting_chat(s, o, available, height, mut v)
         return
     }
-    let reserve: f32 = if s.menu == .Closed { 226.0 } else { 312.0 }
-    let layout = draft_layout(mut v, s.draft, form_width(available), height - reserve)
+    let layout = draft_layout(mut v, s.draft, form_width(available), height - 226.0)
     let room = height - layout.extra
-    let preferred = std.num.max(0.0, (room - 52.0 - 174.0) * 0.4 + 2.5)
-    let lift = if s.menu != .Closed { std.num.min(preferred, std.num.max(0.0, room - 414.0)) } else { preferred }
+    let lift = std.num.max(0.0, (room - 52.0 - 174.0) * 0.4 + 2.5)
     v.spacer("above", .Fill, .Fixed(lift))
     v.col("form", ui.Box { w: .Fixed(form_width(available)) }) { mut v =>
-        let compact_menu = s.menu != .Closed && room < 360.0
-        if !compact_menu {
-            let heading = ui.Font.aligned(26.0, ui.FACE_SEMIBOLD, .Center)
-            let style = v.style(ui.Style { font: heading, color: .Some(ink(0x272727)) })
-            v.text_box("heading", "What should we build?", .Fill, .Fixed(30.0), style)
-            v.spacer("before", .Fill, .Fixed(21.0))
-        }
+        let heading = ui.Font.aligned(26.0, ui.FACE_SEMIBOLD, .Center)
+        let style = v.style(ui.Style { font: heading, color: .Some(ink(0x272727)) })
+        v.text_box("heading", "What should we build?", .Fill, .Fixed(30.0), style)
+        v.spacer("before", .Fill, .Fixed(21.0))
         composer(s, s.draft, layout, mut v)
         v.spacer("after", .Fill, .Fixed(6.0))
         project_bar(s, form_width(available), mut v)
-        if s.menu != .Closed {
-            let reserved: f32 = if compact_menu { 193.0 } else { 244.0 }
-            let limit: f32 = std.num.min(430.0, room - lift - reserved)
-            v.spacer("separator", .Fill, .Fixed(5.0))
-            match s.menu {
-                .Closed => {}
-                .File => {}
-                .Projects => project_menu(s, limit, mut v)
-                .Models => model_menu(s, limit, std.num.min(402.0, form_width(available)), mut v)
-                .Effort => effort_menu(s, limit, mut v)
-            }
-        }
     }
 }
 

@@ -11,6 +11,7 @@ export const frameOptions = {
   tab: { type: "string" },
   harness: { type: "string" },
   model: { type: "string" },
+  models: { type: "boolean" },
   effort: { type: "string" },
   "draft-stdin": { type: "boolean" },
   preview: { type: "boolean" },
@@ -38,7 +39,9 @@ async function readDraft(input) {
 }
 
 export async function selectModel(values, frame, open) {
-  if (values.harness !== undefined || values.model !== undefined || values.effort !== undefined) {
+  const preset =
+    values.harness !== undefined || values.model !== undefined || values.effort !== undefined
+  if (preset || values.models) {
     if (
       !values.worktree ||
       values.tab != null ||
@@ -46,10 +49,11 @@ export async function selectModel(values, frame, open) {
       values.preview ||
       values.worked != null ||
       values.follow != null ||
-      !validId(values.harness) ||
-      !values.model?.trim() ||
-      values.model.length > 256 ||
-      /\p{Cc}/u.test(values.model)
+      (preset &&
+        (!validId(values.harness) ||
+          !values.model?.trim() ||
+          values.model.length > 256 ||
+          /\p{Cc}/u.test(values.model)))
     )
       throw new Error("Choose a harness and model together on worktree New Chat.")
     const end = performance.now() + 48000
@@ -61,6 +65,13 @@ export async function selectModel(values, frame, open) {
     const catalog = reply?.catalog
     if (!reply?.ok || reply.waiting || reply.route !== "@models" || !Array.isArray(catalog))
       throw new Error("Model discovery failed.")
+    if (values.models) {
+      if (!catalog.some((provider) => provider.models?.length > 0))
+        throw new Error("No worktree models available.")
+      frame.models = true
+    }
+    frame.navigation = { ...frame.navigation, catalog }
+    if (!preset) return
     const matches = catalog.filter((p) => p.id === values.harness)
     if (matches.length !== 1 || matches[0].models.filter((m) => m.id === values.model).length !== 1)
       throw new Error("Choose an available worktree model.")
@@ -72,7 +83,6 @@ export async function selectModel(values, frame, open) {
         throw new Error("Choose an available reasoning level.")
       frame.effort = values.effort
     }
-    frame.navigation = { ...frame.navigation, catalog }
     frame.harness = values.harness
     frame.model = values.model
   }

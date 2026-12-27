@@ -20,7 +20,7 @@ enum DraftKey {
 
 fn draft_id(target: Option<u64>) -> ui.Id {
     let key = if target is .Some(i) { "draft-${i}" } else { "form" }
-    ui.key("root").child("main").child(key).child("card").child("content").child("input")
+    content_id().child("main").child(key).child("card").child("content").child("input")
 }
 
 fn active_line(s: State, line: DraftLine) -> bool {

@@ -25,6 +25,29 @@ test("frame drafts require explicit bounded UTF-8 input and an editable destinat
   )
 })
 
+test("a visible model chooser uses live worktree choices and leaves a fresh draft unselected", async () => {
+  const args = { ...values, worktree: true, models: true }
+  const catalog = [{ id: "gardener", models: [{ id: "rose" }] }]
+  const open = (route) => ({ route, ok: true, catalog })
+  const frame = await frameData(args, navigation, open)
+  assert.equal(frame.models, true)
+  assert.equal(frame.navigation.catalog, catalog)
+  assert.equal(frame.model, undefined)
+  const selected = await frameData(
+    { ...args, harness: "gardener", model: "rose" },
+    navigation,
+    open
+  )
+  assert.equal(selected.model, "rose")
+  assert.equal(selected.models, true)
+  for (const change of [{ tab: "session" }, { worktree: false }, { model: "rose" }])
+    await assert.rejects(frameData({ ...args, ...change }, navigation, assert.fail), /together/)
+  await assert.rejects(
+    frameData(args, navigation, (route) => ({ route, ok: true, catalog: [] })),
+    /available/
+  )
+})
+
 test("explicit New Chat frames use a verified discovery result without silently substituting a model", async () => {
   const catalog = [{ id: "gardener", models: [{ id: "rose" }], efforts: [{ id: "max" }] }]
   const args = { ...values, worktree: true, harness: "gardener", model: "rose", effort: "max" }

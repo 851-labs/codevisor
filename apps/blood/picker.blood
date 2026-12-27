@@ -1,0 +1,148 @@
+namespace codevisor
+
+@derive(Copy) struct Picker {
+    anchor: Option<ui.Rect> = .None
+    active: Option<u64> = .None
+    reveal: bool = false
+}
+
+fn has_picker(menu: Menu) -> bool {
+    menu == .Models || menu == .Effort || menu == .Projects
+}
+
+fn picker_id() -> ui.Id {
+    ui.key("root").child("picker").child("place")
+}
+
+fn model_search() -> ui.Id {
+    picker_id().child("models").child("filter").child("search")
+}
+
+fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if has_picker(s.menu) { cmds.focus(draft_id(s.active_draft)) }
+    s.menu = .Closed
+    s.picker = Picker {}
+}
+
+fn picker_anchor(menu: Menu) -> ui.Id {
+    let form = content_id().child("main").child("form")
+    if menu == .Projects { return form.child("options").child("project") }
+    form.child("card").child("content").child("tools").child(if menu == .Effort { "reasoning" } else { "model" })
+}
+
+fn place_picker(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if !has_picker(s.menu) { return false }
+    let anchor = scene.rect_of(picker_anchor(s.menu))
+    if s.picker.anchor == anchor { return false }
+    s.picker.anchor = anchor
+    s.picker.reveal = true
+    scene.invalidate()
+    true
+}
+
+fn picker_bounds(anchor: Option<ui.Rect>, size: ui.Size, desired: ui.Size) -> ui.Rect {
+    let chip = if anchor is .Some(a) { a } else { ui.Rect { x: size.w * 0.5, y: size.h * 0.5, w: 0.0, h: 0.0 } }
+    let w = std.num.min(size.w - 16.0, desired.w)
+    let x = std.num.clamp(chip.x + (chip.w - w) * 0.5, 8.0, size.w - w - 8.0)
+    let below = size.h - chip.y - chip.h - 20.0
+    let above = chip.y - 20.0
+    let up = below < std.num.min(desired.h, 340.0) && above > below
+    let h = std.num.min(desired.h, std.num.max(128.0, if up { above } else { below }))
+    let origin = if up { chip.y - 12.0 - h } else { chip.y + chip.h + 12.0 }
+    let y = std.num.clamp(origin, 8.0, size.h - h - 8.0)
+    ui.Rect { x, y, w, h }
+}
+
+fn preferred_picker(s: State) -> ui.Size {
+    if s.menu == .Effort && s.model is .Some(choice) {
+        let count = s.navigation.catalog[choice.provider].efforts.len()
+        return ui.Size { w: 190.0, h: count.to_f32() * 26.0 + 12.0 }
+    }
+    if s.menu == .Projects {
+        let count: u64 = 1
+        for p in s.navigation.projects { if !p.unavailable { count += 1 } }
+        return ui.Size { w: 260.0, h: std.num.min(430.0, count.to_f32() * 26.0 + 12.0) }
+    }
+    let rows = filtered_models(s.navigation.catalog, s.query)
+    let height: f32 = if rows.is_empty() { 106.0 } else { 69.0 + rows.len().to_f32() * 24.0 }
+    for i in 1..rows.len() {
+        if rows[i - 1].provider != rows[i].provider { height += 38.0 }
+    }
+    ui.Size { w: 402.0, h: std.num.min(430.0, height) }
+}
+
+fn show_picker(s: State, mut v: ui.View<Msg>) {
+    let rect = picker_bounds(s.picker.anchor, ui.Size { w: v.width(), h: v.height() }, preferred_picker(s))
+    let cover = v.style(ui.Style { overlay: true, blocks_input: true })
+    v.stack("picker", ui.Box { w: .Fill, h: .Fill, style: cover }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        v.rect("dismiss", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.Dismiss)
+        v.decorative()
+        v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: rect.x, top: rect.y } }) { mut v =>
+            match s.menu {
+                .Models => model_menu(s, rect.h, rect.w, mut v)
+                .Effort => effort_menu(s, rect.h, mut v)
+                .Projects => project_menu(s, rect.h, mut v)
+                _ => {}
+            }
+        }
+    }
+}
+
+fn picker_panel(mut v: ui.View<Msg>, radius: f32) -> ui.StyleId {
+    v.style(ui.Style { overlay: true, blocks_input: true, clip_children: true, bg: .Some(ink(0xfefefe)), ..glass(radius) })
+}
+
+fn highlight_model(mut s: State, direction: Option<bool>) {
+    if s.menu != .Models { return }
+    let count = filtered_models(s.navigation.catalog, s.query).len()
+    let active = s.picker.active
+    s.picker.active = if count == 0 { .None }
+    else if direction is .Some(next) {
+        if active is .Some(i) && i < count {
+            if next { .Some((i + 1) % count) }
+            else { .Some(if i == 0 { count - 1 } else { i - 1 }) }
+        } else { .Some(if next { 0 } else { count - 1 }) }
+    } else if !s.query.is_empty() { .Some(0) } else { .None }
+    s.picker.reveal = true
+}
+
+fn model_keys(mut v: ui.View<Msg>, accept: Option<Choice>) {
+    let ctrl = ui.Mods { ctrl: true }
+    v.on_key(.Down, ui.Mods {}, .MoveModel { next: true })
+    v.on_key(.Up, ui.Mods {}, .MoveModel { next: false })
+    v.on_key(.Char { ch: 'n' }, ctrl, .MoveModel { next: true })
+    v.on_key(.Char { ch: 'j' }, ctrl, .MoveModel { next: true })
+    v.on_key(.Char { ch: 'p' }, ctrl, .MoveModel { next: false })
+    v.on_key(.Char { ch: 'k' }, ctrl, .MoveModel { next: false })
+    if accept is .Some(choice) { v.on_key(.Enter, ui.Mods {}, .SelectModel { choice }) }
+}
+
+fn follow_model(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
+    if s.menu != .Models || !s.picker.reveal { return false }
+    s.picker.reveal = false
+    let choices = filtered_models(s.navigation.catalog, s.query)
+    let target = s.picker.active
+    if target is .None && s.model is .Some(current) {
+        for j in 0..choices.len() {
+            if choices[j] == current { target = .Some(j); break }
+        }
+    }
+    let .Some(i) = target else { return false }
+    if i >= choices.len() { return false }
+    let choice = choices[i]
+    let provider = s.navigation.catalog[choice.provider]
+    let port = picker_id().child("models").child("results:${s.query}")
+    let key = "${provider.id}:${provider.models[choice.model].id}"
+    let .Some(frame) = scene.rect_of(port) else { return false }
+    let .Some(row) = scene.rect_of(port.child(key)) else { return false }
+    let .Some(bounds) = scene.scroll_range(frame.x + frame.w * 0.5, frame.y + frame.h * 0.5) else { return false }
+    if bounds.key != port.bits { return false }
+    let top = row.y - frame.y
+    let bottom = top + row.h - frame.h
+    let dy = if i == 0 { -bounds.most } else if top < 0.0 { top } else if bottom > 0.0 { bottom } else { return false }
+    if !scene.eph.scroll_by(port, dy, bounds.most, 0u64) { return false }
+    scene.invalidate()
+    true
+}

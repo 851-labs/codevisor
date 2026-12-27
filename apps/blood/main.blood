@@ -22,6 +22,7 @@ enum Msg {
     SelectModel { choice: Choice }
     Reasoning { index: u64 }
     Filter { query: str }
+    MoveModel { next: bool }
     Project { index: Option<u64> }
     Dismiss
     Edit { target: Option<u64>, change: ui.FieldChange }
@@ -65,6 +66,7 @@ struct State {
     link_target: str = ""
     project: Option<u64> = .None
     menu: Menu = .Closed
+    picker: Picker = Picker {}
     discovery: Discovery = .Offline
     query: str = ""
     model: Option<Choice> = .None
@@ -110,25 +112,29 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.menu = .Closed
         }
         .Open { menu } => open_menu(mut s, menu, mut cmds)
-        .Filter { query } => s.query = move query
+        .Filter { query } => {
+            s.query = move query
+            highlight_model(mut s, .None)
+        }
+        .MoveModel { next } => highlight_model(mut s, .Some(next))
         .SelectModel { choice } => {
             if s.opening is .Some { return move cmds }
             select_model(mut s, choice)
-            s.menu = .Closed
+            dismiss_menu(mut s, mut cmds)
         }
         .Reasoning { index } => {
             if s.opening is .Some { return move cmds }
             if s.model is .Some(choice) && index < s.navigation.catalog[choice.provider].efforts.len() {
                 s.effort = .Some(index)
             }
-            s.menu = .Closed
+            dismiss_menu(mut s, mut cmds)
         }
-        .Dismiss => s.menu = .Closed
+        .Dismiss => dismiss_menu(mut s, mut cmds)
         .Project { index } => {
             if s.opening is .Some { return move cmds }
             if index is .Some(i) && (i >= s.navigation.projects.len() || s.navigation.projects[i].unavailable) { return move cmds }
             s.project = index
-            s.menu = .Closed
+            dismiss_menu(mut s, mut cmds)
         }
         .Workspace { id, tab } => select_destination(mut s, id, tab)
         .Poll => {}
@@ -169,15 +175,28 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 
 fn open_menu(mut s: State, menu: Menu, mut cmds: ui.Cmds<Msg>) {
     if s.opening is .Some && menu != .File { return }
-    s.menu = if s.menu == menu { .Closed } else { menu }
+    if s.menu == menu { dismiss_menu(mut s, mut cmds); return }
+    s.picker = Picker {}
+    s.menu = menu
     if s.menu is .Models {
         s.query = ""
         check_models(mut s)
-        cmds.focus(ui.key("root").child("main").child("form").child("models").child("filter").child("search"))
+        cmds.focus(model_search())
     }
 }
 
+fn content_id() -> ui.Id {
+    ui.key("root").child("content")
+}
+
 fn draw(s: State, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        content(s, mut v)
+        if has_picker(s.menu) { show_picker(s, mut v) }
+    }
+}
+
+priv fn content(s: State, mut v: ui.View<Msg>) {
     let width = v.width()
     let height = v.height()
     let inspector = s.files_panel.visible
@@ -186,7 +205,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let detail: f32 = if inspector { 260.0 } else { 0.0 }
     let main_width = width - inset - detail
     let root = v.style(ui.Style { bg: .Some(ink(0xffffff)) })
-    v.row("root", ui.Box { h: .Fill, style: root }) { mut v =>
+    v.row("content", ui.Box { h: .Fill, style: root }) { mut v =>
         if visible { sidebar(s, mut v) }
         if main_width >= 400.0 {
             v.col("main", ui.Box { h: .Fill, align: .Center }) { mut v =>
@@ -215,7 +234,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles)
     }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
-    if s.menu != .Closed { v.key(.Escape, ui.Mods {}, .Dismiss) }
+    if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
 }
 
 fn initial(mut window: ui.Window, move navigation: Navigation, discovery: Discovery) -> State needs { ui.WindowHost } {

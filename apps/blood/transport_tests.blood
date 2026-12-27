@@ -61,6 +61,7 @@ test "model discovery preserves typed filters and ignores late catalog updates a
     assert s.discovery == .Ready
     assert s.navigation.catalog.len() == 1
     assert s.query == "near"
+    assert s.picker.active == .Some(0)
     assert s.draft.value() == "Keep"
     assert s.model is .None
     s.reader.wanted = "session"

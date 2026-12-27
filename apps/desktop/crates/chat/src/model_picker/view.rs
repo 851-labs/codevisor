@@ -1,4 +1,4 @@
-use desktop_ui::{Spinner, column, icon, row};
+use desktop_ui::{Spinner, choices, column, icon, row, system_icon};
 use gpui::{
     Context, Div, ElementId, FontWeight, Pixels, Render, Role, Stateful, Window, div, list,
     prelude::*, px, relative,
@@ -62,7 +62,7 @@ impl super::results::Results {
 impl Render for ModelPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let search = self.kind().placeholder();
-        let limit = (window.viewport_size().height - px(24.)).clamp(px(1.), px(MAX_HEIGHT));
+        let limit = self.height_limit(window, px(MAX_HEIGHT));
         let status = match self.discovery {
             Discovery::Loading { .. } => Some("Loading other models…"),
             Discovery::Failed => Some("Couldn’t load other models. Reopen to retry."),
@@ -74,9 +74,12 @@ impl Render for ModelPicker {
             .min_h_0()
             .max_h(limit)
             .text_size(px(13.))
-            .p(px(5.))
+            .pt(px(6.))
+            .pb(px(4.))
+            .pl(px(6.))
+            .pr(px(4.))
             .gap(px(4.))
-            .child(desktop_ui::choices::search_field(&self.search, search, cx))
+            .child(choices::search_field(&self.search, search, cx))
             .when_some(status, |view, label| {
                 view.child(
                     row()
@@ -173,12 +176,9 @@ impl ModelPicker {
             .option(index, label, cx)
             .aria_selected(entry.selected)
             .aria_value(if favorite { "Favorite" } else { "" })
-            .child(
-                div()
-                    .w(px(14.))
-                    .flex_none()
-                    .when(entry.selected, |d| d.child(icon(IconName::Check, 12.))),
-            )
+            .child(div().w(px(14.)).flex_none().when(entry.selected, |d| {
+                d.child(system_icon("checkmark", IconName::Check, 14).points(12))
+            }))
             .child(div().min_w_0().truncate().child(entry.title.clone()))
             .child(div().flex_1())
             .when(!source.is_empty(), |d| {
@@ -231,11 +231,11 @@ impl ModelPicker {
                     div()
                         .h(px(HEADING))
                         .pl(px(31.))
-                        .pt(px(8.))
+                        .pt(px(6.))
                         .truncate()
                         .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(cx.theme().muted_foreground)
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(choices::group_label(cx))
                         .child(heading.to_owned()),
                 )
             })
@@ -264,7 +264,10 @@ impl ModelPicker {
             .w_full()
             .min_w_0()
             .h(px(ROW))
+            .pt(px(2.))
             .flex_none()
+            .font_weight(FontWeight::NORMAL)
+            .when(!active, |d| d.text_color(choices::menu_label(cx)))
             .pl(px(11.))
             .pr(px(2.))
             .gap(px(6.))
@@ -329,7 +332,7 @@ impl ModelPicker {
             .child(
                 self.option(self.results.visible.len(), action.into(), cx)
                     .role(Role::Button)
-                    .child(icon(IconName::Settings, 14.).text_color(cx.theme().muted_foreground))
+                    .child(div().w(px(14.)).flex_none())
                     .child(action),
             )
     }

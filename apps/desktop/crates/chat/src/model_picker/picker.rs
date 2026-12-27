@@ -1,6 +1,6 @@
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListState, Pixels,
-    Point, Window, prelude::*, px,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, ListAlignment, ListOffset,
+    ListState, Pixels, Point, Size, Window, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -16,6 +16,8 @@ pub struct ModelPicker {
     pub(super) scroll: ListState,
     pub(super) parked_pointer: Option<Point<Pixels>>,
     pub(super) discovery: Discovery,
+    pub(super) available_height: Option<Pixels>,
+    list_size: Option<Size<Pixels>>,
 }
 
 pub(super) enum Discovery {
@@ -59,13 +61,15 @@ impl ModelPicker {
             .detach();
         }
         let results = Results::new(menu, &cx.global::<ModelPreferences>().saved);
-        let picker = Self {
+        let mut picker = Self {
             search,
             width: results.popup_width(window),
             results,
             scroll: ListState::new(0, ListAlignment::Top, px(48.)),
             parked_pointer: None,
             discovery: Discovery::Complete,
+            available_height: None,
+            list_size: None,
         };
         picker.reset_scroll();
         picker
@@ -73,6 +77,12 @@ impl ModelPicker {
 
     pub fn kind(&self) -> PickerKind {
         self.results.menu.kind
+    }
+
+    pub(super) fn height_limit(&self, window: &Window, maximum: Pixels) -> Pixels {
+        self.available_height
+            .unwrap_or_else(|| window.viewport_size().height - px(24.))
+            .clamp(px(1.), maximum)
     }
 
     #[cfg(feature = "ui-frames")]
@@ -110,15 +120,12 @@ impl ModelPicker {
             None if self.results.visible.is_empty() => return Ok(true),
             None => 0,
         };
-        let bounds = gpui::Bounds::new(gpui::point(px(0.), px(0.)), window.viewport_size());
+        let bounds = Bounds::new(Point::default(), window.viewport_size());
         let viewport = self.scroll.viewport_bounds().intersect(&bounds);
         if viewport.is_empty() {
             return Ok(false);
         }
-        let tolerance = px(0.5);
-        if self.scroll.bounds_for_item(index).is_some_and(|row| {
-            row.top() >= viewport.top() - tolerance && row.bottom() <= viewport.bottom() + tolerance
-        }) {
+        if self.row_visible(index, viewport) {
             return Ok(true);
         }
         self.scroll.scroll_to_reveal_item(index);
@@ -176,7 +183,8 @@ impl ModelPicker {
         cx.notify();
     }
 
-    pub(super) fn reveal(&self) {
+    pub(super) fn reveal(&mut self) {
+        self.list_size = None;
         if let Some(index) = self
             .results
             .index()
@@ -186,10 +194,45 @@ impl ModelPicker {
         }
     }
 
-    fn reset_scroll(&self) {
+    fn reset_scroll(&mut self) {
         self.scroll
             .reset_with_uniform_height(self.results.visible.len(), px(24.));
         self.reveal();
+    }
+
+    pub(super) fn reveal_after_layout(&mut self, window: &Window) {
+        let viewport = self.scroll.viewport_bounds();
+        if viewport.is_empty() || self.list_size == Some(viewport.size) {
+            return;
+        }
+        self.list_size = Some(viewport.size);
+        let Some(index) = self.results.index().or_else(|| {
+            self.results
+                .visible
+                .iter()
+                .position(|item| self.results.menu.rows[item.index].selected)
+        }) else {
+            return;
+        };
+        if index >= self.results.visible.len() || self.row_visible(index, viewport) {
+            return;
+        }
+        if self.scroll.bounds_for_item(index).is_some() {
+            self.scroll.scroll_to_reveal_item(index);
+        } else {
+            self.scroll.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+        }
+        window.request_animation_frame();
+    }
+
+    fn row_visible(&self, index: usize, viewport: Bounds<Pixels>) -> bool {
+        let tolerance = px(0.5);
+        self.scroll.bounds_for_item(index).is_some_and(|row| {
+            row.top() >= viewport.top() - tolerance && row.bottom() <= viewport.bottom() + tolerance
+        })
     }
 }
 
