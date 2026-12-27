@@ -117,7 +117,9 @@ priv fn history_clearance(reply: Reply, pending: bool, bots: bool) -> f32 {
 fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State) {
     let width = transcript_width(available)
     let gutter = (available - width) * 0.5
-    let pending = s.active_draft is .Some(i) && editable(s, .Some(i), .None) && s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
+    let draft = pane_draft(s, reply.route)
+    let pending = draft is .Some(i) && (draft != s.active_draft || editable(s, draft, .None)) &&
+        s.drafts[i].delivery is .Some(out) && !echoed_in(reply, out.request)
     let padding = ui.Insets { left: gutter, right: gutter, top: 28.0, bottom: history_clearance(reply, pending, s.bots) }
     v.scroll("history-${reply.route}", ui.Box { w: .Fixed(available), h: .Fill, pad: padding }) { mut v =>
         if s.bots && !s.directory.thread.is_empty() && !reply.before.is_empty() {
@@ -145,7 +147,7 @@ fn history(mut v: ui.View<Msg>, reply: Reply, available: f32, s: State) {
                 } else { message_row(s, mut v, line, width, reply.route, i) }
             }
         }
-        if pending && s.active_draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
+        if pending && draft is .Some(i) && s.drafts[i].delivery is .Some(out) {
             outgoing_row(s, mut v, out, i, restorable(s.drafts[i].field, out.request.text, out.request.files) && !preparing_files(s, .Some(i)), width)
         } else if reply.following {
             v.spacer("before-working", .Fill, .Fixed(if s.bots { 12.0 } else { 19.0 }))

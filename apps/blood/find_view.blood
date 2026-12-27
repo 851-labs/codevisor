@@ -54,13 +54,13 @@ fn chat_find_bar(s: State, available: f32, mut v: ui.View<Msg>) {
 }
 
 fn find_field(source: bool) -> ui.Id {
-    let main = content_id().child("main")
+    let main = center_id()
     if !source { return main.child("messages").child("find").child("bar").child("input") }
     main.child("find").child("rows").child("query").child("input")
 }
 
 fn replacement_field() -> ui.Id {
-    content_id().child("main").child("find").child("rows").child("replacement").child("input")
+    center_id().child("find").child("rows").child("replacement").child("input")
 }
 
 priv fn file_find_query(s: State, room: f32, mut v: ui.View<Msg>) {

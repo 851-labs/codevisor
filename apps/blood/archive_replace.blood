@@ -34,6 +34,7 @@ fn replace_archived_workspace(mut s: State, reply: Reply) -> bool {
         row.archived == s.archive.archived || row.project != s.navigation.workspaces[i].project { return false }
     if row.archived != (row.section == "archived") || row.id == reply.before { return false }
     let selected = next_archive_tab(s, row)
+    forget_split(mut s.layouts, row.id, "")
     s.workspace = .None
     remove_workspace(mut s.navigation, i)
     let index = insert_workspace(mut s, row, reply.before)

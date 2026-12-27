@@ -21,7 +21,7 @@ const paletteFlags = new Set([
   "effort"
 ])
 
-function singleFlag(value) {
+export function singleFlag(value) {
   if (!Array.isArray(value)) return value === true
   return value.length === 1 && value[0] === true
 }
@@ -49,6 +49,13 @@ export function showsUpdates(values) {
   if (values["hide-sidebar"] || values.tab?.startsWith("archive:")) return false
   const width = Number(values.size?.split("x")[0])
   return Number.isInteger(width) && width >= 720 && width <= 2560
+}
+
+export async function openFolder(root, open) {
+  const folder = await open(root)
+  const available = folder?.ok === true && folder.route === root && !folder.waiting
+  if (!available) throw new Error("The checkout is unavailable")
+  return folder
 }
 
 function validateParameters(values) {

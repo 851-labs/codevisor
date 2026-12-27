@@ -56,14 +56,15 @@ fn edit_draft(mut s: State, target: Option<u64>, change: ui.FieldChange) {
 }
 
 fn chat_dock(s: State, reply: Reply, width: f32, mut v: ui.View<Msg>) {
-    let .Some(i) = s.active_draft else { return }
-    if s.drafts[i].route != reply.route { return }
+    let draft = pane_draft(s, reply.route)
+    let .Some(i) = draft else { return }
+    let passive = s.active_draft != draft
     let pad = ui.Insets { bottom: 15.0 }
     v.col("draft-${i}", ui.Box { w: .Fixed(width + 2.0), h: .Hug, pad }) { mut v =>
-        let link: f32 = if s.link_target.is_empty() { 0.0 } else { 32.0 }
-        let room = v.height() - 52.0 - 90.0 - pad.bottom - 10.0 - link
+        let link: f32 = if passive || s.link_target.is_empty() { 0.0 } else { 32.0 }
+        let room = pane_room(s, v.height(), passive) - 90.0 - pad.bottom - 10.0 - link
         let layout = attached_layout(s, mut v, s.drafts[i].field, width + 2.0, room)
-        composer(s, s.drafts[i].field, layout, mut v)
+        composer(s, s.drafts[i].field, layout, mut v, passive)
     }
 }
 

@@ -33,7 +33,7 @@ fn dismiss_menu(mut s: State, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn picker_anchor(menu: Menu) -> ui.Id {
-    let form = content_id().child("main").child("form")
+    let form = center_id().child("form")
     if menu == .Projects { return form.child("options").child("project") }
     if menu == .Locations { return form.child("options").child("location") }
     form.child("card").child("content").child("tools").child(if menu == .Parameters { "reasoning" } else { "model" })
@@ -41,12 +41,12 @@ fn picker_anchor(menu: Menu) -> ui.Id {
 
 fn attachment_anchor(target: Option<u64>) -> ui.Id {
     let key = if target is .Some(i) { "draft-${i}" } else { "form" }
-    content_id().child("main").child(key).child("card").child("content").child("tools").child("attach")
+    center_id().child(key).child("card").child("content").child("tools").child("attach")
 }
 
 priv fn attachment_trigger(s: State) -> ui.Id {
     if s.bots && s.active_draft is .Some(i) {
-        return content_id().child("main").child("draft-${i}").child("attach")
+        return center_id().child("draft-${i}").child("attach")
     }
     attachment_anchor(s.active_draft)
 }

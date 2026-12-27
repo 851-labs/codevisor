@@ -6,7 +6,13 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
 import { filePalette } from "./artwork.mjs"
-import { documentReply, documentRequest, documentRoute, textFile } from "./documents.mjs"
+import {
+  documentReply,
+  documentRequest,
+  documentRoute,
+  documentTab,
+  textFile
+} from "./documents.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { projectNavigation, verifyTab } from "./worktree.mjs"
 
@@ -210,6 +216,8 @@ test("a request encodes the selected path and refuses links and non-text formats
   const url = new URL(documentRequest(route), "http://localhost/")
   assert.deepEqual([...url.searchParams], [["path", route.path]])
   const pdf = { root, path: join(root, "Manual.PDF") }
+  assert.equal(documentTab(pdf).unsupported, true)
+  assert.equal(documentTab({ path: join(root, "README") }).unsupported, undefined)
   writeFileSync(pdf.path, "%PDF-1.0")
   assert.throws(() => documentRequest(pdf), /Unsupported/)
   const other = join(root, "linked.md")

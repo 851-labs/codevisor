@@ -138,7 +138,7 @@ test "user prompts keep the native line rhythm through soft wraps and blank line
     let scene = ui.Scene.new<Msg>(420.0, 640.0)
     let host = ui.FakeShell {}
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let prompt = content_id().child("main").child("messages").child("history-chat").index(0).child("bubble")
+    let prompt = center_id().child("messages").child("history-chat").index(0).child("bubble")
     let .Some(box) = scene.rect_of(prompt) else { assert false; return }
     assert box.w == 332.0 && box.y == 80.0
     let .Some(first) = scene.rect_of(prompt.child("body-0-0")) else { assert false; return }
@@ -164,7 +164,7 @@ test "a read-only opening frame holds a real local draft without a send ticket" 
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let main = content_id().child("main")
+    let main = center_id()
     let .Some(prompt) = scene.rect_of(main.child("opening").child("prompt")) else { assert false; return }
     let .Some(card) = scene.rect_of(main.child("form").child("card")) else { assert false; return }
     assert prompt.y == 80.0 && prompt.w == 832.0
@@ -189,7 +189,7 @@ test "first send reveals progress once and respects reading earlier lines" {
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert follow_history(mut reading, mut s, mut scene)
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
-    let id = content_id().child("main").child("opening")
+    let id = center_id().child("opening")
     let end = scene.scroll_of(id)
     let .Some(port) = scene.rect_of(id) else { assert false; return }
     let .Some(status) = scene.rect_of(id.child("status")) else { assert false; return }

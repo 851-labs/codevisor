@@ -69,6 +69,10 @@ Media and Links show the first 60 items at most. They display file metadata and 
 
 To launch directly into an open file, use `node apps/blood/dev.mjs run --worktree --tab "file:$PANE_ID"`. Opening a file rechecks the machine, workspace and registered checkout, plus the pane for an existing tab. The reader accepts supported text formats up to 128 KiB and 2,000 lines. It skips symlinks, multiply linked files and ambiguous checkouts. Paths are checked before the request and against the returned document. The server resolves paths independently, so use only trusted development checkouts.
 
+To read two tabs together, open ⌘K in a local chat or file and choose **Split Right with** or **Split Below with**. The command lists other open files in the same workspace and checkout. Keep a temporary file open first. Drag the divider or use its accessibility controls to resize. Click a pane or press ⌥⌘[ or ⌥⌘] to move focus. The pane actions menu offers swap, rotation and separation.
+
+Each split occupies one sidebar and numbered tab position. Blood remembers up to 64 pairs while the window is open. Only the focused pane accepts typing and live updates. A chat refreshes when you return to it. Closing a file preserves its neighbor. Blood still prompts before dropping an unsaved draft.
+
 Press ⌘F in a chat to search the assistant replies loaded in that tab, including visible link labels and code. In a file, ⌘F searches the entire source, including lines above a link destination. Return and ⌘G move forward. Hold Shift to go back. Escape dismisses Find. Each of the last 16 tabs keeps its own query in memory. In the editor, ⌘F can start from a single-line selection up to 512 UTF-8 bytes. ⌥⌘F opens Replace. Tab and Shift-Tab cycle between the two fields. Replace changes the selection only when it matches the query. Otherwise it selects the next match. You can search read-only files too.
 
 In a file, press ⌃G or choose Go to Line… from File Actions or the command palette. Enter a one-based line number. Go returns to source. Cancel preserves the preview or search field.
@@ -165,6 +169,8 @@ mkdir -p tmp/evidence
 node apps/blood/dev.mjs frame --output tmp/evidence/new.png
 node apps/blood/dev.mjs frame --no-build --worktree --tab "$SESSION_ID" --hide-sidebar --output tmp/evidence/reply.png
 ```
+
+To capture a chat beside a file, use `node apps/blood/dev.mjs frame --worktree --tab "$SESSION_ID" --split-with "file:$PANE_ID" --output tmp/evidence/split-blood.png`. For two files, replace the session ID with `file:$LEFT_PANE_ID`. Choose distinct tabs in the same checkout. The left pane starts focused. You can combine this with `--inspector`, `--hide-sidebar` and `--variant`.
 
 Add `--updates` to a worktree frame for New Chat, Bots, or an active chat or file tab to show the read-only local report. Hidden and compact sidebar frames skip the report unless you request the drawer, command palette or Updates window.
 

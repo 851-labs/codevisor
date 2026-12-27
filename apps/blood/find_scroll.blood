@@ -2,7 +2,7 @@ namespace codevisor
 
 fn source_port(route: str, line: u64) -> ui.Id {
     let key = if line == 0 { route.clone() } else { "${route}-L${line}" }
-    content_id().child("main").child("document").child(key)
+    center_id().child("document").child(key)
 }
 
 fn current_find_row(port: ui.Id, source: bool, hit: FindHit) -> ui.Id {

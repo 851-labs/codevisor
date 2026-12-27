@@ -42,6 +42,9 @@ impl Desk {
         if let Some(id) = spec.archive {
             return self.open_archive_frame(id, window, cx);
         }
+        if let Some(right) = spec.split_with {
+            return self.open_split_frame(spec, right, window, cx);
+        }
 
         self.select_destination(None, window, cx);
         if spec.sidebar_drawer {

@@ -1,0 +1,231 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum TileAction { Switch, Separate, Rotate, Swap, Actions, OtherActions }
+
+struct PanePair {
+    workspace: str
+    anchor: str
+    folder: str
+    peer: Reader
+    activity: Activity
+    selected: str
+    axis: SplitAxis
+    second: bool = true
+    fraction: f32 = 0.5
+}
+
+fn split_index(w: Workspace, route: str) -> Option<Stop> {
+    if route.is_empty() || w.archived || w.id.is_empty() { return .None }
+    let found: Option<Stop> = .None
+    if w.home is .Some(home) && home.id == route {
+        if home.kind != "chat" || home.temporary || home.folder.is_empty() { return .None }
+        found = .Some(Stop {})
+    }
+    for i in 0..w.tabs.len() {
+        let tab = w.tabs[i]
+        if tab.id != route { continue }
+        if found is .Some || tab.temporary || tab.unsupported || tab.folder.is_empty() ||
+            (tab.kind != "file" && tab.kind != "chat") { return .None }
+        found = .Some(Stop { tab: .Some(i) })
+    }
+    found
+}
+
+fn split_tab(w: Workspace, index: Stop) -> Option<Tab> {
+    if index.tab is .Some(j) {
+        if j >= w.tabs.len() { return .None }
+        return .Some(w.tabs[j].clone())
+    }
+    w.home.clone()
+}
+
+priv fn stable_pane(s: State) -> Option<Stop> {
+    if s.bots || s.reader.wanted.is_empty() { return .None }
+    let .Some(i) = s.workspace else { return .None }
+    if i >= s.navigation.workspaces.len() { return .None }
+    let .Some(active) = split_index(s.navigation.workspaces[i], s.reader.wanted) else { return .None }
+    if active.tab != s.tab { return .None }
+    .Some(Stop { workspace: .Some(i), tab: s.tab })
+}
+
+fn split_peer(s: State) -> Option<Stop> {
+    let .Some(pair) = s.split else { return .None }
+    let .Some(active) = stable_pane(s) else { return .None }
+    let .Some(i) = active.workspace else { return .None }
+    let w = s.navigation.workspaces[i]
+    if pair.workspace != w.id || pair.selected != s.reader.wanted || pair.peer.wanted == pair.selected { return .None }
+    let .Some(other) = split_index(w, pair.peer.wanted) else { return .None }
+    let .Some(first) = split_tab(w, active) else { return .None }
+    let .Some(next) = split_tab(w, other) else { return .None }
+    if first.folder != pair.folder || next.folder != pair.folder ||
+        (first.kind != "file" && next.kind != "file") { return .None }
+    .Some(Stop { workspace: .Some(i), tab: other.tab })
+}
+
+priv fn resting(s: State) -> bool {
+    !s.peer_load.pending && !s.reader.pending && !s.activity.read.pending && !s.reader.superseded &&
+        s.reader.earlier.is_empty() && s.flight is .None && s.sources.save is .None &&
+        s.sources.closing is .None && s.sources.interaction.marked.is_empty() && !showing_picture(s)
+}
+
+priv fn can_split(s: State) -> bool {
+    if !resting(s) || s.split is .Some || stable_pane(s) is .None { return false }
+    let .Some(page) = s.reader.reply else { return false }
+    page.ok && page.route == s.reader.wanted && !page.archived && page.bot_scope.is_empty() &&
+        (!viewing_file(s) || source_index(s) is .Some)
+}
+
+priv fn companion(w: Workspace, active: Stop, j: u64) -> bool {
+    if j >= w.tabs.len() { return false }
+    let tab = w.tabs[j]
+    let .Some(current) = split_tab(w, active) else { return false }
+    tab.kind == "file" && !tab.temporary && tab.id != current.id && current.folder == tab.folder &&
+        split_index(w, tab.id) is .Some
+}
+
+fn start_split(mut s: State, workspace: str, route: str, axis: SplitAxis) -> bool {
+    if !can_split(s) || s.menu != .Closed { return false }
+    let .Some(active) = stable_pane(s) else { return false }
+    let .Some(i) = active.workspace else { return false }
+    let w = s.navigation.workspaces[i]
+    if w.id != workspace { return false }
+    let .Some(index) = split_index(w, route) else { return false }
+    let .Some(j) = index.tab else { return false }
+    if !companion(w, active, j) { return false }
+    let folder = w.tabs[j].folder.clone()
+    let id = w.id.clone()
+    if split_plan(s, w, route) is .Some { return false }
+    let selected = w.tabs[j].id.clone()
+    let anchor = s.reader.wanted.clone()
+    let peer = std.mem.replace(mut s.reader, Reader {})
+    let activity = std.mem.replace(mut s.activity, Activity {})
+    show_workspace(mut s, i, .Some(j))
+    s.split = .Some(PanePair { workspace: move id, folder: move folder, anchor: move anchor, peer: move peer, activity: move activity, selected: move selected, axis })
+    record_split(mut s)
+    true
+}
+
+fn focus_other(mut s: State, refresh: bool) -> bool {
+    if !resting(s) || !(s.split is .Some(open) && open.peer.reply is .Some(page) &&
+        page.ok && page.route == open.peer.wanted) { return false }
+    let .Some(other) = split_peer(s) else { return false }
+    let .Some(i) = other.workspace else { return false }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return false }
+    let previous = std.mem.replace(mut s.reader, Reader {})
+    let activity = std.mem.replace(mut s.activity, Activity {})
+    show_workspace(mut s, i, other.tab)
+    s.reader = std.mem.replace(mut pair.peer, move previous)
+    s.activity = std.mem.replace(mut pair.activity, move activity)
+    s.reader.scheduled = false
+    if refresh && !viewing_file(s) { s.reader.refresh = true }
+    pair.second = !pair.second
+    pair.selected = s.reader.wanted.clone()
+    s.split = .Some(move pair)
+    record_split(mut s)
+    true
+}
+
+fn adjust_split(mut s: State, generation: u64, fraction: f32) {
+    if generation != s.generation || split_peer(s) is .None || s.menu != .Closed || !std.f32.is_finite(fraction) { return }
+    if std.mem.replace(mut s.split, .None) is .Some(pair) {
+        pair.fraction = std.num.clamp(fraction, 0.0, 1.0)
+        for i in 0..s.layouts.len() {
+            if s.layouts[i].workspace == pair.workspace && s.layouts[i].anchor == pair.anchor {
+                s.layouts[i].fraction = pair.fraction
+            }
+        }
+        s.split = .Some(move pair)
+    }
+}
+
+fn tile(mut s: State, generation: u64, action: TileAction, mut cmds: ui.Cmds<Msg>) {
+    if generation != s.generation || s.menu != .Closed || split_peer(s) is .None { return }
+    if action == .Actions || action == .OtherActions {
+        if action == .OtherActions && !focus_other(mut s, true) { return }
+        command_action(mut s, .Toggle, mut cmds)
+        if s.menu == .Commands { s.commands.filter("Split") }
+        return
+    }
+    if action == .Switch {
+        if !focus_other(mut s, true) { return }
+        if source_index(s) is .Some { cmds.focus(source_editor_id(s).child("input")) }
+        cmds.after(std.time.millis(0), .Poll)
+        return
+    }
+    if std.mem.replace(mut s.split, .None) is .Some(pair) {
+        if action == .Separate {
+            forget_split(mut s.layouts, pair.workspace, pair.selected)
+            leave_split(mut s)
+            return
+        }
+        if action == .Rotate {
+            pair.axis = if pair.axis == .Across { .Down } else { .Across }
+        } else {
+            pair.second = !pair.second
+            pair.fraction = 1.0 - pair.fraction
+        }
+        s.split = .Some(move pair)
+        record_split(mut s)
+    }
+}
+
+fn install_frame_split(mut s: State, frame: Frame, other: Reply) -> bool {
+    if !other.ok || other.document is .None || other.document_id.is_empty() || other.archived ||
+        !other.bot_scope.is_empty() || frame.page is .None || frame.preview || frame.models ||
+        frame.palette || frame.settings || frame.bots is .Some || frame.archive is .Some ||
+        frame.find is .Some || frame.go_to_line || !frame.draft.is_empty() || frame.tools ||
+        !frame.follow.is_empty() || frame.sidebar_drawer || frame.activity is .Some { return false }
+    let .Some(i) = s.workspace else { return false }
+    let workspace = s.navigation.workspaces[i].id.clone()
+    if !start_split(mut s, workspace, other.route, .Across) { return false }
+    s.reader.reply = .Some(other.clone())
+    accept_source(mut s)
+    source_index(s) is .Some && focus_other(mut s, false) && split_peer(s) is .Some
+}
+
+fn split_commands(s: State, mut items: Vec<CommandChoice>) {
+    let .Some(i) = s.workspace else { return }
+    if split_peer(s) is .Some && s.split is .Some(pair) {
+        let rotated = if pair.axis == .Across { "Stack Panes Vertically" } else { "Arrange Panes Side by Side" }
+        let rotation = if pair.axis == .Across { "rectangle.split.1x2" } else { "rectangle.split.2x1" }
+        items.push(CommandChoice {
+            group: "Split", title: "Focus Other Pane", glyph: "arrow.left.arrow.right", keys: "⌥⌘]"
+            target: .Arrange { action: .Switch }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+        })
+        items.push(CommandChoice {
+            group: "Split", title: "Swap Panes", glyph: "arrow.triangle.swap"
+            target: .Arrange { action: .Swap }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+        })
+        items.push(CommandChoice {
+            group: "Split", title: rotated, glyph: rotation
+            target: .Arrange { action: .Rotate }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+        })
+        items.push(CommandChoice {
+            group: "Split", title: "Move Panes to Separate Tabs", glyph: "rectangle.on.rectangle"
+            target: .Arrange { action: .Separate }, owner: pair.workspace.clone(), route: pair.peer.wanted.clone()
+        })
+        return
+    }
+    if !can_split(s) { return }
+    let .Some(active) = stable_pane(s) else { return }
+    let w = s.navigation.workspaces[i]
+    for j in 0..w.tabs.len() {
+        if !companion(w, active, j) || split_plan(s, w, w.tabs[j].id) is .Some { continue }
+        let file = w.tabs[j]
+        items.push(CommandChoice {
+            group: "Split", title: "Split Right with ${file.title}", glyph: "rectangle.split.2x1"
+            target: .Split { axis: .Across }, owner: w.id.clone(), route: file.id.clone(), detail: file.detail.clone()
+        })
+        items.push(CommandChoice {
+            group: "Split", title: "Split Below with ${file.title}", glyph: "rectangle.split.1x2"
+            target: .Split { axis: .Down }, owner: w.id.clone(), route: file.id.clone(), detail: file.detail.clone()
+        })
+    }
+}
+
+fn split_keys(s: State, mut v: ui.View<Msg>) {
+    if split_peer(s) is .None { return }
+    let mods = ui.Mods { cmd: true, opt: true }
+    v.key(.Char { ch: ']' }, mods, .Tile { generation: s.generation, action: .Switch })
+    v.key(.Char { ch: '[' }, mods, .Tile { generation: s.generation, action: .Switch })
+}

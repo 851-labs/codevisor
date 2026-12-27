@@ -100,7 +100,7 @@ test "opening chat Find does not displace a short prompt or cause a spurious mat
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     let .Some(after) = scene.rect_of(row) else { assert false; return }
     assert before.y == after.y && before.h == after.h
-    let .Some(bar) = scene.rect_of(content_id().child("main").child("messages").child("find").child("bar")) else { assert false; return }
+    let .Some(bar) = scene.rect_of(center_id().child("messages").child("find").child("bar")) else { assert false; return }
     assert bar.w == 340.0 && bar.h == 36.0 && bar.x == 654.0 && bar.y == 64.0
     assert find_status(s.find) == "No results" && find_presented(s, scene, "missing")
 }

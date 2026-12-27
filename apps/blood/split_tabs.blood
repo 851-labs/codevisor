@@ -1,0 +1,160 @@
+namespace codevisor
+
+struct SplitTab {
+    workspace: str
+    folder: str
+    anchor: str
+    companion: str
+    selected: str
+    axis: SplitAxis
+    fraction: f32
+    second: bool
+}
+
+fn SplitTab.contains(plan: SplitTab, route: str) -> bool {
+    route == plan.anchor || route == plan.companion
+}
+
+priv fn SplitTab.resolves(plan: SplitTab, w: Workspace) -> bool {
+    if plan.workspace != w.id || !plan.contains(plan.selected) || plan.anchor == plan.companion { return false }
+    let .Some(anchor) = split_index(w, plan.anchor) else { return false }
+    let .Some(other) = split_index(w, plan.companion) else { return false }
+    let .Some(j) = other.tab else { return false }
+    let peer = w.tabs[j]
+    peer.kind == "file" && peer.folder == plan.folder && split_tab(w, anchor) is .Some(tab) && tab.folder == plan.folder
+}
+
+fn split_plan(s: State, w: Workspace, route: str) -> Option<u64> {
+    for i in 0..s.layouts.len() {
+        let plan = s.layouts[i]
+        if plan.contains(route) && plan.resolves(w) { return .Some(i) }
+    }
+    .None
+}
+
+fn forget_split(mut plans: Vec<SplitTab>, workspace: str, route: str) {
+    let i = plans.len()
+    while i > 0 {
+        i -= 1
+        let p = plans[i]
+        if p.workspace == workspace && (route.is_empty() || p.contains(route)) {
+            let _ = plans.remove(i) catch { NotFound {} => return }
+        }
+    }
+}
+
+fn record_split(mut s: State) {
+    let .Some(pair) = s.split else { return }
+    let anchor = pair.anchor.clone()
+    let companion = if pair.anchor == pair.selected { pair.peer.wanted.clone() } else { pair.selected.clone() }
+    forget_split(mut s.layouts, pair.workspace, anchor)
+    forget_split(mut s.layouts, pair.workspace, companion)
+    if s.layouts.len() >= 64 { s.layouts.drop_front(1) }
+    s.layouts.push(SplitTab {
+        workspace: pair.workspace.clone(), folder: pair.folder.clone()
+        anchor: move anchor, companion: move companion, selected: pair.selected.clone()
+        axis: pair.axis, fraction: pair.fraction, second: pair.second
+    })
+}
+
+fn leave_split(mut s: State) {
+    s.split = .None
+    let pending = s.peer_load.pending
+    s.peer_load = Reader { pending, superseded: pending }
+}
+
+fn reopen_split(mut s: State) {
+    if s.bots || s.layouts.is_empty() || s.reader.wanted.is_empty() { return }
+    let .Some(i) = s.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    let .Some(index) = split_plan(s, w, s.reader.wanted) else { return }
+    let plan = s.layouts[index]
+    let active = s.reader.wanted
+    let other = if plan.anchor == active { plan.companion.clone() } else { plan.anchor.clone() }
+    let second = if plan.selected == active { plan.second } else { !plan.second }
+    s.split = .Some(PanePair {
+        workspace: w.id.clone(), folder: plan.folder.clone(), selected: active.clone()
+        anchor: plan.anchor.clone(), peer: Reader { wanted: move other }, activity: Activity {}
+        second, axis: plan.axis, fraction: plan.fraction
+    })
+    if split_peer(s) is .None { s.split = .None; return }
+    s.layouts[index].selected = active.clone()
+    s.layouts[index].second = second
+}
+
+@derive(Copy) struct TabSeat {
+    home: bool = false
+    tab: Option<u64> = .None
+    split: bool = false
+}
+
+fn tab_seats(s: State, i: u64, include_workspace: bool) -> Vec<TabSeat> {
+    let w = s.navigation.workspaces[i]
+    let rows = Vec.new<TabSeat>()
+    if w.home is .Some(home) {
+        if split_plan(s, w, home.id) is .Some(index) {
+            let current = split_index(w, s.layouts[index].selected) ?? Stop {}
+            rows.push(TabSeat { home: true, tab: current.tab, split: true })
+        } else { rows.push(TabSeat { home: true }) }
+    } else if include_workspace { rows.push(TabSeat { home: true }) }
+    for j in 0..w.tabs.len() {
+        let id = w.tabs[j].id
+        if split_plan(s, w, id) is .Some(index) {
+            let pair = s.layouts[index]
+            if pair.anchor != id { continue }
+            if split_index(w, pair.selected) is .Some(current) {
+                rows.push(TabSeat { tab: current.tab, split: true })
+            }
+        } else { rows.push(TabSeat { tab: .Some(j) }) }
+    }
+    move rows
+}
+
+fn pane_at(s: State, i: u64, step: Step) -> Option<Stop> {
+    let tabs = tab_seats(s, i, false)
+    let count = tabs.len()
+    if count == 0 { return .None }
+    let n = 0u64
+    if step is .Number { index } {
+        if index >= count { return .None }
+        n = index
+    } else if step is .Relative { next } {
+        let here = for j in 0..count {
+            if tabs[j].tab == s.tab { break j }
+        } else { 0u64 }
+        n = if next { (here + 1) % count } else { (here + count - 1) % count }
+    }
+    .Some(Stop { workspace: .Some(i), tab: tabs[n].tab })
+}
+
+fn read_companion(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !s.peer_load.pending {
+        let .Some(pair) = s.split else { return false }
+        if pair.peer.reply is .Some || split_peer(s) is .None || !resting_pair(s) { return false }
+        s.peer_load = Reader { wanted: pair.peer.wanted.clone() }
+    }
+    pump(mut s.peer_load, requests, replies, tick, mut cmds)
+    if s.peer_load.pending { return true }
+    let completed = std.mem.replace(mut s.peer_load, Reader {})
+    if completed.superseded { return false }
+    let .Some(other) = split_peer(s) else { return false }
+    let .Some(i) = other.workspace else { return false }
+    let .Some(pair) = std.mem.replace(mut s.split, .None) else { return false }
+    if completed.wanted == pair.peer.wanted && completed.reply is .Some(page) {
+        let w = s.navigation.workspaces[i]
+        let .Some(tab) = split_tab(w, other) else { return false }
+        if !page.ok || page.route != tab.id || page.archived || !page.bot_scope.is_empty() ||
+           (tab.kind == "file" && !accept_peer_document(mut s.sources, w, tab, page)) {
+            forget_split(mut s.layouts, pair.workspace, pair.selected)
+            return false
+        }
+        pair.peer = move completed
+    }
+    s.split = .Some(move pair)
+    false
+}
+
+priv fn resting_pair(s: State) -> bool {
+    !s.reader.pending && !s.reader.superseded && s.reader.reply is .Some(page) &&
+        page.ok && page.route == s.reader.wanted && !page.archived && page.bot_scope.is_empty()
+}

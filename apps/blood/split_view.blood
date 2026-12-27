@@ -1,0 +1,140 @@
+namespace codevisor
+
+const PANE_HEADER: f32 = 28.0
+
+fn pane_room(s: State, window: f32, passive: bool) -> f32 {
+    let height = ui.nonneg_f32(window - 52.0)
+    let .Some(pair) = s.split else { return height }
+    if pair.axis == .Across { return ui.nonneg_f32(height - PANE_HEADER) }
+    let size = split_size(.Down, pair.fraction, height)
+    ui.nonneg_f32((if pair.second != passive { size.second } else { size.first }) - PANE_HEADER)
+}
+
+fn split_layout(s: State, pair: PanePair, other: Stop, visible: bool, width: f32, height: f32, mut v: ui.View<Msg>) {
+    let .Some(i) = other.workspace else { return }
+    let w = s.navigation.workspaces[i]
+    let across = pair.axis == .Across
+    let length = if across { width } else { ui.nonneg_f32(height - 52.0) }
+    let size = split_size(pair.axis, pair.fraction, length)
+    let box = ui.Box { h: .Fill, gap: 1.0 }
+    let group = if across { v.open_row("panes", box) } else { v.open_col("panes", box) }
+    for n in 0..2u64 {
+        let active = (n == 1) == pair.second
+        let index = if active { Stop { tab: s.tab } } else { other }
+        let .Some(tab) = split_tab(w, index) else { continue }
+        let amount = if n == 0 { size.first } else { size.second }
+        let available = if across { amount } else { width }
+        let id = if active { "selected" } else { "peer" }
+        let clip = v.style(ui.Style { clip_children: true })
+        let pane = ui.Box { w: .Fixed(available), h: if across { .Fill } else { .Fixed(amount) }, align: .Center, style: clip }
+        v.col(id, pane) { mut v =>
+            pane_header(s, tab, available, active, mut v)
+            if active {
+                selected_pane(s, visible, available, height, mut v)
+            } else {
+                companion_pane(s, tab, pair, available, mut v)
+            }
+        }
+    }
+    v.end(move group)
+    split_grip(s.colors, s.generation, pair.axis, size, mut v)
+}
+
+priv fn pane_header(s: State, tab: Tab, width: f32, active: bool, mut v: ui.View<Msg>) {
+    let color = if active { s.colors.primary } else { s.colors.secondary_label }
+    let pad = ui.Insets.xy(8.0, 0.0)
+    let generation = s.generation
+    v.col("bar", ui.Box { h: .Fixed(PANE_HEADER) }) { mut v =>
+        v.row("title", ui.Box { h: .Fill, align: .Center, pad, gap: 4.0 }) { mut v =>
+            v.row("select", ui.Box { h: .Fill, gap: 7.0, align: .Center }) { mut v =>
+                if !active {
+                    v.on_click(.Tile { generation, action: .Switch })
+                    v.describe_click_label("Focus ${tab.title}")
+                }
+                if tab.kind == "file" {
+                    weighted_symbol(mut v, "document", "doc.richtext", 11.0, 18.0, 2, s.colors.secondary_label)
+                } else { tab_icon(tab, s, mut v) }
+                truncated(mut v, "label", tab.title, 11.5, ui.FACE_MEDIUM, ui.nonneg_f32(width - 75.0), color)
+            }
+            let button = IconButton {
+                title: "Pane actions", glyph: "ellipsis", width: 24.0, size: 22.0
+                face: 13.0, side: 16.0, weight: 3, color: s.colors.secondary_label
+            }
+            let action: TileAction = if active { .Actions } else { .OtherActions }
+            icon_button(mut v, "actions", button, .Tile { generation, action })
+        }
+        let rule = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
+        v.rect("divider", ui.Box { h: .Fixed(1.0), style: rule })
+    }
+}
+
+fn peer_id() -> ui.Id {
+    pane_group_id().child("peer").child("body").child("display")
+}
+
+fn peer_source(s: State, pair: PanePair, reply: Reply) -> Option<u64> {
+    if reply.route != pair.peer.wanted || reply.document_id.is_empty() { return .None }
+    for i in 0..s.sources.docs.len() {
+        let doc = s.sources.docs[i]
+        if doc.key == reply.document_id && doc.folder == pair.folder && doc.uses(pair.workspace, reply.route) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn companion_pane(s: State, tab: Tab, pair: PanePair, width: f32, mut v: ui.View<Msg>) {
+    let generation = s.generation
+    v.stack("body", ui.Box { h: .Fill }) { mut v =>
+        v.scope("display", |move _: Msg| -> Msg { .Tile { generation, action: .Switch } }) { mut v =>
+            if pair.peer.reply is .Some(page) && page.ok && page.route == tab.id {
+                if tab.kind == "file" {
+                    if peer_source(s, pair, page) is .Some(i) {
+                        let source = s.sources.docs[i].buffer.doc.to_str()
+                        document_body(s, tab, source, width, mut v, .Some(i))
+                    } else { reader_status(s.colors, "Text preview unavailable", mut v) }
+                } else {
+                    v.col("chat", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                        peer_chat(s, page, width, mut v)
+                    }
+                }
+            } else { reader_status(s.colors, if pair.peer.reply is .None { "Loading…" } else { "Pane unavailable" }, mut v) }
+        }
+        let tint = ui.Color.from_rgb(s.colors.surface, 0.30)
+        let style = v.style(ui.Style { bg: .Some(tint), blocks_input: true })
+        v.row("activate", ui.Box { h: .Fill, style }) { mut v =>
+            v.on_click(.Tile { generation, action: .Switch })
+            v.describe_click_label("Focus ${tab.title}")
+        }
+    }
+}
+
+fn pane_draft(s: State, route: str) -> Option<u64> {
+    if route == s.reader.wanted && s.active_draft is .Some(i) && i < s.drafts.len() && s.drafts[i].route == route {
+        return .Some(i)
+    }
+    let .Some(pair) = s.split else { return .None }
+    if pair.peer.wanted != route || split_peer(s) is .None { return .None }
+    for i in 0..s.drafts.len() {
+        let draft = s.drafts[i]
+        if draft.route == route && draft.bot_scope.is_empty() && draft.workspace == pair.workspace {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn visible_work(s: State) -> view Activity from { s } {
+    if s.split is .Some(pair) && viewing_file(s) { return pair.activity }
+    s.activity
+}
+
+priv fn peer_chat(s: State, page: Reply, width: f32, mut v: ui.View<Msg>) {
+    let pending = pane_draft(s, page.route) is .Some(i) && s.drafts[i].delivery is .Some
+    if !page.lines.is_empty() || pending || page.following {
+        history(mut v, page, width, s)
+    } else {
+        reader_status(s.colors, "No text to preview", mut v)
+    }
+    chat_dock(s, page, transcript_width(width), mut v)
+}

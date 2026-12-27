@@ -9,9 +9,10 @@ import {
   settingsTargets
 } from "../desktop/dev-settings.mjs"
 import { frameVariants } from "../desktop/dev-variants.mjs"
-import { frameActions, sharedFlags, showsUpdates } from "./frame-actions.mjs"
+import { frameActions, openFolder, sharedFlags, showsUpdates } from "./frame-actions.mjs"
 import { frameActivity, validateToolResult } from "./frame-activity.mjs"
 import { editorFrame, validateEditorCommand } from "./frame-find.mjs"
+import { splitFrame, validateSplit } from "./frame-split.mjs"
 import { openTab, selectedTab } from "./launch-tab.mjs"
 import { selectModel } from "./model-selection.mjs"
 import { imagePacket } from "./picture-wire.mjs"
@@ -24,6 +25,7 @@ export const frameOptions = {
   ...settingsOptions,
   worktree: { type: "boolean", multiple: true },
   tab: { type: "string" },
+  "split-with": { type: "string", multiple: true },
   harness: { type: "string" },
   model: { type: "string" },
   models: { type: "boolean" },
@@ -59,8 +61,13 @@ export const frameOptions = {
 
 const defaultSize = "1280x820"
 
-export function frameWorktree(values, tokens) {
+function validateFrameOptions(values, tokens) {
+  validateSplit(values, tokens)
   validateToolResult(values, tokens)
+}
+
+export function frameWorktree(values, tokens) {
+  validateFrameOptions(values, tokens)
   if (values.settings) {
     const { options } = framePlan(values)
     return { frame: options, reportUpdates: false }
@@ -202,13 +209,14 @@ async function panelDetails(frame, open, root) {
 }
 
 export async function frameData(values, navigation, open, input) {
-  validateToolResult(values)
+  validateFrameOptions(values)
   if (values.settings) {
     const display = settingsDisplay(values)
     const blank = { checkout: navigation?.checkout, workspaces: [], files: [], pages: [] }
     return { navigation: blank, ...display, settings: true, sidebar: false }
   }
   const frame = { navigation, ...frameDisplay(values), sidebar: !values["hide-sidebar"] }
+  if (values["split-with"]) return splitFrame(values, frame, open)
   if (values["find-stdin"] || values["go-to-line"])
     return editorFrame(values, frame, open, input ?? process.stdin)
 
@@ -354,11 +362,7 @@ export async function frameData(values, navigation, open, input) {
       throw new Error("The linked file is unavailable.")
   }
   if (values.info) await panelDetails(frame, open, tab.folder)
-  if (values.inspector) {
-    frame.folder = await open(tab.folder)
-    if (!frame.folder.ok || frame.folder.route !== tab.folder)
-      throw new Error("The checkout is unavailable")
-  }
+  if (values.inspector) frame.folder = await openFolder(tab.folder, open)
   return frame
 }
 
@@ -399,15 +403,15 @@ async function publishStaged(staged, verify) {
 }
 
 function renderPlan(values, client) {
-  validateToolResult(values)
+  validateFrameOptions(values)
   if (values.settings) return framePlan(values)
   if (values["find-stdin"] || values["go-to-line"]) validateEditorCommand(values)
   if (values.palette || values.rename || values.archive || values.updates) {
     const tabs = process.argv.slice(2).filter((arg) => /^--tab(?:=|$)/.test(arg))
     if (tabs.length > 1) throw new Error("Choose one --tab for this dialog.")
   }
-  if (values.worktree && !client.verify)
-    throw new Error("The worktree must be verified before saving.")
+  const unverified = values.worktree && typeof client?.verify !== "function"
+  if (unverified) throw new Error("The worktree must be verified before saving.")
   return { ...framePlan(values), open: client.open, verify: client.verify }
 }
 

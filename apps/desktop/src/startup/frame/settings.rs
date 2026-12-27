@@ -31,6 +31,7 @@ impl Frame {
                 && self.inspector_tab().is_none()
                 && self.tab.is_none()
                 && self.file.is_none()
+                && self.split_with.is_none()
                 && !self.preview
                 && !self.bots
                 && self.thread.is_none()

@@ -30,7 +30,7 @@ fn source_cursor(s: State, b: SourceBuffer, layout: SourceLayout, font: ui.Font,
 fn follow_editor(mut s: State, mut scene: ui.Scene<Msg>) -> bool {
     let .Some(i) = source_index(s) else { return false }
     let preview = previewing(s)
-    let port = if preview { content_id().child("main").child("document").child("preview-${s.reader.wanted}") }
+    let port = if preview { center_id().child("document").child("preview-${s.reader.wanted}") }
         else { source_port(s.reader.wanted, 0) }
     let .Some(area) = scene.rect_of(port) else { return false }
     let editor = port.child("editor")

@@ -14,6 +14,7 @@ import {
 import { basename, dirname, extname, join, resolve } from "node:path"
 import { isatty } from "node:tty"
 
+import { frameTarget, validateFrameIds } from "./dev-frame-target.mjs"
 import {
   frameEnvironment,
   parseFrameArgs,
@@ -38,6 +39,7 @@ const frameFlags = {
   rename: { type: "boolean" },
   thread: { type: "string", multiple: true },
   tab: { type: "string", multiple: true },
+  "split-with": { type: "string" },
   opening: { type: "boolean", multiple: true },
   attachment: { type: "string", multiple: true },
   lightbox: { type: "boolean", multiple: true },
@@ -79,6 +81,8 @@ export function frameOptions(args, server) {
 function worktreeFrame(flags, tokens, record) {
   const { tab: tabs, models, "find-stdin": find } = flags
   const values = { ...flags, tab: tabs?.at(-1) }
+  const split = flags["split-with"]
+  if (split !== undefined) validateSingleTab(flags, tokens, "--split-with", splitFlags)
   if (find) validateSingleTab(flags, tokens, "--find-stdin", findFlags)
   const line = flags["go-to-line"]
   if (line) validateSingleTab(flags, tokens, "--go-to-line", lineFlags)
@@ -97,7 +101,7 @@ function worktreeFrame(flags, tokens, record) {
   if (models && models.length !== 1) throw new Error("Use --models once.")
   if (models && tabs) throw new Error("--models requires New Chat and cannot be used with --tab.")
   const launch = newChatChoice(values)
-  const target = frameTarget(values.tab)
+  const target = frameTarget(values.tab, split)
   const { file } = target
   const draft = values["draft-stdin"]
   const attachment = draftImage(values, tabs)
@@ -113,16 +117,7 @@ function worktreeFrame(flags, tokens, record) {
   if (draft && (file !== undefined || values.preview)) {
     throw new Error("--draft-stdin requires New Chat or a chat tab.")
   }
-  for (const [option, id] of [
-    ["tab", target.archive ?? file ?? values.tab],
-    ["thread", thread],
-    ["project", values.project],
-    ["worked", values.worked]
-  ]) {
-    if (id !== undefined && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id)) {
-      throw new Error(`Expected a UUID for --${option}.`)
-    }
-  }
+  validateFrameIds(target, thread, values.project, values.worked)
   if (values.inspector && !values.tab) throw new Error("--inspector needs --tab.")
   if (values.preview && !file) throw new Error("Preview needs a Markdown file tab.")
   if (line && !file) throw new Error("--go-to-line requires a file tab.")
@@ -218,12 +213,6 @@ function settingsFrame(values) {
   }
 }
 
-function frameTarget(tab) {
-  if (tab?.startsWith("archive:")) return { archive: tab.slice("archive:".length) }
-  if (tab?.startsWith("file:")) return { file: tab.slice("file:".length) }
-  return { tab }
-}
-
 function worktreePort(origin) {
   if (typeof origin !== "string") throw new Error("Invalid worktree origin.")
   const match = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/.exec(origin)
@@ -252,6 +241,7 @@ const parameterPickerFlags = new Set([...newChatFlags, "parameters"])
 const projectPickerFlags = new Set([...newChatFlags, "projects"])
 const locationPickerFlags = new Set([...newChatFlags, "locations"])
 const archiveFlags = new Set(overlayFlags)
+const splitFlags = new Set([...overlayFlags, "split-with", "inspector"])
 const findFlags = new Set([...overlayFlags, "find-stdin"])
 const lineFlags = new Set([...overlayFlags, "go-to-line"])
 const renameFlags = new Set([...overlayFlags, "rename"])

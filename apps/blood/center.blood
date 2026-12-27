@@ -1,0 +1,47 @@
+namespace codevisor
+
+fn center_id() -> ui.Id {
+    pane_group_id().child("selected")
+}
+
+fn pane_group_id() -> ui.Id {
+    content_id().child("main").child("center").child("panes")
+}
+
+fn center(s: State, visible: bool, width: f32, height: f32, mut v: ui.View<Msg>) {
+    if !s.bots { header(s, visible, width, mut v) }
+    v.stack("center", ui.Box { h: .Fill }) { mut v =>
+        if s.split is .Some(pair) && split_peer(s) is .Some(other) {
+            split_layout(s, pair, other, visible, width, height, mut v)
+            return
+        }
+        v.row("panes", ui.Box { h: .Fill }) { mut v =>
+            v.col("selected", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                selected_pane(s, visible, width, height, mut v)
+            }
+        }
+    }
+}
+
+fn selected_pane(s: State, visible: bool, main_width: f32, height: f32, mut v: ui.View<Msg>) {
+    if s.bots {
+        bot_conversation(s, visible, main_width, mut v)
+    } else {
+        if s.workspace is .Some(index) {
+            if is_archive(s) {
+                archived_view(s, s.navigation.workspaces[index], main_width, mut v)
+            } else if s.tab is .Some(j) && viewing_file(s) {
+                if find_open(s) { file_find_bar(s, main_width, mut v) }
+                document_view(s, s.navigation.workspaces[index].tabs[j], main_width, mut v)
+            } else if s.tab is .Some(j) && s.reader.wanted.is_empty() {
+                pane_details(s.navigation.workspaces[index].tabs[j], s, main_width, mut v)
+            } else if s.reader.wanted.is_empty() {
+                workspace_view(s.colors, s.navigation.workspaces[index], mut v)
+            } else {
+                conversation(s, main_width, mut v)
+            }
+        } else {
+            launcher(s, main_width, height, mut v)
+        }
+    }
+}

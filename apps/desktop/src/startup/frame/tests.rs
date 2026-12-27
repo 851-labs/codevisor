@@ -6,6 +6,7 @@ mod parameters;
 mod project;
 mod rename;
 mod settings;
+mod split;
 mod variants;
 
 use super::*;

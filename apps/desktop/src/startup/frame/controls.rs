@@ -65,7 +65,7 @@ impl Frame {
     }
 
     pub(crate) fn uses_snapshot(&self) -> bool {
-        self.bots || self.archive.is_some()
+        self.bots || self.archive.is_some() || self.split_with.is_some()
     }
 
     pub(crate) fn wants_overlay(&self) -> bool {
@@ -102,6 +102,9 @@ impl Frame {
     }
 
     pub(super) fn validate_controls(&self) -> Result<()> {
+        if let Some(right) = self.split_with {
+            self.validate_split(right)?;
+        }
         if let Some(query) = &self.find {
             self.validate_find(query)?;
         }
@@ -157,6 +160,27 @@ impl Frame {
         }
         self.validate_bots()?;
         self.validate_panels()
+    }
+
+    fn validate_split(&self, right: uuid::Uuid) -> Result<()> {
+        let primary = self
+            .tab
+            .xor(self.file)
+            .context("--split-with requires one chat or file tab.")?;
+        ensure!(
+            primary != right,
+            "Choose distinct IDs for --tab and --split-with."
+        );
+        ensure!(
+            self.plain_content()
+                && !self.opens_desk_overlay()
+                && !self.bots
+                && self.archive.is_none()
+                && self.project.is_none()
+                && self.launch.is_none(),
+            "--split-with requires a plain local chat or source file without overlays."
+        );
+        Ok(())
     }
 
     fn validate_find(&self, query: &str) -> Result<()> {
@@ -225,7 +249,12 @@ impl Frame {
     }
 
     fn plain_view(&self) -> bool {
-        !self.code_controls()
+        self.plain_content() && !self.inspector
+    }
+
+    fn plain_content(&self) -> bool {
+        !self.wants_picker()
+            && !self.content_controls()
             && self.thread.is_none()
             && !self.has_draft()
             && !self.info
@@ -237,6 +266,10 @@ impl Frame {
     }
 
     fn other_code_controls(&self) -> bool {
+        self.inspector || self.content_controls()
+    }
+
+    fn content_controls(&self) -> bool {
         self.worked.is_some()
             || self.above_bottom != 0
             || self.tools
@@ -244,7 +277,6 @@ impl Frame {
             || self.opening
             || self.lightbox
             || self.preview
-            || self.inspector
     }
 
     fn validate_bots(&self) -> Result<()> {

@@ -1,0 +1,132 @@
+namespace codevisor
+
+@derive(Copy, Eq) enum SplitAxis { Across, Down }
+
+@derive(Copy) struct SplitSize {
+    first: f32
+    second: f32
+    fraction: f32
+    content: f32
+    minimum: f32
+}
+
+priv const SPLIT_LINE: f32 = 1.0
+priv const SPLIT_HIT: f32 = 13.0
+priv const SPLIT_INSET: f32 = (SPLIT_HIT - SPLIT_LINE) / 2.0
+priv const SPLIT_REACH: f32 = SPLIT_INSET + SPLIT_LINE
+priv const SPLIT_STEP: f32 = 16.0
+priv const SPLIT_MIN_WIDTH: f32 = 320.0
+priv const SPLIT_MIN_HEIGHT: f32 = 280.0
+
+fn split_size(axis: SplitAxis, fraction: f32, length: f32) -> SplitSize {
+    let content = ui.nonneg_f32(length - SPLIT_LINE)
+    let floor = if axis == .Across { SPLIT_MIN_WIDTH } else { SPLIT_MIN_HEIGHT }
+    let minimum = std.num.min(floor, content / 2.0)
+    let preferred = if std.f32.is_finite(fraction) { std.num.clamp(fraction, 0.0, 1.0) } else { 0.5f32 }
+    let first = std.num.clamp(preferred * content, minimum, content - minimum)
+    SplitSize { first, second: content - first, fraction: preferred, content, minimum }
+}
+
+fn split_grip(colors: Palette, generation: u64, axis: SplitAxis, size: SplitSize, mut v: ui.View<Msg>) {
+    let grip = SplitGrip { generation, axis, size }
+    let adjustable = size.content > size.minimum * 2.0
+    let inset = if adjustable { SPLIT_INSET } else { 0.0f32 }
+    let pad = axis.leading(size.first - inset)
+    let style = v.style(ui.Style { clip_children: true, direction: .LeftToRight })
+    v.stack_at("split-grip", generation, ui.Box { h: .Fill, pad, style }) { mut v =>
+        let hovered = adjustable && v.hover_within(v.scope_id())
+        let color = if hovered { colors.accent } else { colors.divider }
+        split_line(axis, inset, color, mut v)
+        if adjustable { grip.controls(mut v) }
+    }
+}
+
+@derive(Copy) priv struct SplitGrip {
+    generation: u64
+    axis: SplitAxis
+    size: SplitSize
+}
+
+priv fn SplitAxis.leading(axis: SplitAxis, offset: f32) -> ui.Insets {
+    if axis == .Across { ui.Insets { left: offset } } else { ui.Insets { top: offset } }
+}
+
+priv fn SplitAxis.band(axis: SplitAxis, length: f32) -> ui.Box {
+    if axis == .Across { ui.Box { w: .Fixed(length), h: .Fill } }
+    else { ui.Box { w: .Fill, h: .Fixed(length) } }
+}
+
+priv fn split_line(axis: SplitAxis, inset: f32, color: u32, mut v: ui.View<Msg>) {
+    v.stack("rule", ui.Box { h: .Fill, pad: axis.leading(inset) }) { mut v =>
+        v.decorative()
+        let style = v.style(ui.Style { bg: .Some(ink(color)) })
+        v.rect("line", axis.band(SPLIT_LINE).with_style(style))
+    }
+}
+
+priv fn SplitGrip.controls(grip: SplitGrip, mut v: ui.View<Msg>) {
+    let hit = grip.axis.band(SPLIT_HIT)
+    let length_key = std.f32.to_bits(grip.size.content).to_u64()
+    if grip.axis == .Across {
+        v.col_at("across", length_key, hit) { mut v =>
+            grip.action(false, "Move divider left", mut v)
+            grip.action(true, "Move divider right", mut v)
+        }
+    } else {
+        v.row_at("down", length_key, hit) { mut v =>
+            grip.action(false, "Move divider up", mut v)
+            grip.action(true, "Move divider down", mut v)
+        }
+    }
+}
+
+priv fn SplitGrip.action(grip: SplitGrip, increase: bool, title: str, mut v: ui.View<Msg>) {
+    let key = if increase { "increase" } else { "decrease" }
+    let target = v.scope_id().child(key).child("track")
+    let style = v.style(ui.Style { clip_children: true, focus_for: target })
+    let hit = ui.Box { h: .Fill, align: .End, style }
+    let group = if grip.axis == .Across { v.open_col(key, hit) } else { v.open_row(key, hit) }
+    grip.track(increase, title, mut v)
+    v.end(move group)
+}
+
+priv fn SplitGrip.track(grip: SplitGrip, increase: bool, title: str, mut v: ui.View<Msg>) {
+    let track = grip.axis.band(grip.size.first + SPLIT_REACH)
+    let clear = ui.Color.clear()
+    let style = v.style(ui.Style { pad: ui.Insets.zero(), color: .Some(clear), bg: .Some(clear), clip_children: true })
+    let step = if increase { SPLIT_STEP } else { -SPLIT_STEP }
+    v.button_box("track", title, track.w, track.h, style, grip.step(step))
+
+    let across = grip.axis == .Across
+    let pane = if across { "Left pane" } else { "Top pane" }
+    let percent = std.f32.round(grip.size.first / grip.size.content * 100.0).to_u64()
+    v.describe(0u8, "${pane} ${percent}%")
+    v.on_drag(|event| grip.drag(event))
+    v.on_key(if across { .Left } else { .Up }, ui.Mods {}, grip.step(-SPLIT_STEP))
+    v.on_key(if across { .Right } else { .Down }, ui.Mods {}, grip.step(SPLIT_STEP))
+}
+
+priv fn SplitGrip.step(grip: SplitGrip, delta: f32) -> Msg {
+    let fraction = grip.size.fraction_at(grip.size.first + delta)
+    .AdjustSplit { generation: grip.generation, fraction }
+}
+
+priv fn SplitGrip.drag(grip: SplitGrip, event: ui.DragEvent) -> Option<Msg> {
+    if event.kind == .Start || event.kind == .Cancel { return .None }
+    let across = grip.axis == .Across
+    let track_at_press = if across { event.rect.w } else { event.rect.h }
+    let delta = if across { event.dx } else { event.dy }
+    let edge = track_at_press + delta
+    if !std.f32.is_finite(edge) { return .None }
+    if edge == grip.size.first + SPLIT_REACH { return .None }
+
+    let fraction = grip.size.fraction_at(edge - SPLIT_REACH)
+    if fraction == grip.size.fraction { return .None }
+    .Some(.AdjustSplit { generation: grip.generation, fraction })
+}
+
+priv fn SplitSize.fraction_at(size: SplitSize, position: f32) -> f32 {
+    let first = std.num.clamp(position, size.minimum, size.content - size.minimum)
+    if first == size.first { return size.fraction }
+    first / size.content
+}

@@ -155,7 +155,7 @@ test "the selected bot portrait appears only when the sidebar is hidden" {
     let s = garden_state()
     let scene = ui.Scene.new<Msg>(1280.0, 820.0)
     let host = ui.FakeShell {}
-    let portrait = content_id().child("main").child("bot").child("portrait")
+    let portrait = center_id().child("bot").child("portrait")
     let _ = scene.step_with(s, mut host, ui.OutlineText {}, draw)
     assert scene.rect_of(portrait) is .None
     scene.input_with(mut s, .Key { key: .Char { ch: 'b' }, mods: ui.Mods { cmd: true } }, draw, on)
@@ -237,7 +237,7 @@ test "the thread title leaves the navigation controls clear and read-only thread
     let shell = ui.FakeShell {}
     let s = thread_state()
     bot_action(mut s, .OpenThread { route: "bot:a", id: "room" })
-    let base = content_id().child("main").child("bot")
+    let base = center_id().child("bot")
     let owner = Line { user: false, author: "Garden", text: "Hello", party: "owner" }
     let peer = Line { user: false, author: "Writer", text: "Hi", party: "peer" }
     let names = ["Garden & Writer with a really long title that will wrap", "Voice chat"]

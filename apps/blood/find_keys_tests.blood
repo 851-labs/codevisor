@@ -43,7 +43,7 @@ priv fn FindKeys.click_control(mut app: FindKeys, id: ui.Id) {
 }
 
 priv fn chat_find_bar_id() -> ui.Id {
-    content_id().child("main").child("messages").child("find").child("bar")
+    center_id().child("messages").child("find").child("bar")
 }
 
 priv fn file_actions_button() -> ui.Id {
@@ -198,7 +198,7 @@ test "Shift Tab from Find and Tab from Replace cycle between the two visible fie
     expect_find_focus(app, find_field(true))
     assert app.s.find.query.value == "red" && app.s.find.replacement.value == "blue"
 
-    let replace = content_id().child("main").child("find").child("rows").child("replacement").child("replace")
+    let replace = center_id().child("find").child("rows").child("replacement").child("replace")
     app.input(.Focus { id: replace })
     expect_find_focus(app, replace)
 }
@@ -250,7 +250,7 @@ test "Command Option F opens both file fields and Escape in Replace restores Fil
 
 test "the file disclosure toggles Replace but the read-only action cannot be activated" {
     let app = find_keys(find_file_fixture("red"))
-    let rows = content_id().child("main").child("find").child("rows")
+    let rows = center_id().child("find").child("rows")
     let disclosure = rows.child("query").child("disclosure").child("button")
     let replace = rows.child("replacement").child("replace")
     app.command('f')

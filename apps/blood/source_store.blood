@@ -168,3 +168,15 @@ fn source_changed(mut s: State, i: u64) {
         refresh_find(mut s, false)
     }
 }
+
+fn accept_peer_document(mut shelf: SourceShelf, w: Workspace, tab: Tab, page: Reply) -> bool {
+    if !page.ok || page.route != tab.id || !page.document_id.starts_with("document:") || page.document_version.is_empty() { return false }
+    let .Some(text) = page.document else { return false }
+    let interaction = std.mem.replace(mut shelf.interaction, SourceInteraction {})
+    let _ = record_source(mut shelf, w.id, tab, page, text)
+    shelf.interaction = move interaction
+    for doc in shelf.docs {
+        if doc.key == page.document_id && doc.folder == tab.folder && doc.uses(w.id, tab.id) { return true }
+    }
+    false
+}

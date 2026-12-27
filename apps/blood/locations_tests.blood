@@ -39,7 +39,7 @@ test "run locations follow the chip without moving the draft or clipping a long 
         let shell = ui.FakeShell {}
         let scene = ui.Scene.new<Msg>(size.w, size.h)
         picker_step(mut s, mut scene, mut shell)
-        let form = content_id().child("main").child("form")
+        let form = center_id().child("form")
         let before = scene.rect_of(form.child("card"))
         scene.input_with(mut s, .Activate { id: picker_anchor(.Locations) }, draw, on)
         picker_step(mut s, mut scene, mut shell)

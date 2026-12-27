@@ -140,6 +140,13 @@ priv fn run_command(mut s: State, item: CommandChoice, origin: ui.Id, mut cmds: 
         .Preview => toggle_preview(mut s, item.route)
         .Source { stamp, setting } => source_action(mut s, stamp, setting.action(), mut cmds)
         .Close => close_document(mut s, item.owner, item.route, mut cmds)
+        .Split { axis } => {
+            if start_split(mut s, item.owner, item.route, axis) { cmds.after(std.time.millis(0), .Poll) }
+        }
+        .Arrange { action } => {
+            let generation = s.generation
+            tile(mut s, generation, action, mut cmds)
+        }
         .Keep => keep_document(mut s, item.owner, item.route)
         .Mode { bots } => switch_mode(mut s, bots, mut cmds)
         .Adjacent { next } => navigate(mut s, .Relative { next }, mut cmds)

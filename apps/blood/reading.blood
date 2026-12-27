@@ -16,7 +16,7 @@ struct Reading {
 }
 
 fn history_id(route: str) -> ui.Id {
-    let main = content_id().child("main")
+    let main = center_id()
     let surface = if route.starts_with("bot:") { main.child("bot").child("body") } else { main }
     surface.child("messages").child("history-${route}")
 }
@@ -49,7 +49,7 @@ fn position(mut r: Reading, route: str, y: f32, bottom: f32) -> f32 {
 }
 
 fn follow_opening(mut reading: Reading, mut scene: ui.Scene<Msg>) -> bool {
-    let id = content_id().child("main").child("opening")
+    let id = center_id().child("opening")
     let .Some(port) = scene.rect_of(id) else { return false }
     let .Some(limits) = scene.scroll_range(port.x + port.w * 0.5, port.y + port.h * 0.5) else { return false }
     if limits.key != id.bits { return false }
@@ -140,7 +140,7 @@ fn follow_sidebar(mut reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> b
         "bot:${s.directory.selected}"
     } else if s.workspace is .Some(i) {
         let w = s.navigation.workspaces[i]
-        if !w.archived && s.tab is .Some(j) { w.tabs[j].id } else { w.id }
+        if !w.archived && s.tab is .Some(j) && s.tab != tab_seats(s, i, true)[0].tab { w.tabs[j].id } else { w.id }
     } else { "new" }
     let pinned = !s.bots && s.workspace is .Some(i) && has_pin(s.navigation.pinned, s.navigation.workspaces[i].id)
     if reading.sidebar == key && reading.pinned == pinned { return false }
@@ -189,12 +189,40 @@ fn draw_page(mut reading: Reading, mut s: State, mut scene: ui.Scene<Msg>, mut w
     let sidebar = follow_sidebar(mut reading, s, mut scene)
     let files = follow_tree(mut s, mut scene)
     let editor = follow_editor(mut s, mut scene)
+    let companion = follow_companion(reading, s, mut scene)
     let source = follow_source(mut s, mut scene)
     let ring = follow_find_ring(mut s, mut scene)
     let anchored = place_picker(mut s, mut scene)
-    if follow_history(mut reading, mut s, mut scene) || sidebar || files || editor || source || ring || anchored || selection {
+    if follow_history(mut reading, mut s, mut scene) || sidebar || files || editor || companion || source || ring || anchored || selection {
         kind = scene.step_host_with(s, mut window, draw)
     }
     if follow_commands(mut s, mut scene) || follow_model(mut s, mut scene) || follow_project(mut s, mut scene) { return scene.step_host_with(s, mut window, draw) }
     kind
+}
+
+fn follow_companion(reading: Reading, s: State, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(other) = split_peer(s) else { return false }
+    let .Some(i) = other.workspace else { return false }
+    let .Some(pair) = s.split else { return false }
+    let .Some(page) = pair.peer.reply else { return false }
+    let .Some(tab) = split_tab(s.navigation.workspaces[i], other) else { return false }
+    let chat = tab.kind == "chat"
+    let id = if chat { peer_id().child("chat").child("history-${tab.id}") }
+        else if tab.preview { peer_id().child("document").child("preview-${tab.id}") }
+        else { peer_id().child("document").child(tab.id) }
+    let .Some(port) = scene.rect_of(id) else { return false }
+    let .Some(bottom) = scroll_end(scene, id, port) else { return false }
+    let target = bottom
+    if chat {
+        for place in reading.pages {
+            if place.route == tab.id && place.offset < place.bottom - 1.0 { target = place.offset }
+        }
+    } else if peer_source(s, pair, page) is .Some(j) {
+        let doc = s.sources.docs[j]
+        target = if tab.preview { doc.preview_scroll } else { doc.scroll }
+    } else { return false }
+    let delta = std.num.clamp(target, 0.0, bottom) - scene.scroll_of(id)
+    if std.f32.abs(delta) < 0.5 || !scene.eph.scroll_by(id, delta, bottom, 0u64) { return false }
+    scene.invalidate()
+    true
 }

@@ -23,6 +23,8 @@ enum Msg {
     RefreshUpdates
     ArchiveWorkspace { id: str, generation: u64 }
     ToggleSidebar
+    AdjustSplit { generation: u64, fraction: f32 }
+    Tile { generation: u64, action: TileAction }
     ResizePanels { width: f32 }
     ToggleFiles
     ToggleDetails
@@ -128,6 +130,9 @@ struct State {
     files_panel: FilesPanel = FilesPanel {}
     workspace: Option<u64> = .None
     tab: Option<u64> = .None
+    layouts: Vec<SplitTab> = []
+    split: Option<PanePair> = .None
+    peer_load: Reader = Reader {}
     reader: Reader = Reader {}
     sources: SourceShelf = SourceShelf {}
     activity: Activity = Activity {}
@@ -228,6 +233,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 s.details_collapsed = !s.details_collapsed
             }
         }
+        .AdjustSplit { generation, fraction } => adjust_split(mut s, generation, fraction)
+        .Tile { generation, action } => tile(mut s, generation, action, mut cmds)
         .ResizePanels { width } => {
             resize_panels(mut s, width)
             if s.files_panel.visible && !s.files_panel.read.wanted.is_empty() {
@@ -399,27 +406,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
                 v.on_click(.HidePinWarning)
                 v.describe_click_label("${message}. Dismiss")
             }
-            if s.bots {
-                bot_conversation(s, visible, main_width, mut v)
-            } else {
-                header(s, visible, main_width, mut v)
-                if s.workspace is .Some(index) {
-                    if is_archive(s) {
-                        archived_view(s, s.navigation.workspaces[index], main_width, mut v)
-                    } else if s.tab is .Some(j) && viewing_file(s) {
-                        if find_open(s) { file_find_bar(s, main_width, mut v) }
-                        document_view(s, s.navigation.workspaces[index].tabs[j], main_width, mut v)
-                    } else if s.tab is .Some(j) && s.reader.wanted.is_empty() {
-                        pane_details(s.navigation.workspaces[index].tabs[j], s, main_width, mut v)
-                    } else if s.reader.wanted.is_empty() {
-                        workspace_view(s.colors, s.navigation.workspaces[index], mut v)
-                    } else {
-                        conversation(s, main_width, mut v)
-                    }
-                } else {
-                    launcher(s, main_width, height, mut v)
-                }
-            }
+            center(s, visible, main_width, height, mut v)
         }
         if inspector { files_panel(s, detail, mut v) }
     }
@@ -483,4 +470,11 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
         }
         0u8
     }
+}
+
+fn composition_blocks(m: Msg) -> bool {
+    if m is .Find { action, .. } { return !(action is .Edit) }
+    if m is .GoToLine { action, .. } { return !(action is .Edit) }
+    m is .Send || m is .Start || m is .Tile || m is .Navigate || m is .Compose || m is .Mode || m is .Bot ||
+    command_shortcut(m) || m is .ArchiveWorkspace || m is .ConfirmArchive || m is .Rename { action: .Save }
 }

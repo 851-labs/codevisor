@@ -171,6 +171,26 @@ fn preview(edge: Direction, cx: &Context<Desk>) -> Div {
 }
 
 impl Desk {
+    fn split_icon(&self, pane: &Pane, cx: &gpui::App) -> gpui::AnyElement {
+        let header = match pane.pane_type.as_str() {
+            "file" | "markdown" => Some(("doc.richtext", IconName::FileText)),
+            "browser" | "review" | "screen-sharing" | "simulator"
+                if !pane.provider_id.starts_with("plugin:") =>
+            {
+                Some(pane_symbol(&pane.pane_type))
+            }
+            "terminal" if pane.terminal_agent_status().is_none() => Some(pane_symbol("terminal")),
+            _ => None,
+        };
+        if let Some((symbol, fallback)) = header {
+            return system_icon(symbol, fallback, 14)
+                .points(11)
+                .weight(FontWeight::MEDIUM)
+                .into_any_element();
+        }
+        self.pane_icon(pane, 11., cx)
+    }
+
     pub(super) fn split_header(
         &self,
         pane: &Pane,
@@ -235,16 +255,21 @@ impl Desk {
                             .flex_none()
                             .justify_center()
                             .text_color(cx.theme().muted_foreground)
-                            .child(self.pane_icon(pane, 12., cx)),
+                            .child(self.split_icon(pane, cx)),
                     )
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(px(11.5))
+                            .line_height(px(14.))
                             .font_weight(FontWeight::MEDIUM)
-                            .when(!focused, |d| d.text_color(cx.theme().muted_foreground))
+                            .text_color(if focused {
+                                desktop_ui::material::label(cx)
+                            } else {
+                                cx.theme().muted_foreground
+                            })
                             .child(title),
                     ),
             )
