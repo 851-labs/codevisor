@@ -74,7 +74,7 @@ private struct AgentChatTitleButton: View {
       }
       .lineLimit(1)
       .padding(.horizontal, 14)
-      .frame(maxWidth: maximumWidth, minHeight: Self.height, alignment: .leading)
+      .frame(minWidth: maximumWidth, maxWidth: maximumWidth, minHeight: Self.height, alignment: .leading)
       .contentShape(.capsule)
       .glassEffect(.regular.interactive(), in: .capsule)
     }
