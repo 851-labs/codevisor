@@ -1,0 +1,153 @@
+namespace codevisor
+
+@derive(Copy) struct SidebarPulse {
+    pending: bool = false
+    reduced: bool = false
+    frame: u64 = 0
+    last: u64 = 0
+    painted_ms: i64 = 0
+    due: u64 = 0
+}
+
+@derive(std.Json) struct TabMark {
+    id: str
+    mark: str = ""
+    detail: str = ""
+}
+
+@derive(std.Json) struct WorkspaceMarks {
+    id: str
+    mark: str = ""
+    home: str = ""
+    status: str = ""
+    working_since_ms: i64 = 0
+    tabs: Vec<TabMark> = []
+}
+
+priv fn install_marks(mut w: Workspace, marks: WorkspaceMarks) -> bool {
+    let changed = w.mark != marks.mark || w.status != marks.status || w.working_since_ms != marks.working_since_ms
+    if changed {
+        w.mark = marks.mark.clone()
+        w.status = marks.status.clone()
+        w.working_since_ms = marks.working_since_ms
+    }
+    if w.home is .Some(home) && home.mark != marks.home {
+        let newest = home.clone()
+        newest.mark = marks.home.clone()
+        w.home = .Some(move newest)
+        changed = true
+    }
+    for i in 0..w.tabs.len() {
+        if w.tabs[i].kind == "chat" {
+            let next = for tab in marks.tabs {
+                if tab.id == w.tabs[i].id { break tab.mark.clone() }
+            } else { "" }
+            if next != w.tabs[i].mark {
+                w.tabs[i].mark = move next
+                changed = true
+            }
+        } else if w.tabs[i].kind == "terminal" {
+            let next = for tab in marks.tabs {
+                if tab.id == w.tabs[i].id { break tab.detail.clone() }
+            } else { "" }
+            if next != w.tabs[i].detail {
+                w.tabs[i].detail = move next
+                changed = true
+            }
+        }
+    }
+    changed
+}
+
+priv fn refresh_marks(mut nav: Navigation, rows: Vec<WorkspaceMarks>) -> bool {
+    let changed = false
+    let empty = WorkspaceMarks { id: "" }
+    for i in 0..nav.workspaces.len() {
+        let index: Option<u64> = for j in 0..rows.len() {
+            if nav.workspaces[i].id == rows[j].id { break .Some(j) }
+        } else { .None }
+        if index is .Some(j) {
+            if install_marks(mut nav.workspaces[i], rows[j]) { changed = true }
+        } else if install_marks(mut nav.workspaces[i], empty) { changed = true }
+    }
+    changed
+}
+
+priv fn sidebar_in_use(s: State) -> bool {
+    !s.bots && (s.drawer == .Sidebar || (s.sidebar && !s.compact_sidebar))
+}
+
+priv fn terminal_open(s: State) -> bool {
+    if s.bots { return false }
+    let .Some(i) = s.workspace else { return false }
+    let .Some(j) = s.tab else { return false }
+    s.navigation.workspaces[i].tabs[j].kind == "terminal"
+}
+
+priv fn redraw_activity(s: State, before: i64, animate: bool) -> bool {
+    if animate && terminal_open(s) {
+        if s.workspace is .Some(i) && s.tab is .Some(j) && s.navigation.workspaces[i].tabs[j].detail == "working" { return true }
+    }
+    if !sidebar_in_use(s) { return false }
+    for i in 0..s.navigation.workspaces.len() {
+        let visible = workspace_rows(s, i)
+        if !visible.visible { continue }
+        let w = s.navigation.workspaces[i]
+        if animate && w.mark == "working" { return true }
+        if w.working_since_ms > 0 && status_text(w, before) != status_text(w, s.navigation.observed_ms) { return true }
+        if !animate { continue }
+        for j in 0..w.tabs.len() {
+            if !visible.shows(j) { continue }
+            if w.tabs[j].mark == "working" || (w.tabs[j].kind == "terminal" && w.tabs[j].detail == "working") { return true }
+        }
+    }
+    false
+}
+
+priv fn ready_for_sidebar(s: State) -> bool {
+    !s.reader.pending && !s.activity.read.pending && !s.files_panel.read.pending &&
+        !s.attachments.pending && s.lightbox.pending is .None && !exporting(s) && !changing_harness(s) &&
+        s.favorite is .None && s.flight is .None && !busy_start(s)
+}
+
+fn sidebar_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, now: u64) -> bool {
+    let before = s.navigation.observed_ms
+    let first = s.pulse.last == 0
+    let tick = now / 125 != s.pulse.last / 125
+    if first { s.pulse.due = now + 3000 }
+    if !first && now >= s.pulse.last && before > 0 {
+        s.navigation.observed_ms += (now - s.pulse.last).to_i64()
+    }
+    s.pulse.last = now
+    let changed = false
+    let corrected = false
+    if s.pulse.pending {
+        if replies.try_recv() is .Ok(reply) {
+            s.pulse.pending = false
+            if reply.route != "@sidebar" || !reply.ok {
+                s.pulse.due = now + 10000
+                changed = refresh_marks(mut s.navigation, [])
+            } else if reply.waiting {
+                s.pulse.due = now + 160
+            } else {
+                s.pulse.due = now + 3000
+                if reply.observed_ms > 0 {
+                    corrected = true
+                    s.navigation.observed_ms = reply.observed_ms
+                }
+                if !reply.unchanged { changed = refresh_marks(mut s.navigation, reply.sidebar) }
+            }
+        }
+    } else if now >= s.pulse.due && !s.navigation.workspaces.is_empty() &&
+            (sidebar_in_use(s) || terminal_open(s)) && ready_for_sidebar(s) {
+        s.pulse.pending = requests.try_send("@sidebar") is .Ok
+        if !s.pulse.pending { s.pulse.due = now + 1000 }
+    }
+    let frame = if s.pulse.reduced { 0u64 } else { (now / 125) % 10 }
+    let animate = frame != s.pulse.frame
+    s.pulse.frame = frame
+    if !changed && !tick && !animate && !corrected { return false }
+    let redraw = changed || redraw_activity(s, s.pulse.painted_ms, animate)
+    s.pulse.painted_ms = s.navigation.observed_ms
+    redraw
+}

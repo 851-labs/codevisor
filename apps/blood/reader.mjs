@@ -99,6 +99,7 @@ export async function runReader(
         continue
       }
       if (
+        route !== "@sidebar" &&
         route !== "@models" &&
         route !== "@harnesses" &&
         route !== "@harness-refresh" &&

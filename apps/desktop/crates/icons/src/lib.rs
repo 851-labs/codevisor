@@ -173,6 +173,23 @@ pub fn harness(id: &str, size: f32) -> Icon {
     Symbol::lookup("harness", id, IconName::Sparkles).icon(size)
 }
 
+fn chat_symbol(id: &str) -> Symbol {
+    match Symbol::lookup("harness", id, IconName::MessageSquare) {
+        Symbol::Named(fallback) => Symbol::System("bubble.and.pencil", fallback),
+        art => art,
+    }
+}
+
+pub fn chat(id: &str) -> AnyElement {
+    match chat_symbol(id) {
+        Symbol::System(name, fallback) => desktop_ui::system_icon(name, fallback, 18)
+            .points(13)
+            .natural_size()
+            .into_any_element(),
+        art => art.icon(15.).into_any_element(),
+    }
+}
+
 pub fn sandbox_vendor(id: &str) -> Symbol {
     let name = match id {
         "tart-orchard" => "tart",
@@ -184,6 +201,17 @@ pub fn sandbox_vendor(id: &str) -> Symbol {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_tabs_fall_back_to_a_conversation_glyph_for_unknown_harnesses() {
+        assert!(matches!(chat_symbol("codex"), Symbol::Template(_)));
+        for id in ["", "future-harness"] {
+            assert_eq!(
+                chat_symbol(id),
+                Symbol::System("bubble.and.pencil", IconName::MessageSquare)
+            );
+        }
+    }
 
     #[test]
     fn machines_retain_their_distinct_system_symbols_with_portable_fallbacks() {

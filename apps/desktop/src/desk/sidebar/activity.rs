@@ -15,7 +15,47 @@ pub(in crate::desk) enum WorkspaceActivity<'a> {
     Empty,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum LeadingIcon<'a> {
+    Symbol(Status),
+    Indicator(AgentPaneStatus),
+    Harness(&'a str),
+    WorkingTerminal,
+    Workspace,
+}
+
+impl<'a> LeadingIcon<'a> {
+    fn chat(chat: &'a Session, status: Option<Status>) -> Self {
+        let quiet = !chat.is_detached
+            && chat.created_by_agent_id.is_some()
+            && chat.created_by_agent_machine_id.is_some();
+        let unread = !quiet && chat.unread_count > 0;
+        if let Some(status) = status
+            && status.replaces_leading_icon(unread)
+        {
+            return Self::Symbol(status);
+        }
+
+        let indicator = if quiet { None } else { chat.pane_status() };
+        match indicator {
+            Some(AgentPaneStatus::Unread) | None if status.is_some_and(Status::is_animated) => {
+                Self::Indicator(AgentPaneStatus::Working)
+            }
+            Some(indicator) => Self::Indicator(indicator),
+            None => Self::Harness(&chat.harness_id),
+        }
+    }
+}
+
 impl<'a> WorkspaceActivity<'a> {
+    pub(super) fn leading_icon(self, status: Option<Status>) -> LeadingIcon<'a> {
+        match self {
+            Self::Chat(chat) => LeadingIcon::chat(chat, status),
+            Self::WorkingTerminal => LeadingIcon::WorkingTerminal,
+            Self::Empty => LeadingIcon::Workspace,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn state(self) -> Option<&'a str> {
         match self {

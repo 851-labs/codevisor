@@ -2,6 +2,7 @@ namespace codevisor
 
 extern service SystemAppearance {
     fn scale(host: u64) -> f32 = "codevisor_backing_scale"
+    fn reduce_motion() -> u64 = "codevisor_reduce_motion"
     fn dark() -> u64 = "codevisor_dark_appearance"
     fn folder(mut pixels: [u8]) -> u64 = "codevisor_folder_icon"
     fn symbol(name: [u8], points: f32, weight: u64, size: u64, scale: u64, mut rgba: [u8]) -> u64 = "codevisor_symbol_icon"

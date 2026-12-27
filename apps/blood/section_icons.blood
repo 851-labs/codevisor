@@ -41,6 +41,11 @@ fn SectionIcons.current(icons: SectionIcons, scale: u64, dark: bool) -> bool {
     icons.scale == scale && icons.dark == dark
 }
 
+fn prepare_panel_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
+    let machine = prepare_machine_icon(mut s, mut window)
+    prepare_section_icons(mut s, mut window) || machine
+}
+
 fn prepare_section_icons(mut s: State, mut window: ui.Window) -> bool needs { ui.WindowHost, SystemAppearance } {
     if !s.files_panel.visible { return false }
     let scale = if s.density > 1.0 { 2u64 } else { 1u64 }

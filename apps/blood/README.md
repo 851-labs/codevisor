@@ -63,7 +63,9 @@ In the model picker, click the star beside a model or highlight it and press Com
 
 Use Option-Return or Shift-Return to insert a line break. The composer wraps text and grows to show up to fourteen lines. Command-A selects the entire draft. Copy, cut, paste, undo and redo work across lines. The draft limit is 64 KiB of UTF-8 text.
 
-Browser and terminal tabs show a snapshot from launch. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
+While the sidebar is visible, Blood checks the worktree event cursor every three seconds. When it changes, Blood refreshes activity for the same workspaces and tabs. Working time uses the server’s turn start. With Reduce Motion enabled the activity glyph stays still. Reading these indicators does not mark a conversation as read.
+
+Browser and terminal titles come from the launch snapshot. Terminal activity also refreshes while the terminal tab is selected. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
 Editing files, image markup, full Markdown and tool rendering, interactive bot pages, web browsing, terminal input, continuous synchronization and most settings are still missing.
 

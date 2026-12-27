@@ -7,6 +7,7 @@ namespace codevisor
     harness: str = ""
     kind: str = "chat"
     detail: str = ""
+    mark: str = ""
     art: u64 = 0
     model_file: bool = false
     format: str = ""
@@ -19,12 +20,16 @@ namespace codevisor
     name: str
     project: str
     handle: str = ""
+    status: str = ""
+    mark: str = ""
+    working_since_ms: i64 = 0
     heading: str = ""
     section: str = ""
     home: Option<Tab> = .None
     tabs: Vec<Tab> = []
 }
 @derive(std.Json) struct Navigation {
+    observed_ms: i64 = 0
     artwork: Vec<Vec<u8>> = []
     harnesses: Vec<str> = []
     files: Vec<Vec<u8>> = []
@@ -139,14 +144,20 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
             let room: f32 = if badge { 182.0 } else { 205.0 }
             v.row(s.navigation.workspaces[i].id, ui.Box { h: .Fixed(41.0), gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
                 v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .None })
-                describe_choice(mut v, s.navigation.workspaces[i].name, current)
+                let w = s.navigation.workspaces[i]
+                let status = status_text(w, s.navigation.observed_ms)
+                describe_workspace_row(mut v, w.name, status, w.mark, current)
                 workspace_icon(s, i, mut v)
                 v.col("detail", ui.Box { gap: 2.0 }) { mut v =>
                     compact(mut v, "name", s.navigation.workspaces[i].name, 13.0, ui.FACE_REGULAR, room, s.colors.label)
-                    truncated(mut v, "project", subtitle(s.navigation.workspaces[i]), 10.0, ui.FACE_MEDIUM, room, s.colors.secondary_label)
+                    workspace_subtitle(s.colors, w, status, room, mut v)
                 }
                 if badge {
-                    weighted_symbol(mut v, "machine", s.navigation.symbol, 14.0, 16.0, 1, s.colors.subtitle)
+                    if s.machine_icon.image.is_none() {
+                        symbol(mut v, "machine", s.navigation.symbol, 12.0, 16.0, s.colors.subtitle)
+                    } else {
+                        v.image("machine", ui.Size { w: 16.0, h: 16.0 }, s.machine_icon.image)
+                    }
                     v.describe_image("On ${s.navigation.machine}")
                 }
             }
@@ -157,17 +168,14 @@ fn workspace_list(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-fn subtitle(w: Workspace) -> str {
-    if w.handle.is_empty() || w.handle == w.project { return w.project.clone() }
-    "${w.project} · ${w.handle}"
-}
-
 fn workspace_icon(s: State, i: u64, mut v: ui.View<Msg>) {
-    if s.navigation.workspaces[i].home is .Some(home) {
-        tab_icon(home, s, mut v)
+    let w = s.navigation.workspaces[i]
+    if indicator(s, w.mark, mut v) { return }
+    if w.home is .Some(home) {
+        chat_icon(home, s, mut v)
         return
     }
-    symbol(mut v, "workspace", "square.grid.2x2", 13.0, 18.0, s.colors.subtitle)
+    symbol(mut v, "workspace", "square.grid.2x2.fill", 13.0, 18.0, s.colors.subtitle)
 }
 
 fn project_item(colors: Palette, mut v: ui.View<Msg>, key: str, title: str, index: Option<u64>, selected: bool) {
@@ -197,7 +205,7 @@ priv fn sidebar_tab(s: State, i: u64, j: u64, mut v: ui.View<Msg>) {
     let close = tab.kind == "file" && v.hover_within(v.scope_id().child(tab.id))
     v.row(tab.id, ui.Box { h: .Fixed(28.0), pad: ui.Insets { left: 8.0 } }) { mut v =>
         v.on_click(.Workspace { id: s.navigation.workspaces[i].id.clone(), tab: .Some(tab.id.clone()) })
-        describe_choice(mut v, tab.title, current)
+        describe_workspace_row(mut v, tab.title, "", tab_mark(tab), current)
         v.row("tab", ui.Box { h: .Fill, gap: 7.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: active }) { mut v =>
             tab_icon(tab, s, mut v)
             let face = if tab.temporary { s.typefaces.italic } else { ui.FACE_REGULAR }

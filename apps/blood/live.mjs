@@ -12,6 +12,7 @@ export function liveActions({
   sections,
   projectNavigation,
   verifyTab,
+  sidebar,
   catalog,
   files,
   get,
@@ -69,6 +70,7 @@ export function liveActions({
       routes.set(route.id, route)
       inspector.register([entry], routes)
       listed.add(workspace.id)
+      sidebar?.register(entry, listing)
       return { route, workspace: entry, before: order[index + 1]?.id }
     }
   })

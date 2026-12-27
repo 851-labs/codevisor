@@ -40,6 +40,9 @@ namespace codevisor
     harnesses: Vec<HarnessStatus> = []
     enabled: Option<bool> = .None
     revision: str = ""
+    observed_ms: i64 = 0
+    sidebar: Vec<WorkspaceMarks> = []
+    unchanged: bool = false
     waiting: bool = false
     entries: Vec<Tab> = []
     links: Vec<FileLink> = []
@@ -104,6 +107,10 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if s.pulse.pending {
+        cmds.after(std.time.millis(32), .Poll)
+        return
+    }
     if exporting(s) && export_tick(mut s, requests, replies, tick, mut cmds) { return }
     if s.lightbox.pending is .Some && picture_tick(mut s, requests, replies, tick, mut cmds) { return }
     if s.attachments.pending {
@@ -289,11 +296,16 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             pick_files(mut state)
             scene.invalidate()
         }
-        if state.automatic_appearance && ui.WindowHost.now_ns() >= next_appearance {
-            next_appearance = ui.WindowHost.now_ns() + 500000000u64
-            apply_appearance(mut state, mut scene, mut window, SystemAppearance.dark() == 1)
+        let now = ui.WindowHost.now_ns()
+        if now >= next_appearance {
+            next_appearance = now + 500000000u64
+            state.pulse.reduced = SystemAppearance.reduce_motion() == 1
+            if state.automatic_appearance {
+                apply_appearance(mut state, mut scene, mut window, SystemAppearance.dark() == 1)
+            }
         }
-        if prepare_section_icons(mut state, mut window) { scene.invalidate() }
+        if live && sidebar_tick(mut state, requests, replies, now / 1000000) { scene.invalidate() }
+        if prepare_panel_icons(mut state, mut window) { scene.invalidate() }
         let kind = draw_page(mut reading, mut state, mut scene, mut window)
         let active = scene.wants_frame()
         if !(kind is ui.engine.FrameKind.Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {

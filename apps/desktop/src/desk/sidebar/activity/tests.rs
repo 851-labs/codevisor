@@ -1,4 +1,13 @@
-use super::{ActivityIndex, Navigation, Session, WorkspaceActivity};
+use super::{
+    ActivityIndex,
+    LeadingIcon::{self, Harness, Indicator, Symbol},
+    Navigation, Session, Status, StatusIndex, WorkspaceActivity,
+};
+use desktop_core::navigation::{
+    ActionRequiredKind,
+    AgentPaneStatus::{Error, Unread, Working},
+    TurnFailure,
+};
 use serde_json::{from_value, json};
 
 fn fixture() -> Navigation {
@@ -36,6 +45,117 @@ fn add_tab(nav: &mut Navigation, id: &str, server: Option<&str>) {
 
 fn activity(nav: &Navigation) -> WorkspaceActivity<'_> {
     ActivityIndex::new(nav).resolve(&nav.workspaces[0], false, |_, _| None)
+}
+
+fn presentation(session: &Session) -> (Option<Status>, LeadingIcon<'_>) {
+    let activity = WorkspaceActivity::Chat(session);
+    let status = StatusIndex::default().resolve(activity);
+    (status, activity.leading_icon(status))
+}
+
+#[test]
+fn waiting_for_user_needs_an_actual_request_before_replacing_the_chat_icon() {
+    let mut session = chat("main", "host", "abc", "waitingForUser");
+    session.action_required_kind = Some(ActionRequiredKind::Approval);
+    assert_eq!(presentation(&session), (None, Harness("test")));
+
+    session.has_unread_error = true;
+    session.action_required = true;
+    for (kind, status) in [
+        (ActionRequiredKind::Approval, Status::Approval),
+        (ActionRequiredKind::Question, Status::Input),
+    ] {
+        session.action_required_kind = Some(kind);
+        assert_eq!(presentation(&session), (Some(status), Symbol(status)));
+    }
+}
+
+#[test]
+fn unread_errors_use_a_dot_until_a_known_turn_failure_replaces_it() {
+    let mut session = chat("main", "host", "abc", "errored");
+    assert_eq!(presentation(&session), (None, Harness("test")));
+
+    session.has_unread_error = true;
+    assert_eq!(presentation(&session), (None, Indicator(Error)));
+    session.unread_count = 1;
+    session.last_turn_failure = Some(TurnFailure::Unknown);
+    assert_eq!(presentation(&session), (None, Indicator(Error)));
+
+    for (failure, status) in [
+        (TurnFailure::Error, Status::Failed),
+        (TurnFailure::UsageLimit, Status::Limited),
+    ] {
+        session.last_turn_failure = Some(failure);
+        assert_eq!(presentation(&session), (Some(status), Symbol(status)));
+    }
+}
+
+#[test]
+fn unread_count_controls_the_dot_even_when_the_sidebar_state_disagrees() {
+    let mut session = chat("main", "host", "abc", "unread");
+    assert_eq!(presentation(&session), (None, Harness("test")));
+
+    session.sidebar_state = "idle".into();
+    session.unread_count = 2;
+    assert_eq!(presentation(&session), (None, Indicator(Unread)));
+}
+
+#[test]
+fn waiting_yields_only_to_a_visible_unread_count() {
+    let mut session = chat("main", "host", "abc", "unread");
+    for (count, error, expected) in [
+        (0, false, Symbol(Status::Waiting)),
+        (0, true, Symbol(Status::Waiting)),
+        (1, false, Indicator(Unread)),
+        (1, true, Indicator(Error)),
+    ] {
+        session.unread_count = count;
+        session.has_unread_error = error;
+        let activity = WorkspaceActivity::Chat(&session);
+        assert_eq!(activity.leading_icon(Some(Status::Waiting)), expected);
+    }
+}
+
+#[test]
+fn setup_takes_priority_over_new_messages_but_keeps_the_unread_error_dot() {
+    let mut session = chat("main", "host", "abc", "idle");
+    session.unread_count = 1;
+    for (error, expected) in [(false, Working), (true, Error)] {
+        session.has_unread_error = error;
+        let activity = WorkspaceActivity::Chat(&session);
+        assert_eq!(
+            activity.leading_icon(Some(Status::SettingUp)),
+            Indicator(expected)
+        );
+    }
+}
+
+#[test]
+fn quiet_children_keep_work_visible_but_suppress_unread_indicators_until_detached() {
+    let mut session = chat("helper", "host", "abc", "inProgress");
+    session.created_by_agent_id = Some("main".into());
+    session.created_by_agent_machine_id = Some("host".into());
+    session.has_unread_error = true;
+    session.unread_count = 1;
+    assert_eq!(
+        presentation(&session),
+        (Some(Status::Working(None)), Indicator(Working))
+    );
+
+    session.sandbox_suspended = true;
+    assert_eq!(presentation(&session), (None, Harness("test")));
+    assert_eq!(
+        WorkspaceActivity::Chat(&session).leading_icon(Some(Status::Waiting)),
+        Symbol(Status::Waiting)
+    );
+
+    session.is_detached = true;
+    assert_eq!(presentation(&session), (None, Indicator(Error)));
+    session.sandbox_suspended = false;
+    assert_eq!(
+        presentation(&session),
+        (Some(Status::Working(None)), Indicator(Error))
+    );
 }
 
 #[test]

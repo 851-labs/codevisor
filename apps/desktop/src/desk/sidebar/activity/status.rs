@@ -31,6 +31,17 @@ impl Status {
             Self::Limited => "Usage Limit",
         }
     }
+
+    pub(super) fn is_animated(self) -> bool {
+        matches!(self, Self::Working(_) | Self::SettingUp)
+    }
+
+    pub(super) fn replaces_leading_icon(self, unread: bool) -> bool {
+        match self {
+            Self::Waiting => !unread,
+            _ => !self.is_animated(),
+        }
+    }
 }
 
 type Chats<'a> = HashSet<(&'a str, Cow<'a, str>)>;
@@ -112,7 +123,7 @@ impl<'a> StatusIndex<'a> {
         if chat.pending_plan_approval {
             return Some(Status::Approval);
         }
-        if chat.action_required || chat.sidebar_state == "waitingForUser" {
+        if chat.action_required {
             return Some(match chat.action_required_kind {
                 Some(ActionRequiredKind::Approval | ActionRequiredKind::PlanApproval) => {
                     Status::Approval
@@ -141,8 +152,7 @@ impl<'a> StatusIndex<'a> {
         match chat.last_turn_failure {
             Some(TurnFailure::UsageLimit) => Some(Status::Limited),
             Some(TurnFailure::Error) => Some(Status::Failed),
-            _ if chat.has_unread_error || chat.sidebar_state == "errored" => Some(Status::Failed),
-            _ => None,
+            Some(TurnFailure::Unknown) | None => None,
         }
     }
 }

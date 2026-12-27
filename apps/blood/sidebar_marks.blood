@@ -1,0 +1,123 @@
+namespace codevisor
+
+fn status_title(value: str) -> str {
+    if value == "input" { return "Needs Input" }
+    if value == "approval" { return "Needs Approval" }
+    if value == "working" { return "Working" }
+    if value == "waiting" { return "Waiting" }
+    if value == "failed" { return "Failed" }
+    if value == "limited" { return "Usage Limit" }
+    ""
+}
+
+fn status_text(w: Workspace, now: i64) -> str {
+    let title = status_title(w.status)
+    if w.status != "working" || w.working_since_ms <= 0 || now <= 0 { return move title }
+    "${title} ${work_duration((now - w.working_since_ms) / 1000)}"
+}
+
+fn row_state(status: str, mark: str) -> str {
+    if mark == "unread" { return "Unread" }
+    if mark == "actionRequired" { return "Action required" }
+    if mark == "error" { return "Unread error" }
+    if mark == "working" && status.is_empty() { return "Working" }
+    ""
+}
+
+fn describe_workspace_row(mut v: ui.View<Msg>, title: str, status: str, mark: str, selected: bool) {
+    let value = row_state(status, mark)
+    let name = title.clone()
+    if !status.is_empty() { name.push(", ${status}") }
+    if !value.is_empty() { name.push(", ${value}") }
+    v.describe(selection_flags(selected), if value.is_empty() { "" } else { name })
+    v.describe_click_label(name)
+}
+
+fn tab_mark(tab: Tab) -> str {
+    if tab.kind == "chat" { return tab.mark.clone() }
+    if tab.kind == "terminal" {
+        if tab.detail == "done" { return "unread" }
+        if tab.detail == "blocked" { return "actionRequired" }
+        if tab.detail == "working" || tab.detail == "error" { return tab.detail.clone() }
+    }
+    ""
+}
+
+priv fn status_color(colors: Palette, status: str) -> u32 {
+    if status == "failed" { return colors.destructive }
+    if status == "input" || status == "approval" || status == "limited" {
+        return if colors.dark { 0xff9f0a } else { 0xff9500 }
+    }
+    colors.secondary_label
+}
+
+fn subtitle(w: Workspace) -> str {
+    if w.handle.is_empty() || w.handle == w.project || w.handle == w.name { return w.project.clone() }
+    if w.project.is_empty() { return w.handle.clone() }
+    "${w.project} · ${w.handle}"
+}
+
+fn workspace_subtitle(colors: Palette, w: Workspace, status: str, room: f32, mut v: ui.View<Msg>) {
+    let text = subtitle(w)
+    let secondary = colors.secondary_label
+    if status.is_empty() {
+        truncated(mut v, "project", text, 10.0, ui.FACE_MEDIUM, room, secondary)
+        return
+    }
+    let face = if w.working_since_ms > 0 { ui.FACE_TABULAR_MONO } else { ui.FACE_MEDIUM }
+    let color = status_color(colors, w.status)
+    let limit = std.num.min(room, v.measure_text(status, ui.Font.sized(10.0, face)))
+    v.row("subtitle", ui.Box { w: .Fixed(room), h: .Fixed(13.0), align: .Center }) { mut v =>
+        truncated(mut v, "status", status, 10.0, face, limit, color)
+        if !text.is_empty() && text != status && room - limit > 14.0 {
+            truncated(mut v, "project", " · ${text}", 10.0, ui.FACE_MEDIUM, room - limit, secondary)
+        }
+    }
+}
+
+priv fn status_symbol(mark: str) -> str {
+    if mark == "input" { return "questionmark.bubble.fill" }
+    if mark == "approval" { return "hand.raised.fill" }
+    if mark == "failed" { return "exclamationmark.triangle.fill" }
+    if mark == "limited" { return "gauge.with.dots.needle.100percent" }
+    if mark == "waiting" { return "hourglass" }
+    ""
+}
+
+fn braille(frame: u64) -> str {
+    let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    frames[frame % 10].clone()
+}
+
+fn indicator(s: State, mark: str, mut v: ui.View<Msg>) -> bool {
+    if mark.is_empty() { return false }
+    let colors = s.colors
+    if mark == "working" {
+        let font = ui.Font.aligned(14.0, ui.FACE_MONO, .Center)
+        let style = v.style(ui.Style { font, color: .Some(ink(colors.muted)) })
+        v.text_box("working", braille(s.pulse.frame), .Fixed(18.0), .Fixed(18.0), style)
+        v.decorative()
+        return true
+    }
+    if mark == "error" || mark == "unread" || mark == "actionRequired" {
+        let side: f32 = if mark == "error" { 8.0 } else { 10.0 }
+        let color = if mark == "unread" { colors.action } else { colors.destructive }
+        let ring = mark == "actionRequired"
+        let style = v.style(ui.Style {
+            radius: side * 0.5
+            bg: .Some(ui.Color.from_rgb(color, if ring { 0.18 } else { 1.0 }))
+            border: if ring { .Some(ink(color)) } else { .None }
+            border_w: if ring { 1.25 } else { 0.0 }
+        })
+        v.row("indicator", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
+            v.rect(mark, ui.Box { w: .Fixed(side), h: .Fixed(side), style })
+            v.decorative()
+        }
+        return true
+    }
+    let glyph = status_symbol(mark)
+    if glyph.is_empty() { return false }
+    symbol(mut v, mark, glyph, 13.0, 18.0, status_color(colors, mark))
+    v.decorative()
+    true
+}

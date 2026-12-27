@@ -1,0 +1,188 @@
+namespace codevisor
+
+priv fn active_sidebar() -> State {
+    let home = Tab { id: "home", title: "Main", mark: "working" }
+    let side = Tab { id: "chat", title: "Research", mark: "unread" }
+    let terminal = Tab { id: "terminal:t", kind: "terminal", title: "Build", detail: "blocked" }
+    let file = Tab { id: "file:q", kind: "file", title: "notes", detail: "/notes", temporary: true }
+    let page = Tab { id: "browser:page", kind: "browser", title: "Example", detail: "https://example.com" }
+    let current = Workspace {
+        id: "w", name: "Project notes", project: "Demo", handle: "Project notes"
+        home: .Some(move home), tabs: [move side, move terminal, move file, move page]
+        mark: "working", status: "working", working_since_ms: 1000
+    }
+    State { navigation: Navigation { observed_ms: 185000, workspaces: [move current], machine: "Local" } }
+}
+
+test "status separates the activity clock from the deduplicated project and handle" {
+    let s = active_sidebar()
+    let w = s.navigation.workspaces[0].clone()
+    assert subtitle(w) == "Demo"
+    w.handle = "Demo"
+    assert subtitle(w) == "Demo"
+    w.handle = "working copy"
+    assert subtitle(w) == "Demo · working copy"
+    assert status_text(w, 10) == "Working 0s"
+    assert status_text(w, 3600999) == "Working 59m 59s"
+    assert status_text(w, 3601000) == "Working 1h 0m"
+    assert status_text(w, 86401000) == "Working 1d 0h"
+    w.working_since_ms = 0
+    assert status_text(w, 8000) == "Working"
+    assert row_state("Waiting", "unread") == "Unread"
+    assert row_state("Working 5s", "working").is_empty()
+    assert row_state("", "working") == "Working"
+    assert row_state("", "actionRequired") == "Action required"
+    assert row_state("", "error") == "Unread error"
+    assert row_state("", "").is_empty()
+}
+
+test "sidebar status glyphs and chat markers keep the leading slot fixed in either theme" {
+    let s = active_sidebar()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let list = workspace_list_id(s)
+    let row = list.child("w")
+    let chat = list.child("chat").child("tab")
+    let terminal = list.child("terminal:t").child("tab")
+    for dark in [false, true] {
+        s.colors = palette(dark)
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert declared_text(scene, row.child("working")) == "⠋"
+        let sub = row.child("detail").child("subtitle")
+        assert declared_text(scene, sub.child("status")) == "Working 3m 4s"
+        assert declared_text(scene, sub.child("project")) == " · Demo"
+        let unread = chat.child("indicator").child("unread")
+        let ring = terminal.child("indicator").child("actionRequired")
+        let .Some(blue) = scene.rect_of(unread) else { assert false; return }
+        let .Some(red) = scene.rect_of(ring) else { assert false; return }
+        assert blue.w == 10.0 && blue.h == 10.0 && red.w == 10.0 && red.h == 10.0
+        assert red.x == blue.x
+        assert appearance_node(scene, unread).bg == .Some(ink(s.colors.action))
+        assert appearance_node(scene, ring).border_w == 1.25
+        assert appearance_node(scene, ring).border == .Some(ink(s.colors.destructive))
+        let .Some(title) = scene.rect_of(chat.child("title")) else { assert false; return }
+        s.navigation.workspaces[0].tabs[0].mark = "error"
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        let .Some(error) = scene.rect_of(chat.child("indicator").child("error")) else { assert false; return }
+        assert error.w == 8.0 && error.h == 8.0 && error.x == blue.x + 1.0
+        assert scene.rect_of(chat.child("title")) is .Some(after) && after.x == title.x
+        s.navigation.workspaces[0].tabs[0].mark = "unread"
+    }
+}
+
+test "a workspace can swap the mark on its own row without touching the other tabs" {
+    let s = active_sidebar()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    let row = workspace_list_id(s).child("w")
+    let statuses = ["input", "approval", "waiting", "failed", "limited"]
+    let titles = ["Needs Input", "Needs Approval", "Waiting", "Failed", "Usage Limit"]
+    for i in 0..statuses.len() {
+        s.navigation.workspaces[0].mark = statuses[i].clone()
+        s.navigation.workspaces[0].status = statuses[i].clone()
+        s.navigation.workspaces[0].working_since_ms = 0
+        scene.invalidate()
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert declared_text(scene, row.child("detail").child("subtitle").child("status")) == titles[i]
+        assert scene.rect_of(row.child(statuses[i])) is .Some(icon) && icon.w == 18.0
+        assert scene.rect_of(row.child("working")) is .None
+        assert scene.rect_of(workspace_list_id(s).child("chat").child("tab").child("indicator").child("unread")) is .Some
+    }
+}
+
+test "a sidebar read drains before a tab request without stealing either reply" {
+    let s = active_sidebar()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = sidebar_tick(mut s, requests, replies, 100)
+    s.sidebar = false
+    assert !sidebar_tick(mut s, requests, replies, 3100)
+    assert requests.try_recv() is .Err
+    s.sidebar = true
+    let _ = sidebar_tick(mut s, requests, replies, 3250)
+    assert s.pulse.pending && requests.try_recv() is .Ok(id) && id == "@sidebar"
+    show_workspace(mut s, 0, .Some(0))
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert !s.reader.pending && requests.try_recv() is .Err
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, waiting: true }) is .Ok
+    let _ = sidebar_tick(mut s, requests, replies, 3280)
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.reader.pending && requests.try_recv() is .Ok(id) && id == "chat"
+    let _ = sidebar_tick(mut s, requests, replies, 3800)
+    assert !s.pulse.pending
+    assert replies.try_send(Reply { route: "chat", ok: true, model: "Kept" }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.reader.reply is .Some(page) && page.model == "Kept"
+    let _ = sidebar_tick(mut s, requests, replies, 3830)
+    assert requests.try_recv() is .Ok(id) && id == "@sidebar"
+    let mark = TabMark { id: "terminal:t", detail: "working" }
+    let w = WorkspaceMarks { id: "w", status: "waiting", mark: "waiting", tabs: [move mark] }
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, sidebar: [move w], observed_ms: 4000 }) is .Ok
+    assert sidebar_tick(mut s, requests, replies, 3860)
+    assert s.navigation.observed_ms == 4000
+    assert s.navigation.workspaces[0].home is .Some(home) && home.mark.is_empty()
+    assert s.navigation.workspaces[0].status == "waiting" && s.navigation.workspaces[0].working_since_ms == 0
+    assert s.navigation.workspaces[0].tabs[0].mark.is_empty()
+    assert s.navigation.workspaces[0].tabs[1].detail == "working"
+    assert s.navigation.workspaces[0].tabs[2].detail == "/notes" && s.navigation.workspaces[0].tabs[2].temporary
+    assert s.navigation.workspaces[0].tabs[3].detail == "https://example.com"
+    assert s.workspace == .Some(0) && s.tab == .Some(0)
+    assert s.reader.reply is .Some(page) && page.model == "Kept"
+}
+
+test "the sidebar clock respects reduce motion and only redraws visible time changes" {
+    let s = active_sidebar()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let _ = sidebar_tick(mut s, requests, replies, 1250)
+    assert braille(s.pulse.frame) == "⠋"
+    assert !sidebar_tick(mut s, requests, replies, 1374)
+    assert sidebar_tick(mut s, requests, replies, 1375)
+    assert braille(s.pulse.frame) == "⠙"
+    s.pulse.reduced = true
+    assert sidebar_tick(mut s, requests, replies, 1380)
+    assert braille(s.pulse.frame) == "⠋"
+    assert !sidebar_tick(mut s, requests, replies, 2249)
+    assert sidebar_tick(mut s, requests, replies, 2250)
+    assert status_text(s.navigation.workspaces[0], s.navigation.observed_ms) == "Working 3m 5s"
+    s.collapsed = ["list"]
+    s.navigation.workspaces[0].section = "list"
+    s.pulse.reduced = false
+    assert !sidebar_tick(mut s, requests, replies, 2375)
+    s.workspace = .Some(0)
+    assert sidebar_tick(mut s, requests, replies, 2500)
+}
+
+test "unchanged snapshots stay put while a failed check drops stale work and delays the next check" {
+    let s = active_sidebar()
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    s.pulse.reduced = true
+    let _ = sidebar_tick(mut s, requests, replies, 1000)
+    let _ = sidebar_tick(mut s, requests, replies, 4000)
+    assert requests.try_recv() is .Ok(id) && id == "@sidebar"
+    assert replies.try_send(Reply { route: "@sidebar", ok: true, unchanged: true, observed_ms: 188020 }) is .Ok
+    assert !sidebar_tick(mut s, requests, replies, 4020)
+    assert s.navigation.workspaces[0].status == "working"
+    assert s.navigation.workspaces[0].tabs[0].mark == "unread"
+    let _ = sidebar_tick(mut s, requests, replies, 7020)
+    assert requests.try_recv() is .Ok(id) && id == "@sidebar"
+    assert replies.try_send(Reply { route: "@sidebar", ok: false }) is .Ok
+    assert sidebar_tick(mut s, requests, replies, 7030)
+    assert s.navigation.workspaces[0].status.is_empty()
+    assert s.navigation.workspaces[0].tabs[1].detail.is_empty()
+    assert s.navigation.workspaces[0].tabs[3].detail == "https://example.com"
+    assert !sidebar_tick(mut s, requests, replies, 17029)
+    assert requests.try_recv() is .Err
+    assert !sidebar_tick(mut s, requests, replies, 17030)
+    assert requests.try_recv() is .Ok(id) && id == "@sidebar"
+}

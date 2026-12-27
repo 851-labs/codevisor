@@ -7,10 +7,17 @@ fn transcript_width(available: f32) -> f32 {
 fn worked(seconds: i64) -> str {
     if seconds < 0 { return "" }
     if seconds == 0 { return "Worked for a moment" }
-    if seconds < 60 { return "Worked for ${seconds}s" }
+    "Worked for ${work_duration(seconds)}"
+}
+
+fn work_duration(seconds: i64) -> str {
+    if seconds <= 0 { return "0s" }
+    if seconds < 60 { return "${seconds}s" }
     let minutes = seconds / 60
-    let extra = seconds % 60
-    "Worked for ${minutes}m ${extra}s"
+    let hours = minutes / 60
+    if hours >= 24 { return "${hours / 24}d ${hours % 24}h" }
+    if hours > 0 { return "${hours}h ${minutes % 60}m" }
+    "${minutes}m ${seconds % 60}s"
 }
 
 fn message_row(s: State, mut v: ui.View<Msg>, line: Line, width: f32, route: str, row: u64) {
