@@ -56,17 +56,19 @@ impl TranscriptPane {
         let (title, glyph, action) = edit_action(state, self.bot_read_only())?;
         let id = page.entity_id();
         Some(
-            control("lightbox-edit", title, glyph).on_click(cx.listener(move |pane, _, _, cx| {
-                let Some(current) = pane.media.viewer.as_ref().and_then(Viewer::page) else {
-                    return;
-                };
-                if current.entity_id() == id
-                    && edit_action(current.read(cx).state, pane.bot_read_only())
-                        .is_some_and(|(_, _, next)| action == next)
-                {
-                    current.update(cx, |_, cx| cx.emit(action));
-                }
-            })),
+            control("lightbox-edit", title, glyph, cx).on_click(cx.listener(
+                move |pane, _, _, cx| {
+                    let Some(current) = pane.media.viewer.as_ref().and_then(Viewer::page) else {
+                        return;
+                    };
+                    if current.entity_id() == id
+                        && edit_action(current.read(cx).state, pane.bot_read_only())
+                            .is_some_and(|(_, _, next)| action == next)
+                    {
+                        current.update(cx, |_, cx| cx.emit(action));
+                    }
+                },
+            )),
         )
     }
 }

@@ -1,11 +1,13 @@
 use super::*;
 use crate::{
     ComposerDraft,
-    staging::{self, StagedFile},
+    staging::{self, DeviceFile, StagedFile},
 };
 use anyhow::Result;
+use desktop_transcript::ComposerFile;
+use gallery::Gallery;
 use serde_json::json;
-use std::fs;
+use std::{fs, path::Path};
 use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
@@ -123,6 +125,44 @@ fn invalid_staged_references_never_become_local_paths() -> Result<()> {
     Ok(())
 }
 
+async fn queue_chip(store: &FileStore, source: &Path) -> Result<Chip> {
+    let mut chip = Chip::pending(Source::Path(source.to_owned()));
+    chip.copies = Copies::QueueEdit(Default::default());
+    chip.store = Some(store.clone());
+    stage_selection(&mut chip).await?;
+    Ok(chip)
+}
+
+async fn stage_selection(chip: &mut Chip) -> Result<()> {
+    let Some(Source::Path(path)) = &chip.source else {
+        panic!("Expected a file selection");
+    };
+    let store = chip.store.as_ref().unwrap();
+    chip.task = Some(Task::ready(()));
+    let staged = store.prepare(staging::Source::File(path.clone())).await?;
+    assert!(chip.finish_staging(Ok(staged)));
+    chip.task = Some(Task::ready(()));
+    Ok(())
+}
+
+fn staged_preview(chip: &Chip) -> DeviceFile {
+    let Some(ComposerFile::Staged(device)) = chip.viewer_file() else {
+        panic!("Expected the staged original");
+    };
+    device
+}
+
+fn complete_upload(chip: &mut Chip) {
+    let receipt = Attachment {
+        file_id: "receipt".into(),
+        name: chip.name.clone(),
+        mime_type: "text/plain".into(),
+        size_bytes: 14,
+        kind: "file".into(),
+    };
+    assert!(chip.finish_upload(Ok(receipt)));
+}
+
 #[tokio::test]
 async fn queue_edit_copies_are_released_on_discard_and_upload_but_remain_available_for_retry()
 -> Result<()> {
@@ -138,25 +178,14 @@ async fn queue_edit_copies_are_released_on_discard_and_upload_but_remain_availab
     };
     let baseline = count();
     for complete in [false, true] {
-        let mut chip = Chip::pending(Source::Path(source.clone()));
-        chip.copies = Copies::QueueEdit(None);
-        chip.store = Some(store.clone());
-        chip.task = Some(Task::ready(()));
-        assert!(chip.finish_staging(store.prepare(staging::Source::File(source.clone())).await));
+        let mut chip = queue_chip(&store, &source).await?;
         assert_eq!(count(), baseline + 1);
-        chip.task = Some(Task::ready(()));
         assert!(!chip.finish_upload(Err(anyhow::anyhow!("offline"))));
         assert_eq!(count(), baseline + 1);
         if complete {
             chip.task = Some(Task::ready(()));
             chip.state = Transfer::Uploading;
-            assert!(chip.finish_upload(Ok(Attachment {
-                file_id: "receipt".into(),
-                name: "picked.txt".into(),
-                mime_type: "text/plain".into(),
-                size_bytes: 14,
-                kind: "file".into(),
-            })));
+            complete_upload(&mut chip);
             assert_eq!(count(), baseline);
         }
         drop(chip);
@@ -170,6 +199,172 @@ async fn queue_edit_copies_are_released_on_discard_and_upload_but_remain_availab
                 .await
                 .is_ok()
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn queue_edit_gallery_keeps_siblings_and_save_as_alive_through_upload() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let store = store(&temp, SCOPE);
+    let root = temp.path().join("attachments");
+    let source = temp.path().join("notes.md");
+    fs::write(&source, "first")?;
+    let mut first = queue_chip(&store, &source).await?;
+    assert!(!first.finish_upload(Err(anyhow::anyhow!("offline"))));
+    fs::write(&source, "second")?;
+    let mut second = queue_chip(&store, &source).await?;
+    fs::remove_file(source)?;
+
+    let gallery = Gallery::new([&first, &second].into_iter(), 1).unwrap();
+    let another_view = staged_preview(&second);
+    let [
+        ComposerFile::Staged(sibling),
+        ComposerFile::Staged(selected),
+    ] = gallery.files.as_slice()
+    else {
+        panic!("Expected both staged originals");
+    };
+    assert_eq!(selected.bytes(64).await?, b"second");
+    complete_upload(&mut second);
+    first.state = Transfer::Uploading;
+    first.task = Some(Task::ready(()));
+    complete_upload(&mut first);
+    assert!(matches!(
+        first.viewer_file(),
+        Some(ComposerFile::Uploaded(_))
+    ));
+    drop((first, second));
+
+    assert_eq!(sibling.bytes(64).await?, b"first");
+    assert_eq!(selected.bytes(64).await?, b"second");
+    let save_as = sibling.clone();
+    drop(gallery);
+    assert_eq!(another_view.bytes(64).await?, b"second");
+    drop(another_view);
+    assert_eq!(fs::read_dir(&root)?.count(), 1);
+    let saved = save_as.stage(temp.path().to_owned()).await?;
+    drop(save_as);
+    assert_eq!(fs::read_dir(root)?.count(), 0);
+    assert_eq!(fs::read(saved)?, b"first");
+    Ok(())
+}
+
+#[tokio::test]
+async fn queue_edit_replacement_releases_each_copy_with_its_own_preview() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let store = store(&temp, SCOPE);
+    let root = temp.path().join("attachments");
+    let source = temp.path().join("notes.md");
+    fs::write(&source, "original")?;
+    let mut chip = queue_chip(&store, &source).await?;
+    let original = staged_preview(&chip);
+    fs::write(&source, "replacement")?;
+    chip.replace_file(source);
+    stage_selection(&mut chip).await?;
+    let replacement = staged_preview(&chip);
+    drop(chip);
+    assert_eq!(original.bytes(64).await?, b"original");
+    drop(original);
+    assert_eq!(fs::read_dir(&root)?.count(), 1);
+    assert_eq!(replacement.bytes(64).await?, b"replacement");
+    drop(replacement);
+    assert_eq!(fs::read_dir(root)?.count(), 0);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn queue_edit_preview_never_reads_or_deletes_a_replacement_at_the_staged_path() -> Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let store = store(&temp, SCOPE);
+    let source = temp.path().join("notes.md");
+    fs::write(&source, "original")?;
+    let mut chip = queue_chip(&store, &source).await?;
+    let upload = Upload::capture(&chip);
+    let staged = upload.staged().unwrap();
+    let path = temp
+        .path()
+        .join("attachments")
+        .join(staged.id.to_string())
+        .join(&staged.name);
+    let viewer = staged_preview(&chip);
+    complete_upload(&mut chip);
+    assert_eq!(viewer.bytes(64).await?, b"original");
+    fs::write(&source, "replacement")?;
+    fs::rename(source, &path)?;
+    assert!(viewer.bytes(64).await.is_err());
+    drop(viewer);
+    assert_eq!(fs::read(path)?, b"replacement");
+    Ok(())
+}
+
+#[tokio::test]
+async fn queue_edit_preview_holds_the_store_lease_and_rechecks_the_profile_after_upload()
+-> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("attachments");
+    let directory = root.clone();
+    let profile = Arc::new(());
+    let active = Arc::downgrade(&profile);
+    let verify = move || {
+        anyhow::ensure!(active.upgrade().is_some(), "Profile reset");
+        Ok(())
+    };
+    let previews = Arc::new(tokio::sync::RwLock::new(()));
+    let lock = previews.clone();
+    let store = FileStore::new(SCOPE.into(), root.clone(), verify.clone(), move |file| {
+        let lease = lock.clone().try_read_owned().ok()?;
+        let verify = verify.clone();
+        file.checked_device(&directory, move || {
+            let _active = &lease;
+            verify()
+        })
+    });
+    let source = temp.path().join("notes.md");
+    fs::write(&source, "private")?;
+    let mut chip = queue_chip(&store, &source).await?;
+    let exclusive = previews.try_write().unwrap();
+    assert!(chip.viewer_file().is_none());
+    drop(exclusive);
+    let viewer = staged_preview(&chip);
+    complete_upload(&mut chip);
+    assert!(previews.try_write().is_err());
+    assert_eq!(viewer.bytes(64).await?, b"private");
+    drop(profile);
+    assert_eq!(
+        viewer.bytes(64).await.unwrap_err().to_string(),
+        "Profile reset"
+    );
+    drop(viewer);
+    assert!(previews.try_write().is_ok());
+    assert_eq!(fs::read_dir(root)?.count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn queue_edit_cancellation_revokes_open_previews_even_after_upload() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let store = store(&temp, SCOPE);
+    let root = temp.path().join("attachments");
+    let source = temp.path().join("notes.md");
+    fs::write(&source, "private")?;
+    for complete in [false, true] {
+        let mut chip = queue_chip(&store, &source).await?;
+        let previous = staged_preview(&chip);
+        chip.replace_file(source.clone());
+        stage_selection(&mut chip).await?;
+        let viewer = staged_preview(&chip);
+        if complete {
+            complete_upload(&mut chip);
+        }
+        assert_eq!(previous.bytes(64).await?, b"private");
+        assert_eq!(viewer.bytes(64).await?, b"private");
+        chip.cancel();
+        assert_eq!(fs::read_dir(&root)?.count(), 0);
+        assert!(previous.bytes(64).await.is_err());
+        assert!(viewer.bytes(64).await.is_err());
     }
     Ok(())
 }

@@ -88,7 +88,7 @@ printf 'Compare the layouts\nKeep the sidebar visible' | node apps/desktop/dev.m
 
 To see the first message and follow-up composer during setup, use `--opening` with `--harness <id> --model <id>` on New Chat. Supply text with `--draft-stdin`, an image with `--attachment <path>`, or both. The renderer keeps the draft in memory. It creates no workspace and sends no messages. Use a separate frame for `--models`.
 
-New Chat accepts one local PNG or JPEG up to 8 MiB. The renderer stages a copy in its temporary profile without uploading it. Add `--lightbox` to an opening image frame to inspect the full preview. Captures can reveal the image and its filename.
+New Chat accepts one local PNG or JPEG up to 8 MiB. The renderer stages a copy in its temporary profile without uploading it. Add `--lightbox` to an opening image frame to inspect the staged image at the requested display scale. The frame waits for the full preview to finish fitting the viewport. Captures can reveal the image and its filename.
 
 Add `--preview` to a Markdown file frame to exercise the preview toolbar action. The renderer skips embedded image requests. File frames require a regular text file no larger than 128 KiB inside the tab or main chat's verified checkout. Only use trusted development checkouts.
 

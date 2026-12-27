@@ -78,6 +78,7 @@ fn message_files(s: State, files: Vec<str>, width: f32, mut v: ui.View<Msg>) {
         if has_picture(item) {
             let size = attachment_size(item.file.width.to_f32(), item.file.height.to_f32(), width - 40.0)
             user_image(id, item.file.name, item.image, size, mut v)
+            image_action(id, item.file.name, false, mut v)
         } else {
             user_chip(s.colors, id, item.file.name, width, mut v)
         }
@@ -118,6 +119,7 @@ fn file_tile(s: State, item: Attachment, width: f32, height: f32, mut v: ui.View
                 v.image("picture", size, item.image)
                 v.describe(0u8, item.file.name)
             }
+            image_action(item.file.id, item.file.name, false, mut v)
         } else {
             v.row("file", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
                 symbol(mut v, "icon", "doc", 15.0, 18.0, s.colors.subtitle)
@@ -183,7 +185,11 @@ fn attachment_strip(s: State, field: Prompt, layout: DraftLayout, mut v: ui.View
             file_tile(s, s.attachments.cards[index], width, h, mut v)
         }
         if next { page_button(s.colors, true, target, mut v) }
-        if loading { symbol(mut v, "progress", "progress.indicator", 14.0, 22.0, s.colors.subtitle) }
+        if loading {
+            v.row("loading", ui.Box { w: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
+                ui.kit.spinner(mut v, "progress", 14.0, ink(s.colors.subtitle))
+            }
+        }
     }
     v.spacer("below-files", .Fill, .Fixed(4.0))
 }

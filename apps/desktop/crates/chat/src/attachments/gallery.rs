@@ -53,28 +53,26 @@ impl Gallery {
 
 impl Chip {
     pub(super) fn viewer_file(&self) -> Option<ComposerFile> {
-        match &self.state {
-            Transfer::Ready(file) => Some(ComposerFile::Uploaded(file.into())),
-            Transfer::Staged if self.task.is_some() => None,
-            Transfer::Uploading | Transfer::Staged => match self.source.as_ref()? {
-                Source::Workspace(_) => None,
-                Source::Staged(file) => self.store.as_ref()?.local(file),
-                Source::Path(path) => Some(ComposerFile::Local {
-                    name: self.name.clone(),
-                    mime_type: mime_guess::from_path(path)
-                        .first_or_octet_stream()
-                        .to_string(),
-                    path: path.clone(),
-                }),
-                Source::Image(image, name) => Some(ComposerFile::Image {
-                    name: name.clone(),
-                    image: image.clone(),
-                }),
-            },
-            Transfer::Failed(_) => match self.source.as_ref()? {
-                Source::Staged(file) => self.store.as_ref()?.local(file),
-                _ => None,
-            },
+        match (&self.state, &self.source) {
+            (Transfer::Ready(file), _) => Some(ComposerFile::Uploaded(file.into())),
+            (Transfer::Staged, _) if self.task.is_some() => None,
+            (_, Some(Source::Staged(file))) => self
+                .store
+                .as_ref()?
+                .local(file, &self.copies)
+                .map(ComposerFile::Staged),
+            (Transfer::Failed(_), _) | (_, Some(Source::Workspace(_)) | None) => None,
+            (_, Some(Source::Path(path))) => Some(ComposerFile::Local {
+                name: self.name.clone(),
+                mime_type: mime_guess::from_path(path)
+                    .first_or_octet_stream()
+                    .to_string(),
+                path: path.clone(),
+            }),
+            (_, Some(Source::Image(image, name))) => Some(ComposerFile::Image {
+                name: name.clone(),
+                image: image.clone(),
+            }),
         }
     }
 }

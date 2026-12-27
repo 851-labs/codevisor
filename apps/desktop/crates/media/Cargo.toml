@@ -12,6 +12,7 @@ base64.workspace = true
 desktop-core.workspace = true
 desktop-ui = { workspace = true, features = ["x11"] }
 dirs = "6"
+fast_image_resize = "6.2"
 gpui.workspace = true
 gpui-component.workspace = true
 gpui-kit-assets.workspace = true

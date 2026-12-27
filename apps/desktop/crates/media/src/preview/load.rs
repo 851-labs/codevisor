@@ -1,4 +1,6 @@
 mod local_image;
+#[cfg(test)]
+mod remote;
 
 use super::{
     DeviceFile, Kind, Source,
@@ -319,7 +321,9 @@ impl Staging {
 
 #[cfg(test)]
 mod tests {
-    use super::{DeviceFile, Kind, Loaded, Request, Source, Staging, decode_picture, poster_bytes};
+    use super::{
+        DeviceFile, Kind, Loaded, Request, Source, Staging, decode_picture, poster_bytes, remote,
+    };
 
     fn device_request(name: &str, kind: Kind) -> Request {
         Request {
@@ -352,7 +356,6 @@ mod tests {
 
     #[tokio::test]
     async fn server_posters_require_a_complete_bounded_png_and_never_accept_original_media() {
-        use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
         let response = |status: u16, mime: &str, body: Vec<u8>| {
             gpui::http_client::Response::builder()
                 .status(status)
@@ -361,10 +364,7 @@ mod tests {
                 .unwrap()
                 .into()
         };
-        let mut png = Vec::new();
-        PngEncoder::new(&mut png)
-            .write_image(&[10, 20, 30], 1, 1, ExtendedColorType::Rgb8)
-            .unwrap();
+        let png = remote::poster();
         let data = poster_bytes(response(200, "image/png", png.clone()))
             .await
             .unwrap();

@@ -8,8 +8,40 @@ import { basename, isAbsolute, join } from "node:path"
 import { fileType, reference } from "./upload-rules.mjs"
 
 const maximum = 500 * 1024 * 1024
-const previewLimit = 32 * 1024 * 1024
+const imageByteLimit = 32 * 1024 * 1024
+const imagePixelLimit = 48_000_000
+const pictureEdge = 2048
 const sharp = createRequire(new URL("../server/package.json", import.meta.url))("sharp")
+
+export function decodePicture(bytes) {
+  return decodeRaster(bytes, pictureEdge, pictureEdge)
+}
+
+export async function reducePicture({ pixels, width, height }, size) {
+  return sharp(pixels, { raw: { width, height, channels: 4 } })
+    .resize(size.width, size.height, { fit: "fill" })
+    .raw()
+    .toBuffer()
+}
+
+export function clipboardPng(bytes) {
+  const { original } = checkedRaster(bytes)
+  return sharp(original, { limitInputPixels: imagePixelLimit })
+    .autoOrient()
+    .toColourspace("srgb")
+    .png()
+    .toBuffer()
+}
+
+export function checkedRaster(bytes) {
+  if (!(bytes instanceof Uint8Array)) throw new Error("Expected image bytes")
+  if (bytes.byteLength > imageByteLimit) throw new Error("Image is too large")
+
+  const original = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const mimeType = rasterType(original)
+  if (!mimeType) throw new Error("Unsupported image")
+  return { original, mimeType }
+}
 
 function checkedName(path) {
   if (typeof path !== "string" || !path.isWellFormed() || !isAbsolute(path) || path.length > 32768)
@@ -96,35 +128,55 @@ async function* contents(file, size) {
   }
 }
 
-function raster(data) {
-  return (
-    data.toString("hex", 0, 8) === "89504e470d0a1a0a" ||
-    data.toString("hex", 0, 3) === "ffd8ff" ||
-    ["GIF89a", "GIF87a"].includes(data.toString("latin1", 0, 6)) ||
-    (data.toString("latin1", 0, 4) === "RIFF" && data.toString("latin1", 8, 12) === "WEBP")
-  )
+function rasterType(data) {
+  if (data.toString("hex", 0, 8) === "89504e470d0a1a0a") return "image/png"
+  if (data.toString("hex", 0, 3) === "ffd8ff") return "image/jpeg"
+  if (["GIF89a", "GIF87a"].includes(data.toString("latin1", 0, 6))) return "image/gif"
+  if (data.toString("latin1", 0, 4) === "RIFF" && data.toString("latin1", 8, 12) === "WEBP")
+    return "image/webp"
+  return undefined
 }
 
-async function preview(staged, { mimeType, sizeBytes }) {
-  if (!mimeType.startsWith("image/") || sizeBytes > previewLimit) return {}
+function stagedImageLength({ mimeType, sizeBytes, header }) {
+  if (!mimeType.startsWith("image/") || sizeBytes > imageByteLimit || !rasterType(header)) return 0
+  return sizeBytes
+}
+
+async function imageBytes({ file, imageLength }) {
+  const bytes = Buffer.allocUnsafe(imageLength)
+  let offset = 0
+  while (offset < imageLength) {
+    const { bytesRead } = await file.read(bytes, offset, imageLength - offset, offset)
+    if (!bytesRead) throw new Error("Lost attachment data")
+    offset += bytesRead
+  }
+  return bytes
+}
+
+async function decodeRaster(bytes, maxWidth, maxHeight) {
+  const { original } = checkedRaster(bytes)
+  const { data: pixels, info } = await sharp(original, { limitInputPixels: imagePixelLimit })
+    .autoOrient()
+    .resize(maxWidth, maxHeight, { fit: "inside", withoutEnlargement: true })
+    .toColourspace("srgb")
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+
+  const { width, height, channels } = info
+  const inside = width > 0 && width <= maxWidth && height > 0 && height <= maxHeight
+  const rgba = channels === 4 && Buffer.isBuffer(pixels) && pixels.length === width * height * 4
+  if (!inside || !rgba) throw new Error("Invalid image pixels")
+
+  return { width, height, pixels }
+}
+
+async function preview(item) {
+  if (!item.imageLength) return {}
   try {
-    const original = Buffer.allocUnsafe(sizeBytes)
-    let at = 0
-    while (at < sizeBytes) {
-      const { bytesRead } = await staged.read(original, at, sizeBytes - at, at)
-      if (!bytesRead) return {}
-      at += bytesRead
-    }
-    if (!raster(original)) return {}
-    const { data, info } = await sharp(original, { limitInputPixels: 48_000_000 })
-      .autoOrient()
-      .resize(320, 280, { fit: "inside", withoutEnlargement: true })
-      .toColourspace("srgb")
-      .ensureAlpha()
-      .raw()
-      .toBuffer({ resolveWithObject: true })
-    if (info.channels !== 4 || data.length !== info.width * info.height * 4) return {}
-    return { width: info.width, height: info.height, rgba: data.toString("base64") }
+    const bytes = await imageBytes(item)
+    const { width, height, pixels } = await decodeRaster(bytes, 320, 280)
+    return { width, height, rgba: pixels.toString("base64") }
   } catch {
     return {}
   }
@@ -152,7 +204,7 @@ async function selected(path, limit) {
     if ((await file.read(header, 0, header.length, 0)).bytesRead !== header.length)
       throw new Error("Lost attachment data")
     const metadata = { name: uploadName(name), mimeType: fileType(name), sizeBytes, sha256, header }
-    return { name, file, metadata }
+    return { name, file, metadata, imageLength: stagedImageLength(metadata) }
   } catch (error) {
     await file?.close()
     throw error
@@ -177,7 +229,7 @@ export class Selections {
     if (this.#closed) throw new Error("Client closed")
     const item = await selected(path, this.#limit)
     try {
-      const picture = await preview(item.file, item.metadata)
+      const picture = await preview(item)
       const id = randomUUID()
       if (
         this.#closed ||
@@ -203,6 +255,28 @@ export class Selections {
       new Set(ids).size === ids.length &&
       Array.from(ids).every((id) => this.#items.has(id))
     )
+  }
+
+  async original(id) {
+    const item = this.#retainedImage(id)
+    const bytes = await imageBytes(item)
+    this.#retainedImage(id, item)
+    return bytes
+  }
+
+  async picture(id) {
+    const item = this.#retainedImage(id)
+    const bytes = await this.original(id)
+    const picture = await decodePicture(bytes)
+    this.#retainedImage(id, item)
+    return picture
+  }
+
+  #retainedImage(id, expected) {
+    const item = this.#items.get(id)
+    if (this.#closed || !item?.imageLength || (expected && item !== expected))
+      throw new Error("Unavailable picture")
+    return item
   }
 
   async upload(ids) {

@@ -2,7 +2,9 @@ import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { createInterface } from "node:readline"
 
+import { copyResponse, pictureResponse } from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
+import { savePicture } from "./save-picture.mjs"
 import { selection } from "./staging.mjs"
 
 export async function submission(line, submit) {
@@ -41,7 +43,7 @@ export async function runReader(
   cwd,
   input,
   open,
-  { submit, start, favorite, toggle, files, close }
+  { submit, start, favorite, toggle, files, picture, original, close }
 ) {
   const child = spawn(program, ["--reader"], { cwd, stdio: ["pipe", "pipe", "inherit"] })
   const done = once(child, "close").then(async (result) => {
@@ -55,6 +57,20 @@ export async function runReader(
   child.stdin.write(input + "\n")
   async function read() {
     for await (const route of ids) {
+      if (route.startsWith("@save-picture:")) {
+        const reply = await savePicture(route, files, original)
+        if (child.stdin.destroyed) break
+        child.stdin.write(JSON.stringify(reply) + "\n")
+        continue
+      }
+      if (route.startsWith("@picture:") || route.startsWith("@copy-picture:")) {
+        const parts = await (route.startsWith("@picture:")
+          ? pictureResponse(route, files, picture)
+          : copyResponse(route, files, original))
+        if (child.stdin.destroyed) break
+        for (const bytes of parts) child.stdin.write(bytes)
+        continue
+      }
       if (route.startsWith("@stage:")) {
         const reply = await selection(route, files)
         if (child.stdin.destroyed) break

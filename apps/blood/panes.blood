@@ -1,8 +1,12 @@
 namespace codevisor
 
-priv fn tab_art(art: u64, icons: Vec<ui.ImageId>, size: f32, mut v: ui.View<Msg>) -> bool {
+fn tab_art(art: u64, icons: Vec<ui.ImageId>, size: f32, mut v: ui.View<Msg>) -> bool {
+    image_slot(art, icons, size, 18.0, mut v)
+}
+
+fn image_slot(art: u64, icons: Vec<ui.ImageId>, size: f32, slot: f32, mut v: ui.View<Msg>) -> bool {
     if art == 0 || art > icons.len() || icons[art - 1].is_none() { return false }
-    v.row("art", ui.Box { w: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
+    v.row("art", ui.Box { w: .Fixed(slot), align: .Center, justify: .Center }) { mut v =>
         v.image("icon", ui.Size { w: size, h: size }, icons[art - 1])
     }
     true

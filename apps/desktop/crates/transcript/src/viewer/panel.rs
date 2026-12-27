@@ -1,10 +1,10 @@
 use super::{Phase, Viewer};
 use crate::TranscriptPane;
-use desktop_ui::{Spinner, column, icon, muted, row};
+use desktop_ui::{Spinner, column, muted, row, system_icon};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, FocusTrapElement, Sizable,
-    button::{Button, ButtonVariants},
+    button::{Button, ButtonCustomVariant, ButtonVariants},
     menu::{DropdownMenu, PopupMenuItem},
 };
 use gpui_kit_assets::IconName as I;
@@ -30,8 +30,7 @@ impl TranscriptPane {
             .max_w(px(1500.))
             .bg(cx.theme().background)
             .rounded(px(14.))
-            .border_1()
-            .border_color(cx.theme().border)
+            .relative()
             .shadow(vec![BoxShadow {
                 color: black().opacity(0.35),
                 offset: point(px(0.), px(12.)),
@@ -56,6 +55,14 @@ impl TranscriptPane {
                         .child(self.preview_body(viewer, cx)),
                 )
         };
+        let card = card.child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(14.))
+                .border_1()
+                .border_color(cx.theme().border),
+        );
         let overlay = row()
             .focus_trap("lightbox-overlay", &viewer.focus)
             .role(Role::Dialog)
@@ -94,7 +101,7 @@ impl TranscriptPane {
         let actions = self.file_actions(cx);
         let toggle = viewer.source_toggle(cx);
         let owner = cx.weak_entity();
-        let more = control("lightbox-more", "More", I::Ellipsis)
+        let more = control("lightbox-more", "More", I::Ellipsis, cx)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let menu = if let Some((title, icon)) = toggle {
                     let owner = owner.clone();
@@ -132,7 +139,7 @@ impl TranscriptPane {
             })
             .child(more)
             .child(
-                control("lightbox-close", "Close", I::X)
+                control("lightbox-close", "Close", I::X, cx)
                     .on_click(cx.listener(|pane, _, window, cx| pane.close_preview(window, cx))),
             )
     }
@@ -163,7 +170,7 @@ impl TranscriptPane {
 pub(super) fn title_bar(name: &str, cx: &App) -> Div {
     row()
         .w_full()
-        .h(px(46.))
+        .h(px(47.))
         .flex_none()
         .pl(px(14.))
         .pr(px(8.))
@@ -184,15 +191,36 @@ pub(super) fn title_bar(name: &str, cx: &App) -> Div {
         )
 }
 
-pub(super) fn control(id: &'static str, label: &'static str, icon: I) -> Button {
-    Button::new(id)
-        .ghost()
+pub(super) fn control(id: &'static str, label: &'static str, icon: I, cx: &App) -> Button {
+    let primary = cx.theme().foreground;
+    let button = Button::new(id)
+        .custom(
+            ButtonCustomVariant::new(cx)
+                .foreground(cx.theme().muted_foreground)
+                .hover_foreground(primary)
+                .hover(primary.opacity(0.06))
+                .active(primary.opacity(0.10)),
+        )
         .small()
         .size(px(30.))
         .rounded(px(7.))
-        .icon(icon)
         .tooltip(label)
-        .accessibility_label(label)
+        .accessibility_label(label);
+    let symbol = match icon {
+        I::X => "xmark",
+        I::Ellipsis => "ellipsis",
+        I::Download if id == "download" => "arrow.down.to.line",
+        I::Check => "checkmark",
+        I::Paintbrush => "paintbrush",
+        I::Eye => "eye",
+        I::Pencil if id == "lightbox-edit" => "pencil",
+        _ => return button.icon(icon),
+    };
+    button.p_0().child(
+        system_icon(symbol, icon, 16)
+            .points(13)
+            .weight(FontWeight::MEDIUM),
+    )
 }
 
 fn gutter(delta: isize, viewer: &Viewer, cx: &Context<TranscriptPane>) -> Div {
@@ -216,13 +244,25 @@ fn gutter(delta: isize, viewer: &Viewer, cx: &Context<TranscriptPane>) -> Div {
                     .focus_visible(|s| s.border_2().border_color(white()))
                     .size(px(34.))
                     .rounded_full()
-                    .bg(black().opacity(0.35))
-                    .hover(|s| s.bg(black().opacity(0.6)))
-                    .text_color(white())
+                    .bg(cx.theme().background.opacity(0.88))
+                    .hover(|s| s.bg(cx.theme().background))
+                    .text_color(cx.theme().foreground)
                     .justify_center()
                     .cursor_pointer()
                     .occlude()
-                    .child(icon(glyph, 16.))
+                    .child(
+                        system_icon(
+                            if delta < 0 {
+                                "chevron.left"
+                            } else {
+                                "chevron.right"
+                            },
+                            glyph,
+                            18,
+                        )
+                        .points(15)
+                        .weight(FontWeight::SEMIBOLD),
+                    )
                     .on_click(
                         cx.listener(move |pane, _, window, cx| pane.step_viewer(delta, window, cx)),
                     ),

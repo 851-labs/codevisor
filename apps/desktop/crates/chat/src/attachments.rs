@@ -50,9 +50,19 @@ pub(crate) enum Transfer {
     Failed(String),
 }
 
+#[derive(Default)]
 enum Copies {
+    #[default]
     Stored,
-    QueueEdit(Option<crate::staging::PendingFiles>),
+    QueueEdit(crate::staging::PreviewLeases),
+}
+
+impl Copies {
+    fn release(&mut self) {
+        if let Self::QueueEdit(leases) = self {
+            leases.release();
+        }
+    }
 }
 
 pub(crate) struct Chip {
@@ -130,12 +140,10 @@ impl Chip {
     }
 
     pub(crate) fn replace_file(&mut self, path: PathBuf) {
+        self.copies.release();
         *self = Self {
             store: self.store.take(),
-            copies: match self.copies {
-                Copies::Stored => Copies::Stored,
-                Copies::QueueEdit(_) => Copies::QueueEdit(None),
-            },
+            copies: std::mem::take(&mut self.copies),
             original: self.original.take(),
             ..Self::pending(Source::Path(path))
         };

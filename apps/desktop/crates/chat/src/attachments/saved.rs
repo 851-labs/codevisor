@@ -1,4 +1,4 @@
-use super::{Chip, Source, Transfer, transfer::Unavailable};
+use super::{Chip, Copies, Source, Transfer, transfer::Unavailable};
 use crate::{
     ChatPane,
     session::Attachment,
@@ -154,8 +154,16 @@ impl FileStore {
         crate::upload::send_file(client, &file.name, stream).await
     }
 
-    pub(super) fn local(&self, file: &StagedFile) -> Option<desktop_transcript::ComposerFile> {
-        (self.preview)(file).map(desktop_transcript::ComposerFile::Staged)
+    pub(super) fn local(&self, file: &StagedFile, copies: &Copies) -> Option<DeviceFile> {
+        let preview = (self.preview)(file)?;
+        let Copies::QueueEdit(leases) = copies else {
+            return Some(preview);
+        };
+        let verify = self.verify.clone();
+        leases.checked_device(&self.directory, file, move || {
+            let _active = &preview;
+            verify()
+        })
     }
 }
 
@@ -240,8 +248,8 @@ impl Chip {
                 self.original = None;
                 self.source = Some(Source::Staged(file));
                 match &mut self.copies {
-                    super::Copies::Stored => batch.keep(),
-                    super::Copies::QueueEdit(owned) => *owned = Some(batch),
+                    Copies::Stored => batch.keep(),
+                    Copies::QueueEdit(leases) => leases.stage(batch),
                 }
                 true
             }

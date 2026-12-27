@@ -1,0 +1,199 @@
+namespace codevisor
+
+priv fn expect_fit(z: ImageZoom, view: ui.Size, photo: ui.Size, size: ui.Size) {
+    let frame = zoom_frame(z, view, photo)
+    assert frame.fit == size
+    assert frame.scale == 1.0
+    assert frame.anchor_x == 0.5 && frame.anchor_y == 0.5
+}
+
+priv fn expect_photo(z: ImageZoom, view: ui.Size, photo: ui.Size, expected: ui.Rect) {
+    let frame = zoom_frame(z, view, photo)
+    assert frame.anchor_x >= 0.0 && frame.anchor_x <= 1.0
+    assert frame.anchor_y >= 0.0 && frame.anchor_y <= 1.0
+    let w = frame.fit.w
+    let h = frame.fit.h
+    let x = (view.w - w) * 0.5 + w * (1.0 - frame.scale) * frame.anchor_x
+    let y = (view.h - h) * 0.5 + h * (1.0 - frame.scale) * frame.anchor_y
+    assert std.f32.abs(x - expected.x) < 0.001
+    assert std.f32.abs(y - expected.y) < 0.001
+    assert std.f32.abs(w * frame.scale - expected.w) < 0.001
+    assert std.f32.abs(h * frame.scale - expected.h) < 0.001
+}
+
+test "double click keeps the pointed pixel in place when jumping from fit to natural size" {
+    let z = ImageZoom {}
+    let view = ui.Size { w: 400.0, h: 300.0 }
+    let photo = ui.Size { w: 1600.0, h: 1000.0 }
+    let fit = ui.Size { w: 400.0, h: 250.0 }
+    expect_fit(z, view, photo, fit)
+
+    adjust_zoom(mut z, view, photo, .Toggle { x: 100.0, y: 100.0 })
+    let frame = zoom_frame(z, view, photo)
+    assert frame.fit == fit && frame.scale == 4.0
+    expect_photo(z, view, photo, ui.Rect.new(-300.0, -200.0, 1600.0, 1000.0))
+    adjust_zoom(mut z, view, photo, .Toggle { x: 350.0, y: 200.0 })
+    expect_fit(z, view, photo, fit)
+}
+
+test "a double click in the margin can begin a drag but only the photo toggles zoom" {
+    let z = ImageZoom {}
+    let view = ui.Size { w: 400.0, h: 300.0 }
+    let photo = ui.Size { w: 800.0, h: 100.0 }
+    adjust_zoom(mut z, view, photo, .Toggle { x: 200.0, y: 150.0 })
+    adjust_zoom(mut z, view, photo, .Toggle { x: 150.0, y: 75.0 })
+    adjust_zoom(mut z, view, photo, .Drag { x: 190.0, y: 130.0 })
+    expect_photo(z, view, photo, ui.Rect.new(-160.0, 100.0, 800.0, 100.0))
+}
+
+test "panning moves the origin in points and clamps to both edges of a letterboxed image" {
+    let z = ImageZoom {}
+    let view = ui.Size { w: 400.0, h: 300.0 }
+    let photo = ui.Size { w: 800.0, h: 450.0 }
+    adjust_zoom(mut z, view, photo, .Pan { dx: -40.0, dy: 20.0 })
+    expect_fit(z, view, photo, ui.Size { w: 400.0, h: 225.0 })
+
+    adjust_zoom(mut z, view, photo, .Toggle { x: 200.0, y: 100.0 })
+    adjust_zoom(mut z, view, photo, .Pan { dx: 70.0, dy: -110.0 })
+    expect_photo(z, view, photo, ui.Rect.new(-130.0, -135.0, 800.0, 450.0))
+    adjust_zoom(mut z, view, photo, .Pan { dx: 900.0, dy: -900.0 })
+    expect_photo(z, view, photo, ui.Rect.new(0.0, -150.0, 800.0, 450.0))
+    adjust_zoom(mut z, view, photo, .Pan { dx: -900.0, dy: 900.0 })
+    expect_photo(z, view, photo, ui.Rect.new(-400.0, 0.0, 800.0, 450.0))
+}
+
+test "drag uses the original pointer and panned origin even after overshooting a corner" {
+    let z = ImageZoom {}
+    let view = ui.Size { w: 400.0, h: 300.0 }
+    adjust_zoom(mut z, view, view, .Toggle { x: 200.0, y: 150.0 })
+    adjust_zoom(mut z, view, view, .Pan { dx: 20.0, dy: -10.0 })
+    adjust_zoom(mut z, view, view, .Begin { x: 100.0, y: 100.0 })
+    adjust_zoom(mut z, view, view, .Drag { x: 450.0, y: -100.0 })
+    expect_photo(z, view, view, ui.Rect.new(0.0, -300.0, 800.0, 600.0))
+    adjust_zoom(mut z, view, view, .Drag { x: 140.0, y: 110.0 })
+    expect_photo(z, view, view, ui.Rect.new(-140.0, -150.0, 800.0, 600.0))
+    adjust_zoom(mut z, view, view, .End)
+    adjust_zoom(mut z, view, view, .Drag { x: 200.0, y: 200.0 })
+    expect_photo(z, view, view, ui.Rect.new(-140.0, -150.0, 800.0, 600.0))
+}
+
+test "extreme aspect ratios retain subpoint fitted dimensions and center the short axis" {
+    let z = ImageZoom {}
+    let view = ui.Size { w: 512.0, h: 384.0 }
+    let wide = ui.Size { w: 131072.0, h: 8.0 }
+    let tall = ui.Size { w: 8.0, h: 98304.0 }
+    expect_fit(z, view, wide, ui.Size { w: 512.0, h: 0.03125 })
+    adjust_zoom(mut z, view, wide, .Toggle { x: 128.0, y: 192.0 })
+    adjust_zoom(mut z, view, wide, .Pan { dx: -200000.0, dy: 500.0 })
+    expect_photo(z, view, wide, ui.Rect.new(-130560.0, 188.0, 131072.0, 8.0))
+
+    expect_fit(z, view, tall, ui.Size { w: 0.03125, h: 384.0 })
+    adjust_zoom(mut z, view, tall, .Toggle { x: 256.0, y: 288.0 })
+    adjust_zoom(mut z, view, tall, .Pan { dx: -500.0, dy: 40.0 })
+    expect_photo(z, view, tall, ui.Rect.new(252.0, -73400.0, 8.0, 98304.0))
+}
+
+test "small photos fit above eight times and cap double click at eight below that limit" {
+    let z = ImageZoom {}
+    let photo = ui.Size { w: 24.0, h: 24.0 }
+    let large = ui.Size { w: 480.0, h: 600.0 }
+    let small = ui.Size { w: 480.0, h: 144.0 }
+    adjust_zoom(mut z, large, photo, .Toggle { x: 120.0, y: 200.0 })
+    pinch_zoom(mut z, large, photo, 120.0, 200.0, 1.0)
+    expect_fit(z, large, photo, ui.Size { w: 480.0, h: 480.0 })
+    expect_fit(z, small, photo, ui.Size { w: 144.0, h: 144.0 })
+    adjust_zoom(mut z, small, photo, .Toggle { x: 240.0, y: 72.0 })
+    expect_photo(z, small, photo, ui.Rect.new(144.0, -24.0, 192.0, 192.0))
+    expect_fit(z, large, photo, ui.Size { w: 480.0, h: 480.0 })
+}
+
+test "resizing preserves the photo point at the viewport center until an edge constrains it" {
+    let z = ImageZoom {}
+    let photo = ui.Size { w: 800.0, h: 600.0 }
+    let view = ui.Size { w: 400.0, h: 300.0 }
+    let resized = ui.Size { w: 500.0, h: 200.0 }
+    adjust_zoom(mut z, view, photo, .Toggle { x: 100.0, y: 200.0 })
+    expect_photo(z, resized, photo, ui.Rect.new(-50.0, -250.0, 800.0, 600.0))
+    adjust_zoom(mut z, resized, photo, .Pan { dx: 20.0, dy: -20.0 })
+    expect_photo(z, resized, photo, ui.Rect.new(-30.0, -270.0, 800.0, 600.0))
+    let wider = ui.Size { w: 900.0, h: 300.0 }
+    expect_photo(z, wider, photo, ui.Rect.new(50.0, -220.0, 800.0, 600.0))
+}
+
+test "resizing during a drag keeps the same photo point centered when the pointer is stationary" {
+    let z = ImageZoom {}
+    let photo = ui.Size { w: 800.0, h: 600.0 }
+    let view = ui.Size { w: 400.0, h: 300.0 }
+    let wider = ui.Size { w: 600.0, h: 300.0 }
+    adjust_zoom(mut z, view, photo, .Toggle { x: 20.0, y: 150.0 })
+    adjust_zoom(mut z, view, photo, .Begin { x: 200.0, y: 150.0 })
+    adjust_zoom(mut z, view, photo, .Drag { x: 80.0, y: 140.0 })
+    expect_photo(z, view, photo, ui.Rect.new(-140.0, -160.0, 800.0, 600.0))
+    adjust_zoom(mut z, wider, photo, .Drag { x: 80.0, y: 140.0 })
+    expect_photo(z, wider, photo, ui.Rect.new(-40.0, -160.0, 800.0, 600.0))
+}
+
+test "pinches compound around the current pointer after panning and respect both limits" {
+    let z = ImageZoom {}
+    let view = ui.Size { w: 400.0, h: 300.0 }
+    let photo = ui.Size { w: 1600.0, h: 1200.0 }
+    pinch_zoom(mut z, view, photo, 80.0, 150.0, 0.5)
+    expect_photo(z, view, photo, ui.Rect.new(-40.0, -75.0, 600.0, 450.0))
+    adjust_zoom(mut z, view, photo, .Pan { dx: -30.0, dy: 15.0 })
+    pinch_zoom(mut z, view, photo, 200.0, 100.0, 1.0)
+    expect_photo(z, view, photo, ui.Rect.new(-340.0, -220.0, 1200.0, 900.0))
+    pinch_zoom(mut z, view, photo, 200.0, 100.0, 100.0)
+    assert zoom_frame(z, view, photo).scale == 32.0
+    pinch_zoom(mut z, view, photo, 200.0, 100.0, -0.5)
+    assert zoom_frame(z, view, photo).scale == 16.0
+    pinch_zoom(mut z, view, photo, 200.0, 100.0, -1.0)
+    expect_fit(z, view, photo, view)
+}
+
+test "the fit tolerance uses absolute magnification without swallowing small pinch increments" {
+    let z = ImageZoom {}
+    let view = ui.Size { w: 128.0, h: 128.0 }
+    let photo = ui.Size { w: 4096.0, h: 4096.0 }
+    let smaller = ui.Size { w: 96.0, h: 96.0 }
+    pinch_zoom(mut z, view, photo, 64.0, 64.0, 0.25)
+    assert zoom_frame(z, view, photo).scale == 1.25
+    expect_fit(z, smaller, photo, smaller)
+    pinch_zoom(mut z, view, photo, 64.0, 64.0, 0.25)
+    assert zoom_frame(z, view, photo).scale == 1.5625
+    adjust_zoom(mut z, view, photo, .Toggle { x: 64.0, y: 64.0 })
+    expect_fit(z, view, photo, view)
+    pinch_zoom(mut z, view, photo, 64.0, 64.0, 0.25)
+    adjust_zoom(mut z, view, photo, .Toggle { x: 64.0, y: 64.0 })
+    assert zoom_frame(z, view, photo).scale == 32.0
+}
+
+test "a replacement photo discards zoom and any captured drag" {
+    let z = ImageZoom {}
+    let view = ui.Size { w: 400.0, h: 300.0 }
+    let next = ui.Size { w: 800.0, h: 800.0 }
+    adjust_zoom(mut z, view, view, .Toggle { x: 100.0, y: 100.0 })
+    adjust_zoom(mut z, view, view, .Begin { x: 120.0, y: 130.0 })
+    adjust_zoom(mut z, view, next, .Drag { x: 150.0, y: 150.0 })
+    expect_fit(z, view, next, ui.Size { w: 300.0, h: 300.0 })
+    adjust_zoom(mut z, view, view, .Drag { x: 150.0, y: 150.0 })
+    expect_fit(z, view, view, view)
+}
+
+test "invalid dimensions produce an empty frame and invalid gestures cannot poison a valid zoom" {
+    let z = ImageZoom {}
+    let view = ui.Size { w: 400.0, h: 300.0 }
+    let empty = ui.Size { w: 0.0, h: 0.0 }
+    adjust_zoom(mut z, view, view, .Toggle { x: 80.0, y: 130.0 })
+    for length in [0.0f32, -1.0f32, std.f32.NAN, std.f32.INFINITY] {
+        let invalid = ui.Size { w: length, h: 100.0 }
+        expect_fit(z, invalid, view, empty)
+        expect_fit(z, view, invalid, empty)
+        adjust_zoom(mut z, invalid, view, .Toggle { x: 10.0, y: 20.0 })
+    }
+    adjust_zoom(mut z, view, view, .Toggle { x: std.f32.NAN, y: 0.0 })
+    adjust_zoom(mut z, view, view, .Pan { dx: 10.0, dy: std.f32.INFINITY })
+    adjust_zoom(mut z, view, view, .Begin { x: 10.0, y: std.f32.NAN })
+    adjust_zoom(mut z, view, view, .Drag { x: 30.0, y: 40.0 })
+    pinch_zoom(mut z, view, view, 10.0, 20.0, std.f32.NAN)
+    expect_photo(z, view, view, ui.Rect.new(-80.0, -130.0, 800.0, 600.0))
+}

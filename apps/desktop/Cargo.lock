@@ -2218,6 +2218,7 @@ dependencies = [
  "desktop-core",
  "desktop-ui",
  "dirs",
+ "fast_image_resize",
  "gpui",
  "gpui-component",
  "gpui-kit-assets",

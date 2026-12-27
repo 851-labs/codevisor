@@ -27,6 +27,7 @@ namespace codevisor
     harnesses: Vec<str> = []
     files: Vec<Vec<u8>> = []
     dark_files: Vec<Vec<u8>> = []
+    image_art: u64 = 0
     pages: Vec<Vec<u8>> = []
     catalog: Vec<Provider> = []
     favorites: Vec<Favorite> = []

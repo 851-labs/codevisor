@@ -1,0 +1,166 @@
+namespace codevisor
+
+struct ImageZoom {
+    position: Option<ZoomPosition> = .None
+    drag: Option<ZoomDrag> = .None
+}
+
+@derive(Copy) struct ZoomFrame {
+    fit: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    scale: f32 = 1.0
+    anchor_x: f32 = 0.5
+    anchor_y: f32 = 0.5
+}
+
+@derive(Copy) enum ZoomAction {
+    Begin { x: f32, y: f32 }
+    Drag { x: f32, y: f32 }
+    End
+    Toggle { x: f32, y: f32 }
+    Pan { dx: f32, dy: f32 }
+}
+
+fn zoom_frame(z: ImageZoom, view: ui.Size, photo: ui.Size) -> ZoomFrame {
+    if !valid_zoom_size(view) || !valid_zoom_size(photo) { return ZoomFrame {} }
+    let p = zoom_position(z.position, view, photo)
+    let fit = ui.Size {
+        w: (photo.w.to_f64() * p.fit).to_f32()
+        h: (photo.h.to_f64() * p.fit).to_f32()
+    }
+    if !valid_zoom_size(fit) { return ZoomFrame {} }
+
+    let scale = (p.zoom / p.fit).to_f32()
+    if scale <= 1.0 || !finite_pair(fit.w * scale, fit.h * scale) { return ZoomFrame { fit } }
+    ZoomFrame {
+        fit
+        scale
+        anchor_x: zoom_anchor(view.w, fit.w, scale, p.x)
+        anchor_y: zoom_anchor(view.h, fit.h, scale, p.y)
+    }
+}
+
+fn adjust_zoom(mut z: ImageZoom, view: ui.Size, photo: ui.Size, action: ZoomAction) {
+    if !valid_zoom_size(view) || !valid_zoom_size(photo) {
+        z.drag = .None
+        return
+    }
+    if z.position is .Some(previous) && previous.photo != photo {
+        z.position = .None
+        z.drag = .None
+    }
+    if action is .Drag && z.drag is .None { return }
+    let p = zoom_position(z.position, view, photo)
+
+    match action {
+        .Begin { x, y } => begin_zoom_drag(mut z, p, x, y)
+        .Drag { x, y } => {
+            if z.drag is .Some(d) && finite_pair(x, y) {
+                let dx = x.to_f64() - d.x.to_f64()
+                let dy = y.to_f64() - d.y.to_f64()
+                z.position = .Some(pan_from(p, d.start, dx, dy))
+            }
+        }
+        .End => z.drag = .None
+        .Toggle { x, y } => {
+            if over_photo(p, x, y) {
+                let target = if p.fitted { std.num.max(1.0, 2.0 * p.fit) } else { p.fit }
+                change_zoom(mut z, p, x, y, target, false)
+            } else { begin_zoom_drag(mut z, p, x, y) }
+        }
+        .Pan { dx, dy } => {
+            if finite_pair(dx, dy) {
+                z.position = .Some(zoom_at(p, p.x + dx.to_f64(), p.y + dy.to_f64()))
+            }
+        }
+    }
+}
+
+fn pinch_zoom(mut z: ImageZoom, view: ui.Size, photo: ui.Size, x: f32, y: f32, magnification: f32) {
+    if !valid_zoom_size(view) || !valid_zoom_size(photo) || !std.f32.is_finite(magnification) { return }
+    let p = zoom_position(z.position, view, photo)
+    change_zoom(mut z, p, x, y, p.zoom * (1.0 + magnification.to_f64()), true)
+}
+
+@derive(Copy) struct ZoomPosition {
+    view: ui.Size
+    photo: ui.Size
+    fit: f64
+    zoom: f64
+    fitted: bool
+    x: f64 = 0.0
+    y: f64 = 0.0
+}
+
+@derive(Copy) struct ZoomDrag {
+    x: f32
+    y: f32
+    start: ZoomPosition
+}
+
+priv fn valid_zoom_size(size: ui.Size) -> bool {
+    size.w > 0.0 && size.h > 0.0 && finite_pair(size.w, size.h)
+}
+
+priv fn finite_pair(x: f32, y: f32) -> bool {
+    std.f32.is_finite(x) && std.f32.is_finite(y)
+}
+
+priv fn zoom_position(previous: Option<ZoomPosition>, view: ui.Size, photo: ui.Size) -> ZoomPosition {
+    if previous is .Some(current) && current.photo == photo && current.view == view { return current }
+    let fit = std.num.min(view.w.to_f64() / photo.w.to_f64(), view.h.to_f64() / photo.h.to_f64())
+    if previous is .Some(p) && p.photo == photo && !p.fitted && p.zoom > fit {
+        return pan_from(ZoomPosition { view, fit, ..p }, p, 0.0, 0.0)
+    }
+    zoom_at(ZoomPosition { view, photo, fit, zoom: fit, fitted: true }, 0.0, 0.0)
+}
+
+priv fn begin_zoom_drag(mut z: ImageZoom, p: ZoomPosition, x: f32, y: f32) {
+    z.drag = .None
+    if !finite_pair(x, y) { return }
+    z.position = .Some(p)
+    z.drag = .Some(ZoomDrag { x, y, start: p })
+}
+
+priv fn pan_from(p: ZoomPosition, start: ZoomPosition, dx: f64, dy: f64) -> ZoomPosition {
+    let x = start.x + (p.view.w.to_f64() - start.view.w.to_f64()) * 0.5
+    let y = start.y + (p.view.h.to_f64() - start.view.h.to_f64()) * 0.5
+    zoom_at(p, x + dx, y + dy)
+}
+
+priv fn over_photo(p: ZoomPosition, x: f32, y: f32) -> bool {
+    let dx = x.to_f64() - p.x
+    let dy = y.to_f64() - p.y
+    dx >= 0.0 && dy >= 0.0 && dx < p.photo.w.to_f64() * p.zoom && dy < p.photo.h.to_f64() * p.zoom
+}
+
+priv fn change_zoom(mut z: ImageZoom, p: ZoomPosition, x: f32, y: f32, target: f64, pinch: bool) {
+    if !finite_pair(x, y) { return }
+    let maximum = std.num.max(8.0, p.fit)
+    let zoom = std.num.clamp(target, p.fit, maximum)
+    let fitted = zoom == p.fit || (pinch && zoom - p.fit < 0.01)
+    let next = ZoomPosition { zoom, fitted, ..p }
+    let ratio = zoom / p.zoom
+    let left = x.to_f64() - (x.to_f64() - p.x) * ratio
+    let top = y.to_f64() - (y.to_f64() - p.y) * ratio
+    z.position = .Some(zoom_at(next, left, top))
+    z.drag = .None
+}
+
+priv fn zoom_at(p: ZoomPosition, x: f64, y: f64) -> ZoomPosition {
+    ZoomPosition {
+        x: zoom_origin(p.view.w.to_f64(), p.photo.w.to_f64() * p.zoom, x)
+        y: zoom_origin(p.view.h.to_f64(), p.photo.h.to_f64() * p.zoom, y)
+        ..p
+    }
+}
+
+priv fn zoom_origin(view: f64, length: f64, origin: f64) -> f64 {
+    if length <= view { (view - length) * 0.5 } else { std.num.clamp(origin, view - length, 0.0) }
+}
+
+priv fn zoom_anchor(view: f32, fit: f32, scale: f32, origin: f64) -> f32 {
+    let length = fit.to_f64() * scale.to_f64()
+    if length <= view.to_f64() { return 0.5 }
+    let centered = (view.to_f64() - fit.to_f64()) * 0.5
+    std.num.clamp((centered - origin) / (length - fit.to_f64()), 0.0, 1.0).to_f32()
+}

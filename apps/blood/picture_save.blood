@@ -1,0 +1,120 @@
+namespace codevisor
+
+@derive(std.Json) struct PictureSave {
+    key: str
+    delivered: bool
+    path: str
+}
+
+struct Export {
+    revision: u64
+    key: str
+    delivered: bool
+    path: str = ""
+    copy: bool = false
+    pending: bool = false
+}
+
+fn exporting(s: State) -> bool {
+    s.lightbox.save is .Some(save) && save.pending
+}
+
+fn request_export(mut s: State, revision: u64, copy: bool, mut cmds: ui.Cmds<Msg>) {
+    if !showing_picture(s) || s.lightbox.image.is_none() || s.lightbox.revision != revision ||
+        s.lightbox.save is .Some { return }
+    let current = s.lightbox.items[s.lightbox.index]
+    s.lightbox.more = false
+    if !copy || s.lightbox.saved == .Some("") { s.lightbox.saved = .None }
+    s.lightbox.copied = .None
+    s.lightbox.turn += 1
+    s.lightbox.save = .Some(Export { key: current.key.clone(), delivered: current.delivered, revision, copy })
+    cmds.after(std.time.millis(16), .Poll)
+}
+
+fn choose_picture_path(mut s: State) needs { ui.desktop.Host } {
+    let .Some(save) = s.lightbox.save else { return }
+    if save.pending || save.copy || !save.path.is_empty() { return }
+    if !showing_picture(s) || s.lightbox.revision != save.revision {
+        s.lightbox.save = .None
+        return
+    }
+    let name = s.lightbox.items[s.lightbox.index].name
+    let parts = name.split(".")
+    let types: Vec<str> = if parts.len() > 1 { [parts[parts.len() - 1].clone()] } else { [] }
+    let result = ui.desktop.save_file(ui.desktop.SaveFileOptions {
+        prompt: .Some("Save"), default_name: .Some(name.clone()), allowed_extensions: move types
+    }) ?? .Some("")
+    let .Some(path) = result else {
+        s.lightbox.save = .None
+        return
+    }
+    if path.is_empty() {
+        s.lightbox.save = .None
+        s.lightbox.saved = .Some("")
+        return
+    }
+    let chosen = save.clone()
+    chosen.path = path.clone()
+    s.lightbox.save = .Some(move chosen)
+}
+
+fn export_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    let .Some(save) = s.lightbox.save else { return false }
+    if save.pending {
+        if tick && replies.try_recv() is .Ok(reply) {
+            if showing_picture(s) && s.lightbox.revision == save.revision {
+                if save.copy {
+                    if reply.ok && reply.route == "@copy-picture" && !reply.png.is_empty() {
+                        s.lightbox.png = move reply.png
+                    } else { s.lightbox.copied = .Some(false) }
+                    let revision = s.lightbox.revision
+                    let turn = s.lightbox.turn
+                    cmds.after(std.time.millis(2000), .Picture { action: .ClearFeedback { revision, turn } })
+                } else {
+                    let ok = reply.ok && reply.route == "@save-picture" && reply.key == save.key
+                    s.lightbox.saved = .Some(if ok { save.path.clone() } else { "" })
+                }
+            }
+            s.lightbox.save = .None
+            return false
+        }
+    } else if !showing_picture(s) || s.lightbox.revision != save.revision {
+        s.lightbox.save = .None
+        return false
+    } else if save.copy {
+        let source = if save.delivered { "chat" } else { "draft" }
+        let key = save.key
+        if !picture_key(key) || !(requests.try_send("@copy-picture:${source}:${key}") is .Ok) {
+            s.lightbox.save = .None
+            s.lightbox.copied = .Some(false)
+            return false
+        }
+        let busy = save.clone()
+        busy.pending = true
+        s.lightbox.save = .Some(move busy)
+    } else if !save.path.is_empty() {
+        let req = PictureSave { key: save.key.clone(), delivered: save.delivered, path: save.path.clone() }
+        let json = std.json.encode<PictureSave>(req)
+        if !picture_key(save.key) || !(requests.try_send("@save-picture:${json}") is .Ok) {
+            s.lightbox.save = .None
+            s.lightbox.saved = .Some("")
+            return false
+        }
+        s.lightbox.save = .Some(Export { key: save.key.clone(), delivered: save.delivered, revision: save.revision, pending: true, path: save.path.clone() })
+    }
+    cmds.after(std.time.millis(16), .Poll)
+    true
+}
+
+priv fn show_saved_image(path: str) -> bool needs { ui.desktop.Host } fails { ui.desktop.Error } {
+    ui.desktop.reveal_file(path)?
+    true
+}
+
+fn reveal_picture(mut s: State) needs { ui.desktop.Host } {
+    if !s.lightbox.reveal { return }
+    s.lightbox.reveal = false
+    if showing_picture(s) && s.lightbox.saved is .Some(path) && !path.is_empty() {
+        if !(show_saved_image(path) ?? false) { s.lightbox.saved = .Some("") }
+    }
+}

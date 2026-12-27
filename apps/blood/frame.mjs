@@ -3,6 +3,7 @@ import { chmodSync, linkSync, lstatSync, mkdtempSync, readFileSync, rmSync } fro
 import { dirname, join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
+import { imagePacket } from "./picture-wire.mjs"
 import { validId } from "./records.mjs"
 import { Selections } from "./staging.mjs"
 import { launchPacket } from "./typography.mjs"
@@ -16,6 +17,7 @@ export const frameOptions = {
   models: { type: "boolean" },
   harnesses: { type: "boolean", multiple: true },
   opening: { type: "boolean", multiple: true },
+  lightbox: { type: "boolean", multiple: true },
   attachment: { type: "string", multiple: true },
   effort: { type: "string" },
   "draft-stdin": { type: "boolean" },
@@ -112,6 +114,11 @@ export async function frameData(values, navigation, open, input = process.stdin)
       throw new Error("Draft text needs a visible composer.")
     frame.draft = await readDraft(input)
   }
+  if (
+    values.lightbox &&
+    (values.lightbox.length !== 1 || !values.attachment || values.models || values.harnesses)
+  )
+    throw new Error("Use --lightbox once with a visible image attachment.")
   if (values.attachment) {
     if (
       !values.worktree ||
@@ -126,6 +133,12 @@ export async function frameData(values, navigation, open, input = process.stdin)
     try {
       frame.assets = []
       for (const path of values.attachment) frame.assets.push(await files.stage(resolve(path)))
+      if (values.lightbox) {
+        const asset = frame.assets.find((item) => item.rgba)
+        if (!asset) throw new Error("The lightbox needs a supported image attachment.")
+        frame.lightbox = asset.id
+        frame.image = await files.picture(asset.id)
+      }
     } finally {
       await files.close()
     }
@@ -256,12 +269,14 @@ export async function renderFrame(binary, cwd, values, navigation, { open, metal
   if (!values.output?.endsWith(".png") || lstatSync(values.output, { throwIfNoEntry: false }))
     throw new Error("Specify a new PNG file with --output")
   const start = performance.now()
-  const frame = await frameData(values, navigation, open)
-  const input = launchPacket(frame, metal) + "\n"
+  const { image, ...frame } = await frameData(values, navigation, open)
+  const startup = launchPacket(frame, metal) + "\n"
+  let input = startup
+  if (image) input = Buffer.concat([...(await imagePacket(image, frame)), Buffer.from(startup)])
   const ready = performance.now()
   if (values.timings) console.error("frame prepare %dms", Math.round(ready - start))
   await publishFrame(values.output, verify ?? (() => {}), (path) => {
-    const child = spawnSync(binary, ["--frame", path], {
+    const child = spawnSync(binary, [image ? "--frame-picture" : "--frame", path], {
       cwd,
       timeout: 90000,
       input,

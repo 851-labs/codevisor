@@ -25,7 +25,7 @@ Add `--no-build` to reuse an existing client binary when only the worktree serve
 
 The launcher reads the checkout's server port record and verifies the local process, boot, health and machine identity. It requests navigation and workspace sections and starts model discovery in the background. You can navigate while the picker loads or type a search before the models arrive. Reopen the picker to retry a failed lookup.
 
-Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It shows attachment names on user messages and omits live generation, raw tool output and attributed messages. The default worktree connection is read-only.
+Selecting an eligible chat rechecks the current route and requests that session's latest page. The reader passes a bounded text preview to the UI over private process pipes. It shows attachments on user messages and omits live generation, raw tool output and attributed messages. Opening a delivered image requests its contents after rechecking the chat, message and attachment. The default worktree connection is read-only.
 
 Assistant replies support headings, paragraphs, lists, blockquotes, dividers, bold text, inline code and fenced code. Use Copy in a code block to copy its contents without the fences. Syntax coloring covers common keywords, strings and comments in a subset of languages.
 
@@ -57,7 +57,7 @@ Use Option-Return or Shift-Return to insert a line break. The composer wraps tex
 
 Browser and terminal tabs show a snapshot from launch. The client can display the saved web origin and up to eight distinct verified page icons from the worktree server. It never loads those pages or attaches to a shell. Installer terminals stay hidden.
 
-Editing files, attachments, full Markdown and tool rendering, interactive bot pages, web browsing, terminal input, continuous synchronization and most settings are still missing.
+Editing files, image markup, full Markdown and tool rendering, interactive bot pages, web browsing, terminal input, continuous synchronization and most settings are still missing.
 
 ## Inspect harnesses
 
@@ -75,7 +75,11 @@ To continue a conversation, choose an idle local chat with an established sessio
 
 Choose **+ → Files** to attach up to ten files, or **Photos** to filter the system file picker for images. A message can contain files alone. The client holds a temporary copy of each selection until you remove it, delivery is confirmed or the app closes. Uploads require `--live` and an explicit send. Retrying uses verified upload receipts from this run. The upload includes the file name and contents. The selected folder path stays local. Both clients shorten uploaded names over 210 UTF-8 bytes to leave room for server processing.
 
-Use `--attachment <path>` on a worktree run or frame to open with a file already attached. Repeat it for more files. Frames accept up to 32 MiB per file and never upload. Add `--opening` to a New Chat frame with `--harness` and `--model` to inspect pending messages.
+Use `--attachment <path>` on a worktree run or frame to open with a file already attached. Repeat it for more files. Frames accept up to 32 MiB per file and never upload. Add `--opening` to a New Chat frame with `--harness` and `--model` to inspect pending messages. Add `--lightbox` with an attached image to inspect the image viewer. The output includes the image and its filename.
+
+Open an attached image to view it. Left and Right move through images in that message or draft. Double-click to zoom, then drag or scroll to pan. On macOS you can also pinch to zoom. Escape or ⌘W returns to the composer.
+
+Blood previews the first frame of a PNG, JPEG, WebP or GIF up to 32 MiB and 48 million pixels. The display copy fits within 2048 pixels per side. Download and **More → Save As…** save the original bytes to a new file with a matching extension. Choose another name if the file already exists. **More → Copy** puts the original frame on the clipboard as an oriented PNG up to 64 MiB.
 
 The composer stays editable while the response is pending. The active conversation refreshes until the reply settles or polling reaches its limit. If delivery is uncertain, Retry checks for the original message and keeps the original identifiers. It can resubmit the message when the chat is unchanged. Restoring a blocked submission places the original text and attachments before any new edits, subject to the draft limits. If a queued message was edited elsewhere, choose Keep edit to use the delivered version or Restore original to put your version back into the draft. Unsent drafts and retry information last only until you close the app.
 

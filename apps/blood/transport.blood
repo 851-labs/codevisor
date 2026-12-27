@@ -13,6 +13,9 @@ namespace codevisor
 }
 
 @derive(std.Json) struct Reply {
+    key: str = ""
+    png: Vec<u8> = []
+    picture: PictureData = PictureData {}
     asset: Option<SelectedFile> = .None
     route: str
     ok: bool
@@ -64,14 +67,25 @@ fn receive(requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>) ne
     loop {
         let route = requests.recv() ?? ""
         if route.is_empty() { break }
+        if route.starts_with("@copy-picture:") {
+            let copy = load_clipboard_picture(route) ?? Reply { route: "@copy-picture", ok: false }
+            let _ = replies.send(move copy)
+            continue
+        }
+        if route.starts_with("@picture:") {
+            let picture = load_picture(route) ?? Reply { route: "@picture", ok: false }
+            let _ = replies.send(move picture)
+            continue
+        }
         let fallback = if route.starts_with("@send:") { "@send" } else if route.starts_with("@launch:") { "@launch" }
+            else if route.starts_with("@save-picture:") { "@save-picture" }
             else if route.starts_with("@stage:") { "@stage" } else if route.starts_with("@favorite:") { "@favorite" } else if route.starts_with("@toggle:") { "@toggle" } else { route.clone() }
         let reply = query(route) ?? Reply { route: move fallback, ok: false }
         let _ = replies.send(move reply)
     }
 }
 
-fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, SystemAppearance, ui.desktop.Host } {
+fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live: bool) needs { std.sys.Stdio, std.tasks.Tasks, ui.WindowHost, GestureHost, SystemAppearance, ui.desktop.Host } {
     let requests = std.sync.Channel.new<str>(1)
     let replies = std.sync.Channel.new<Reply>(1)
     defer std.sync.Channel.release(move requests)
@@ -90,6 +104,8 @@ fn serve(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, live
 }
 
 fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) {
+    if exporting(s) && export_tick(mut s, requests, replies, tick, mut cmds) { return }
+    if s.lightbox.pending is .Some && picture_tick(mut s, requests, replies, tick, mut cmds) { return }
     if s.attachments.pending {
         stage_tick(mut s, requests, replies, tick, mut cmds)
         if s.attachments.pending { return }
@@ -111,6 +127,8 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
         delivery_tick(mut s, requests, replies, tick, mut cmds)
         if s.flight is .Some { return }
     }
+    if showing_picture(s) && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending &&
+        picture_tick(mut s, requests, replies, false, mut cmds) { return }
     if ready_for_files(s.attachments) && !s.activity.read.pending && !s.files_panel.read.pending && !s.reader.pending {
         stage_tick(mut s, requests, replies, false, mut cmds)
         if s.attachments.pending { return }
@@ -147,6 +165,8 @@ fn read_views(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.C
             return
         }
         follow_chat(mut s, mut cmds)
+        check_picture(mut s)
+        if showing_picture(s) && picture_tick(mut s, requests, replies, false, mut cmds) { return }
         if ready_for_files(s.attachments) {
             stage_tick(mut s, requests, replies, false, mut cmds)
             if s.attachments.pending { return }
@@ -174,6 +194,7 @@ struct Reader {
 }
 
 fn request(mut s: State) {
+    close_picture(mut s)
     if s.menu is .File { s.menu = .Closed }
     let pending = s.activity.read.pending
     s.activity = Activity { read: Reader { pending, superseded: pending } }
@@ -229,14 +250,36 @@ fn pump(mut r: Reader, requests: std.sync.Channel<str>, replies: std.sync.Channe
     if r.pending { cmds.after(std.time.millis(32), .Poll) }
 }
 
-fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool) needs { ui.WindowHost, SystemAppearance, ui.desktop.Host } {
+fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, live: bool) needs { ui.WindowHost, GestureHost, SystemAppearance, ui.desktop.Host } {
     let host = window.host_handle()
+    defer stop_gestures(window)
     let reading = Reading {}
     let empty = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
     let input = std.buf.filled<ui.engine.HostEvent>(32, empty)
     let next_appearance = 0u64
     while window.is_open() {
         update_textures(mut state.attachments, mut window)
+        let scale = SystemAppearance.scale(host) * window.ui_scale()
+        if scale > 0.0 && state.lightbox.density != scale {
+            state.lightbox.density = scale
+            if showing_picture(state) { scene.invalidate() }
+        }
+        if !state.lightbox.data.pixels.is_empty() {
+            update_picture(mut state, mut window)
+            scene.invalidate()
+        }
+        if !state.lightbox.png.is_empty() {
+            copy_picture(mut state)
+            scene.invalidate()
+        }
+        if state.lightbox.reveal {
+            reveal_picture(mut state)
+            scene.invalidate()
+        }
+        if state.lightbox.save is .Some(save) && !save.copy && !save.pending && save.path.is_empty() {
+            choose_picture_path(mut state)
+            scene.invalidate()
+        }
         let picker = state.attachments.batch is .Some(batch) && batch.choose
         let source = state.active_draft
         let generation = state.generation
@@ -255,8 +298,13 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
         }
         let events = std.buf.slice_mut<ui.engine.HostEvent>(mut input, 0u64, 32u64)
         let marked = scene.eph.preedit_text().len() > 0
+        if scene.rect_of(ui.key("root")) is .Some(root) {
+            state.lightbox.area = ui.Size { w: root.w, h: root.h }
+        }
+        let gestures = begin_gestures(window, state)
         let alive = window.poll_inputs_with(16, mut events, mut scene, mut state, ui.OutlineText {}, draw, |mut s, move m, move cmds| {
             if marked && (m is .Send || m is .Start || m is .Navigate || m is .Compose) { return move cmds }
+            if showing_picture(s) && !gallery_allows(m) { return move cmds }
             let payload = copy_text(m)
             if !payload.is_empty() {
                 let written = ui.engine.host_clipboard_write(host, payload)
@@ -281,6 +329,7 @@ fn run_window(mut window: ui.Window, mut scene: ui.Scene<Msg>, mut state: State,
             move next
         })
         if !alive { break }
+        poll_gestures(window, mut scene, mut state, gestures)
         if picker { restore_picker_focus(state, mut scene, source, generation) }
     }
 }

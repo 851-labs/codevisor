@@ -52,7 +52,8 @@ impl TranscriptPane {
             Phase::Loading { .. } => Ok(false),
             Phase::Media(view) if view.read(cx).loading() => Ok(false),
             Phase::Media(view) if view.read(cx).image().is_some() => {
-                Ok(viewer.focus.is_rendered(window))
+                Ok(viewer.focus.is_rendered(window)
+                    && view.read(cx).image_ready(window.scale_factor()))
             }
             _ => anyhow::bail!("Image preview failed."),
         }
@@ -206,14 +207,11 @@ impl TranscriptPane {
         let request = file.request(kind)?;
         let poster = self.media.thumbnails.read(cx).cached(&file.thumbnail_key());
         let media = match (&file.source, poster) {
-            (Source::Device(local), _) => {
-                cx.new(|cx| preview::Viewer::from_device(local.clone(), request, window, cx))
-            }
-            (Source::File(_), _) if group.from_composer => {
-                cx.new(|cx| preview::Viewer::from_original(client, request, window, cx))
-            }
+            (Source::Device(local), _) => cx.new(|cx| {
+                preview::Viewer::from_device(local.clone(), request, window, cx).in_lightbox()
+            }),
             (Source::Inline(_), Some(image)) => {
-                cx.new(|cx| preview::Viewer::from_image(client, request, image, cx))
+                cx.new(|cx| preview::Viewer::from_image(client, request, image, cx).in_lightbox())
             }
             (Source::Inline(uri), None) => {
                 let task = desktop_ui::run_in(
@@ -228,6 +226,7 @@ impl TranscriptPane {
                             Ok(image) => {
                                 let media = cx.new(|cx| {
                                     preview::Viewer::from_image(client, request, image, cx)
+                                        .in_lightbox()
                                 });
                                 if viewer.focus.is_focused(window) {
                                     media.update(cx, |viewer, cx| viewer.focus(window, cx));
@@ -240,9 +239,11 @@ impl TranscriptPane {
                 );
                 return Ok(Phase::Loading { _task: task });
             }
-            (_, poster) => {
-                cx.new(|cx| preview::Viewer::new(client, request, window, cx).with_poster(poster))
-            }
+            (Source::File(_) | Source::Path { .. }, poster) => cx.new(|cx| {
+                preview::Viewer::from_original(client, request, window, cx)
+                    .with_poster(poster)
+                    .in_lightbox()
+            }),
         };
         media.update(cx, |viewer, cx| viewer.focus(window, cx));
         Ok(Phase::Media(media))

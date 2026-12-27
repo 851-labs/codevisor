@@ -1,6 +1,8 @@
 namespace codevisor
 
 enum Msg {
+    CloseWindow
+    Picture { action: PictureAction }
     MoveAttachment { next: bool }
     PageFiles { target: Option<u64>, next: bool }
     ChooseFiles { target: Option<u64>, images: bool }
@@ -59,6 +61,7 @@ enum Msg {
 
 struct State {
     attachments: Attachments = Attachments {}
+    lightbox: Lightbox = Lightbox {}
     colors: Palette = Palette {}
     automatic_appearance: bool = false
     compact_inspector: bool = false
@@ -102,8 +105,11 @@ struct State {
 }
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if showing_picture(s) && !gallery_allows(msg) { return move cmds }
     if s.menu == .Harnesses && !harness_action(msg) && !(msg is .ClearFenceCopy) { return move cmds }
     match move msg {
+        .CloseWindow => cmds.quit()
+        .Picture { action } => picture_action(mut s, move action, mut cmds)
         .ToggleWorked { key } => toggle_activity(mut s, key)
         .ToggleTools { key, index } => toggle_tools(mut s.activity, key, index)
         .RevealQuote { route, row, source } => {
@@ -262,6 +268,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         content(s, mut v)
         if has_picker(s.menu) { show_picker(s, mut v) }
         if s.menu == .Harnesses { harness_dialog(s, mut v) }
+        if showing_picture(s) { lightbox(s, mut v) }
     }
 }
 
@@ -302,6 +309,7 @@ priv fn content(s: State, mut v: ui.View<Msg>) {
     if !s.files_panel.root.is_empty() {
         v.key(.Char { ch: 'b' }, ui.Mods { cmd: true, opt: true }, .ToggleFiles)
     }
+    if !showing_picture(s) { v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .CloseWindow) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Compose)
     if !s.sidebar_drawer && !drawer { navigation_keys(s, visible, mut v) }
     if s.menu == .File { v.key(.Escape, ui.Mods {}, .Dismiss) }
@@ -332,10 +340,11 @@ fn launch_input() -> str needs { std.sys.Stdio } fails { std.sys.IoError, std.Ma
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
     let (launch, live) = provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() == 2 && args[0] == "--frame" {
+        if args.len() == 2 && (args[0] == "--frame" || args[0] == "--frame-picture") {
+            let picture = if args[0] == "--frame-picture" { read_picture()? } else { PictureData {} }
             let frame = std.json.decode<Frame>(launch_input()?)?
             provide { ui.WindowHost } {
-                return render_frame(move frame, args[1])
+                return render_frame(move frame, args[1], move picture)
             }
         }
         if args.len() > 0 && (args[0] == "--snapshot" || args[0] == "--reader") {
@@ -343,8 +352,8 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed, std.json.Bad } {
             (std.json.decode<Launch>(input)?, args[0] == "--reader")
         } else { (Launch {}, false) }
     }
-    provide { ui.WindowHost, SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
-        let mode = ui.SurfaceMode.Standard { unified_toolbar: true, min_w_pt: 420.0, min_h_pt: 320.0 }
+    provide { ui.WindowHost, GestureHost, SystemAppearance, ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+        let mode = ui.SurfaceMode.Standard { unified_toolbar: true, tabbed: true, min_w_pt: 420.0, min_h_pt: 320.0 }
         let dark = if launch.dark is .Some(value) { value } else { SystemAppearance.dark() == 1 }
         let window = ui.Window.open(1280.0, 820.0, "Codevisor Blood", if dark { .Dark } else { .Light }, mode)
         if !window.is_open() { return 2u8 }

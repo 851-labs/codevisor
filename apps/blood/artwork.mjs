@@ -92,6 +92,7 @@ export async function filePalette(repo, workspaces) {
   return {
     files: variants.map(([light]) => light),
     darkFiles: variants.map(([, dark]) => dark),
+    imageArt: icons.get(iconKey(aliases, "image.png")),
     decorate
   }
 }

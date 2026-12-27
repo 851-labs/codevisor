@@ -185,7 +185,7 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
         let inset: f32 = buttons + if visible { 28.0 } else { 156.0 }
         if file {
             let reserved: f32 = if can_preview(s) { 93.0 } else { 53.0 }
-            compact(mut v, "title", title, 13.0, ui.FACE_BOLD, std.num.min(260.0, available - inset - reserved), s.colors.primary)
+            file_title(mut v, title, ui.FACE_BOLD, std.num.min(260.0, available - inset - reserved), s.colors.primary)
         } else {
             let color: u32 = if s.workspace is .Some { s.colors.title } else { s.colors.primary }
             compact(mut v, "title", title, 15.0, ui.FACE_SEMIBOLD, available - inset, color)
@@ -194,4 +194,35 @@ fn header(s: State, visible: bool, available: f32, mut v: ui.View<Msg>) {
         if file { file_controls(s, mut v) }
         if inspector { v.row("inspector", ui.Box.hug()) { mut v => panel_button(s.colors, mut v, true) } }
     }
+}
+
+fn clipped_name(name: str, cuts: Vec<u64>, keep: u64) -> str {
+    let left = cuts[keep / 2]
+    let right = cuts[cuts.len() - 1 - (keep + 1) / 2]
+    "${name[0..left]}…${name[right..name.len()]}"
+}
+
+fn file_title(mut v: ui.View<Msg>, name: str, face: u8, limit: f32, color: u32) {
+    if limit <= 0.0 { return }
+    let font = ui.Font.sized(13.0, face)
+    if v.measure_text(name, font) <= limit {
+        label(mut v, "title", name, 13.0, face, color)
+        return
+    }
+    if v.measure_text("…", font) > limit { return }
+    let cuts: Vec<u64> = [0u64]
+    let at = 0u64
+    while at < name.len() {
+        at = std.text.next_grapheme(name, at)
+        cuts.push(at)
+    }
+    let low = 0u64
+    let high = cuts.len() - 1
+    while low < high {
+        let mid = (low + high + 1) / 2
+        if v.measure_text(clipped_name(name, cuts, mid), font) <= limit {
+            low = mid
+        } else { high = mid - 1 }
+    }
+    label(mut v, "title", clipped_name(name, cuts, low), 13.0, face, color)
 }

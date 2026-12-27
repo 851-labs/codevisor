@@ -338,7 +338,7 @@ impl ChatPane {
             let mut chip = Chip::pending(source);
             chip.store = self.file_store.clone();
             if self.draft.queue_id().is_some() {
-                chip.copies = super::Copies::QueueEdit(None);
+                chip.copies = super::Copies::QueueEdit(Default::default());
             }
             chip.start(self.api.client.clone(), cx);
             chip

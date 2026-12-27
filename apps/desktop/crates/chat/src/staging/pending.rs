@@ -1,5 +1,5 @@
 use super::{
-    MAX_BYTES, Source, StagedFile,
+    DeviceFile, MAX_BYTES, Source, StagedFile,
     access::Directory,
     storage::{Attachment, Root},
     validate_name,
@@ -7,8 +7,8 @@ use super::{
 use anyhow::{Context, Result, ensure};
 use std::{
     io::{Read, Write},
-    path::PathBuf,
-    sync::{Arc, Weak},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, Weak},
 };
 use uuid::Uuid;
 
@@ -19,6 +19,73 @@ mod workspace_tests;
 
 pub struct PendingFiles {
     entries: Vec<Attachment>,
+}
+
+#[derive(Default)]
+pub(crate) struct PreviewLeases {
+    current: Option<Arc<Batch>>,
+    active: Vec<Weak<Batch>>,
+}
+
+struct Batch {
+    pending: Mutex<Option<Arc<PendingFiles>>>,
+}
+
+impl Batch {
+    fn new(files: PendingFiles) -> Self {
+        Self {
+            pending: Mutex::new(Some(Arc::new(files))),
+        }
+    }
+
+    fn files(&self) -> MutexGuard<'_, Option<Arc<PendingFiles>>> {
+        self.pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn check(&self, staged: &StagedFile) -> Result<()> {
+        let files = self.files().clone().context("This upload was cancelled.")?;
+        let entry = files
+            .entries
+            .iter()
+            .find(|entry| &entry.staged == staged)
+            .with_context(|| staged.reattach_message())?;
+        entry.check().with_context(|| staged.reattach_message())?;
+        ensure!(self.files().is_some(), "This upload was cancelled.");
+        Ok(())
+    }
+}
+
+impl PreviewLeases {
+    pub(crate) fn stage(&mut self, files: PendingFiles) {
+        let batch = Arc::new(Batch::new(files));
+        self.active.retain(|lease| lease.strong_count() != 0);
+        self.active.push(Arc::downgrade(&batch));
+        self.current = Some(batch);
+    }
+
+    pub(crate) fn release(&mut self) {
+        self.current = None;
+    }
+
+    pub(crate) fn revoke(&mut self) {
+        self.release();
+        for batch in self.active.drain(..).filter_map(|lease| lease.upgrade()) {
+            let files = batch.files().take();
+            drop(files);
+        }
+    }
+
+    pub(crate) fn checked_device(
+        &self,
+        directory: &Path,
+        file: &StagedFile,
+        verify: impl Fn() -> Result<()> + Send + Sync + 'static,
+    ) -> Option<DeviceFile> {
+        let batch = self.current.clone()?;
+        file.preview_device(directory, verify, move |opened| batch.check(opened))
+    }
 }
 
 pub async fn prepare(directory: PathBuf, sources: Vec<Source>) -> Result<PendingFiles> {
