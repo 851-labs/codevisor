@@ -1,0 +1,291 @@
+namespace codevisor
+
+priv fn first_picture() -> str { "673007ca-e2c4-45ea-9fa3-248497e65948" }
+
+priv fn last_picture() -> str { "625dc263-ae59-4d3a-ba4d-f33004691455" }
+
+priv fn photo_file(id: str) -> SelectedFile {
+    SelectedFile { id: id.clone(), name: "photo.png", width: 1, height: 1, rgba: "/////w==" }
+}
+
+priv fn sample_gallery() -> State {
+    let s = picker_sample()
+    s.attachments.enabled = true
+    assert attach_card(mut s, .None, photo_file(first_picture()))
+    assert attach_card(mut s, .None, SelectedFile { name: "notes.txt", id: "67babca2-8502-4ad8-aa30-5309ec798143" })
+    assert attach_card(mut s, .None, photo_file(last_picture()))
+    move s
+}
+
+priv fn gallery_event(mut s: State, move action: PictureAction) {
+    let _ = on(mut s, .Picture { action: move action }, ui.Cmds.new<Msg>())
+}
+
+priv fn open_first(mut s: State) {
+    gallery_event(mut s, .Open { key: first_picture(), delivered: false })
+    assert showing_picture(s)
+}
+
+priv fn sample_pixels() -> PictureData {
+    PictureData { width: 1, height: 1, pixels: [17u8, 4u8, 33u8, 255u8] }
+}
+
+test "only the visible message supplies picture keys and paging wraps without removing files" {
+    let s = sample_gallery()
+    gallery_event(mut s, .Open { key: first_picture(), delivered: true })
+    assert !showing_picture(s)
+    gallery_event(mut s, .Open { key: s.draft.files[1].clone(), delivered: false })
+    assert !showing_picture(s)
+    open_first(mut s)
+    assert s.lightbox.items.len() == 2 && s.lightbox.index == 0
+    let _ = on(mut s, .RemoveAttachment { target: .None, id: first_picture() }, ui.Cmds.new<Msg>())
+    gallery_event(mut s, .Page { next: false })
+    assert s.lightbox.index == 1 && s.lightbox.items[1].key == last_picture()
+    gallery_event(mut s, .Page { next: true })
+    assert s.lightbox.index == 0
+    gallery_event(mut s, .Close)
+    assert !showing_picture(s) && s.draft.files.len() == 3 && s.draft.value() == "Keep this"
+}
+
+test "the opening message and its new draft never share a gallery" {
+    let s = sample_gallery()
+    assert preset(mut s, "a", "one", "")
+    assert begin_opening(mut s, Choice { provider: 0, model: 0 }, "")
+    let different = "4b9865d0-b69c-49ac-92c2-403ab6f2e8fa"
+    assert attach_card(mut s, .None, photo_file(different))
+    open_first(mut s)
+    assert s.lightbox.items.len() == 2
+    gallery_event(mut s, .Close)
+    gallery_event(mut s, .Open { key: different, delivered: false })
+    assert showing_picture(s) && s.lightbox.items.len() == 1
+}
+
+test "stale picture bytes cannot replace a newly selected image and close drains the reader" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = sample_gallery()
+    open_first(mut s)
+    let a = s.lightbox.revision
+    read_views(mut s, requests, replies, false, mut cmds)
+    assert requests.try_recv() is .Ok(r) && r == "@picture:draft:673007ca-e2c4-45ea-9fa3-248497e65948"
+    gallery_event(mut s, .Page { next: true })
+    assert s.lightbox.pending == .Some(a)
+    assert replies.try_send(Reply { route: "@picture", ok: true, picture: sample_pixels() }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.lightbox.data.pixels.is_empty()
+    assert requests.try_recv() is .Ok(r) && r == "@picture:draft:625dc263-ae59-4d3a-ba4d-f33004691455"
+    assert s.lightbox.pending == .Some(s.lightbox.revision)
+    gallery_event(mut s, .Close)
+    assert replies.try_send(Reply { route: "@picture", ok: true, picture: sample_pixels() }) is .Ok
+    read_views(mut s, requests, replies, true, mut cmds)
+    assert s.lightbox.pending is .None && s.lightbox.data.pixels.is_empty()
+    assert !(requests.try_recv() is .Ok)
+}
+
+test "bad bytes fail without blocking an explicit retry" {
+    let s = sample_gallery()
+    open_first(mut s)
+    let revision = s.lightbox.revision
+    let invalid = sample_pixels()
+    invalid.width = 2049
+    accept_picture(mut s, revision, move invalid)
+    assert s.lightbox.failed && s.lightbox.data.pixels.is_empty()
+    gallery_event(mut s, .Retry)
+    assert !s.lightbox.failed && s.lightbox.revision != revision
+    accept_picture(mut s, revision, sample_pixels())
+    assert s.lightbox.data.pixels.is_empty()
+    let next = s.lightbox.revision
+    accept_picture(mut s, next, sample_pixels())
+    assert valid_picture(s.lightbox.data)
+    assert !valid_picture(PictureData { width: 1, height: 1, pixels: [0u8] })
+    gallery_event(mut s, .Close)
+    assert s.lightbox.data.pixels.is_empty()
+}
+
+test "a missing delivered image permit invalidates the current view" {
+    let s = sample_gallery()
+    s.drafts.push(ChatDraft { route: "route" })
+    s.active_draft = .Some(0)
+    s.reader.wanted = "route"
+    let sent = ChatFile { id: "photo", name: "same.png", image: true, preview: first_picture() }
+    let second = ChatFile { id: "other", name: "same.png", image: true, preview: last_picture() }
+    let lines: Vec<Line> = [Line { user: true, text: "", files: [move sent] }, Line { user: true, text: "", files: [move second] }]
+    s.reader.reply = .Some(Reply { route: "route", ok: true, lines: move lines })
+    gallery_event(mut s, .Open { key: first_picture(), delivered: false })
+    assert !showing_picture(s)
+    gallery_event(mut s, .Open { key: first_picture(), delivered: true })
+    assert showing_picture(s) && s.lightbox.items.len() == 1
+    s.reader.reply = .Some(Reply { route: "route", ok: true })
+    check_picture(mut s)
+    assert !showing_picture(s)
+}
+
+test "the native lightbox follows Swift geometry and blocks the composer until dismissal" {
+    for size in [ui.Size { w: 420.0, h: 320.0 }, ui.Size { w: 1440.0, h: 900.0 }, ui.Size { w: 1920.0, h: 1080.0 }] {
+        let s = sample_gallery()
+        let scene = ui.Scene.new<Msg>(size.w, size.h)
+        let shell = ui.FakeShell {}
+        open_first(mut s)
+        picker_step(mut s, mut scene, mut shell)
+        let .Some(frame) = scene.rect_of(lightbox_id()) else { assert false; return }
+        let expected = std.num.min(1500.0, size.w - 128.0)
+        assert frame.w == expected && frame.h == size.h - 72.0
+        assert frame.x == (size.w - expected) * 0.5 && frame.y == 36.0
+        scene.input_with(mut s, .Key { key: .Right }, draw, on)
+        assert s.lightbox.index == 1
+        scene.input_with(mut s, .Key { key: .Left }, draw, on)
+        assert s.lightbox.index == 0
+        scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+        assert !showing_picture(s) && s.draft.files.len() == 3
+    }
+}
+
+priv fn staged_view() -> State {
+    let s = sample_gallery()
+    open_first(mut s)
+    s.lightbox.image = ui.ImageId { raw: 4u32 }
+    s.lightbox.data.width = 1200
+    s.lightbox.data.height = 800
+    move s
+}
+
+test "save requires a native choice and a matching success before Finder is available" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = staged_view()
+    let revision = s.lightbox.revision
+    provide { ui.desktop.Host.Memory } {
+        ui.desktop.MemoryDesktopCtrl.push_save_reply(.None)
+        gallery_event(mut s, .Save { revision })
+        choose_picture_path(mut s)
+        assert s.lightbox.save is .None
+        read_views(mut s, requests, replies, true, mut cmds)
+        assert !(requests.try_recv() is .Ok)
+        for matches in [false, true] {
+            let chosen = "/pictures/Photo 2026.png"
+            ui.desktop.MemoryDesktopCtrl.push_save_reply(.Some(chosen.clone()))
+            gallery_event(mut s, .Save { revision })
+            choose_picture_path(mut s)
+            read_views(mut s, requests, replies, true, mut cmds)
+            assert requests.try_recv() is .Ok(line) && line.starts_with("@save-picture:") && line.contains(chosen)
+            gallery_event(mut s, .Save { revision })
+            assert exporting(s)
+            let key = if matches { first_picture() } else { last_picture() }
+            assert replies.try_send(Reply { route: "@save-picture", key: move key, ok: true }) is .Ok
+            read_views(mut s, requests, replies, true, mut cmds)
+            assert !(requests.try_recv() is .Ok)
+            assert s.lightbox.saved == .Some(if matches { chosen.clone() } else { "" })
+            gallery_event(mut s, .Reveal { revision })
+            reveal_picture(mut s)
+            if matches {
+                assert ui.desktop.MemoryDesktopCtrl.revealed_files() == [chosen]
+            } else { assert ui.desktop.MemoryDesktopCtrl.revealed_files().is_empty() }
+        }
+    }
+}
+
+test "copy writes one PNG through the isolated desktop and drops a response for a previous page" {
+    let requests = std.sync.Channel.new<str>(1)
+    let replies = std.sync.Channel.new<Reply>(1)
+    defer std.sync.Channel.release(move requests)
+    defer std.sync.Channel.release(move replies)
+    let cmds = ui.Cmds.new<Msg>()
+    let s = staged_view()
+    let revision = s.lightbox.revision
+    provide { ui.desktop.Host.Memory } {
+        for change in [false, true] {
+            gallery_event(mut s, .Copy { revision })
+            read_views(mut s, requests, replies, false, mut cmds)
+            assert requests.try_recv() is .Ok(line) && line == "@copy-picture:draft:673007ca-e2c4-45ea-9fa3-248497e65948"
+            if change { gallery_event(mut s, .Page { next: true }) }
+            let png: Vec<u8> = [137u8,80u8,78u8,71u8,13u8,10u8,26u8,10u8]
+            assert replies.try_send(Reply { route: "@copy-picture", ok: true, png: png.clone() }) is .Ok
+            read_views(mut s, requests, replies, true, mut cmds)
+            copy_picture(mut s)
+            assert ui.desktop.MemoryDesktopCtrl.clipboard_png_history().len() == 1
+            assert ui.desktop.MemoryDesktopCtrl.clipboard_png_history()[0] == png
+            if change { assert s.lightbox.copied is .None } else { assert s.lightbox.copied == .Some(true) }
+        }
+    }
+}
+
+test "a loading viewer keeps the selected thumbnail visible without exporting a reduced image" {
+    let s = sample_gallery()
+    s.attachments.cards[0].image = ui.ImageId { raw: 42u32 }
+    open_first(mut s)
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    let thumbnail = lightbox_id().child("viewport").child("loading").child("placeholder").child("preview")
+    assert scene.rect_of(thumbnail) is .Some
+    let revision = s.lightbox.revision
+    gallery_event(mut s, .Save { revision })
+    gallery_event(mut s, .Copy { revision })
+    assert s.lightbox.save is .None
+    gallery_event(mut s, .Page { next: true })
+    scene.invalidate()
+    picker_step(mut s, mut scene, mut shell)
+    assert scene.rect_of(thumbnail) is .None
+    assert showing_picture(s) && s.lightbox.index == 1
+}
+
+test "a thumbnail click, menu dismissal and Command W keep the original field and files" {
+    let s = sample_gallery()
+    let scene = ui.Scene.new<Msg>(1280.0, 820.0)
+    let shell = ui.FakeShell {}
+    picker_step(mut s, mut scene, mut shell)
+    let card = content_id().child("main").child("form").child("card").child("content")
+    let id = card.child("attachments").child(first_picture()).child("crop")
+    let .Some(tile) = scene.rect_of(id) else { assert false; return }
+    let x = tile.x + tile.w * 0.5
+    let y = tile.y + tile.h * 0.5
+    scene.input_with(mut s, .Down { x, y }, draw, on)
+    scene.input_with(mut s, .Up { x, y }, draw, on)
+    assert showing_picture(s)
+    s.lightbox.image = ui.ImageId { raw: 1u32 }
+    s.lightbox.data.width = 2000
+    s.lightbox.data.height = 1500
+    scene.invalidate()
+    picker_step(mut s, mut scene, mut shell)
+    let panel = lightbox_id()
+    let .Some(stage) = scene.rect_of(panel.child("viewport")) else { assert false; return }
+    assert stage.x == 64.0 && stage.y == 83.0 && stage.w == 1152.0 && stage.h == 701.0
+    let more = panel.child("bar").child("more").child("button")
+    assert scene.rect_of(more) is .Some
+    scene.input_with(mut s, .Activate { id: more }, draw, on)
+    assert s.lightbox.more
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert !s.lightbox.choose_save
+    scene.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert !s.lightbox.more && showing_picture(s)
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Key { key: .Char { ch: 'w' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert !showing_picture(s) && s.draft.files.len() == 3 && s.attachments.textures.len() == 1
+    picker_step(mut s, mut scene, mut shell)
+    scene.input_with(mut s, .Commit { text: "!" }, draw, on)
+    assert s.draft.value() == "Keep this!"
+}
+
+test "the viewer selects layers by physical display size and retires them together on dismissal" {
+    let s = staged_view()
+    let view = ui.Size { w: 292.0, h: 201.0 }
+    s.lightbox.levels = [
+        PhotoLayer { edge: 600.0, texture: ui.ImageId { raw: 5u32 } }
+        PhotoLayer { edge: 300.0, texture: ui.ImageId { raw: 6u32 } }
+    ]
+    let frame = zoom_frame(s.lightbox.zoom, view, picture_size(s.lightbox))
+    assert picture_texture(s.lightbox, frame).raw == 6u32
+    s.lightbox.density = 2.0
+    assert picture_texture(s.lightbox, frame).raw == 5u32
+    assert picture_texture(s.lightbox, ZoomFrame { scale: 2.0, ..frame }).raw == 4u32
+    close_picture(mut s)
+    assert s.attachments.textures.len() == 3
+    assert s.lightbox.levels.is_empty()
+}

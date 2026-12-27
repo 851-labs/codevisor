@@ -94,8 +94,11 @@ impl Gallery {
             .previews
             .get(&file.file_id)
             .and_then(|p| p.image.clone());
-        let viewer =
-            cx.new(|cx| Viewer::new(self.client.clone(), request, window, cx).with_poster(poster));
+        let viewer = cx.new(|cx| {
+            Viewer::from_original(self.client.clone(), request, window, cx)
+                .with_poster(poster)
+                .in_lightbox()
+        });
         viewer.update(cx, |viewer, cx| viewer.focus(window, cx));
         viewer
     }

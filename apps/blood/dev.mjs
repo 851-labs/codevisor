@@ -12,7 +12,6 @@ import { modelFavorites } from "./model-favorites.mjs"
 import { pickerSettings } from "./picker-settings.mjs"
 import { runReader } from "./reader.mjs"
 import { launchPacket, macTypography } from "./typography.mjs"
-import { worktree } from "./worktree.mjs"
 
 const cwd = fileURLToPath(new URL(".", import.meta.url))
 const output = resolve(cwd, "../../tmp/blood/build")
@@ -110,11 +109,13 @@ if (["check", "test", "lint"].includes(command)) {
   if (launch) {
     const started = performance.now()
     let client
-    if (values.worktree)
+    if (values.worktree) {
+      const { worktree } = await import("./worktree.mjs")
       client = await worktree(repo, {
         live: command === "run" && values.live === true,
         manageHarnesses: command === "run" && values["manage-harnesses"] === true
       })
+    }
     try {
       const snapshot = client?.snapshot ?? { workspaces: [] }
       const picker = client && pickerSettings(modelFavorites(repo), command === "run")
@@ -130,6 +131,7 @@ if (["check", "test", "lint"].includes(command)) {
         ...icons,
         files: palette.files,
         dark_files: palette.darkFiles,
+        image_art: palette.imageArt,
         pages
       }
       const metal = macTypography(tool, cwd)
@@ -168,6 +170,8 @@ if (["check", "test", "lint"].includes(command)) {
         if (client)
           await runReader(binary, cwd, input, open, {
             files: client.files,
+            picture: client.picture,
+            original: client.original,
             close: () => client.close(),
             submit: client.submit,
             start: client.start,

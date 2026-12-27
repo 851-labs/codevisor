@@ -6,13 +6,13 @@ Package {
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["codevisor_dark_appearance"]
+        symbols: ["codevisor_dark_appearance", "codevisor_backing_scale", "codevisor_gestures_begin", "codevisor_gestures_next", "codevisor_gestures_stop"]
         macos: Link {
-            c_sources: ["appearance.m"]
+            c_sources: ["appearance.m", "gestures.m"]
             c_flags: ["-fobjc-arc"]
             frameworks: ["AppKit"]
         }
-        linux: Link { c_sources: ["appearance.c"] }
-        windows: Link { c_sources: ["appearance.c"], libs: ["advapi32"] }
+        linux: Link { c_sources: ["appearance.c", "gestures.c"] }
+        windows: Link { c_sources: ["appearance.c", "gestures.c"], libs: ["advapi32"] }
     } }
 }

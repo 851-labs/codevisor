@@ -1,5 +1,6 @@
 mod canvas;
 mod device;
+mod fitted;
 mod frames;
 mod kind;
 mod load;
@@ -38,8 +39,9 @@ pub use video::Time as VideoTime;
 
 use crate::widgets::{button, hint};
 use desktop_core::Client;
-use desktop_ui::{column, run_in};
+use desktop_ui::{Spinner, column, run_in};
 use gpui::{prelude::*, *};
+use gpui_component::Sizable;
 use gpui_kit_assets::IconName as I;
 use load::Loaded;
 use std::sync::Arc;
@@ -58,6 +60,7 @@ pub struct Viewer {
     poster: Option<Arc<RenderImage>>,
     focus: FocusHandle,
     zoom: Zoom,
+    fitted: fitted::Fitted,
     obstructed: bool,
 }
 
@@ -125,6 +128,7 @@ impl Viewer {
 
     fn with_phase(source: Source, request: Request, phase: Phase, cx: &mut Context<Self>) -> Self {
         cx.on_release(|viewer, cx| {
+            viewer.fitted.discard(cx);
             if let Phase::Mesh(scene) = &viewer.phase {
                 cx.drop_image(scene.image.clone(), None);
             }
@@ -144,6 +148,7 @@ impl Viewer {
             poster: None,
             focus: cx.focus_handle().tab_stop(true),
             zoom: Zoom::default(),
+            fitted: fitted::Fitted::default(),
             obstructed: false,
         }
     }
@@ -260,13 +265,33 @@ impl Viewer {
 }
 
 impl Render for Viewer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.check_model(cx);
         #[cfg(not(target_os = "macos"))]
         if let Phase::Pdf(doc) = &mut self.phase {
             doc.prepare(cx);
         }
         let body = match &self.phase {
+            Phase::Loading { .. } if self.request.kind.is_picture() => column()
+                .size_full()
+                .relative()
+                .items_center()
+                .justify_center()
+                .when_some(self.poster.as_ref(), |body, poster| {
+                    body.child(
+                        img(poster.clone())
+                            .size_full()
+                            .object_fit(ObjectFit::Contain),
+                    )
+                })
+                .child(
+                    div()
+                        .when(self.poster.is_some(), |spinner| {
+                            spinner.absolute().bottom(px(16.))
+                        })
+                        .child(Spinner::new().small()),
+                )
+                .into_any_element(),
             Phase::Loading { .. } => match &self.poster {
                 Some(poster) => img(poster.clone())
                     .size_full()
@@ -286,7 +311,7 @@ impl Render for Viewer {
             Phase::Native(view) => view.element(cx),
             #[cfg(not(target_os = "macos"))]
             Phase::Pdf(doc) => doc.element(self, cx),
-            Phase::Picture(image) => self.picture(image.clone(), cx),
+            Phase::Picture(image) => self.picture(image.clone(), window.scale_factor(), cx),
         };
         column()
             .id("file-preview")

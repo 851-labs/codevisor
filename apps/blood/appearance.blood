@@ -1,6 +1,7 @@
 namespace codevisor
 
 extern service SystemAppearance {
+    fn scale(host: u64) -> f32 = "codevisor_backing_scale"
     fn dark() -> u64 = "codevisor_dark_appearance"
 }
 

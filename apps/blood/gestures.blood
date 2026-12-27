@@ -1,0 +1,84 @@
+namespace codevisor
+
+extern service GestureHost {
+    fn begin(host: u64, revision: u64) -> u64 = "codevisor_gestures_begin"
+    fn next(host: u64, revision: u64, mut sample: [f32]) -> u64 = "codevisor_gestures_next"
+    fn stop(host: u64) = "codevisor_gestures_stop"
+}
+
+@derive(Copy) enum PictureGesture {
+    Pinch { magnification: f32 }
+    SmartZoom
+}
+
+@derive(Copy) struct GestureViewport {
+    rect: ui.Rect
+    scale: f32
+}
+
+fn begin_gestures(window: ui.Window, s: State) -> Option<u64> needs { GestureHost } {
+    if !window.is_open() || !accepts_gestures(s) { return .None }
+    let revision = s.lightbox.revision
+    if GestureHost.begin(window.host_handle(), revision) == 0 { return .None }
+    .Some(revision)
+}
+
+fn poll_gestures(window: ui.Window, mut scene: ui.Scene<Msg>, mut s: State, revision: Option<u64>) needs { GestureHost, ui.WindowHost } {
+    let .Some(expected) = revision else { return }
+    let .Some(viewport) = gesture_viewport(s, scene, expected, window.ui_scale()) else {
+        stop_gestures(window)
+        return
+    }
+
+    let sample: [f32; 3] = [0.0, 0.0, 0.0]
+    loop {
+        let kind = GestureHost.next(window.host_handle(), expected, mut sample)
+        let action: PictureGesture = match kind {
+            1u64 => .Pinch { magnification: sample[2] }
+            2u64 => .SmartZoom
+            _ => return
+        }
+        apply_picture_gesture(mut s, mut scene, viewport, sample[0], sample[1], action)
+    }
+}
+
+fn stop_gestures(window: ui.Window) needs { GestureHost } {
+    if window.is_open() { GestureHost.stop(window.host_handle()) }
+}
+
+fn gesture_viewport(s: State, scene: ui.Scene<Msg>, revision: u64, scale: f32) -> Option<GestureViewport> {
+    if !accepts_gestures(s) || s.lightbox.revision != revision { return .None }
+    if !std.f32.is_finite(scale) || scale <= 0.0 { return .None }
+    let .Some(rect) = scene.rect_of(lightbox_id().child("viewport")) else { return .None }
+    .Some(GestureViewport { rect, scale })
+}
+
+fn apply_picture_gesture(mut s: State, mut scene: ui.Scene<Msg>, viewport: GestureViewport, x: f32, y: f32, action: PictureGesture) {
+    let port = viewport.rect
+    let px = x / viewport.scale
+    let py = y / viewport.scale
+    if !port.contains(px, py) { return }
+
+    let view = ui.Size { w: port.w, h: port.h }
+    let photo = picture_size(s.lightbox)
+    let local_x = px - port.x
+    let local_y = py - port.y
+    match action {
+        .Pinch { magnification } => {
+            if !std.f32.is_finite(magnification) || magnification == 0.0 { return }
+            pinch_zoom(mut s.lightbox.zoom, view, photo, local_x, local_y, magnification)
+        }
+        .SmartZoom => {
+            let next = ImageZoom { position: s.lightbox.zoom.position }
+            adjust_zoom(mut next, view, photo, .Toggle { x: local_x, y: local_y })
+            if next.drag is .Some { return }
+            s.lightbox.zoom = move next
+        }
+    }
+    scene.invalidate()
+}
+
+priv fn accepts_gestures(s: State) -> bool {
+    showing_picture(s) && !s.lightbox.more && !s.lightbox.failed && !s.lightbox.image.is_none() &&
+        s.lightbox.data.width > 0 && s.lightbox.data.height > 0
+}

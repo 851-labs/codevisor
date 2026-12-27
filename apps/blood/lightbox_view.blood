@@ -1,0 +1,178 @@
+namespace codevisor
+
+fn image_action(key: str, name: str, delivered: bool, mut v: ui.View<Msg>) {
+    if !picture_key(key) { return }
+    v.on_click(.Picture { action: .Open { key: key.clone(), delivered } })
+    v.describe(0u8, "Preview ${name}")
+    v.describe_click_label("Preview ${name}")
+}
+
+fn lightbox_id() -> ui.Id {
+    ui.key("root").child("lightbox").child("row").child("panel").child("body")
+}
+
+fn lightbox(s: State, mut v: ui.View<Msg>) {
+    let width = std.num.min(1500.0, std.num.max(1.0, v.width() - 128.0))
+    let height = std.num.max(48.0, v.height() - 72.0)
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0, if s.colors.dark { 0.65 } else { 0.786 })), overlay: true, blocks_input: true })
+    let pages = s.lightbox.items.len() > 1
+    v.stack("lightbox", ui.Box { w: .Fill, h: .Fill, style: shade }) { mut v =>
+        if !s.lightbox.more { v.key(.Escape, ui.Mods {}, .Picture { action: .Close }) }
+        v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Picture { action: .Copy { revision: s.lightbox.revision } })
+        v.key(.Char { ch: 'w' }, ui.Mods { cmd: true }, .Picture { action: .Close })
+        if pages && !s.lightbox.more {
+            v.key(.Left, ui.Mods {}, .Picture { action: .Page { next: false } })
+            v.key(.Right, ui.Mods {}, .Picture { action: .Page { next: true } })
+        }
+        v.rect("backdrop", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.Picture { action: .Close })
+        v.decorative()
+        v.row("row", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if pages { page_control(s.colors, false, mut v) }
+            let panel = v.style(ui.Style {
+                bg: .Some(ink(s.colors.surface))
+                radius: 14.0, clip_children: true, blocks_input: true, overlay: true
+                shadow_alpha: 0.35, shadow_dy: 12.0, shadow_blur: 30.0
+            })
+            v.stack("panel", ui.Box { w: .Fixed(width), h: .Fixed(height), style: panel }) { mut v =>
+                v.col("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.describe_dialog()
+                    picture_bar(s, width, mut v)
+                    let line = v.style(ui.Style { bg: .Some(ink(s.colors.divider)) })
+                    v.rect("divider", ui.Box { h: .Fixed(1.0), w: .Fill, style: line })
+                    picture_view(s, ui.Size { w: width, h: height - 47.0 }, mut v)
+                }
+                let outline = v.style(ui.Style { radius: 14.0, border: .Some(ink(s.colors.border)), border_w: 1.0 })
+                v.rect("outline", ui.Box { w: .Fill, h: .Fill, style: outline })
+                v.decorative()
+                picture_notice(s, mut v)
+                if s.lightbox.more { picture_menu(s, mut v) }
+            }
+            if pages { page_control(s.colors, true, mut v) }
+        }
+    }
+}
+
+priv fn page_control(c: Palette, next: bool, mut v: ui.View<Msg>) {
+    let key = if next { "next" } else { "previous" }
+    let surface = v.style(ui.Style { bg: .Some(ink(c.segmented)), radius: 17.0, shadow_alpha: 0.10, shadow_blur: 8.0 })
+    v.row(key, ui.Box { w: .Fixed(64.0), h: .Fixed(34.0), justify: .Center }) { mut v =>
+        let button = IconButton {
+            title: if next { "Next" } else { "Previous" }
+            glyph: if next { "chevron.right" } else { "chevron.left" }
+            size: 34.0, side: 18.0, face: 15.0, weight: 2, color: c.primary, surface
+        }
+        icon_button(mut v, "step", button, .Picture { action: .Page { next } })
+    }
+}
+
+priv fn picture_bar(s: State, width: f32, mut v: ui.View<Msg>) {
+    let name = s.lightbox.items[s.lightbox.index].name
+    let pad = ui.Insets { left: 14.0, right: 8.0 }
+    v.row("bar", ui.Box { w: .Fill, h: .Fixed(46.0), align: .Center, pad }) { mut v =>
+        if !image_slot(s.navigation.image_art, s.files, 16.0, 16.0, mut v) {
+            symbol(mut v, "type", "photo", 14.0, 16.0, s.colors.subtitle)
+        }
+        v.spacer("gap", .Fixed(8.0), .Fill)
+        file_title(mut v, name, ui.FACE_SEMIBOLD, width - 154.0, s.colors.primary)
+        v.spacer("space", .Fill, .Fill)
+        picture_controls(s, mut v)
+        picture_button(s.colors, "close", "Close", "xmark", .Close, true, mut v)
+    }
+}
+
+priv fn picture_view(s: State, view: ui.Size, mut v: ui.View<Msg>) {
+    let g = s.lightbox
+    let style = v.style(ui.Style { clip_children: true })
+    v.col("viewport", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, style }) { mut v =>
+        if !g.image.is_none() {
+            let frame = zoom_frame(g.zoom, view, picture_size(g))
+            let zoom = v.style(ui.Style { scale: frame.scale, anchor_x: frame.anchor_x, anchor_y: frame.anchor_y })
+            v.image_styled("picture", frame.fit, picture_texture(g, frame), zoom)
+            v.describe_image(g.items[g.index].name)
+        } else if g.failed {
+            label(mut v, "message", "Couldn’t open this image", 13.0, ui.FACE_REGULAR, s.colors.secondary)
+            sheet_button(s.colors, "retry", "Try Again", 94.0, true, .Picture { action: .Retry }, mut v)
+        } else {
+            loading_photo(s, view, mut v)
+        }
+    }
+    if !g.image.is_none() {
+        let revision = g.revision
+        v.on_input(|move event| zoom_input(move event, view, revision))
+    }
+}
+
+priv fn zoom_input(move event: ui.InputEvent, view: ui.Size, revision: u64) -> ui.Reply<Msg> {
+    let x = event.x
+    let y = event.y
+    let action: ZoomAction = match event.kind {
+        .Down { button: .Left, clicks: 2 } => .Toggle { x, y }
+        .Down { button: .Left, .. } => .Begin { x, y }
+        .Move => .Drag { x, y }
+        .Up { button: .Left } | .Blur | .Cancel => .End
+        .Wheel { dx, dy, .. } => .Pan { dx, dy }
+        _ => return .Pass
+    }
+    .Send(.Picture { action: .Zoom { action, view, revision } })
+}
+
+fn picture_texture(g: Lightbox, frame: ZoomFrame) -> ui.ImageId {
+    let target = std.num.max(frame.fit.w, frame.fit.h) * frame.scale * g.density
+    let edge = std.num.max(g.data.width, g.data.height).to_f32()
+    let image = g.image
+    for layer in g.levels {
+        if target * target >= edge * layer.edge { break }
+        edge = layer.edge
+        image = layer.texture
+    }
+    image
+}
+
+@derive(Copy) struct PhotoPreview {
+    texture: ui.ImageId
+    width: u64
+    height: u64
+}
+
+fn cached_photo(s: State) -> Option<PhotoPreview> {
+    if !showing_picture(s) { return .None }
+    let current = s.lightbox.items[s.lightbox.index]
+    if !current.delivered {
+        let .Some(slot) = card_index(s.attachments, current.key) else { return .None }
+        let item = s.attachments.cards[slot]
+        if item.image.is_none() || !has_picture(item) { return .None }
+        return .Some(PhotoPreview { texture: item.image, width: item.file.width, height: item.file.height })
+    }
+    let .Some(page) = s.reader.reply else { return .None }
+    for line in page.lines {
+        for file in line.files {
+            if file.preview != current.key { continue }
+            let .Some(i) = known_image(s.attachments, page.route, line.outgoing, file) else { return .None }
+            let item = s.attachments.sent[i]
+            return .Some(PhotoPreview { texture: item.image, width: item.width, height: item.height })
+        }
+    }
+    .None
+}
+
+fn loading_photo(s: State, view: ui.Size, mut v: ui.View<Msg>) {
+    let spinner = ink(s.colors.secondary)
+    v.stack("loading", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let cached = cached_photo(s)
+        if cached is .Some(item) {
+            let size = ui.Size { w: item.width.to_f32(), h: item.height.to_f32() }
+            let frame = zoom_frame(ImageZoom {}, view, size)
+            v.row("placeholder", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.image("preview", frame.fit, item.texture)
+                v.decorative()
+            }
+        }
+        let bottom: f32 = if cached is .Some { 16.0 } else { 0.0 }
+        let justify: ui.Justify = if cached is .Some { .End } else { .Center }
+        v.col("indicator", ui.Box { w: .Fill, h: .Fill, align: .Center, justify, pad: ui.Insets { bottom } }) { mut v =>
+            ui.kit.spinner(mut v, "progress", 16.0, spinner)
+        }
+        v.describe(0u8, "Loading image")
+    }
+}

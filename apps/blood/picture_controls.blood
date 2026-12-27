@@ -1,0 +1,81 @@
+namespace codevisor
+
+fn picture_button(colors: Palette, key: str, title: str, glyph: str, action: PictureAction, enabled: bool, mut v: ui.View<Msg>) {
+    let surface = v.style(ui.Style { radius: 7.0, hover_bg: .Some(if enabled { ink(colors.button_hover) } else { ui.Color.clear() }) })
+    let color = if !enabled { colors.inactive } else if v.hover_within(v.scope_id().child(key)) { colors.primary } else { colors.secondary }
+    let b = IconButton {
+        title: title.clone(), glyph: glyph.clone(), size: 30.0, side: 16.0, face: 13.0, weight: 1
+        color, surface, enabled
+    }
+    icon_button(mut v, key, b, .Picture { action: action.clone() })
+}
+
+fn picture_controls(s: State, mut v: ui.View<Msg>) {
+    let g = s.lightbox
+    let revision = g.revision
+    let busy = g.save is .Some
+    let active = !busy && !g.image.is_none()
+    if busy {
+        v.row("waiting", ui.Box { w: .Fixed(30.0), h: .Fixed(30.0), align: .Center, justify: .Center }) { mut v =>
+            ui.kit.spinner(mut v, "progress", 14.0, ink(s.colors.secondary))
+        }
+        v.describe(0u8, if g.save is .Some(op) && op.copy { "Copying" } else { "Saving" })
+    } else if g.saved is .Some(path) && !path.is_empty() {
+        let title = if std.os.target() is .MacOs { "Show in Finder" } else { "Show in Folder" }
+        picture_button(s.colors, "reveal", title, "checkmark", .Reveal { revision }, true, mut v)
+    } else {
+        let title = if g.saved is .Some { "Save Again" } else { "Download" }
+        picture_button(s.colors, "save", title, "arrow.down.to.line", .Save { revision }, active, mut v)
+    }
+    v.spacer("gap-more", .Fixed(2.0), .Fill)
+    picture_button(s.colors, "more", "More", "ellipsis", .More { revision }, active, mut v)
+    v.spacer("gap-close", .Fixed(2.0), .Fill)
+}
+
+fn picture_menu(s: State, mut v: ui.View<Msg>) {
+    let revision = s.lightbox.revision
+    let cancel = PictureAction.More { revision }
+    let dismiss = v.style(ui.Style { overlay: true, blocks_input: true })
+    let style = picker_panel(s.colors, mut v, 12.0)
+    v.stack("choices", ui.Box { w: .Fill, h: .Fill, style: dismiss }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Picture { action: cancel.clone() })
+        v.rect("outside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(.Picture { action: cancel.clone() })
+        v.decorative()
+        let pad = ui.Insets { right: 24.0, top: 42.0 }
+        v.col("anchor", ui.Box { w: .Fill, h: .Fill, align: .End, pad }) { mut v =>
+            v.col("menu", ui.Box { w: .Fixed(188.0), pad: ui.Insets.all(6.0), style }) { mut v =>
+                let save = PictureAction.Save { revision }
+                let copy = PictureAction.Copy { revision }
+                let first_save = s.lightbox.choose_save
+                v.key(.Up, ui.Mods {}, .Picture { action: .MoveMore })
+                v.key(.Down, ui.Mods {}, .Picture { action: .MoveMore })
+                v.key(.Enter, ui.Mods {}, .Picture { action: if first_save { save.clone() } else { copy.clone() } })
+                picture_item(s.colors, "Save As…", "square.and.arrow.down", first_save, save, mut v)
+                picture_item(s.colors, "Copy", "doc.on.doc", !first_save, copy, mut v)
+            }
+        }
+    }
+}
+
+priv fn picture_item(c: Palette, title: str, symbol_name: str, selected: bool, action: PictureAction, mut v: ui.View<Msg>) {
+    let style = selection(c, mut v, selected)
+    v.row(title, ui.Box { w: .Fill, h: .Fixed(26.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style }) { mut v =>
+        v.on_click(.Picture { action: action.clone() })
+        v.describe_click_label(title)
+        symbol(mut v, "symbol", symbol_name, 13.0, 16.0, c.file_symbol)
+        label(mut v, "title", title, 13.0, ui.FACE_REGULAR, c.primary)
+    }
+}
+
+fn picture_notice(s: State, mut v: ui.View<Msg>) {
+    let failed = s.lightbox.saved == .Some("")
+    if !failed && s.lightbox.copied is .None { return }
+    let line = if failed { "Couldn’t save. Choose a new filename." } else if s.lightbox.copied == .Some(true) { "Copied" } else { "Couldn’t copy this image" }
+    let style = picker_panel(s.colors, mut v, 12.0)
+    v.col("notice", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 16.0 } }) { mut v =>
+        v.row("surface", ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style }) { mut v =>
+            label(mut v, "message", line, 12.0, ui.FACE_MEDIUM, s.colors.primary)
+        }
+    }
+}

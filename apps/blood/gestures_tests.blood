@@ -1,0 +1,101 @@
+namespace codevisor
+
+priv fn gesture_picture(height: u64) -> State {
+    let s = State {}
+    s.lightbox.items.push(GalleryItem { key: "347287a0-f1cd-487f-8b84-d3aa23ffe078", name: "photo.png", delivered: false })
+    s.lightbox.revision = 7
+    s.lightbox.image = ui.ImageId { raw: 1u32 }
+    s.lightbox.data = PictureData { width: 1600, height }
+    move s
+}
+
+priv fn gesture_scene(s: State) -> ui.Scene<Msg> {
+    let scene = ui.Scene.new<Msg>(528.0, 419.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    move scene
+}
+
+test "a native pinch redraws around the pointed pixel in a scaled and offset viewport" {
+    let s = gesture_picture(1200)
+    let scene = gesture_scene(s)
+    let .Some(viewport) = gesture_viewport(s, scene, s.lightbox.revision, 1.5) else { assert false; return }
+    let x = (viewport.rect.x + 100.0) * 1.5
+    let y = (viewport.rect.y + 225.0) * 1.5
+    apply_picture_gesture(mut s, mut scene, viewport, x, y, .Pinch { magnification: 1.0 })
+
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    let image = lightbox_id().child("viewport").child("picture")
+    let .Some(index) = scene.slab.v.decl.find(image) else { assert false; return }
+    let style = scene.slab.v.decl.style_of(index.to_u64())
+    assert style.scale == 2.0 && style.anchor_x == 0.25 && style.anchor_y == 0.75
+}
+
+test "smart zoom leaves the letterbox margin inert and toggles the photo back to fit" {
+    let s = gesture_picture(400)
+    let scene = gesture_scene(s)
+    let .Some(viewport) = gesture_viewport(s, scene, s.lightbox.revision, 1.0) else { assert false; return }
+    let view = ui.Size { w: viewport.rect.w, h: viewport.rect.h }
+    let photo = picture_size(s.lightbox)
+    let x = viewport.rect.x + 100.0
+    let y = viewport.rect.y + 150.0
+    apply_picture_gesture(mut s, mut scene, viewport, x, viewport.rect.y + 10.0, .SmartZoom)
+    assert s.lightbox.zoom.drag is .None && s.lightbox.zoom.position is .None
+
+    apply_picture_gesture(mut s, mut scene, viewport, x, y, .SmartZoom)
+    let frame = zoom_frame(s.lightbox.zoom, view, photo)
+    assert frame.scale == 4.0 && frame.anchor_x == 0.25
+    apply_picture_gesture(mut s, mut scene, viewport, x, y, .SmartZoom)
+    assert zoom_frame(s.lightbox.zoom, view, photo).scale == 1.0
+}
+
+test "only finite gestures inside the half-open viewport reach zoom" {
+    let s = gesture_picture(1200)
+    let scene = gesture_scene(s)
+    let .Some(viewport) = gesture_viewport(s, scene, s.lightbox.revision, 2.0) else { assert false; return }
+    let r = viewport.rect
+    let pinch = PictureGesture.Pinch { magnification: 0.5 }
+    for x in [r.x - 1.0, r.right(), std.f32.NAN] {
+        apply_picture_gesture(mut s, mut scene, viewport, x * 2.0, r.y * 2.0, pinch)
+    }
+    for y in [r.y - 1.0, r.bottom(), std.f32.INFINITY] {
+        apply_picture_gesture(mut s, mut scene, viewport, r.x * 2.0, y * 2.0, pinch)
+    }
+    apply_picture_gesture(mut s, mut scene, viewport, r.x * 2.0, r.y * 2.0, .Pinch { magnification: std.f32.NAN })
+    assert s.lightbox.zoom.position is .None
+    apply_picture_gesture(mut s, mut scene, viewport, r.x * 2.0, r.y * 2.0, pinch)
+    assert s.lightbox.zoom.position is .Some(p) && p.zoom == 0.375
+}
+
+test "a queued gesture loses its target when the menu opens or the displayed picture changes" {
+    let s = gesture_picture(1200)
+    let scene = gesture_scene(s)
+    let revision = s.lightbox.revision
+    assert gesture_viewport(s, scene, revision, 1.0) is .Some
+    s.lightbox.more = true
+    assert gesture_viewport(s, scene, revision, 1.0) is .None
+    s.lightbox.more = false
+    s.lightbox.revision += 1
+    assert gesture_viewport(s, scene, revision, 1.0) is .None
+    let current = s.lightbox.revision
+    assert gesture_viewport(s, scene, current, 1.0) is .Some
+    s.generation += 1
+    assert gesture_viewport(s, scene, current, 1.0) is .None
+}
+
+test "gestures require a presented viewport, a valid UI scale and an uploaded photo" {
+    let s = gesture_picture(1200)
+    let revision = s.lightbox.revision
+    let scene = ui.Scene.new<Msg>(528.0, 419.0)
+    assert gesture_viewport(s, scene, revision, 1.0) is .None
+
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+    for scale in [0.0f32, -1.0f32, std.f32.NAN, std.f32.INFINITY] {
+        assert gesture_viewport(s, scene, revision, scale) is .None
+    }
+    assert gesture_viewport(s, scene, revision, 1.0) is .Some
+    s.lightbox.image = ui.ImageId.none()
+    assert gesture_viewport(s, scene, revision, 1.0) is .None
+}

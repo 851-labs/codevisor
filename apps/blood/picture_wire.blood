@@ -1,0 +1,136 @@
+namespace codevisor
+
+@derive(std.Json) struct PictureLayer {
+    width: u64
+    height: u64
+    pixels: Vec<u8>
+}
+
+@derive(std.Json) struct PictureData {
+    width: u64 = 0
+    height: u64 = 0
+    pixels: Vec<u8> = []
+    levels: Vec<PictureLayer> = []
+}
+
+fn valid_picture(data: PictureData) -> bool {
+    data.width > 0 && data.width <= 2048 && data.height > 0 && data.height <= 2048 &&
+        data.pixels.len() == data.width * data.height * 4
+}
+
+priv fn picture_bytes(length: u64) -> Vec<u8> needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let data = std.bytes.Bytes.with_capacity(length)
+    while data.len() < length {
+        let count = std.sys.Stdio.read_in_max(mut data, length - data.len())?
+        if count == 0 { return [] }
+    }
+    data.into_vec()
+}
+
+fn read_picture() -> PictureData needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let header = picture_bytes(4)?
+    if header.len() != 4 { return PictureData {} }
+    let width = header[0].to_u64() * 256 + header[1].to_u64()
+    let height = header[2].to_u64() * 256 + header[3].to_u64()
+    if width == 0 || height == 0 || width > 2048 || height > 2048 { return PictureData {} }
+    let pixels = picture_bytes(width * height * 4)?
+    if pixels.is_empty() { return PictureData {} }
+    let count = picture_bytes(1)?
+    if count.len() != 1 || count[0] > 4u8 { return PictureData {} }
+    let levels = Vec.new<PictureLayer>()
+    let last = std.num.max(width, height)
+    let budget = (width * height + 2 * (width + height)) * 4
+    for _ in 0..count[0].to_u64() {
+        let size = picture_bytes(4)?
+        if size.len() != 4 { return PictureData {} }
+        let w = size[0].to_u64() * 256 + size[1].to_u64()
+        let h = size[2].to_u64() * 256 + size[3].to_u64()
+        let n = w * h * 4
+        if n == 0 || n > budget || w > width || h > height || std.num.max(w, h) >= last { return PictureData {} }
+        budget -= n
+        last = std.num.max(w, h)
+        let layer = picture_bytes(n)?
+        if layer.len() != n { return PictureData {} }
+        levels.push(PictureLayer { width: w, height: h, pixels: move layer })
+    }
+    PictureData { width, height, pixels: move pixels, levels: move levels }
+}
+
+fn load_picture(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("${route}\n"))?
+    let picture = read_picture()?
+    Reply { route: "@picture", ok: valid_picture(picture), picture: move picture }
+}
+
+fn accept_picture(mut s: State, revision: u64, move data: PictureData) {
+    if !showing_picture(s) || s.lightbox.revision != revision { return }
+    if valid_picture(data) {
+        s.lightbox.data = move data
+    } else { s.lightbox.failed = true }
+}
+
+fn update_picture(mut s: State, mut window: ui.Window) needs { ui.WindowHost } {
+    if !showing_picture(s) || s.lightbox.data.pixels.is_empty() { return }
+    let image = window.upload_image(s.lightbox.data.pixels, s.lightbox.data.width, s.lightbox.data.height)
+    s.lightbox.data.pixels = []
+    if !image.is_none() {
+        for layer in s.lightbox.data.levels {
+            if layer.pixels.len() != layer.width * layer.height * 4 { break }
+            let texture = window.upload_image(layer.pixels, layer.width, layer.height)
+            if texture.is_none() { break }
+            let edge = std.num.max(layer.width, layer.height).to_f32()
+            s.lightbox.levels.push(PhotoLayer { edge, texture })
+        }
+    }
+    s.lightbox.data.levels = []
+    s.lightbox.image = image
+    s.lightbox.failed = image.is_none()
+}
+
+fn picture_tick(mut s: State, requests: std.sync.Channel<str>, replies: std.sync.Channel<Reply>, tick: bool, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.lightbox.save is .Some && export_tick(mut s, requests, replies, tick, mut cmds) { return true }
+    if s.lightbox.pending is .Some(revision) && tick {
+        if replies.try_recv() is .Ok(reply) {
+            s.lightbox.pending = .None
+            let data = if reply.route == "@picture" && reply.ok { move reply.picture } else { PictureData {} }
+            accept_picture(mut s, revision, move data)
+        }
+    }
+    if s.lightbox.pending is .None && showing_picture(s) && !s.lightbox.failed &&
+       s.lightbox.image.is_none() && s.lightbox.data.pixels.is_empty() {
+        let item = s.lightbox.items[s.lightbox.index]
+        let group = if item.delivered { "chat" } else { "draft" }
+        let key = item.key
+        let size = s.lightbox.area
+        let density = (s.lightbox.density * 1000.0).to_u64()
+        let suffix = if size.w >= 420.0 && size.h >= 320.0 {
+            ":${size.w.to_u64()}x${size.h.to_u64()}@${density}"
+        } else { "" }
+        if picture_key(key) && requests.try_send("@picture:${group}:${key}${suffix}") is .Ok {
+            s.lightbox.pending = .Some(s.lightbox.revision)
+        } else { s.lightbox.failed = true }
+    }
+    if s.lightbox.pending is .None { return false }
+    cmds.after(std.time.millis(16), .Poll)
+    true
+}
+
+fn load_clipboard_picture(route: str) -> Reply needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("${route}\n"))?
+    let header = picture_bytes(4)?
+    let failed = Reply { route: "@copy-picture", ok: false }
+    if header.len() != 4 { return move failed }
+    let length = ((header[0].to_u64() * 256 + header[1].to_u64()) * 256 + header[2].to_u64()) * 256 + header[3].to_u64()
+    if length == 0 || length > ui.desktop.MAX_CLIPBOARD_PNG_BYTES { return move failed }
+    let png = picture_bytes(length)?
+    if png.len() != length { return move failed }
+    Reply { route: "@copy-picture", ok: true, png: move png }
+}
+
+fn copy_picture(mut s: State) needs { ui.desktop.Host } {
+    if showing_picture(s) && !s.lightbox.png.is_empty() {
+        let written = try ui.desktop.clipboard_write_png(s.lightbox.png.view_of())
+        s.lightbox.copied = .Some(written is .Ok)
+    }
+    s.lightbox.png = []
+}

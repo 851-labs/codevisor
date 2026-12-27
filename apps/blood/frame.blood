@@ -9,6 +9,7 @@ namespace codevisor
     harnesses: Option<Reply> = .None
     assets: Vec<SelectedFile> = []
     opening: bool = false
+    lightbox: str = ""
     effort: str = ""
     draft: str = ""
     metal: str = ""
@@ -162,7 +163,7 @@ fn ready_type(mut window: ui.Window, source: str) -> bool needs { ui.WindowHost,
     false
 }
 
-fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost, std.sys.Clock } {
+fn render_frame(move frame: Frame, path: str, move picture: PictureData) -> u8 needs { ui.WindowHost, std.sys.Clock } {
     if frame.width < 420 || frame.width > 2560 || frame.height < 320 || frame.height > 1600 ||
        frame.scale < 1 || frame.scale > 2 || frame.above_bottom > 4096 { return 2u8 }
     let width = frame.width.to_f32()
@@ -175,6 +176,16 @@ fn render_frame(move frame: Frame, path: str) -> u8 needs { ui.WindowHost, std.s
     let state = initial(mut window, frame.navigation.clone(), .Offline, frame.dark)
     if !prepare_frame(mut state, frame) { return 3u8 }
     update_textures(mut state.attachments, mut window)
+    if !frame.lightbox.is_empty() {
+        let open = PictureAction.Open { key: frame.lightbox.clone(), delivered: false }
+        let _ = on(mut state, .Picture { action: move open }, ui.Cmds.new<Msg>())
+        if !showing_picture(state) { return 3u8 }
+        state.lightbox.density = frame.scale.to_f32()
+        let revision = state.lightbox.revision
+        accept_picture(mut state, revision, move picture)
+        update_picture(mut state, mut window)
+        if state.lightbox.image.is_none() { return 3u8 }
+    }
     let scene = ui.Scene.new<Msg>(width, height)
     if frame.models { let _ = scene.eph.focus_to(model_search()) }
     if frame.harnesses is .Some { let _ = scene.eph.focus_to(harness_search()) }

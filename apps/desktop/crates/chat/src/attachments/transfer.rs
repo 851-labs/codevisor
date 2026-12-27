@@ -1,4 +1,4 @@
-use super::{Chip, Source, Transfer, Upload, poster::Poster};
+use super::{Chip, Copies, Source, Transfer, Upload, poster::Poster};
 use crate::{
     session::Attachment,
     upload::{RUNNER_ATTACHMENTS_UNAVAILABLE, upload_file, upload_image},
@@ -99,9 +99,7 @@ impl Chip {
             Ok(file) => {
                 self.source = None;
                 self.original = None;
-                if let super::Copies::QueueEdit(owned) = &mut self.copies {
-                    *owned = None;
-                }
+                self.copies.release();
                 self.state = Transfer::Ready(file);
                 true
             }
@@ -126,11 +124,10 @@ impl Chip {
     }
 
     fn forget_source(&mut self) {
-        if let super::Copies::QueueEdit(owned) = &mut self.copies {
-            *owned = None;
-        } else if matches!(self.source, Some(Source::Staged(_))) {
+        if matches!(self.copies, Copies::Stored) && matches!(self.source, Some(Source::Staged(_))) {
             self.original = Some(Upload::capture(self));
         }
+        self.copies.release();
         self.source = None;
         if matches!(self.thumbnail, Poster::Loading { .. }) {
             self.thumbnail = Poster::Empty;
@@ -138,6 +135,9 @@ impl Chip {
     }
 
     pub(crate) fn cancel(&mut self) {
+        if let Copies::QueueEdit(leases) = &mut self.copies {
+            leases.revoke();
+        }
         self.task = None;
         if self.source.is_some() {
             self.forget_source();

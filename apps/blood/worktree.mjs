@@ -5,6 +5,7 @@ import { discoverModels } from "./discovery.mjs"
 import { documentRoute, documentTab, documentRequest } from "./documents.mjs"
 import { harnessPanel } from "./harness-panel.mjs"
 import { chatCheckout, Inspector } from "./inspector.mjs"
+import { chatPictures } from "./picture-sources.mjs"
 import { acceptsBoot, validId, worktreeRecord } from "./records.mjs"
 import { groupedWorkspaces } from "./sections.mjs"
 import { Selections } from "./staging.mjs"
@@ -404,6 +405,11 @@ export async function worktree(repo, { live = false, manageHarnesses = false } =
     refresh
   })
   view.has_harnesses = true
+  const pictures = chatPictures(record.port, stop.signal, checkMachine, async (expected) => {
+    const fresh = projectNavigation(after, await read(record.port, "navigation"))
+    verifyTab(expected, fresh.routes.get(expected.id))
+    return read(record.port, "sessions/" + expected.id)
+  })
   async function open(id) {
     if (id === "@harnesses" || id === "@harness-refresh") return harnesses.list(id)
     if (id === "@models") {
@@ -461,6 +467,7 @@ export async function worktree(repo, { live = false, manageHarnesses = false } =
       reply.cursor =
         Number.isSafeInteger(page.eventCursor) && page.eventCursor > 0 ? page.eventCursor : 0
     }
+    pictures.offer(expected, page, reply)
     return { ...reply, links: inspector.links(expected, reply.lines) }
   }
   async function favicon(reference) {
@@ -471,6 +478,8 @@ export async function worktree(repo, { live = false, manageHarnesses = false } =
     snapshot: view,
     files,
     verify: checkMachine,
+    picture: pictures.load,
+    original: pictures.original,
     open,
     favicon,
     submit: delivery?.submit.bind(delivery),

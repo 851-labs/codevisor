@@ -21,6 +21,7 @@ use gpui_component::{
     Disableable,
     button::{Button, ButtonVariants},
     input::{Redo, Undo},
+    menu::PopupMenu,
 };
 use gpui_kit_assets::IconName as I;
 use model::{Model, Resume};
@@ -35,6 +36,7 @@ pub(super) struct Markup {
     drawing: Drawing,
     viewport: ScrollHandle,
     focus: FocusHandle,
+    color_menu: Option<Entity<PopupMenu>>,
     exporting: Option<Task<()>>,
     scrubber: Option<scrubber::Scrubber>,
     error: Option<String>,
@@ -71,7 +73,7 @@ impl TranscriptPane {
         };
         let kind = media.read(cx).markup_kind()?;
         let id = media.entity_id();
-        let button = control("mark-up", "Mark Up", I::Paintbrush);
+        let button = control("mark-up", "Mark Up", I::Paintbrush, cx);
         if kind == Kind::Pdf {
             return Some(pages::picker(button, media, cx));
         }
@@ -118,6 +120,7 @@ impl TranscriptPane {
             drawing: Drawing::default(),
             viewport: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            color_menu: None,
             exporting: None,
             scrubber: None,
             error: None,
@@ -314,9 +317,135 @@ impl Render for Markup {
                     .map(|error| muted(error.clone(), cx).p(px(8.))),
             )
             .when(self.background.image().is_some(), |editor| {
-                editor
-                    .children(self.video_controls(cx))
-                    .child(self.toolbar(cx))
+                editor.child(self.footer(cx))
             })
+    }
+}
+
+#[cfg(all(test, feature = "ui-frames"))]
+mod tests {
+    use super::{Background, Drawing, Markup, column, drawing};
+    use gpui::{
+        AppContext as _, Bounds, Context, Entity, IntoElement, KeyUpEvent, Keystroke, Modifiers,
+        Pixels, Point, Render, ScrollHandle, TestAppContext, VisualTestContext, WeakEntity, Window,
+        div, point, prelude::*, px,
+    };
+    use tiny_skia::Pixmap;
+
+    struct Card {
+        width: Pixels,
+        editor: Entity<Markup>,
+    }
+
+    impl Render for Card {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                column()
+                    .w(self.width)
+                    .h(px(320.))
+                    .child(self.editor.clone()),
+            )
+        }
+    }
+
+    fn editor(cx: &mut Context<Markup>) -> Markup {
+        let png = Pixmap::new(16, 10).unwrap().encode_png().unwrap();
+        Markup {
+            name: "photo.png".into(),
+            background: Background::Image(desktop_media::preview::raster(&png).unwrap()),
+            owner: WeakEntity::new_invalid(),
+            media: cx.entity_id(),
+            model: None,
+            drawing: Drawing::default(),
+            viewport: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            color_menu: None,
+            exporting: None,
+            scrubber: None,
+            error: None,
+        }
+    }
+
+    fn mount(app: &mut TestAppContext, width: Pixels) -> (Entity<Card>, &mut VisualTestContext) {
+        app.update(gpui_component::init);
+        app.add_window_view(|_, cx| Card {
+            width,
+            editor: cx.new(editor),
+        })
+    }
+
+    fn canvas(card: &Entity<Card>, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            card.read(cx).editor.read(cx).viewport.bounds()
+        })
+    }
+
+    fn click(cx: &mut VisualTestContext, position: Point<Pixels>) {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_click(position, Modifiers::none());
+    }
+
+    #[test]
+    fn the_toolbar_preserves_drawing_space_as_the_card_narrows() {
+        let mut app = TestAppContext::single();
+        let (card, cx) = mount(&mut app, px(480.));
+        let wide = canvas(&card, cx);
+        assert_eq!(wide.left(), px(12.));
+        assert_eq!(wide.right(), px(468.));
+        assert_eq!(wide.bottom(), px(259.));
+
+        let top_of_blue = point(px(288.), px(280.5));
+        click(cx, top_of_blue);
+        let editor = card.read_with(cx, |card, _| card.editor.clone());
+        assert_eq!(
+            editor.read_with(cx, |e, _| drawing::COLORS[e.drawing.ink].0),
+            "Blue"
+        );
+
+        card.update(cx, |card, cx| {
+            card.width = px(292.);
+            cx.notify();
+        });
+        let narrow = canvas(&card, cx);
+        assert_eq!(narrow.size.height, wide.size.height);
+        assert_eq!(narrow.right(), px(280.));
+        let picker = point(px(178.), px(296.));
+        click(cx, picker);
+        cx.simulate_keystrokes("up enter");
+        click(cx, narrow.center());
+        editor.read_with(cx, |e, _| {
+            assert_eq!(e.drawing.marks.len(), 1);
+            assert_eq!(e.drawing.marks[0].color, 0x000000);
+        });
+
+        let undo = point(px(221.), px(296.));
+        let redo = point(px(253.), px(296.));
+        click(cx, undo);
+        assert!(editor.read_with(cx, |e, _| e.drawing.marks.is_empty()));
+        click(cx, redo);
+        assert_eq!(editor.read_with(cx, |e, _| e.drawing.marks.len()), 1);
+    }
+
+    #[test]
+    fn the_color_menu_closes_on_a_second_click_or_escape_and_returns_keyboard_focus() {
+        let mut app = TestAppContext::single();
+        let (card, cx) = mount(&mut app, px(352.));
+        let editor = card.read_with(cx, |card, _| card.editor.clone());
+        let picker = point(px(208.), px(296.));
+        click(cx, picker);
+        assert!(editor.read_with(cx, |e, _| e.color_menu.is_some()));
+        click(cx, picker);
+        assert!(editor.read_with(cx, |e, _| e.color_menu.is_none()));
+        click(cx, picker);
+        assert!(editor.read_with(cx, |e, _| e.color_menu.is_some()));
+        cx.simulate_keystrokes("escape");
+        assert!(editor.read_with(cx, |e, _| e.color_menu.is_none()));
+        cx.simulate_keystrokes("left");
+        cx.simulate_keystrokes("space");
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("space").unwrap(),
+        });
+        assert!(editor.read_with(cx, |e, _| e.drawing.tool == drawing::Tool::Oval));
     }
 }

@@ -21,3 +21,8 @@ uint64_t codevisor_dark_appearance(void) {
     return variant ? strcmp(variant, ":dark") == 0 : strstr(name, "-dark") != NULL;
 }
 #endif
+
+float codevisor_backing_scale(uint64_t host) {
+    (void)host;
+    return 1;
+}

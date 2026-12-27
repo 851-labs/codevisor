@@ -1,0 +1,214 @@
+namespace codevisor
+
+enum PictureAction {
+    Open { key: str, delivered: bool }
+    Close
+    Copy { revision: u64 }
+    More { revision: u64 }
+    MoveMore
+    ClearFeedback { revision: u64, turn: u64 }
+    Page { next: bool }
+    Retry
+    Save { revision: u64 }
+    Reveal { revision: u64 }
+    Zoom { action: ZoomAction, view: ui.Size, revision: u64 }
+}
+
+struct GalleryItem {
+    key: str
+    name: str
+    delivered: bool
+}
+
+@derive(Copy) struct PhotoLayer {
+    edge: f32
+    texture: ui.ImageId
+}
+
+struct Lightbox {
+    items: Vec<GalleryItem> = []
+    index: u64 = 0
+    generation: u64 = 0
+    revision: u64 = 0
+    save: Option<Export> = .None
+    saved: Option<str> = .None
+    reveal: bool = false
+    more: bool = false
+    choose_save: bool = true
+    png: Vec<u8> = []
+    copied: Option<bool> = .None
+    turn: u64 = 0
+    pending: Option<u64> = .None
+    failed: bool = false
+    data: PictureData = PictureData {}
+    image: ui.ImageId = ui.ImageId.none()
+    levels: Vec<PhotoLayer> = []
+    area: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    density: f32 = 1.0
+    zoom: ImageZoom = ImageZoom {}
+}
+
+fn showing_picture(s: State) -> bool {
+    s.lightbox.index < s.lightbox.items.len() && s.lightbox.generation == s.generation
+}
+
+fn picture_size(box: Lightbox) -> ui.Size {
+    ui.Size { w: box.data.width.to_f32(), h: box.data.height.to_f32() }
+}
+
+fn picture_key(key: str) -> bool {
+    if key.len() != 36 { return false }
+    for i in 0..36u64 {
+        let ch = key.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if ch != '-' { return false }
+        } else if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) { return false }
+    }
+    true
+}
+
+priv fn local_pictures(s: State, files: Vec<str>, key: str) -> Vec<GalleryItem> {
+    let items = Vec.new<GalleryItem>()
+    let found = false
+    for id in files {
+        if !picture_key(id) { continue }
+        if card_index(s.attachments, id) is .Some(i) && has_picture(s.attachments.cards[i]) {
+            let item = s.attachments.cards[i].file
+            items.push(GalleryItem { key: id.clone(), name: item.name.clone(), delivered: false })
+            if id == key { found = true }
+        }
+    }
+    if found { return move items }
+    []
+}
+
+priv fn chat_pictures(page: Reply, key: str) -> Vec<GalleryItem> {
+    for line in page.lines {
+        if !line.user { continue }
+        let items = Vec.new<GalleryItem>()
+        let found = false
+        for file in line.files {
+            if !file.image || !picture_key(file.preview) { continue }
+            items.push(GalleryItem { key: file.preview.clone(), name: file.name.clone(), delivered: true })
+            if file.preview == key { found = true }
+        }
+        if found { return move items }
+    }
+    []
+}
+
+fn picture_group(s: State, key: str, delivered: bool) -> Vec<GalleryItem> {
+    if !picture_key(key) || !editable(s, s.active_draft, .None) { return [] }
+    if s.active_draft is .Some(i) {
+        if delivered {
+            if s.reader.reply is .Some(page) { return chat_pictures(page, key) }
+            return []
+        }
+        let items = local_pictures(s, s.drafts[i].field.files, key)
+        if !items.is_empty() { return move items }
+        if s.drafts[i].delivery is .Some(out) { return local_pictures(s, out.request.files, key) }
+        return []
+    }
+    if delivered { return [] }
+    let items = local_pictures(s, s.draft.files, key)
+    if !items.is_empty() { return move items }
+    if s.opening is .Some(o) { return local_pictures(s, o.request.files, key) }
+    []
+}
+
+fn clear_picture(mut s: State) {
+    if !s.lightbox.image.is_none() {
+        let image = s.lightbox.image
+        s.attachments.textures.push(image)
+        s.lightbox.image = ui.ImageId.none()
+    }
+    for level in s.lightbox.levels { s.attachments.textures.push(level.texture) }
+    s.lightbox.levels = []
+    if !exporting(s) { s.lightbox.save = .None }
+    s.lightbox.saved = .None
+    s.lightbox.reveal = false
+    s.lightbox.more = false
+    s.lightbox.png = []
+    s.lightbox.copied = .None
+    s.lightbox.revision += 1
+    s.lightbox.failed = false
+    s.lightbox.zoom = ImageZoom {}
+    s.lightbox.data = PictureData {}
+}
+
+fn close_picture(mut s: State) {
+    if s.lightbox.items.is_empty() { return }
+    clear_picture(mut s)
+    s.lightbox.items = []
+    s.lightbox.index = 0
+}
+
+fn check_picture(mut s: State) {
+    if s.lightbox.items.is_empty() { return }
+    if showing_picture(s) {
+        let current = s.lightbox.items[s.lightbox.index]
+        let group = picture_group(s, current.key, current.delivered)
+        if !group.is_empty() {
+            for i in 0..group.len() {
+                if group[i].key == current.key {
+                    s.lightbox.index = i
+                    s.lightbox.items = move group
+                    return
+                }
+            }
+        }
+    }
+    close_picture(mut s)
+}
+
+fn picture_action(mut s: State, move event: PictureAction, mut cmds: ui.Cmds<Msg>) {
+    match move event {
+        .Open { key, delivered } => {
+            if showing_picture(s) || s.menu != .Closed || s.bots || s.sidebar_drawer { return }
+            let group = picture_group(s, key, delivered)
+            let selected = for i in 0..group.len() {
+                if group[i].key == key { break i }
+            } else { return }
+            clear_picture(mut s)
+            s.lightbox.items = move group
+            s.lightbox.generation = s.generation
+            s.lightbox.index = selected
+            cmds.focus(lightbox_id().child("bar").child("close").child("button"))
+        }
+        .Close => {
+            if !showing_picture(s) { return }
+            close_picture(mut s)
+            cmds.focus(draft_id(s.active_draft))
+        }
+        .Page { next } => {
+            let n = s.lightbox.items.len()
+            if !showing_picture(s) || n < 2 { return }
+            clear_picture(mut s)
+            s.lightbox.index = (s.lightbox.index + if next { 1 } else { n - 1 }) % n
+        }
+        .More { revision } => if showing_picture(s) && s.lightbox.revision == revision && !s.lightbox.image.is_none() && s.lightbox.save is .None {
+            s.lightbox.more = !s.lightbox.more
+            s.lightbox.choose_save = true
+            if !s.lightbox.more { cmds.focus(lightbox_id().child("bar").child("more").child("button")) }
+        }
+        .MoveMore => if s.lightbox.more { s.lightbox.choose_save = !s.lightbox.choose_save }
+        .Copy { revision } => request_export(mut s, revision, true, mut cmds)
+        .ClearFeedback { revision, turn } => if s.lightbox.revision == revision && s.lightbox.turn == turn {
+            s.lightbox.copied = .None
+        }
+        .Reveal { revision } => if showing_picture(s) && s.lightbox.revision == revision && s.lightbox.saved is .Some(path) && !path.is_empty() {
+            s.lightbox.reveal = true
+        }
+        .Save { revision } => request_export(mut s, revision, false, mut cmds)
+        .Retry => if showing_picture(s) && s.lightbox.failed { clear_picture(mut s) }
+        .Zoom { action, view, revision } => {
+            if !showing_picture(s) || s.lightbox.image.is_none() || s.lightbox.revision != revision { return }
+            let photo = picture_size(s.lightbox)
+            adjust_zoom(mut s.lightbox.zoom, view, photo, action)
+        }
+    }
+}
+
+fn gallery_allows(m: Msg) -> bool {
+    m is .Picture || m is .Poll || m is .ClearHighlight || m is .ClearFenceCopy || m is .CheckChat
+}

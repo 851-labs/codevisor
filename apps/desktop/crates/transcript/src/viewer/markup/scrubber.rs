@@ -66,9 +66,9 @@ impl Markup {
         let disabled = self.exporting.is_some();
         let step = |forward| {
             let button = if forward {
-                control("frame-forward", "Next Frame", I::StepForward)
+                control("frame-forward", "Next Frame", I::StepForward, cx)
             } else {
-                control("frame-back", "Previous Frame", I::StepBack)
+                control("frame-back", "Previous Frame", I::StepBack, cx)
             };
             button
                 .disabled(disabled || scrubber.seeking() || video.adjacent(forward).is_none())

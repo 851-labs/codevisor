@@ -350,3 +350,23 @@ test("frame attachments include only bounded display data, with separate limits 
   ])
     await assert.rejects(frameData({ ...args, ...change }, navigation, assert.fail), /attachment/)
 })
+
+test("lightbox frames decode the selected staged image without exposing its path in the launch packet", async () => {
+  const icon = fileURLToPath(new URL("../www/public/screenshots/og.png", import.meta.url))
+  const text = fileURLToPath(new URL("./README.md", import.meta.url))
+  const args = { ...values, worktree: true, lightbox: [true], attachment: [text, icon] }
+  const { image, ...frame } = await frameData(args, navigation, assert.fail)
+  assert.equal(frame.lightbox, frame.assets[1].id)
+  assert.ok(image.width > frame.assets[1].width)
+  assert.equal(image.pixels.length, image.width * image.height * 4)
+  const input = launchPacket(frame, "")
+  assert.ok(!input.includes(icon) && !input.includes("pixels"))
+  for (const change of [
+    { attachment: [text] },
+    { attachment: undefined },
+    { models: true },
+    { lightbox: [true, true] },
+    { harnesses: [true] }
+  ])
+    await assert.rejects(frameData({ ...args, ...change }, navigation, assert.fail), /lightbox/)
+})

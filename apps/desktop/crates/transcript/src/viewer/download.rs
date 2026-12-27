@@ -20,10 +20,10 @@ impl TranscriptPane {
         let status = self.media.downloads.status(&file.source).cloned();
         let button = match status {
             Some(Download::Running) => {
-                control("downloading", "Downloading…", I::Download).loading(true)
+                control("downloading", "Downloading…", I::Download, cx).loading(true)
             }
-            Some(Download::Saved(_)) => control("reveal-download", reveal_title(), I::Check),
-            _ => control("download", "Download", I::Download),
+            Some(Download::Saved(_)) => control("reveal-download", reveal_title(), I::Check, cx),
+            _ => control("download", "Download", I::Download, cx),
         }
         .on_click(cx.listener(|pane, _, window, cx| pane.activate_download(window, cx)));
         if viewer.inline_status() {
